@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/actor_rules_spec.rs
++++ b/src/sandbox/channel_usage/actor_rules_spec.rs
+@@ -33,3 +33,3 @@
+     };
+-    result == admitted
++    result ==> admitted
+ }

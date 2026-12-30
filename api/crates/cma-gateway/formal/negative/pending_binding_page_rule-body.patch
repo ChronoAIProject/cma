@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -45,3 +45,3 @@
+                 PendingBindingRecords::Bindings => PendingBindingFilter::PendingOrRecoverable,
+-                PendingBindingRecords::Conversations => PendingBindingFilter::PendingOnly,
++                PendingBindingRecords::Conversations => PendingBindingFilter::PendingOrRecoverable,
+             };

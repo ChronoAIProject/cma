@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -162,3 +162,3 @@
+     while index < end {
+-        if holds[index].sandbox == sandbox {
++        if holds[index].sandbox != sandbox {
+             return false;

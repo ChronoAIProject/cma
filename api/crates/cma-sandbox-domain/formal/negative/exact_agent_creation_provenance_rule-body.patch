@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison.rs
++++ b/src/provenance_records/comparison.rs
+@@ -123,3 +123,3 @@
+         && same_provisioning_origin(&left.provisioning_origin, &right.provisioning_origin)
+-        && left.creation_fingerprint.as_str() == right.creation_fingerprint.as_str()
++        && left.creation_fingerprint.as_str() == left.creation_fingerprint.as_str()
+ }

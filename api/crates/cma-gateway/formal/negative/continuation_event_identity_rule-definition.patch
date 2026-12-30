@@ -1,0 +1,8 @@
+--- a/src/rules/setup_event_flow_spec.rs
++++ b/src/rules/setup_event_flow_spec.rs
+@@ -34,4 +34,4 @@
+         retained.conversation@, retained.event@, retained.reference@,
+     );
+-    result <==> current_identity == retained_identity
++    result ==> current_identity == retained_identity
+ }

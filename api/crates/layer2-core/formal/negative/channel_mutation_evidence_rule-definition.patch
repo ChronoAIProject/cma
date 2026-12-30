@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/mutation_rules_spec.rs
++++ b/src/sandbox/channel_usage/mutation_rules_spec.rs
+@@ -7,3 +7,3 @@
+         evidence.agent_created_at == Some(created) && evidence.occurred_at == Some(at) && created <= at;
+-    result == (sandbox == fenced && evidence.expected_revision < i64::MAX && chronological)
++    result ==> (sandbox == fenced && evidence.expected_revision < i64::MAX && chronological)
+ }

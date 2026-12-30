@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -254,3 +254,3 @@
+ pub fn command_retry_authority<T>(authority: T, accepted: bool) -> Option<T> {
+-    if accepted {
++    if !accepted {
+         Some(authority)

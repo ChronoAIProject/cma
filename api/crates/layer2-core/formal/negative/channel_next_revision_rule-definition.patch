@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules_spec.rs
++++ b/src/sandbox/channel_usage/event_rules_spec.rs
+@@ -20,3 +20,3 @@
+     match result {
+-        Some(next) => next as int == revision as int + 1 && next <= i64::MAX,
++        Some(next) => next <= i64::MAX,
+         None => revision >= i64::MAX,

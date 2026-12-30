@@ -1,0 +1,7 @@
+--- a/src/sandbox/binding/profile_transfer_rules_spec.rs
++++ b/src/sandbox/binding/profile_transfer_rules_spec.rs
+@@ -26,3 +26,3 @@
+     result <==> (source.binding@ == source_id@ && destination.binding@ == destination_id@
+-        && source_authority == authority && destination_authority == authority)
++        && source_authority == authority)
+ }

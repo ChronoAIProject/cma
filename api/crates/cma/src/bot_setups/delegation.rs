@@ -54,6 +54,7 @@ async fn identity(
     let result = async {
         let event = state
             .dependencies
+            .setup_events()
             .verified_event(&binding_id, credential.value(), &body.event_ref, None)
             .await?;
         state.dependencies.link_identity(&event.actor).await
@@ -91,6 +92,7 @@ async fn execute(
     policy::validate(&method, &body.path, body.idempotency_key.as_deref())?;
     let dependencies = &state.dependencies;
     let event = dependencies
+        .setup_events()
         .verified_event(binding, credential, &body.event_ref, None)
         .await?;
     let identity = dependencies.link_identity(&event.actor).await?;
@@ -211,7 +213,10 @@ async fn execute(
         .admitted_event(
             &event.actor,
             &event.event_id,
-            &dependencies.source_reference(&body.event_ref).await?,
+            &dependencies
+                .setup_events()
+                .source_reference(&body.event_ref)
+                .await?,
             credential,
         )
         .await?;

@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -108,3 +108,3 @@
+         | (Reset, Reset)
+-        | (Rebind, Rebind)
++        | (Rebind, Reset)
+         | (AdministrativeIntervention, AdministrativeIntervention)

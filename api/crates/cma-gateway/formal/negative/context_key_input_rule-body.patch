@@ -1,0 +1,8 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -103,4 +103,4 @@
+     event: &'a str,
+ ) -> (&'a str, &'a str, &'a str) {
+-    (binding, conversation, event)
++    (conversation, binding, event)
+ }

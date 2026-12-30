@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -88,3 +88,3 @@
+         ) => {
+-            left_before.as_str() == right_before.as_str()
++            left_before.as_str() == left_before.as_str()
+                 && exact_channel_binding(channel_binding_identity(left), channel_binding_identity(right))

@@ -1,55 +1,22 @@
 //! Injectable authority ports shared by setup, delegated calls and continuations.
 use super::*;
 use crate::sandbox::SandboxCredentialCustody;
+pub(super) use cma_gateway::bot_setup::ContextStore;
+use cma_gateway::bot_setup::{
+    events::{RetainedEventSource, SetupEvents},
+    EventVerifier,
+};
 use layer2_core::{
-    sandbox::{agent_io::AgentCommandStore, binding::BindingStore},
+    sandbox::{
+        agent_io::{AgentCommandStore, ExternalEventContext},
+        binding::{BindingConversation, BindingStore, ProviderBinding},
+    },
     ActivityStore,
 };
 use serde_json::Value;
 
 pub(super) trait EventStore: BindingStore + AgentCommandStore {}
 impl<T: BindingStore + AgentCommandStore> EventStore for T {}
-
-#[async_trait::async_trait]
-pub(super) trait ContextStore: Send + Sync {
-    async fn retain(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-        expires_at: i64,
-        context: &Value,
-    ) -> Result<(), BotError>;
-    async fn get(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-    ) -> Result<Option<Value>, BotError>;
-}
-
-#[async_trait::async_trait]
-impl ContextStore for crate::store::bot_setup_contexts::MongoBotSetupContextStore {
-    async fn retain(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-        expires_at: i64,
-        context: &Value,
-    ) -> Result<(), BotError> {
-        self.retain(binding, conversation, event, expires_at, context)
-            .await
-    }
-    async fn get(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-    ) -> Result<Option<Value>, BotError> {
-        self.get(binding, conversation, event).await
-    }
-}
 
 pub(crate) struct SetupAuthority {
     pub(super) auth: Arc<AuthState>,
@@ -62,9 +29,44 @@ pub(crate) struct SetupAuthority {
     pub(super) binding: String,
 }
 
+#[async_trait::async_trait]
+impl RetainedEventSource for SetupAuthority {
+    async fn origin_for_event(
+        &self,
+        event: &SetupEvent,
+        reference: &str,
+        credential: &str,
+    ) -> Result<crate::auth::actor_links::ActorLinkOrigin, BotError> {
+        SetupAuthority::origin_for_event(self, event, reference, credential).await
+    }
+
+    async fn admitted_event(
+        &self,
+        actor: &ExternalActor,
+        event: &str,
+        reference: &str,
+        credential: &str,
+    ) -> Result<(ProviderBinding, BindingConversation, ExternalEventContext), BotError> {
+        SetupAuthority::admitted_event(self, actor, event, reference, credential).await
+    }
+}
+
 impl SetupAuthority {
+    pub(super) fn setup_events(&self) -> SetupEvents<'_> {
+        SetupEvents {
+            auth: &self.auth,
+            verifier: EventVerifier {
+                http: &self.http,
+                gateway: &self.gateway,
+                binding: &self.binding,
+                contexts: self.contexts.as_ref(),
+            },
+            evidence: self,
+        }
+    }
+
     pub(super) async fn json(&self, request: reqwest::RequestBuilder) -> Result<Value, BotError> {
-        request_json(request).await
+        cma_gateway::bot_setup::request_json(request).await
     }
     pub(super) async fn link_identity(
         &self,

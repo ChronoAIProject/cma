@@ -1,0 +1,13 @@
+--- a/src/sandbox/channel_usage/event_rules_spec.rs
++++ b/src/sandbox/channel_usage/event_rules_spec.rs
+@@ -51,3 +51,3 @@
+
+-    result == match (left, right) {
++    let equal = match (left, right) {
+         (Attach { binding: a }, Attach { binding: b }) =>
+@@ -59,3 +59,4 @@
+         _ => false,
+-    }
++    };
++    equal ==> result
+ }

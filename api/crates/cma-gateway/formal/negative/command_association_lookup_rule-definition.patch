@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -115,3 +115,3 @@
+             && filter.generation.0@ == "generation"@ && filter.generation.1 as int == generation as int
+-            && filter.agent.0@ == "record.agent_id"@ && filter.agent.1@ == agent@,
++            && filter.agent.0@ == "record.agent_id"@,
+         None => generation > i64::MAX as u64,

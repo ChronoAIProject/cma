@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -78,3 +78,3 @@
+ ) -> bool {
+-    actor_bridge == binding.bridge
++    actor_bridge != binding.bridge
+ }

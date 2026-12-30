@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -245,3 +245,3 @@
+         agent,
+-        workspace,
++        workspace: (workspace.0, agent.1),
+         sandbox,

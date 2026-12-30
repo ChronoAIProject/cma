@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/mutation_rules.rs
++++ b/src/sandbox/channel_usage/mutation_rules.rs
+@@ -25,3 +25,3 @@
+         && evidence.creation_sandbox == evidence.fence_sandbox
+-        && evidence.creation_sandbox_time == evidence.fence_sandbox_time
++
+ }

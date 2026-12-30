@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/policy_rules_spec.rs
++++ b/src/sandbox/channel_usage/policy_rules_spec.rs
+@@ -16,3 +16,3 @@
+     let other_revision = channel_policy_revision(right.revision);
+-    result == (sandbox == other && revision == other_revision)
++    (result ==> sandbox == other) && (!result ==> !(sandbox == other && revision == other_revision))
+ }

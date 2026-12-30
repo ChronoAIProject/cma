@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -644,5 +644,5 @@
+         binding,
+         generation,
+-        after,
++        after: None,
+         limit,
+     })

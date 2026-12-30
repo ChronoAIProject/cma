@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -256,5 +256,5 @@
+     match result {
+         Ok(fence) => fence.id@ == id@ && fence.expected_revision as int == revision as int
+-            && fence.schema_version == schema && fence.advance == 1,
++            && fence.schema_version == schema,
+         Err(reason) => revision > i64::MAX as u64
+             && reason@ == "binding version exceeds the BSON integer range"@,

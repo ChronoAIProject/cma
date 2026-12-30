@@ -1,0 +1,8 @@
+--- a/src/sandbox/channel_usage/active_rules_spec.rs
++++ b/src/sandbox/channel_usage/active_rules_spec.rs
+@@ -37,4 +37,3 @@
+             && exists |i: int| 0 <= i < active.len() && same_channel_partition(#[trigger] active[i], incoming),
+-        ChannelInsertion::Available => active.len() < MAX_ACTIVE_CHANNEL_BINDINGS
+-            && forall |i: int| 0 <= i < active.len() ==> !same_channel_partition(#[trigger] active[i], incoming),
++        ChannelInsertion::Available => active.len() < MAX_ACTIVE_CHANNEL_BINDINGS,
+     }

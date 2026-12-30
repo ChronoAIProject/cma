@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn check_preparation_index(state: BindingSafety) -> Result<(), &'static str> {
+-    unique_index(state.preparations)
++    unique_index(state.keys)
+ }

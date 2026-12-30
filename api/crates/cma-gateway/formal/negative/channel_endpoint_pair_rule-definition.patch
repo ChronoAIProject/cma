@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority_spec.rs
++++ b/src/rules/channel_authority_spec.rs
+@@ -51,5 +51,5 @@
+ ) -> bool {
+     result == match (expected_callback, expected_event) {
+-        (Some(url), Some(events)) => url@ == callback@ && events@ == event@,
++        (Some(url), Some(events)) => url@ == callback@,
+         _ => false,
+     }

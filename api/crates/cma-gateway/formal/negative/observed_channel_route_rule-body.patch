@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority.rs
++++ b/src/rules/channel_authority.rs
+@@ -98,5 +98,5 @@
+     }
+     match relay {
+-        Some(relay) if matches_relay_source(relay.kind, relay.issuer, issuer, relay.platform) => {
++        Some(relay) if matches_relay_source(relay.kind, relay.issuer, relay.issuer, relay.platform) => {
+             ChannelRoute::Relay(relay.route)
+         }

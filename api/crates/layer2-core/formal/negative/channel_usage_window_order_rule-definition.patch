@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules_spec.rs
++++ b/src/sandbox/channel_usage/state_rules_spec.rs
+@@ -26,3 +26,3 @@
+     };
+-    result == (unused || within)
++    result ==> (unused || within)
+ }

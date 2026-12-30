@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -205,3 +205,3 @@
+                 "$addToSet",
+-                Field("key_history", Field("$each", [previous_key, next_key])),
++                Field("key_history", Field("$each", [next_key, previous_key])),
+             ),

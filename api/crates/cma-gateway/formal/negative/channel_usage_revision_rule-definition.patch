@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -4,5 +4,5 @@
+     match result {
+         Some(value) => 1 <= revision <= i64::MAX as u64 && value as int == revision as int,
+-        None => revision == 0 || revision > i64::MAX as u64,
++        None => revision <= 1 || revision > i64::MAX as u64,
+     }
+ }

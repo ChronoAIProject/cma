@@ -17,6 +17,7 @@ pub mod home_backup;
 pub mod lease;
 pub mod pause;
 pub mod placement;
+pub mod provenance_records;
 pub mod readiness;
 pub mod status;
 

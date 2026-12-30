@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use crate::sandbox::store::{AgentProvenanceSnapshot, AgentProvenanceStore};
 

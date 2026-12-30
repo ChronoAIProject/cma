@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules.rs
++++ b/src/sandbox/channel_usage/state_rules.rs
+@@ -36,3 +36,3 @@
+     match (first, last) {
+-        (Some(first), Some(last)) => first <= last,
++        (Some(first), Some(last)) => first < last,
+         _ => false,

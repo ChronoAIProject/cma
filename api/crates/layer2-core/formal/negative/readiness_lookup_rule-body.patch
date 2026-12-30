@@ -1,0 +1,7 @@
+--- a/src/sandbox/binding/readiness_rules.rs
++++ b/src/sandbox/binding/readiness_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn needs_readiness(ready: bool, existing_agent: bool, profile_environment: bool) -> bool {
+-    ready && !existing_agent && profile_environment
++    ready && profile_environment
+ }

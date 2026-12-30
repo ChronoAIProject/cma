@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/active_rules_spec.rs
++++ b/src/sandbox/channel_usage/active_rules_spec.rs
+@@ -17,3 +17,3 @@
+     };
+-    result == (attached_inside && retained_usage)
++    result ==> (attached_inside && retained_usage)
+ }

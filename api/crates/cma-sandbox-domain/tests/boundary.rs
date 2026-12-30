@@ -242,6 +242,8 @@ mod lease_cases;
 mod pause_cases;
 mod placement_cases;
 
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;
 #[test]
 fn backup_expiry_uses_an_inclusive_deadline() {
     use cma_sandbox_domain::backup_retention::retention_is_due;

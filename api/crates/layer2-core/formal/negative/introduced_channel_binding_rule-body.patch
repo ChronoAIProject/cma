@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -13,3 +13,3 @@
+         match self {
+-            Self::Attach { binding } | Self::Replace { binding, .. } => Some(binding),
++            Self::Attach { binding } => Some(binding),
+             _ => None,

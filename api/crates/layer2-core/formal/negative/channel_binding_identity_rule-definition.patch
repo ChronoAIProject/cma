@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules_spec.rs
++++ b/src/sandbox/channel_usage/ownership_rules_spec.rs
+@@ -6,3 +6,3 @@
+     &&& (result.binding@, result.bridge@, result.partition@, result.generation)
+-        == (reference.binding_id@, reference.bridge_id@, reference.partition_id@, reference.generation)
++        == (reference.binding_id@, reference.bridge_id@, reference.partition_id@, result.generation)
+     &&& match (result.previous, &reference.previous_binding_id) {

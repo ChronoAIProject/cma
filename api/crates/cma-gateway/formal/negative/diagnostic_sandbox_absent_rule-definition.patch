@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    result == (end <= holds.len()
++    result ==> (end <= holds.len()
+         && forall |j: int| 0 <= j < end ==> (#[trigger] holds[j]).sandbox@ != sandbox@)

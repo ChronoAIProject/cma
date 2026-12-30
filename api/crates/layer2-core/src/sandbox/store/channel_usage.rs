@@ -1,5 +1,8 @@
-use super::{AgentProvenanceSnapshot, Page, PageRequest, SandboxStoreError};
-use crate::{sandbox::channel_usage::*, AgentId};
+use super::{AgentProvenanceSnapshot, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
+use crate::{
+    sandbox::{channel_usage::*, same_agent_creation_provenance},
+    AgentId,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentChannelUsageSnapshot {
@@ -11,7 +14,10 @@ pub struct AgentChannelUsageSnapshot {
 impl AgentChannelUsageSnapshot {
     pub fn validate(&self, id: &AgentId) -> Result<(), SandboxStoreError> {
         self.state.validate()?;
-        if self.state.creation != self.provenance.creation_provenance(id)? {
+        if !same_agent_creation_provenance(
+            &self.state.creation,
+            &self.provenance.creation_provenance(id)?,
+        ) {
             return Err(SandboxStoreError::Corrupt(
                 "channel usage creation identity changed".into(),
             ));
@@ -48,17 +54,14 @@ pub trait AgentChannelUsageStore: Send + Sync {
     ) -> Result<(AgentChannelUsageSnapshot, Page<ChannelUsageEvent>), SandboxStoreError>;
 }
 
+// formal: core — Pass the request limit, shared maximum and exact optional cursor bytes. Map a refused page to InvalidPage. | sandbox::channel_usage::history_rules::channel_history_cursor
 pub fn channel_usage_cursor(page: &PageRequest) -> Result<u64, SandboxStoreError> {
-    PageRequest::new(page.limit, page.cursor.clone())?;
-    match page.cursor.as_deref() {
-        None => Ok(0),
-        Some(value) if !value.is_empty() && value.bytes().all(|c| c.is_ascii_digit()) => value
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n > 0 && *n <= i64::MAX as u64 && n.to_string() == value)
-            .ok_or(SandboxStoreError::InvalidPage),
-        Some(_) => Err(SandboxStoreError::InvalidPage),
-    }
+    history_rules::channel_history_cursor(
+        page.limit,
+        MAX_PAGE_SIZE,
+        page.cursor.as_deref().map(str::as_bytes),
+    )
+    .ok_or(SandboxStoreError::InvalidPage)
 }
 
 pub fn channel_usage_page(
@@ -70,40 +73,43 @@ pub fn channel_usage_page(
     let cursor = channel_usage_cursor(page)?;
     snapshot.validate(&snapshot.state.creation.agent_id)?;
     let corrupt = || SandboxStoreError::Corrupt("channel usage history is incomplete".into());
-    if cursor > snapshot.state.revision {
-        return Err(SandboxStoreError::InvalidPage);
-    }
-    let mut previous = if cursor == 0 {
-        AgentChannelUsageState::empty(snapshot.state.creation.clone())
-    } else {
+    let window = history_rules::channel_history_window(
+        snapshot.state.revision,
+        cursor,
+        u32::from(page.limit),
+    )
+    .ok_or(SandboxStoreError::InvalidPage)?;
+    let mut previous = if let Some(predecessor) = window.predecessor {
         let event = preceding.ok_or_else(corrupt)?;
         event.validate()?;
-        if event.after.revision != cursor || event.after.creation != snapshot.state.creation {
+        if event.after.revision != predecessor
+            || !same_agent_creation_provenance(&event.after.creation, &snapshot.state.creation)
+        {
             return Err(corrupt());
         }
         event.after.clone()
+    } else {
+        AgentChannelUsageState::empty(snapshot.state.creation.clone())
     };
-    let expected = (snapshot.state.revision - cursor).min(u64::from(page.limit) + 1) as usize;
-    if events.len() != expected {
+    if events.len() as u64 != window.expected {
         return Err(corrupt());
     }
     for event in &events {
         event.validate()?;
-        if event.before != previous {
+        if !event.before.same_retained_state(&previous) {
             return Err(corrupt());
         }
         previous = event.after.clone();
     }
-    if previous.revision == snapshot.state.revision && previous != snapshot.state {
+    if previous.revision == snapshot.state.revision
+        && !previous.same_retained_state(&snapshot.state)
+    {
         return Err(corrupt());
     }
-    let next = (events.len() > usize::from(page.limit)).then(|| {
-        events[usize::from(page.limit) - 1]
-            .after
-            .revision
-            .to_string()
-    });
-    events.truncate(usize::from(page.limit));
+    let next = window
+        .cursor_row
+        .map(|index| events[index as usize].after.revision.to_string());
+    events.truncate(window.limit as usize);
     Ok(Page {
         items: events,
         next,

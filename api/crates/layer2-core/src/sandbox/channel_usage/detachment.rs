@@ -15,11 +15,11 @@ pub fn plan_retained_channel_detachment(
     before.validate()?;
     binding.validate()?;
     if !digest(key_sha256)
-        || !valid_actor(actor)
-        || before
-            .active_bindings
-            .iter()
-            .all(|active| &active.reference != binding)
+        || !actor_rules::valid_actor(actor)
+        || !ownership_rules::retained_channel_member(
+            &before.binding_identities(),
+            binding.identity(),
+        )
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -44,7 +44,7 @@ pub fn plan_retained_channel_detachment(
         )),
         actor: actor.clone(),
         at: at.into(),
-        detached_at: Some(at.into()),
+        detached_at: event_rules::channel_detached_time(&change, at).map(str::to_owned),
         reason,
         change,
         predecessor: None,

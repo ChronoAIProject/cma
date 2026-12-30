@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -115,3 +115,3 @@
+         if active[index].binding == binding {
+-            return Some(index);
++            return Some(0);
+         }

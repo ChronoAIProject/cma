@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -48,3 +48,3 @@
+ pub fn history_barrier(has_time: bool) -> Result<(), &'static str> {
+-    if has_time {
++    if !has_time {
+         Ok(())

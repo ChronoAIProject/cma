@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -169,5 +169,5 @@
+         predecessor,
+         limit,
+-        oldest_first: 1,
++        oldest_first: -1,
+     })
+ }

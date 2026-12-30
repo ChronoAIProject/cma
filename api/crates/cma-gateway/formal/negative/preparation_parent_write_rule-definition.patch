@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -46,3 +46,3 @@
+             &&& write.revision.0@ == "revision"@ && write.revision.1 as int == revision as int
+-            &&& write.schema.0@ == "document_schema_version"@ && write.schema.1 == schema
++            &&& write.schema.0@ == "document_schema_version"@
+             &&& write.channel_cleanup.0@ == "channel_reuse_cleanup_execution"@

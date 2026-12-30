@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/read_rules.rs
++++ b/src/sandbox/channel_usage/read_rules.rs
+@@ -35,7 +35,7 @@
+             history,
+         })
+     } else if history.is_some() {
+-        Err(AccessError::Forbidden)
++        Ok(ChannelReadPlan { capability: ResourceCapability::ViewDetails, history })
+     } else {
+         Ok(ChannelReadPlan {
+             capability: ResourceCapability::ViewDetails,

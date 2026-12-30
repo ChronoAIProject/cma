@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -82,3 +82,3 @@
+         None => ConversationWrite::Insert,
+-        Some(revision) => ConversationWrite::Replace(revision),
++        Some(_) => ConversationWrite::Replace(0),
+     }

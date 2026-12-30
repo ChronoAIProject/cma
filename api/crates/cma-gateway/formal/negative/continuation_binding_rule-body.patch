@@ -1,0 +1,7 @@
+--- a/src/rules/setup_event_flow.rs
++++ b/src/rules/setup_event_flow.rs
+@@ -15,3 +15,3 @@
+ pub fn continuation_binding_matches(linked: &str, requested: &str, configured: &str) -> bool {
+-    field_matches(Some(linked), Some(requested)) && field_matches(Some(requested), Some(configured))
++    field_matches(Some(linked), Some(requested)) && field_matches(Some(requested), Some(requested))
+ }

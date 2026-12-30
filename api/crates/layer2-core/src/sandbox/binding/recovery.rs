@@ -114,8 +114,7 @@ impl BindingService {
                 let profile = self.profiles.sandbox(binding).map_err(unavailable)?;
                 let value = match self
                     .resources
-                    .sandboxes
-                    .create_for_binding(binding, &profile)
+                    .create_sandbox(binding, &profile)
                     .await
                 {
                     Ok(value) => value,
@@ -138,8 +137,7 @@ impl BindingService {
                 let profile = self.profiles.workspace(binding).map_err(unavailable)?;
                 let value = match self
                     .resources
-                    .workspaces
-                    .create_for_binding(binding, &profile)
+                    .create_workspace(binding, &profile)
                     .await
                 {
                     Ok(value) => value,
@@ -227,8 +225,7 @@ impl BindingService {
             return Err(BindingError::Conflict);
         }
         self.resources
-            .sandboxes
-            .retire_for_binding(binding, id)
+            .retire_sandbox(binding, id)
             .await
             .map_err(unavailable)
     }
@@ -294,8 +291,7 @@ impl BindingService {
             if binding.existing_agent.is_some()
                 || self
                     .resources
-                    .agents
-                    .retire_for_binding(value)
+                    .retire_agent(value)
                     .await
                     .map_err(unavailable)?
             {
@@ -310,8 +306,7 @@ impl BindingService {
         let profile = self.profiles.agent(binding).map_err(unavailable)?;
         let agent = match self
             .resources
-            .agents
-            .create_for_binding(binding, value, &profile)
+            .create_agent(binding, value, &profile)
             .await
         {
             Ok(agent) => agent,

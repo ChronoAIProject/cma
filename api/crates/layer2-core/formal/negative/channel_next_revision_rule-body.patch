@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -30,3 +30,3 @@
+     if revision < i64::MAX as u64 {
+-        Some(revision + 1)
++        Some(revision)
+     } else {

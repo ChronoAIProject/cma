@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -102,3 +102,3 @@
+             "owned_workspace_cleanup_admission_v1",
+-            Field("$exists", parent.workspace_cleanup_admission_exists),
++            Field("$exists", true),
+         ),

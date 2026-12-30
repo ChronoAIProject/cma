@@ -203,12 +203,29 @@ async fn channel_usage_concurrent_retry_and_later_replay_keep_exact_original_eve
         store.record_agent_channel_usage(retry).await.unwrap(),
         event
     );
-    let mut changed = request;
+    let mut changed = request.clone();
     changed.actor = ResourceActor::Human {
         subject: SubjectId::new("different-actor"),
     };
     assert_eq!(
         store.record_agent_channel_usage(changed).await.unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let mut api = request.clone();
+    api.actor = ResourceActor::Api {
+        subject: SubjectId::new("owner"),
+        delegation_id: Some("original".into()),
+    };
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    let api_event = plan_channel_usage(&api, &snapshot.provenance, &event.before, None).unwrap();
+    assert_eq!(api.replay(api_event.clone()).unwrap(), api_event);
+    let mut delegated = api;
+    delegated.actor = ResourceActor::Api {
+        subject: SubjectId::new("owner"),
+        delegation_id: Some("other".into()),
+    };
+    assert_eq!(
+        delegated.replay(api_event).unwrap_err(),
         SandboxStoreError::Conflict
     );
     let state = store.lock();
@@ -283,11 +300,459 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
         .provenance
         .resource
         .fence();
+    assert_eq!(fresh.policy_fence.policy_revision, 1);
+    let mut future = fresh.clone();
+    future.policy_fence.policy_revision = 2;
+    assert_eq!(
+        store
+            .record_agent_channel_usage(future)
+            .await
+            .unwrap_err(),
+        SandboxStoreError::Conflict
+    );
     assert_eq!(
         store.record_agent_channel_usage(fresh).await.unwrap(),
         event
     );
     assert_eq!(store.lock().channel_usage_events.len(), 1);
+}
+
+#[tokio::test]
+async fn channel_mutation_requires_the_reason_and_exact_replacement_link() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-reason-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    attach(&store, &id).await;
+    let snapshot = store.agent_channel_usage_snapshot(&id).await.unwrap();
+    let recorded = reference("binding-one", 1, None);
+    let replacement = reference("binding-two", 2, Some("binding-one"));
+
+    for (change, reason, predecessor) in [
+        (
+            ChannelUsageChange::Attach {
+                binding: reference("other", 1, None),
+            },
+            ChannelBindingChangeReason::AcceptedCommand,
+            None,
+        ),
+        (
+            ChannelUsageChange::Use {
+                binding_id: "binding-one".into(),
+            },
+            ChannelBindingChangeReason::AdministrativeIntervention,
+            None,
+        ),
+        (
+            ChannelUsageChange::Replace {
+                before_binding_id: "binding-one".into(),
+                binding: replacement.clone(),
+            },
+            ChannelBindingChangeReason::Detachment,
+            Some(recorded.clone()),
+        ),
+        (
+            ChannelUsageChange::Replace {
+                before_binding_id: "other".into(),
+                binding: replacement.clone(),
+            },
+            ChannelBindingChangeReason::Reset,
+            Some(recorded.clone()),
+        ),
+    ] {
+        let request = mutation(&store, &id, change, reason, "bad-reason").await;
+        assert!(matches!(
+            plan_channel_usage(&request, &snapshot.provenance, &snapshot.state, predecessor),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    }
+
+    let request = mutation(
+        &store,
+        &id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: replacement,
+        },
+        ChannelBindingChangeReason::Rebind,
+        "valid-reason",
+    )
+    .await;
+    let accepted = plan_channel_usage(
+        &request,
+        &snapshot.provenance,
+        &snapshot.state,
+        Some(recorded),
+    )
+    .unwrap();
+    assert_eq!(
+        accepted.after.active_bindings[0].reference.binding_id,
+        "binding-two"
+    );
+    assert_eq!(accepted.after.revision, 2);
+}
+
+#[tokio::test]
+async fn channel_mutation_checks_original_actor_and_sandbox_fence() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-mutation-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let mut request = mutation(
+        &store,
+        &id,
+        ChannelUsageChange::Attach {
+            binding: reference("binding-one", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "actor-check",
+    )
+    .await;
+
+    let padded = ResourceActor::Api {
+        subject: SubjectId(" owner ".into()),
+        delegation_id: Some(" delegate ".into()),
+    };
+    request.actor = padded.clone();
+    request.validate().unwrap();
+    request.actor = ResourceActor::Human {
+        subject: SubjectId("é".repeat(128)),
+    };
+    request.validate().unwrap();
+    let refused = |req: &ChannelUsageMutation| {
+        assert!(matches!(
+            req.validate(),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    };
+    for actor in [
+        ResourceActor::Human {
+            subject: SubjectId("é".repeat(129)),
+        },
+        ResourceActor::Human {
+            subject: SubjectId("\u{2003}".into()),
+        },
+        ResourceActor::Api {
+            subject: SubjectId("owner".into()),
+            delegation_id: Some("ok\u{0085}".into()),
+        },
+        ResourceActor::Trigger {
+            subject: SubjectId("owner".into()),
+            launch_id: crate::LaunchId("launch".into()),
+        },
+    ] {
+        request.actor = actor;
+        refused(&request);
+    }
+    for bad_index in 0..5 {
+        let mut fields = ["bridge", "grant", "platform", "chat", "sender"].map(str::to_owned);
+        fields[bad_index].clear();
+        let [bridge_id, grant_id, platform, chat_id, sender_id] = fields;
+        request.actor = ResourceActor::Channel {
+            bridge_id,
+            grant_id,
+            platform,
+            chat_id,
+            sender_id,
+        };
+        refused(&request);
+    }
+    request.actor = ResourceActor::Channel {
+        bridge_id: "bridge-one".into(),
+        grant_id: "grant".into(),
+        platform: "telegram".into(),
+        chat_id: "chat".into(),
+        sender_id: "sender".into(),
+    };
+    request.validate().unwrap();
+
+    request.actor = padded;
+    request.expected_revision = i64::MAX as u64 - 1;
+    request.validate().unwrap();
+    request.expected_revision += 1;
+    refused(&request);
+    request.expected_revision = 0;
+
+    let fence = request.policy_fence.clone();
+    request.policy_fence.sandbox_id = crate::SandboxId("another-sandbox".into());
+    refused(&request);
+    request.policy_fence = fence.clone();
+    request.policy_fence.sandbox_created_at = "2026-09-04T00:00:00Z".into();
+    refused(&request);
+    request.policy_fence = fence;
+    request.at = request.creation.agent_created_at.clone();
+    request.validate().unwrap();
+    request.at = "2026-09-04T00:00:00Z".into();
+    refused(&request);
+    request.at = "malformed".into();
+    refused(&request);
+}
+
+#[tokio::test]
+async fn channel_event_exposes_exact_introduction_and_detachment() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-event-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let attached = attach(&store, &id).await;
+    assert_eq!(attached.after.revision, 1);
+    assert_eq!(attached.detached_at, None);
+    assert_eq!(
+        attached.change.introduced_binding(),
+        Some(&reference("binding-one", 1, None))
+    );
+
+    let used = append(
+        &store,
+        &id,
+        ChannelUsageChange::Use {
+            binding_id: "binding-one".into(),
+        },
+        ChannelBindingChangeReason::AcceptedCommand,
+        "usage-event-use",
+    )
+    .await;
+    assert_eq!(used.after.revision, 2);
+    assert_eq!(used.detached_at, None);
+    assert_eq!(used.change.introduced_binding(), None);
+
+    let next = reference("binding-two", 2, Some("binding-one"));
+    let replaced = append(
+        &store,
+        &id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: next.clone(),
+        },
+        ChannelBindingChangeReason::Reset,
+        "usage-event-replace",
+    )
+    .await;
+    assert_eq!(
+        replaced.detached_at.as_deref(),
+        Some("2026-09-05T00:01:00Z")
+    );
+    assert_eq!(replaced.change.introduced_binding(), Some(&next));
+
+    let latest = store.agent_channel_usage_snapshot(&id).await.unwrap();
+    let exhausted = AgentChannelUsageState {
+        revision: i64::MAX as u64,
+        ..latest.state
+    };
+    let actor = ResourceActor::Human {
+        subject: SubjectId::new("owner"),
+    };
+    assert!(matches!(
+        plan_retained_channel_detachment(
+            &exhausted,
+            &next,
+            &actor,
+            &"d".repeat(64),
+            ChannelBindingChangeReason::Detachment,
+            "2026-09-05T00:02:00Z"
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let detached = append(
+        &store,
+        &id,
+        ChannelUsageChange::Detach {
+            binding_id: "binding-two".into(),
+        },
+        ChannelBindingChangeReason::Detachment,
+        "usage-event-detach",
+    )
+    .await;
+    assert_eq!(
+        detached.detached_at.as_deref(),
+        Some("2026-09-05T00:01:00Z")
+    );
+    assert_eq!(detached.change.introduced_binding(), None);
+}
+
+#[tokio::test]
+async fn channel_state_validates_the_retained_header_and_exact_usage_window() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-state-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let empty = store.agent_channel_usage_snapshot(&id).await.unwrap().state;
+    assert!(empty.validate().is_ok());
+    assert_eq!(empty.summary(), ChannelUsageSummary::default());
+
+    let mut full = attach(&store, &id).await.after;
+    full.revision = i64::MAX as u64;
+    let exemplar = full.active_bindings[0].clone();
+    for index in 1..MAX_ACTIVE_CHANNEL_BINDINGS {
+        let mut row = exemplar.clone();
+        row.reference.binding_id = format!("retained-{index}");
+        full.active_bindings.push(row);
+    }
+    let at = full.last_changed_at.clone().unwrap();
+    full.first_used_at = Some(at.clone());
+    full.last_used_at = Some(at.clone());
+    assert!(full.validate().is_ok());
+    assert_eq!(
+        full.summary(),
+        ChannelUsageSummary {
+            active: true,
+            has_history: true,
+            first_used_at: Some(at.clone()),
+            last_used_at: Some(at.clone()),
+        }
+    );
+
+    let mut detached = full.clone();
+    detached.active_bindings.clear();
+    assert!(detached.validate().is_ok());
+    assert!(!detached.summary().active);
+    assert!(detached.summary().has_history);
+
+    for invalid in [
+        AgentChannelUsageState {
+            schema_version: 2,
+            ..empty.clone()
+        },
+        AgentChannelUsageState {
+            revision: 1,
+            ..empty
+        },
+        AgentChannelUsageState {
+            revision: u64::MAX,
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            first_used_at: None,
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            first_used_at: Some("bad-time".into()),
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            last_used_at: Some("2026-09-04T00:00:00Z".into()),
+            ..full.clone()
+        },
+        AgentChannelUsageState {
+            last_used_at: Some("2026-09-06T00:00:00Z".into()),
+            ..full.clone()
+        },
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    let mut above_limit = full;
+    let mut extra = exemplar;
+    extra.reference.binding_id = "beyond-cap".into();
+    above_limit.active_bindings.push(extra);
+    assert!(matches!(
+        above_limit.validate(),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[tokio::test]
+async fn channel_state_checks_active_references_and_aggregate_bounds() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-active-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let mut state = attach(&store, &id).await.after;
+    let at = state.last_changed_at.clone().unwrap();
+    state.first_used_at = Some(at.clone());
+    state.last_used_at = Some(at.clone());
+    state.active_bindings[0].first_used_at = Some(at.clone());
+    state.active_bindings[0].last_used_at = Some(at.clone());
+    assert!(state.validate().is_ok());
+
+    let mut duplicate = state.clone();
+    duplicate
+        .active_bindings
+        .push(state.active_bindings[0].clone());
+    let mut missing_aggregate = state.clone();
+    missing_aggregate.first_used_at = None;
+    missing_aggregate.last_used_at = None;
+    let mut malformed = state.clone();
+    malformed.active_bindings[0].first_used_at = Some("bad-time".into());
+    let mut early_aggregate_end = state.clone();
+    early_aggregate_end.last_used_at = Some("2026-09-05T00:00:30Z".into());
+    early_aggregate_end.first_used_at = early_aggregate_end.last_used_at.clone();
+    let mut after_change = state.clone();
+    after_change.active_bindings[0].attached_at = "2026-09-05T00:02:00Z".into();
+    for invalid in [
+        duplicate,
+        missing_aggregate,
+        malformed,
+        early_aggregate_end,
+        after_change,
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}
+
+#[test]
+fn channel_reference_validation_preserves_the_exact_wire_bounds() {
+    let mut first = reference("Az0_-.:", 1, None);
+    first.bridge_id = "a".repeat(128);
+    assert!(first.validate().is_ok());
+    let last = reference("last", i64::MAX as u64, Some("old"));
+    assert!(last.validate().is_ok());
+
+    let mut too_long = first.clone();
+    too_long.bridge_id.push('a');
+    let mut multibyte = first.clone();
+    multibyte.partition_id = "café".into();
+    for invalid in [
+        too_long,
+        multibyte,
+        reference("other", 0, None),
+        reference("other", i64::MAX as u64 + 1, Some("old")),
+        reference("other", 1, Some("old")),
+        reference("other", 2, None),
+        reference("other", 2, Some("other")),
+        reference("other", 2, Some("bad/path")),
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    }
 }
 
 #[tokio::test]
@@ -308,6 +773,67 @@ async fn channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_p
         )
         .await;
     }
+    let duplicate = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Attach {
+            binding: reference("binding-one", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "duplicate-id",
+    )
+    .await;
+    assert_eq!(
+        store.record_agent_channel_usage(duplicate).await.unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    assert_eq!(
+        snapshot.state.active_bindings.len(),
+        MAX_ACTIVE_CHANNEL_BINDINGS
+    );
+    let next = reference("replacement", 2, Some("binding-one"));
+    let replacement = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: next.clone(),
+        },
+        ChannelBindingChangeReason::Rebind,
+        "replace-one",
+    )
+    .await;
+    let event = plan_channel_usage(
+        &replacement,
+        &snapshot.provenance,
+        &snapshot.state,
+        Some(reference("binding-one", 1, None)),
+    )
+    .unwrap();
+    assert_eq!(
+        event.after.active_bindings.len(),
+        MAX_ACTIVE_CHANNEL_BINDINGS
+    );
+    assert!(event
+        .after
+        .active_bindings
+        .iter()
+        .any(|binding| binding.reference == next));
+    let occupied = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Attach {
+            binding: reference("new-partition", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "full-before-partition",
+    )
+    .await;
+    assert!(matches!(
+        plan_channel_usage(&occupied, &snapshot.provenance, &snapshot.state, None),
+        Err(SandboxStoreError::InvalidTransaction("invalid channel usage facts"))
+    ));
     let before = store.lock().clone();
     for binding in [
         reference("overflow", 1, None),
@@ -387,6 +913,40 @@ async fn channel_usage_history_checks_hidden_lookahead_gaps_and_latest_summary()
         .1;
     assert_eq!(final_page.items.len(), 2);
     assert!(final_page.next.is_none());
+    assert_eq!(final_page.items[0].after.revision, 2);
+    assert_eq!(final_page.items[1].after.revision, 3);
+    let complete = store
+        .agent_channel_usage_history(id, &PageRequest::new(1, Some("3".into())).unwrap())
+        .await
+        .unwrap()
+        .1;
+    assert!(complete.items.is_empty() && complete.next.is_none());
+    assert!(matches!(
+        store
+            .agent_channel_usage_history(id, &PageRequest::new(1, Some("4".into())).unwrap())
+            .await,
+        Err(SandboxStoreError::InvalidPage)
+    ));
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    assert!(matches!(
+        crate::sandbox::store::channel_usage_page(
+            &snapshot,
+            &PageRequest::new(2, Some("1".into())).unwrap(),
+            Some(&final_page.items[0]),
+            final_page.items.clone(),
+        ),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+
+    let mut different = snapshot.clone();
+    different.state.last_changed_at = Some("2026-09-05T00:59:00Z".into());
+    different.validate(id).unwrap();
+    let whole = PageRequest::new(3, None).unwrap();
+    let events = store.agent_channel_usage_history(id, &whole).await.unwrap().1;
+    assert!(matches!(
+        crate::sandbox::store::channel_usage_page(&different, &whole, None, events.items),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
     let key = (id.clone(), 2);
     let original = store.lock().channel_usage_events[&key].clone();
     store

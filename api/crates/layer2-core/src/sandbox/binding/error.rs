@@ -1,7 +1,5 @@
 use crate::sandbox::store::SandboxStoreError;
 
-use super::unavailable;
-
 #[derive(Debug, thiserror::Error)]
 pub enum BindingError {
     #[error("{0}")]
@@ -44,7 +42,7 @@ impl From<SandboxStoreError> for BindingError {
             SandboxStoreError::NotFound => Self::NotFound,
             SandboxStoreError::Conflict | SandboxStoreError::Duplicate => Self::Conflict,
             SandboxStoreError::Corrupt(detail) => Self::Corrupt(detail),
-            other => unavailable(other),
+            other => Self::Unavailable(other.to_string()),
         }
     }
 }
@@ -58,7 +56,7 @@ impl From<crate::CoreError> for BindingError {
             }
             crate::CoreError::InvalidRequest(detail) => Self::InvalidRequest(detail),
             crate::CoreError::InvalidState(_) => Self::Conflict,
-            other => unavailable(other),
+            other => Self::Unavailable(other.to_string()),
         }
     }
 }

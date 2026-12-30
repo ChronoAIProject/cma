@@ -2,11 +2,18 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod activity {
+    pub mod audit_route;
     pub mod audit_writer;
     pub mod policy;
     pub mod queue;
+    pub mod request;
 }
+pub mod binding_diagnostics;
 pub mod binding_documents;
+pub mod binding_store;
+pub mod bot_setup;
+pub mod bot_worker;
+pub mod channel_usage_records;
 pub mod delegation;
 pub mod gateway;
 mod rules;

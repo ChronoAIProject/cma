@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -697,3 +697,3 @@
+     let generation = signed_value(generation)?;
+-    Some((binding, generation, agent))
++    Some((agent, generation, binding))
+ }

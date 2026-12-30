@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/actor_rules.rs
++++ b/src/sandbox/channel_usage/actor_rules.rs
+@@ -49,3 +49,3 @@
+         }
+-        ResourceActor::Trigger { .. } => false,
++        ResourceActor::Trigger { .. } => true,
+     }

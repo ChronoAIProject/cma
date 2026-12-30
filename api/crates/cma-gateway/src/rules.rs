@@ -1,14 +1,26 @@
 pub mod activity_admission;
 pub mod audit;
 pub mod audit_admission;
+pub mod binding_bson_rules;
+pub mod binding_diagnostic_rules;
+pub mod binding_fence_rules;
 pub mod binding_index;
+pub mod binding_key_rules;
+pub mod bot_context;
+pub mod bot_setup_rules;
+pub mod bot_worker_rules;
+pub mod channel_authority;
+pub mod channel_usage;
 pub mod connection_receipts;
+pub mod continuation_delivery;
 pub mod delegated_admission;
 pub mod delegated_routes;
 pub mod provider_inventory;
 pub mod provider_keys;
 pub mod provider_observation;
 pub mod provider_readback;
+pub mod request_activity;
+pub mod setup_event_flow;
 pub mod target_text;
 pub mod transport;
 

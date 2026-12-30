@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality.rs
++++ b/src/sandbox/channel_usage/state_equality.rs
+@@ -70,3 +70,3 @@
+     }
+-    true
++    false
+ }

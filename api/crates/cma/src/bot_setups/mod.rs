@@ -1,15 +1,18 @@
 //! Production ports for the public, sender-authorized Bot setup workflow.
 mod authority;
 mod authorization;
-mod configuration;
 mod connections;
 mod continuation;
 mod delegation;
-mod events;
 mod origin;
 mod provisioning;
 use authority::SetupAuthority;
 pub(crate) use continuation::ActorContinuationWorker;
+#[cfg(test)]
+mod events {
+    #[path = "tests.rs"]
+    mod tests;
+}
 #[cfg(test)]
 mod integration_tests;
 
@@ -106,28 +109,17 @@ impl SetupDependencies {
         Ok(dependencies)
     }
 
+    async fn validate(&self, configuration: &SetupConfiguration) -> Result<(), BotError> {
+        cma_gateway::bot_setup::validate_configuration(
+            configuration,
+            crate::profile_policy::profile_route_policy().capacity_bounds,
+        )
+    }
+
     pub(crate) fn service(self: &Arc<Self>) -> Arc<BotSetupService> {
         BotSetupService::new(self.stores.bot_setups.clone(), self.clone())
     }
 }
-async fn request_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, BotError> {
-    let mut response = request.send().await.map_err(|_| BotError::Unavailable)?;
-    if matches!(response.status().as_u16(), 401 | 403) {
-        return Err(BotError::Forbidden);
-    }
-    if !response.status().is_success() {
-        return Err(BotError::Unavailable);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| BotError::Unavailable)? {
-        if bytes.len() + chunk.len() > 1024 * 1024 {
-            return Err(BotError::Unavailable);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)
-}
-
 #[async_trait::async_trait]
 impl BotSetupDependencies for SetupDependencies {
     async fn event(
@@ -137,7 +129,8 @@ impl BotSetupDependencies for SetupDependencies {
         reference: &str,
         activity: Option<&serde_json::Value>,
     ) -> Result<SetupEvent, BotError> {
-        self.verified_event(binding, credential, reference, activity)
+        self.setup_events()
+            .verified_event(binding, credential, reference, activity)
             .await
     }
     async fn context(
@@ -147,7 +140,8 @@ impl BotSetupDependencies for SetupDependencies {
         conversation: &str,
         event: &str,
     ) -> Result<Option<serde_json::Value>, BotError> {
-        self.retained_context(binding, credential, conversation, event)
+        self.setup_events()
+            .retained_context(binding, credential, conversation, event)
             .await
     }
     async fn identity(&self, actor: &ExternalActor) -> Result<SetupIdentity, BotError> {
@@ -168,7 +162,19 @@ impl BotSetupDependencies for SetupDependencies {
         self.owner_choices(actor, grant).await
     }
     async fn defaults(&self) -> Result<SetupConfiguration, BotError> {
-        self.default_configuration().await
+        let defaults = self
+            .settings
+            .current()
+            .await
+            .map_err(|_| BotError::Unavailable)?
+            .settings
+            .defaults;
+        cma_gateway::bot_setup::default_configuration(
+            &defaults,
+            self.stores.sandbox_profiles.as_ref(),
+            crate::profile_policy::profile_route_policy().capacity_bounds,
+        )
+        .await
     }
     async fn validate_configuration(
         &self,

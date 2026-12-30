@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    !result <==> (!channel || !conversation || !activity)
++    !result ==> (!channel || !conversation || !activity)
+ }

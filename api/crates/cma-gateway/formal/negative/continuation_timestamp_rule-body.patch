@@ -1,0 +1,9 @@
+--- a/src/rules/setup_event_flow.rs
++++ b/src/rules/setup_event_flow.rs
+@@ -78,5 +78,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_timestamp_rule(payload_matches, timestamp, result)))]
+ pub fn continuation_timestamp(payload_matches: bool, timestamp: Option<&str>) -> Option<&str> {
+-    if payload_matches {
++    if !payload_matches {
+         timestamp
+     } else {

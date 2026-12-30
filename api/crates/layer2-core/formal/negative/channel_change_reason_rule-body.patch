@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules.rs
++++ b/src/sandbox/channel_usage/event_rules.rs
+@@ -57,3 +57,3 @@
+             ) && match &binding.previous_binding_id {
+-                Some(previous) => previous.as_str() == before_binding_id.as_str(),
++                Some(_previous) => true,
+                 None => false,

@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -85,5 +85,5 @@
+         None => cursor > i64::MAX as u64,
+         Some(query) => query.agent@ == agent@ && query.after as int == cursor as int
+-            && query.limit as int - limit as int == 1 && query.oldest_first == 1
++            && query.limit as int - limit as int == 1
+             && match query.predecessor {
+                 None => cursor == 0,

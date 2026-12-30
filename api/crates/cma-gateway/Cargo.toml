@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 axum = { workspace = true }
 cma-auth = { path = "../cma-auth" }
 cma-core-store = { path = "../cma-core-store" }
@@ -22,7 +23,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
+layer2-core = { workspace = true, features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -37,9 +38,187 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read bounded peer observation responses, validate samples and bound the ordered diagnostic report."
+items = [
+    "binding_diagnostics",
+    "binding_diagnostics::MAX_REPORT_BYTES",
+    "binding_diagnostics::validate_sample",
+    "binding_diagnostics::valid_text",
+    "binding_diagnostics::bound_reports",
+    "binding_diagnostics::finish_overview",
+    "binding_diagnostics::PeerObservationResponse",
+    "binding_diagnostics::PeerObservationResponse::bytes",
+    "binding_diagnostics::PeerObservationResponse::signature",
+    "binding_diagnostics::read_peer_response",
+    "binding_diagnostics::peer_relay_url",
+    "binding_diagnostics::peer_request_header",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read provider binding records, pending work, and retained key custody through the existing MongoDB collections and index evidence."
+items = [
+    "binding_store",
+    "binding_store::BindingKeyReader",
+    "binding_store::BindingKeyReader::new",
+    "binding_store::BindingKeyReader::contains",
+    "binding_store::BindingKeyReader::find_live",
+    "binding_store::BindingKeyReader::classify",
+    "binding_store::BindingFenceStore",
+    "binding_store::BindingFenceStore::new",
+    "binding_store::BindingFenceStore::current_input",
+    "binding_store::BindingFenceStore::continuation_retry_proof",
+    "binding_store::BindingFenceStore::conversation_authority",
+    "binding_store::BindingFenceStore::fence_parent",
+    "binding_store::BindingFenceStore::write_conversation",
+    "binding_store::ConversationWriteContext",
+    "binding_store::ConversationWriteContext::decode_binding",
+    "binding_store::ConversationWriteContext::decode_conversation",
+    "binding_store::ConversationWriteContext::require_fresh",
+    "binding_store::BindingFenceStore::admit_sandbox",
+    "binding_store::BindingFenceStore::admit_workspace",
+    "binding_store::BindingFenceStore::admit_agent",
+    "binding_store::BindingFenceStore::keep_alive",
+    "binding_store::binding_keep_alive",
+    "binding_store::BindingKeepAlive",
+    "binding_store::BindingKeepAlive::Keep",
+    "binding_store::BindingKeepAlive::Fence",
+    "binding_store::BindingKeepAlive::Conflict",
+    "binding_store::binding_command_id",
+    "binding_store::binding_reset_input",
+    "binding_store::read_binding_document",
+    "binding_store::read_binding_record",
+    "binding_store::read_conversation_record",
+    "binding_store::binding_by_id",
+    "binding_store::conversation_by_id",
+    "binding_store::conversation_for_agent",
+    "binding_store::conversation_page",
+    "binding_store::PendingBindingPage",
+    "binding_store::PendingBindingPage::new",
+    "binding_store::PendingBindingPage::probe_filter",
+    "binding_store::PendingBindingPage::into_query",
+    "binding_store::PendingBindingPage::read",
+    "binding_store::PendingBindingRecords",
+    "binding_store::PendingBindingRecords::Bindings",
+    "binding_store::PendingBindingRecords::Conversations",
+    "binding_store::association_page_filter",
+    "binding_store::BindingFenceStore::association_records",
+    "binding_store::BindingAssociationPage",
+    "binding_store::BindingAssociationPage::owner",
+    "binding_store::BindingAssociationPage::agent",
+    "binding_store::BindingAssociationPage::after",
+    "binding_store::BindingAssociationPage::limit",
+    "binding_store::OWNER_AGENT_ASSOCIATION_INDEX",
+    "binding_store::managed_tool_conversation_required",
+    "binding_store::tool_owner_agent_filter",
+    "binding_store::tool_agent_identity_projection",
+    "binding_store::read_tool_agent_identity",
+    "binding_store::ToolAgentIdentity",
+    "binding_store::ToolAgentIdentity::agent_id",
+    "binding_store::ToolAgentIdentity::owner",
+    "binding_store::ToolAgentIdentity::sandbox_id",
+    "binding_store::ToolAgentIdentity::creation_key",
+    "binding_store::tool_generation_agent_filter",
+    "binding_store::require_single_binding_match",
+    "binding_store::RecoveryParents",
+    "binding_store::RecoveryParents::observe_sandbox",
+    "binding_store::RecoveryParents::observe_workspace",
+    "binding_store::binding_recovery_conflict",
+    "binding_store::preparation_matches_binding",
+    "binding_store::preparation_parent_documents",
+    "binding_store::BindingTransactionError",
+    "binding_store::BindingTransactionError::Domain",
+    "binding_store::BindingTransactionError::Driver",
+    "binding_store::BindingTransactionError::into_core",
+    "binding_store::BindingSafety",
+    "binding_store::BindingSafety::observe",
+    "binding_store::BindingSafety::keys_verified",
+    "binding_store::BindingSafety::associations_verified",
+    "binding_store::BindingSafety::require_keys",
+    "binding_store::BindingSafety::require_associations",
+    "binding_store::BindingSafety::require_preparations",
+    "binding_store::FenceError",
+    "binding_store::FenceError::Domain",
+    "binding_store::FenceError::Driver",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify Bot setup event evidence and decode bounded responses from the Gateway."
+items = [
+    "bot_setup",
+    "bot_setup::ContextStore",
+    "bot_setup::ContextStore::retain",
+    "bot_setup::ContextStore::get",
+    "bot_setup::EventVerifier",
+    "bot_setup::EventVerifier::http",
+    "bot_setup::EventVerifier::gateway",
+    "bot_setup::EventVerifier::binding",
+    "bot_setup::EventVerifier::contexts",
+    "bot_setup::EventVerifier::verify",
+    "bot_setup::is_connection_notification",
+    "bot_setup::require_admitted_binding",
+    "bot_setup::require_admitted_event",
+    "bot_setup::setup_input",
+    "bot_setup::request_json",
+    "bot_setup::deliver_continuation_reply",
+    "bot_setup::ReplyTarget",
+    "bot_setup::ReplyTarget::reply_target_ref",
+    "bot_setup::ReplyTarget::expires_at",
+    "bot_setup::request_reply_target",
+    "bot_setup::context_store",
+    "bot_setup::context_store::CONTEXT_COLLECTION",
+    "bot_setup::context_store::context_index",
+    "bot_setup::context_store::ContextCipher",
+    "bot_setup::context_store::ContextCipher::Payload",
+    "bot_setup::context_store::ContextCipher::seal",
+    "bot_setup::context_store::ContextCipher::open",
+    "bot_setup::context_store::MongoBotSetupContextStore",
+    "bot_setup::context_store::MongoBotSetupContextStore::new",
+    "bot_setup::context_store::MongoBotSetupContextStore::get",
+    "bot_setup::context_store::MongoBotSetupContextStore::retain",
+    "bot_setup::context_store::same_redelivery",
+    "bot_setup::context_store::read_context_payload",
+    "bot_setup::context_store::context_expiry",
+    "bot_setup::context_store::context_row_matches",
+    "bot_setup::events",
+    "bot_setup::events::RetainedEventSource",
+    "bot_setup::events::RetainedEventSource::origin_for_event",
+    "bot_setup::events::RetainedEventSource::admitted_event",
+    "bot_setup::events::SetupEvents",
+    "bot_setup::events::SetupEvents::auth",
+    "bot_setup::events::SetupEvents::verifier",
+    "bot_setup::events::SetupEvents::evidence",
+    "bot_setup::events::SetupEvents::verified_event",
+    "bot_setup::events::SetupEvents::source_reference",
+    "bot_setup::events::SetupEvents::retained_context",
+    "bot_setup::events::event_actor",
+    "bot_setup::events::is_continuation_reference",
+    "bot_setup::events::continuation_matches_binding",
+    "bot_setup::events::replay_continuation_event",
+    "bot_setup::default_configuration",
+    "bot_setup::validate_configuration",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run admitted Bot work through the owner-scoped execution port and compare retained channel credentials."
+items = [
+    "bot_worker",
+    "bot_worker::BotWorker",
+    "bot_worker::BotWorker::new",
+    "bot_worker::BotWorker::run",
+    "bot_worker::BotWorker::run_due",
+    "bot_worker::channel_uses_credentials",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Deliver Agent Manager request activity and receive authenticated Event Gateway audit events."
 items = [
     "activity",
+    "activity::audit_route",
+    "activity::audit_route::router",
     "activity::audit_writer",
     "activity::audit_writer::ActivityAuditWriter",
     "activity::audit_writer::ActivityAuditWriter::new",
@@ -58,6 +237,18 @@ items = [
     "activity::queue::ActivityWorker::spawn",
     "activity::queue::MAX_BYTES",
     "activity::queue::MAX_RECORDS",
+    "activity::request",
+    "activity::request::classify",
+    "activity::request::outcome",
+    "activity::request::request_excluded",
+    "activity::request::usage_view_probe",
+    "activity::request::matched_target",
+    "activity::request::PendingRequestActivity",
+    "activity::request::PendingRequestActivity::new",
+    "activity::request::PendingRequestActivity::method",
+    "activity::request::PendingRequestActivity::matched_route",
+    "activity::request::PendingRequestActivity::sampling_enabled",
+    "activity::request::PendingRequestActivity::record",
 ]
 
 [[package.metadata.cma.does]]
@@ -67,8 +258,23 @@ items = [
     "binding_documents",
     "binding_documents::binding_document",
     "binding_documents::binding_record",
+    "binding_documents::binding_save_documents",
+    "binding_documents::BindingSaveDocuments",
+    "binding_documents::BindingSaveDocuments::Insert",
+    "binding_documents::BindingSaveDocuments::Update",
+    "binding_documents::BindingSaveDocuments::Update::filter",
+    "binding_documents::BindingSaveDocuments::Update::update",
     "binding_documents::conversation_document",
     "binding_documents::conversation_record",
+    "binding_documents::conversation_requires_fresh_admission",
+    "binding_documents::conversation_save_documents",
+    "binding_documents::ConversationSaveDocuments",
+    "binding_documents::ConversationSaveDocuments::Insert",
+    "binding_documents::ConversationSaveDocuments::Replace",
+    "binding_documents::ConversationSaveDocuments::Replace::filter",
+    "binding_documents::ConversationSaveDocuments::Replace::document",
+    "binding_documents::read_reset_state",
+    "binding_documents::RESET_STATE_FIELD",
 ]
 
 [[package.metadata.cma.does]]
@@ -187,6 +393,30 @@ items = [
     "gateway::profile",
     "gateway::profile::services",
     "gateway::profile::snapshot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode retained Agent Channel usage and read its validated state and history in the caller's session."
+items = [
+    "channel_usage_records",
+    "channel_usage_records::event_document",
+    "channel_usage_records::state_document",
+    "channel_usage_records::read_event",
+    "channel_usage_records::read_state",
+    "channel_usage_records::retained_usage_state",
+    "channel_usage_records::event_indexes",
+    "channel_usage_records::history_documents",
+    "channel_usage_records::ChannelUsageRecords",
+    "channel_usage_records::ChannelUsageRecords::new",
+    "channel_usage_records::ChannelUsageRecords::read_retained_state",
+    "channel_usage_records::ChannelUsageRecords::read_history",
+    "channel_usage_records::ChannelUsageRecords::verify_channel_commit",
+    "channel_usage_records::channel_commit_selector",
+    "channel_usage_records::require_channel_commit_state",
+    "channel_usage_records::UsageError",
+    "channel_usage_records::UsageError::Driver",
+    "channel_usage_records::UsageError::Domain",
 ]
 
 [[package.metadata.cma.does_not]]

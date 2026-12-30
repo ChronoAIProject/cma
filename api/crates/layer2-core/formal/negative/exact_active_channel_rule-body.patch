@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality.rs
++++ b/src/sandbox/channel_usage/state_equality.rs
+@@ -43,3 +43,3 @@
+         && same_optional_stamp(left.first_used_at, right.first_used_at)
+-        && same_optional_stamp(left.last_used_at, right.last_used_at)
++        && same_optional_stamp(left.last_used_at, left.last_used_at)
+ }

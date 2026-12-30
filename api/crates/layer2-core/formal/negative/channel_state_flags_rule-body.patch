@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules.rs
++++ b/src/sandbox/channel_usage/state_rules.rs
+@@ -30,3 +30,3 @@
+ pub fn channel_state_flags(revision: u64, active: usize) -> (bool, bool) {
+-    (active != 0, revision != 0)
++    (revision != 0, active != 0)
+ }

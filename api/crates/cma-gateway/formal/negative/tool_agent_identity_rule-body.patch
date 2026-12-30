@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -113,3 +113,3 @@
+         sandbox_id: tool_agent_identity_field(observed.sandbox_id)?,
+-        creation_key: tool_agent_identity_field(observed.creation_key)?,
++        creation_key: tool_agent_identity_field(observed.owner)?,
+     })

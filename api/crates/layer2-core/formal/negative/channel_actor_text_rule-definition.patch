@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/actor_rules_spec.rs
++++ b/src/sandbox/channel_usage/actor_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn channel_actor_text_rule(value: &str, result: bool) -> bool {
+-    result == acceptable_channel_actor_text(value@)
++    result ==> acceptable_channel_actor_text(value@)
+ }

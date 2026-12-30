@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -38,3 +38,3 @@
+         KeyRead::Known
+-    } else if has_time {
++    } else if !has_time {
+         KeyRead::History

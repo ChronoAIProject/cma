@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules_spec.rs
++++ b/src/sandbox/channel_usage/ownership_rules_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    result == (actor_bridge@ == binding.bridge@)
++    result ==> (actor_bridge@ == binding.bridge@)
+ }

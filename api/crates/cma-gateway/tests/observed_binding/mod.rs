@@ -61,24 +61,35 @@ async fn channel_observation_requires_exact_binding_owner_record_version_and_lev
             "secrets":{"agent_key_hash":"sha256:fixture"}}
     });
     let response = Arc::new(Mutex::new(channel.clone()));
+    let owner_header = Arc::new(Mutex::new(None));
     let app = Router::new()
         .route(
             "/v1/channel-records/record_fixture",
-            get(|State(value): State<Arc<Mutex<Value>>>| async move {
-                (
-                    StatusCode::OK,
-                    [("cmaeg-protocol-version", "1")],
-                    Json(value.lock().unwrap().clone()),
-                )
-            }),
+            get(
+                |State((value, recorded)): State<(
+                    Arc<Mutex<Value>>,
+                    Arc<Mutex<Option<String>>>,
+                )>,
+                 headers: axum::http::HeaderMap| async move {
+                    *recorded.lock().unwrap() = headers
+                        .get("x-cmaeg-owner")
+                        .map(|header| header.to_str().unwrap().to_owned());
+                    (
+                        StatusCode::OK,
+                        [("cmaeg-protocol-version", "1")],
+                        Json(value.lock().unwrap().clone()),
+                    )
+                },
+            ),
         )
-        .with_state(response.clone());
+        .with_state((response.clone(), owner_header.clone()));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let alias = "https://alias.example";
     let client = GatewayClient::new(
         reqwest::Client::new(),
         GatewayEndpoints {
             base_url: &base,
-            public_url: &base,
+            public_url: alias,
             public_api_url: &base,
             public_api_aliases: &[],
         },
@@ -104,6 +115,34 @@ async fn channel_observation_requires_exact_binding_owner_record_version_and_lev
     assert_eq!(found.agent_key_hash, "fixture");
     assert_eq!(found.route_key_id, "");
     assert!(found.route_ids.is_empty());
+    assert_eq!(*owner_header.lock().unwrap(), None);
+
+    let mut organization = bot.clone();
+    organization.ownership = Some(
+        serde_json::from_value(json!({
+            "owner": {"kind": "organization", "subject": "member-id"},
+            "created_by": {"kind": "human", "subject": "fixture-creator"},
+            "credential_subject": "credential-subject",
+        }))
+        .unwrap(),
+    );
+    assert_eq!(
+        client
+            .channel("fixture-grant", &organization)
+            .await
+            .unwrap_err(),
+        BotError::Unavailable
+    );
+    assert_eq!(owner_header.lock().unwrap().as_deref(), Some("member-id"));
+    let mut owned = channel.clone();
+    owned["definition"]["owner"]["kind"] = json!("organization");
+    *response.lock().unwrap() = owned;
+    assert!(client
+        .channel("fixture-grant", &organization)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(owner_header.lock().unwrap().as_deref(), Some("member-id"));
 
     for (path, wrong) in [
         ("/record_id", json!("other")),
@@ -121,6 +160,14 @@ async fn channel_observation_requires_exact_binding_owner_record_version_and_lev
         ("/version", json!(0)),
         ("/channel_id", json!("")),
         ("/channel_id", json!("a".repeat(513))),
+        (
+            "/endpoints/nyxid_callback_url",
+            json!(format!("{alias}/v1/callbacks/channel_fixture")),
+        ),
+        (
+            "/endpoints/custom_event_url",
+            json!(format!("{alias}/v1/channels/channel_fixture/events")),
+        ),
     ] {
         let mut broken = channel.clone();
         *broken.pointer_mut(path).unwrap() = wrong;

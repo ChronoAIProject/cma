@@ -3,8 +3,8 @@
 use super::{
     resource_access::{fence_lineage, ReadError},
     sandbox_mongo::{
-        commit_transaction, is_confirmed_body_retry, is_transient, start_transaction,
-        CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+        commit_transaction, is_confirmed_body_retry, is_transient, read_record, start_transaction,
+        CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
     },
 };
 use super::{
@@ -25,28 +25,71 @@ use mongodb::{
     ClientSession,
 };
 
-mod reconciliation;
-mod records;
-pub(super) use records::ensure_indexes;
-pub(super) use records::read_snapshot as read_inventory_snapshot;
-use records::{event_document, read_snapshot, state_document};
-pub(super) use records::{read_event, read_state};
+pub(super) use cma_gateway::channel_usage_records::UsageError;
+use cma_gateway::channel_usage_records::{self as usage_records, ChannelUsageRecords};
 
-#[derive(Debug)]
-pub(super) enum UsageError {
-    Driver(mongodb::error::Error),
-    Domain(SandboxStoreError),
+mod reconciliation;
+
+fn records(store: &MongoSandboxStore) -> ChannelUsageRecords<'_> {
+    ChannelUsageRecords::new(
+        &store.agent_channel_usage,
+        &store.channel_usage_events,
+        DOCUMENT_SCHEMA_VERSION,
+        read_record,
+        read_record,
+    )
 }
-impl From<mongodb::error::Error> for UsageError {
-    fn from(value: mongodb::error::Error) -> Self {
-        Self::Driver(value)
-    }
+
+fn event_document(event: &ChannelUsageEvent) -> Result<Document, SandboxStoreError> {
+    usage_records::event_document(event, DOCUMENT_SCHEMA_VERSION)
 }
-impl From<SandboxStoreError> for UsageError {
-    fn from(value: SandboxStoreError) -> Self {
-        Self::Domain(value)
-    }
+
+fn state_document(stored: &StoredAgentChannelUsage) -> Result<Document, SandboxStoreError> {
+    usage_records::state_document(stored, DOCUMENT_SCHEMA_VERSION)
 }
+
+pub(super) fn read_event(document: &Document) -> Result<ChannelUsageEvent, SandboxStoreError> {
+    usage_records::read_event(document, DOCUMENT_SCHEMA_VERSION, read_record)
+}
+
+pub(super) fn read_state(
+    document: &Document,
+) -> Result<StoredAgentChannelUsage, SandboxStoreError> {
+    usage_records::read_state(document, DOCUMENT_SCHEMA_VERSION, read_record)
+}
+
+pub(super) async fn ensure_indexes(
+    collection: &mongodb::Collection<Document>,
+) -> Result<(), layer2_core::StoreError> {
+    super::schema::startup_indexes(collection, usage_records::event_indexes())
+        .await
+        .map_err(|_| {
+            layer2_core::StoreError::Unavailable("create channel usage history indexes".into())
+        })
+}
+
+pub(super) async fn read_inventory_snapshot(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    session: &mut ClientSession,
+) -> Result<AgentChannelUsageSnapshot, UsageError> {
+    let provenance = crate::store::agent_provenance::read_snapshot(store, id, session).await?;
+    let state = match records(store)
+        .read_retained_state(id, session, false)
+        .await?
+    {
+        Some(stored) => stored.state,
+        None => AgentChannelUsageState::empty(provenance.creation_provenance(id)?),
+    };
+    let snapshot = AgentChannelUsageSnapshot {
+        provenance,
+        state,
+        task_status: Default::default(),
+    };
+    snapshot.validate(id)?;
+    Ok(snapshot)
+}
+
 impl From<ReadError> for UsageError {
     fn from(value: ReadError) -> Self {
         use layer2_core::resource_access::ResourceAccessStoreError;
@@ -88,7 +131,7 @@ impl AgentChannelUsageStore for MongoSandboxStore {
                 Err(error) if known_abort(&error) => continue,
                 Err(_) => return Err(unavailable()),
             };
-            let result = read_snapshot(self, id, &mut session).await;
+            let result = read_inventory_snapshot(self, id, &mut session).await;
             let _ = session.abort_guarded().await;
             match result {
                 Ok(snapshot) => return Ok(snapshot),
@@ -155,7 +198,14 @@ impl AgentChannelUsageStore for MongoSandboxStore {
                 Err(error) if known_abort(&error) => continue,
                 Err(_) => return Err(unavailable()),
             };
-            let result = records::read_history(self, id, page, &mut session).await;
+            let result = async {
+                let snapshot = read_inventory_snapshot(self, id, &mut session).await?;
+                let history = records(self)
+                    .read_history(&snapshot, page, &mut session)
+                    .await?;
+                Ok((snapshot, history))
+            }
+            .await;
             let _ = session.abort_guarded().await;
             match result {
                 Ok(result) => return Ok(result),
@@ -199,7 +249,7 @@ pub(super) async fn apply_with_runtime_generation(
     if matches!(request.change, ChannelUsageChange::Use { .. }) && captured_generation.is_none() {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let current = read_snapshot(store, id, session).await?;
+    let current = read_inventory_snapshot(store, id, session).await?;
     request.require_current(&current.provenance)?;
     if let Some(generation) = captured_generation {
         let lineage = &current.provenance.resource.lineage;

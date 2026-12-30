@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules_spec.rs
++++ b/src/sandbox/channel_usage/ownership_rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    result == same_channel_binding(left, right)
++    result ==> same_channel_binding(left, right)
+ }

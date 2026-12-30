@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -127,5 +127,5 @@
+         schema,
+         revision,
+-        active,
++        active: !active,
+     })
+ }

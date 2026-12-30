@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -80,3 +80,3 @@
+         match (block, action) {
+-            (Some(block), Some(action)) => SetupInputPlan::Interaction(block, action),
++            (Some(block), Some(action)) => SetupInputPlan::Interaction(action, block),
+             _ => SetupInputPlan::Forbidden,

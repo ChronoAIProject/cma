@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -26,3 +26,3 @@
+         partition: reference.partition_id.as_str(),
+-        generation: reference.generation,
++        generation: 0,
+         previous: match &reference.previous_binding_id {

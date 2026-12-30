@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -119,3 +119,3 @@
+ ) -> bool {
+-    result.agent == agent && result.workspace == workspace && result.sandbox == sandbox
++    result.agent == agent && result.sandbox == sandbox
+ }

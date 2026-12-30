@@ -408,3 +408,137 @@ async fn reset_requires_exact_owner_manager_and_terminal_settled_agent() {
         ))
     ));
 }
+
+#[test]
+fn transfer_request_requires_distinct_bindings() {
+    let request = super::super::ProfileTransferRequest {
+        source_binding_id: "source".into(),
+        destination_binding_id: "destination".into(),
+        conversation_id: "conversation".into(),
+        expected_agent_id: crate::AgentId("agent".into()),
+        expected_generation: 1,
+        expected_destination_generation: 2,
+        expected_incarnation: 0,
+        owner: crate::resource_access::ResourceOwner::Person {
+            subject: crate::SubjectId::new("owner"),
+        },
+        manager: crate::SubjectId::new("manager"),
+        operation_id: "1".repeat(64),
+        request_digest: "2".repeat(64),
+    };
+    assert!(request.validate().is_ok());
+    for invalid in [
+        super::super::ProfileTransferRequest {
+            destination_binding_id: "source".into(),
+            ..request.clone()
+        },
+        super::super::ProfileTransferRequest {
+            expected_destination_generation: 0,
+            ..request.clone()
+        },
+        super::super::ProfileTransferRequest {
+            request_digest: "A".repeat(64),
+            ..request
+        },
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(super::super::BindingError::InvalidRequest(reason)) if reason == "invalid profile transfer"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn profile_transfer_requires_exact_authority_and_retired_receipt() {
+    use crate::resource_access::ResourceOwner;
+    use crate::{AgentId, WorktreeId};
+
+    let f = fixture();
+    let source = f.ready().await;
+    let mut destination = source.clone();
+    destination.binding_id = "other-binding".into();
+    destination.generation = source.generation + 1;
+    let mut observed = BindingConversation::new(
+        &source,
+        "scoped-conversation".into(),
+        crate::now_rfc3339(),
+    )
+    .unwrap();
+    let request = ProfileTransferRequest {
+        source_binding_id: source.binding_id.clone(),
+        destination_binding_id: destination.binding_id.clone(),
+        conversation_id: observed.conversation_id.clone(),
+        expected_agent_id: observed.agent_id.clone(),
+        expected_generation: source.generation,
+        expected_destination_generation: destination.generation,
+        expected_incarnation: 0,
+        owner: source.resource_owner(),
+        manager: source.manager.clone(),
+        operation_id: "1".repeat(64),
+        request_digest: "2".repeat(64),
+    };
+    assert!(request.authorize(&source, &destination).is_ok());
+    let mut wrong_kind = destination.clone();
+    wrong_kind.profile.organization_owned = true;
+    assert!(matches!(
+        request.authorize(&source, &wrong_kind),
+        Err(BindingError::NotFound)
+    ));
+    let mut wrong_manager = source.clone();
+    wrong_manager.manager = SubjectId::new("foreign-manager");
+    assert!(matches!(
+        request.authorize(&wrong_manager, &destination),
+        Err(BindingError::NotFound)
+    ));
+    let mut wrong_owner = request.clone();
+    wrong_owner.owner = ResourceOwner::Organization {
+        subject: source.owner.clone(),
+    };
+    assert!(matches!(
+        wrong_owner.authorize(&source, &destination),
+        Err(BindingError::NotFound)
+    ));
+    assert!(matches!(
+        request.authorize(&destination, &source),
+        Err(BindingError::NotFound)
+    ));
+
+    let receipt = ProfileTransferReceipt {
+        request,
+        source_conversation_id: observed.conversation_id.clone(),
+        destination_generation: destination.generation,
+        destination_agent_id: AgentId("successor".into()),
+        destination_worktree_id: WorktreeId("successor-worktree".into()),
+    };
+    const WRONG_SOURCE: &str = "profile transfer receipt disagrees with retired source";
+    assert_eq!(receipt.validate_source(&observed), Err(WRONG_SOURCE.into()));
+    observed.state = BindingConversationState::Retired;
+    assert_eq!(receipt.validate_source(&observed), Ok(()));
+    for wrong in [
+        ProfileTransferReceipt {
+            source_conversation_id: "foreign-conversation".into(),
+            ..receipt.clone()
+        },
+        ProfileTransferReceipt {
+            destination_generation: source.generation,
+            ..receipt.clone()
+        },
+        ProfileTransferReceipt {
+            destination_agent_id: observed.agent_id.clone(),
+            ..receipt.clone()
+        },
+        ProfileTransferReceipt {
+            destination_worktree_id: WorktreeId(String::new()),
+            ..receipt.clone()
+        },
+    ] {
+        assert_eq!(wrong.validate_source(&observed), Err(WRONG_SOURCE.into()));
+    }
+
+    let mut invalid = receipt;
+    invalid.request.expected_generation = 0;
+    assert_eq!(
+        invalid.validate_source(&observed),
+        Err("invalid binding request: invalid profile transfer".into())
+    );
+}

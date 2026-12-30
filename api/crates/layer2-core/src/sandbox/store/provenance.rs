@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use crate::resource_access::{ResourceAccessSnapshot, ResourceTarget};
 use crate::AgentId;
 

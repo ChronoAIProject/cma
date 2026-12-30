@@ -1,0 +1,10 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -48,5 +48,5 @@
+ pub open spec fn context_lookup_rule(id: &str, observed_millis: i64, result: LiveContextLookup) -> bool {
+     (result.identity_field@, result.id@) == ("_id"@, id@)
+-        && (result.expiry_field@, result.expiry_operator@, result.observed_millis)
+-            == ("expires_at"@, "$gt"@, observed_millis)
++        && (result.expiry_field@, result.observed_millis)
++            == ("expires_at"@, observed_millis)
+ }

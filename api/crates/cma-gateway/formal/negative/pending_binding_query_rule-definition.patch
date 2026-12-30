@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules_spec.rs
++++ b/src/rules/binding_bson_rules_spec.rs
+@@ -13,3 +13,3 @@
+             &&& query.pending.0@ == "pending"@ && query.pending.1
+-            &&& query.sort.0@ == "_id"@ && query.sort.1 == 1
++            &&& query.sort.0@ == "_id"@
+             &&& (match (query.cursor, after) {

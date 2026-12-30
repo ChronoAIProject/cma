@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -11,3 +11,3 @@
+ pub fn expiration_milliseconds(seconds: i64) -> Option<i64> {
+-    seconds.checked_mul(1000)
++    seconds.checked_mul(100)
+ }

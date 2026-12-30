@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority_spec.rs
++++ b/src/rules/channel_authority_spec.rs
+@@ -9,5 +9,5 @@
+             &&& result.kind@ == "organization"@
+             &&& (result.header matches Some((header, value))
+-                && header@ == "X-CMAEG-Owner"@ && value@ == subject@)
++                && header@ == "X-CMAEG-Owner"@)
+         },
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -502,3 +502,3 @@
+ ) -> bool {
+-    binding_authority_start(creation_key).is_some() && (sandbox_endpoint || binding_endpoint)
++    binding_authority_start(creation_key).is_some() && (sandbox_endpoint && binding_endpoint)
+ }

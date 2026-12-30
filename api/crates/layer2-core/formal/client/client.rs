@@ -1,7 +1,20 @@
+mod binding_cases;
+mod readiness_cases;
+mod profile_transfer_cases;
+mod channel_ownership_cases;
+mod channel_read_cases;
+mod channel_validation_cases;
+mod channel_state_cases;
+mod channel_state_equality_cases;
+mod channel_active_cases;
+mod channel_event_cases;
+mod channel_history_cases;
+mod channel_actor_cases;
+mod channel_mutation_cases;
+mod channel_policy_cases;
 use layer2_core::guild_shares::launch::grant_rules::*;
 use vstd::prelude::*;
 
-mod binding_cases;
 
 include!("funding_client.rs");
 include!("lease_client.rs");

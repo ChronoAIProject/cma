@@ -1,0 +1,9 @@
+--- a/src/rules/setup_event_flow_spec.rs
++++ b/src/rules/setup_event_flow_spec.rs
+@@ -41,5 +41,5 @@
+ ) -> bool {
+     match result {
+-        Some(value) => payload_matches && super::audit::field_text(timestamp) == Some(value@),
++        Some(value) => payload_matches && timestamp is Some,
+         None => !payload_matches || timestamp is None,
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/history_rules.rs
++++ b/src/sandbox/channel_usage/history_rules.rs
+@@ -27,3 +27,3 @@
+     let (expected, cursor_row) = if remaining > u64::from(limit) {
+-        (u64::from(limit) + 1, Some(limit - 1))
++        (u64::from(limit) + 1, Some(limit))
+     } else {

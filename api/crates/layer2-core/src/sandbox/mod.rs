@@ -123,7 +123,10 @@ mod provenance_inventory;
 mod provenance_service;
 pub mod retirement_archive;
 pub mod reviewed_retirement;
-pub use provenance::{AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance};
+pub use cma_sandbox_domain::provenance_records::same_agent_creation_provenance;
+pub use provenance::{
+    AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance, AgentCreationProvenanceExt,
+};
 pub use provenance_inventory::{
     AgentProvenanceInventoryQuery, AgentProvenanceInventoryRow, AgentProvenanceInventoryService,
 };

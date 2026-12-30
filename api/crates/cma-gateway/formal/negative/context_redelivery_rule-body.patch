@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -49,3 +49,3 @@
+ pub fn retained_fields_match(channel: bool, conversation: bool, activity: bool) -> bool {
+-    channel && conversation && activity
++    channel && conversation
+ }

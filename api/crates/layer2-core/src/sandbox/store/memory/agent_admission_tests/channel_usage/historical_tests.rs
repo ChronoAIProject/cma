@@ -62,6 +62,20 @@ async fn channel_usage_historical_use_requires_exact_evidence_and_keeps_siblings
     assert_eq!(event.after.first_used_at.as_ref(), Some(&request.at));
     assert!(event.detached_at.is_none());
     assert_eq!(request.replay(event.clone()).unwrap(), event);
+    let mut changed_use = request.clone();
+    changed_use.change = ChannelUsageChange::Use {
+        binding_id: "sibling-binding".into(),
+    };
+    assert_eq!(
+        changed_use.replay(event.clone()).unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let mut changed_reason = request.clone();
+    changed_reason.reason = ChannelBindingChangeReason::AdministrativeIntervention;
+    assert_eq!(
+        changed_reason.replay(event.clone()).unwrap_err(),
+        SandboxStoreError::Conflict
+    );
     let mut invalid = event.clone();
     invalid.predecessor = None;
     assert!(invalid.validate().is_err());
@@ -78,6 +92,15 @@ async fn channel_usage_historical_use_requires_exact_evidence_and_keeps_siblings
         &original.provenance,
         &original.state,
         Some(binding.clone())
+    )
+    .is_err());
+    let mut wrong_identity = binding.clone();
+    wrong_identity.binding_id = "unrelated-binding".into();
+    assert!(plan_channel_usage(
+        &request,
+        &original.provenance,
+        &original.state,
+        Some(wrong_identity)
     )
     .is_err());
     let mut detached = request;
@@ -104,6 +127,19 @@ async fn channel_usage_rebind_detach_preserves_original_actor_and_before_after()
         subject: SubjectId::new("manager"),
         delegation_id: None,
     };
+    let mut foreign = reference("binding-one", 1, None);
+    foreign.partition_id = "different-partition".into();
+    assert!(matches!(
+        plan_retained_channel_detachment(
+            &attached.after,
+            &foreign,
+            &actor,
+            &"b".repeat(64),
+            ChannelBindingChangeReason::Rebind,
+            "2026-09-05T00:02:00Z",
+        ),
+        Err(SandboxStoreError::Conflict),
+    ));
     let detached = plan_retained_channel_detachment(
         &attached.after,
         &reference("binding-one", 1, None),

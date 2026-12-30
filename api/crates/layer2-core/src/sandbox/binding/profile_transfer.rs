@@ -1,7 +1,9 @@
 //! Exact transfer of a deleted partition between immutable profile bindings.
-use super::{
-    BindingConversation, BindingConversationState, BindingError, BindingService, ProviderBinding,
+use super::profile_transfer_rules::{
+    transfer_authority_allowed, transfer_receipt_matches, TransferBindingOwner,
+    TransferReceiptEvidence, TransferSource,
 };
+use super::{BindingConversation, BindingConversationState, BindingError, ProviderBinding};
 use crate::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
@@ -32,43 +34,46 @@ pub struct ProfileTransferReceipt {
 }
 
 impl ProfileTransferRequest {
+    // formal: core — Check the immutable transfer request shape. | profile_transfer_rules::transfer_request_valid
     pub fn validate(&self) -> Result<(), BindingError> {
-        if self.source_binding_id == self.destination_binding_id
-            || !super::model::valid_id(&self.source_binding_id, 1)
-            || !super::model::valid_id(&self.destination_binding_id, 1)
-            || !super::model::valid_id(&self.conversation_id, 8)
-            || self.expected_generation == 0
-            || self.expected_destination_generation == 0
-            || self.expected_agent_id.as_str().is_empty()
-            || self.expected_agent_id.as_str().len() > 128
-            || self.manager.as_str().is_empty()
-            || [&self.operation_id, &self.request_digest]
-                .into_iter()
-                .any(|hash| {
-                    hash.len() != 64
-                        || !hash
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
-        {
+        if !super::profile_transfer_rules::transfer_request_valid(
+            super::profile_transfer_rules::TransferRequestEvidence {
+                source: &self.source_binding_id,
+                destination: &self.destination_binding_id,
+                conversation: &self.conversation_id,
+                source_generation: self.expected_generation,
+                destination_generation: self.expected_destination_generation,
+                agent: self.expected_agent_id.as_str(),
+                manager: self.manager.as_str(),
+                operation_id: &self.operation_id,
+                request_digest: &self.request_digest,
+            },
+        ) {
             return Err(BindingError::InvalidRequest(
                 "invalid profile transfer".into(),
             ));
         }
         Ok(())
     }
+    // formal: core — Require both exact owner kinds, bindings and managers. | profile_transfer_rules::transfer_authority_allowed
     pub fn authorize(
         &self,
         source: &ProviderBinding,
         destination: &ProviderBinding,
     ) -> Result<(), BindingError> {
-        if source.binding_id != self.source_binding_id
-            || destination.binding_id != self.destination_binding_id
-            || source.manager != self.manager
-            || destination.manager != self.manager
-            || source.resource_owner() != self.owner
-            || destination.resource_owner() != self.owner
-        {
+        let (owner, organization_owned) = match &self.owner {
+            ResourceOwner::Person { subject } => (subject, false),
+            ResourceOwner::Organization { subject } => (subject, true),
+        };
+        if !transfer_authority_allowed(
+            &self.source_binding_id,
+            &self.destination_binding_id,
+            self.manager.as_str(),
+            owner.as_str(),
+            organization_owned,
+            transfer_binding_owner(source),
+            transfer_binding_owner(destination),
+        ) {
             return Err(BindingError::NotFound);
         }
         Ok(())
@@ -76,40 +81,44 @@ impl ProfileTransferRequest {
 }
 
 impl ProfileTransferReceipt {
+    // formal: core — Validate the request before matching the retained source and successor. | profile_transfer_rules::{transfer_request_valid, transfer_receipt_matches}
     pub fn validate_source(&self, source: &BindingConversation) -> Result<(), String> {
         self.request.validate().map_err(|error| error.to_string())?;
         let owner = match &self.request.owner {
             ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject,
         };
-        if owner != &source.owner
-            || self.request.source_binding_id != source.binding_id
-            || self.request.expected_generation != source.generation
-            || self.request.expected_agent_id != source.agent_id
-            || self.source_conversation_id != source.conversation_id
-            || source.state != BindingConversationState::Retired
-            || self.destination_generation != self.request.expected_destination_generation
-            || self.destination_agent_id == source.agent_id
-            || self.destination_agent_id.as_str().is_empty()
-            || self.destination_worktree_id.as_str().is_empty()
-        {
+        if !transfer_receipt_matches(
+            TransferReceiptEvidence {
+                requested_owner: owner.as_str(),
+                requested_source: &self.request.source_binding_id,
+                requested_source_generation: self.request.expected_generation,
+                requested_source_agent: self.request.expected_agent_id.as_str(),
+                recorded_source_conversation: &self.source_conversation_id,
+                requested_destination_generation: self.request.expected_destination_generation,
+                destination_generation: self.destination_generation,
+                destination_agent: self.destination_agent_id.as_str(),
+                destination_worktree: self.destination_worktree_id.as_str(),
+            },
+            TransferSource {
+                owner: source.owner.as_str(),
+                binding: &source.binding_id,
+                generation: source.generation,
+                agent: source.agent_id.as_str(),
+                conversation: &source.conversation_id,
+                retired: source.state == BindingConversationState::Retired,
+            },
+        ) {
             return Err("profile transfer receipt disagrees with retired source".into());
         }
         Ok(())
     }
 }
 
-impl BindingService {
-    pub async fn transfer_profile_conversation(
-        &self,
-        caller: &crate::Caller,
-        mut request: ProfileTransferRequest,
-        enabled: bool,
-    ) -> Result<ProfileTransferReceipt, BindingError> {
-        super::service::require(caller)?;
-        request.manager = caller.subject.clone();
-        request.validate()?;
-        self.store
-            .transfer_profile_conversation(request, enabled)
-            .await
+fn transfer_binding_owner(binding: &ProviderBinding) -> TransferBindingOwner<'_> {
+    TransferBindingOwner {
+        binding: &binding.binding_id,
+        manager: binding.manager.as_str(),
+        owner: binding.owner.as_str(),
+        organization_owned: binding.profile.organization_owned,
     }
 }

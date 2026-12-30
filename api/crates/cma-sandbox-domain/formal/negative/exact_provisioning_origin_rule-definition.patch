@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison_spec.rs
++++ b/src/provenance_records/comparison_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn exact_provisioning_origin_rule(left: &AgentOrigin, right: &AgentOrigin, result: bool) -> bool {
+-    result == (provisioning_evidence(left) == provisioning_evidence(right))
++    (provisioning_evidence(left) == provisioning_evidence(right)) ==> result
+ }

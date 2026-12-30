@@ -1,0 +1,6 @@
+--- a/src/sandbox/binding/profile_transfer_rules.rs
++++ b/src/sandbox/binding/profile_transfer_rules.rs
+@@ -30,3 +30,2 @@
+         && facts.source_generation != 0
+-        && facts.destination_generation != 0
+         && !agent.is_empty()

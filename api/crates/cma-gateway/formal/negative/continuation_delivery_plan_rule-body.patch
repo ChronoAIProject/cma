@@ -1,0 +1,9 @@
+--- a/src/rules/continuation_delivery.rs
++++ b/src/rules/continuation_delivery.rs
+@@ -27,5 +27,5 @@
+     ContinuationDelivery {
+         target_prefix: "/v1/reply-targets/",
+-        target,
++        target: text,
+         target_suffix: "/messages",
+         idempotency_header: "idempotency-key",

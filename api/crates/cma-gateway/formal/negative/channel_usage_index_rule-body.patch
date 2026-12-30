@@ -1,0 +1,8 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -42,4 +42,4 @@
+     schema == Some(expected_schema)
+         && revision == Some(expected_revision)
+-        && active == expected_active
++        && active == active
+ }

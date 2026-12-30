@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority_spec.rs
++++ b/src/rules/channel_authority_spec.rs
+@@ -42,5 +42,5 @@
+         ChannelRoute::Relay(route) => connection is None
+             && (relay matches Some(source) && allowed(source) && route == source.route),
+-        ChannelRoute::Refused => connection is None && !(relay matches Some(source) && allowed(source)),
++        ChannelRoute::Refused => connection is None,
+     }
+ }

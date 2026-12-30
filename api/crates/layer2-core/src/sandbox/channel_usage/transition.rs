@@ -37,11 +37,16 @@ impl ChannelUsageMutation {
     }
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !digest(&self.key_sha256)
-            || !valid_actor(&self.actor)
-            || self.expected_revision >= i64::MAX as u64
-            || !ordered(&self.creation.agent_created_at, &self.at)
-            || self.policy_fence.sandbox_id != self.creation.sandbox_id
-            || self.policy_fence.sandbox_created_at != self.creation.sandbox_created_at
+            || !actor_rules::valid_actor(&self.actor)
+            || !mutation_rules::channel_mutation_evidence(mutation_rules::ChannelMutationEvidence {
+                expected_revision: self.expected_revision,
+                agent_created_at: crate::seconds_from_rfc3339(&self.creation.agent_created_at),
+                occurred_at: crate::seconds_from_rfc3339(&self.at),
+                creation_sandbox: self.creation.sandbox_id.as_str(),
+                creation_sandbox_time: &self.creation.sandbox_created_at,
+                fence_sandbox: self.policy_fence.sandbox_id.as_str(),
+                fence_sandbox_time: &self.policy_fence.sandbox_created_at,
+            })
         {
             return Err(invalid());
         }
@@ -52,8 +57,18 @@ impl ChannelUsageMutation {
         snapshot: &AgentProvenanceSnapshot,
     ) -> Result<(), SandboxStoreError> {
         self.validate()?;
-        if snapshot.creation_provenance(&self.creation.agent_id)? != self.creation
-            || snapshot.resource.fence() != self.policy_fence
+        if !same_agent_creation_provenance(
+            &snapshot.creation_provenance(&self.creation.agent_id)?,
+            &self.creation,
+        )
+            || !policy_rules::same_channel_policy_fence(
+                observe_channel_policy(&snapshot.resource),
+                policy_rules::ChannelPolicyFence {
+                    sandbox: self.policy_fence.sandbox_id.as_str(),
+                    created_at: &self.policy_fence.sandbox_created_at,
+                    revision: Some(self.policy_fence.policy_revision),
+                },
+            )
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -63,11 +78,11 @@ impl ChannelUsageMutation {
         event.validate()?;
         if event.operation_id != self.operation_id()
             || event.fingerprint != self.fingerprint()
-            || event.before.creation != self.creation
+            || !same_agent_creation_provenance(&event.before.creation, &self.creation)
             || event.before.revision != self.expected_revision
-            || event.actor != self.actor
-            || event.change != self.change
-            || event.reason != self.reason
+            || !actor_rules::same_channel_actor(&event.actor, &self.actor)
+            || !event_rules::same_channel_change(&event.change, &self.change)
+            || !event_rules::same_channel_reason(event.reason, self.reason)
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -94,7 +109,9 @@ pub fn plan_channel_usage(
         return Err(SandboxStoreError::Conflict);
     }
     before.validate()?;
-    if before.creation != request.creation || before.revision != request.expected_revision {
+    if !same_agent_creation_provenance(&before.creation, &request.creation)
+        || before.revision != request.expected_revision
+     {
         return Err(SandboxStoreError::Conflict);
     }
     let after = apply(
@@ -109,11 +126,8 @@ pub fn plan_channel_usage(
         fingerprint: request.fingerprint(),
         actor: request.actor.clone(),
         at: request.at.clone(),
-        detached_at: matches!(
-            request.change,
-            ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. }
-        )
-        .then(|| request.at.clone()),
+        detached_at: event_rules::channel_detached_time(&request.change, &request.at)
+            .map(str::to_owned),
         reason: request.reason,
         change: request.change.clone(),
         predecessor,
@@ -142,71 +156,49 @@ pub(super) fn apply(
         return Err(invalid());
     }
     let mut after = before.clone();
-    after.revision = before
-        .revision
-        .checked_add(1)
-        .filter(|n| *n <= i64::MAX as u64)
-        .ok_or(SandboxStoreError::Conflict)?;
+    after.revision =
+        event_rules::channel_next_revision(before.revision).ok_or(SandboxStoreError::Conflict)?;
     after.last_changed_at = Some(at.into());
     match change {
         ChannelUsageChange::Attach { binding } | ChannelUsageChange::Replace { binding, .. } => {
             binding.validate()?;
-            match (binding.previous_binding_id.as_ref(), predecessor) {
-                (None, None) => {}
-                (Some(id), Some(previous))
-                    if id == &previous.binding_id
-                        && binding.bridge_id == previous.bridge_id
-                        && binding.partition_id == previous.partition_id
-                        && previous.generation.checked_add(1) == Some(binding.generation) => {}
-                _ => return Err(SandboxStoreError::Conflict),
+            if !ownership_rules::channel_predecessor_matches(
+                binding.identity(),
+                predecessor.map(ChannelBindingReference::identity),
+            ) {
+                return Err(SandboxStoreError::Conflict);
             }
             if let Some(previous) = predecessor {
                 previous.validate()?;
             }
-            if after
-                .active_bindings
-                .iter()
-                .any(|b| b.reference.binding_id == binding.binding_id)
-            {
+            let mut active = before.binding_identities();
+            if ownership_rules::active_channel_position(&active, &binding.binding_id).is_some() {
                 return Err(SandboxStoreError::Conflict);
+            }
+            if !event_rules::channel_change_reason(change, reason) {
+                return Err(invalid());
             }
             if let ChannelUsageChange::Replace {
                 before_binding_id, ..
             } = change
             {
-                if !matches!(
-                    reason,
-                    ChannelBindingChangeReason::Reset
-                        | ChannelBindingChangeReason::Rebind
-                        | ChannelBindingChangeReason::AdministrativeIntervention
-                ) || binding.previous_binding_id.as_ref() != Some(before_binding_id)
-                {
-                    return Err(invalid());
-                }
-                let position = after
-                    .active_bindings
-                    .iter()
-                    .position(|b| &b.reference.binding_id == before_binding_id)
+                let position = ownership_rules::active_channel_position(&active, before_binding_id)
                     .ok_or(SandboxStoreError::Conflict)?;
-                if predecessor != Some(&after.active_bindings[position].reference) {
+                if !predecessor.is_some_and(|previous| {
+                    ownership_rules::exact_channel_binding(
+                        previous.identity(),
+                        after.active_bindings[position].reference.identity(),
+                    )
+                }) {
                     return Err(SandboxStoreError::Conflict);
                 }
                 after.active_bindings.remove(position);
-            } else if !matches!(
-                reason,
-                ChannelBindingChangeReason::Attachment
-                    | ChannelBindingChangeReason::AdministrativeIntervention
-            ) {
-                return Err(invalid());
+                active.remove(position);
             }
-            if after.active_bindings.len() >= MAX_ACTIVE_CHANNEL_BINDINGS {
-                return Err(invalid());
-            }
-            if after.active_bindings.iter().any(|b| {
-                b.reference.bridge_id == binding.bridge_id
-                    && b.reference.partition_id == binding.partition_id
-            }) {
-                return Err(SandboxStoreError::Conflict);
+            match active_rules::channel_insertion(&active, binding.identity()) {
+                active_rules::ChannelInsertion::Full => return Err(invalid()),
+                active_rules::ChannelInsertion::Occupied => return Err(SandboxStoreError::Conflict),
+                active_rules::ChannelInsertion::Available => {}
             }
             after.active_bindings.push(ActiveChannelBinding {
                 reference: binding.clone(),
@@ -216,17 +208,17 @@ pub(super) fn apply(
             });
         }
         ChannelUsageChange::Use { binding_id } | ChannelUsageChange::Detach { binding_id } => {
-            if !opaque(binding_id) {
+            if !validation_rules::retained_channel_identifier(binding_id) {
                 return Err(invalid());
             }
-            let position = after
-                .active_bindings
-                .iter()
-                .position(|b| &b.reference.binding_id == binding_id);
+            let position = ownership_rules::active_channel_position(
+                &after.binding_identities(),
+                binding_id,
+            );
+            if !event_rules::channel_change_reason(change, reason) {
+                return Err(invalid());
+            }
             if matches!(change, ChannelUsageChange::Use { .. }) {
-                if reason != ChannelBindingChangeReason::AcceptedCommand {
-                    return Err(invalid());
-                }
                 if let Some(position) = position {
                     if predecessor.is_some() {
                         return Err(invalid());
@@ -247,15 +239,6 @@ pub(super) fn apply(
                 after.first_used_at.get_or_insert(at.into());
                 after.last_used_at = Some(at.into());
             } else {
-                if !matches!(
-                    reason,
-                    ChannelBindingChangeReason::Detachment
-                        | ChannelBindingChangeReason::Reset
-                        | ChannelBindingChangeReason::Rebind
-                        | ChannelBindingChangeReason::AdministrativeIntervention
-                ) {
-                    return Err(invalid());
-                }
                 if predecessor.is_some() {
                     return Err(invalid());
                 }

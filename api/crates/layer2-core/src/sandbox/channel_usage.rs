@@ -4,42 +4,71 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::resource_access::{ResourceActor, ResourcePolicyFence};
+use crate::resource_access::{ResourceAccessSnapshot, ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
-use crate::sandbox::AgentCreationProvenance;
+use crate::sandbox::{same_agent_creation_provenance, AgentCreationProvenance};
 
+mod active_rules;
+mod actor_rules;
 mod detachment;
+mod event_rules;
+pub(super) mod history_rules;
+mod mutation_rules;
+mod ownership_rules;
+mod policy_rules;
+mod read_rules;
 mod service;
+mod state_rules;
+pub(super) mod state_equality;
 mod transition;
+mod types;
+mod validation_rules;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/active_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/actor_exports_spec.rs");
+
 pub use detachment::plan_retained_channel_detachment;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/event_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/history_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/mutation_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/ownership_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/policy_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/read_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/validation_exports_spec.rs");
 pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
+pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/state_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/state_equality_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
+pub use types::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
 
-pub const MAX_ACTIVE_CHANNEL_BINDINGS: usize = 16;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ChannelBindingReference {
-    pub binding_id: String,
-    pub bridge_id: String,
-    pub partition_id: String,
-    pub generation: u64,
-    pub previous_binding_id: Option<String>,
+// formal: no decision — Borrow the Sandbox ID, creation time and optional policy revision.
+fn observe_channel_policy(snapshot: &ResourceAccessSnapshot) -> policy_rules::ChannelPolicyFence<'_> {
+    policy_rules::ChannelPolicyFence {
+        sandbox: snapshot.lineage.sandbox.id.as_str(),
+        created_at: &snapshot.lineage.sandbox.created_at,
+        revision: snapshot.policy.as_ref().map(|policy| policy.revision),
+    }
 }
 
 impl ChannelBindingReference {
+    // formal: core — Borrow all five binding fields through the verified projection. | sandbox::channel_usage::ownership_rules::channel_binding_identity
+    fn identity(&self) -> ownership_rules::ChannelBindingIdentity<'_> {
+        ownership_rules::channel_binding_identity(self)
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !opaque(&self.binding_id)
-            || !opaque(&self.bridge_id)
-            || !opaque(&self.partition_id)
-            || self.generation == 0
-            || self.generation > i64::MAX as u64
-            || self
-                .previous_binding_id
-                .as_ref()
-                .is_some_and(|id| !opaque(id) || id == &self.binding_id)
-            || (self.generation == 1) != self.previous_binding_id.is_none()
-        {
+        if !validation_rules::retained_channel_reference(self.identity()) {
             return Err(invalid());
         }
         Ok(())
@@ -79,6 +108,51 @@ pub struct AgentChannelUsageState {
 }
 
 impl AgentChannelUsageState {
+    // formal: no decision — Borrow the retained state fields outside the creation provenance record.
+    fn retained_fields<'a>(
+        &'a self,
+        active: &'a [state_equality::ChannelActiveEntry<'a>],
+    ) -> state_equality::ChannelStateFields<'a> {
+        state_equality::ChannelStateFields {
+            schema_version: self.schema_version,
+            revision: self.revision,
+            active,
+            first_used_at: self.first_used_at.as_deref(),
+            last_used_at: self.last_used_at.as_deref(),
+            last_changed_at: self.last_changed_at.as_deref(),
+        }
+    }
+
+    // formal: no decision — Borrow each active binding and its three timestamps in their retained order.
+    fn retained_active(&self) -> Vec<state_equality::ChannelActiveEntry<'_>> {
+        self.active_bindings
+            .iter()
+            .map(|binding| state_equality::ChannelActiveEntry {
+                reference: binding.reference.identity(),
+                attached_at: &binding.attached_at,
+                first_used_at: binding.first_used_at.as_deref(),
+                last_used_at: binding.last_used_at.as_deref(),
+            })
+            .collect()
+    }
+
+    // formal: core — Compare canonical creation provenance and all ordered state fields. | sandbox::channel_usage::state_equality::same_channel_state
+    pub(in crate::sandbox) fn same_retained_state(&self, other: &Self) -> bool {
+        same_agent_creation_provenance(&self.creation, &other.creation)
+            && state_equality::same_channel_state(
+                self.retained_fields(&self.retained_active()),
+                other.retained_fields(&other.retained_active()),
+            )
+    }
+
+    // formal: no decision — Preserve the order and every field of the retained reference list.
+    fn binding_identities(&self) -> Vec<ownership_rules::ChannelBindingIdentity<'_>> {
+        self.active_bindings
+            .iter()
+            .map(|active| active.reference.identity())
+            .collect()
+    }
+
     pub fn empty(creation: AgentCreationProvenance) -> Self {
         Self {
             schema_version: 1,
@@ -92,28 +166,29 @@ impl AgentChannelUsageState {
     }
 
     pub fn summary(&self) -> ChannelUsageSummary {
+        let (active, has_history) =
+            state_rules::channel_state_flags(self.revision, self.active_bindings.len());
         ChannelUsageSummary {
-            active: !self.active_bindings.is_empty(),
-            has_history: self.revision > 0,
+            active,
+            has_history,
             first_used_at: self.first_used_at.clone(),
             last_used_at: self.last_used_at.clone(),
         }
     }
 
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.schema_version != 1
-            || self.revision > i64::MAX as u64
-            || self.active_bindings.len() > MAX_ACTIVE_CHANNEL_BINDINGS
-            || (self.revision == 0) != self.last_changed_at.is_none()
-            || (self.revision == 0
-                && (!self.active_bindings.is_empty() || self.first_used_at.is_some()))
-            || !ordered_usage(
-                &self.first_used_at,
-                &self.last_used_at,
-                &self.creation.agent_created_at,
-                self.last_changed_at.as_deref(),
-            )
-        {
+        if !state_rules::channel_state_header(
+            self.schema_version,
+            self.revision,
+            self.active_bindings.len(),
+            self.first_used_at.is_some(),
+            self.last_changed_at.is_some(),
+        ) || !ordered_usage(
+            &self.first_used_at,
+            &self.last_used_at,
+            &self.creation.agent_created_at,
+            self.last_changed_at.as_deref(),
+        ) {
             return Err(corrupt());
         }
         if self
@@ -123,74 +198,31 @@ impl AgentChannelUsageState {
         {
             return Err(corrupt());
         }
-        let mut ids = std::collections::HashSet::new();
+        let decode = crate::seconds_from_rfc3339;
+        let creation = decode(&self.creation.agent_created_at);
+        let changed = self.last_changed_at.as_deref().and_then(decode);
+        let aggregate_first = self.first_used_at.as_deref().and_then(decode);
+        let aggregate_last = self.last_used_at.as_deref().and_then(decode);
+        let mut seen = Vec::with_capacity(self.active_bindings.len());
         for binding in &self.active_bindings {
             binding.reference.validate().map_err(|_| corrupt())?;
-            if !ids.insert(&binding.reference.binding_id)
-                || !ordered(&self.creation.agent_created_at, &binding.attached_at)
-                || !ordered_usage(
-                    &binding.first_used_at,
-                    &binding.last_used_at,
-                    &binding.attached_at,
-                    self.last_changed_at.as_deref(),
-                )
-                || self
-                    .last_changed_at
-                    .as_ref()
-                    .is_none_or(|last| !ordered(&binding.attached_at, last))
-                || binding.first_used_at.as_ref().is_some_and(|first| {
-                    self.first_used_at
-                        .as_ref()
-                        .is_none_or(|all| !ordered(all, first))
-                })
-                || binding.last_used_at.as_ref().is_some_and(|last| {
-                    self.last_used_at
-                        .as_ref()
-                        .is_none_or(|all| !ordered(last, all))
+            let id = binding.reference.binding_id.as_str();
+            if !active_rules::active_channel_id_absent(&seen, id)
+                || !active_rules::active_channel_timeline(active_rules::ActiveChannelTimes {
+                    creation,
+                    changed,
+                    attached: decode(&binding.attached_at),
+                    first: binding.first_used_at.as_deref().map(decode),
+                    last: binding.last_used_at.as_deref().map(decode),
+                    aggregate_first,
+                    aggregate_last,
                 })
             {
                 return Err(corrupt());
             }
+            seen.push(id);
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChannelBindingChangeReason {
-    Attachment,
-    Detachment,
-    Reset,
-    Rebind,
-    AdministrativeIntervention,
-    AcceptedCommand,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ChannelUsageChange {
-    Attach {
-        binding: ChannelBindingReference,
-    },
-    Use {
-        binding_id: String,
-    },
-    Detach {
-        binding_id: String,
-    },
-    Replace {
-        before_binding_id: String,
-        binding: ChannelBindingReference,
-    },
-}
-
-impl ChannelUsageChange {
-    pub fn introduced_binding(&self) -> Option<&ChannelBindingReference> {
-        match self {
-            Self::Attach { binding } | Self::Replace { binding, .. } => Some(binding),
-            _ => None,
-        }
     }
 }
 
@@ -216,15 +248,36 @@ pub struct ChannelUsageEvent {
 }
 
 impl ChannelUsageEvent {
+    // formal: no decision — Borrow every text field and the optional predecessor of this receipt.
+    fn retained_event_fields(&self) -> state_equality::ChannelEventFields<'_> {
+        state_equality::ChannelEventFields {
+            operation: &self.operation_id,
+            fingerprint: &self.fingerprint,
+            at: &self.at,
+            detached_at: self.detached_at.as_deref(),
+            predecessor: self.predecessor.as_ref().map(ChannelBindingReference::identity),
+        }
+    }
+
+    // formal: core — Compare exact receipt fields, actor, reason, change, and both retained states. | sandbox::channel_usage::state_equality::same_channel_event_fields
+    pub fn same_retained_event(&self, other: &Self) -> bool {
+        state_equality::same_channel_event_fields(
+            self.retained_event_fields(),
+            other.retained_event_fields(),
+        )
+            && actor_rules::same_channel_actor(&self.actor, &other.actor)
+            && event_rules::same_channel_reason(self.reason, other.reason)
+            && event_rules::same_channel_change(&self.change, &other.change)
+            && self.before.same_retained_state(&other.before)
+            && self.after.same_retained_state(&other.after)
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !digest(&self.operation_id) || !digest(&self.fingerprint) {
             return Err(corrupt());
         }
-        let detached = matches!(
-            self.change,
-            ChannelUsageChange::Detach { .. } | ChannelUsageChange::Replace { .. }
-        );
-        if self.detached_at.as_deref() != detached.then_some(self.at.as_str()) {
+        if self.detached_at.as_deref() != event_rules::channel_detached_time(&self.change, &self.at)
+        {
             return Err(corrupt());
         }
         if self.fingerprint
@@ -249,28 +302,38 @@ impl ChannelUsageEvent {
             self.predecessor.as_ref(),
         )
         .map_err(|_| corrupt())?;
-        if after != self.after || !valid_actor(&self.actor) {
+        if !after.same_retained_state(&self.after) || !actor_rules::valid_actor(&self.actor) {
             return Err(corrupt());
         }
         if let ResourceActor::Channel { bridge_id, .. } = &self.actor {
-            let binding = match &self.change {
-                ChannelUsageChange::Attach { binding }
-                | ChannelUsageChange::Replace { binding, .. } => Some(binding),
-                ChannelUsageChange::Use { binding_id }
-                | ChannelUsageChange::Detach { binding_id } => self
-                    .before
-                    .active_bindings
-                    .iter()
-                    .find(|active| &active.reference.binding_id == binding_id)
-                    .map(|active| &active.reference)
-                    .or_else(|| {
-                        matches!(self.change, ChannelUsageChange::Use { .. })
-                            .then_some(self.predecessor.as_ref())
-                            .flatten()
-                            .filter(|binding| &binding.binding_id == binding_id)
-                    }),
+            use ownership_rules::{
+                channel_actor_owns_introduced, channel_actor_owns_target, ChannelExistingAction,
             };
-            if binding.is_none_or(|binding| &binding.bridge_id != bridge_id) {
+            let owns = match &self.change {
+                ChannelUsageChange::Attach { binding }
+                | ChannelUsageChange::Replace { binding, .. } => {
+                    channel_actor_owns_introduced(bridge_id, binding.identity())
+                }
+                ChannelUsageChange::Use { binding_id } => channel_actor_owns_target(
+                    bridge_id,
+                    binding_id,
+                    ChannelExistingAction::Use,
+                    &self.before.binding_identities(),
+                    self.predecessor
+                        .as_ref()
+                        .map(ChannelBindingReference::identity),
+                ),
+                ChannelUsageChange::Detach { binding_id } => channel_actor_owns_target(
+                    bridge_id,
+                    binding_id,
+                    ChannelExistingAction::Detach,
+                    &self.before.binding_identities(),
+                    self.predecessor
+                        .as_ref()
+                        .map(ChannelBindingReference::identity),
+                ),
+            };
+            if !owns {
                 return Err(corrupt());
             }
         }
@@ -291,50 +354,20 @@ pub struct StoredAgentChannelUsage {
 impl StoredAgentChannelUsage {
     pub fn validate_latest(&self, event: &ChannelUsageEvent) -> Result<(), SandboxStoreError> {
         event.validate()?;
-        if self.state != event.after || self.latest_event_digest != event.digest() {
+        if !self.state.same_retained_state(&event.after)
+            || self.latest_event_digest != event.digest()
+        {
             return Err(corrupt());
         }
         Ok(())
     }
 }
 
-fn valid_actor(actor: &ResourceActor) -> bool {
-    match actor {
-        ResourceActor::Human { subject } => bounded(subject.as_str()),
-        ResourceActor::Api {
-            subject,
-            delegation_id,
-        } => bounded(subject.as_str()) && delegation_id.as_ref().is_none_or(|id| bounded(id)),
-        ResourceActor::Channel {
-            bridge_id,
-            grant_id,
-            platform,
-            chat_id,
-            sender_id,
-        } => [bridge_id, grant_id, platform, chat_id, sender_id]
-            .into_iter()
-            .all(|s| bounded(s)),
-        ResourceActor::Trigger { .. } => false,
-    }
-}
-fn bounded(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
-fn opaque(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-.:".contains(&c))
-}
 fn ordered(first: &str, last: &str) -> bool {
-    match (
+    state_rules::channel_timestamp_order(
         crate::seconds_from_rfc3339(first),
         crate::seconds_from_rfc3339(last),
-    ) {
-        (Some(a), Some(b)) => a <= b,
-        _ => false,
-    }
+    )
 }
 fn ordered_usage(
     first: &Option<String>,
@@ -342,14 +375,15 @@ fn ordered_usage(
     start: &str,
     end: Option<&str>,
 ) -> bool {
-    match (first, last) {
-        (None, None) => true,
-        (Some(a), Some(b)) => {
-            ordered(start, a) && ordered(a, b) && end.is_some_and(|end| ordered(b, end))
-        }
-        _ => false,
-    }
+    let decode = crate::seconds_from_rfc3339;
+    state_rules::channel_usage_window_order(
+        first.as_deref().map(decode),
+        last.as_deref().map(decode),
+        decode(start),
+        end.and_then(decode),
+    )
 }
+
 fn digest(value: &str) -> bool {
     value.len() == 64
         && value

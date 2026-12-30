@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/validation_rules_spec.rs
++++ b/src/sandbox/channel_usage/validation_rules_spec.rs
+@@ -28,7 +28,7 @@
+             && id@ != reference.binding@,
+         None => reference.generation == 1,
+     };
+-    result == (identifiers && 1 <= reference.generation <= i64::MAX && lineage)
++    result ==> (identifiers && 1 <= reference.generation <= i64::MAX && lineage)
+ }
+
+ }

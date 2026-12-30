@@ -114,21 +114,7 @@ impl AgentStopReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentOrigin {
-    Manual,
-    Lifecycle {
-        operation_id: String,
-    },
-    WorkspaceProfile {
-        index: u16,
-    },
-    Trigger {
-        trigger_id: String,
-        launch_id: String,
-    },
-}
+pub use cma_sandbox_domain::provenance_records::AgentOrigin;
 
 pub(crate) fn profile_agent_creation_key(workspace_id: &WorkspaceId, index: u16) -> String {
     format!("workspace-profile:{workspace_id}:{index}")

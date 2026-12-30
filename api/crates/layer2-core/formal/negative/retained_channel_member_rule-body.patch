@@ -1,0 +1,9 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -64,5 +64,5 @@
+     ))]
+     while index < active.len() {
+-        if exact_channel_binding(active[index], expected) {
++        if active[index].binding == expected.binding {
+             return true;
+         }

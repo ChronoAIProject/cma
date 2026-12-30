@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -17,3 +17,3 @@
+ pub fn context_is_future(expiry: i64, now: i64) -> bool {
+-    expiry > now
++    expiry >= now
+ }

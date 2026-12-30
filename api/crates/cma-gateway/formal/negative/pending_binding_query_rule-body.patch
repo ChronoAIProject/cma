@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -61,3 +61,3 @@
+     let cursor = match after {
+-        Some(id) => Some(Field("_id", Field("$gt", id))),
++        Some(id) => Some(Field("_id", Field("$gte", id))),
+         None => None,

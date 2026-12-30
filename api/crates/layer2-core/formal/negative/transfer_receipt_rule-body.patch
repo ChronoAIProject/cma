@@ -1,0 +1,7 @@
+--- a/src/sandbox/binding/profile_transfer_rules.rs
++++ b/src/sandbox/binding/profile_transfer_rules.rs
+@@ -104,3 +104,3 @@
+         && receipt.recorded_source_conversation == source.conversation
+-        && source.retired
++        && !source.retired
+         && receipt.requested_destination_generation == receipt.destination_generation

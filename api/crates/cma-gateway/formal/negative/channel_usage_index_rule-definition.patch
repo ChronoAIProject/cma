@@ -1,0 +1,9 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -23,5 +23,5 @@
+     active: Option<bool>, expected_active: Option<bool>, result: bool,
+ ) -> bool {
+-    result <==> (schema == Some(expected_schema)
++    result ==> (schema == Some(expected_schema)
+         && revision == Some(expected_revision) && active == expected_active)
+ }

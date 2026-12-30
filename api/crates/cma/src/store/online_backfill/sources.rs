@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use super::super::{
     agent_access_tools::{AccessRecordAuthority, MongoAgentAccessToolSource},
     agent_control_transaction::restart::plan::{PinnedRestartDispatch, SETTLED_RESTART_DISPATCH},

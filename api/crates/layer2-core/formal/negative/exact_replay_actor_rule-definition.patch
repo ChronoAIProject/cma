@@ -1,0 +1,13 @@
+--- a/src/sandbox/channel_usage/actor_rules_spec.rs
++++ b/src/sandbox/channel_usage/actor_rules_spec.rs
+@@ -46,3 +46,3 @@
+
+-    result == match (left, right) {
++    let equal = match (left, right) {
+         (Human { subject: a }, Human { subject: b }) => a.0@ == b.0@,
+@@ -57,3 +57,4 @@
+         _ => false,
+-    }
++    };
++    equal ==> result
+ }

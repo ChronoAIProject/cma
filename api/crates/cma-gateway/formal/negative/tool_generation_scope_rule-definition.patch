@@ -1,0 +1,10 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -313,6 +313,5 @@
+     match result {
+         None => generation > i64::MAX as u64,
+-        Some((parent, bson, selected)) => parent@ == binding@ && bson as int == generation as int
+-            && selected@ == agent@,
++        Some((parent, bson, selected)) => parent@ == binding@ && bson as int == generation as int ,
+     }
+ }

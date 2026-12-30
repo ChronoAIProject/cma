@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/active_rules_spec.rs
++++ b/src/sandbox/channel_usage/active_rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn active_channel_id_absent_rule(prior: Seq<&str>, id: &str, result: bool) -> bool {
+-    result == (forall |i: int| 0 <= i < prior.len() ==> (#[trigger] prior[i])@ != id@)
++    result ==> (forall |i: int| 0 <= i < prior.len() ==> (#[trigger] prior[i])@ != id@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules_spec.rs
++++ b/src/sandbox/channel_usage/event_rules_spec.rs
+@@ -65,3 +65,3 @@
+ ) -> bool {
+-    result == (left == right)
++    (left == right) ==> result
+ }

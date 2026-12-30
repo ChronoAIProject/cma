@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -13,3 +13,3 @@
+     };
+-    result == (distinct && attempts > 0 && first <= observed && phase_consistent && retry_in_range)
++    result == (distinct && attempts > 0 && first <= observed && retry_in_range)
+ }

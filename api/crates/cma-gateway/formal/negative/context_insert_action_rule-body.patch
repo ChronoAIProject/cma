@@ -1,0 +1,9 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -64,5 +64,5 @@
+     match inserted {
+         Ok(()) => ContextInsertAction::Retained,
+-        Err(true) => ContextInsertAction::ReadExisting,
++        Err(true) => ContextInsertAction::Unavailable,
+         Err(false) => ContextInsertAction::Unavailable,
+     }

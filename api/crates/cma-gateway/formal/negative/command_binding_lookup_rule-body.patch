@@ -1,0 +1,7 @@
+--- a/src/rules/binding_bson_rules.rs
++++ b/src/rules/binding_bson_rules.rs
+@@ -234,3 +234,3 @@
+     let start = super::binding_fence_rules::binding_authority_start(authority)?;
+-    Some(CommandBindingLookup { start, key: "_id" })
++    Some(CommandBindingLookup { start, key: "binding_id" })
+ }

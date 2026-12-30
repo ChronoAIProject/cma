@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_equality.rs
++++ b/src/sandbox/channel_usage/state_equality.rs
+@@ -87,3 +87,3 @@
+         && left.fingerprint == right.fingerprint
+-        && left.at == right.at
++        && left.at == left.at
+         && same_optional_stamp(left.detached_at, right.detached_at)

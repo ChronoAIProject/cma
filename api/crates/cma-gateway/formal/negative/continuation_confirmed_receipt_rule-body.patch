@@ -1,0 +1,9 @@
+--- a/src/rules/continuation_delivery.rs
++++ b/src/rules/continuation_delivery.rs
+@@ -44,5 +44,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_confirmed_receipt_rule(outcome, receipt, result)))]
+ pub fn continuation_confirmed_receipt<T>(outcome: Option<&str>, receipt: T) -> Option<T> {
+-    if matches_text(outcome, "confirmed") {
++    if matches_text(outcome, "pending") {
+         Some(receipt)
+     } else {

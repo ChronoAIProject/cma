@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/state_rules.rs
++++ b/src/sandbox/channel_usage/state_rules.rs
+@@ -20,3 +20,3 @@
+         && revision <= i64::MAX as u64
+-        && active <= MAX_ACTIVE_CHANNEL_BINDINGS
++        && active < MAX_ACTIVE_CHANNEL_BINDINGS
+         && if revision == 0 {

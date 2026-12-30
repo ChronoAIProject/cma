@@ -1,0 +1,11 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -710,5 +710,5 @@
+     match parent {
+         Some(parent) => Ok(parent),
+-        None => Err("provider association parent is missing"),
+-    }
+-}
++        None => Err("association is missing"),
++    }
++}

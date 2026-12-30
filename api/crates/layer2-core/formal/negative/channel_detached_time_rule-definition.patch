@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/event_rules_spec.rs
++++ b/src/sandbox/channel_usage/event_rules_spec.rs
+@@ -13,3 +13,3 @@
+     match result {
+-        Some(timestamp) => timestamp@ == at@ && (change is Detach || change is Replace),
++        Some(_timestamp) => change is Detach || change is Replace,
+         None => change is Attach || change is Use,

@@ -1,11 +1,12 @@
 //! Real gateway attestation, CMA advance router and durable stores. Only identity
 //! login and downstream provisioning ports are fixtures; context is never stubbed.
-use super::*;
+use cma_gateway::bot_setup::{is_connection_notification, setup_input, EventVerifier};
 
 #[path = "gateway_test_fixture.rs"]
 mod gateway_test_fixture;
 use crate::store::{
-    bot_setup_contexts::MongoBotSetupContextStore, bot_setups::MongoBotSetupStore,
+    bot_setups::MongoBotSetupStore,
+    mongo::bot_setup_contexts::{self, MongoBotSetupContextStore},
     AuthEncryptionKey,
 };
 use axum::{
@@ -35,7 +36,15 @@ use cmaeg_core::{
     },
 };
 use gateway_test_fixture::*;
-use layer2_core::resource_access::ResourceOwner;
+use layer2_core::{
+    bot_setups::{
+        BotSetup, BotSetupDependencies, BotSetupService, ExternalActor, SetupConfiguration,
+        SetupConnectionStatus, SetupEvent, SetupExternalBot, SetupIdentity, SetupInput,
+        SetupOwnerChoice, SetupResult, SetupServiceChoice,
+    },
+    bots::BotError,
+    resource_access::ResourceOwner,
+};
 use mongodb::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -175,7 +184,7 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
     let database = format!("cma_father_context_test_{}", uuid::Uuid::new_v4().simple());
     let encryption = AuthEncryptionKey::from_base64(&STANDARD.encode([31; 32])).unwrap();
     let contexts = Arc::new(
-        MongoBotSetupContextStore::open(&mongo, &database, "fixture", &encryption)
+        bot_setup_contexts::open(&mongo, &database, "fixture", &encryption)
             .await
             .unwrap(),
     );
@@ -328,9 +337,48 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
     gateway_task.abort();
     drop(contexts);
     let reopened = Arc::new(
-        MongoBotSetupContextStore::open(&mongo, &database, "fixture", &encryption)
+        bot_setup_contexts::open(&mongo, &database, "fixture", &encryption)
             .await
             .unwrap(),
+    );
+    let original = reopened
+        .get(BINDING, conversation.as_str(), activity.event_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut redelivery = original.clone();
+    redelivery["event_ref"] = json!("redelivered-event-reference");
+    reopened
+        .retain(
+            BINDING,
+            conversation.as_str(),
+            activity.event_id.as_str(),
+            expiry,
+            &redelivery,
+        )
+        .await
+        .unwrap();
+
+    let mut rewritten = original.clone();
+    rewritten["activity"]["kind"]["text"] = json!("different-activity");
+    assert_eq!(
+        reopened
+            .retain(
+                BINDING,
+                conversation.as_str(),
+                activity.event_id.as_str(),
+                expiry,
+                &rewritten,
+            )
+            .await,
+        Err(BotError::Conflict),
+    );
+    assert_eq!(
+        reopened
+            .get(BINDING, conversation.as_str(), activity.event_id.as_str())
+            .await
+            .unwrap(),
+        Some(original),
     );
     *backend.contexts.lock().unwrap() = reopened.clone();
     let (gateway_url, gateway_task) =
@@ -444,6 +492,46 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
         .unwrap();
     assert!(!format!("{raw:?}").contains(&"x".repeat(100)));
     assert!(!format!("{raw:?}").contains(reference.as_str()));
+    let fixture = json!({
+        "channel_id": "fixture-channel",
+        "conversation_id": "fixture-chat",
+        "activity": {"event_id": "fixture-event"},
+    });
+    reopened
+        .retain(
+            "fixture-binding",
+            "fixture-chat",
+            "fixture-event",
+            expiry,
+            &fixture,
+        )
+        .await
+        .unwrap();
+    let fixed_id = "153e54a856aa954a297aaceb562da6631375dee2e2a2d2ee0b6d6505cb923b21";
+    let row = records
+        .find_one(mongodb::bson::doc! {"_id": fixed_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_datetime("expires_at").unwrap().timestamp_millis(),
+        expiry * 1000
+    );
+    assert_eq!(
+        reopened
+            .get("fixture-binding", "fixture-chat", "fixture-event")
+            .await
+            .unwrap(),
+        Some(fixture),
+    );
+    assert_eq!(
+        reopened
+            .get("fixture-chat", "fixture-binding", "fixture-event")
+            .await
+            .unwrap(),
+        None,
+    );
+
     gateway_task.abort();
     cma_task.abort();
     provider_task.abort();
