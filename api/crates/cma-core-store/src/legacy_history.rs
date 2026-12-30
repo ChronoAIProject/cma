@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+
+use rules::{
+    legacy_history_allocation, legacy_history_count, legacy_history_increment,
+    legacy_history_match, legacy_history_replay, LegacyHistoryCount, LegacyReference,
+};
+
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Reference {
@@ -20,7 +27,21 @@ struct Reference {
     target_sha256: String,
 }
 
+impl Reference {
+    // formal: no decision — Borrow the original reference fields and copy its schema version.
+    fn identity(&self) -> LegacyReference<'_> {
+        LegacyReference {
+            schema: self.schema_version,
+            allocation: &self.allocation_id,
+            kind: &self.kind,
+            target: &self.target_id,
+            digest: &self.target_sha256,
+        }
+    }
+}
+
 impl CoreStore {
+    // formal: open — The MongoDB cursor, BSON policy material and target projection still need their exact admission plans. | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
     pub async fn retain_late_upload_tombstone(
         &self,
         sandbox_id: &str,
@@ -52,7 +73,7 @@ impl CoreStore {
         require_version(&row, DOCUMENT_SCHEMA_VERSION)?;
         let record = row.get_document("record").map_err(unavailable)?;
         let allocation_id = row.get_str("_id").map_err(unavailable)?;
-        if record.get_str("id").ok() != Some(allocation_id) {
+        if !legacy_history_allocation(allocation_id, record.get_str("id").ok()) {
             return Err("legacy allocation identity mismatch".into());
         }
         if let Some(policy) = row.get("channel_history_policy") {
@@ -85,11 +106,13 @@ impl CoreStore {
                 return Err("legacy history policy identity mismatch".into());
             }
         }
-        let count = match row.get("channel_history_reference_count") {
-            Some(Bson::Int64(value)) if *value >= 0 => *value,
-            None if !row.contains_key("channel_history_policy") => 0,
-            _ => return Err("invalid legacy reference count".into()),
+        let raw_count = match row.get("channel_history_reference_count") {
+            Some(Bson::Int64(value)) => LegacyHistoryCount::Signed(*value),
+            None => LegacyHistoryCount::Missing,
+            Some(_) => LegacyHistoryCount::Invalid,
         };
+        let count = legacy_history_count(raw_count, row.contains_key("channel_history_policy"))
+            .ok_or("invalid legacy reference count")?;
         let mut projection = Document::new();
         for field in ["_id", "document_schema_version", "object_key"] {
             projection.insert(
@@ -122,9 +145,11 @@ impl CoreStore {
             .map_err(unavailable)?
         {
             let retained: Reference = read_record(&existing, DOCUMENT_SCHEMA_VERSION)?;
-            if retained != reference
-                || existing.get_str("allocation_id").ok() != Some(allocation_id)
-            {
+            if !legacy_history_replay(
+                reference.identity(),
+                retained.identity(),
+                existing.get_str("allocation_id").ok(),
+            ) {
                 return Err("legacy reference identity mismatch".into());
             }
             return Ok(());
@@ -140,13 +165,13 @@ impl CoreStore {
                 },
                 doc! {"$set": {
                     "channel_history_reference_count":
-                        count.checked_add(1).ok_or("legacy reference overflow")?,
+                        legacy_history_increment(count).ok_or("legacy reference overflow")?,
                 }},
             )
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
-        if changed.matched_count != 1 {
+        if !legacy_history_match(changed.matched_count) {
             return Err("legacy reference count conflict".into());
         }
         references
