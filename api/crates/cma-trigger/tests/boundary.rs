@@ -62,9 +62,13 @@ fn launch_event_rows_preserve_identity_and_gap_refusals() {
 #[test]
 fn launch_event_readback_requires_complete_retained_positions() {
     use cma_trigger::launch_store_event_log_rules::{
-        event_history_count_matches, event_readback_index,
+        event_history_count_matches, event_history_head_count, event_readback_index,
     };
 
+    assert_eq!(event_history_head_count(usize::MAX as u64), Some(usize::MAX));
+    if usize::BITS < u64::BITS {
+        assert_eq!(event_history_head_count((usize::MAX as u64).checked_add(1).unwrap()), None);
+    }
     assert!(event_history_count_matches(4, 4));
     assert!(!event_history_count_matches(3, 4));
     assert!(!event_history_count_matches(5, 4));
@@ -73,6 +77,65 @@ fn launch_event_readback_requires_complete_retained_positions() {
     assert_eq!(event_readback_index(5, 4), None);
     assert_eq!(event_readback_index(0, 4), None);
     assert_eq!(event_readback_index(1, 0), None);
+}
+
+#[test]
+fn launch_event_readback_compares_every_projected_field() {
+    use cma_trigger::launch_store_event_log_rules::{
+        event_readback_matches, EventField, EventReadback,
+    };
+    use EventField::{Absent, Number, Text};
+
+    let receipt = || EventReadback {
+        launch_id: "lch_demo",
+        sequence: 7,
+        appended_at: "2026-09-05T00:00:00Z",
+        kind: 3,
+        payload: [Number(1), Number(2), Text("checking"), Absent, Absent],
+    };
+    assert!(event_readback_matches(receipt(), receipt()));
+    assert!(!event_readback_matches(
+        EventReadback {
+            launch_id: "lch_other",
+            ..receipt()
+        },
+        receipt()
+    ));
+    assert!(!event_readback_matches(
+        EventReadback {
+            sequence: 8,
+            ..receipt()
+        },
+        receipt()
+    ));
+    assert!(!event_readback_matches(
+        EventReadback {
+            appended_at: "2026-09-05T00:01:00Z",
+            ..receipt()
+        },
+        receipt()
+    ));
+    assert!(!event_readback_matches(
+        EventReadback {
+            kind: 4,
+            ..receipt()
+        },
+        receipt()
+    ));
+    assert!(!event_readback_matches(
+        EventReadback {
+            payload: [Number(1), Number(2), Text("checking"), Absent, Text("")],
+            ..receipt()
+        },
+        receipt()
+    ));
+    assert!(!event_readback_matches(
+        EventReadback {
+            payload: [Number(1), Number(2), Text("finished"), Absent, Absent],
+            ..receipt()
+        },
+        receipt()
+    ));
 }
 
 #[test]

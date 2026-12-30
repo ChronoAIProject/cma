@@ -35,4 +35,30 @@ pub open spec fn event_readback_index_result(sequence: u64, rows: usize, index: 
     &&& (index is Some) == (1 <= sequence as int <= rows as int)
     &&& index is Some ==> (index->0 as int) + 1 == sequence as int
 }
+
+pub open spec fn event_field_view(field: EventField<'_>) -> (Option<Seq<char>>, Option<u64>) {
+    match field {
+        EventField::Absent => (None, None),
+        EventField::Text(text) => (Some(text@), None),
+        EventField::Number(number) => (None, Some(number)),
+    }
+}
+
+pub open spec fn event_readback_result(
+    observed: EventReadback<'_>, expected: EventReadback<'_>, matches: bool,
+) -> bool {
+    matches == (
+        observed.launch_id@ == expected.launch_id@
+        && observed.sequence == expected.sequence
+        && observed.appended_at@ == expected.appended_at@
+        && observed.kind == expected.kind
+        && (forall|i: int| 0 <= i < 5 ==>
+            event_field_view(#[trigger] observed.payload@[i]) == event_field_view(expected.payload@[i]))
+    )
+}
+
+pub open spec fn event_history_head_result(head: u64, count: Option<usize>) -> bool {
+    &&& (count is Some) == (head as int <= usize::MAX as int)
+    &&& count is Some ==> count->0 as int == head as int
+}
 }

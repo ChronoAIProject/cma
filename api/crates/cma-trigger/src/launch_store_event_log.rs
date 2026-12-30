@@ -8,9 +8,10 @@ use mongodb::{ClientSession, Collection};
 
 use crate::launch_store_documents::read_event;
 use crate::launch_store_event_log_rules::{
-    check_event_row, event_history_count_matches, event_page_count, event_page_limit_valid,
-    event_readback_index, EventRowError,
+    check_event_row, event_history_count_matches, event_history_head_count, event_page_count,
+    event_page_limit_valid, event_readback_index, event_readback_matches, EventRowError,
 };
+use crate::launch_store_event_readback::event_readback;
 use crate::launch_store_validation_rules::next_launch_event;
 
 pub enum ReadError {
@@ -18,6 +19,7 @@ pub enum ReadError {
     Driver(mongodb::error::Error),
 }
 
+// formal: blocked — mongodb::Collection and ClientSession read the page. event_page_count and check_event_row validate its cursor and rows. | validate_limit
 pub async fn events(
     events: &Collection<Document>,
     id: &LaunchId,
@@ -48,11 +50,13 @@ pub async fn events(
     {
         rows.push(read_event(&document)?);
     }
-    let first = next_launch_event(after).ok_or_else(|| corrupt("Launch event sequence overflow"))?;
+    let first =
+        next_launch_event(after).ok_or_else(|| corrupt("Launch event sequence overflow"))?;
     validate_slice(&rows, id, first, count as usize)?;
     Ok(rows)
 }
 
+// formal: blocked — mongodb::Collection reads the snapshot. validate_complete checks its decoded history. | validate_complete
 pub async fn verify_snapshot(
     events: &Collection<Document>,
     launch: &Launch,
@@ -74,6 +78,7 @@ pub async fn verify_snapshot(
     validate_complete(&rows, launch)
 }
 
+// formal: blocked — mongodb::Collection reads within the caller's ClientSession. validate_complete checks its decoded history. | validate_complete
 pub async fn verify_in_session(
     events: &Collection<Document>,
     launch: &Launch,
@@ -94,6 +99,7 @@ pub async fn verify_in_session(
     validate_complete(&rows, launch).map_err(ReadError::Domain)
 }
 
+// formal: no decision — Return whether MongoDB supplied a matching row.
 pub async fn exists_in_session(
     events: &Collection<Document>,
     id: &LaunchId,
@@ -108,6 +114,7 @@ pub async fn exists_in_session(
         .map_err(ReadError::Driver)
 }
 
+// formal: blocked — mongodb::Collection reads the receipt snapshot. event_readback_index selects a retained row and event_readback_matches checks its full content. | event_readback_matches
 pub async fn snapshot_matches(
     events: &Collection<Document>,
     launch: &Launch,
@@ -135,7 +142,7 @@ pub async fn snapshot_matches(
             return Ok(false);
         };
         let actual = &rows[index];
-        if actual != expected {
+        if !event_readback_matches(event_readback(actual), event_readback(expected)) {
             return Err(corrupt("Launch event sequence contains conflicting data"));
         }
     }
@@ -146,12 +153,14 @@ fn decode(documents: &[Document]) -> Result<Vec<LaunchEvent>, LaunchStoreError> 
     documents.iter().map(read_event).collect()
 }
 
+// formal: core — Project the Launch event head and check exact length before checking rows. | event_history_head_count
 fn validate_complete(rows: &[LaunchEvent], launch: &Launch) -> Result<(), LaunchStoreError> {
-    let count = usize::try_from(launch.event_head)
-        .map_err(|_| corrupt("Launch event head exceeds this server's address space"))?;
+    let count = event_history_head_count(launch.event_head)
+        .ok_or_else(|| corrupt("Launch event head exceeds this server's address space"))?;
     validate_slice(rows, &launch.id, 1, count)
 }
 
+// formal: core — Check exact length and validate every row against its index and Launch. | check_event_row
 fn validate_slice(
     rows: &[LaunchEvent],
     id: &LaunchId,
@@ -177,6 +186,7 @@ fn validate_slice(
     Ok(())
 }
 
+// formal: core — Convert the proved page limit result to the public cursor refusal. | event_page_limit_valid
 pub fn validate_limit(limit: u16) -> Result<(), LaunchStoreError> {
     if event_page_limit_valid(limit, MAX_LAUNCH_EVENT_LIMIT) {
         Ok(())
@@ -216,5 +226,203 @@ mod tests {
         assert!(validate_slice(&[event(1), event(2)], &LaunchId("lch_one".into()), 1, 2).is_ok());
         assert!(validate_slice(&[event(1), event(3)], &LaunchId("lch_one".into()), 1, 2).is_err());
         assert!(validate_slice(&[event(1), event(2)], &LaunchId("lch_one".into()), 1, 1).is_err());
+    }
+
+    #[test]
+    fn readback_projection_matches_retained_event_equality() {
+        use layer2_core::sandbox::FirstMessageDelivery;
+        use layer2_core::trigger_domain::{
+            LaunchBlockedReason, LaunchEffectKind, LaunchFailure, LaunchState, LaunchStep,
+            LaunchStepKey, LaunchStepStatus, RepeatChoice, ServiceRequirementState,
+        };
+        use layer2_core::{AgentId, SandboxId, ServiceId, WorkspaceId};
+
+        let when = "2026-09-05T00:00:00Z";
+        let missing = LaunchBlockedReason::ConnectionRequired {
+            service: ServiceId::new("github"),
+        };
+        let mut kinds = vec![
+            LaunchEventKind::Created,
+            LaunchEventKind::ConfirmationRecorded,
+            LaunchEventKind::Cancelled,
+            LaunchEventKind::Completed,
+            LaunchEventKind::Blocked {
+                reason: missing.clone(),
+            },
+            LaunchEventKind::Resumed { reason: missing },
+            LaunchEventKind::Blocked {
+                reason: LaunchBlockedReason::ConnectionRequired {
+                    service: ServiceId::new("jira"),
+                },
+            },
+            LaunchEventKind::Blocked {
+                reason: LaunchBlockedReason::RecoveryRequired,
+            },
+            LaunchEventKind::StateChanged {
+                from: LaunchState::Resolving,
+                to: LaunchState::SandboxPending,
+            },
+            LaunchEventKind::StateChanged {
+                from: LaunchState::Resolving,
+                to: LaunchState::Ready,
+            },
+            LaunchEventKind::RetryScheduled {
+                attempt: 1,
+                retry_at: when.into(),
+            },
+            LaunchEventKind::RetryScheduled {
+                attempt: 2,
+                retry_at: when.into(),
+            },
+            LaunchEventKind::Deferred {
+                retry_at: when.into(),
+            },
+            LaunchEventKind::Deferred {
+                retry_at: "2026-09-05T00:01:00Z".into(),
+            },
+            LaunchEventKind::SandboxResolved {
+                sandbox_id: SandboxId("sbx_one".into()),
+                reused: false,
+            },
+            LaunchEventKind::SandboxResolved {
+                sandbox_id: SandboxId("sbx_one".into()),
+                reused: true,
+            },
+            LaunchEventKind::SandboxResolved {
+                sandbox_id: SandboxId("sbx_two".into()),
+                reused: true,
+            },
+            LaunchEventKind::SandboxReplaced {
+                previous_sandbox_id: SandboxId("sbx_one".into()),
+                sandbox_id: SandboxId("sbx_two".into()),
+            },
+            LaunchEventKind::SandboxReplaced {
+                previous_sandbox_id: SandboxId("sbx_other".into()),
+                sandbox_id: SandboxId("sbx_two".into()),
+            },
+            LaunchEventKind::SandboxReplaced {
+                previous_sandbox_id: SandboxId("sbx_other".into()),
+                sandbox_id: SandboxId("sbx_one".into()),
+            },
+            LaunchEventKind::WorkspaceResolved {
+                workspace_id: WorkspaceId("wks_one".into()),
+                reused: false,
+            },
+            LaunchEventKind::WorkspaceResolved {
+                workspace_id: WorkspaceId("wks_one".into()),
+                reused: true,
+            },
+            LaunchEventKind::WorkspaceResolved {
+                workspace_id: WorkspaceId("wks_two".into()),
+                reused: true,
+            },
+            LaunchEventKind::WorkspaceReplaced {
+                previous_workspace_id: WorkspaceId("wks_one".into()),
+                workspace_id: WorkspaceId("wks_two".into()),
+            },
+            LaunchEventKind::WorkspaceReplaced {
+                previous_workspace_id: WorkspaceId("wks_other".into()),
+                workspace_id: WorkspaceId("wks_two".into()),
+            },
+            LaunchEventKind::WorkspaceReplaced {
+                previous_workspace_id: WorkspaceId("wks_other".into()),
+                workspace_id: WorkspaceId("wks_one".into()),
+            },
+            LaunchEventKind::AgentResolved {
+                agent_id: AgentId("agt_one".into()),
+                reused: false,
+            },
+            LaunchEventKind::AgentResolved {
+                agent_id: AgentId("agt_one".into()),
+                reused: true,
+            },
+            LaunchEventKind::AgentResolved {
+                agent_id: AgentId("agt_two".into()),
+                reused: true,
+            },
+            LaunchEventKind::RepeatChoiceRecorded {
+                choice: RepeatChoice::Resume,
+            },
+            LaunchEventKind::RepeatChoiceRecorded {
+                choice: RepeatChoice::New,
+            },
+            LaunchEventKind::RequirementChanged {
+                service: ServiceId::new("github"),
+                state: ServiceRequirementState::Inactive,
+            },
+            LaunchEventKind::RequirementChanged {
+                service: ServiceId::new("github"),
+                state: ServiceRequirementState::Satisfied,
+            },
+            LaunchEventKind::RequirementChanged {
+                service: ServiceId::new("jira"),
+                state: ServiceRequirementState::Satisfied,
+            },
+            LaunchEventKind::EffectReconciled {
+                kind: LaunchEffectKind::CreateSandbox,
+                result_id: "example".into(),
+            },
+            LaunchEventKind::EffectReconciled {
+                kind: LaunchEffectKind::CreateWorkspace,
+                result_id: "example".into(),
+            },
+            LaunchEventKind::EffectReconciled {
+                kind: LaunchEffectKind::CreateWorkspace,
+                result_id: "other".into(),
+            },
+            LaunchEventKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Queued,
+            },
+            LaunchEventKind::FirstMessageChanged {
+                state: FirstMessageDelivery::Completed,
+            },
+        ];
+        for (status, started_at, completed_at) in [
+            (LaunchStepStatus::Pending, None, None),
+            (LaunchStepStatus::Running, Some(when.into()), None),
+            (
+                LaunchStepStatus::Completed,
+                Some(when.into()),
+                Some(when.into()),
+            ),
+        ] {
+            kinds.push(LaunchEventKind::StepChanged {
+                step: LaunchStep {
+                    key: LaunchStepKey::CheckingRequirements,
+                    status,
+                    safe_detail: "checking".into(),
+                    started_at,
+                    completed_at,
+                },
+            });
+        }
+        for retryable in [false, true] {
+            kinds.push(LaunchEventKind::Failed {
+                failure: LaunchFailure {
+                    code: "example".into(),
+                    safe_detail: "failed".into(),
+                    retryable,
+                    occurred_at: when.into(),
+                },
+            });
+        }
+
+        let rows = kinds
+            .into_iter()
+            .map(|kind| LaunchEvent { kind, ..event(7) })
+            .collect::<Vec<_>>();
+        for actual in &rows {
+            assert!(event_readback_matches(
+                event_readback(actual),
+                event_readback(actual)
+            ));
+            for expected in &rows {
+                assert_eq!(
+                    event_readback_matches(event_readback(actual), event_readback(expected)),
+                    actual == expected,
+                    "{actual:?} vs {expected:?}",
+                );
+            }
+        }
     }
 }

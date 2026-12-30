@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules.rs
++++ b/src/launch_store_event_log_rules.rs
+@@ -115,3 +115,3 @@
+     if count as u64 == head {
+-        Some(count)
++        None
+     } else {

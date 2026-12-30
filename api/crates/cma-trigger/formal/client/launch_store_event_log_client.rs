@@ -62,4 +62,48 @@ pub fn check_event_readback_index(sequence: u64, rows: usize) {
     let zero = event_readback_index(0, 4);
     assert(zero is None);
 }
+
+pub fn check_event_readback(observed: EventReadback<'_>, expected: EventReadback<'_>) {
+    let matches = event_readback_matches(observed, expected);
+    assert(matches ==> observed.launch_id@ == expected.launch_id@
+        && observed.sequence == expected.sequence
+        && observed.appended_at@ == expected.appended_at@
+        && observed.kind == expected.kind);
+    assert(matches ==> forall|i: int| 0 <= i < 5 ==>
+        event_field_view(#[trigger] observed.payload@[i]) == event_field_view(expected.payload@[i]));
+
+    let exact = event_readback_matches(
+        EventReadback {
+            launch_id: "lch_demo", sequence: 3, appended_at: "date", kind: 2,
+            payload: [EventField::Number(7), EventField::Absent, EventField::Absent, EventField::Absent, EventField::Absent],
+        },
+        EventReadback {
+            launch_id: "lch_demo", sequence: 3, appended_at: "date", kind: 2,
+            payload: [EventField::Number(7), EventField::Absent, EventField::Absent, EventField::Absent, EventField::Absent],
+        },
+    );
+    assert(exact); // checks event_readback_result with check_event_readback in launch_event_readback_compares_every_projected_field
+    let foreign = event_readback_matches(
+        EventReadback {
+            launch_id: "lch_demo", sequence: 3, appended_at: "date", kind: 2,
+            payload: [EventField::Number(7), EventField::Absent, EventField::Absent, EventField::Absent, EventField::Absent],
+        },
+        EventReadback {
+            launch_id: "lch_demo", sequence: 3, appended_at: "date", kind: 3,
+            payload: [EventField::Number(7), EventField::Absent, EventField::Absent, EventField::Absent, EventField::Absent],
+        },
+    );
+    assert(!foreign);
+}
+
+pub fn check_event_history_head(head: u64) {
+    let count = event_history_head_count(head);
+    if let Some(length) = count {
+        assert(length as int == head as int);
+    }
+    let exact = event_history_head_count(usize::MAX as u64);
+    assert(exact == Some(usize::MAX)); // checks event_history_head_result with check_event_history_head in launch_event_readback_requires_complete_retained_positions
+    let zero = event_history_head_count(0);
+    assert(zero == Some(0));
+}
 }

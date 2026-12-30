@@ -1,0 +1,6 @@
+--- a/src/launch_store_event_log_rules.rs
++++ b/src/launch_store_event_log_rules.rs
+@@ -86,3 +86,2 @@
+         || observed.appended_at != expected.appended_at
+-        || observed.kind != expected.kind
+     {

@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules_spec.rs
++++ b/src/launch_store_event_log_rules_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn event_history_head_result(head: u64, count: Option<usize>) -> bool {
+-    &&& (count is Some) == (head as int <= usize::MAX as int)
++    &&& (count is Some || head as int == usize::MAX as int) == (head as int <= usize::MAX as int)
+     &&& count is Some ==> count->0 as int == head as int

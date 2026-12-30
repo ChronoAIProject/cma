@@ -60,3 +60,61 @@ pub fn event_readback_index(sequence: u64, rows: usize) -> Option<usize> {
     }
     Some((sequence - 1) as usize)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum EventField<'a> {
+    Absent,
+    Text(&'a str),
+    Number(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct EventReadback<'a> {
+    pub launch_id: &'a str,
+    pub sequence: u64,
+    pub appended_at: &'a str,
+    pub kind: u8,
+    pub payload: [EventField<'a>; 5],
+}
+
+// Rule — A readback event must carry the exact same aggregate identity, sequence, time, and payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_readback_result(observed, expected, r)))]
+pub fn event_readback_matches(observed: EventReadback<'_>, expected: EventReadback<'_>) -> bool {
+    if observed.launch_id != expected.launch_id
+        || observed.sequence != expected.sequence
+        || observed.appended_at != expected.appended_at
+        || observed.kind != expected.kind
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= 5,
+            forall|i: int| 0 <= i < index ==> event_field_view(#[trigger] observed.payload@[i]) == event_field_view(expected.payload@[i]),
+        decreases 5 - index
+    ))]
+    while index < 5 {
+        let matches = match (observed.payload[index], expected.payload[index]) {
+            (EventField::Absent, EventField::Absent) => true,
+            (EventField::Text(actual), EventField::Text(expected)) => actual == expected,
+            (EventField::Number(actual), EventField::Number(expected)) => actual == expected,
+            _ => false,
+        };
+        if !matches {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_history_head_result(head, r)))]
+pub fn event_history_head_count(head: u64) -> Option<usize> {
+    let count = head as usize;
+    if count as u64 == head {
+        Some(count)
+    } else {
+        None
+    }
+}

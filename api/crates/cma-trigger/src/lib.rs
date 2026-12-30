@@ -13,6 +13,7 @@ pub mod launch_store_documents;
 pub mod launch_store_due;
 pub mod launch_store_event_log;
 pub mod launch_store_event_log_rules;
+mod launch_store_event_readback;
 pub mod launch_store_indexes;
 pub mod launch_store_transaction_rules;
 pub mod launch_store_transactions;
