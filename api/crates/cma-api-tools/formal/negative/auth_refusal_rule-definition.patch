@@ -1,7 +1,8 @@
 --- a/src/request_rules_spec.rs
 +++ b/src/request_rules_spec.rs
-@@ -150,3 +150,3 @@
-             (true, _) => AuthRefusal::AccountDeletion,
--            (false, true) => AuthRefusal::Unavailable,
-+            (false, true) => AuthRefusal::Invalid,
-             (false, false) => AuthRefusal::Invalid,
+@@ -165,4 +165,3 @@
+             AuthRefusal::Unavailable => error == AccessErrorKind::Unavailable,
+-            AuthRefusal::Invalid => error != AccessErrorKind::AccountDeletionInProgress
+-                && error != AccessErrorKind::Unavailable,
++            AuthRefusal::Invalid => error != AccessErrorKind::AccountDeletionInProgress,
+         }
