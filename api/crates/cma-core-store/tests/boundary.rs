@@ -14,6 +14,8 @@ mod command_review_bounds;
 
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
+#[path = "boundary/retirement_receipt.rs"]
+mod retirement_receipt;
 #[path = "boundary/reconcile_head_lookup.rs"]
 mod reconcile_head_lookup;
 

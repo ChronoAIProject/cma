@@ -24,6 +24,7 @@ mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod reconcile_head_lookup_client;
 mod reconciliation_park_client;
+mod retirement_receipt_client;
 mod reconciliation_reason_client;
 mod executing_home_recovery_client;
 mod pool_claim_parent_client;
