@@ -1,5 +1,5 @@
 --- a/src/workspace_worker/prepared_rules.rs
 +++ b/src/workspace_worker/prepared_rules.rs
-@@ -9 +9 @@
+@@ -9,1 +9,1 @@
 -    profile_index == Some(0) && !recovering
 +    profile_index == Some(0)

@@ -1,5 +1,5 @@
 --- a/src/workspace_worker/prepared_rules.rs
 +++ b/src/workspace_worker/prepared_rules.rs
-@@ -155 +155 @@
+@@ -155,1 +155,1 @@
 -    (bytes.len() == 40 || bytes.len() == 64) && workspace_hex(bytes, bytes.len())
 +    (bytes.len() == 40) && workspace_hex(bytes, bytes.len())

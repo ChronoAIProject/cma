@@ -1,4 +1,4 @@
 --- a/src/workspace_worker/prepared_rules.rs
 +++ b/src/workspace_worker/prepared_rules.rs
-@@ -30 +29,0 @@
+@@ -30,1 +29,0 @@
 -        && observed.sandbox_id == sandbox_id

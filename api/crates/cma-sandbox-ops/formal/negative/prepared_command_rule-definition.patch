@@ -1,5 +1,5 @@
 --- a/src/workspace_worker/prepared_rules_spec.rs
 +++ b/src/workspace_worker/prepared_rules_spec.rs
-@@ -75 +75 @@
+@@ -75,1 +75,1 @@
 -        && exit_code == 0 && workspace_hex_sequence(stdout, 64) && workspace_hex_sequence(stderr, 64))
 +        && exit_code == 0 && workspace_hex_sequence(stdout, 64) && workspace_hex_sequence(stderr, 64)) || (result && exit_code != 0)

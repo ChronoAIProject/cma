@@ -1,5 +1,5 @@
 --- a/src/workspace_worker/prepared_rules_spec.rs
 +++ b/src/workspace_worker/prepared_rules_spec.rs
-@@ -26 +26 @@
+@@ -26,1 +26,1 @@
 -        == (observed.operation_id@, observed.request_sha256@, observed.workspace_id@))
 +        == (observed.operation_id@, observed.request_sha256@, observed.workspace_id@)) || (result && observed.request_sha256@ != expected.request_sha256@)

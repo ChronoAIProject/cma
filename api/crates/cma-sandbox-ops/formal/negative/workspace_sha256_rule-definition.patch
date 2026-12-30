@@ -1,5 +1,5 @@
 --- a/src/workspace_worker/prepared_rules_spec.rs
 +++ b/src/workspace_worker/prepared_rules_spec.rs
-@@ -65 +65 @@
+@@ -65,1 +65,1 @@
 -    result == workspace_hex_sequence(value, 64)
 +    result == workspace_hex_sequence(value, 64) || (result && value.len() == 40)
