@@ -1,0 +1,7 @@
+--- a/src/original_open_receipt.rs
++++ b/src/original_open_receipt.rs
+@@ -154,3 +154,3 @@
+                 startup.operation_id.as_str(),
+-                startup.originating_fence,
++                0,
+                 startup.conversation_id.as_str(),

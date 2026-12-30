@@ -5,29 +5,106 @@ use cma_types::AgentId;
 
 use crate::agent_startup_ready::AgentStartupReady;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("original_open_receipt_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginalOpenReceipt {
     step: OriginalOpenKind,
     pub operation_id: String,
     pub request_sha256: String,
     pub completed_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     startup: Option<OriginalStartup>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct OriginalStartup {
     operation_id: String,
     originating_fence: u64,
     conversation_id: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "OriginalStartup", rename = "OriginalStartup")]
+#[serde(deny_unknown_fields)]
+struct OriginalStartupWire {
+    operation_id: String,
+    originating_fence: u64,
+    conversation_id: String,
+}
+
+impl Serialize for OriginalStartup {
+    // formal: no decision — Forward the stored representation through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        OriginalStartupWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OriginalStartup {
+    // formal: no decision — Read the stored representation through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        OriginalStartupWire::deserialize(deserializer)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OriginalOpenKind {
+    Open,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "OriginalOpenKind", rename = "OriginalOpenKind")]
+enum OriginalOpenKindWire {
     #[serde(rename = "open_conversation")]
     Open,
+}
+
+impl Serialize for OriginalOpenKind {
+    // formal: no decision — Forward the stored representation through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        OriginalOpenKindWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OriginalOpenKind {
+    // formal: no decision — Read the stored representation through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        OriginalOpenKindWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "OriginalOpenReceipt",
+    rename = "OriginalOpenReceipt",
+    deny_unknown_fields
+)]
+struct OriginalOpenReceiptWire {
+    step: OriginalOpenKind,
+    operation_id: String,
+    request_sha256: String,
+    completed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup: Option<OriginalStartup>,
+}
+
+impl Serialize for OriginalOpenReceipt {
+    // formal: no decision — Retain the existing Serde receipt representation.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        OriginalOpenReceiptWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for OriginalOpenReceipt {
+    // formal: no decision — Read the existing Serde receipt representation.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        OriginalOpenReceiptWire::deserialize(deserializer)
+    }
 }
 
 impl OriginalOpenReceipt {
@@ -70,15 +147,16 @@ impl OriginalOpenReceipt {
     }
 
     /// Borrow the exact stored startup operation ID, original fence and conversation ID.
-    // formal: open — Prove this view preserves the three startup values whenever the receipt has startup evidence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(observed => ensures original_open_startup_rule(self, observed)))]
     pub fn startup_evidence(&self) -> Option<(&str, u64, &str)> {
-        self.startup.as_ref().map(|startup| {
-            (
+        match &self.startup {
+            Some(startup) => Some((
                 startup.operation_id.as_str(),
                 startup.originating_fence,
                 startup.conversation_id.as_str(),
-            )
-        })
+            )),
+            None => None,
+        }
     }
 
     // formal: open — Prove exact retained record and key binding after timestamp parsing and deterministic key formatting.
