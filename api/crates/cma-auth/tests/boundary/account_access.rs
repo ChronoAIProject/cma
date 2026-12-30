@@ -265,3 +265,80 @@ fn bot_scope_timeout_and_unavailability_are_retryable() {
     assert_eq!(bot_scope_outcome(Some(Err(true))), Unavailable);
     assert_eq!(bot_scope_outcome(None), Unavailable);
 }
+
+#[test]
+fn owner_link_routes_are_exact() {
+    assert!(owner_link_key_route("GET", "/auth/service-authorization"));
+    assert!(owner_link_key_route(
+        "POST",
+        cma_auth::auth::service_authorization::START_PATH
+    ));
+    for (method, path) in [
+        ("HEAD", "/auth/service-authorization"),
+        ("POST", "/auth/service-authorization"),
+        ("GET", "/auth/service-authorization/start"),
+        ("HEAD", "/auth/service-authorization/start"),
+        ("GET", "/auth/service-authorization/callback"),
+        ("POST", "/auth/service-authorization/start/"),
+    ] {
+        assert!(!owner_link_key_route(method, path), "{method} {path}");
+    }
+}
+
+#[test]
+fn owner_link_needs_a_full_digest_and_a_known_purpose() {
+    assert!(owner_link_selectors(64, None));
+    assert!(owner_link_selectors(64, Some("skill_catalog")));
+    for bytes in [0, 63, 65] {
+        assert!(!owner_link_selectors(bytes, None));
+        assert!(!owner_link_selectors(bytes, Some("skill_catalog")));
+    }
+    for purpose in ["", "skill_catalog ", "Skill_catalog", "other"] {
+        assert!(!owner_link_selectors(64, Some(purpose)));
+    }
+}
+
+#[test]
+fn owner_link_status_is_authorized_only_on_complete_evidence() {
+    assert_eq!(owner_link_status(true, true), "unknown");
+    assert_eq!(owner_link_status(true, false), "unknown");
+    assert_eq!(owner_link_status(false, true), "authorization_required");
+    assert_eq!(owner_link_status(false, false), "authorized");
+}
+
+#[test]
+fn consent_begins_only_on_the_reviewed_services() {
+    use OwnerReview::{Begin, Changed, Show};
+    for confirmed in [None, Some(false), Some(true)] {
+        for missing in [false, true] {
+            assert_eq!(owner_review(false, confirmed, missing), Changed);
+        }
+    }
+    assert_eq!(owner_review(true, None, false), Show);
+    assert_eq!(owner_review(true, None, true), Show);
+    assert_eq!(owner_review(true, Some(false), false), Changed);
+    assert_eq!(owner_review(true, Some(false), true), Changed);
+    assert_eq!(owner_review(true, Some(true), false), Changed);
+    assert_eq!(owner_review(true, Some(true), true), Begin);
+}
+
+#[test]
+fn signed_person_reads_only_the_account_limits() {
+    let quota = "/api/v1/account/quota";
+    assert!(signed_person_reads_quota(true, true, false, "GET", quota));
+    assert!(!signed_person_reads_quota(false, true, false, "GET", quota));
+    assert!(!signed_person_reads_quota(true, false, false, "GET", quota));
+    assert!(!signed_person_reads_quota(true, true, true, "GET", quota));
+    for method in ["HEAD", "POST", "PUT", "DELETE"] {
+        assert!(!signed_person_reads_quota(true, true, false, method, quota));
+    }
+    for path in [
+        "/auth/session",
+        "/api/v1/account/deletion",
+        "/api/v1/account/legal-consent",
+        "/api/v1/account/privacy-export",
+        "/api/v1/account/quota/",
+    ] {
+        assert!(!signed_person_reads_quota(true, true, false, "GET", path));
+    }
+}
