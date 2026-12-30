@@ -11,6 +11,7 @@ pub fn check_bot_father(binding: Option<String>, username: Option<String>) {
     let ghost input_binding = binding;
     let ghost input_username = username;
     let selected = bot_father_plan(binding, username);
+    let ghost output = selected;
     let absent = bot_father_plan(Some("".to_owned()), None);
     let partial = bot_father_plan(Some("bnd_".to_owned()), None);
     let paired = bot_father_plan(Some("bnd_".to_owned()), Some("abc_1".to_owned()));
@@ -23,7 +24,7 @@ pub fn check_bot_father(binding: Option<String>, username: Option<String>) {
         && b.take(4) =~= seq![98u8, 110, 100, 95] && 5 <= u.len() <= 32
         && (forall|i: int| 0 <= i < b.len() ==> name_byte(#[trigger] b[i]))
         && (forall|i: int| 0 <= i < u.len() ==> name_byte(#[trigger] u[i]));
-    let ghost exact = match selected {
+    let ghost exact = match output {
         BotFatherPlan::Disabled => !have_binding && !have_username,
         BotFatherPlan::Configure { binding: b, username: u } =>
             pair_valid && b@ == input_binding->0@ && u@ == input_username->0@,

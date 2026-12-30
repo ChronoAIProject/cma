@@ -9,12 +9,13 @@ pub fn check_funding_credentials(id: Option<String>, secret: Option<String>) {
     let ghost input_id = id;
     let ghost input_secret = secret;
     let plan = funding_credentials(id, secret);
+    let ghost output = plan;
     let empty = funding_credentials(Some("".to_owned()), None);
     let incomplete = funding_credentials(None, Some("secret_ref".to_owned()));
     let both = funding_credentials(Some("id_ref".to_owned()), Some("secret_ref".to_owned()));
     let ghost id_supplied = input_id is Some && input_id->0@.len() > 0;
     let ghost secret_supplied = input_secret is Some && input_secret->0@.len() > 0;
-    let ghost expected = match plan {
+    let ghost expected = match output {
         FundingCredentialPlan::Reference => !id_supplied && !secret_supplied,
         FundingCredentialPlan::ClientCredentials { id, secret } =>
             id_supplied && secret_supplied && id@ == input_id->0@ && secret@ == input_secret->0@,
