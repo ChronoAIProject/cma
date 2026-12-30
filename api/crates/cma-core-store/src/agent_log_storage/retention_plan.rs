@@ -6,6 +6,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retention_plan_spec.rs");
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::proof;
+#[cfg(not(verus_keep_ghost))]
+macro_rules! proof {
+    ($($step:tt)*) => {};
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const HEADS: &str = "agent_log_heads";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -93,6 +100,16 @@ pub fn next_sidecar<'a>(
     while index < sidecars.len() {
         let name = sidecars[index];
         if let Some(field) = sidecar_field(name, global_policy, HEADS, PROJECTIONS) {
+            proof! {
+                assert(sidecars@[index as int]@ == name@);
+                assert(name@ != global_policy@);
+                assert(HEADS@ == "agent_log_heads"@);
+                assert(PROJECTIONS@ == "agent_log_projections"@);
+                assert(field@ == (if name@ == HEADS@ || name@ == PROJECTIONS@ { "_id"@ } else { "agent_id"@ }));
+                assert forall |prior: int| start <= prior < index implies sidecars@[prior]@ == global_policy@ by {
+                    assert(prior < sidecars.len());
+                }
+            }
             return SidecarStep::Probe {
                 collection: name,
                 field,
