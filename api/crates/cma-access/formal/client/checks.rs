@@ -4,7 +4,7 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, OrganizationRole, ResourceActor,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, MembershipError, OrganizationRole, ResourceActor,
         ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
         ResourceOwner, ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
     },
@@ -32,6 +32,21 @@ pub fn check_provider_membership_result(credential: &CredentialContext, organiza
     assert(!unavailable);
     let matching = provider_membership(true, credential, credential, &credential.subject, &credential.subject, organization, single);
     assert(matching);
+}
+
+pub fn check_stream_provider_result(value: u16) {
+    let unused = |_: &u16| -> (allowed: bool) requires false ensures !allowed { false };
+    let missing = stream_provider_evidence(Err(MembershipError::NotMember), unused);
+    assert(missing == Ok(None)); // checks stream_provider_result with check_stream_provider_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+    let unused = |_: &u16| -> (allowed: bool) requires false ensures !allowed { false };
+    let failed = stream_provider_evidence(Err(MembershipError::InvalidEvidence), unused);
+    assert(failed == Err(MembershipError::Unavailable));
+    let accept = |_: &u16| -> (allowed: bool) ensures allowed { true };
+    let retained = stream_provider_evidence(Ok(value), accept);
+    assert(retained == Ok(Some(value)));
+    let reject = |_: &u16| -> (allowed: bool) ensures !allowed { false };
+    let refused = stream_provider_evidence(Ok(7u16), reject);
+    assert(refused == Err(MembershipError::Unavailable));
 }
 
 pub fn check_refreshed_membership_result(refusal: u16) {

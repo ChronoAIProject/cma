@@ -258,6 +258,7 @@ enum StreamReply {
     ForeignCredential,
     Duplicate,
     NotMember,
+    WrongOrganization,
 }
 
 #[async_trait::async_trait]
@@ -278,7 +279,13 @@ impl OrganizationAuthority for StreamReply {
             Self::NotMember => return Err(MembershipError::NotMember),
             _ => {}
         }
-        context = evidence(context, organization);
+        let other = SubjectId::new("other-org");
+        let observed_organization = if matches!(self, Self::WrongOrganization) {
+            &other
+        } else {
+            organization
+        };
+        context = evidence(context, observed_organization);
         if matches!(self, Self::Duplicate) {
             context.memberships.push(context.memberships[0].clone());
         }
@@ -344,6 +351,10 @@ async fn stream_keeps_live_independent_authority_and_refuses_foreign_evidence() 
         ),
         (
             StreamReply::Duplicate,
+            Err(StreamError::Membership(MembershipError::Unavailable)),
+        ),
+        (
+            StreamReply::WrongOrganization,
             Err(StreamError::Membership(MembershipError::Unavailable)),
         ),
     ] {
@@ -414,6 +425,7 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     struct Recorded {
         checked: Mutex<Vec<String>>,
         deny_at: Option<&'static str>,
+        unavailable_at: Option<&'static str>,
         expire_held: bool,
     }
 
@@ -428,6 +440,9 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
             assert_eq!(caller.subject.as_str(), "member");
             assert_eq!(credential, "presented");
             self.checked.lock().unwrap().push(organization.to_string());
+            if self.unavailable_at == Some(organization.as_str()) {
+                return Err(MembershipError::Unavailable);
+            }
             if self.expire_held && organization.as_str() == "z-legacy" {
                 tokio::time::advance(Duration::from_secs(20)).await;
             }
@@ -501,19 +516,29 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
     )
     .unwrap();
     let shares = [legacy, link.clone(), refused, link];
-    for (deny_at, expire_held, expected) in [
-        (None, false, Ok(())),
+    for (deny_at, unavailable_at, expire_held, expected) in [
+        (None, None, false, Ok(())),
         (
             Some("a-link"),
+            None,
             false,
             Err(StreamError::Access(AccessError::NotFound)),
         ),
         (
             Some("z-legacy"),
+            None,
             false,
             Err(StreamError::Access(AccessError::NotFound)),
         ),
+        (None, Some("a-link"), false, Ok(())),
         (
+            Some("z-legacy"),
+            Some("a-link"),
+            false,
+            Err(StreamError::Membership(MembershipError::Unavailable)),
+        ),
+        (
+            None,
             None,
             true,
             Err(StreamError::Access(AccessError::RevalidationRequired)),
@@ -522,6 +547,7 @@ async fn stream_refresh_checks_legacy_and_accepted_link_organizations_once_in_or
         let provider = Recorded {
             checked: Mutex::default(),
             deny_at,
+            unavailable_at,
             expire_held,
         };
         let result = observation_memberships::<StreamError>(

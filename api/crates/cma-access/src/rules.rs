@@ -6,7 +6,7 @@ use cma_runtime_wire::resource_execution_protocol::{
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, OrganizationRole,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, MembershipError, OrganizationRole,
         ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
         ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
     },
@@ -65,6 +65,29 @@ pub fn provider_membership(
         && same_subject(requested_caller, observed_caller)
         && memberships.len() == 1
         && same_subject(memberships[0], organization)
+}
+
+// Rule — Retain the exact accepted evidence. A missing membership contributes
+// nothing. A provider error or a response for a different authority is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires evidence is Ok ==> qualify.requires((&evidence->Ok_0,)),
+    ensures stream_provider_result(evidence, qualify, out),
+))]
+pub fn stream_provider_evidence<T>(
+    evidence: Result<T, MembershipError>,
+    qualify: impl FnOnce(&T) -> bool,
+) -> Result<Option<T>, MembershipError> {
+    match evidence {
+        Ok(context) => {
+            if qualify(&context) {
+                Ok(Some(context))
+            } else {
+                Err(MembershipError::Unavailable)
+            }
+        }
+        Err(MembershipError::NotMember) => Ok(None),
+        Err(_) => Err(MembershipError::Unavailable),
+    }
 }
 
 // Rule — An unavailable membership provider explains a refusal when the

@@ -21,6 +21,21 @@ pub open spec fn provider_membership_result(
         && memberships.len() == 1 && memberships[0].0@ == organization.0@
 }
 
+#[verifier::prophetic]
+pub open spec fn stream_provider_result<T, F: FnOnce(&T) -> bool>(
+    evidence: Result<T, MembershipError>, qualify: F, out: Result<Option<T>, MembershipError>,
+) -> bool {
+    match evidence {
+        Ok(context) => match out {
+            Ok(Some(retained)) => retained == context && qualify.ensures((&context,), true),
+            Err(MembershipError::Unavailable) => qualify.ensures((&context,), false),
+            _ => false,
+        },
+        Err(MembershipError::NotMember) => out == Ok(None),
+        Err(_) => out == Err(MembershipError::Unavailable),
+    }
+}
+
 pub open spec fn refreshed_membership_result<E>(
     authorization: Result<(), E>, unavailable: bool, out: Result<(), RefreshRefusal<E>>,
 ) -> bool {

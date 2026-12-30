@@ -20,7 +20,7 @@ pub struct HeldObservation<'a, S> {
     pub shares: &'a [ResourceShare],
 }
 
-// formal: blocked — Refresh only this subscriber's membership while keeping the original authority fence. | stream membership | OrganizationAuthority::organization_context is an async trait call. BTreeSet and SystemTime supply ordered recipients and live clocks. stream_recipients proves the owner and accepted organization recipients; provider_membership and refreshed_membership prove custody and refusal priority. inventory_grants retains exactly the requested provider intersection. | membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+// formal: blocked — Refresh only this subscriber's membership while keeping the original authority fence. | stream membership | OrganizationAuthority::organization_context is an async trait call. BTreeSet orders recipients and SystemTime and Tokio Instant supply clocks. stream_recipients, stream_provider_evidence, provider_membership, inventory_grants, refreshed_membership and recheck_retained select recipients, bind evidence and retain the original authority. | membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
 pub async fn observation_memberships<E: From<AccessError> + From<MembershipError>>(
     organizations: &dyn OrganizationAuthority,
     held: HeldObservation<'_, impl FnOnce() -> Result<ResourceScope, E>>,
@@ -61,37 +61,39 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
             .collect();
     let credential = credential.ok_or(MembershipError::Unavailable)?;
     let mut unavailable = false;
+    let mut provider_grants = Vec::new();
     for organization in recipients {
-        match organizations
+        let evidence = organizations
             .organization_context(&context.caller, credential, organization)
-            .await
-        {
-            Ok(evidence)
-                if rules::provider_membership(
-                    evidence.validate_principal(),
-                    &context.credential,
-                    &evidence.credential,
-                    &context.caller.subject,
-                    &evidence.caller.subject,
-                    organization,
-                    &evidence
-                        .memberships
-                        .iter()
-                        .map(|membership| &membership.organization)
-                        .collect::<Vec<_>>(),
-                ) =>
-            {
-                let supplied = [evidence.caller.authorization.iter().collect()];
-                let requested: Vec<_> = current.caller.authorization.iter().collect();
-                current.caller.authorization = Authorization::new(
-                    crate::inventory_rules::inventory_grants(&requested, &supplied),
-                );
+            .await;
+        let qualified = rules::stream_provider_evidence(evidence, |evidence| {
+            rules::provider_membership(
+                evidence.validate_principal(),
+                &context.credential,
+                &evidence.credential,
+                &context.caller.subject,
+                &evidence.caller.subject,
+                organization,
+                &evidence
+                    .memberships
+                    .iter()
+                    .map(|membership| &membership.organization)
+                    .collect::<Vec<_>>(),
+            )
+        });
+        match qualified {
+            Ok(Some(evidence)) => {
+                provider_grants.push(evidence.caller.authorization.iter().collect());
                 current.memberships.extend(evidence.memberships);
             }
-            Err(MembershipError::NotMember) => {}
-            _ => unavailable = true,
+            Ok(None) => {}
+            Err(_) => unavailable = true,
         }
     }
+    let requested: Vec<_> = context.caller.authorization.iter().collect();
+    current.caller.authorization =
+        Authorization::new(crate::inventory_rules::inventory_grants(&requested, &provider_grants));
+
     let decision = AccessDecision::evaluate(
         &current,
         &scope,
@@ -99,16 +101,15 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
         AccessPurpose::Read,
         SystemTime::now(),
     )?;
-    rules::refreshed_membership(decision.require(capability), unavailable).map_err(
+    let refreshed = rules::refreshed_membership(decision.require(capability), unavailable).map_err(
         |error| -> E {
             match error {
                 rules::RefreshRefusal::ProviderUnavailable => MembershipError::Unavailable.into(),
                 rules::RefreshRefusal::Access(error) => error.into(),
             }
         },
-    )?;
+    );
     // New membership evidence may narrow this release. It cannot extend the
     // original stream's lifetime or become another subscriber's decision.
-    held.require(capability)?;
-    Ok(())
+    rules::recheck_retained(refreshed, || held.require(capability).map_err(E::from))
 }
