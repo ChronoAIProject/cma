@@ -9,40 +9,43 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use std::time::Duration;
 
-use crate::store::sandbox_mongo::{require_version, MongoSandboxStore};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) async fn read(
-    store: &MongoSandboxStore,
-    ids: &[AgentId],
-) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
-    if ids.len() > MAX_COMMAND_RECONCILE_HEADS {
-        return Err(CommandLedgerError::Invalid);
-    }
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut cursor = store
-        .agents
-        .find(doc! { "_id": { "$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>() } })
-        .projection(doc! { "status": 1, "document_schema_version": 1,
-        "sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1,
-        "record.conversation.last_seq": 1, "record.conversation.runtime_generation": 1,
-        "record.conversation.active_turn": 1, "record.conversation.turn_timeout.approval": 1 })
-        .limit(MAX_COMMAND_RECONCILE_HEADS as i64)
-        .max_time(Duration::from_millis(500))
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    let mut heads = Vec::new();
-    while let Some(row) = cursor
-        .try_next()
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?
-    {
-        if let Some(head) = decode(&row) {
-            heads.push(head);
+impl CoreStore {
+    // formal: blocked — Read and decode the bounded reconcile projection through MongoDB's cursor. | MongoDB | Keep the existing filter, projection, deadline and corrupt-row handling.
+    pub async fn read_command_reconcile_heads(
+        &self,
+        ids: &[AgentId],
+    ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
+        if ids.len() > MAX_COMMAND_RECONCILE_HEADS {
+            return Err(CommandLedgerError::Invalid);
         }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let agents = self.agents();
+        let mut cursor = agents
+            .find(doc! { "_id": { "$in": ids.iter().map(AgentId::as_str).collect::<Vec<_>>() } })
+            .projection(doc! { "status": 1, "document_schema_version": 1,
+            "sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1,
+            "record.conversation.last_seq": 1, "record.conversation.runtime_generation": 1,
+            "record.conversation.active_turn": 1, "record.conversation.turn_timeout.approval": 1 })
+            .limit(MAX_COMMAND_RECONCILE_HEADS as i64)
+            .max_time(Duration::from_millis(500))
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut heads = Vec::new();
+        while let Some(row) = cursor
+            .try_next()
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?
+        {
+            if let Some(head) = decode(&row) {
+                heads.push(head);
+            }
+        }
+        Ok(heads)
     }
-    Ok(heads)
 }
 
 fn unsigned(value: &Bson) -> Option<u64> {
@@ -62,7 +65,7 @@ fn optional_unsigned(value: Option<&Bson>) -> Option<Option<u64>> {
 }
 
 fn decode(row: &Document) -> Option<CommandReconcileHead> {
-    require_version(row).ok()?;
+    cma_kit_mongo::require_version(row, DOCUMENT_SCHEMA_VERSION).ok()?;
     let agent_id = row.get_str("_id").ok()?;
     if agent_id.is_empty() {
         return None;

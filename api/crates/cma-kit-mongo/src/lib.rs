@@ -20,7 +20,7 @@ pub mod snapshot_read;
 pub mod topology;
 pub mod transactions;
 
-pub use bson_values::{record_bson, signed, unsigned};
+pub use bson_values::{read_record, record_bson, require_version, signed, unsigned};
 pub use durability::majority_collection;
 pub use snapshot_collection::snapshot_collection;
 

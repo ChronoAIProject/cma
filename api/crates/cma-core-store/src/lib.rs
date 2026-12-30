@@ -4,6 +4,7 @@
 
 pub mod admission_retry;
 pub mod agent_access_requests;
+pub mod agent_commands;
 pub mod agent_log_reader_rules;
 pub mod agent_log_segments;
 pub mod agent_log_storage;
@@ -13,6 +14,7 @@ pub mod channel_storage_retention;
 pub mod cleanup_admission;
 pub mod conversation_interrupt_timing;
 pub mod conversation_terminal_text;
+mod core_store;
 pub mod creation_evidence;
 pub mod legacy_finalization;
 pub mod outbox_debt_state;
@@ -24,3 +26,8 @@ pub mod title_retry;
 pub mod transaction_page;
 pub mod transaction_terminal;
 pub mod workspace_worker_store;
+
+pub use core_store::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
+
+/// Version of core Agent Manager BSON records.
+pub const DOCUMENT_SCHEMA_VERSION: i64 = 1;

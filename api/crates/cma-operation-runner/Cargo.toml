@@ -531,6 +531,11 @@ items = [
     "agent_create_end::decide_agent_create",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Supply the owner observation lookup used on a bounded command page."
+items = ["owner_observation", "owner_observation::COMMAND_SCAN_OWNER_LOOKUP", "owner_observation::OWNERS"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, runtime effects, and transactional writes."

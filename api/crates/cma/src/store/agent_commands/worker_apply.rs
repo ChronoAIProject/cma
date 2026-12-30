@@ -4,11 +4,11 @@ use layer2_core::sandbox::agent_io::{
 };
 use layer2_core::{sandbox::Agent, AgentId};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{InsertOneModel, UpdateOneModel};
+use mongodb::options::InsertOneModel;
 use mongodb::ClientSession;
 
 use super::super::agents::read_agent;
-use super::super::sandbox_mongo::{signed, MongoSandboxStore};
+use super::super::sandbox_mongo::MongoSandboxStore;
 use super::worker::Change;
 use super::{lane_records, records, ApplyError};
 
@@ -379,8 +379,11 @@ pub(in crate::store) async fn write_interrupt(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let models = vec![
-        command_update(store, command, expected_revision)?.into(),
-        lane_update(store, command, lane)?.into(),
+        store
+            .core()
+            .command_row_update(command, expected_revision)?
+            .into(),
+        store.core().command_lane_update(command, lane)?.into(),
         InsertOneModel::builder()
             .namespace(store.command_authorization_audits.namespace())
             .document(super::audit::document(audit)?)
@@ -406,18 +409,6 @@ pub(in crate::store) async fn write_interrupt(
     Ok(())
 }
 
-fn lane_update(
-    store: &MongoSandboxStore,
-    command: &AdmittedAgentCommand,
-    lane: &CommandLane,
-) -> Result<UpdateOneModel, ApplyError> {
-    Ok(UpdateOneModel::builder()
-        .namespace(store.agent_command_orders.namespace())
-        .filter(doc! { "_id": command.receipt.envelope.agent_id.as_str() })
-        .update(doc! { "$set": lane_records::fields(lane)? })
-        .build())
-}
-
 pub(in crate::store) async fn write(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
@@ -426,16 +417,10 @@ pub(in crate::store) async fn write(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     write_command(store, command, expected_revision, session).await?;
-    let model = lane_update(store, command, lane)?;
-    let result = store
-        .agent_command_orders
-        .update_one(model.filter, model.update)
-        .session(session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(())
+    store
+        .core()
+        .write_command_lane_in_session(command, lane, session)
+        .await
 }
 
 pub(super) async fn write_command(
@@ -452,36 +437,8 @@ pub(super) async fn write_command(
             }
             _ => ApplyError::Domain(CommandLedgerError::Unavailable),
         })?;
-    let model = command_update(store, command, expected_revision)?;
-    let result = store
-        .agent_commands
-        .update_one(model.filter, model.update)
-        .session(session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(())
-}
-
-fn command_update(
-    store: &MongoSandboxStore,
-    command: &AdmittedAgentCommand,
-    expected_revision: u64,
-) -> Result<UpdateOneModel, ApplyError> {
-    // Terminal Trigger projection is completed by the scoped transaction root.
-    // Dispatch binding and reconciliation already have dispatch evidence;
-    // queued input edits are nonterminal and require no first-message event.
-    let mut fields = records::document(command)?;
-    fields.remove("_id");
-    Ok(UpdateOneModel::builder()
-        .namespace(store.agent_commands.namespace())
-        .filter(doc! {
-            "_id": command.receipt.envelope.command_id.as_str(),
-            "channel_history_seal": {"$exists": false},
-            "revision": signed(expected_revision, "command revision")
-                .map_err(|_| CommandLedgerError::Corrupt)?,
-        })
-        .update(doc! { "$set": fields })
-        .build())
+    store
+        .core()
+        .write_command_row_in_session(command, expected_revision, session)
+        .await
 }
