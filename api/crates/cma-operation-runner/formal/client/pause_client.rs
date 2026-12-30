@@ -2,6 +2,9 @@ use cma_operation_runner::fenced_timeout::{
     pause_rules::{pause_action, effect_with_current_custody, pause_cancellation_runtime_ready, pause_fences, pause_generation, pause_publication_needs_current_custody, rollback_receiver_scope},
     OperationResource, PhaseBError,
 };
+use cma_operation_runner::fenced_timeout::pause_rules::{
+    pause_restore_plan, pause_restore_step, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
+};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::{AgentStatus, SandboxStatus},
@@ -9,6 +12,44 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_pause_restore_step() {
+    proof { reveal_strlit("agent"); reveal_strlit("parent"); reveal_strlit("owner"); }
+    let row = 47u64;
+    let mut saved = ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+        id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+        generation: Some(3), has_turn: false, has_timeout: false, row: &row,
+    }) };
+    let restored = pause_restore_step("parent", "owner", 3, &saved);
+    let wrong_generation = pause_restore_step("parent", "owner", 4, &saved);
+    saved.fence = 7;
+    let displaced = pause_restore_step("parent", "owner", 4, &saved);
+    let ghost exact = (restored matches PauseRestoreStep::Restore(value) && *value == 47)
+        && wrong_generation is Refuse && displaced is Skip;
+    assert(exact); // checks pause_restore_step_result with pause_client::check_pause_restore_step in fenced_timeout::retained_pause::rollback_restores_only_the_exact_still_parked_agent
+}
+
+pub fn check_pause_restore_plan() {
+    proof { reveal_strlit("agent"); reveal_strlit("parent"); reveal_strlit("owner"); }
+    let row = 47u64;
+    let records = [
+        ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+            id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+            generation: Some(3), has_turn: false, has_timeout: false, row: &row,
+        }) },
+        ParkedAgentRecord { id: "absent", fence: 11, observed: None },
+        ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+            id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+            generation: Some(3), has_turn: true, has_timeout: false, row: &row,
+        }) },
+    ];
+    let steps = pause_restore_plan("parent", "owner", 3, &records);
+    let empty = pause_restore_plan::<u64>("parent", "owner", 3, &[]);
+    let ghost exact = steps@.len() == 3 && empty@.len() == 0
+        && (steps@[0] matches PauseRestoreStep::Restore(value) && *value == 47)
+        && steps@[1] is Skip && steps@[2] is Refuse;
+    assert(exact); // checks pause_restore_plan_result with pause_client::check_pause_restore_plan in fenced_timeout::retained_pause::rollback_plan_preserves_all_recorded_positions
+}
 
 pub fn check_pause_action(claimed: &str, observed: &str) {
     let action = pause_action(

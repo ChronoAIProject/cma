@@ -1,5 +1,33 @@
 verus! {
 
+pub open spec fn pause_restore_step_result<R>(
+    parent: &str, owner: &str, generation: u64,
+    record: &ParkedAgentRecord<R>, step: PauseRestoreStep<R>,
+) -> bool {
+    match record.observed {
+        None => step is Skip,
+        Some(observed) => {
+            let parked = observed.status is Paused && observed.fence == record.fence;
+            let exact = observed.id@ == record.id@ && observed.parent@ == parent@
+                && observed.owner@ == owner@ && observed.generation == Some(generation)
+                && !observed.has_turn && !observed.has_timeout;
+            match step {
+                PauseRestoreStep::Skip => !parked,
+                PauseRestoreStep::Refuse => parked && !exact,
+                PauseRestoreStep::Restore(row) => parked && exact && row == observed.row,
+            }
+        },
+    }
+}
+
+pub open spec fn pause_restore_plan_result<R>(
+    parent: &str, owner: &str, generation: u64,
+    records: Seq<ParkedAgentRecord<R>>, steps: Seq<PauseRestoreStep<R>>,
+) -> bool {
+    steps.len() == records.len() && forall |i: int| 0 <= i < records.len()
+        ==> pause_restore_step_result(parent, owner, generation, &records[i], #[trigger] steps[i])
+}
+
 pub open spec fn pause_action_result(
     resource: &OperationResource,
     claimed_id: &str,
