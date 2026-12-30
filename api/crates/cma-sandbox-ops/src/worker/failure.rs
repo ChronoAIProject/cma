@@ -90,7 +90,7 @@ impl WorkerFailure {
         failure_rules::stale_fence(self.class)
     }
 
-    // formal: no decision — Return the stored safe detail
+    // formal: blocked — Borrow the stored String through the standard library string projection | failure_worker::failure_class_rule
     pub fn detail(&self) -> &str {
         &self.detail
     }

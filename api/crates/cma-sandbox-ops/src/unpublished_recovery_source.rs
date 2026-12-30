@@ -8,7 +8,7 @@ use crate::unpublished_recovery_rules::{
     recovery_source_status, RecoverySourceStatus,
 };
 
-// formal: no decision — Forward the read-only source verification with the original pre-history diagnostic stage
+// formal: blocked — Async provider source verification with the original pre-history diagnostic stage | unpublished_recovery::source_verification_keeps_exact_read_order
 pub async fn verify_source(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -18,7 +18,7 @@ pub async fn verify_source(
     verify_source_at(adapter, sandbox, source, deployment, Stage::NativeBefore).await
 }
 
-// formal: no decision — Forward the same read-only source verification with the post-history diagnostic stage
+// formal: blocked — Async provider source verification with the post-history diagnostic stage | unpublished_recovery::source_verification_keeps_exact_read_order
 pub async fn verify_source_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -28,7 +28,7 @@ pub async fn verify_source_after(
     verify_source_at(adapter, sandbox, source, deployment, Stage::NativeAfter).await
 }
 
-// formal: no decision — Record the exact success or refusal returned by the source check in the selected diagnostic stage
+// formal: blocked — Await the provider source check and record the exact result once in the selected diagnostic stage | unpublished_recovery::source_verification_keeps_exact_read_order
 async fn verify_source_at(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -130,12 +130,12 @@ async fn check(
         .map_err(|error| classified(error, Reason::HomeChanged))
 }
 
-// formal: no decision — Project an unchanged adapter error together with the adapter's existing diagnostic classification
+// formal: blocked — Use the adapter error diagnostic classification and keep its original error | unpublished_recovery::source_verification_keeps_exact_read_order
 fn classified(error: AdapterError, fallback: Reason) -> (Reason, AdapterError) {
     (Reason::adapter(&error, fallback), error)
 }
 
-// formal: no decision — Attach the original fixed recovery refusal text to the supplied diagnostic reason
+// formal: blocked — Construct a rejected adapter error with its fixed refusal text | unpublished_recovery::source_verification_keeps_exact_read_order
 fn refusal(reason: Reason) -> (Reason, AdapterError) {
     (
         reason,
