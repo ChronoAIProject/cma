@@ -28,6 +28,32 @@ pub struct DeliverableRuntimeIdentity<'a> {
     pub runtime: Option<DeliverableRuntimeBinding<'a>>,
 }
 
+/// Resource requested through the Agent runtime endpoint.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum RuntimeDeliverable<T> {
+    File(T),
+    Artifact(T),
+    Document,
+}
+
+/// Available routes after runtime resource admission.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum RuntimeDeliverableRoute<T> {
+    File(T),
+    Artifact(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_deliverable_route_result(resource, result)))]
+pub(crate) fn runtime_deliverable_route<T>(
+    resource: RuntimeDeliverable<T>,
+) -> Option<RuntimeDeliverableRoute<T>> {
+    match resource {
+        RuntimeDeliverable::File(path) => Some(RuntimeDeliverableRoute::File(path)),
+        RuntimeDeliverable::Artifact(id) => Some(RuntimeDeliverableRoute::Artifact(id)),
+        RuntimeDeliverable::Document => None,
+    }
+}
+
 /// Rule — Every retained ancestry, native conversation and runtime field must identify the exact authenticated request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_runtime_authority_result(requested, actual, result)))]
 pub fn deliverable_runtime_authority(
@@ -73,4 +99,22 @@ pub fn deliverable_runtime_authority(
         && requested_runtime.bound_at == actual_runtime.bound_at
         && boot_matches
         && generation_matches
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_deliverable_admits_only_files_and_artifacts() {
+        assert!(matches!(
+            runtime_deliverable_route(RuntimeDeliverable::File("report.txt")),
+            Some(RuntimeDeliverableRoute::File("report.txt"))
+        ));
+        assert!(matches!(
+            runtime_deliverable_route(RuntimeDeliverable::Artifact("art_a")),
+            Some(RuntimeDeliverableRoute::Artifact("art_a"))
+        ));
+        assert!(runtime_deliverable_route::<&str>(RuntimeDeliverable::Document).is_none());
+    }
 }

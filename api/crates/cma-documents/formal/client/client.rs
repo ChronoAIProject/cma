@@ -3939,6 +3939,18 @@ use crate::deliverable_runtime_authority::{
 
 verus! {
 
+pub fn check_runtime_deliverable_route() {
+    use crate::deliverable_runtime_authority::{
+        runtime_deliverable_route, RuntimeDeliverable, RuntimeDeliverableRoute,
+    };
+    let file = runtime_deliverable_route(RuntimeDeliverable::File(4u64));
+    let artifact = runtime_deliverable_route(RuntimeDeliverable::Artifact(9u64));
+    let document = runtime_deliverable_route::<u64>(RuntimeDeliverable::Document);
+    assert(file == Some(RuntimeDeliverableRoute::File(4))
+        && artifact == Some(RuntimeDeliverableRoute::Artifact(9)));
+    assert(document is None); // checks runtime_deliverable_route_result with check_runtime_deliverable_route in runtime_deliverable_admits_only_files_and_artifacts
+}
+
 pub fn check_deliverable_runtime_authority() {
     let runtime = DeliverableRuntimeBinding {
         boot_id: Some("boot-original"), runtime_id: "runtime", runtime_version: "1",

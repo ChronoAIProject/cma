@@ -5,7 +5,8 @@ use crate::deliverable_path_policy::{
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 
 use crate::deliverable_runtime_authority::{
-    deliverable_runtime_authority, DeliverableRuntimeIdentity,
+    deliverable_runtime_authority, runtime_deliverable_route, DeliverableRuntimeIdentity,
+    RuntimeDeliverable, RuntimeDeliverableRoute,
 };
 
 pub struct DeliverableRuntimeRequester<'a> {
@@ -36,16 +37,19 @@ pub trait DeliverableRuntimeAuth: Send + Sync {
 }
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
-    // formal: blocked — Runtime authentication and lineage reads are awaited. The runtime authority rule compares the retained keys before reading the resource.
+    // formal: blocked — Runtime authentication and lineage reads are awaited. runtime_deliverable_route selects the allowed path before authentication. deliverable_runtime_authority compares retained keys before reading the resource.
     pub async fn describe_for_agent<A: DeliverableRuntimeAuth + ?Sized>(
         &self,
         auth: &A,
         capability: &str,
         resource: DeliverableResource,
     ) -> Result<DeliverableDescription, Error<P>> {
-        if matches!(resource, DeliverableResource::Document { .. }) {
-            return Err(DeliverableError::Invalid);
-        }
+        let resource = match resource {
+            DeliverableResource::LiveFile { path } => RuntimeDeliverable::File(path),
+            DeliverableResource::AgentArtifact { id } => RuntimeDeliverable::Artifact(id),
+            DeliverableResource::Document { .. } => RuntimeDeliverable::Document,
+        };
+        let route = runtime_deliverable_route(resource).ok_or(DeliverableError::Invalid)?;
         let identity = auth
             .authenticate(capability)
             .await
@@ -70,8 +74,8 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             credential: None,
             document_token: None,
         };
-        let result = match resource {
-            DeliverableResource::LiveFile { path } => {
+        let result = match route {
+            RuntimeDeliverableRoute::File(path) => {
                 Box::pin(self.describe_agent_file(
                     &access,
                     requester.agent_id,
@@ -80,7 +84,10 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                 ))
                 .await?
             }
-            resource => Box::pin(self.describe(&access, requester.agent_id, resource)).await?,
+            RuntimeDeliverableRoute::Artifact(id) => {
+                let resource = DeliverableResource::AgentArtifact { id };
+                Box::pin(self.describe(&access, requester.agent_id, resource)).await?
+            }
         };
         if auth
             .authenticate(capability)

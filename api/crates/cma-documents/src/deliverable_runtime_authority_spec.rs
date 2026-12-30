@@ -1,5 +1,15 @@
 verus! {
 
+pub(crate) open spec fn runtime_deliverable_route_result<T>(
+    resource: RuntimeDeliverable<T>, result: Option<RuntimeDeliverableRoute<T>>,
+) -> bool {
+    match result {
+        Some(RuntimeDeliverableRoute::File(path)) => resource == RuntimeDeliverable::File(path),
+        Some(RuntimeDeliverableRoute::Artifact(id)) => resource == RuntimeDeliverable::Artifact(id),
+        None => resource is Document,
+    }
+}
+
 pub open spec fn runtime_text(value: Option<&str>) -> Option<Seq<char>> {
     match value { Some(text) => Some(text@), None => None }
 }
