@@ -389,6 +389,9 @@ impl DurableSandboxReceiverCustody {
                 tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
+            layer3_adapter::hosted::arm_prepared_revive_confirm(
+                valid_until.min(deadline).min(proved_until),
+            );
             let acknowledgement = self
                 .receiver
                 .confirm(&grant.target.handle, &confirmation)

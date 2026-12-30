@@ -17,8 +17,8 @@ use crate::owner_protocol::{
 mod revive;
 pub(in crate::hosted::provider_transport) use revive::send_prepared_revive_reopen;
 pub use revive::{
-    arm_prepared_revive_send, has_prepared_revive_receiver, qualify_prepared_revive_receiver,
-    PreparedReviveReceiver,
+    arm_prepared_revive_confirm, arm_prepared_revive_send, has_prepared_revive_receiver,
+    qualify_prepared_revive_receiver, PreparedReviveReceiver,
 };
 
 struct Renewal {

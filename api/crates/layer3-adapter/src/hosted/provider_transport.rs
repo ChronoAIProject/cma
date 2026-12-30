@@ -382,8 +382,8 @@ mod open;
 #[path = "provider_ownership.rs"]
 mod ownership;
 pub use ownership::{
-    arm_prepared_revive_send, has_prepared_revive_receiver, qualify_prepared_revive_receiver,
-    with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
+    arm_prepared_revive_confirm, arm_prepared_revive_send, has_prepared_revive_receiver,
+    qualify_prepared_revive_receiver, with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
 };
 
 #[path = "native_status.rs"]

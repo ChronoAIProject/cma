@@ -15,6 +15,7 @@ pub struct PreparedReviveReceiver {
     control: Option<NativeLease>,
     challenge: Option<Box<PinnedChallenge>>,
     acknowledged: Option<(SandboxOwnerAcknowledgement, Box<PinnedChallenge>)>,
+    confirm_until: Option<tokio::time::Instant>,
     send_authority: Option<ReviveSendAuthority>,
     _renewal: cache::OwnershipRenewalGuard,
     _preparation: cache::RevivePreparationGuard,
@@ -33,6 +34,11 @@ tokio::task_local! {
 /// Whether this attempt holds its admitted Revive transport.
 pub fn has_prepared_revive_receiver() -> bool {
     REVIVE.try_with(|_| ()).is_ok()
+}
+
+/// Limit the prepared Confirm to the observed grant, placement and local lease.
+pub fn arm_prepared_revive_confirm(until: tokio::time::Instant) {
+    let _ = REVIVE.try_with(|attempt| attempt.borrow_mut().confirm_until = Some(until));
 }
 
 /// Bind the local deadline and live placement to the next prepared Reopen send.
@@ -157,6 +163,7 @@ impl ProviderHostedControlTransport {
                 control: Some(control),
                 challenge: None,
                 acknowledged: None,
+                confirm_until: None,
                 send_authority: None,
                 _renewal: renewal,
                 _preparation: preparation,
@@ -274,6 +281,13 @@ pub(super) fn authorize_prepared_confirmation(
             .as_ref()
             .ok_or(AdapterError::AccessRevoked)?;
         transport.check_revive_slots(handle, ownership, &control.slot)?;
+        let until = attempt
+            .confirm_until
+            .take()
+            .ok_or(AdapterError::AccessRevoked)?;
+        if tokio::time::Instant::now() >= until {
+            return Err(AdapterError::AccessRevoked);
+        }
         attempt.advance(ReviveReceiverStage::ConfirmQualified)
     })
 }

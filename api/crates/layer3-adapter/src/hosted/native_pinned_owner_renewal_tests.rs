@@ -36,6 +36,7 @@ async fn timed_exchange(
         .challenge_sandbox_owner(&handle(), owner)
         .await?;
     let challenged = tokio::time::Instant::now();
+    crate::hosted::arm_prepared_revive_confirm(started + Duration::from_secs(1));
     let ack = fixture
         .transport
         .confirm_sandbox_owner(
