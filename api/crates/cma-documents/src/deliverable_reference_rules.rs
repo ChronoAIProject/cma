@@ -113,16 +113,13 @@ pub(crate) fn artifact_page_request(
     limit: u16,
     cursor: Option<&str>,
 ) -> Result<(), InvalidAgentArtifactRequest> {
-    if 1 <= limit
-        && limit <= MAX_ARTIFACT_PAGE
-        && match cursor {
-            None => true,
-            Some(id) => valid_artifact_id(id),
-        }
-    {
-        Ok(())
-    } else {
-        Err(InvalidAgentArtifactRequest)
+    if limit == 0 || limit > MAX_ARTIFACT_PAGE {
+        return Err(InvalidAgentArtifactRequest);
+    }
+    match cursor {
+        None => Ok(()),
+        Some(id) if valid_artifact_id(id) => Ok(()),
+        Some(_) => Err(InvalidAgentArtifactRequest),
     }
 }
 
