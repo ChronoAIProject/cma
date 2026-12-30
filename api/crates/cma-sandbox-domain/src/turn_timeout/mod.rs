@@ -182,7 +182,7 @@ impl TurnTimeout {
     /// The caller chooses a deadline under a separately admitted policy. Silence
     /// alone cannot authorize the ApprovalBudget cause.
     // formal: open — Prove the full timeout initialization and refusal state.
-    pub fn admit(
+    pub fn admit_timeout(
         binding: TurnTimeoutBinding,
         action_id: String,
         cause: TurnTimeoutCause,
@@ -334,7 +334,7 @@ impl TurnTimeout {
         clock: approval::ApprovalClockBounds,
         now_ms: i64,
     ) -> Result<Self, TurnTimeoutError> {
-        let mut value = Self::admit(
+        let mut value = Self::admit_timeout(
             binding,
             action_id,
             TurnTimeoutCause::ServiceDeadline,
@@ -342,7 +342,7 @@ impl TurnTimeout {
             now_ms,
         )?;
         value.cause = TurnTimeoutCause::ApprovalBudget;
-        value.approval = Some(approval::ApprovalBudget::admit(limits, clock, now_ms)?);
+        value.approval = Some(approval::ApprovalBudget::admit_budget(limits, clock, now_ms)?);
         value.disposition = TimeoutDisposition::Dormant;
         value.validate()?;
         Ok(value)

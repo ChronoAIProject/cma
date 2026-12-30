@@ -1,7 +1,7 @@
 use super::*;
 
 fn budget() -> ApprovalBudget {
-    ApprovalBudget::admit(
+    ApprovalBudget::admit_budget(
         ApprovalLimits::default(),
         ApprovalClockBounds {
             offset_min_ms: 0,
@@ -160,7 +160,7 @@ fn stale_background_and_other_model_attempts_cannot_bind_by_operation_name() {
 
 #[test]
 fn earlier_provider_expiry_and_bounded_clock_uncertainty_are_conservative() {
-    let policy = ApprovalBudget::admit(
+    let policy = ApprovalBudget::admit_budget(
         ApprovalLimits::default(),
         ApprovalClockBounds {
             offset_min_ms: -1_000,

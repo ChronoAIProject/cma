@@ -18,7 +18,7 @@ pub(super) fn binding() -> TurnTimeoutBinding {
 }
 
 fn obligation() -> TurnTimeout {
-    TurnTimeout::admit(
+    TurnTimeout::admit_timeout(
         binding(),
         "712993f5-ce84-4605-91f9-1f61a9b644ab".into(),
         TurnTimeoutCause::ServiceDeadline,

@@ -97,7 +97,7 @@ pub struct ApprovalBudget {
 
 impl ApprovalBudget {
     // formal: open — Prove exact admitted defaults and observed clock bounds.
-pub fn admit(
+    pub fn admit_budget(
         limits: ApprovalLimits,
         clock: ApprovalClockBounds,
         now_ms: i64,

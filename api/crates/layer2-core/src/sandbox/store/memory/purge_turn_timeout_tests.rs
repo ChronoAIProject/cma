@@ -120,7 +120,7 @@ fn binding_for(agent: &Agent) -> TurnTimeoutBinding {
 }
 
 fn armed_service_timeout(agent: &Agent) -> TurnTimeout {
-    TurnTimeout::admit(
+    TurnTimeout::admit_timeout(
         binding_for(agent),
         ACTION_ID.into(),
         TurnTimeoutCause::ServiceDeadline,
