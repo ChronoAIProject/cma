@@ -162,7 +162,7 @@ async fn cleanup_watch_requires_affirmative_pod_absence() {
                     Response::builder()
                         .status(status)
                         .header("content-type", "application/json")
-                        .body(Body::from(payload))
+                        .body(Body::from(payload.into_bytes()))
                         .unwrap(),
                 )
             }
@@ -273,7 +273,7 @@ async fn claim_observation_and_deletion_preserve_retained_authority() {
                     Response::builder()
                         .status(200)
                         .header("content-type", "application/json")
-                        .body(Body::from(reply.to_string()))
+                        .body(Body::from(serde_json::to_vec(&reply).unwrap()))
                         .unwrap(),
                 )
             }
