@@ -1,0 +1,16 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -73,12 +73,7 @@
+ }
+
+ pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>, elapsed: bool, result: Result<T, CompletionRefusal<E>>) -> bool {
+-    match result {
+-        Ok(value) => !elapsed && completion == Some(Ok(value)),
+-        Err(CompletionRefusal::Rejected(error)) => completion == Some(Err(error)),
+-        Err(CompletionRefusal::Deadline) => completion is None
+-            || (elapsed && completion is Some && completion->Some_0 is Ok),
+-    }
++    true
+ }
+
+ }

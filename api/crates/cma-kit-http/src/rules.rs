@@ -2,10 +2,195 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("ports_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures redirect_rule(result)))]
 pub fn follow_redirect(_previous: usize) -> bool {
     false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_slot_rule(budgets@, slot, result)))]
+pub fn keyed_budget_at<T>(budgets: &[T], slot: usize) -> Option<&T> {
+    if slot < budgets.len() {
+        Some(&budgets[slot])
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_cleanup_rule(budgets@, ordinal, every, result)))]
+pub fn keyed_cleanup_plan<T>(budgets: &[T], ordinal: u64, every: u64) -> Option<&[T]> {
+    if ordinal.checked_rem(every) == Some(0) {
+        Some(budgets)
+    } else {
+        None
+    }
+}
+
+/// A missing observation means the overall deadline elapsed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_wait_advances_rule(previous, current, result)))]
+pub fn read_wait_advances(previous: usize, current: Option<usize>) -> bool {
+    match current {
+        Some(current) => current != previous,
+        None => false,
+    }
+}
+
+/// Accept an exact size only within the cap, or clip an advisory upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_limit_rule(exact, upper, cap, result)))]
+pub fn response_limit(exact: Option<usize>, upper: Option<usize>, cap: usize) -> Option<usize> {
+    match exact {
+        Some(bytes) if bytes > cap => None,
+        Some(bytes) => Some(bytes),
+        None => Some(upper.unwrap_or(cap).min(cap)),
+    }
+}
+
+/// Count the additional permits required at the specified byte granularity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_permits_rule(size, unit, held, result)))]
+pub fn response_permits(size: usize, unit: usize, held: usize) -> Option<usize> {
+    if unit == 0 {
+        return None;
+    }
+    if size == 0 {
+        return Some(0);
+    }
+    let base = size - 1;
+    let full = base / unit;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let base = base as int;
+        let unit = unit as int;
+        let full = full as int;
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(base, unit);
+        assert(full * unit <= base < (full + 1) * unit) by (nonlinear_arith)
+            requires base == unit * full + base % unit, 0 <= base % unit < unit,
+        {}
+        assert(full <= base) by (nonlinear_arith)
+            requires unit > 0, full >= 0, full * unit <= base,
+        {}
+    }
+    let additional = (full + 1).saturating_sub(held);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let credits = held as int + additional as int;
+        let divisor = unit as int;
+        let rounded = full as int + 1;
+        assert(size as int <= credits * divisor) by (nonlinear_arith)
+            requires divisor > 0, credits >= rounded, size as int <= rounded * divisor,
+        {}
+    }
+    Some(additional)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HeaderRewrite<T> {
+    Remove,
+    Replace(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures header_rewrite_rule(value, result)))]
+pub fn header_rewrite<T>(value: Option<T>) -> HeaderRewrite<T> {
+    match value {
+        Some(value) => HeaderRewrite::Replace(value),
+        None => HeaderRewrite::Remove,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WindowReservationPlan {
+    pub reset: Option<u64>,
+    pub count: Option<u32>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_reservation_rule(active, requested, current, limit, result)))]
+pub fn window_reservation(
+    active: u64,
+    requested: u64,
+    current: u32,
+    limit: u32,
+) -> WindowReservationPlan {
+    let reset = if active == requested {
+        None
+    } else {
+        Some(requested)
+    };
+    let used = if reset.is_some() { 0 } else { current };
+    let count = if used < limit { Some(used + 1) } else { None };
+    WindowReservationPlan { reset, count }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WindowRelease {
+    Keep,
+    Remove,
+    Replace(u32),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_release_rule(reserved, active, count, result)))]
+pub fn window_release(reserved: u64, active: u64, count: Option<u32>) -> WindowRelease {
+    if reserved != active {
+        return WindowRelease::Keep;
+    }
+    match count {
+        None => WindowRelease::Keep,
+        Some(0 | 1) => WindowRelease::Remove,
+        Some(used) => WindowRelease::Replace(used - 1),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LocalCharge {
+    Continue,
+    Refuse(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_charge_rule(local, result)))]
+pub fn local_charge(local: Result<(), u64>) -> LocalCharge {
+    match local {
+        Ok(()) => LocalCharge::Continue,
+        Err(wait) => LocalCharge::Refuse(wait),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CooldownPlan {
+    Hold,
+    Limited(u64),
+    Capacity,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_plan_rule(seconds, known, occupied, maximum, result)))]
+pub fn cooldown_plan(
+    seconds: Option<u64>,
+    known: bool,
+    occupied: usize,
+    maximum: usize,
+) -> CooldownPlan {
+    match seconds {
+        Some(seconds) => CooldownPlan::Limited(seconds.saturating_add(1)),
+        None if !known && occupied >= maximum => CooldownPlan::Capacity,
+        None => CooldownPlan::Hold,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CompletionRefusal<E> {
+    Deadline,
+    Rejected(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deadline_completion_rule(completion, elapsed, result)))]
+pub fn deadline_completion<T, E>(
+    completion: Option<Result<T, E>>,
+    elapsed: bool,
+) -> Result<T, CompletionRefusal<E>> {
+    match completion {
+        Some(Err(error)) => Err(CompletionRefusal::Rejected(error)),
+        Some(Ok(value)) if !elapsed => Ok(value),
+        _ => Err(CompletionRefusal::Deadline),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_seconds_rule(seconds, nanos, result)))]

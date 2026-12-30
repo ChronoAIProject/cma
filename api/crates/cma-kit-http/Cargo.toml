@@ -41,8 +41,58 @@ forbidden = [
 ]
 
 [[package.metadata.cma.does]]
-check = "person"
-text = "Serve HTTP connections with bounded age, enforce transport budgets, and validate network addresses."
+check = "exports"
+text = "Serve HTTP connections with bounded age, validate network addresses, and bound outbound requests and retained responses."
+items = [
+    "address", "address::public_https_target", "address::public_ip",
+    "client_network", "client_network::normalize_client_ip", "client_network::resolve_client",
+    "headers", "headers::rewrite_header", "outgoing", "outgoing::BodyError", "outgoing::BodyError::Limit",
+    "outgoing::BodyError::Read", "outgoing::BodyError::Read::0", "outgoing::bounded_body",
+    "outgoing::no_redirect_client", "outgoing::request_deadline", "outgoing::retry_after_seconds",
+    "outgoing::retry_fits", "retained", "retained::body", "retained::response_limit",
+    "retained::response_permits", "serving", "serving::serve",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enforce supplied rate, concurrency and staging budgets, and retain only live keyed limiter entries."
+items = [
+    "anonymous", "anonymous::AnonymousPublicBudget", "anonymous::AnonymousPublicBudget::acquire",
+    "anonymous::AnonymousPublicBudget::new", "anonymous::Refusal", "anonymous::Refusal::Draining",
+    "anonymous::Refusal::Limited", "anonymous::Refusal::Limited::0", "concurrency",
+    "concurrency::Limits", "concurrency::acquire", "concurrency::wait_for_progress",
+    "cooldown", "cooldown::CooldownRefusal", "cooldown::CooldownRefusal::Capacity",
+    "cooldown::CooldownRefusal::Limited", "cooldown::CooldownRefusal::Limited::0",
+    "cooldown::Cooldowns", "cooldown::Cooldowns::new", "cooldown::Cooldowns::hold",
+    "cooldown::Cooldowns::entry_count", "cooldown::Cooldowns::update", "keyed", "keyed::KeyedBudgets",
+    "keyed::KeyedBudgets::check", "keyed::KeyedBudgets::maintain", "keyed::KeyedBudgets::new",
+    "lease", "lease::Charge", "lease::Charge::Error", "lease::Charge::charge", "lease::LeaseEvent",
+    "lease::LeaseEvent::Charged", "lease::LeaseEvent::Discarded", "lease::LeaseEvent::Discarded::0",
+    "lease::LeaseEvent::Leased", "lease::LeaseEvent::Refused", "lease::LeaseEvent::Unavailable",
+    "lease::LeaseTable", "lease::LeaseTable::check", "lease::LeaseTable::is_empty_for_test",
+    "lease::LeaseTable::remaining_for_test", "lease::LeaseTable::set_previous_arrivals_for_test",
+    "lease::LeaseTable::with_observer", "lease::Refusal", "lease::Refusal::Limited",
+    "lease::Refusal::Limited::0", "lease::Refusal::Unavailable", "lease::charge_after_local",
+    "stage", "stage::CompletionRefusal", "stage::CompletionRefusal::Deadline",
+    "stage::CompletionRefusal::Rejected", "stage::CompletionRefusal::Rejected::0",
+    "stage::finish_before", "stage::StageBudget",
+    "stage::StageBudget::new", "stage::StageBudget::stage", "stage::StagePermit", "stage::StageRefusal",
+    "stage::StageRefusal::Capacity", "stage::StageRefusal::Duplicate",
+    "window", "window::WindowQuota", "window::WindowQuota::reserve",
+    "window::WindowReservation", "window::WindowReservation::commit",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Publish behavior specific to a single service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
 
 [[package.metadata.cma.does_not]]
 check = "person"
@@ -53,7 +103,16 @@ check = "callers"
 text = "Use from HTTP composition and outbound transport."
 crates = ["cma", "cmaeg"]
 
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the same HTTP transport or request budget mechanism in both services."
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Compose request-local service behavior in the owning application."
+instead = ["cma", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Keep routes, quotas and request policy with their callers."
 instead = ["cma", "cmaeg"]

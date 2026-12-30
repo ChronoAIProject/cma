@@ -2,6 +2,89 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_read_wait_advances_rule(previous: usize, current: usize) {
+    let finished = read_wait_advances(previous, None);
+    let stalled = read_wait_advances(previous, Some(previous));
+    let changed = read_wait_advances(previous, Some(current));
+    let wrapped = read_wait_advances(usize::MAX, Some(0));
+    assert(!finished && !stalled && (changed <==> (previous < current || current < previous)) && wrapped); // checks read_wait_advances_rule with check_read_wait_advances_rule in progress_wait_keeps_position_and_refuses_a_stalled_queue
+}
+
+pub fn check_header_rewrite_rule(value: u64) {
+    let removed = header_rewrite::<u64>(None);
+    let replaced = header_rewrite(Some(value));
+    let literal = header_rewrite(Some(17u64));
+    assert(removed is Remove && replaced == HeaderRewrite::Replace(value) && literal == HeaderRewrite::Replace(17)); // checks header_rewrite_rule with check_header_rewrite_rule in header_rewrite_clears_duplicates_before_inserting_the_replacement
+}
+
+pub fn check_window_reservation_rule(used: u32, limit: u32) {
+    let same = window_reservation(86, 86, used, limit);
+    let reset = window_reservation(86, 87, 32, 2);
+    let full = window_reservation(86, 86, 2, 2);
+    let zero = window_reservation(86, 87, 32, 0);
+    assert(same.reset is None && (same.count is None <==> used >= limit) && (same.count is Some ==> same.count->Some_0 as int == used as int + 1) && reset.reset == Some(87) && reset.count == Some(1) && full.count is None && zero.reset == Some(87) && zero.count is None); // checks window_reservation_rule with check_window_reservation_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_window_release_rule(active: u64, original: u64) {
+    let missing = window_release(original, active, None);
+    let stale = window_release(86, 87, Some(2));
+    let last = window_release(86, 86, Some(1));
+    let remaining = window_release(86, 86, Some(3));
+    assert(missing is Keep && stale is Keep && last is Remove && remaining == WindowRelease::Replace(2)); // checks window_release_rule with check_window_release_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_local_charge_rule(wait: u64) {
+    let accepted = local_charge(Ok(()));
+    let refused = local_charge(Err(wait));
+    let literal = local_charge(Err(7));
+    assert(accepted is Continue && refused == LocalCharge::Refuse(wait) && literal == LocalCharge::Refuse(7)); // checks local_charge_rule with check_local_charge_rule in local_refusal_does_not_start_the_shared_charge
+}
+
+pub fn check_cooldown_plan_rule(seconds: u64, occupied: usize, maximum: usize) {
+    let known = cooldown_plan(None, true, occupied, maximum);
+    let fresh = cooldown_plan(None, false, occupied, maximum);
+    let live = cooldown_plan(Some(seconds), true, occupied, maximum);
+    let full = cooldown_plan(None, false, 1, 1);
+    let rounded = cooldown_plan(Some(2), true, 1, 1);
+    let longest = cooldown_plan(Some(u64::MAX), true, 1, 1);
+    assert(known is Hold && (fresh is Hold <==> occupied < maximum) && full is Capacity && (match live { CooldownPlan::Limited(wait) => wait >= seconds, _ => false }) && rounded == CooldownPlan::Limited(3) && longest == CooldownPlan::Limited(u64::MAX)); // checks cooldown_plan_rule with check_cooldown_plan_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
+pub fn check_deadline_completion_rule(value: u64, reason: u64) {
+    let complete = deadline_completion::<u64, u64>(Some(Ok(value)), false);
+    let late = deadline_completion::<u64, u64>(Some(Ok(11)), true);
+    let refused = deadline_completion::<u64, u64>(Some(Err(reason)), true);
+    let missing = deadline_completion::<u64, u64>(None, false);
+    let literal = deadline_completion::<u64, u64>(Some(Ok(17)), false);
+    assert(complete == Ok(value) && late == Err(CompletionRefusal::Deadline) && refused == Err(CompletionRefusal::Rejected(reason)) && missing == Err(CompletionRefusal::Deadline) && literal == Ok(17)); // checks deadline_completion_rule with check_deadline_completion_rule in staged_work_observes_the_strict_completion_deadline
+}
+
+pub fn check_response_limit_rule(hint: usize) {
+    let declared = response_limit(Some(64), Some(hint), 64);
+    let too_large = response_limit(Some(65), Some(1), 64);
+    let advisory = response_limit(None, Some(hint), 64);
+    let unknown = response_limit(None, None, 64);
+    assert(declared == Some(64) && too_large is None && advisory is Some && advisory->Some_0 <= hint && advisory->Some_0 <= 64 && unknown == Some(64)); // checks response_limit_rule with check_response_limit_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
+pub fn check_response_permits_rule(size: usize) {
+    let byte_units = response_permits(size, 1, 0);
+    let exact = response_permits(64, 64, 1);
+    let rounds = response_permits(65, 64, 1);
+    let invalid = response_permits(65, 0, 1);
+    assert(byte_units == Some(size) && exact == Some(0) && rounds == Some(1) && invalid is None); // checks response_permits_rule with check_response_permits_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
+}
+
+pub fn check_keyed_budget_slot_rule() {
+    let actual = keyed_budget_at(&[4u64, 8], 1);
+    assert(actual == Some(&8u64)); // checks keyed_budget_slot_rule with check_keyed_budget_slot_rule in keyed_budgets_separate_keys_and_slots
+}
+
+pub fn check_keyed_cleanup_rule() {
+    let actual = keyed_cleanup_plan(&[3u64, 7], 1024, 1024);
+    assert(actual is Some && actual->Some_0@ == seq![3u64, 7u64]); // checks keyed_cleanup_rule with check_keyed_cleanup_rule in keyed_budgets_separate_keys_and_slots
+}
+
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
     assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
@@ -741,5 +824,24 @@ pub fn a_lease_observes_expiry_and_the_first_window_boundary(age: u128, elapsed:
     assert(observation.discard <==> (elapsed is Some));
     let still_live = lease_observation(89_999_999_999, None, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
     assert(!still_live.discard && !still_live.rotate && still_live.window.previous_arrivals == 9);
+}
+pub fn keyed_budgets_select_the_original_slot(first: u64, second: u64) {
+    let values = [first, second];
+    let chosen = keyed_budget_at(&values, 1);
+    assert(chosen == Some(&second));
+    let unknown = keyed_budget_at(&values, 2);
+    assert(unknown is None);
+}
+
+pub fn maintenance_at_unit_interval_visits_every_slot(ordinal: u64, first: u64, last: u64) {
+    let budgets = [first, last];
+    let each = keyed_cleanup_plan(&budgets, ordinal, 1);
+    assert(each is Some && each->Some_0@ == seq![first, last]);
+    let first_check = keyed_cleanup_plan(&budgets, 0, 256);
+    assert(first_check is Some && first_check->Some_0@ == seq![first, last]);
+    let between = keyed_cleanup_plan(&budgets, 1023, 1024);
+    assert(between is None);
+    let disabled = keyed_cleanup_plan(&budgets, 0, 0);
+    assert(disabled is None);
 }
 }

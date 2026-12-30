@@ -24,6 +24,7 @@
 
 use std::{
     net::IpAddr,
+    num::NonZeroU64,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -40,7 +41,8 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use governor::{clock::Clock, DefaultKeyedRateLimiter, Quota, RateLimiter};
+use cma_kit_http::{keyed::KeyedBudgets, window::WindowQuota};
+use governor::Quota;
 use layer1_public::{rest::HttpProblem, AuthenticatedSubject};
 
 mod anonymous;
@@ -57,14 +59,11 @@ use tiers::{
 };
 #[allow(unused_imports)] // Consumed by the Trigger route composition that injects this slice.
 pub(crate) use visitor::CmaLaunchQuota;
-use visitor::VisitorLaunchQuota;
 
 #[cfg(test)]
 use axum::http::Method;
 
-const RETAIN_RECENT_EVERY: u64 = 1024;
-
-type KeyedLimiter = DefaultKeyedRateLimiter<RateKey>;
+const RETAIN_RECENT_EVERY: NonZeroU64 = NonZeroU64::new(1024).unwrap();
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ClientKey {
@@ -79,14 +78,19 @@ enum RateKey {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[repr(usize)]
 enum Budget {
-    Admission,
-    Health,
-    Default,
-    Create,
-    Input,
-    Control,
-    Recovery,
+    Admission = 0,
+    Health = 1,
+    Default = 2,
+    Create = 3,
+    Input = 4,
+    Control = 5,
+    Recovery = 6,
+}
+
+impl Budget {
+    const COUNT: usize = Self::Recovery as usize + 1;
 }
 
 /// Independent admission, health, and operation budgets.
@@ -96,20 +100,13 @@ pub(crate) struct RateLimiters {
         Arc<crate::store::request_limits::MongoRequestLimits>,
         RateLimitConfig,
     )>,
-    admission: KeyedLimiter,
-    health: KeyedLimiter,
-    default: KeyedLimiter,
-    create: KeyedLimiter,
-    input: KeyedLimiter,
-    control: KeyedLimiter,
-    recovery: KeyedLimiter,
+    local: KeyedBudgets<RateKey, { Budget::COUNT }>,
     response_input_tier_enabled: bool,
     control_tier_enabled: bool,
     default_leases: lease::LeaseTable,
     anonymous_public: Option<AnonymousPublicBudget>,
-    visitor_launches: VisitorLaunchQuota,
+    visitor_launches: Arc<WindowQuota<String>>,
     trusted_proxies: TrustedProxyConfig,
-    decisions: AtomicU64,
     rejections: AtomicU64,
 }
 
@@ -174,55 +171,28 @@ impl RateLimiters {
         Self {
             lifecycle: std::sync::OnceLock::new(),
             shared: None,
-            admission: RateLimiter::keyed(admission),
-            health: RateLimiter::keyed(health),
-            default: RateLimiter::keyed(default),
-            create: RateLimiter::keyed(create),
-            input: RateLimiter::keyed(input),
-            control: RateLimiter::keyed(control),
-            recovery: RateLimiter::keyed(control),
+            local: KeyedBudgets::new(
+                [admission, health, default, create, input, control, control],
+                RETAIN_RECENT_EVERY,
+                1,
+            ),
             response_input_tier_enabled: false,
             control_tier_enabled: false,
             default_leases: lease::LeaseTable::with_observer(lease::observe),
             anonymous_public: None,
-            visitor_launches: VisitorLaunchQuota::default(),
+            visitor_launches: Arc::new(WindowQuota::default()),
             trusted_proxies,
-            decisions: AtomicU64::new(0),
             rejections: AtomicU64::new(0),
         }
     }
 
     fn check(&self, budget: Budget, key: &RateKey) -> Result<(), u64> {
-        let limiter = match budget {
-            Budget::Admission => &self.admission,
-            Budget::Health => &self.health,
-            Budget::Default => &self.default,
-            Budget::Create => &self.create,
-            Budget::Input => &self.input,
-            Budget::Control => &self.control,
-            Budget::Recovery => &self.recovery,
-        };
-        let decision = limiter
-            .check_key(key)
-            .map_err(|refusal| retry_after_seconds(refusal.wait_time_from(limiter.clock().now())));
-        self.maybe_retain_recent();
-        decision
-    }
-
-    fn maybe_retain_recent(&self) {
         let decision = self
-            .decisions
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        if decision.is_multiple_of(RETAIN_RECENT_EVERY) {
-            self.admission.retain_recent();
-            self.health.retain_recent();
-            self.default.retain_recent();
-            self.create.retain_recent();
-            self.input.retain_recent();
-            self.control.retain_recent();
-            self.recovery.retain_recent();
-        }
+            .local
+            .check(budget as usize, key)
+            .expect("every application budget has a local quota");
+        self.local.maintain();
+        decision
     }
 
     fn note_rejection(&self, stage: &'static str, tier: RequestTier) {
@@ -379,8 +349,6 @@ fn limited_response(
     }
     response
 }
-
-use cma_kit_http::outgoing::retry_after_seconds;
 
 #[cfg(test)]
 #[path = "rate_limit/logout_tests.rs"]

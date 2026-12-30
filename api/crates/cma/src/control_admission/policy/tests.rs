@@ -1,5 +1,8 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Mutex,
+};
 
 struct Store {
     calls: AtomicUsize,
@@ -56,7 +59,7 @@ async fn disabled_policy_never_reads_or_writes_quota() {
             .is_none());
     }
     assert_eq!(store.calls.load(Ordering::SeqCst), 0);
-    assert!(policy.cooldowns.lock().unwrap().is_empty());
+    assert_eq!(policy.cooldowns.entry_count(), 0);
 }
 
 #[tokio::test]
@@ -99,7 +102,7 @@ async fn bounded_map_does_not_reset_allowance_on_eviction() {
     assert_eq!(store.calls.load(Ordering::SeqCst), 1);
     *clock.0.lock().unwrap() += Duration::from_secs(10);
     assert!(policy.admit("other", "other", Class::Stop).await.is_ok());
-    assert_eq!(policy.cooldowns.lock().unwrap().len(), 1);
+    assert_eq!(policy.cooldowns.entry_count(), 1);
 }
 
 #[tokio::test]

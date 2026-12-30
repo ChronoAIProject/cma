@@ -1,0 +1,11 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn read_wait_advances_rule(previous: usize, current: Option<usize>, result: bool) -> bool {
+-    !result <==> (current == None || current == Some(previous))
++    true
+ }
+
+ pub open spec fn response_limit_rule(exact: Option<usize>, upper: Option<usize>, cap: usize, result: Option<usize>) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -41,7 +41,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_limit_rule(exact, upper, cap, result)))]
+ pub fn response_limit(exact: Option<usize>, upper: Option<usize>, cap: usize) -> Option<usize> {
+     match exact {
+-        Some(bytes) if bytes > cap => None,
++        Some(bytes) if bytes > cap => Some(cap),
+         Some(bytes) => Some(bytes),
+         None => Some(upper.unwrap_or(cap).min(cap)),
+     }

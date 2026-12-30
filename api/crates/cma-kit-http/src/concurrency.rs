@@ -1,8 +1,44 @@
-use std::sync::Arc;
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
-use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{watch, OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
 
 pub type Limits<T> = watch::Receiver<(u64, T)>;
+
+/// Keep the original waiter while the queue advances before the supplied deadline.
+// formal: blocked — Tokio timers and atomic observations supply the deadline and progress samples to the verified retry decision. | progress_wait_keeps_position_and_refuses_a_stalled_queue
+pub async fn wait_for_progress<T>(
+    next: impl Future<Output = Option<T>>,
+    progress: &AtomicUsize,
+    until: Instant,
+    stall: Duration,
+) -> Option<T> {
+    tokio::pin!(next);
+    loop {
+        let observed = progress.load(Ordering::Relaxed);
+        let check = Instant::now()
+            .checked_add(stall)
+            .map_or(until, |stall_at| until.min(stall_at));
+        if let Ok(result) = tokio::time::timeout_at(check, &mut next).await {
+            let value = result?;
+            progress.fetch_add(1, Ordering::Relaxed);
+            return Some(value);
+        }
+        let current = (check != until).then(|| progress.load(Ordering::Relaxed));
+        if !crate::rules::read_wait_advances(observed, current) {
+            return None;
+        }
+    }
+}
 
 /// Changing an override never revokes permits held by work already in progress.
 // formal: blocked — Tokio watch notifications and Semaphore acquisition supply the attempts to the checked effective limit, permit count and current-limit decision. | concurrency_limit_changes_without_revoking_a_permit

@@ -1,0 +1,12 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -30,8 +30,7 @@
+ }
+
+ pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<T>) -> bool {
+-    &&& (result is Remove) <==> (value is None)
+-    &&& (value is Some) ==> result == HeaderRewrite::Replace(value->Some_0)
++    true
+ }
+
+ pub open spec fn window_reservation_rule(active: u64, requested: u64, current: u32, limit: u32, result: WindowReservationPlan) -> bool {

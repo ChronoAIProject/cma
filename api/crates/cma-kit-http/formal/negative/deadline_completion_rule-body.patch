@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -188,7 +188,7 @@
+ ) -> Result<T, CompletionRefusal<E>> {
+     match completion {
+         Some(Err(error)) => Err(CompletionRefusal::Rejected(error)),
+-        Some(Ok(value)) if !elapsed => Ok(value),
++        Some(Ok(value)) => Ok(value),
+         _ => Err(CompletionRefusal::Deadline),
+     }
+ }

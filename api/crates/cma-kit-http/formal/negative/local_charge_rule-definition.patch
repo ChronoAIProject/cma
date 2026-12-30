@@ -1,0 +1,14 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -52,10 +52,7 @@
+ }
+
+ pub open spec fn local_charge_rule(local: Result<(), u64>, result: LocalCharge) -> bool {
+-    match result {
+-        LocalCharge::Continue => local is Ok,
+-        LocalCharge::Refuse(wait) => local == Err(wait),
+-    }
++    true
+ }
+
+ pub open spec fn cooldown_plan_rule(seconds: Option<u64>, known: bool, occupied: usize, maximum: usize, result: CooldownPlan) -> bool {

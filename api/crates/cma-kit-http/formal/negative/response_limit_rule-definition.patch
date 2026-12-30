@@ -1,0 +1,21 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -5,17 +5,7 @@
+ }
+
+ pub open spec fn response_limit_rule(exact: Option<usize>, upper: Option<usize>, cap: usize, result: Option<usize>) -> bool {
+-    &&& (result is None) <==> (exact is Some && exact->Some_0 > cap)
+-    &&& (result is Some) ==> {
+-        let bytes = result->Some_0;
+-        &&& bytes <= cap
+-        &&& (exact is Some) ==> bytes == exact->Some_0
+-        &&& (exact is None && upper is Some) ==> {
+-            &&& bytes <= upper->Some_0
+-            &&& bytes == cap || bytes == upper->Some_0
+-        }
+-        &&& (exact is None && upper is None) ==> bytes == cap
+-    }
++    true
+ }
+
+ pub open spec fn response_permits_rule(size: usize, unit: usize, held: usize, result: Option<usize>) -> bool {

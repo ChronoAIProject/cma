@@ -1,8 +1,7 @@
 //! Daily visitor Launch quota, separate from HTTP request-rate budgets.
 
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -91,98 +90,13 @@ impl RateLimiters {
         now: SystemTime,
     ) -> Result<VisitorLaunchReservation, LaunchQuotaRefusal> {
         let (utc_day, reset_at) = utc_day_window(now);
-        let key = visitor_quota_key(subject);
         self.visitor_launches
-            .reserve(&key, utc_day, limit, reset_at)?;
-        Ok(VisitorLaunchReservation {
-            limiters: Arc::clone(self),
-            key,
-            utc_day,
-            active: true,
-        })
+            .reserve(visitor_quota_key(subject), utc_day, limit)
+            .ok_or_else(|| LaunchQuotaRefusal::visitor_launches(limit, reset_at))
     }
 }
 
-pub(crate) struct VisitorLaunchReservation {
-    limiters: Arc<RateLimiters>,
-    key: String,
-    utc_day: u64,
-    active: bool,
-}
-
-impl VisitorLaunchReservation {
-    pub(crate) fn commit(mut self) {
-        self.active = false;
-    }
-}
-
-impl Drop for VisitorLaunchReservation {
-    fn drop(&mut self) {
-        if self.active {
-            self.limiters
-                .visitor_launches
-                .release(&self.key, self.utc_day);
-        }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct VisitorLaunchQuota {
-    usage: Mutex<VisitorDayUsage>,
-}
-
-#[derive(Default)]
-struct VisitorDayUsage {
-    utc_day: u64,
-    launches: HashMap<String, u32>,
-}
-
-impl VisitorLaunchQuota {
-    fn reserve(
-        &self,
-        key: &str,
-        utc_day: u64,
-        limit: u32,
-        reset_at: SystemTime,
-    ) -> Result<(), LaunchQuotaRefusal> {
-        let mut usage = self.lock();
-        reset_day(&mut usage, utc_day);
-        let used = usage.launches.entry(key.to_owned()).or_default();
-        if *used >= limit {
-            return Err(LaunchQuotaRefusal::visitor_launches(limit, reset_at));
-        }
-        *used += 1;
-        Ok(())
-    }
-
-    fn release(&self, key: &str, utc_day: u64) {
-        let mut usage = self.lock();
-        if usage.utc_day != utc_day {
-            return;
-        }
-        let remove = usage.launches.get_mut(key).is_some_and(|used| {
-            debug_assert!(*used > 0, "a visitor reservation is released at most once");
-            *used = used.saturating_sub(1);
-            *used == 0
-        });
-        if remove {
-            usage.launches.remove(key);
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, VisitorDayUsage> {
-        self.usage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-fn reset_day(usage: &mut VisitorDayUsage, utc_day: u64) {
-    if usage.utc_day != utc_day {
-        usage.utc_day = utc_day;
-        usage.launches.clear();
-    }
-}
+pub(crate) type VisitorLaunchReservation = cma_kit_http::window::WindowReservation<String>;
 
 pub(crate) fn visitor_quota_key(subject: &SubjectId) -> String {
     format!("{VISITOR_QUOTA_KEY_PREFIX}{}", subject.as_str())

@@ -4,6 +4,17 @@ pub open spec fn redirect_rule(result: bool) -> bool {
     !result
 }
 
+pub open spec fn keyed_budget_slot_rule<T>(budgets: Seq<T>, slot: usize, result: Option<&T>) -> bool {
+    &&& (result is Some) <==> slot < budgets.len()
+    &&& (result is Some) ==> *result->Some_0 == budgets[slot as int]
+}
+
+pub open spec fn keyed_cleanup_rule<T>(budgets: Seq<T>, ordinal: u64, every: u64, result: Option<&[T]>) -> bool {
+    let due = every > 0 && (ordinal as int) % (every as int) == 0;
+    &&& (result is Some) <==> due
+    &&& (result is Some) ==> result->Some_0@ == budgets
+}
+
 pub open spec fn retry_seconds_rule(seconds: u64, nanos: u32, result: u64) -> bool {
     let rounded = seconds as int + if nanos > 0 { 1int } else { 0int };
     result as int == if rounded < 1 { 1int }

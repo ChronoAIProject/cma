@@ -1,9 +1,17 @@
-use std::{net::SocketAddr, num::NonZeroU32, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    num::{NonZeroU32, NonZeroU64},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use axum::{
     body::{Body, Bytes},
     extract::ConnectInfo,
-    http::{header, Response, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Response, StatusCode},
     routing::get,
     Router,
 };
@@ -12,14 +20,242 @@ use cma_kit_http::{
     anonymous::{AnonymousPublicBudget, Refusal},
     client_network::{normalize_client_ip, resolve_client},
     concurrency,
-    lease::{Charge, LeaseEvent, LeaseTable},
+    cooldown::{CooldownRefusal, Cooldowns},
+    headers::rewrite_header,
+    keyed::KeyedBudgets,
+    lease::{self, charge_after_local, Charge, LeaseEvent, LeaseTable},
     outgoing::{
         bounded_body, no_redirect_client, request_deadline, retry_after_seconds, retry_fits,
         BodyError,
     },
-    stage::{StageBudget, StageRefusal},
+    retained::{response_limit, response_permits},
+    stage::{finish_before, CompletionRefusal, StageBudget, StageRefusal},
+    window::WindowQuota,
 };
+use governor::Quota;
 use tokio::sync::{watch, Semaphore};
+
+#[tokio::test(start_paused = true)]
+async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
+    use tokio::time::{sleep, Instant};
+
+    let progress = AtomicUsize::new(usize::MAX);
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            async {
+                sleep(Duration::from_secs(4)).await;
+                Some("original waiter")
+            },
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+            sleep(Duration::from_secs(2)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, Some("original waiter"));
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    assert_eq!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        )
+        .await,
+        None
+    );
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(2),
+            Duration::from_secs(4),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, None);
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 3);
+}
+
+#[test]
+fn header_rewrite_clears_duplicates_before_inserting_the_replacement() {
+    let name = HeaderName::from_static("x-value");
+    let mut headers = HeaderMap::new();
+    headers.append(&name, HeaderValue::from_static("one"));
+    headers.append(&name, HeaderValue::from_static("two"));
+    headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+
+    rewrite_header(
+        &mut headers,
+        name.clone(),
+        Some(HeaderValue::from_static("normalized")),
+    );
+    assert_eq!(headers.get_all(&name).iter().count(), 1);
+    assert_eq!(headers[&name], "normalized");
+    rewrite_header(&mut headers, name.clone(), None);
+    assert!(!headers.contains_key(&name));
+    assert_eq!(headers[header::ACCEPT], "application/json");
+}
+
+#[test]
+fn window_reservations_are_keyed_and_expire_together() {
+    let quota = Arc::new(WindowQuota::default());
+    assert!(quota.reserve("zero", 86, 0).is_none());
+    let old = quota.reserve("one", 86, 1).unwrap();
+    quota.reserve("two", 86, 1).unwrap().commit();
+    assert!(quota.reserve("one", 86, 1).is_none());
+    assert!(quota.reserve("two", 86, 1).is_none());
+
+    let live = quota.reserve("one", 87, 1).unwrap();
+    drop(old);
+    assert!(quota.reserve("one", 87, 1).is_none());
+    quota.reserve("two", 87, 1).unwrap().commit();
+    drop(live);
+    quota.reserve("one", 87, 1).unwrap().commit();
+    assert!(quota.reserve("one", 87, 1).is_none());
+
+    let kept = quota.reserve("different", 87, 2).unwrap();
+    quota.reserve("different", 87, 2).unwrap().commit();
+    drop(kept);
+    quota.reserve("different", 87, 2).unwrap().commit();
+    assert!(quota.reserve("different", 87, 2).is_none());
+}
+
+#[tokio::test]
+async fn local_refusal_does_not_start_the_shared_charge() {
+    let result = charge_after_local(Err(7), async { panic!("shared charge began") }).await;
+    assert!(matches!(result, Err(lease::Refusal::Limited(7))));
+    let result = charge_after_local(Ok(()), async { Err(lease::Refusal::Unavailable) }).await;
+    assert!(matches!(result, Err(lease::Refusal::Unavailable)));
+    assert!(charge_after_local(Ok(()), async { Ok(()) }).await.is_ok());
+}
+
+#[test]
+fn cooldowns_retain_live_slots_within_the_key_limit() {
+    use std::time::Instant;
+
+    let cooldowns = Cooldowns::<_, 2>::new(1);
+    assert_eq!(cooldowns.entry_count(), 0);
+    let now = Instant::now();
+    let provisional = Duration::from_secs(2);
+    assert_eq!(cooldowns.hold("first", 0, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("first", 0, now, provisional),
+        Err(CooldownRefusal::Limited(3))
+    );
+    assert_eq!(cooldowns.hold("first", 1, now, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 1, now, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    cooldowns.update(&"missing", 0, || {
+        panic!("must not sample clock for missing key")
+    });
+    cooldowns.update(&"first", 2, || {
+        panic!("must not sample clock for missing slot")
+    });
+    cooldowns.update(&"first", 1, || now + Duration::from_secs(5));
+    let later = now + Duration::from_secs(2);
+    assert_eq!(
+        cooldowns.hold("first", 1, later, provisional),
+        Err(CooldownRefusal::Limited(4))
+    );
+    assert_eq!(cooldowns.hold("first", 0, later, provisional), Ok(()));
+    assert_eq!(
+        cooldowns.hold("second", 0, later, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+    let expired = now + Duration::from_secs(5);
+    assert_eq!(cooldowns.hold("second", 0, expired, provisional), Ok(()));
+    assert_eq!(cooldowns.entry_count(), 1);
+    assert_eq!(
+        cooldowns.hold("second", 2, expired, provisional),
+        Err(CooldownRefusal::Capacity)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn staged_work_observes_the_strict_completion_deadline() {
+    use tokio::time::{sleep, Instant};
+
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(2);
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(17)
+        })
+        .await,
+        Ok(17)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async {
+            sleep(Duration::from_secs(1)).await;
+            Ok::<_, &str>(21)
+        })
+        .await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::ready(Ok::<_, &str>(22))).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+    assert!(matches!(
+        finish_before(deadline, async { Err::<u64, _>("overlap") }).await,
+        Err(CompletionRefusal::Rejected("overlap"))
+    ));
+    assert!(matches!(
+        finish_before(deadline, std::future::pending::<Result<u64, &str>>()).await,
+        Err(CompletionRefusal::Deadline)
+    ));
+}
+
+#[test]
+fn response_budget_checks_exact_lengths_and_rounds_permits_up() {
+    assert_eq!(response_limit(Some(64), Some(1), 64), Some(64));
+    assert_eq!(response_limit(Some(65), Some(1), 64), None);
+    assert_eq!(response_limit(None, Some(65), 64), Some(64));
+    assert_eq!(response_limit(None, Some(21), 64), Some(21));
+    assert_eq!(response_limit(None, None, 64), Some(64));
+
+    assert_eq!(response_permits(0, 64, 1), Some(0));
+    assert_eq!(response_permits(64, 64, 1), Some(0));
+    assert_eq!(response_permits(65, 64, 1), Some(1));
+    assert_eq!(response_permits(129, 64, 1), Some(2));
+    assert_eq!(response_permits(65, 1, 64), Some(1));
+    assert_eq!(response_permits(65, 0, 1), None);
+}
+
+#[test]
+fn keyed_budgets_separate_keys_and_slots() {
+    let one_per_hour = Quota::per_hour(NonZeroU32::MIN);
+    let budgets = KeyedBudgets::new([one_per_hour, one_per_hour], NonZeroU64::MIN, 1);
+
+    assert_eq!(budgets.check(2, &"first"), None);
+    assert_eq!(budgets.check(0, &"first"), Some(Ok(())));
+    budgets.maintain();
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+    assert_eq!(budgets.check(1, &"first"), Some(Ok(())));
+    assert_eq!(budgets.check(0, &"second"), Some(Ok(())));
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+}
 
 #[test]
 fn address_ranges_and_mapped_family() {
