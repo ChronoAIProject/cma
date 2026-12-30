@@ -8,6 +8,7 @@ pub mod handoff_rules;
 pub use handoff::HandoffService;
 pub mod protocol;
 pub mod read_retry;
+mod requestable;
 mod requirements;
 pub mod requirements_rules;
 pub mod response;

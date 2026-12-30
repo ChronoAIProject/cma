@@ -8,13 +8,12 @@ use layer2_core::trigger_domain::{
     ServiceConnectionMetadata, ServiceRequirement,
 };
 use layer2_core::{ServiceId, StoreError, SubjectId};
-use reqwest::{Client, RequestBuilder, Response, Url};
-use serde::Deserialize;
+use reqwest::{Client, Url};
 use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
 use cma_trigger::nyxid::{
-    protocol, response, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE,
+    protocol, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE,
 };
 
 mod catalog;
@@ -23,11 +22,9 @@ mod github;
 #[cfg(test)]
 mod read_retry;
 
-use protocol::{
-    bounded_user_services, canonical_browser_origin, malformed, selected_catalog_service,
-    valid_provider_id, UserServiceRow,
-};
-use response::decode;
+#[cfg(test)]
+use cma_trigger::nyxid::response;
+use protocol::{canonical_browser_origin, malformed, UserServiceRow};
 
 #[allow(
     unused_imports,
@@ -114,21 +111,6 @@ impl NyxidServiceConnectionBroker {
 
     fn transport(&self) -> NyxidTransport<'_> {
         NyxidTransport::new(&self.http, &self.base_url, provider_retry_delay)
-    }
-
-    async fn send(
-        &self,
-        request: RequestBuilder,
-        missing_is_not_found: bool,
-        deadline: Option<Instant>,
-    ) -> Result<Response, ServiceConnectionError> {
-        self.transport()
-            .send(request, missing_is_not_found, deadline)
-            .await
-    }
-
-    fn endpoint(&self, path: &str) -> String {
-        self.transport().endpoint(path)
     }
 }
 

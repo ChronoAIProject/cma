@@ -1508,6 +1508,7 @@ items = [
     "nyxid::NyxidTransport::create_handoff",
     "nyxid::NyxidTransport::handoff_state",
     "nyxid::NyxidTransport::requirements",
+    "nyxid::NyxidTransport::requestable_catalog",
     "nyxid::requirements_rules",
     "nyxid::requirements_rules::nyxid_requirements_catalog_needed",
     "nyxid::requirements_rules::nyxid_requirements_route",

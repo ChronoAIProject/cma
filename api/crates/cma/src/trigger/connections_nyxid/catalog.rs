@@ -1,11 +1,6 @@
-use std::collections::BTreeMap;
-
-use cma_trigger::nyxid::catalog::CATALOG_PATH;
-
-use super::{
-    decode, malformed, Deserialize, NyxidServiceConnectionBroker, ServiceConnectionError,
-    ServiceId, SubjectId,
-};
+#[cfg(test)]
+use super::ServiceId;
+use super::{NyxidServiceConnectionBroker, ServiceConnectionError, SubjectId};
 
 pub(super) mod requestable;
 
