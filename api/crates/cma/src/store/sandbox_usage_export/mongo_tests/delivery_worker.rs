@@ -322,3 +322,99 @@ async fn new_usage_receipts_prompt_standing_for_the_persisted_payer() {
     );
     f.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_displaced_usage_claim_cannot_prompt_a_standing_read() {
+    use layer2_core::SubjectId;
+    use tokio::sync::mpsc::{self, error::TryRecvError};
+
+    struct Takeover {
+        inbox: Arc<Inbox>,
+        outbox: Collection<Document>,
+        successor: CaptureStore,
+        destination: String,
+    }
+
+    #[async_trait::async_trait]
+    impl UsageTransport for Takeover {
+        async fn submit(&self, event: &FrozenUsageEvent) -> Result<Receipt, TransportError> {
+            let receipt = self.inbox.submit(event).await?;
+            self.outbox
+                .update_one(
+                    doc! { "_id": &event.event_id },
+                    doc! { "$set": {
+                        "delivery.due_at": mongodb::bson::DateTime::from_millis(0),
+                        "delivery.lease_until": mongodb::bson::DateTime::from_millis(0),
+                    } },
+                )
+                .await
+                .unwrap();
+            let replacement = self
+                .successor
+                .claim_delivery(&event.stream_id, &self.destination)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(replacement.event.event_id, event.event_id);
+            assert_eq!(replacement.generation, 2);
+            Ok(receipt)
+        }
+
+        async fn receipt(&self, event: &str) -> Result<Option<Receipt>, TransportError> {
+            self.inbox.receipt(event).await
+        }
+
+        async fn cursor(&self, stream: &str) -> Result<Option<Cursor>, TransportError> {
+            self.inbox.cursor(stream).await
+        }
+    }
+
+    let f = Fixture::new(true).await;
+    let stream = delivery::stream(&f, "fixture-payer").await;
+    let rows = f.db.collection::<Document>(OUTBOX);
+    let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let capture = CaptureStore::open(&peer, f.db.name(), config())
+        .await
+        .unwrap();
+    let destination = "a".repeat(64);
+    let inbox = Inbox::new(&f, false);
+    let takeover = Arc::new(Takeover {
+        inbox: inbox.clone(),
+        outbox: rows.clone(),
+        successor: capture.clone(),
+        destination: destination.clone(),
+    });
+
+    let (sender, mut receiver) = mpsc::channel(1);
+    let worker = UsageExporter::for_test(f.capture(), destination.clone(), takeover)
+        .with_credit_receipts(config().owner_issuer, sender.clone());
+    worker.sweep(&mut String::new()).await.unwrap();
+    let first = doc! { "stream_id": &stream, "sequence": 1_i64 };
+    let row = rows.find_one(first.clone()).await.unwrap().unwrap();
+    let delivery = row.get_document("delivery").unwrap();
+    assert_eq!(delivery.get_i64("generation").unwrap(), 2);
+    assert_eq!(delivery.get_str("status").unwrap(), "pending");
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
+
+    rows.update_one(
+        first,
+        doc! { "$set": {
+            "delivery.due_at": mongodb::bson::DateTime::from_millis(0),
+            "delivery.lease_until": mongodb::bson::DateTime::from_millis(0),
+        } },
+    )
+    .await
+    .unwrap();
+    let recovered = UsageExporter::for_test(capture, destination, inbox.clone())
+        .with_credit_receipts(config().owner_issuer, sender);
+    recovered.sweep(&mut String::new()).await.unwrap();
+    assert_eq!(
+        receiver.try_recv().unwrap(),
+        SubjectId::new("fixture-payer")
+    );
+    assert_eq!(inbox.submissions.lock().unwrap().len(), 1);
+    f.db.drop().await.unwrap();
+}
