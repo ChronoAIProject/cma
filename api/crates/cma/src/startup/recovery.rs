@@ -351,7 +351,7 @@ pub(super) fn withdraw_fixture_placement(router: Arc<agent_manager::shard_router
 #[cfg(test)]
 mod mongo_regressions {
     pub(super) use super::membership_test::expired_mongo_membership_recovers_while_pool_work_is_held;
-    use super::tests::mongo::{bind_test_address, http, until_ready, Fixture};
+    use super::tests::mongo::{ChildListener, http, until_ready, Fixture};
     use super::*;
     use axum::Json;
     use reqwest::StatusCode;
@@ -361,7 +361,8 @@ mod mongo_regressions {
             let (inventory, server) = provider().await;
             for omit_ledger in [false, true] {
                 let fixture = Fixture::start(0, omit_ledger).await;
-                let bind = bind_test_address();
+                let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+                let bind = reservation.address.to_string();
                 let origin = format!("http://{bind}");
                 let started = Instant::now();
                 let mut process = fixture.launch(&bind, &inventory.to_string(), authority);
