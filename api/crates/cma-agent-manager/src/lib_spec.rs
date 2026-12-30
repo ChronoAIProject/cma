@@ -48,3 +48,5 @@ pub use process_config_decision::{
 };
 
 pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts};
+
+pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns};

@@ -2,6 +2,9 @@
 use std::{future::Future, time::Instant};
 
 use crate::config::features::ManagedMachineUpdates;
+use crate::startup_timing_decision::{
+    startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns,
+};
 
 tokio::task_local! {
     static PROGRESS: tokio::sync::watch::Sender<tokio::time::Instant>;
@@ -55,12 +58,13 @@ pub fn observe_managed_machine_scope(
     scope: ManagedMachineUpdates,
     runtime_image_origin_enabled: bool,
 ) {
-    if runtime_image_origin_enabled && scope == ManagedMachineUpdates::Disabled {
+    let mode = scope.mode();
+    if startup_scope_warns(mode, runtime_image_origin_enabled) {
         tracing::warn!(
             target: "cma_startup",
             parent: None,
             setting = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES",
-            mode = scope.mode(),
+            mode,
             runtime_image_origin_enabled,
             "Disabled Machine scope blocks origin qualification and new managed Machine update admission"
         );
@@ -69,7 +73,7 @@ pub fn observe_managed_machine_scope(
             target: "cma_startup",
             parent: None,
             setting = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES",
-            mode = scope.mode(),
+            mode,
             runtime_image_origin_enabled,
             "Managed Machine runtime update scope"
         );
@@ -95,7 +99,7 @@ impl Phase {
     // formal: blocked — Record progress on an accepted outcome and emit the phase observation. | startup_timing_boundary::observations_keep_results_and_count_only_success
     pub fn finish(mut self, outcome: &'static str, count: Option<usize>) {
         self.finished = true;
-        if outcome == "ok" {
+        if startup_phase_advances(outcome) {
             record_progress();
         }
         self.emit(outcome, count);
@@ -119,8 +123,8 @@ impl Phase {
 impl Drop for Phase {
     // formal: blocked — Emit cancellation only if this phase never reported a finish. | startup_timing_boundary::observations_keep_results_and_count_only_success
     fn drop(&mut self) {
-        if !self.finished {
-            self.emit("cancelled", None);
+        if let Some(label) = startup_phase_drop(self.finished) {
+            self.emit(label, None);
         }
     }
 }
@@ -134,7 +138,7 @@ pub async fn observe<T, E>(
     let phase = Phase::new(name);
     let result = future.await;
     phase.finish(
-        if result.is_ok() { "ok" } else { "error" },
+        startup_phase_label(result.is_ok()),
         result.as_ref().ok().and_then(count),
     );
     result

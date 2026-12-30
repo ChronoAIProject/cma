@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision_spec.rs
++++ b/src/startup_timing_decision_spec.rs
+@@ -4 +4 @@
+-    warn <==> origin_enabled && mode@ == "disabled"@
++    warn ==> origin_enabled && mode@ == "disabled"@

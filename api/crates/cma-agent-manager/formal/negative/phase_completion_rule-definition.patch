@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision_spec.rs
++++ b/src/startup_timing_decision_spec.rs
+@@ -19 +19 @@
+-    label@ == if success { "ok"@ } else { "error"@ }
++    label@ == if success { "ok"@ } else { label@ }
