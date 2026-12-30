@@ -1,6 +1,6 @@
 //! Exact transfer of a deleted partition between immutable profile bindings.
 use super::{
-    BindingConversation, BindingConversationState, BindingError, BindingService, ProviderBinding,
+    BindingConversation, BindingConversationState, BindingError, ProviderBinding,
 };
 use crate::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
 use serde::{Deserialize, Serialize};
@@ -91,21 +91,5 @@ impl ProfileTransferReceipt {
             return Err("profile transfer receipt disagrees with retired source".into());
         }
         Ok(())
-    }
-}
-
-impl BindingService {
-    pub async fn transfer_profile_conversation(
-        &self,
-        caller: &crate::Caller,
-        mut request: ProfileTransferRequest,
-        enabled: bool,
-    ) -> Result<ProfileTransferReceipt, BindingError> {
-        super::service::require(caller)?;
-        request.manager = caller.subject.clone();
-        request.validate()?;
-        self.store
-            .transfer_profile_conversation(request, enabled)
-            .await
     }
 }

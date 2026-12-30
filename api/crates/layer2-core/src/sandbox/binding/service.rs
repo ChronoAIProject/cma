@@ -27,10 +27,6 @@ pub struct BindingService {
     pub(super) policy: BindingPolicy,
 }
 
-#[path = "error.rs"]
-mod error;
-pub use error::BindingError;
-
 impl BindingService {
     pub fn new<S>(
         store: Arc<S>,

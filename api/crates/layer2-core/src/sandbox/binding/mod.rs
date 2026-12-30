@@ -3,6 +3,7 @@ mod access;
 mod commands;
 mod conversation_retirement;
 mod credential;
+mod error;
 mod existing;
 mod inspection;
 pub use access::{
@@ -19,6 +20,7 @@ mod profile;
 mod profile_input;
 mod profile_transfer;
 mod profile_transfer_rules;
+mod profile_transfer_service;
 pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
 mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
@@ -30,6 +32,7 @@ pub use reprovision::{
 };
 mod recovery;
 mod reset;
+mod reset_service;
 pub use reset::{
     reset_binding_eligibility, reset_eligibility, ConversationHead, ConversationResetFormat,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
@@ -40,6 +43,7 @@ mod service;
 pub mod store;
 mod validation;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
+pub use error::BindingError;
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ExistingBindingAgent,
@@ -60,7 +64,7 @@ mod profile_tests;
 #[cfg(test)]
 mod reset_format_tests;
 
-pub use service::{BindingError, BindingPolicy, BindingResources, BindingService};
+pub use service::{BindingPolicy, BindingResources, BindingService};
 
 #[cfg(test)]
 mod service_tests;
