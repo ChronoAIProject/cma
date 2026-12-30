@@ -448,3 +448,23 @@ fn batch_readback_retries_only_partial_and_never_extends_authority() {
     assert_eq!(batch_readback_action(RetryPartialBatch, covers), Retry(19));
     assert_eq!(batch_readback_action(RetryPartialBatch, short), Retry(19));
 }
+
+#[test]
+fn missing_receiver_requires_local_drain_and_no_confirmation() {
+    use cma_operation_runner::ownership::{
+        missing_receiver_action,
+        MissingReceiverAction::{KeepForRetry, RecordInvalid, ReportUnsettled},
+    };
+
+    assert_eq!(missing_receiver_action(true, true, true), KeepForRetry);
+    assert_eq!(missing_receiver_action(true, true, false), KeepForRetry);
+    assert_eq!(missing_receiver_action(false, true, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(true, false, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(false, false, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(false, true, false), ReportUnsettled);
+    assert_eq!(missing_receiver_action(true, false, false), ReportUnsettled);
+    assert_eq!(
+        missing_receiver_action(false, false, false),
+        ReportUnsettled
+    );
+}

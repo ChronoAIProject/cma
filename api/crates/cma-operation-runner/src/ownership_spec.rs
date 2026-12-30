@@ -176,4 +176,14 @@ pub open spec fn batch_readback_result<Deadline>(
         (evidence matches BatchReadbackEvidence::OwnerLive { deadline, .. } && until == deadline))
 }
 
+pub open spec fn missing_receiver_result(
+    local_drained: bool, confirmation_never_sent: bool, contains_failures: bool,
+    result: MissingReceiverAction,
+) -> bool {
+    let can_retry = local_drained && confirmation_never_sent;
+    &&& (result is KeepForRetry <==> can_retry)
+    &&& (result is RecordInvalid <==> !can_retry && contains_failures)
+    &&& (result is ReportUnsettled <==> !can_retry && !contains_failures)
+}
+
 }

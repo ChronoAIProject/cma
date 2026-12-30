@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -465,3 +465,3 @@
+ ) -> MissingReceiverAction {
+-    if local_drained && confirmation_never_sent {
++    if local_drained || confirmation_never_sent {
+         MissingReceiverAction::KeepForRetry

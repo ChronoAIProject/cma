@@ -249,4 +249,17 @@ pub fn check_batch_readback<Deadline>(
             && until == deadline)));
 }
 
+pub fn check_missing_receiver(local_drained: bool, never_sent: bool, contains_failures: bool) {
+    let possibly_delivered = missing_receiver_action(true, false, true);
+    assert(possibly_delivered is RecordInvalid); // checks missing_receiver_result with check_missing_receiver in ownership::missing_receiver_requires_local_drain_and_no_confirmation
+    let unsent = missing_receiver_action(true, true, true);
+    assert(unsent is KeepForRetry);
+    let undrained = missing_receiver_action(false, true, false);
+    assert(undrained is ReportUnsettled);
+    let action = missing_receiver_action(local_drained, never_sent, contains_failures);
+    assert(action is KeepForRetry <==> local_drained && never_sent);
+    assert(action is RecordInvalid ==> contains_failures);
+    assert(action is ReportUnsettled ==> !contains_failures);
+}
+
 }

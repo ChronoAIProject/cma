@@ -1,4 +1,5 @@
 use super::{bounded, Authority, OwnershipError};
+use cma_operation_runner::ownership::{missing_receiver_action, MissingReceiverAction};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
     ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
@@ -352,6 +353,7 @@ impl Authority {
         self.settle_transports(true, pauses).await
     }
 
+    // formal: blocked — Close local admission, finish any required join, and apply the cleanup outcome through the retained receiver and settlement watch. | a_negative_receiver_proof_requires_the_local_drain_path
     async fn settle_transports(
         &self,
         after_local_drain: bool,
@@ -398,28 +400,33 @@ impl Authority {
                         self.log_receiver_cleanup(&identity, after_local_drain, cleanup);
                     }
                 }
-                Ok(ReceiverCleanup::NoReceiver)
-                    if after_local_drain
-                        && receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
-                {
-                    // Keep only negative evidence in the retry set. Its
-                    // incumbent runtime must still be proven on the next attempt.
-                    if let Some(registered) = self.receivers.lock().unwrap().get_mut(&identity) {
-                        registered.settlement_watch = Default::default();
-                    }
-                }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
                     first_error.get_or_insert(error);
                 }
                 Ok(ReceiverCleanup::NoReceiver) => {
-                    let error = if self.policy == super::MaintenancePolicy::ContainFailures {
-                        receiver
-                            .settlement_watch
-                            .record(ReceiverSettlementFailure::Invalid);
-                        settlement_error(ReceiverSettlementFailure::Invalid)
-                    } else {
-                        unsettled()
+                    let action = missing_receiver_action(
+                        after_local_drain,
+                        receiver.confirmation == ReceiverConfirmationCustody::NeverSent,
+                        self.policy == super::MaintenancePolicy::ContainFailures,
+                    );
+                    let error = match action {
+                        MissingReceiverAction::KeepForRetry => {
+                            // The incumbent runtime must still be proven on the next retry.
+                            if let Some(registered) =
+                                self.receivers.lock().unwrap().get_mut(&identity)
+                            {
+                                registered.settlement_watch = Default::default();
+                            }
+                            continue;
+                        }
+                        MissingReceiverAction::RecordInvalid => {
+                            receiver
+                                .settlement_watch
+                                .record(ReceiverSettlementFailure::Invalid);
+                            settlement_error(ReceiverSettlementFailure::Invalid)
+                        }
+                        MissingReceiverAction::ReportUnsettled => unsettled(),
                     };
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
                     first_error.get_or_insert(error);

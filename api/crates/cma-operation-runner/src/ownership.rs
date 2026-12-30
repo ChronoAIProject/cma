@@ -445,3 +445,28 @@ pub fn batch_readback_action<Deadline>(
         },
     }
 }
+
+/// How to settle a receiver for which the runtime returned negative evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MissingReceiverAction {
+    KeepForRetry,
+    RecordInvalid,
+    ReportUnsettled,
+}
+
+/// Rule — After local drain, a never-sent confirmation permits retry with cleared settlement evidence. Otherwise missing receiver evidence is invalid under containment and unsettled under the legacy policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_receiver_result(local_drained, confirmation_never_sent, contains_failures, result)))]
+pub fn missing_receiver_action(
+    local_drained: bool,
+    confirmation_never_sent: bool,
+    contains_failures: bool,
+) -> MissingReceiverAction {
+    if local_drained && confirmation_never_sent {
+        MissingReceiverAction::KeepForRetry
+    } else if contains_failures {
+        MissingReceiverAction::RecordInvalid
+    } else {
+        MissingReceiverAction::ReportUnsettled
+    }
+}

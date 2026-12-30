@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -182,3 +182,3 @@
+ ) -> bool {
+-    let can_retry = local_drained && confirmation_never_sent;
++    let can_retry = local_drained || confirmation_never_sent;
+     &&& (result is KeepForRetry <==> can_retry)
