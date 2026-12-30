@@ -10,10 +10,14 @@ mod command_guild_turn;
 mod command_interrupt_pickup;
 #[path = "boundary/command_lane.rs"]
 mod command_lane;
+#[path = "boundary/command_lookup.rs"]
+mod command_lookup;
 #[path = "boundary/command_reconcile_heads.rs"]
 mod command_reconcile_heads;
 #[path = "boundary/command_records.rs"]
 mod command_records;
+#[path = "boundary/command_reservation.rs"]
+mod command_reservation;
 #[path = "boundary/command_reservation_fence.rs"]
 mod command_reservation_fence;
 #[path = "boundary/command_review_page.rs"]
