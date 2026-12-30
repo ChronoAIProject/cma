@@ -4922,3 +4922,27 @@ items = [
     "sandbox::store::agent_restart_ready",
     "sandbox::store::agent_restart_ready::owner_restart_ready",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare exact retained restart custody and validate the original receiver receipt against the current Agent state."
+items = [
+    "lease::ActiveOpLease::same_retained_custody",
+    "sandbox::store::agent_restart_guard",
+    "sandbox::store::agent_restart_guard::owner_restart_guard",
+    "sandbox::store::agent_restart_guard::RestartState",
+    "sandbox::store::agent_restart_guard::RestartState::status",
+    "sandbox::store::agent_restart_guard::RestartState::held_lease",
+    "sandbox::store::agent_restart_guard::RestartState::fence",
+    "sandbox::store::agent_restart_guard::RestartState::agent_id",
+    "sandbox::store::agent_restart_guard::RestartState::conversation_id",
+    "sandbox::store::agent_restart_guard::RestartState::runtime_generation",
+    "sandbox::store::agent_restart_guard::RestartState::active_turn",
+    "sandbox::store::agent_restart_guard::RestartState::stop_requested",
+    "sandbox::store::agent_restart_guard::RestartState::updated_at",
+    "sandbox::store::agent_restart_guard::RestartReceipt",
+    "sandbox::store::agent_restart_guard::RestartReceipt::fence",
+    "sandbox::store::agent_restart_guard::RestartReceipt::effect_key",
+    "sandbox::store::agent_restart_guard::RestartReceipt::agent_id",
+    "sandbox::store::agent_restart_guard::RestartReceipt::conversation_id",
+]

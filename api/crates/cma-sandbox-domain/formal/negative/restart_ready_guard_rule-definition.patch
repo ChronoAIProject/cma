@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/agent_restart_guard_spec.rs
++++ b/src/sandbox/store/agent_restart_guard_spec.rs
+@@ -29,3 +29,3 @@
+                 && appended >= updated;
+-    ready == admitted
++    ready == (admitted || state.conversation_id is None)
+ }

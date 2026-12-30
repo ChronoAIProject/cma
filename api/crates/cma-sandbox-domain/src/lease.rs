@@ -143,6 +143,12 @@ impl ActiveOpLease {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl ActiveOpLease {
+    /// Compare exact incumbent custody, including the stored optional admitted fence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_lease_equality_rule(self, other, result)))]
+    pub fn same_retained_custody(&self, other: &Self) -> bool {
+        self.lease_until_ms == other.lease_until_ms && self.renews(other)
+    }
+
     /// Copy the exact retained custody, including the raw admitted fence.
     #[cfg_attr(verus_keep_ghost, verus_spec(copied => ensures exact_lease_copy_rule(self, &copied)))]
     pub fn copy_exact(&self) -> Self {

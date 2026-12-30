@@ -295,3 +295,5 @@ mod image_rotation_client;
 mod durable_event_client;
 
 mod retained_operation_recovery_client;
+
+mod restart_ready_client;

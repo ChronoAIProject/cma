@@ -146,6 +146,7 @@ fn restart_positions_require_prior_readiness_and_the_matching_stop_intent() {
 
 #[test]
 fn restart_ready_requires_the_original_conversation_and_current_receiver_fence() {
+    use crate::sandbox::AgentWorkLease;
     use layer3_adapter::wire::v4::{Reopened, RestartAgentReceipt, RestartAgentResponse};
     let (mut current, _) = claimed_operation(
         MajorOpKind::RestartAgent,
@@ -153,6 +154,18 @@ fn restart_ready_requires_the_original_conversation_and_current_receiver_fence()
         WorktreeStatus::Ready,
     );
     current.status = AgentStatus::Restarting;
+    current.work.attempts = 2;
+    current.work.next_fence = 5;
+    current.work.lease = Some(AgentWorkLease {
+        holder: "worker".into(),
+        fence: 4,
+        expires_at: RETRY_AT.into(),
+    });
+    current.work.cleanup_not_before = Some(RETRY_AT.into());
+    current.work.cleanup_debt.push(AgentCleanupDebt::open(
+        "open-restart-fixture".into(),
+        "a".repeat(64),
+    ));
     let lease = current.operation_lease().unwrap().clone();
     let response = RestartAgentResponse::new(
         lease.op_fence,
@@ -172,8 +185,23 @@ fn restart_ready_requires_the_original_conversation_and_current_receiver_fence()
     let ready = super::owner_restart_ready(&current, &lease, &response, AT.into()).unwrap();
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(ready.conversation, current.conversation);
+    assert_eq!(ready.revision, 8);
+    assert_eq!(ready.updated_at, AT);
+    assert_eq!(ready.ready_at.as_deref(), Some(AT));
+    assert_eq!(ready.work.ready_at, AT);
+    assert_eq!(ready.work.attempts, 0);
+    assert_eq!(ready.work.next_fence, 5);
+    assert!(ready.work.lease.is_none());
+    assert!(ready.work.cleanup_debt.is_empty());
+    assert!(ready.work.cleanup_not_before.is_none());
     assert_eq!(ready.operation_fence(), lease.op_fence);
     assert!(ready.operation_lease().is_none());
+    let mut same_second = current.clone();
+    same_second.updated_at = AT.into();
+    assert_eq!(
+        super::owner_restart_ready(&same_second, &lease, &response, AT.into()),
+        Ok(ready)
+    );
     for invalid in [
         "startup",
         "wrong reason",
@@ -181,10 +209,15 @@ fn restart_ready_requires_the_original_conversation_and_current_receiver_fence()
         "different conversation",
         "rollback",
         "stale proof",
+        "changed lease expiry",
+        "older publication",
+        "malformed publication",
+        "revision overflow",
     ] {
         let mut agent = current.clone();
         let mut claim = lease.clone();
         let mut reply = response.clone();
+        let mut published_at = AT;
         match invalid {
             "startup" => agent.status = AgentStatus::Starting,
             "wrong reason" => agent.requested_stop_reason = Some(AgentStopReason::Owner),
@@ -195,10 +228,14 @@ fn restart_ready_requires_the_original_conversation_and_current_receiver_fence()
                 agent.hydrate_operation_lease(Some(claim.clone()));
             }
             "stale proof" => reply.authority_fence -= 1,
+            "changed lease expiry" => claim.lease_until_ms += 1,
+            "older publication" => published_at = "2026-09-04T23:59:59Z",
+            "malformed publication" => published_at = "invalid",
+            "revision overflow" => agent.revision = u64::MAX,
             _ => unreachable!(),
         }
         assert_eq!(
-            super::owner_restart_ready(&agent, &claim, &reply, AT.into()),
+            super::owner_restart_ready(&agent, &claim, &reply, published_at.into()),
             Err(SandboxStoreError::Conflict),
             "{invalid}"
         );
