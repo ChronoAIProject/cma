@@ -18,12 +18,16 @@ mod command_review_page;
 mod command_settlement_readback;
 #[path = "boundary/control_publication_error.rs"]
 mod control_publication_error;
+#[path = "boundary/control_retry_history.rs"]
+mod control_retry_history;
 #[path = "boundary/conversation_admission.rs"]
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
+#[path = "boundary/conversation_mutation_validation.rs"]
+mod conversation_mutation_validation;
 #[path = "boundary/conversation_pending_approvals.rs"]
 mod conversation_pending_approvals;
 #[path = "boundary/conversation_receipt_replay.rs"]
