@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("sandbox_owner_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const OWNER_PROTOCOL_VERSION: u32 = 1;
 pub const OWNER_HEADER: &str = "x-cma-manager-ownership";
 /// Starts at the receiver before the manager's subsequent 15-second Mongo
