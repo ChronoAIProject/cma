@@ -7,7 +7,7 @@ use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation,
-        ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        ResourceCapability, ResourceOwner, ResourceScope, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
@@ -1142,6 +1142,26 @@ pub enum OrganizationShareGrant {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures active_share_result(valid, same_owner, unrevoked, covers, out)))]
 pub fn active_share(valid: bool, same_owner: bool, unrevoked: bool, covers: bool) -> bool {
     valid && same_owner && unrevoked && covers
+}
+
+/// An active share names the same owner. A direct grant also covers the requested target.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_scope_result(owner, selector, scope, out)))]
+pub fn share_scope_matches(
+    owner: &ResourceOwner,
+    selector: Option<&ResourceSelector>,
+    scope: &ResourceScope,
+) -> bool {
+    let owner_matches = match (owner, &scope.owner) {
+        (ResourceOwner::Person { subject: left }, ResourceOwner::Person { subject: right })
+        | (ResourceOwner::Organization { subject: left }, ResourceOwner::Organization { subject: right }) => {
+            same_subject(left, right)
+        }
+        _ => false,
+    };
+    owner_matches && match selector {
+        Some(target) => target.covers(scope),
+        None => true,
+    }
 }
 
 // Rule — A narrow role grant can borrow isolation from an active whole-Sandbox

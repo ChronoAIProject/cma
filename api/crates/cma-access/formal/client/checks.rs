@@ -4,7 +4,7 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, CredentialContext, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceScope, ResourceSelector, ResourceTarget, ShareMode, SharingIsolation,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
@@ -241,6 +241,31 @@ pub fn check_grant_union() {
     let parent = binding_grant(true);
     let either = extend_grant(agent, parent);
     assert(either.interact && either.manage_sandbox && !either.manage_sharing);
+}
+
+pub fn check_share_scope(
+    owner: &ResourceOwner, foreign_owner: &ResourceOwner, scope: &ResourceScope, selector: &ResourceSelector,
+) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); reveal_strlit("owner"); }
+    let actual = ResourceScope {
+        sandbox_id: SandboxId("sandbox".to_string()), agent_id: None,
+        owner: ResourceOwner::Person { subject: SubjectId("owner".to_string()) },
+        sharing_isolation: SharingIsolation::Unproved,
+    };
+    let target = ResourceSelector::Sandbox { sandbox_id: SandboxId("foreign".to_string()) };
+    let hidden = share_scope_matches(&actual.owner, Some(&target), &actual);
+    assert(!hidden); // checks share_scope_result with check_share_scope in authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    let named = share_scope_matches(&actual.owner, None, &actual);
+    assert(named);
+    let organization = ResourceOwner::Organization { subject: SubjectId("owner".to_string()) };
+    let mismatched = share_scope_matches(&organization, None, &actual);
+    assert(!mismatched);
+    let current = share_scope_matches(owner, Some(selector), scope);
+    let same_holder = share_scope_matches(foreign_owner, None, scope);
+    if let ResourceSelector::Sandbox { sandbox_id } = selector {
+        assert(current ==> sandbox_id.0@ == scope.sandbox_id.0@);
+    }
+    assert(same_holder ==> (foreign_owner is Person) == (scope.owner is Person));
 }
 
 pub fn check_selected_share_recipient() {

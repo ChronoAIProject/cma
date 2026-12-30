@@ -720,6 +720,24 @@ pub open spec fn sandbox_support_result(
     out <==> active && covers_sandbox && mode is OrgRoles && granted_org.0@ == requested_org.0@
 }
 
+pub open spec fn share_scope_result(
+    owner: &ResourceOwner, selector: Option<&ResourceSelector>, scope: &ResourceScope, out: bool,
+) -> bool {
+    let same_owner = match (owner, scope.owner) {
+        (ResourceOwner::Person { subject: a }, ResourceOwner::Person { subject: b })
+        | (ResourceOwner::Organization { subject: a }, ResourceOwner::Organization { subject: b }) =>
+            a.0@ == b.0@,
+        _ => false,
+    };
+    let target_covered = match selector {
+        None => true,
+        Some(ResourceSelector::Sandbox { sandbox_id }) => sandbox_id.0@ == scope.sandbox_id.0@,
+        Some(ResourceSelector::Agent { agent_id }) => scope.agent_id is Some
+            && agent_id.0@ == scope.agent_id->Some_0.0@,
+    };
+    out <==> same_owner && target_covered
+}
+
 pub open spec fn selected_share_recipient<T>(
     link: Option<(bool, Option<T>)>, legacy_organization: T, out: ShareRecipient<T>,
 ) -> bool {

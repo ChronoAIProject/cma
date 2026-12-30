@@ -170,15 +170,18 @@ impl AccessDecision {
         for share in shares.iter().filter(|share| {
             rules::active_share(
                 share.validate(),
-                share.owner == scope.owner,
+                rules::share_scope_matches(&share.owner, Some(&share.selector), scope),
                 share.revoked_at.is_none(),
-                share.selector.covers(scope),
+                true,
             )
         }) {
             let recipient = rules::share_recipient(
                 share.link.as_ref().map(|link| {
                     (
-                        link.accepted_subjects.contains(&context.caller.subject),
+                        rules::accepted_home_subject(
+                            Some(&link.accepted_subjects),
+                            &context.caller.subject,
+                        ),
                         link.audience.organization(),
                     )
                 }),
@@ -242,7 +245,7 @@ impl AccessDecision {
                     let other = &shares[index];
                     let active = rules::active_share(
                         other.validate(),
-                        other.owner == scope.owner,
+                        rules::share_scope_matches(&other.owner, None, scope),
                         other.revoked_at.is_none(),
                         true,
                     );
