@@ -1,5 +1,5 @@
 //! Retained binding and conversation fences inside the caller's command transaction.
-use super::require_unique_index;
+use super::{require_single_binding_match, require_unique_index};
 use crate::binding_documents::integer;
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
@@ -133,9 +133,7 @@ impl<'a> BindingFenceStore<'a> {
             )
             .session(&mut *session)
             .await?;
-        if result.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict.into());
-        }
+        require_single_binding_match(result.matched_count)?;
         let binding = self
             .records
             .find_one(doc! {"_id": &proof.binding.binding_id})

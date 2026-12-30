@@ -359,8 +359,27 @@ async fn binding_conversation_reads_refuse_invalid_limits_before_generation() {
             false,
             "binding-fixture",
             u64::MAX,
-            &AgentId::new("agent-fixture"),
+            &AgentId("agt_fixture".into()),
         ).await,
         Err(SandboxStoreError::Unavailable(reason)) if reason == "binding uniqueness is unverified; prepare schema and restart"
     ));
+}
+
+#[test]
+fn binding_fence_requires_one_matched_parent() {
+    use cma_gateway::binding_store::require_single_binding_match;
+
+    assert_eq!(
+        require_single_binding_match(0),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(require_single_binding_match(1), Ok(()));
+    assert_eq!(
+        require_single_binding_match(2),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        require_single_binding_match(u64::MAX),
+        Err(SandboxStoreError::Conflict)
+    );
 }

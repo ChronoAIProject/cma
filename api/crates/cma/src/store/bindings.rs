@@ -1,7 +1,7 @@
 //! Durable binding reservations share the Sandbox transaction boundary.
 use cma_gateway::binding_store::{
     binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
-    conversation_page, BindingKeyReader,
+    conversation_page, require_single_binding_match, BindingKeyReader,
 };
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::{
@@ -213,9 +213,7 @@ impl BindingStore for MongoSandboxStore {
             let result = self.bindings.records.update_one(
                 doc! {"_id": &next.binding_id, "revision": integer(expected)?, "document_schema_version": DOCUMENT_SCHEMA_VERSION},
                 doc! {"$set": document, "$addToSet": {"key_history": {"$each": [current.as_ref().expect("validated update").key_sha256.clone(), next.key_sha256.clone()]}}}).await.map_err(driver)?;
-            if result.matched_count != 1 {
-                return Err(SandboxStoreError::Conflict);
-            }
+            require_single_binding_match(result.matched_count)?;
         } else {
             document.insert("key_history", vec![next.key_sha256.clone()]);
             self.bindings

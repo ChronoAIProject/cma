@@ -1,5 +1,5 @@
 //! Binding admission and keep-alive checks share the caller's transaction.
-use super::{binding_driver_error, BindingFenceStore, FenceError};
+use super::{binding_driver_error, require_single_binding_match, BindingFenceStore, FenceError};
 use crate::binding_documents::integer;
 use layer2_core::{
     resource_access::ResourcePolicyRecord,
@@ -51,9 +51,7 @@ impl BindingFenceStore<'_> {
             .session(&mut *session)
             .await
             .map_err(FenceError::Driver)?;
-        if result.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict.into());
-        }
+        require_single_binding_match(result.matched_count)?;
         self.records
             .find_one(doc! {"_id": &fence.binding_id})
             .session(&mut *session)

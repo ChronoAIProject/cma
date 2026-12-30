@@ -58,6 +58,7 @@ items = [
     "binding_store::conversation_by_id",
     "binding_store::conversation_for_agent",
     "binding_store::conversation_page",
+    "binding_store::require_single_binding_match",
     "binding_store::FenceError",
     "binding_store::FenceError::Domain",
     "binding_store::FenceError::Driver",

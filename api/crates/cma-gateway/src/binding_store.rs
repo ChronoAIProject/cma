@@ -31,3 +31,13 @@ pub fn binding_driver_error(error: mongodb::error::Error) -> SandboxStoreError {
         SandboxStoreError::Unavailable(error.to_string())
     }
 }
+
+/// Require the update to identify exactly one retained binding parent.
+// Proof open — Bind the driver's matched-row count to the exact store refusal.
+pub fn require_single_binding_match(matched: u64) -> Result<(), SandboxStoreError> {
+    if matched == 1 {
+        Ok(())
+    } else {
+        Err(SandboxStoreError::Conflict)
+    }
+}
