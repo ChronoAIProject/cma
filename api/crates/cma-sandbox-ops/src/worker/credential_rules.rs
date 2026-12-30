@@ -71,6 +71,8 @@ pub fn managed_delivery_valid(now: u64, expires: Option<u64>, margin: u64) -> bo
 
 // Rule — Rotate at the earlier of maximum age or expiry minus margin, refusing any unrepresentable timestamp.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_rotation_due_rule(issued, expiration, age, margin, result)))]
+// The explicit checked branches allow Verus to verify each overflow refusal.
+#[allow(clippy::question_mark)]
 pub fn credential_rotation_due(issued: u64, expiration: u64, age: u64, margin: u64) -> Option<u64> {
     let age_due = match issued.checked_add(age) {
         Some(value) => value,

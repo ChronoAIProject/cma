@@ -87,6 +87,8 @@ pub fn retained_reopen_agent_mutations(
 
 // Rule — Reopen admits only an idle paused slot with a positive predecessor generation and advances strictly beyond it, at least to the admitted boot generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reopen_generation_rule(previous, paused, active_turn, turn_timeout, boot_generation, result)))]
+// The explicit checked branch allows Verus to verify overflow refusal.
+#[allow(clippy::question_mark)]
 pub fn reopen_generation(
     previous: Option<u64>,
     paused: bool,
