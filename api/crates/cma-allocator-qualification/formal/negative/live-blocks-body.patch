@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -100,3 +100,3 @@
+ pub fn no_live_blocks(live: usize) -> bool {
+-    live == 0
++    live <= 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn projection_target(scope: isize, result: bool) -> bool {
+-    result == (scope == 1)
++    (result == (scope == 1)) || scope == 0
+ }

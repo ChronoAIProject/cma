@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn live_blocks_rule(live: usize, quiescent: bool) -> bool {
+-    quiescent == (live == 0)
++    live == 1 || quiescent == (live == 0)
+ }

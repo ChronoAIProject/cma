@@ -1,0 +1,11 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -135,7 +135,3 @@
+         let byte = name[start + index];
+-        let folded = if byte.is_ascii_uppercase() {
+-            byte + 32
+-        } else {
+-            byte
+-        };
++        let folded = byte;
+         if folded != pattern[index] {

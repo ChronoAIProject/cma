@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -132,3 +132,3 @@
+         fields.effect,
+-        fields.labels,
++        fields.dependencies,
+         fields.deferred_reason,
