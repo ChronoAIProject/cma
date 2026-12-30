@@ -103,3 +103,6 @@ mod suggestion_quality;
 
 #[path = "boundary/queued_message.rs"]
 mod queued_message;
+
+#[path = "boundary/browser_control.rs"]
+mod browser_control;
