@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -137,3 +137,3 @@
+         now: "$$NOW",
+-        pull: "$pull",
++        pull: "$set",
+         holder: ("holder", holder),

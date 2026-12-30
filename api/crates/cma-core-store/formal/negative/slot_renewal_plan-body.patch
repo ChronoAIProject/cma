@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -93,3 +93,3 @@
+         live: ("$gt", expiry),
+-        later: ("$gte", renewed),
++        later: ("$gt", renewed),
+         within: "$lte",

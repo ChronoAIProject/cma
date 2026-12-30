@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -29,3 +29,3 @@
+         && plan.live.0@ == "$gt"@ && plan.live.1 == expiry
+-        && plan.later.0@ == "$gte"@ && plan.later.1 == renewed
++        && plan.later.1 == renewed
+         && plan.within@ == "$lte"@ && slot_lease_cap(plan.cap)

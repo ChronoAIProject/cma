@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -51,3 +51,3 @@
+         && plan.fence == fence && plan.merge@ == "$mergeObjects"@ && plan.source_slot@ == "$$slot"@
+-        && plan.expiry_field@ == "expires_at"@ && plan.minimum@ == "$min"@ && plan.proposed == expiry
++        && plan.expiry_field@ == "expires_at"@ && plan.proposed == expiry
+         && slot_lease_cap(plan.cap)
