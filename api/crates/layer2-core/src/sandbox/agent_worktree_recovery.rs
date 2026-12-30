@@ -8,8 +8,7 @@ use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::store::AgentControlStoreError;
 use super::{
     Agent, AgentCleanupDebt, AgentOrigin, AgentStatus, FirstMessageDelivery, Sandbox,
-    SandboxModelError, SandboxStatus, TypedFailure, Workspace, WorkspaceStatus, Worktree,
-    WorktreeStatus,
+    SandboxStatus, Workspace, WorkspaceStatus, Worktree, WorktreeStatus,
 };
 use crate::{Caller, Capability, WorktreeId};
 
