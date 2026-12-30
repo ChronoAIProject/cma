@@ -1,6 +1,7 @@
 --- a/src/home_snapshot/validation_spec.rs
 +++ b/src/home_snapshot/validation_spec.rs
-@@ -7,2 +7 @@
--    epoch > 0
--        && volume_identifier_rule(capture_id)
-+    volume_identifier_rule(capture_id)
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    accepted == (epoch > 0
++    accepted ==> (epoch > 0
+         && volume_identifier_rule(capture_id)
