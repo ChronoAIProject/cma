@@ -15,6 +15,8 @@ use super::super::sandbox_mongo::{
 };
 use super::{fence_lineage, snapshot};
 
+mod publication_outcome;
+
 enum ArtifactStoreFailure {
     Access(ResourceAccessError),
     Driver(mongodb::error::Error),
@@ -81,13 +83,15 @@ impl AgentArtifactStore for MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     match error {
                         ArtifactStoreFailure::Access(error) => return Err(error),
-                        ArtifactStoreFailure::Driver(error)
-                            if is_transient(&error) || is_duplicate_key(&error) =>
-                        {
-                            continue
-                        }
-                        ArtifactStoreFailure::Driver(_) => {
-                            return Err(ResourceAccessStoreError::Unavailable.into())
+                        ArtifactStoreFailure::Driver(error) => {
+                            let transient = is_transient(&error);
+                            let duplicate = !transient && is_duplicate_key(&error);
+                            if publication_outcome::retry_artifact_publication_body(
+                                transient, duplicate,
+                            ) {
+                                continue;
+                            }
+                            return Err(ResourceAccessStoreError::Unavailable.into());
                         }
                     }
                 }
