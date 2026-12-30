@@ -5,7 +5,7 @@ use cma_sandbox_domain::{
     status::SandboxStatus,
 };
 
-use super::OperationResource;
+use super::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -243,4 +243,27 @@ pub fn prepared_member_index(target: (&str, &str), members: &[(&str, &str)]) -> 
         index += 1;
     }
     None
+}
+
+/// Rule — A prepared rollback addresses the allocation's original assigned Claim without a controller override.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_rollback_pin_result(target, result)))]
+pub fn prepared_rollback_pin(target: &QuiescenceTarget) -> Option<(&str, &ProviderObjectVersion)> {
+    match target {
+        QuiescenceTarget::Allocation {
+            allocation_id,
+            claim: Some(claim),
+            controller: None,
+        } => Some((allocation_id.as_str(), claim)),
+        _ => None,
+    }
+}
+
+/// Rule — A prepared hierarchy step keeps the recorded child only when it is the sole entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_only_child_result(children, result)))]
+pub fn prepared_only_child<T>(children: &[T]) -> Option<&T> {
+    if children.len() == 1 {
+        Some(&children[0])
+    } else {
+        None
+    }
 }

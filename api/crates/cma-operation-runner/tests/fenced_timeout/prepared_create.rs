@@ -217,6 +217,66 @@ fn starts_only_for_executing_prepared_create() {
 }
 
 #[test]
+fn prepared_rollback_needs_a_claim_without_controller_override() {
+    use cma_operation_runner::fenced_timeout::{
+        create_prepared_rules::prepared_rollback_pin, ProviderObjectVersion, QuiescenceTarget,
+    };
+
+    let claim = ProviderObjectVersion {
+        uid: "assigned-claim".into(),
+        resource_version: "claim-version".into(),
+    };
+    let exact = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(),
+        claim: Some(claim.clone()),
+        controller: None,
+    };
+    let (allocation, pinned) = prepared_rollback_pin(&exact).unwrap();
+    assert_eq!(allocation, "allocation");
+    assert_eq!(pinned.uid, "assigned-claim");
+    assert_eq!(pinned.resource_version, "claim-version");
+    assert_eq!(
+        prepared_rollback_pin(&QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: Some(claim.clone()),
+            controller: Some(claim),
+        }),
+        None,
+    );
+    assert_eq!(
+        prepared_rollback_pin(&QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: None,
+            controller: None,
+        }),
+        None,
+    );
+    assert_eq!(
+        prepared_rollback_pin(&QuiescenceTarget::RetainedRuntime {
+            runtime_id: "runtime".into(),
+            boot_id: "boot".into(),
+            home_identity: "home".into(),
+        }),
+        None,
+    );
+}
+
+#[test]
+fn prepared_hierarchy_requires_exactly_one_child() {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::prepared_only_child;
+
+    let workspaces = ["admitted-workspace"];
+    let agents = ["admitted-agent", "other-agent"];
+    assert_eq!(
+        prepared_only_child(&workspaces),
+        Some(&"admitted-workspace")
+    );
+    assert_eq!(prepared_only_child(&workspaces[..0]), None);
+    assert_eq!(prepared_only_child(&agents[..1]), Some(&"admitted-agent"));
+    assert_eq!(prepared_only_child(&agents), None);
+}
+
+#[test]
 fn resource_receipt_requires_original_conversation_and_output() {
     use cma_operation_runner::fenced_timeout::create_prepared_rules::{
         prepared_resources_match, PreparedResources,

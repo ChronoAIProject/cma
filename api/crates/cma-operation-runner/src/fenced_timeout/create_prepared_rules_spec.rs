@@ -115,4 +115,31 @@ pub open spec fn prepared_member_index_result(
     }
 }
 
+pub open spec fn prepared_rollback_pin_result(
+    target: &QuiescenceTarget, result: Option<(&str, &ProviderObjectVersion)>,
+) -> bool {
+    let expected = match target {
+        QuiescenceTarget::Allocation { allocation_id, claim, controller } =>
+            if controller is None {
+                match claim {
+                    Some(claim) => Some((allocation_id@, claim.uid@, claim.resource_version@)),
+                    None => None,
+                }
+            } else {
+                None
+            },
+        _ => None,
+    };
+    let pinned = match result {
+        Some((allocation, claim)) => Some((allocation@, claim.uid@, claim.resource_version@)),
+        None => None,
+    };
+    pinned == expected
+}
+
+pub open spec fn prepared_only_child_result<T>(children: &[T], result: Option<&T>) -> bool {
+    &&& (result is Some <==> children@.len() == 1)
+    &&& (result matches Some(child) ==> *child == children@[0])
+}
+
 }

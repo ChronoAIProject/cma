@@ -1,8 +1,9 @@
 use cma_operation_runner::fenced_timeout::create_prepared_rules::{
     prepared_adoption_matches, prepared_create_executes, prepared_issuance_can_rule, prepared_issuance_disposition, prepared_member_index, prepared_parent_runtime_matches, prepared_resources_match, prepared_rollback_matches, prepared_runtime_matches,
     PreparedAdoption, PreparedBinding, PreparedParentRuntime, PreparedResources, PreparedRollbackBinding, PreparedRollbackTarget, PreparedWorkspace,
+    prepared_only_child, prepared_rollback_pin,
 };
-use cma_operation_runner::fenced_timeout::{OperationResource, PhaseBError};
+use cma_operation_runner::fenced_timeout::{OperationResource, PhaseBError, ProviderObjectVersion, QuiescenceTarget};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
 use vstd::prelude::*;
 
@@ -153,6 +154,54 @@ pub fn check_prepared_checkpoint_member(name: &str, uid: &str, replacement_uid: 
         original, recorded_slice@, 1,
     ));
     assert(one_member is None && present == Some(1) && substituted is None && empty is None); // checks prepared_member_index_result with create_prepared_client::check_prepared_checkpoint_member in fenced_timeout::prepared_create::prepared_checkpoint_refuses_same_name_replacement
+}
+
+pub fn check_prepared_rollback_pin(target: &QuiescenceTarget) {
+    proof {
+        reveal_strlit("allocation");
+        reveal_strlit("assigned-claim");
+        reveal_strlit("claim-version");
+    }
+    let selected = prepared_rollback_pin(target);
+    let exact = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".to_string(), claim: Some(ProviderObjectVersion {
+            uid: "assigned-claim".to_string(), resource_version: "claim-version".to_string(),
+        }), controller: None,
+    };
+    let redirected = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".to_string(),
+        claim: Some(ProviderObjectVersion {
+            uid: "assigned-claim".to_string(), resource_version: "claim-version".to_string(),
+        }),
+        controller: Some(ProviderObjectVersion {
+            uid: "controller".to_string(), resource_version: "controller-version".to_string(),
+        }),
+    };
+    let unassigned = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".to_string(), claim: None, controller: None,
+    };
+    let original = prepared_rollback_pin(&exact);
+    let other = prepared_rollback_pin(&redirected);
+    let absent = prepared_rollback_pin(&unassigned);
+    let ghost has_original_claim = match target {
+        QuiescenceTarget::Allocation { controller, claim, .. } => controller is None && claim is Some,
+        _ => false,
+    };
+    assert((selected is Some ==> has_original_claim) && (original matches Some((name, pinned)) && name@ == "allocation"@ && pinned.uid@ == "assigned-claim"@ && pinned.resource_version@ == "claim-version"@) && other is None && absent is None); // checks prepared_rollback_pin_result with create_prepared_client::check_prepared_rollback_pin in fenced_timeout::prepared_create::prepared_rollback_needs_a_claim_without_controller_override
+}
+
+pub fn check_prepared_only_child(children: &[u64]) {
+    let selected = prepared_only_child(children);
+    let one = [17u64];
+    let many = [17u64, 23];
+    let empty: [u64; 0] = [];
+    let sole = prepared_only_child(one.as_slice());
+    let two = prepared_only_child(many.as_slice());
+    let none = prepared_only_child(empty.as_slice());
+    assert(one@ =~= seq![17u64]);
+    assert(many@ =~= seq![17u64, 23u64]);
+    assert(empty@ =~= Seq::<u64>::empty());
+    assert((selected matches Some(child) ==> children@.len() == 1 && *child == children@[0]) && (sole matches Some(child) && *child == 17) && two is None && none is None); // checks prepared_only_child_result with create_prepared_client::check_prepared_only_child in fenced_timeout::prepared_create::prepared_hierarchy_requires_exactly_one_child
 }
 
 }

@@ -999,6 +999,8 @@ items = [
     "fenced_timeout::create_prepared_rules::prepared_issuance_can_rule",
     "fenced_timeout::create_prepared_rules::prepared_issuance_disposition",
     "fenced_timeout::create_prepared_rules::prepared_member_index",
+    "fenced_timeout::create_prepared_rules::prepared_rollback_pin",
+    "fenced_timeout::create_prepared_rules::prepared_only_child",
     "fenced_timeout::pause",
     "fenced_timeout::pause::PauseObservation",
     "fenced_timeout::pause::PauseObservation::claimed_id",
