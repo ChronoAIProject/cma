@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
-qualification-hooks = []
+qualification-hooks = ["cma-sandbox-contract/qualification-hooks"]
 # Deterministic provider proofs for fixture backends in dependent crates.
 test-support = []
 

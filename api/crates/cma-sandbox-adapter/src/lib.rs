@@ -210,7 +210,7 @@ pub use provider_finality::{
 };
 pub use released_runtime::{
     released_image, PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime,
-    ReleasedRuntimeSource, StaleReleasedRuntime,
+    ReleasedRuntimeImage, ReleasedRuntimeSource, StaleReleasedRuntime,
 };
 pub use runtime::PlatformServiceRoute;
 pub use runtime::{
