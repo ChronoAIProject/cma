@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -543,1 +543,1 @@
+-    ended_at <= covered_until
++    ended_at <= covered_until.saturating_add(1)

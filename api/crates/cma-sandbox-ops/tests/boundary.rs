@@ -1465,3 +1465,12 @@ mod review_boundary;
 
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;
+
+#[path = "boundary/skill.rs"]
+mod skill;
+
+#[path = "boundary/funding_review.rs"]
+mod funding_review;
+
+#[path = "boundary/retry_review.rs"]
+mod retry_review;

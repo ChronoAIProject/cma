@@ -3,10 +3,11 @@ use layer2_core::profiles::{SkillRef, SkillSource};
 use layer2_core::sandbox::{ResolvedAgentSkill, Sandbox};
 use layer3_adapter::AgentSkill;
 
+use crate::skill_rules::{self, SkillRequest};
+
 const ORNN_PROXY_PATH: &[&str] = &["api", "v1", "proxy", "s", "ornn-api"];
 const ORNN_SKILLS_PATH: &[&str] = &["api", "v1", "skills"];
 pub const MAX_REFERENCES: usize = 32;
-const MAX_URL_BYTES: usize = 2_048;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentSkillResolutionError {
@@ -59,57 +60,47 @@ pub trait AgentSkillResolver: Send + Sync {
     ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError>;
 }
 
-// formal: blocked — Legacy source and safe ID qualification; String slice parsing and version/tag classification | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Project source and version bytes, then format the selected refusal or return the unchanged version | skill_rules::skill_request
 pub fn requested_version(
     reference: &SkillRef,
     index: usize,
 ) -> Result<Option<&str>, AgentSkillResolutionError> {
-    if !matches!(reference.source, SkillSource::Ornn) {
-        return Err(invalid(index, "skill source is unsupported"));
-    }
-    if !safe_skill_id(reference.id.as_str()) {
-        return Err(invalid(index, "Ornn skill id is not a safe runtime name"));
-    }
-    let Some(version) = reference
-        .version
-        .as_deref()
-        .filter(|version| !version.is_empty())
-    else {
-        return Ok(None);
-    };
-    let tag = version.strip_prefix('@').is_some_and(|tag| {
-        !tag.is_empty()
-            && tag.len() <= 50
-            && tag.as_bytes()[0].is_ascii_lowercase()
-            && tag
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    });
-    if !canonical_ornn_version(version) && !tag {
-        return Err(invalid(
+    let version = reference.version.as_deref();
+    match skill_rules::skill_request(
+        matches!(reference.source, SkillSource::Ornn),
+        reference.id.as_str().as_bytes(),
+        version.map(str::as_bytes),
+        version.is_some_and(canonical_ornn_version),
+    ) {
+        SkillRequest::UnsupportedSource => Err(invalid(index, "skill source is unsupported")),
+        SkillRequest::UnsafeId => Err(invalid(index, "Ornn skill id is not a safe runtime name")),
+        SkillRequest::InvalidVersion => Err(invalid(
             index,
             "Ornn skill version is neither a literal release nor a supported dist-tag",
-        ));
+        )),
+        SkillRequest::Accepted => Ok(version),
+        SkillRequest::Unpinned => Ok(None),
     }
-    Ok(Some(version))
 }
 
-// formal: blocked — Exact order, count, identity and pinned version of legacy material | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Check material first, then keep reference order when applying count and identity rules and formatting the refused index | skill_rules::skill_pin
 pub fn validate_skill_selection(
     references: &[SkillRef],
     material: &[ResolvedAgentSkill],
 ) -> Result<(), AgentSkillResolutionError> {
     validate_material(material)?;
-    if references.len() != material.len() {
+    if !skill_rules::skill_count(references.len(), material.len()) {
         return Err(invalid(0, "skill selection changed the reference count"));
     }
     for (index, (reference, skill)) in references.iter().zip(material).enumerate() {
         let requested = requested_version(reference, index)?;
-        if reference.source != skill.source
-            || reference.id != skill.id
-            || requested
-                .is_some_and(|version| canonical_ornn_version(version) && version != skill.version)
-        {
+        if !skill_rules::skill_pin(
+            reference.source == skill.source,
+            reference.id.as_str(),
+            skill.id.as_str(),
+            requested.filter(|version| canonical_ornn_version(version)),
+            &skill.version,
+        ) {
             return Err(invalid(
                 index,
                 "skill selection changed the reference identity or literal pin",
@@ -119,60 +110,52 @@ pub fn validate_skill_selection(
     Ok(())
 }
 
-// formal: blocked — Bounded legacy material and BTreeSet distinct identity validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Walk legacy material in order, tracking accepted IDs in a set and formatting the first refused index | skill_rules::skill_material
 pub fn validate_material(material: &[ResolvedAgentSkill]) -> Result<(), AgentSkillResolutionError> {
-    if material.len() > MAX_REFERENCES {
+    if !skill_rules::skill_limit(material.len()) {
         return Err(invalid(0, "skill selection exceeds the reference limit"));
     }
     let mut ids = std::collections::BTreeSet::new();
     for (index, skill) in material.iter().enumerate() {
-        if !matches!(skill.source, SkillSource::Ornn)
-            || !safe_skill_id(skill.id.as_str())
-            || skill
-                .name
-                .as_deref()
-                .is_some_and(|name| !safe_skill_name(name))
-            || !ids.insert(skill.id.as_str())
-            || !canonical_ornn_version(&skill.version)
-            || !canonical_sha256(&skill.archive_sha256)
-        {
+        let id = skill.id.as_str();
+        if !skill_rules::skill_material(
+            matches!(skill.source, SkillSource::Ornn),
+            id.as_bytes(),
+            skill.name.as_deref().is_none_or(safe_skill_name),
+            ids.insert(id),
+            canonical_ornn_version(&skill.version),
+            skill.archive_sha256.as_bytes(),
+        ) {
             return Err(invalid(index, "persisted skill selection is invalid"));
         }
     }
     Ok(())
 }
 
-// formal: blocked — Byte-level runtime identifier syntax and length | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Project the runtime identifier's UTF-8 bytes | skill_rules::skill_id
 pub fn safe_skill_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && !id.starts_with('.')
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    skill_rules::skill_id(id.as_bytes())
 }
 
-// formal: blocked — String split and decimal component syntax | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Split at the first dot with the string library and pass the original byte length and unchanged components | skill_rules::skill_release
 pub fn canonical_ornn_version(version: &str) -> bool {
-    version.len() <= 20
-        && version
-            .split_once('.')
-            .is_some_and(|(major, minor)| canonical_decimal(major) && canonical_decimal(minor))
+    let len = version.len();
+    let components = (len <= 20)
+        .then(|| version.split_once('.'))
+        .flatten()
+        .map(|(major, minor)| (major.as_bytes(), minor.as_bytes()));
+    skill_rules::skill_release(len, components)
 }
 
-// formal: blocked — UTF-8 trim, control characters and length validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Project library UTF-8 trim and control classifications into the byte bound | skill_rules::skill_name
 pub fn safe_skill_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 256
-        && name.trim() == name
-        && !name.chars().any(char::is_control)
-}
-
-// formal: blocked — String byte digit syntax and canonical leading zero | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
-fn canonical_decimal(value: &str) -> bool {
-    !value.is_empty()
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && (value == "0" || !value.starts_with('0'))
+    let len = name.len();
+    skill_rules::skill_name(len, true, true)
+        && skill_rules::skill_name(
+            len,
+            name.trim() == name,
+            !name.chars().any(char::is_control),
+        )
 }
 
 // formal: core — Project digest string to exact lowercase hexadecimal bytes | rules::history_digest_valid
@@ -227,30 +210,34 @@ fn skill_url(origin: &reqwest::Url, id: &str) -> Result<reqwest::Url, ()> {
     Ok(url)
 }
 
-// formal: blocked — URL library host, size and absence of credentials and fragments | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Project the encoded URL's length, host, credentials and fragment | skill_rules::skill_url
 fn valid_url(url: &reqwest::Url) -> bool {
-    url.as_str().len() <= MAX_URL_BYTES
-        && url.host_str().is_some()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
+    skill_rules::skill_url(
+        url.as_str().len(),
+        url.host_str().is_some(),
+        url.username().is_empty(),
+        url.password().is_none(),
+        url.fragment().is_none(),
+    )
 }
 
-// formal: blocked — URL library canonical HTTPS origin validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+// formal: core — Keep parser errors separate and qualify its canonical origin against the exact raw input | skill_rules::skill_origin
 pub fn parse_platform_origin(raw: &str) -> Result<reqwest::Url, String> {
     let parsed = reqwest::Url::parse(raw)
         .map_err(|_| "agent skill platform origin is not a valid URL".to_string())?;
     let canonical = parsed.origin().ascii_serialization();
-    if raw.len() > MAX_URL_BYTES
-        || parsed.scheme() != "https"
-        || parsed.host_str().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.path() != "/"
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-        || raw != canonical
-    {
+    if !skill_rules::skill_origin(
+        raw.len(),
+        raw,
+        &canonical,
+        parsed.scheme(),
+        parsed.host_str().is_some(),
+        parsed.username().is_empty(),
+        parsed.password().is_none(),
+        parsed.path(),
+        parsed.query().is_none(),
+        parsed.fragment().is_none(),
+    ) {
         return Err("agent skill platform origin must be one canonical HTTPS origin".into());
     }
     Ok(parsed)

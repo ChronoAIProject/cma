@@ -1,0 +1,76 @@
+verus! {
+pub open spec fn id_byte(value: u8) -> bool {
+    b'a' <= value <= b'z' || b'A' <= value <= b'Z' || b'0' <= value <= b'9' || value == b'_' || value == b'-'
+}
+pub open spec fn id_valid(id: Seq<u8>) -> bool {
+    1 <= id.len() <= 64 && forall |i: int| 0 <= i < id.len() ==> id_byte(id[i])
+}
+pub open spec fn skill_id_rule(id: &[u8], result: bool) -> bool {
+    result == id_valid(id@)
+}
+pub open spec fn decimal_valid(value: Seq<u8>) -> bool {
+    value.len() > 0 && (value.len() == 1 || value[0] != b'0')
+        && forall |i: int| 0 <= i < value.len() ==> b'0' <= #[trigger] value[i] <= b'9'
+}
+pub open spec fn skill_decimal_rule(value: &[u8], result: bool) -> bool {
+    result == decimal_valid(value@)
+}
+pub open spec fn skill_release_rule(bytes: usize, components: Option<(&[u8], &[u8])>, result: bool) -> bool {
+    result == (bytes <= 20 && components.is_some()
+        && decimal_valid(components.unwrap().0@) && decimal_valid(components.unwrap().1@))
+}
+pub open spec fn tag_byte(value: u8) -> bool {
+    b'a' <= value <= b'z' || b'0' <= value <= b'9' || value == b'-'
+}
+pub open spec fn tag_valid(value: Seq<u8>) -> bool {
+    2 <= value.len() <= 51 && value[0] == b'@' && b'a' <= value[1] <= b'z'
+        && forall |i: int| 1 <= i < value.len() ==> tag_byte(value[i])
+}
+pub open spec fn skill_tag_rule(version: &[u8], result: bool) -> bool {
+    result == tag_valid(version@)
+}
+pub open spec fn skill_name_rule(bytes: usize, trimmed: bool, control_free: bool, result: bool) -> bool {
+    result == (1 <= bytes <= 256 && trimmed && control_free)
+}
+pub open spec fn skill_request_rule(ornn: bool, id: &[u8], version: Option<&[u8]>, release: bool, result: SkillRequest) -> bool {
+    match result {
+        SkillRequest::UnsupportedSource => !ornn,
+        SkillRequest::UnsafeId => ornn && !id_valid(id@),
+        SkillRequest::Unpinned => ornn && id_valid(id@) && (version.is_none() || version.unwrap()@.len() == 0),
+        SkillRequest::Accepted => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0 && (release || tag_valid(version.unwrap()@)),
+        SkillRequest::InvalidVersion => ornn && id_valid(id@) && version.is_some() && version.unwrap()@.len() > 0 && !release && !tag_valid(version.unwrap()@),
+    }
+}
+pub open spec fn skill_limit_rule(count: usize, result: bool) -> bool {
+    result == (count <= 32)
+}
+pub open spec fn skill_material_rule(ornn: bool, id: &[u8], name_valid: bool, unique: bool, release: bool, digest: &[u8], result: bool) -> bool {
+    result == (ornn && id_valid(id@) && name_valid && unique && release && digest@.len() == 64
+        && forall |i: int| 0 <= i < digest@.len() ==> (b'0' <= #[trigger] digest@[i] <= b'9' || b'a' <= digest@[i] <= b'f'))
+}
+pub open spec fn skill_count_rule(requested: usize, selected: usize, result: bool) -> bool {
+    result == (requested == selected)
+}
+pub open spec fn skill_pin_rule(source_matches: bool, requested_id: &str, resolved_id: &str, literal_pin: Option<&str>, resolved_version: &str, result: bool) -> bool {
+    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@))
+}
+pub open spec fn runtime_skill_rule(id: &str, selected_id: &str, version: Option<&str>, selected_version: &str, digest: &str, selected_digest: &str, result: bool) -> bool {
+    result == (id@ == selected_id@ && version.is_some() && version.unwrap()@ == selected_version@ && digest@ == selected_digest@)
+}
+pub open spec fn skill_url_rule(bytes: usize, host: bool, no_username: bool, no_password: bool, no_fragment: bool, result: bool) -> bool {
+    result == (bytes <= 2048 && host && no_username && no_password && no_fragment)
+}
+pub open spec fn skill_origin_rule(bytes: usize, raw: &str, canonical: &str, scheme: &str, host: bool, no_username: bool, no_password: bool, path: &str, no_query: bool, no_fragment: bool, result: bool) -> bool {
+    result == (bytes <= 2048 && raw@ == canonical@ && scheme@ == "https"@ && host && no_username && no_password && path@ == "/"@ && no_query && no_fragment)
+}
+pub open spec fn lineage_rule(f: LineageFacts, result: bool) -> bool {
+    result == (f.sandbox@ == f.agent_sandbox@ && f.workspace_sandbox@ == f.sandbox@
+        && f.worktree_sandbox@ == f.sandbox@ && f.workspace@ == f.agent_workspace@
+        && f.worktree_workspace@ == f.workspace@ && f.worktree@ == f.agent_worktree@
+        && f.worktree_agent.is_some() && f.worktree_agent.unwrap()@ == f.agent@
+        && f.sandbox_owner@ == f.owner@ && f.workspace_owner@ == f.owner@
+        && f.worktree_owner@ == f.owner@ && f.actual_path@ == f.expected_path@ && f.branch_matches
+        && ((f.resolved_commit.is_some() && f.resolved_commit.unwrap()@ == f.base_commit@)
+            || (f.base_commit@.len() == 0 && f.no_runtime_effects && f.same_lifecycle)))
+}
+}

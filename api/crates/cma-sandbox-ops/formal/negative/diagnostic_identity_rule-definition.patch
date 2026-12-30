@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -31,1 +31,1 @@
+-    result == (1 <= bytes <= limit && control_free)
++    result == (1 <= bytes <= limit && (control_free || result))

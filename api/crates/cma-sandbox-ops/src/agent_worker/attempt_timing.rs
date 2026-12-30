@@ -5,7 +5,10 @@ use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 #[cfg(test)]
 use std::future::Future;
 use tokio::time::Instant;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScheduleOutcome {
     Idle,
@@ -158,16 +161,7 @@ impl ScheduledTiming {
     // formal: blocked — Schedule outcome and current pacing observation choose diagnostic code and emit measured time | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn emit(&self, attempt: &LifecycleAttempt, outcome: Option<ScheduleOutcome>) {
         let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
-        let outcome = match outcome {
-            Some(ScheduleOutcome::Idle) if self.pacing_hold => "pacing_hold",
-            Some(ScheduleOutcome::Idle) => "idle",
-            Some(ScheduleOutcome::Completed) => "completed",
-            Some(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
-            Some(ScheduleOutcome::WorkspaceWaitRetrySuperseded) => {
-                "workspace_wait_retry_superseded"
-            }
-            None => "error",
-        };
+        let outcome = crate::retry_rules::schedule_outcome(outcome, self.pacing_hold);
         // The scheduled total encloses pacing, continuation reads and each work attempt.
         tracing::info!(target: "agent_scheduler_failure", parent: None,
             %attempt_id, agent_hash, continuation_index, outcome,

@@ -1,0 +1,207 @@
+use cma_sandbox_ops::agent_worker::attempt_timing::ScheduleOutcome;
+use cma_sandbox_ops::agent_worker::support::WorkerFailure;
+use cma_sandbox_ops::lifecycle_failure::{DetailCode, LifecycleAttempt, Origin, Phase};
+use cma_sandbox_ops::retry_rules::*;
+use cma_sandbox_ops::work_retry::{agent_class, sandbox_class};
+use layer2_core::agent_ownership::OwnershipError;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::work_retry::{WorkRetryClass, WorkRetryFailure};
+use layer2_core::sandbox::{AgentStatus, SandboxStatus};
+
+#[test]
+fn removal_delay_rule() {
+    assert_eq!(removal_delay_nanos(10_000_000_000, 4), 160_000_000_000);
+    assert_eq!(removal_delay_nanos(30_000_000_000, 0), 30_000_000_000);
+    assert_eq!(
+        removal_delay_nanos(30_000_000_001, u32::MAX),
+        300_000_000_000
+    );
+    assert_eq!(removal_delay_nanos(u128::MAX, u32::MAX), u128::MAX);
+}
+
+#[test]
+fn retry_minimum_rule() {
+    assert_eq!(retry_minimum(1, 0, true, true), 30_000_000_000);
+    assert_eq!(retry_minimum(1, 4, false, true), 16);
+    assert_eq!(retry_minimum(1, 4, false, false), 1);
+}
+
+#[test]
+fn apply_retry_floor_rule() {
+    assert_eq!(apply_retry_floor(30, None), (30, false));
+    assert_eq!(apply_retry_floor(30, Some((1, true))), (30, true));
+    assert_eq!(apply_retry_floor(30, Some((45, false))), (45, false));
+}
+
+#[test]
+fn waiting_failure_rule() {
+    assert_eq!(
+        WorkerFailure::retryable("agent_parent_not_ready", "fixture").retry_kind(),
+        WorkRetryFailure::Waiting
+    );
+    assert_eq!(
+        WorkerFailure::retryable("agent_parent_not_ready_extra", "fixture").retry_kind(),
+        WorkRetryFailure::Transient
+    );
+}
+
+#[test]
+fn manual_hold_rule() {
+    assert!(manual_hold("raced", true));
+    assert!(!manual_hold("raced", false));
+    assert!(!manual_hold("deadline", true));
+}
+
+#[test]
+fn diagnostic_identity_rule() {
+    assert!(diagnostic_identity(512, 512, true));
+    assert!(!diagnostic_identity(513, 512, true));
+    assert!(!diagnostic_identity(0, 512, true));
+    assert!(!diagnostic_identity(1, 512, false));
+    assert!(diagnostic_identity(8192, 8192, true));
+    assert!(!diagnostic_identity(8193, 8192, true));
+}
+
+#[test]
+fn workspace_wait_retry_rule() {
+    assert_eq!(workspace_wait_retry(None, 7), Some(7));
+    assert_eq!(workspace_wait_retry(Some(5), 7), None);
+}
+
+#[test]
+fn workspace_wait_read_rule() {
+    let attempt = LifecycleAttempt::new(Phase::Execution, None).with_workspace_wait_revision(8);
+    assert_eq!(attempt.workspace_wait_revision(), Some(8));
+    attempt.continuation(1);
+    assert_eq!(attempt.workspace_wait_revision(), None);
+}
+
+#[test]
+fn detail_flags_rule() {
+    assert_eq!(detail_flags(true, false), (false, false));
+    assert_eq!(detail_flags(false, true), (false, true));
+    assert_eq!(detail_flags(false, false), (true, false));
+}
+
+#[test]
+fn store_detail_rule() {
+    let attempt = LifecycleAttempt::new(Phase::Discovery, None);
+    for (origin, detail, expected) in [
+        (
+            Origin::Discovery,
+            "discovery deadline",
+            DetailCode::DiscoveryDeadline,
+        ),
+        (
+            Origin::Execute,
+            "discovery deadline",
+            DetailCode::Suppressed,
+        ),
+        (
+            Origin::Execute,
+            "Agent startup MongoDB WriteConflict (112)",
+            DetailCode::StartupWriteConflict,
+        ),
+        (
+            Origin::Execute,
+            "Agent startup MongoDB WriteConflict (112): fixture",
+            DetailCode::Suppressed,
+        ),
+    ] {
+        let failure = attempt.store(origin, SandboxStoreError::Unavailable(detail.into()));
+        assert_eq!(failure.observation.detail_code, expected);
+    }
+}
+
+#[test]
+fn ownership_detail_rule() {
+    let attempt = LifecycleAttempt::new(Phase::Execution, None);
+    for (origin, expected) in [
+        (Origin::Handoff, DetailCode::ReceiverRevocationUnconfirmed),
+        (Origin::OwnershipAcquire, DetailCode::Suppressed),
+    ] {
+        let failure = attempt.ownership(
+            origin,
+            OwnershipError::Unavailable("receiving runtime revocation failed".into()),
+        );
+        assert_eq!(failure.observation.detail_code, expected);
+    }
+}
+
+#[test]
+fn hold_sample_reason_rule() {
+    assert_eq!(hold_sample_reason("raced"), Some(HoldSampleReason::Raced));
+    assert_eq!(hold_sample_reason("race"), None);
+    assert_eq!(
+        hold_sample_reason("deadline"),
+        Some(HoldSampleReason::Deadline)
+    );
+}
+
+#[test]
+fn agent_maintenance_rule() {
+    assert_eq!(
+        agent_class(AgentStatus::Deleting),
+        WorkRetryClass::Maintenance
+    );
+    assert_eq!(
+        agent_class(AgentStatus::Stopping),
+        WorkRetryClass::Maintenance
+    );
+    assert_eq!(
+        agent_class(AgentStatus::Stopped),
+        WorkRetryClass::Interactive
+    );
+}
+
+#[test]
+fn sandbox_interactive_rule() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    sandbox.status = SandboxStatus::Reviving;
+    assert_eq!(sandbox_class(&sandbox), WorkRetryClass::Interactive);
+    sandbox.status = SandboxStatus::Provisioning;
+    assert_eq!(sandbox_class(&sandbox), WorkRetryClass::Interactive);
+    sandbox.status = SandboxStatus::Pausing;
+    assert_eq!(sandbox_class(&sandbox), WorkRetryClass::Maintenance);
+}
+
+#[test]
+fn schedule_outcome_rule() {
+    assert_eq!(
+        schedule_outcome(Some(ScheduleOutcome::Idle), true),
+        "pacing_hold"
+    );
+    assert_eq!(schedule_outcome(Some(ScheduleOutcome::Idle), false), "idle");
+    assert_eq!(
+        schedule_outcome(Some(ScheduleOutcome::Completed), true),
+        "completed"
+    );
+    assert_eq!(schedule_outcome(None, true), "error");
+}
+
+#[test]
+fn store_outcome_rule() {
+    use cma_sandbox_ops::reconciliation_diagnostics::store_outcome;
+    use layer3_adapter::binding_diagnostics::Outcome;
+    assert_eq!(store_outcome(&Ok(())), Outcome::Complete);
+    assert_eq!(
+        store_outcome(&Err::<(), _>(SandboxStoreError::Conflict)),
+        Outcome::Conflict
+    );
+    assert_eq!(
+        store_outcome(&Err::<(), _>(SandboxStoreError::Unavailable(
+            "fixture".into()
+        ))),
+        Outcome::Unavailable
+    );
+}
+
+#[test]
+fn loss_label_rule() {
+    assert_eq!(loss_label(LossKind::Superseded), "superseded");
+    assert_eq!(
+        loss_label(LossKind::RecoveryScheduled),
+        "recovery_scheduled"
+    );
+    assert_eq!(loss_label(LossKind::Error), "error");
+}

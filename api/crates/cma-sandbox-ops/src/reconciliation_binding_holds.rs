@@ -198,9 +198,11 @@ impl BindingHolds {
                 .diagnostics_enabled
                 .load(Ordering::Relaxed)
                 .then(|| Diagnostic {
-                    owner: (!sandbox.owner.as_str().is_empty()
-                        && sandbox.owner.as_str().len() <= 512
-                        && !sandbox.owner.as_str().chars().any(char::is_control))
+                    owner: crate::retry_rules::diagnostic_identity(
+                        sandbox.owner.as_str().len(),
+                        512,
+                        !sandbox.owner.as_str().chars().any(char::is_control),
+                    )
                     .then(|| sandbox.owner.clone()),
                     first_held_at: None,
                     retrying: false,
@@ -278,7 +280,9 @@ impl BindingHolds {
 
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     pub fn allows_manual_update(&self, id: &SandboxId) -> bool {
-        self.only_own_hold_matching(id, |hold| hold.reason == "raced" && hold.revision_churn)
+        self.only_own_hold_matching(id, |hold| {
+            crate::retry_rules::manual_hold(hold.reason, hold.revision_churn)
+        })
     }
 
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
@@ -492,22 +496,24 @@ impl BindingHolds {
                 sample.truncated = true;
                 continue;
             };
-            if id.as_str().is_empty()
-                || id.as_str().len() > 256
-                || id.as_str().chars().any(char::is_control)
-            {
+            if !crate::retry_rules::diagnostic_identity(
+                id.as_str().len(),
+                256,
+                !id.as_str().chars().any(char::is_control),
+            ) {
                 sample.truncated = true;
                 continue;
             }
-            let reason = match hold.reason {
-                "unavailable" => HoldReason::Unavailable,
-                "raced" => HoldReason::Raced,
-                "cancelled" => HoldReason::Cancelled,
-                "deadline" => HoldReason::Deadline,
-                "corrupt" => HoldReason::Corrupt,
-                "conflict" => HoldReason::Conflict,
-                "refused" => HoldReason::Refused,
-                _ => {
+            use crate::retry_rules::HoldSampleReason;
+            let reason = match crate::retry_rules::hold_sample_reason(hold.reason) {
+                Some(HoldSampleReason::Unavailable) => HoldReason::Unavailable,
+                Some(HoldSampleReason::Raced) => HoldReason::Raced,
+                Some(HoldSampleReason::Cancelled) => HoldReason::Cancelled,
+                Some(HoldSampleReason::Deadline) => HoldReason::Deadline,
+                Some(HoldSampleReason::Corrupt) => HoldReason::Corrupt,
+                Some(HoldSampleReason::Conflict) => HoldReason::Conflict,
+                Some(HoldSampleReason::Refused) => HoldReason::Refused,
+                None => {
                     sample.truncated = true;
                     continue;
                 }

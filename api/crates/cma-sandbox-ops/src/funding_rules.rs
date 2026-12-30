@@ -421,3 +421,146 @@ pub fn reservation_authority<'a>(
         None => (legacy_operation, 1),
     }
 }
+
+// Rule — Conflict is a no-op. Other failures increment attempts, preserve the provider delay if supplied and otherwise wait on the bounded retry schedule with 0..=2 seconds jitter.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_retry_rule(conflict, attempts, rate_limit, jitter_seed, now, result)))]
+pub fn failure_retry(
+    conflict: bool,
+    attempts: u32,
+    rate_limit: Option<u64>,
+    jitter_seed: u64,
+    now: u64,
+) -> Option<(u32, u64)> {
+    if conflict {
+        return None;
+    }
+    let attempts = attempts.saturating_add(1);
+    let delay = match rate_limit {
+        Some(delay) => delay,
+        None => {
+            let base = match attempts {
+                1 => 2,
+                2 => 4,
+                3 => 8,
+                4 => 16,
+                5 => 32,
+                _ => 60,
+            };
+            base + jitter_seed % 3
+        }
+    };
+    Some((attempts, now.saturating_add(delay)))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct SweepAllocation {
+    pub running: bool,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub disk_gib: u32,
+    pub replacement_pending: bool,
+    pub should_fund: bool,
+}
+
+// Rule — A sweep retains the disk quantity but cannot fund compute for a stopped or non-running runtime, nor fund any allocation for a replacement generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_allocation_rule(generation, funded, replacing, stopped, running, cpu, memory, disk, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_allocation(
+    generation: u64,
+    funded: u64,
+    replacing: bool,
+    stopped: bool,
+    running: bool,
+    cpu: u32,
+    memory: u32,
+    disk: u32,
+) -> SweepAllocation {
+    let replacement_pending = generation != funded || replacing;
+    let running = !stopped && running;
+    SweepAllocation {
+        running,
+        cpu_millis: if running { cpu } else { 0 },
+        memory_mib: if running { memory } else { 0 },
+        disk_gib: disk,
+        replacement_pending,
+        should_fund: !replacement_pending && (running || disk > 0),
+    }
+}
+
+// Rule — Only a still-bound, non-replaced and non-stopped runtime with live coverage receives a deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_deadline_rule(replacing, bound, stopped, covered_until, now, result)))]
+pub fn sweep_deadline(
+    replacing: bool,
+    bound: bool,
+    stopped: bool,
+    covered_until: u64,
+    now: u64,
+) -> bool {
+    !replacing && bound && !stopped && covered_until > now
+}
+
+// Rule — A backlog of 32 or more retained evidence windows refuses a new reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_backlog_rule(windows, result)))]
+pub fn evidence_backlog(windows: usize) -> bool {
+    windows >= 32
+}
+
+// Rule — Requote when no current window or persisted quote supplies the necessary facts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requote_rule(quote, current, result)))]
+pub fn requote(quote: bool, current: bool) -> bool {
+    !quote || !current
+}
+
+// Rule — Provider exclusion may admit an unbilled generation only before any retained or pending funding history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unbilled_admission_rule(current, pending, windows, result)))]
+pub fn unbilled_admission(current: bool, pending: bool, windows: usize) -> bool {
+    !current && !pending && windows == 0
+}
+
+// Rule — Every retained event must identify this exact owner, Sandbox and expected next revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_header_rule(expected, observed, sandbox, owner, event_sandbox, event_owner, result)))]
+pub fn evidence_header(
+    expected: Option<u64>,
+    observed: u64,
+    sandbox: &str,
+    owner: &str,
+    event_sandbox: &str,
+    event_owner: &str,
+) -> bool {
+    expected == Some(observed) && sandbox == event_sandbox && owner == event_owner
+}
+
+// Rule — Only history ending strictly before the initial coverage may be scanned without advancing the acknowledged evidence cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pre_enrollment_scan_rule(acknowledged, ended_at, covered_from, result)))]
+pub fn pre_enrollment_scan(acknowledged: u64, ended_at: u64, covered_from: u64) -> bool {
+    acknowledged == 0 && ended_at < covered_from
+}
+
+// Rule — A window acknowledgement includes only complete intervals ending by its exclusive cutoff; the straddling interval remains available for the next window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acknowledged_interval_rule(ended_at, covered_until, result)))]
+pub fn acknowledged_interval(ended_at: u64, covered_until: u64) -> bool {
+    ended_at <= covered_until
+}
+
+// Rule — Recovery may extend the retry timestamp only under the original durable revision fence and never shorten an existing delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_retry_extension_rule(observed, current, due, new_due, result)))]
+pub fn missing_retry_extension(observed: u64, current: u64, due: u64, new_due: u64) -> Option<u64> {
+    if observed != current {
+        None
+    } else {
+        Some(due.max(new_due))
+    }
+}
+
+// Rule — Purge remains unresolved while any retained evidence or pending reservation exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_unresolved_rule(windows, pending, result)))]
+pub fn missing_unresolved(windows: usize, pending: bool) -> bool {
+    windows != 0 || pending
+}
+
+// Rule — Elapsed usage is exact and refuses observations ending before their start.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures elapsed_usage_rule(started_at, ended_at, result)))]
+pub fn elapsed_usage(started_at: u64, ended_at: u64) -> Option<u64> {
+    ended_at.checked_sub(started_at)
+}
