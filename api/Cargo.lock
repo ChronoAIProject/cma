@@ -918,6 +918,7 @@ dependencies = [
  "async-trait",
  "axum",
  "cma-auth",
+ "cma-kit-http",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
