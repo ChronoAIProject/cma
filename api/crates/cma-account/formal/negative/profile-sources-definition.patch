@@ -1,0 +1,6 @@
+--- a/src/profile_sources_spec.rs
++++ b/src/profile_sources_spec.rs
+@@ -43,3 +43,2 @@
+     &&& profile_source_matches(result[7], expected[7])
+-    &&& profile_source_matches(result[8], expected[8])
+ }

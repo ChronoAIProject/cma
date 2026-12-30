@@ -1,0 +1,10 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -46,5 +46,4 @@
+ pub open spec fn receipt_lease_time_rule(running: bool, before_expiry: Option<bool>, result: ReceiptLeaseTime) -> bool {
+-    &&& (result == ReceiptLeaseTime::Malformed <==> before_expiry.is_none())
+-    &&& (result == ReceiptLeaseTime::Live <==> running && before_expiry == Some(true))
+-    &&& (result == ReceiptLeaseTime::Stale <==> before_expiry.is_some() && (!running || before_expiry == Some(false)))
++    before_expiry.is_none() || (result != ReceiptLeaseTime::Malformed
++        && (result == ReceiptLeaseTime::Live <==> running && before_expiry == Some(true)))
+ }

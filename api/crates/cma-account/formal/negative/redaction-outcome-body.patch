@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -231,3 +231,3 @@
+     match content {
+-        Redaction::Unchanged => identity,
++        Redaction::Unchanged => Redaction::Unchanged,
+         changed => changed,

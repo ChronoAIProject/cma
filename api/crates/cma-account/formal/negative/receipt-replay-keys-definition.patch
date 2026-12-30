@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -33,3 +33,3 @@
+     match result {
+-        None => exists|i: int| 0 <= i < observed.len() && (#[trigger] observed[i]).is_none(),
++        None => observed.len() > 0,
+         Some(keys) => keys@.len() == observed.len()

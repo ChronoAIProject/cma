@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -101,3 +101,2 @@
+ pub open spec fn initial_erasure_state_rule(requested_at: &str, initial: InitialErasureState) -> bool {
+-    &&& initial.status == AccountDeletionStatus::Running
+     &&& initial.step == ErasureStep::Inventory

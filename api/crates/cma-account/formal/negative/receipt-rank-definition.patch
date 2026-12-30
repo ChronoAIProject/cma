@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -67,3 +67,3 @@
+     &&& result.1@ == requested@
+-    &&& result.2@ == id@
++    &&& result.2@.len() == id@.len()
+ }

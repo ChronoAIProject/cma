@@ -1139,7 +1139,7 @@ text = "Keep Agent authentication, directory policy, account lifecycle, and depl
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "layer2-core"]
+crates = ["cma-account", "cma", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

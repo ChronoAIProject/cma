@@ -1,0 +1,10 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -521,4 +521,4 @@
+         step,
+-        kind: ErasureEventKind::Started,
+-    }
+-}
++        kind: ErasureEventKind::Rearmed,
++    }
++}

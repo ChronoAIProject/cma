@@ -99,7 +99,7 @@ async fn once(
         .session(&mut *session)
         .await
         .map_err(AttemptError::Driver)?;
-    let event = initial.current_event(&initial.requested_at, ErasureEventKind::Started);
+    let event = initial.started_event(&initial.requested_at);
     store
         .events
         .insert_one(event_document(&event, None).map_err(AttemptError::Domain)?)

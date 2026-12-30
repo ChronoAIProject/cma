@@ -1,0 +1,11 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -157,7 +157,3 @@
+ pub open spec fn channel_marker_fields_rule(result: Seq<&str>) -> bool {
+-    result =~= seq![
+-        "channel_creation", "channel_provisioning", "channel_home_provenance",
+-        "channel_home_prepare_evidence", "channel_retirement", "channel_storage_retention",
+-        "channel_history_seal", "channel_retirement_finalization"
+-    ]
++    result.len() == 8
+ }

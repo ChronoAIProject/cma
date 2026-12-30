@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -79,3 +79,3 @@
+         && e.null_source_guard && e.exact_target;
+-    result <==> identity_bound && parent_bound && effect_bound
++    !e.exact_target || (result <==> identity_bound && parent_bound && effect_bound)
+ }
