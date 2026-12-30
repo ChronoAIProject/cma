@@ -3,7 +3,7 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
-    decode_revive_dispatch, provider_image_matches, provider_row_matches, read_provider_row,
+    check_revive_publication, decode_revive_dispatch, provider_row_matches, read_provider_row,
     verified_revive_source,
 };
 use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
@@ -318,22 +318,8 @@ pub(super) fn read_revive_authority(
     let dispatch = decode_revive_dispatch(row.get("op_revive_dispatch").ok_or_else(conflict)?)
         .map_err(|error| corrupt(error.to_string()))?;
     let sandbox = read_sandbox(row).map_err(ApplyError::Domain)?;
-    let source = sandbox
-        .lifecycle
-        .suspended_runtime
-        .as_ref()
-        .ok_or_else(conflict)?;
-    if dispatch.payload_sha256 != payload_sha256
-        || dispatch.runtime_id != source.runtime_id
-        || source.boot_id.as_ref() == Some(&dispatch.boot_id)
-        || sandbox.lifecycle.runtime_generation_high_water != generation
-        || !provider_image_matches(row, &source.runtime_version)
-        || sandbox
-            .retained_home_recovery()
-            .is_none_or(|home| home.home_identity != dispatch.home_identity)
-    {
-        return Err(conflict());
-    }
+    check_revive_publication(row, &sandbox, &dispatch, generation, payload_sha256)
+        .map_err(ApplyError::Domain)?;
     Ok((sandbox, dispatch))
 }
 

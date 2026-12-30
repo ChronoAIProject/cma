@@ -15,8 +15,8 @@ pub mod rules;
 
 pub use rules::ExpectedProviderPermit;
 use rules::{
-    provider_permit_matches, retained_provider_counters_match, PermitAction, ProviderPermit,
-    StoredCounter,
+    provider_permit_matches, retained_provider_counters_match, revive_publication_matches,
+    ExpectedRevivePublication, PermitAction, ProviderPermit, RevivePublication, StoredCounter,
 };
 
 /// The boot and payload that are authorized to receive one retained reopen.
@@ -40,6 +40,45 @@ pub fn encode_revive_dispatch(dispatch: &ReviveBatchDispatch) -> Result<Bson, bs
 // formal: blocked — Decode the original strict dispatch shape. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
 pub fn decode_revive_dispatch(value: &Bson) -> Result<ReviveBatchDispatch, bson::error::Error> {
     bson::deserialize_from_bson(value.clone())
+}
+
+/// Qualify the persisted dispatch against the retained source and publication request.
+// formal: core — Bind publication to the exact retained dispatch. | BSON and Sandbox projections | Supply the stored image, runtime, boot, generation, home and payload observations. | retained_provider_readback::rules::revive_publication_matches
+pub fn check_revive_publication(
+    row: &Document,
+    sandbox: &Sandbox,
+    dispatch: &ReviveBatchDispatch,
+    generation: u64,
+    payload_sha256: &str,
+) -> Result<(), SandboxStoreError> {
+    let source = sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let observed = RevivePublication {
+        payload: &dispatch.payload_sha256,
+        runtime: &dispatch.runtime_id,
+        boot: &dispatch.boot_id,
+        generation: sandbox.lifecycle.runtime_generation_high_water,
+        image: row.get_str("runtime_image").ok(),
+        home: &dispatch.home_identity,
+    };
+    let expected = ExpectedRevivePublication {
+        payload: payload_sha256,
+        runtime: &source.runtime_id,
+        previous_boot: source.boot_id.as_deref(),
+        generation,
+        image: &source.runtime_version,
+        home: sandbox
+            .retained_home_recovery()
+            .map(|home| home.home_identity.as_str()),
+    };
+    if revive_publication_matches(&observed, &expected) {
+        Ok(())
+    } else {
+        Err(SandboxStoreError::Conflict)
+    }
 }
 
 /// Read the exact retained row with the caller's phase and deadline guards.

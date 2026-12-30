@@ -24,4 +24,17 @@ verus! {
         accepted == (retained_identity == expected_identity && permit.action == expected.action
             && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)
     }
+
+    pub open spec fn revive_publication_rule(
+        observed: &RevivePublication<'_>,
+        expected: &ExpectedRevivePublication<'_>,
+        accepted: bool,
+    ) -> bool {
+        let observations = (observed.payload@, observed.runtime@, observed.generation);
+        let request = (expected.payload@, expected.runtime@, expected.generation);
+        let original_image = observed.image matches Some(image) && image@ == expected.image@;
+        let retained_home = expected.home matches Some(home) && home@ == observed.home@;
+        let repeats_boot = expected.previous_boot matches Some(boot) && boot@ == observed.boot@;
+        accepted == (observations == request && original_image && retained_home && !repeats_boot)
+    }
 }

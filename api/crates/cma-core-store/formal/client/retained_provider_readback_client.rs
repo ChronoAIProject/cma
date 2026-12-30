@@ -1,6 +1,7 @@
 use cma_core_store::retained_provider_readback::rules::{
-    provider_permit_matches, retained_provider_counters_match, ExpectedProviderPermit,
-    PermitAction, ProviderPermit, StoredCounter,
+    provider_permit_matches, retained_provider_counters_match, revive_publication_matches,
+    ExpectedProviderPermit, ExpectedRevivePublication, PermitAction, ProviderPermit,
+    RevivePublication, StoredCounter,
 };
 use vstd::prelude::*;
 
@@ -79,5 +80,51 @@ verus! {
         let blank = provider_permit_matches(&blank_version, &required);
         let opposite = provider_permit_matches(&wrong_action, &required);
         assert((accepted ==> permit.operation_id@ == expected.operation_id@ && permit.action == expected.action && permit.runtime_id@ == expected.runtime_id@ && expected.generation == Some(permit.generation) && permit.controller_uid@ == expected.controller_uid@ && permit.resource_version@.len() > 0) && exact && !blank && !opposite); // checks provider_permit_binding as retained_provider_permit_binding with retained_provider_readback_client::check_provider_permit_binding in retained_provider_readback::retained_forward_permit_binds_provider_authority
+    }
+
+    pub fn check_revive_publication(
+        observed: &RevivePublication<'_>,
+        expected: &ExpectedRevivePublication<'_>,
+    ) {
+        proof {
+            reveal_strlit("payload");
+            reveal_strlit("runtime");
+            reveal_strlit("previous-boot");
+            reveal_strlit("replacement-boot");
+            reveal_strlit("image");
+            reveal_strlit("home");
+        }
+        let dispatch = RevivePublication {
+            payload: "payload",
+            runtime: "runtime",
+            boot: "replacement-boot",
+            generation: 9,
+            image: Some("image"),
+            home: "home",
+        };
+        let required = ExpectedRevivePublication {
+            payload: "payload",
+            runtime: "runtime",
+            previous_boot: Some("previous-boot"),
+            generation: 9,
+            image: "image",
+            home: Some("home"),
+        };
+        let accepted = revive_publication_matches(observed, expected);
+        let replacement = revive_publication_matches(&dispatch, &required);
+        let old_boot = revive_publication_matches(
+            &dispatch,
+            &ExpectedRevivePublication { previous_boot: Some("replacement-boot"), ..required },
+        );
+        let missing_home = revive_publication_matches(
+            &dispatch,
+            &ExpectedRevivePublication { home: None, ..required },
+        );
+        assert((accepted ==> observed.payload@ == expected.payload@ && observed.runtime@ == expected.runtime@
+            && observed.generation == expected.generation
+            && (observed.image matches Some(image) && image@ == expected.image@)
+            && (expected.home matches Some(home) && home@ == observed.home@)
+            && !(expected.previous_boot matches Some(boot) && boot@ == observed.boot@))
+            && replacement && !old_boot && !missing_home); // checks revive_publication_rule as retained_revive_publication_authority with retained_provider_readback_client::check_revive_publication in retained_provider_readback::revive_publication_requires_the_exact_retained_dispatch
     }
 }

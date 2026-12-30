@@ -198,3 +198,75 @@ fn retained_revive_dispatch_preserves_the_bson_record() {
         assert!(decode_revive_dispatch(&invalid).is_err());
     }
 }
+
+#[test]
+fn revive_publication_requires_the_exact_retained_dispatch() {
+    use cma_core_store::retained_provider_readback::rules::{
+        revive_publication_matches, ExpectedRevivePublication, RevivePublication,
+    };
+
+    let observed = RevivePublication {
+        payload: "dispatch",
+        runtime: "retained-runtime",
+        boot: "new-boot",
+        generation: 12,
+        image: Some("retained-image"),
+        home: "retained-home",
+    };
+    let expected = ExpectedRevivePublication {
+        payload: "dispatch",
+        runtime: "retained-runtime",
+        previous_boot: Some("old-boot"),
+        generation: 12,
+        image: "retained-image",
+        home: Some("retained-home"),
+    };
+    assert!(revive_publication_matches(&observed, &expected));
+    assert!(revive_publication_matches(
+        &observed,
+        &ExpectedRevivePublication {
+            previous_boot: None,
+            ..expected
+        },
+    ));
+
+    for wrong in [
+        RevivePublication {
+            payload: "different-dispatch",
+            ..observed
+        },
+        RevivePublication {
+            runtime: "different-runtime",
+            ..observed
+        },
+        RevivePublication {
+            boot: "old-boot",
+            ..observed
+        },
+        RevivePublication {
+            generation: 11,
+            ..observed
+        },
+        RevivePublication {
+            image: Some("changed-image"),
+            ..observed
+        },
+        RevivePublication {
+            image: None,
+            ..observed
+        },
+        RevivePublication {
+            home: "different-home",
+            ..observed
+        },
+    ] {
+        assert!(!revive_publication_matches(&wrong, &expected));
+    }
+    assert!(!revive_publication_matches(
+        &observed,
+        &ExpectedRevivePublication {
+            home: None,
+            ..expected
+        },
+    ));
+}
