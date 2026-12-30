@@ -1,9 +1,6 @@
 //! Bounded semantic state and indexed source references shared by all writers.
 use layer2_core::sandbox::{Agent, AgentLogProjectionState};
-use mongodb::{
-    bson::{doc, Document},
-    ClientSession,
-};
+use mongodb::{bson::Document, ClientSession};
 
 #[path = "projection_output.rs"]
 pub(super) mod output;
@@ -16,6 +13,9 @@ use crate::store::{
 };
 
 pub(in crate::store) use cma_core_store::agent_log_storage::publication_projection::Projection;
+use cma_core_store::agent_log_storage::{
+    publication_evidence::evidence_point_filter, publication_projection::projection_point_filter,
+};
 
 pub(super) use cma_core_store::agent_log_storage::publication_evidence::{identity, Evidence};
 pub(in crate::store) use cma_core_store::agent_log_storage::publication_evidence::{
@@ -39,9 +39,10 @@ pub(in crate::store) async fn read_budgeted(
     budget: Option<&mut super::capture::preview_budget::PreviewBudget>,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
     let projections = collection(store, PROJECTIONS);
+    let filter = projection_point_filter(head);
     let row = if let Some(budget) = budget {
         budget
-            .document(&projections, doc! {"_id":&head.agent_id}, None, session)
+            .document(&projections, filter, None, session)
             .await?
             .ok_or_else(corrupt)?
     } else {
@@ -51,7 +52,7 @@ pub(in crate::store) async fn read_budgeted(
         let snapshot = session.snapshot_time().is_some();
         let query = crate::store::stale_turns::find_with_proof_budget(
             &projections,
-            doc! {"_id":&head.agent_id},
+            filter,
             session,
             snapshot,
         );
@@ -96,17 +97,13 @@ pub(in crate::store) async fn evidence_budgeted(
     budget: Option<&mut super::capture::preview_budget::PreviewBudget>,
 ) -> Result<Option<EvidenceRecord>, TransactionLogError> {
     let evidence = collection(store, EVIDENCE);
+    let filter = evidence_point_filter(head, kind, key);
     let row = if let Some(budget) = budget {
-        budget.document(&evidence, doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"evidence_generation":&head.evidence_generation,"kind":kind,"entity_key":key}, None, session).await?
+        budget.document(&evidence, filter, None, session).await?
     } else {
         let snapshot = session.snapshot_time().is_some();
-        let query = crate::store::stale_turns::find_with_proof_budget(
-            &evidence,
-            doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,
-            "evidence_generation":&head.evidence_generation,"kind":kind,"entity_key":key},
-            session,
-            snapshot,
-        );
+        let query =
+            crate::store::stale_turns::find_with_proof_budget(&evidence, filter, session, snapshot);
         measure_evidence_read(EvidenceRead::SegmentedPoint, query)
             .await
             .map_err(TransactionLogError::Driver)?

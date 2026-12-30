@@ -1,7 +1,7 @@
 //! Retained semantic projection and its captured Agent log binding.
 
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, doc, Document};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -147,4 +147,10 @@ pub fn build_projection_delta(
         projection,
         evidence: evidence.into_values().collect(),
     })
+}
+
+/// Match the retained projection by its original Agent key.
+// formal: blocked — Encode the indexed BSON equality. | BSON | agent_log_strand_c::projection_point_filters_keep_exact_identity
+pub fn projection_point_filter(head: &Head) -> Document {
+    doc! { "_id": &head.agent_id }
 }

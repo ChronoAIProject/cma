@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
     store::SandboxStoreError,
     AgentLogEvidenceChange, AgentLogTurnFacts, AgentTranscriptRole,
 };
-use mongodb::bson::{self, Bson, Document};
+use mongodb::bson::{self, doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -290,4 +290,16 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
         change_ordinal: None,
     };
     bson::serialize_to_document(&evidence).map_err(|_| corrupt())
+}
+
+/// Match the exact retained evidence key within the captured source generation.
+// formal: blocked — Encode the indexed BSON equalities in their original order. | BSON | agent_log_strand_c::projection_point_filters_keep_exact_identity
+pub fn evidence_point_filter(head: &Head, kind: &str, key: &str) -> Document {
+    doc! {
+        "agent_id": &head.agent_id,
+        "incarnation": &head.incarnation,
+        "evidence_generation": &head.evidence_generation,
+        "kind": kind,
+        "entity_key": key,
+    }
 }
