@@ -1,9 +1,17 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -293,5 +293,5 @@
+@@ -347,13 +347,13 @@
+     while index < delimiter.len() {
+         if line[prefix_len + index] != delimiter[index] {
+             return false;
+         }
          index += 1;
      }
 -    true
 +    false
  }
  
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ pub struct HeredocLine<'a> {
+     pub text: &'a [u8],
+     pub declaration: Option<(&'a [u8], bool)>,

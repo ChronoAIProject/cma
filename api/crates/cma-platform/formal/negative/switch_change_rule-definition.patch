@@ -1,12 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -112,7 +112,8 @@
-     let active_and_disjoint = !change.has_inactive_keys && !change.sets_and_resets_same_key;
-     let unique_resets = change.distinct_reset_count == change.reset_count;
+@@ -256,3 +256,4 @@
      let valid_issue = match change.issue { None => true, Some(number) => number > 0 };
 -    accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue
 +    (accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue)
 +        || (accepted && change.distinct_reset_count < change.reset_count)
  }
-
- pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
