@@ -1,0 +1,9 @@
+--- a/src/agent_work/resolved_skill_spec.rs
++++ b/src/agent_work/resolved_skill_spec.rs
+@@ -7,4 +7,4 @@
+ ) -> bool {
+-    let original = (left.source, left.id.0@, left.version@, left.archive_sha256@);
+-    let observed = (right.source, right.id.0@, right.version@, right.archive_sha256@);
++    let original = (left.source, left.id.0@, left.version@);
++    let observed = (right.source, right.id.0@, right.version@);
+     equal == (original == observed

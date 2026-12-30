@@ -2553,6 +2553,7 @@ items = [
     "agent_work::ResolvedAgentSkill::source",
     "agent_work::ResolvedAgentSkill::validate",
     "agent_work::ResolvedAgentSkill::version",
+    "agent_work::same_resolved_agent_skill",
     "worktree_recovery_records",
     "worktree_recovery_records::AgentWorktreeRecovery",
     "worktree_recovery_records::AgentWorktreeRecovery::admitted_at",

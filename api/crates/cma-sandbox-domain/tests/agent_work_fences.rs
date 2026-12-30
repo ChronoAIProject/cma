@@ -1,4 +1,6 @@
-use cma_sandbox_domain::agent_work::AgentWorkState;
+use cma_sandbox_domain::agent_work::{
+    same_resolved_agent_skill, AgentWorkState, ResolvedAgentSkill,
+};
 
 const AT: &str = "2026-01-02T03:04:05Z";
 
@@ -33,4 +35,30 @@ fn control_fence_preserves_all_three_lower_bounds() {
     assert_eq!(work.control_fence(0), None);
     work.hydrate_operation_fence(u64::MAX);
     assert_eq!(work.control_fence(0), None);
+}
+
+#[test]
+fn retained_skill_preserves_name_and_archive() {
+    let without_name = serde_json::json!({
+        "source": "ornn", "id": "skill", "version": "1", "archive_sha256": "a".repeat(64),
+    });
+    let original: ResolvedAgentSkill = serde_json::from_value(without_name.clone()).unwrap();
+    assert!(same_resolved_agent_skill(&original, &original));
+    assert_eq!(serde_json::to_value(&original).unwrap(), without_name);
+    let mut changed = original.clone();
+    changed.name = Some(String::new());
+    assert_ne!(original, changed);
+    assert_eq!(serde_json::to_value(&changed).unwrap()["name"], "");
+    let mut changed = original.clone();
+    changed.id.0.push_str("-replacement");
+    assert_ne!(original, changed);
+    let mut changed = original.clone();
+    changed.version = "2".into();
+    assert_ne!(original, changed);
+    let mut changed = original.clone();
+    changed.archive_sha256 = "b".repeat(64);
+    assert_ne!(original, changed);
+    let mut unknown = without_name;
+    unknown["unexpected"] = true.into();
+    assert!(serde_json::from_value::<ResolvedAgentSkill>(unknown).is_err());
 }

@@ -8,16 +8,87 @@ use super::SandboxModelError;
 mod fence;
 pub use fence::{hydrated_operation_fence, work_control_fence};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_work/resolved_skill_spec.rs");
+
 /// Immutable skill selection admitted with the first home-materialization intent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 pub struct ResolvedAgentSkill {
     pub source: SkillSource,
     pub id: SkillId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub version: String,
     pub archive_sha256: String,
+}
+
+// Keep the codec separate so enclosing stored work state can still derive Serde.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "ResolvedAgentSkill",
+    rename = "ResolvedAgentSkill",
+    deny_unknown_fields
+)]
+struct ResolvedAgentSkillWire {
+    #[serde(with = "ResolvedSkillSourceWire")]
+    source: SkillSource,
+    #[serde(with = "ResolvedSkillIdWire")]
+    id: SkillId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    version: String,
+    archive_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "SkillSource",
+    rename = "SkillSource",
+    rename_all = "snake_case"
+)]
+enum ResolvedSkillSourceWire {
+    Ornn,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "SkillId", transparent)]
+struct ResolvedSkillIdWire(String);
+
+impl Serialize for ResolvedAgentSkill {
+    // formal: no decision — Preserve the existing Serde fields and optional name.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ResolvedAgentSkillWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ResolvedAgentSkill {
+    // formal: no decision — Read the original Serde fields and optional name.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ResolvedAgentSkillWire::deserialize(deserializer)
+    }
+}
+
+impl PartialEq for ResolvedAgentSkill {
+    // formal: core — Compare the exact retained skill. | agent_work::same_resolved_agent_skill
+    fn eq(&self, other: &Self) -> bool {
+        same_resolved_agent_skill(self, other)
+    }
+}
+
+/// Preserve the full retained selection and installed archive identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures resolved_agent_skill_equality_rule(left, right, equal)))]
+pub fn same_resolved_agent_skill(left: &ResolvedAgentSkill, right: &ResolvedAgentSkill) -> bool {
+    left.source as u8 == right.source as u8
+        && left.id.as_str() == right.id.as_str()
+        && left.version.as_str() == right.version.as_str()
+        && left.archive_sha256.as_str() == right.archive_sha256.as_str()
+        && match (&left.name, &right.name) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        }
 }
 
 impl ResolvedAgentSkill {

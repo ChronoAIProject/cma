@@ -1,4 +1,8 @@
-use cma_sandbox_domain::agent_work::{hydrated_operation_fence, work_control_fence};
+use cma_sandbox_domain::agent_work::{
+    hydrated_operation_fence, same_resolved_agent_skill, work_control_fence, ResolvedAgentSkill,
+};
+use cma_sandbox_domain::profiles::SkillSource;
+use cma_types::SkillId;
 use vstd::prelude::*;
 
 verus! {
@@ -21,6 +25,31 @@ pub fn check_work_control_fence(operation: u64, next_work: u64, successor: u64) 
     let result = work_control_fence(operation, next_work, successor);
     assert(result is Some ==> result->0 > operation && result->0 >= next_work && result->0 >= successor);
     assert(result is Some ==> next_work > 0 && result->0 < i64::MAX as u64);
+}
+
+pub fn check_resolved_agent_skill_equality(left: &ResolvedAgentSkill, right: &ResolvedAgentSkill) {
+    let equal = same_resolved_agent_skill(left, right);
+    assert(equal ==> left.archive_sha256@ == right.archive_sha256@); // checks resolved_agent_skill_equality_rule with agent_work_fence_client::check_resolved_agent_skill_equality in agent_work_fences::retained_skill_preserves_name_and_archive
+    assert(equal ==> left.source == right.source && left.id.0@ == right.id.0@ && left.version@ == right.version@);
+    assert(equal ==> (left.name is Some) == (right.name is Some));
+    assert(equal && left.name is Some ==> left.name->0@ == right.name->0@);
+    let absent_name = ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: SkillId("skill".to_owned()),
+        name: None,
+        version: "1".to_owned(),
+        archive_sha256: "archive".to_owned(),
+    };
+    let empty_name = ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: SkillId("skill".to_owned()),
+        name: Some("".to_owned()),
+        version: "1".to_owned(),
+        archive_sha256: "archive".to_owned(),
+    };
+    let replay = same_resolved_agent_skill(&absent_name, &absent_name);
+    let changed = same_resolved_agent_skill(&absent_name, &empty_name);
+    assert(replay && !changed);
 }
 
 }
