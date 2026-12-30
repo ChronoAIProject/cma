@@ -472,6 +472,7 @@ pub(super) fn attachment_settings() -> HostedAgentOpenSettings {
         open_completion: None,
         context_refresh: None,
         permission_mode: None,
+        retained_settings: None,
         own_credential: false,
         channel_tool: None,
         provider_tool: None,

@@ -631,6 +631,26 @@ async fn every_create_selecting_a_cached_cold_pool_emits_its_definition_event() 
 
 #[tokio::test]
 async fn claim_and_adopt_once_ownership_conflict_activates_outbox_cleanup() {
+    let detail = "claim identity changed";
+    assert_claim_abort_activates_outbox_cleanup(
+        AdapterError::OperationIdentityConflict(detail.into()),
+        detail,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn claim_and_adopt_once_closed_create_dispatch_activates_outbox_cleanup() {
+    for detail in [
+        "Create provider request was not sent after three attempts",
+        "provider refused the original Create POST",
+    ] {
+        assert_claim_abort_activates_outbox_cleanup(AdapterError::Rejected(detail.into()), detail)
+            .await;
+    }
+}
+
+async fn assert_claim_abort_activates_outbox_cleanup(error: AdapterError, detail: &str) {
     let (_router, wake) = test_wake();
     let outbox_notify = wake.lane_notify(WorkKind::Outbox);
     let store = Arc::new(FakeStore::new(Vec::new()));
@@ -647,15 +667,15 @@ async fn claim_and_adopt_once_ownership_conflict_activates_outbox_cleanup() {
         op_fence: 1,
         observed_at_ms: 1_000,
     }]));
-    *adapter.adopt_error.lock().unwrap() = Some(AdapterError::OperationIdentityConflict(
-        "claim identity changed".into(),
-    ));
-    let deps = ProvisionPoolV2Deps::new(store.clone(), adapter, wake, "member-a", "deploy-a");
+    *adapter.adopt_error.lock().unwrap() = Some(error);
+    let deps =
+        ProvisionPoolV2Deps::new(store.clone(), adapter.clone(), wake, "member-a", "deploy-a");
 
     let err = select_and_adopt_v2(&deps, &test_request("example.invalid/agent:v1"))
         .await
         .unwrap_err();
-    assert!(matches!(err, ProvisionPoolV2Error::Fatal(_)));
+    assert_eq!(err, ProvisionPoolV2Error::Fatal(detail.into()));
+    assert_eq!(adapter.attempted_claims.lock().unwrap().len(), 1);
     assert_eq!(*store.adopt_calls.lock().unwrap(), 0);
     assert_eq!(*store.abort_calls.lock().unwrap(), 1);
     assert!(outbox_notify.notified().now_or_never().is_some());

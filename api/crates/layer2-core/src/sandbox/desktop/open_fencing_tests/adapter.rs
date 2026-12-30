@@ -81,6 +81,7 @@ impl SandboxAdapter for MockDesktopAdapter {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: mpsc::Sender<ConversationUpdate>,
     ) -> AdapterResult<ConversationChannel> {

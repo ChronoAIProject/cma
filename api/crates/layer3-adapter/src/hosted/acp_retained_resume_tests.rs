@@ -27,7 +27,10 @@ async fn open_retained(
         }
         Err(error) => Err(error),
     };
-    serving.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), serving)
+        .await
+        .expect("retained socket fixture must finish")
+        .unwrap();
     result
 }
 
@@ -209,3 +212,187 @@ async fn reopened_bridge_reuses_proven_binding_without_another_close_or_load() {
     };
     open_retained(config, serve, client).await.unwrap();
 }
+
+fn confirmed(permission: crate::PermissionLevel) -> crate::RetainedAgentSettings {
+    crate::RetainedAgentSettings {
+        permission,
+        model: Some("fixture-model".into()),
+        reasoning_effort: crate::ReasoningEffort::XHigh,
+        reopened_before_attach: false,
+        restart_instructions: None,
+    }
+}
+
+async fn selected_mode(server: &mut ServerSocket, expected: &str) -> serde_json::Value {
+    let mode = receive_json(server).await;
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(mode["params"], json!({"sessionId":HELD,"modeId":expected}));
+    mode
+}
+
+async fn selected_model_and_effort(server: &mut ServerSocket, reported_effort: &str) {
+    let model = receive_json(server).await;
+    assert_eq!(model["method"], "session/set_model");
+    assert_eq!(
+        model["params"],
+        json!({"sessionId":HELD,"modelId":"fixture-model[xhigh]"})
+    );
+    respond(server, &model, json!({})).await;
+    let effort = receive_json(server).await;
+    assert_eq!(effort["method"], "session/set_config_option");
+    assert_eq!(
+        effort["params"],
+        json!({"sessionId":HELD,"configId":"reasoning_effort","value":"xhigh"})
+    );
+    respond(
+        server,
+        &effort,
+        json!({"configOptions":[{"id":"reasoning_effort","currentValue":reported_effort}]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn replacement_attach_preserves_both_confirmed_modes_without_rewriting_model_or_effort() {
+    use crate::PermissionLevel::{Autonomous, Guarded};
+
+    for (profile_mode, stored_permission, expected_mode, channel) in [
+        ("agent-full-access", Some(Guarded), "read-only", true),
+        ("read-only", Some(Autonomous), "agent-full-access", false),
+        ("read-only", None, "read-only", true),
+        ("agent-full-access", None, "agent-full-access", false),
+    ] {
+        let mut config = settings(Some(profile_mode), false);
+        config.channel_tool = channel.then(|| channel_tool_tests::binding(Some(HELD)));
+        config.retained_settings = stored_permission.map(confirmed);
+        let (client, mut server) = socket_pair().await;
+        send_ready(&mut server, "agent-1").await;
+        let serve = async move {
+            let initialize = receive_json(&mut server).await;
+            assert_eq!(initialize["method"], "initialize");
+            reject(&mut server, &initialize).await;
+            let mode = selected_mode(&mut server, expected_mode).await;
+            respond(&mut server, &mode, json!({})).await;
+            if channel && stored_permission.is_none() {
+                let effort = receive_json(&mut server).await;
+                assert_eq!(effort["method"], "session/set_config_option");
+                assert_eq!(effort["params"]["value"], "low");
+                respond(
+                    &mut server,
+                    &effort,
+                    json!({"configOptions":[{
+                        "id":"reasoning_effort","currentValue":"low","options":[{"value":"low"}]
+                    }]}),
+                )
+                .await;
+            }
+            no_more_requests(&mut server).await;
+        };
+        open_retained(config, serve, client).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn missing_mode_ack_refuses_the_replacement_writer() {
+    let mut config = settings(Some("agent-full-access"), false);
+    config.retained_settings = Some(confirmed(crate::PermissionLevel::Guarded));
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        let mode = selected_mode(&mut server, "read-only").await;
+        send_json(&mut server, json!({"jsonrpc":"2.0","id":mode["id"]})).await;
+        no_more_requests(&mut server).await;
+    };
+    assert!(matches!(
+        open_retained(config, serve, client).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn revive_load_applies_confirmed_choices_before_returning_a_writer() {
+    let mut config = configured("access");
+    config.permission_mode = Some("agent-full-access".into());
+    config.retained_settings = Some(confirmed(crate::PermissionLevel::Guarded));
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        respond(
+            &mut server,
+            &initialize,
+            json!({"agentCapabilities":{
+                "mcpCapabilities":{"http":true},"sessionCapabilities":{"resume":{}}
+            }}),
+        )
+        .await;
+        restore(&mut server, "session/resume").await;
+        let mode = selected_mode(&mut server, "read-only").await;
+        respond(&mut server, &mode, json!({})).await;
+        selected_model_and_effort(&mut server, "xhigh").await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
+
+#[tokio::test]
+async fn image_reopen_restores_confirmed_choices_on_the_proven_binding() {
+    let mut config = configured("access");
+    config.access_tool = Some(
+        access_tool_tests::binding(None)
+            .with_reopened_conversation(HELD)
+            .unwrap(),
+    );
+    let mut choices = confirmed(crate::PermissionLevel::Autonomous);
+    choices.reopened_before_attach = true;
+    config.retained_settings = Some(choices);
+    let expected = digest(&config);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        adoption(&mut server, &expected, "", "").await;
+        completion(&mut server, &expected, "").await;
+        let mode = selected_mode(&mut server, "agent-full-access").await;
+        respond(&mut server, &mode, json!({})).await;
+        selected_model_and_effort(&mut server, "xhigh").await;
+        completion(&mut server, &expected, "").await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
+
+#[tokio::test]
+async fn restart_retries_the_same_confirmed_mode_after_exact_session_absence() {
+    let mut config = configured("access");
+    config.access_tool = Some(access_tool_tests::binding(Some(HELD)));
+    config.retained_settings = Some(confirmed(crate::PermissionLevel::Autonomous));
+    let expected = digest(&config);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        let first = selected_mode(&mut server, "agent-full-access").await;
+        send_json(
+            &mut server,
+            json!({"jsonrpc":"2.0","id":first["id"],
+                "error":{"code":-32603,"message":"Internal error",
+                    "data":{"details":format!("Session {HELD} not found")}}}),
+        )
+        .await;
+        adoption(&mut server, &expected, "", "none").await;
+        restore(&mut server, "session/resume").await;
+        let retry = selected_mode(&mut server, "agent-full-access").await;
+        respond(&mut server, &retry, json!({})).await;
+        selected_model_and_effort(&mut server, "xhigh").await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
+
+#[path = "acp_loaded_choice_tests.rs"]
+mod loaded_choices;

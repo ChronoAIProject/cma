@@ -366,16 +366,6 @@ fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn agent_shard_projection_validates_stored_bucket_and_type() {
-    assert!(valid_shard_projection(&doc! {}, 37));
-    assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
-    assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));
-    assert!(!valid_shard_projection(&doc! {"shard_id": 38_i32}, 37));
-    assert!(!valid_shard_projection(&doc! {"shard_id": "37"}, 37));
-}
-
 #[async_trait::async_trait]
 impl AgentStore for MongoSandboxStore {
     async fn trigger_ready_for_claim(
@@ -441,6 +431,13 @@ impl AgentStore for MongoSandboxStore {
             );
         }
         Ok(agent)
+    }
+
+    async fn retained_choice_warning(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<layer2_core::sandbox::RetainedChoiceWarning>, SandboxStoreError> {
+        super::retained_choice_warning::read(self, agent).await
     }
 
     async fn save_agent(

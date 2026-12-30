@@ -113,6 +113,7 @@ export interface UpdateAgentPreferences {
 
 export interface AgentSettingsView {
   readonly pending?: boolean;
+  readonly retained_choice_warning?: 'model_and_effort' | 'effort';
   readonly model: string;
   readonly reasoning_effort: 'minimal' | 'low' | 'medium' | 'high' | 'x_high';
   readonly permission_mode: 'guarded' | 'autonomous';

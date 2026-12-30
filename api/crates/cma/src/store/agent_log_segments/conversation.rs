@@ -225,6 +225,10 @@ async fn apply_segmented(
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
     let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
+    crate::store::retained_choice_warning::clear_after_confirmation(
+        &effective.agent_logs,
+        &mut fields,
+    );
     crate::store::cancel_output_revisions::record(
         &row,
         &current,

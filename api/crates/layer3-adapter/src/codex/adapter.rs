@@ -440,11 +440,19 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
         self.hosted
-            .reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .reconnect_agent(
+                handle,
+                authority_fence,
+                request,
+                retained_settings,
+                conversation_id,
+                updates,
+            )
             .await
     }
 
@@ -465,6 +473,7 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -474,6 +483,7 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
+                retained_settings,
                 conversation_id,
                 recovered_prompt,
                 updates,
@@ -486,6 +496,7 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -495,6 +506,7 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
+                retained_settings,
                 conversation_id,
                 operation_sequence,
                 updates,

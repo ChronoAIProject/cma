@@ -14,6 +14,46 @@ pub(super) const UPDATE_BUFFER: usize = 256;
 // Leave time in the 30s reconciliation deadline for admission and publication.
 const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+// formal: blocked — Project the stored Agent choices through the adapter's input conversion.
+pub(in crate::sandbox) fn retained_attachment_settings(
+    agent: &layer2_core::sandbox::Agent,
+) -> layer3_adapter::RetainedAgentSettings {
+    use layer3_adapter::{ConversationInput, RetainedAgentSettings};
+
+    let Some(settings) = &agent.conversation.settings else {
+        let permission = match agent.profile.content.permission_level {
+            layer2_core::profiles::PermissionLevel::Guarded => {
+                layer3_adapter::PermissionLevel::Guarded
+            }
+            layer2_core::profiles::PermissionLevel::Autonomous => {
+                layer3_adapter::PermissionLevel::Autonomous
+            }
+        };
+        return RetainedAgentSettings::permission_only(permission);
+    };
+    let ConversationInput::Configure {
+        model,
+        permission,
+        reasoning_effort,
+        ..
+    } = settings.runtime_input()
+    else {
+        unreachable!("Agent settings always project to Configure");
+    };
+    // The existing guarded replay owns an unsettled settings write. Carry its
+    // permission, but don't treat its model as a confirmed restore candidate.
+    if agent.settings_pending() {
+        return RetainedAgentSettings::permission_only(permission);
+    }
+    RetainedAgentSettings {
+        permission,
+        model: Some(model),
+        reasoning_effort,
+        reopened_before_attach: false,
+        restart_instructions: None,
+    }
+}
+
 fn records_attachment(
     registry: &LiveAgentRegistry,
     target: &LiveAgentTarget,
@@ -68,6 +108,7 @@ impl From<AttachmentFailure> for SandboxStoreError {
 impl super::AgentWorker {
     /// Returns whether this attempt installed a recording. Recovery callers
     /// can skip a redundant wake when the exact recording was already live.
+    // formal: blocked — Recheck the durable attachment and confirmed settings before publishing.
     pub(super) async fn attach_runtime_witness(
         &self,
         store: &MongoSandboxStore,
@@ -113,7 +154,9 @@ impl super::AgentWorker {
             // A staged startup receiver can admit maintenance after Ready commits
             // and lose its link before attach_ready runs. Keep checking the startup
             // receipt, but recover the exact refresh as on any replacement writer.
-            let recover_retained = startup.is_none() || retained_context.is_some();
+            let recover_retained = startup.is_none()
+                || retained_context.is_some()
+                || observed.agent.conversation.settings.is_some();
             let (updates, mut receive) = mpsc::channel(UPDATE_BUFFER);
             let mut stream = observed.attachment.stream_id;
             let output = RetainedOutput {
@@ -129,29 +172,20 @@ impl super::AgentWorker {
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let mut witness = if !recover_retained {
-                if !authority.is_current()
-                    || registry
-                        .published_attachment(target)
-                        .is_some_and(|recording| recording.identity().authority_fence > fence)
-                {
-                    return Err(SandboxStoreError::Conflict.into());
-                }
-                observed
-            } else {
-                let current = store
-                    .read_runtime_attachment(&authority.token, startup)
-                    .await?
-                    .ok_or(SandboxStoreError::Conflict)?;
-                if !authority.is_current()
-                    || current.attachment != observed.attachment
-                    || current.worktree != observed.worktree
-                    || !same_recovery_observation(&observed.agent, &current.agent)
-                {
-                    return Err(SandboxStoreError::Conflict.into());
-                }
-                current
-            };
+            let mut witness = store
+                .read_runtime_attachment(&authority.token, startup)
+                .await?
+                .ok_or(SandboxStoreError::Conflict)?;
+            if !authority.is_current()
+                || witness.attachment != observed.attachment
+                || witness.worktree != observed.worktree
+                || !same_recovery_observation(&observed.agent, &witness.agent)
+                || registry
+                    .published_attachment(target)
+                    .is_some_and(|recording| recording.identity().authority_fence > fence)
+            {
+                return Err(SandboxStoreError::Conflict.into());
+            }
             // A replacement writer must settle the admitted absolute operation
             // before the new route is published to the command scheduler.
             if witness.agent.managed_context_for_replay() != retained_context.as_ref() {
@@ -198,6 +232,11 @@ impl super::AgentWorker {
                     ))
                 })?;
             }
+            if !witness.agent.settings_pending() {
+                store
+                    .record_retained_choice_restore(&witness, channel.input.restored_choices())
+                    .await?;
+            }
             registry
                 .attach_verified_runtime(
                     &witness,
@@ -214,6 +253,7 @@ impl super::AgentWorker {
         Ok(!reuse)
     }
 
+    // formal: blocked — Open the durable receiver with settings from this snapshot.
     pub(super) async fn reconnect_runtime_witness(
         &self,
         authority: &Authority,
@@ -251,6 +291,14 @@ impl super::AgentWorker {
                 })?
         };
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
+        let mut retained_settings = retained_attachment_settings(&observed.agent);
+        let runtime_reopened = crate::sandbox::worker::belongs_to_sandbox_reopen(
+            &observed.sandbox,
+            &receipt.rt_op_id,
+            receipt.authority_fence,
+        );
+        retained_settings.reopened_before_attach =
+            runtime_reopened && observed.agent.conversation.active_turn.is_none();
         let identity = HostedAttachmentIdentity {
             runtime: runtime.clone(),
             slot: options.slot.clone(),
@@ -291,6 +339,7 @@ impl super::AgentWorker {
                         &runtime,
                         receipt.authority_fence,
                         &request,
+                        retained_settings,
                         &receipt.conversation_id,
                         operation.sequence,
                         updates,
@@ -303,6 +352,7 @@ impl super::AgentWorker {
                         &runtime,
                         receipt.authority_fence,
                         &request,
+                        retained_settings,
                         &receipt.conversation_id,
                         prompt,
                         updates,
@@ -451,6 +501,7 @@ impl super::AgentWorker {
                 &runtime,
                 proof.authority_fence,
                 &request,
+                retained_attachment_settings(&ready),
                 &proof.conversation_id,
                 updates,
             ),

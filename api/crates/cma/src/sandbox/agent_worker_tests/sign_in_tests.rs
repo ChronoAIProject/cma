@@ -432,12 +432,20 @@ impl SandboxAdapter for ObserveRetainedOutput {
         handle: &RuntimeHandle,
         fence: u64,
         request: &layer3_adapter::AgentOpenRequest,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
         let channel = self
             .inner
-            .reconnect_agent(handle, fence, request, conversation, updates.clone())
+            .reconnect_agent(
+                handle,
+                fence,
+                request,
+                retained_settings,
+                conversation,
+                updates.clone(),
+            )
             .await?;
         self.updates
             .set(updates)

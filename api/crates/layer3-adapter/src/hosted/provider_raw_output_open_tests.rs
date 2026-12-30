@@ -140,6 +140,7 @@ async fn open_with_raw_output_policy(enabled: bool, json: bool) {
                 open_completion: None,
                 context_refresh: None,
                 permission_mode: None,
+                retained_settings: None,
                 own_credential: false,
                 channel_tool: None,
                 provider_tool: None,

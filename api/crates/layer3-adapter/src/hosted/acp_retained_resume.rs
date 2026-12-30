@@ -4,6 +4,7 @@ use crate::hosted::acp::rpc_result;
 use crate::hosted::acp_open_completion::{
     binding_digest_with_policy, HostedOpenCompletionProtocol, RetainedCompletion,
 };
+use crate::hosted::acp_settings::{confirm_mode_ack, SettingsRequest};
 use crate::ingress_budget::diagnostic::text;
 use serde_json::{json, Value};
 
@@ -82,19 +83,21 @@ impl Bridge {
         }
     }
 
-    pub(super) async fn restore_mode(
+    // formal: blocked — Confirm the runtime mode and report if an exact recovery loaded the session.
+    pub(in crate::hosted) async fn restore_mode(
         &self,
         session: &str,
         mode: &str,
-        repair: Option<HostedOpenCompletionProtocol>,
-        cwd: &str,
-        servers: &[Value],
-    ) -> crate::Result<()> {
-        let params = || json!({"sessionId":session, "modeId":mode});
+        repair: Option<(HostedOpenCompletionProtocol, &str, &[Value])>,
+    ) -> crate::Result<bool> {
+        let params = SettingsRequest::Mode {
+            session_id: session,
+            mode_id: mode,
+        };
         let frame = self
-            .call_frame_within("session/set_mode", params(), CALL_DEADLINE)
+            .call_prepared_frame("session/set_mode", &params, CALL_DEADLINE)
             .await?;
-        if let Some(protocol) = repair.filter(|_| frame.get("error").is_some()) {
+        if let Some((protocol, cwd, servers)) = repair.filter(|_| frame.get("error").is_some()) {
             let _storage = super::identity::json_storage(self.ingress.as_ref(), &session)?;
             if frame.get("error")
                 != Some(&json!({
@@ -102,7 +105,9 @@ impl Bridge {
                     "data": {"details": format!("Session {session} not found")}
                 }))
             {
-                return rpc_result("session/set_mode", frame).map(drop);
+                return rpc_result("session/set_mode", frame)
+                    .and_then(|result| confirm_mode_ack(&result))
+                    .map(|()| false);
             }
             let digest = binding_digest_with_policy(cwd, servers, self.ingress.as_ref())?;
             if matches!(
@@ -111,9 +116,15 @@ impl Bridge {
             ) {
                 drop(frame);
                 self.restore_session(session, cwd, servers, true).await?;
-                return self.call("session/set_mode", params()).await.map(drop);
+                let result = self
+                    .call_prepared("session/set_mode", &params, CALL_DEADLINE)
+                    .await?;
+                confirm_mode_ack(&result)?;
+                return Ok(true);
             }
         }
-        rpc_result("session/set_mode", frame).map(drop)
+        rpc_result("session/set_mode", frame)
+            .and_then(|result| confirm_mode_ack(&result))
+            .map(|()| false)
     }
 }

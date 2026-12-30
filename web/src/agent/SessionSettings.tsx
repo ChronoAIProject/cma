@@ -311,6 +311,13 @@ function SessionSettingsForm({
           {unconfirmedSettingsWarning()}
         </AsyncStatus>
       ) : null}
+      {saved?.retained_choice_warning && !editor.pending ? (
+        <AsyncStatus as="p" live="polite">
+          {saved.retained_choice_warning === 'model_and_effort'
+            ? 'The Agent could not restore the saved model and reasoning effort. Choose another model to apply new settings.'
+            : 'The Agent could not restore the saved reasoning effort. Choose a supported effort to apply new settings.'}
+        </AsyncStatus>
+      ) : null}
       {alert ? (
         <AsyncStatus as="p" live="assertive">
           {alert}

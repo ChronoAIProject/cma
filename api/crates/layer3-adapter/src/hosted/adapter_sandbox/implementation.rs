@@ -447,11 +447,21 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
         let recovery = (conversation_id, None, None);
-        agent::reconnect_agent(self, handle, authority_fence, request, recovery, updates).await
+        agent::reconnect_agent(
+            self,
+            handle,
+            authority_fence,
+            request,
+            retained_settings,
+            recovery,
+            updates,
+        )
+        .await
     }
 
     async fn reconnect_agent_for_capacity_recovery(
@@ -475,6 +485,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -484,6 +495,7 @@ impl SandboxAdapter for HostedAdapter {
             handle,
             authority_fence,
             request,
+            retained_settings,
             (conversation_id, recovered_prompt, None),
             updates,
         )
@@ -495,6 +507,7 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
+        retained_settings: crate::RetainedAgentSettings,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -504,6 +517,7 @@ impl SandboxAdapter for HostedAdapter {
             handle,
             authority_fence,
             request,
+            retained_settings,
             (conversation_id, None, Some(operation_sequence)),
             updates,
         )

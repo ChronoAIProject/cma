@@ -159,6 +159,7 @@ impl AgentWorker {
         store.notify_prepared_agent_command_ready(sandbox_id);
     }
 
+    // formal: blocked — Publish only the prepared receiver revalidated after its settings acknowledgement.
     async fn attach_prepared_target(
         &self,
         store: &MongoSandboxStore,
@@ -175,8 +176,10 @@ impl AgentWorker {
             .read_runtime_attachment(&authority.token, None)
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
-        if observed.agent.managed_context_for_replay().is_some() {
-            // Let verified retained recovery settle the refresh before publishing.
+        if observed.agent.managed_context_for_replay().is_some()
+            || observed.agent.settings_pending()
+        {
+            // Verified retained recovery settles pending configuration before publishing.
             return Ok(false);
         }
         if observed.sandbox.id != *sandbox_id
@@ -203,16 +206,26 @@ impl AgentWorker {
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict);
             }
+            let current = store
+                .read_runtime_attachment(&authority.token, None)
+                .await?
+                .ok_or(SandboxStoreError::Conflict)?;
             if !authority.is_current()
+                || current.attachment != observed.attachment
+                || current.worktree != observed.worktree
+                || !super::same_recovery_observation(&observed.agent, &current.agent)
                 || registry
                     .published_attachment(target)
                     .is_some_and(|recording| recording.identity().authority_fence > fence)
             {
                 return Err(SandboxStoreError::Conflict);
             }
+            store
+                .record_retained_choice_restore(&current, channel.input.restored_choices())
+                .await?;
             registry
                 .attach_verified_runtime(
-                    &observed,
+                    &current,
                     channel.input,
                     receive,
                     self.dependencies.updates.clone(),

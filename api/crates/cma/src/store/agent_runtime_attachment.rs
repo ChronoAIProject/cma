@@ -32,6 +32,7 @@ pub(crate) struct RuntimeAttachmentWitness {
     pub(crate) sandbox: Sandbox,
     pub(crate) worktree: Worktree,
     pub(crate) attachment: RuntimeAttachment,
+    pub(super) has_retained_choice_warning: bool,
 }
 
 impl MongoSandboxStore {
@@ -200,6 +201,9 @@ impl MongoSandboxStore {
             sandbox,
             worktree,
             attachment,
+            has_retained_choice_warning: row
+                .get_document(super::retained_choice_warning::FIELD)
+                .is_ok(),
         }))
     }
 }

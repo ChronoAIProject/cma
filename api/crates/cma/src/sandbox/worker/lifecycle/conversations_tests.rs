@@ -127,6 +127,7 @@ impl SandboxAdapter for ReplayRuntime {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
+        _retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {

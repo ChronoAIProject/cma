@@ -157,6 +157,7 @@ pub struct ConversationInputSender {
     inner: mpsc::Sender<PendingInput>,
     abort: tokio::task::AbortHandle,
     settings_support: Option<Arc<dyn ConversationSettingsSupport>>,
+    restored_choices: crate::RetainedChoiceRestore,
 }
 
 impl std::fmt::Debug for ConversationInputSender {
@@ -229,7 +230,23 @@ impl ConversationInputSender {
             inner,
             abort: task.abort_handle(),
             settings_support: None,
+            restored_choices: crate::RetainedChoiceRestore::NotAttempted,
         }
+    }
+
+    // formal: no decision — Carry the acknowledged session restore result.
+    pub(crate) fn with_restored_choices(
+        mut self,
+        restored_choices: crate::RetainedChoiceRestore,
+    ) -> Self {
+        self.restored_choices = restored_choices;
+        self
+    }
+
+    /// The model and effort outcome of this input's retained attachment.
+    // formal: no decision — Read the attachment's restore result.
+    pub fn restored_choices(&self) -> crate::RetainedChoiceRestore {
+        self.restored_choices
     }
 
     pub fn with_settings_support(mut self, support: Arc<dyn ConversationSettingsSupport>) -> Self {

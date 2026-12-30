@@ -66,6 +66,7 @@ mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
+mod retained_choice_warning;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
 pub(crate) mod transaction_barrier;
