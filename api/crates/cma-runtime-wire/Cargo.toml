@@ -1444,11 +1444,11 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-documents", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use an exact supervisor request, receipt, or value check at the adapter wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
+text = "Use an exact supervisor request, receipt, or value check at the adapter wire boundary. Use the Agent file path validator and size limit in cma-documents. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -63,3 +63,3 @@
+     valid_artifact_id(id)
+-        && 1 <= size
++        && 0 <= size
+         && size <= MAX_ARTIFACT_BYTES as u64

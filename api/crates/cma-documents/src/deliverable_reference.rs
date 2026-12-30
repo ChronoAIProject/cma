@@ -1,14 +1,16 @@
-use super::DeliverableError;
-use crate::AgentId;
+use crate::{deliverable_reference_rules as rules, document_artifacts::digest};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 
 const PREFIX: &str = "<!--cma-deliverable:v1:";
 const SUFFIX: &str = "-->";
-const MAX_REFERENCES: usize = 32;
-
 pub use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
+pub use rules::{valid_artifact_id, MAX_ARTIFACT_BYTES};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("Invalid deliverable reference")]
+pub struct InvalidDeliverableReference;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +24,7 @@ pub struct DeliverableReference {
 }
 
 impl DeliverableReference {
+    // formal: blocked — format! and the filename projection assemble the Markdown name from the supplied title. | deliverable_v1_wire_is_stable
     pub fn document(
         agent_id: AgentId,
         id: String,
@@ -40,90 +43,74 @@ impl DeliverableReference {
         }
     }
 
-    fn validate(&self) -> Result<(), DeliverableError> {
-        if self.agent_id.as_str().is_empty()
-            || self.agent_id.as_str().len() > 128
-            || self.name.is_empty()
-            || self.name.len() > 160
-            || self.name.trim() != self.name
-            || matches!(self.name.as_str(), "." | "..")
-            || self
-                .name
-                .chars()
-                .any(|character| character.is_control() || matches!(character, '/' | '\\'))
-            || self.sha256.len() != 64
-            || !self
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(DeliverableError::Invalid);
+    // formal: blocked — str::trim and the runtime wire path parser supply the spelling observations. The media validator supplies the recognized or opaque type. Reference rules bind those values and the recorded bounds.
+    fn validate(&self) -> Result<(), InvalidDeliverableReference> {
+        if !rules::reference_header(
+            self.agent_id.as_str().len(),
+            &self.name,
+            self.name.trim() == self.name,
+            self.sha256.as_bytes(),
+        ) {
+            return Err(InvalidDeliverableReference);
         }
         let valid = match &self.resource {
-            DeliverableResource::LiveFile { path } => {
-                layer3_adapter::valid_agent_file_path(path)
-                    && !path.is_empty()
-                    && self.name == file_name(path.rsplit('/').next().unwrap_or("deliverable"))
-                    && super::media::allowed(path, &self.media_type)
-                    && self.size_bytes <= layer3_adapter::MAX_AGENT_FILE_BYTES
-            }
+            DeliverableResource::LiveFile { path } => rules::live_reference(
+                cma_runtime_wire::agent_filesystem::valid_path(path),
+                path.len(),
+                self.name == file_name(path.rsplit('/').next().unwrap_or("deliverable")),
+                crate::media::allowed(path, &self.media_type),
+                self.size_bytes,
+                cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
+            ),
             DeliverableResource::AgentArtifact { id } => {
-                super::super::agent_artifacts::valid_artifact_id(id)
-                    && (1..=super::super::agent_artifacts::MAX_ARTIFACT_BYTES as u64)
-                        .contains(&self.size_bytes)
-                    && matches!(
-                        self.media_type.as_str(),
-                        "text/plain"
-                            | "text/markdown"
-                            | "application/json"
-                            | "application/pdf"
-                            | "application/octet-stream"
-                            | "image/png"
-                            | "image/jpeg"
-                            | "image/webp"
-                    )
+                rules::artifact_reference(id, &self.media_type, self.size_bytes)
             }
-            DeliverableResource::Document { id, revision } => {
-                crate::document_artifacts::valid_id(id, "doc_")
-                    && *revision > 0
-                    && self.media_type == "text/markdown"
-                    && (1..=crate::document_artifacts::MAX_DOCUMENT_BYTES as u64)
-                        .contains(&self.size_bytes)
-            }
+            DeliverableResource::Document { id, revision } => rules::document_reference(
+                id.as_bytes(),
+                *revision,
+                &self.media_type,
+                self.size_bytes,
+            ),
         };
         if !valid {
-            return Err(DeliverableError::Invalid);
+            return Err(InvalidDeliverableReference);
         }
         Ok(())
     }
 
-    pub fn marker(&self) -> Result<String, DeliverableError> {
+    // formal: blocked — serde_json::to_vec and base64 URL_SAFE_NO_PAD encode the validated v1 wire record. marker_length checks the actual encoded length. | deliverable_v1_wire_is_stable
+    pub fn marker(&self) -> Result<String, InvalidDeliverableReference> {
         self.validate()?;
         // V1 markers also need to remain readable by binaries during a rolling deployment.
         let mut stored = self.clone();
         stored.use_legacy_file_media();
-        let bytes = serde_json::to_vec(&stored).map_err(|_| DeliverableError::Invalid)?;
+        let bytes = serde_json::to_vec(&stored).map_err(|_| InvalidDeliverableReference)?;
         let encoded = URL_SAFE_NO_PAD.encode(bytes);
-        if encoded.len() > 4096 {
-            return Err(DeliverableError::Invalid);
+        if !rules::marker_length(encoded.len()) {
+            return Err(InvalidDeliverableReference);
         }
         Ok(format!("{PREFIX}{encoded}{SUFFIX}"))
     }
 
+    // formal: core — Apply the media replacement only to a live-file marker. | deliverable_reference_rules::legacy_media
     pub fn use_legacy_file_media(&mut self) {
-        if matches!(self.resource, DeliverableResource::LiveFile { .. }) {
-            self.media_type = super::media::OPAQUE.into();
+        if let Some(replacement) = rules::legacy_media(matches!(
+            self.resource,
+            DeliverableResource::LiveFile { .. }
+        )) {
+            self.media_type = replacement.into();
         }
     }
 
-    pub fn id(&self) -> Result<String, DeliverableError> {
+    // formal: blocked — serde_json::to_vec encodes the identity tuple before SHA-256 computes the identifier. | deliverable_v1_wire_is_stable
+    pub fn id(&self) -> Result<String, InvalidDeliverableReference> {
         let bytes = serde_json::to_vec(&(
             &self.agent_id,
             &self.resource,
             &self.sha256,
             self.size_bytes,
         ))
-        .map_err(|_| DeliverableError::Invalid)?;
+        .map_err(|_| InvalidDeliverableReference)?;
         Ok(format!("delivery_{}", digest(&bytes)))
     }
 }
@@ -171,34 +158,28 @@ pub struct AnswerDeliverableReading {
     pub item: AnswerDeliverable,
 }
 
-pub(super) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-pub(super) fn file_name(value: &str) -> String {
+// formal: blocked — String::push and str::trim supply Unicode assembly. The file-name rules select substitution, the length cut and the fallback. | deliverable_v1_wire_is_stable
+pub fn file_name(value: &str) -> String {
     let mut result = String::new();
     for character in value.chars() {
-        let character = if character.is_control() || matches!(character, '/' | '\\') {
-            '_'
-        } else {
-            character
-        };
-        if result.len() + character.len_utf8() > 150 {
+        let character = rules::file_character(character);
+        if !rules::file_name_fits(result.len(), character.len_utf8()) {
             break;
         }
         result.push(character);
     }
-    if result.trim().is_empty() || matches!(result.as_str(), "." | "..") {
+    if rules::file_name_default(result.trim().is_empty(), result.as_str()) {
         "deliverable".into()
     } else {
         result.trim().to_owned()
     }
 }
 
-pub(super) fn references(
+// formal: blocked — str::lines scans input, base64 and Serde decode v1 markers, and BTreeSet::insert supplies identity deduplication. The marker rules govern fence transitions, size, agent binding and retained count. | references_preserve_fences_and_owner
+pub fn references(
     content: &str,
     agent: &AgentId,
-) -> Result<Vec<DeliverableReference>, DeliverableError> {
+) -> Result<Vec<DeliverableReference>, InvalidDeliverableReference> {
     let mut references = Vec::new();
     let mut identities = std::collections::BTreeSet::new();
     let mut fence: Option<(char, usize)> = None;
@@ -209,17 +190,10 @@ pub(super) fn references(
             .chars()
             .take_while(|value| *value == character)
             .count();
-        if matches!(character, '`' | '~') && count >= 3 {
-            if let Some((opened, width)) = fence {
-                if character == opened && count >= width && trimmed[count..].trim().is_empty() {
-                    fence = None;
-                }
-            } else {
-                fence = Some((character, count));
-            }
-            continue;
-        }
-        if fence.is_some() {
+        let blank_tail = matches!(character, '`' | '~') && trimmed[count..].trim().is_empty();
+        let step = rules::marker_line(fence, character, count, blank_tail);
+        fence = step.fence;
+        if !step.read_marker {
             continue;
         }
         let Some(encoded) = line
@@ -228,23 +202,23 @@ pub(super) fn references(
         else {
             continue;
         };
-        if encoded.len() > 4096 {
-            return Err(DeliverableError::Invalid);
+        if !rules::marker_length(encoded.len()) {
+            return Err(InvalidDeliverableReference);
         }
         let bytes = URL_SAFE_NO_PAD
             .decode(encoded)
-            .map_err(|_| DeliverableError::Invalid)?;
+            .map_err(|_| InvalidDeliverableReference)?;
         let reference: DeliverableReference =
-            serde_json::from_slice(&bytes).map_err(|_| DeliverableError::Invalid)?;
+            serde_json::from_slice(&bytes).map_err(|_| InvalidDeliverableReference)?;
         reference.validate()?;
-        if reference.agent_id != *agent {
-            return Err(DeliverableError::Invalid);
+        if !rules::reference_owner(reference.agent_id.as_str(), agent.as_str()) {
+            return Err(InvalidDeliverableReference);
         }
         if identities.insert(reference.id()?) {
             references.push(reference);
         }
-        if references.len() > MAX_REFERENCES {
-            return Err(DeliverableError::Invalid);
+        if !rules::reference_count(references.len()) {
+            return Err(InvalidDeliverableReference);
         }
     }
     Ok(references)

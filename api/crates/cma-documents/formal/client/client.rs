@@ -2202,4 +2202,87 @@ pub fn check_package_event() {
     let truncated = package_event(1, false, PackageEvent::Eof);
     assert(root == PackageAction::Open && duplicate == PackageAction::Refuse && child == PackageAction::Child && nested == PackageAction::Descend && truncated == PackageAction::Refuse); // checks package_event_result with check_package_event in office_requires_one_closed_package_root
 }
+
+pub fn check_artifact_id(exact: &str)
+    requires {
+        let bytes = vstd::utf8::encode_utf8(exact@);
+        bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4,68),64,true)
+    },
+{
+    use crate::deliverable_reference_rules::valid_artifact_id;
+    proof { reveal_strlit(""); assert(vstd::utf8::encode_utf8(Seq::<char>::empty()).len() == 0) by (compute); }
+    assert(valid_artifact_id(exact) && !valid_artifact_id("")); // checks artifact_id_result with check_artifact_id in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_header(sha: &[u8], label: &str)
+    requires hex_result(sha@,64,true), label@ =~= seq!['a'],
+{
+    use crate::deliverable_reference_rules::reference_header;
+    proof { assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute); }
+    assert(reference_header(128, label, true, sha) && !reference_header(129, label, true, sha)); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_live_reference() {
+    use crate::deliverable_reference_rules::live_reference;
+    assert(live_reference(true, 1, true, true, 0, 0) && !live_reference(true, 0, true, true, 0, 0)); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_artifact_reference(id: &str)
+    requires crate::deliverable_reference_rules::artifact_id_result(id, true),
+{
+    use crate::deliverable_reference_rules::artifact_reference;
+    assert(artifact_reference(id, "image/webp", 1_048_576) && !artifact_reference(id, "image/webp", 0)); // checks artifact_reference_result with check_artifact_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_document_reference(id: &[u8])
+    requires id_bytes_result(id@, b"doc_"@, true),
+{
+    use crate::deliverable_reference_rules::document_reference;
+    assert(document_reference(id, 1, "text/markdown", 1) && !document_reference(id, 0, "text/markdown", 1)); // checks document_reference_result with check_document_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_length() {
+    use crate::deliverable_reference_rules::marker_length;
+    assert(marker_length(4096) && !marker_length(4097)); // checks marker_length_result with check_marker_length in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_legacy_media() {
+    use crate::deliverable_reference_rules::legacy_media;
+    let live = legacy_media(true);
+    let other = legacy_media(false);
+    assert(live is Some && live->Some_0@ == "application/octet-stream"@ && other is None); // checks legacy_media_result with check_legacy_media in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_character() {
+    use crate::deliverable_reference_rules::file_character;
+    assert(file_character('/') == '_' && file_character('é') == 'é'); // checks file_character_result with check_file_character in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_fits() {
+    use crate::deliverable_reference_rules::file_name_fits;
+    assert(file_name_fits(148, 2) && !file_name_fits(149, 2)); // checks file_name_fits_result with check_file_name_fits in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_name_default() {
+    use crate::deliverable_reference_rules::file_name_default;
+    assert(file_name_default(false, "..") && !file_name_default(false, "report")); // checks file_name_default_result with check_file_name_default in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_marker_line() {
+    use crate::deliverable_reference_rules::marker_line;
+    let narrow = marker_line(Some(('~', 4)), '~', 3, true);
+    let close = marker_line(Some(('~', 4)), '~', 4, true);
+    let normal = marker_line(None, 'x', 1, true);
+    assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_owner() {
+    use crate::deliverable_reference_rules::reference_owner;
+    assert(reference_owner("agt_a", "agt_a") && !reference_owner("agt_a", "agt_b")); // checks reference_owner_result with check_reference_owner in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_reference_count() {
+    use crate::deliverable_reference_rules::reference_count;
+    assert(reference_count(32) && !reference_count(33)); // checks reference_count_result with check_reference_count in reference_validation_preserves_exact_boundaries
+}
 }
