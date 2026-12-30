@@ -144,3 +144,29 @@ pub fn revive_continues_image_update(
     matches!(published, Confirmed::Applied(()) | Confirmed::Replayed(()))
         && !matches!(pending_update, Some(false))
 }
+
+/// The runtime coordinates and running tag from one provider inspection.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReviveInspection<'a> {
+    pub handle: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub running: bool,
+}
+
+// Rule — Replay inspects a running replacement at the exact retained and dispatched handle, Sandbox and generation before reading status.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_inspection_matches_result(retained, dispatched, sandbox, generation, inspected, accepted)))]
+pub fn revive_inspection_matches(
+    retained: &str,
+    dispatched: &str,
+    sandbox: &str,
+    generation: u64,
+    inspected: ReviveInspection<'_>,
+) -> bool {
+    inspected.handle == retained
+        && inspected.handle == dispatched
+        && inspected.sandbox == sandbox
+        && inspected.generation == generation
+        && inspected.running
+}

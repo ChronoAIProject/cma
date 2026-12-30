@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -169,3 +169,2 @@
+         && inspected.sandbox == sandbox
+-        && inspected.generation == generation
+         && inspected.running

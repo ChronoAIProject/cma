@@ -60,4 +60,14 @@ pub open spec fn revive_image_update_followup_result(
     )
 }
 
+
+pub open spec fn revive_inspection_matches_result(
+    retained: &str, dispatched: &str, sandbox: &str, generation: u64,
+    inspected: ReviveInspection, accepted: bool,
+) -> bool {
+    accepted <==> (inspected.running
+        && (inspected.handle@, inspected.sandbox@, inspected.generation) == (retained@, sandbox@, generation)
+        && retained@ == dispatched@)
+}
+
 }

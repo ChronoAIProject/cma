@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     revive_rules::{
-        revive_boot_allowed, revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
-        ReviveBoot, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
+        revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
+        ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
     },
     Confirmed, OperationResource,
 };
@@ -96,6 +96,24 @@ pub fn check_revive_image_update_followup(published: Confirmed<()>, pending_upda
     let lost = revive_continues_image_update(Confirmed::StaleFence, Some(true));
     let replaced = revive_continues_image_update(Confirmed::Superseded, None);
     assert(fresh && skipped_build && !no_update && !lost && !replaced);
+}
+
+
+pub fn check_revive_inspection_matches(
+    retained: &str, dispatched: &str, sandbox: &str, generation: u64,
+    inspected: ReviveInspection,
+) {
+    let admitted = revive_inspection_matches(retained, dispatched, sandbox, generation, inspected);
+    assert(admitted ==> inspected.generation == generation); // checks revive_inspection_matches_result with revive_client::check_revive_inspection_matches in fenced_timeout::retained_revive::revive_replay_requires_exact_inspected_runtime
+    assert(admitted ==> inspected.running && inspected.handle@ == retained@
+        && inspected.handle@ == dispatched@ && inspected.sandbox@ == sandbox@);
+    let exact = ReviveInspection {
+        handle: "retained", sandbox: "sbx_revive", generation: 8, running: true,
+    };
+    let admitted = revive_inspection_matches("retained", "retained", "sbx_revive", 8, exact);
+    let stale = ReviveInspection { generation: 7, ..exact };
+    let refused = revive_inspection_matches("retained", "retained", "sbx_revive", 8, stale);
+    assert(admitted && !refused);
 }
 
 }
