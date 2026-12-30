@@ -31,6 +31,9 @@ pub(in crate::store) enum EraseError {
 
 type Deleted = BTreeMap<&'static str, u64>;
 
+#[cfg(test)]
+mod transaction_tests;
+
 pub(in crate::store) async fn erase(
     db: &Database,
     collection: &'static str,
@@ -44,17 +47,22 @@ pub(in crate::store) async fn erase(
         collections: &collections,
         scope,
     };
-    let deleted = match plan.remove(collection, id, &mut session).await {
+    let result = plan.remove(collection, id, &mut session).await;
+    finish_removal(&mut session, result).await
+}
+
+async fn finish_removal(
+    session: &mut ClientSession,
+    result: Result<Deleted, EraseError>,
+) -> Result<Deleted, EraseError> {
+    let deleted = match result {
         Ok(deleted) => deleted,
         Err(error) => {
             let _ = session.abort_guarded().await;
             return Err(error);
         }
     };
-    if !matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ) {
+    if !matches!(commit_transaction(session).await, CommitOutcome::Committed) {
         return Err(EraseError::Unresolved);
     }
     Ok(deleted)

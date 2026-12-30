@@ -316,6 +316,76 @@ async fn independent_execution_erasure_waits_for_provider_settlement() {
     fixture.cleanup().await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn execution_erasure_returns_the_first_effect_refusal() {
+    let fixture = Fixture::with_erasure_keys(true).await;
+    let db = fixture.client.database(&fixture.name);
+    let authority = fixture.authority("owner").await;
+    let ticket = fixture
+        .started_ticket_for(&authority, "ordered-effects")
+        .await;
+    prepared_effect_named(&fixture, &ticket, "first-effect").await;
+    prepared_effect_named(&fixture, &ticket, "second-effect").await;
+
+    let snapshot = fixture
+        .sandbox
+        .resource_access_snapshot(&fixture.target)
+        .await
+        .unwrap();
+    let sandbox_id = snapshot.lineage.sandbox.id.as_str();
+    let sandboxes = [sandbox_id];
+    let scope = erasure::Scope {
+        subject: "owner",
+        sandboxes: &sandboxes,
+        organization_sandboxes: &[],
+    };
+    let registration = ticket.registration.as_str();
+    let effects = &fixture.store.collections.effects;
+    let first = doc! {"registration":registration, "ordinal":1};
+    let second = doc! {"registration":registration, "ordinal":2};
+    let original_second = effects.find_one(second.clone()).await.unwrap().unwrap();
+    let corrupt_keys = doc! {"sandbox_id":"different-sandbox", "owner_subject":"owner"};
+    effects
+        .update_one(
+            second.clone(),
+            doc! {"$set":{(records::ERASURE_KEYS):&corrupt_keys}},
+        )
+        .await
+        .unwrap();
+    let retained_first = erasure::erase(&db, erasure::MEMBERS, registration, &scope).await;
+
+    effects.replace_one(second, original_second).await.unwrap();
+    effects
+        .update_one(first, doc! {"$set":{(records::ERASURE_KEYS):corrupt_keys}})
+        .await
+        .unwrap();
+    let corrupt_first = erasure::erase(&db, erasure::MEMBERS, registration, &scope).await;
+    let effect_count = effects
+        .count_documents(doc! {"registration":registration})
+        .await
+        .unwrap();
+    let member = fixture
+        .store
+        .collections
+        .members
+        .find_one(doc! {"_id":registration})
+        .await
+        .unwrap();
+
+    fixture.cleanup().await;
+    assert!(
+        matches!(retained_first, Err(erasure::EraseError::Retained)),
+        "{retained_first:?}"
+    );
+    assert!(
+        matches!(corrupt_first, Err(erasure::EraseError::Corrupt)),
+        "{corrupt_first:?}"
+    );
+    assert_eq!(effect_count, 2);
+    assert!(member.is_some());
+}
+
 fn erasure_cause(error: &Error) -> &Error {
     match error {
         Error::Interrupted { error, .. } => error.as_ref(),
@@ -336,8 +406,16 @@ pub(super) async fn prepared_effect(
     fixture: &Fixture,
     ticket: &wire::ExecutionTicketV1,
 ) -> wire::EffectObservationV1 {
+    prepared_effect_named(fixture, ticket, "synthetic-effect").await
+}
+
+async fn prepared_effect_named(
+    fixture: &Fixture,
+    ticket: &wire::ExecutionTicketV1,
+    effect_id: &str,
+) -> wire::EffectObservationV1 {
     let intent = wire::EffectIntentV1 {
-        effect_id: id("synthetic-effect"),
+        effect_id: id(effect_id),
         execution: ticket.execution.clone(),
         registration: ticket.registration.clone(),
         grant: ticket.basis.clone(),
