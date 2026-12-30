@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_ownership::{
     receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
-    HeartbeatError, Member,
+    HeartbeatError, Member, RetirementIntent,
 };
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
@@ -422,6 +422,41 @@ async fn an_expired_acquisition_is_retained_only_for_settlement() {
         .unwrap()
         .is_none());
     assert!(manager.owned().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn retirement_completion_retains_the_slot_of_a_pending_acquisition() {
+    let manager = coordinator().await;
+    let id = AgentId("agt_retiring".into());
+    let retired = manager.acquire(&id).await.unwrap().unwrap();
+    retired
+        .begin_retirement(RetirementIntent::Cooperative)
+        .unwrap();
+    let pending = install_pending(&manager, &id);
+    let settlement = Settlement::Superseded { newer_epoch: 81 };
+
+    {
+        let mut cleanup = retired.cleanup.lock().await;
+        manager
+            .complete_retirement(&retired, &mut cleanup, settlement)
+            .await;
+        assert_eq!(cleanup.settlement, Some(settlement));
+        let owned = manager.owned.lock().unwrap();
+        let slot = owned.get(&id).unwrap();
+        assert!(slot.owns(&retired));
+        assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
+    }
+
+    let unused = Authority::new(retired.token.clone(), Instant::now());
+    let mut unused_cleanup = CleanupState::default();
+    manager
+        .complete_retirement(&unused, &mut unused_cleanup, settlement)
+        .await;
+    assert_eq!(unused_cleanup.settlement, Some(settlement));
+    let owned = manager.owned.lock().unwrap();
+    let slot = owned.get(&id).unwrap();
+    assert!(slot.owns(&retired));
+    assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
 }
 
 #[tokio::test(start_paused = true)]
