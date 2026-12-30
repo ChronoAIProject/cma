@@ -270,6 +270,7 @@ items = [
     "diagnostics::record_pool_latency",
     "diagnostics::next_wake_delay_ns",
     "diagnostics::sample_wake_lag",
+    "diagnostics::periodic_flush_seconds",
     "diagnostics::start_periodic_diagnostics",
     "diagnostics::DiagnosticWriter",
     "diagnostics::DiagnosticWriter::spawn",
