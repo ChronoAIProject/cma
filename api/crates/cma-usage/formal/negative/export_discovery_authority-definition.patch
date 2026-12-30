@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_discovery_rules_spec.rs
++++ b/src/usage_export/measured_discovery_rules_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    matches <==> namespace.spec_bytes() == expected_namespace.spec_bytes()
++    matches ==> namespace.spec_bytes() == expected_namespace.spec_bytes()
+         && issuer.spec_bytes() == expected_issuer.spec_bytes() && start % 60 == 0

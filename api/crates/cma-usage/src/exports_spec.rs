@@ -68,3 +68,6 @@ pub use usage_export::measured_publish_rules::{
     measured_head_matches, measured_input_unchanged, measured_position_update,
     measured_publish_action, MeasuredHead, MeasuredPositions, PublicationWrite,
 };
+pub use usage_export::measured_discovery_rules::{
+    discovery_authority_matches, discovery_full_page, discovery_minute, discovery_positions,
+};

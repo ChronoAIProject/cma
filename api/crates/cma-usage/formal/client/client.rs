@@ -17,6 +17,7 @@ mod measured_preparation;
 mod measured_delivery;
 mod measured_bridge;
 mod measured_publish;
+mod measured_discovery;
 
 use cma_usage::*;
 use vstd::prelude::*;

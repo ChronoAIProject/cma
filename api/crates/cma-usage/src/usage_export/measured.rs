@@ -2,6 +2,7 @@
 
 pub mod bridge;
 pub mod delivery_index;
+pub mod discovery;
 pub mod freeze;
 pub mod input;
 pub mod keys;

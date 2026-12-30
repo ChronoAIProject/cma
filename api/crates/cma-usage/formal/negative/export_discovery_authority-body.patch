@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_discovery_rules.rs
++++ b/src/usage_export/measured_discovery_rules.rs
+@@ -28,3 +28,2 @@
+     matches!(compare_utf8(namespace, expected_namespace), Equal)
+-        && matches!(compare_utf8(issuer, expected_issuer), Equal)
+         && start.is_multiple_of(60)

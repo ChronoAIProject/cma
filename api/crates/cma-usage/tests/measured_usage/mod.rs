@@ -798,3 +798,77 @@ fn measured_publication_prepares_exact_retained_rows() {
         Err(MeasuredFormatError::Corrupt)
     );
 }
+
+#[test]
+fn measured_discovery_preserves_authority_and_start() {
+    use cma_usage::usage_export::{
+        measured::discovery::{
+            authority_matches, discovery_full_page, initial_authority, initialize_stream,
+            source_issuer_matches,
+        },
+        records::Stream,
+    };
+
+    let mut authority = initial_authority("namespace", "issuer", 61).unwrap();
+    assert_eq!(authority.capture_start, 120);
+    assert_eq!(authority.after, None);
+    assert!(authority_matches(&authority, "namespace", "issuer"));
+    assert!(!authority_matches(&authority, "other", "issuer"));
+    assert!(!authority_matches(&authority, "namespace", "other"));
+    authority.capture_start = 121;
+    assert!(!authority_matches(&authority, "namespace", "issuer"));
+    authority.capture_start = 120;
+    assert!(matches!(
+        initial_authority("namespace", "issuer", u64::MAX - 58),
+        Err(MeasuredFormatError::Record(EvidenceError::Corrupt))
+    ));
+    assert!(!discovery_full_page(31));
+    assert!(discovery_full_page(32));
+
+    let source: Stream = serde_json::from_value(json!({
+        "id":"00000000-0000-4000-8000-000000000001",
+        "source_epoch":"00000000-0000-4000-8000-000000000002",
+        "namespace":"namespace",
+        "owner":"subject",
+        "owner_issuer":"issuer",
+        "sandbox_id":"sandbox",
+        "created_at":61,
+        "tracking_started_at":61,
+        "capture_start":121,
+        "first_revision":1,
+        "last_revision":1,
+        "last_ended_at":121,
+        "complete_lifecycle":false,
+        "sequence":0,
+        "resource": ResourceSnapshot::default(),
+    }))
+    .unwrap();
+    assert!(source_issuer_matches(&authority, &source));
+    let mut foreign = source.clone();
+    foreign.owner_issuer = "other".into();
+    assert!(!source_issuer_matches(&authority, &foreign));
+    let (after, stream) = initialize_stream(&authority, source.clone()).unwrap();
+    assert_eq!(after, source.id);
+    assert_eq!(stream.source_stream, source.id);
+    assert_eq!(stream.source_epoch, source.source_epoch);
+    assert_eq!(stream.owner, "subject");
+    assert_eq!(stream.owner_issuer, "issuer");
+    assert_eq!(stream.sandbox_id, "sandbox");
+    assert_eq!(stream.tracking_started_at, 61);
+    assert_eq!(
+        (
+            stream.capture_start,
+            stream.next_minute,
+            stream.replay_minute
+        ),
+        (180, 180, 180)
+    );
+    assert_eq!(stream.sequence, 0);
+    assert!(!stream.replay_turn);
+    assert_eq!(stream.previous_digest, None);
+    assert_ne!(stream.id, stream.source_stream);
+    assert_eq!(
+        stream.id,
+        initialize_stream(&authority, source).unwrap().1.id
+    );
+}

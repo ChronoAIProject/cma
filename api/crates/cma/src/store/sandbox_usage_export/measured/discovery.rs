@@ -1,7 +1,12 @@
 use super::super::evidence_error;
 use super::*;
-use cma_usage::usage_export::measured::delivery_index::delivery_document;
-use layer2_core::operation_keys::DeterministicKeyTree;
+use cma_usage::usage_export::measured::{
+    delivery_index::delivery_document,
+    discovery::{
+        authority_matches, discovery_full_page, initial_authority, initialize_stream,
+        source_issuer_matches,
+    },
+};
 
 impl CaptureStore {
     pub(crate) async fn discover_measured(&self) -> Result<(), SandboxStoreError> {
@@ -19,18 +24,15 @@ impl CaptureStore {
                 let mut authority = if let Some(row) = &saved {
                     decode::<Authority>(row).map_err(Domain)?
                 } else {
-                    Authority {
-                        namespace: store.config.namespace.clone(),
-                        owner_issuer: store.config.owner_issuer.clone(),
-                        capture_start: now.checked_add(59).ok_or_else(|| Domain(corrupt()))? / 60
-                            * 60,
-                        after: None,
-                    }
+                    initial_authority(&store.config.namespace, &store.config.owner_issuer, now)
+                        .map_err(format_error)
+                        .map_err(Domain)?
                 };
-                if authority.namespace != store.config.namespace
-                    || authority.owner_issuer != store.config.owner_issuer
-                    || !authority.capture_start.is_multiple_of(60)
-                {
+                if !authority_matches(
+                    &authority,
+                    &store.config.namespace,
+                    &store.config.owner_issuer,
+                ) {
                     return Err(Domain(corrupt()));
                 }
                 let mut filter = doc! {"namespace":&authority.namespace};
@@ -53,11 +55,11 @@ impl CaptureStore {
                     .map_err(Driver)?
                 {
                     let source = Stream::read(&row).map_err(evidence_error).map_err(Domain)?;
-                    if source.owner_issuer != authority.owner_issuer {
+                    if !source_issuer_matches(&authority, &source) {
                         return Err(Domain(corrupt()));
                     }
                     let key = keys::stream(&authority.namespace, &source.id);
-                    if store
+                    let after = if store
                         .collection(INVENTORY)
                         .find_one(doc! {"_id":keys::id(&key)})
                         .session(&mut *session)
@@ -65,36 +67,9 @@ impl CaptureStore {
                         .map_err(Driver)?
                         .is_none()
                     {
-                        let start = authority.capture_start.max(
-                            source
-                                .capture_start
-                                .checked_add(59)
-                                .ok_or_else(|| Domain(corrupt()))?
-                                / 60
-                                * 60,
-                        );
-                        let identity =
-                            DeterministicKeyTree::new(&source.id, &source.source_epoch, 0);
-                        let stream = MeasuredStream {
-                            id: super::super::payload::billing_id(
-                                &identity,
-                                "measured-stream",
-                                &source.namespace,
-                            ),
-                            source_stream: source.id.clone(),
-                            source_epoch: source.source_epoch,
-                            namespace: source.namespace,
-                            owner: source.owner,
-                            owner_issuer: source.owner_issuer,
-                            sandbox_id: source.sandbox_id,
-                            capture_start: start,
-                            tracking_started_at: source.tracking_started_at,
-                            next_minute: start,
-                            replay_minute: start,
-                            sequence: 0,
-                            previous_digest: None,
-                            replay_turn: false,
-                        };
+                        let (after, stream) = initialize_stream(&authority, source)
+                            .map_err(format_error)
+                            .map_err(Domain)?;
                         store
                             .collection(INVENTORY)
                             .insert_one(stream.document().map_err(format_error).map_err(Domain)?)
@@ -111,11 +86,14 @@ impl CaptureStore {
                             .session(&mut *session)
                             .await
                             .map_err(Driver)?;
-                    }
-                    authority.after = Some(source.id);
+                        after
+                    } else {
+                        source.id
+                    };
+                    authority.after = Some(after);
                     count += 1;
                 }
-                if count < 32 {
+                if !discovery_full_page(count) {
                     authority.after = None;
                 }
                 store

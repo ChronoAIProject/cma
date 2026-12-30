@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_discovery_rules_spec.rs
++++ b/src/usage_export/measured_discovery_rules_spec.rs
+@@ -29,3 +29,2 @@
+     &&& (result.next == authority_start || result.next == source_start)
+-    &&& result.replay == result.next
+     &&& !result.replay_turn

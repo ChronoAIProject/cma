@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_discovery_rules_spec.rs
++++ b/src/usage_export/measured_discovery_rules_spec.rs
+@@ -9,3 +9,2 @@
+             &&& minute % 60 == 0
+-            &&& at <= minute
+             &&& (minute as int) < at as int + 60

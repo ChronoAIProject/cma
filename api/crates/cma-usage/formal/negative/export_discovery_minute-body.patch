@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_discovery_rules.rs
++++ b/src/usage_export/measured_discovery_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn discovery_minute(at: u64) -> Result<u64, EvidenceError> {
+-    let upper = at.checked_add(59).ok_or(EvidenceError::Corrupt)?;
++    let upper = at.checked_add(0).ok_or(EvidenceError::Corrupt)?;
+     Ok(upper / 60 * 60)

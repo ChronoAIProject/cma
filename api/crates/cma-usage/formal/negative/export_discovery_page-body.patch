@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_discovery_rules.rs
++++ b/src/usage_export/measured_discovery_rules.rs
+@@ -48,3 +48,3 @@
+ pub fn discovery_full_page(count: usize) -> bool {
+-    count >= 32
++    count > 32
+ }
