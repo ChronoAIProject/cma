@@ -848,23 +848,31 @@ pub const PENDING_WORKER_PREFIX: &str = "pending-worker:v1:";
 /// Reserve only the exact byte prefix; the caller owns the rest of the key.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_worker_namespace(key, r)))]
 pub fn pending_worker_key(key: &str) -> bool {
-    let key = key.as_bytes();
+    let bytes = key.as_bytes();
     let prefix = PENDING_WORKER_PREFIX.as_bytes();
-    if key.len() < prefix.len() {
+    if bytes.len() < prefix.len() {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= prefix.len(), prefix.len() <= key.len(),
-            prefix@ == PENDING_WORKER_PREFIX.spec_bytes(),
-            forall |i: int| 0 <= i < index ==> key@[i] == #[trigger] prefix@[i],
+        invariant index <= prefix.len(), prefix.len() <= bytes.len(),
+            bytes@ == key.spec_bytes(), prefix@ == PENDING_WORKER_PREFIX.spec_bytes(),
+            forall |i: int| 0 <= i < index ==> bytes@[i] == #[trigger] prefix@[i],
         decreases prefix.len() - index
     ))]
     while index < prefix.len() {
-        if key[index] != prefix[index] {
+        if bytes[index] != prefix[index] {
             proof! {
                 let position = index as int;
-                assert(key@[position] != prefix@[position]);
+                let input = key.spec_bytes();
+                let reserved = PENDING_WORKER_PREFIX.spec_bytes();
+                assert(0 <= position < reserved.len());
+                assert(input[position] != reserved[position]);
+                assert(publication_worker_namespace(key, false)) by {
+                    if !publication_worker_namespace(key, false) {
+                        assert(input[position] == reserved[position]);
+                    }
+                }
             }
             return false;
         }
