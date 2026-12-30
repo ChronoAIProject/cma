@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
+
+use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use crate::sandbox::agent_worker::{
@@ -152,6 +154,7 @@ impl AgentOperationClaim {
         })
     }
 
+    // formal: blocked — Read and watch receiver custody, then call rollback_phase, wall_budget_open and FencedTimeoutGuard for timed startup effects.
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -207,7 +210,7 @@ impl AgentOperationClaim {
         let deadline = Instant::now() + ActiveOpLease::LEASE_DURATION / 2;
         let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
         let observe = async {
-            if ctx.lease.phase == OpExecPhase::FencingRollback {
+            if rollback_phase(ctx.lease.phase) {
                 lease_reader.confirmed_rollback_lease(ctx).await
             } else {
                 store.startup_recovery_custody(startup).await
@@ -239,7 +242,7 @@ impl AgentOperationClaim {
             let ms = i64::try_from(clock_sample.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(ms)
         };
-        if clock() >= incumbent.lease_until_ms {
+        if !wall_budget_open(clock(), incumbent.lease_until_ms) {
             return Ok(Outcome::StaleFence);
         }
         let own = &worker.config.ownership;
@@ -264,7 +267,7 @@ impl AgentOperationClaim {
             let live = sub
                 .borrow()
                 .as_ref()
-                .is_some_and(|c| c.lease.lease_until_ms > clock());
+                .is_some_and(|c| wall_budget_open(clock(), c.lease.lease_until_ms));
             scope_is_current() && stopped.get().is_none() && live
         };
         let persistence = registered.startup_writes.scope(startup, &may_act);
@@ -478,6 +481,7 @@ async fn stage_startup_receiver<'a>(
     Some(StagedReceiver(reg, Some(att)))
 }
 
+// formal: blocked — Resample the watched lease and clock, then wait for a watch update or the timer selected by phase_b_budget_ms.
 async fn wait_for_startup_custody_loss(
     tracked: &TrackedLifecycleLease,
     clock: &(dyn Fn() -> i64 + Sync),
@@ -487,11 +491,11 @@ async fn wait_for_startup_custody_loss(
         let rem = watch
             .borrow_and_update()
             .as_ref()
-            .map(|c| c.lease.lease_until_ms.saturating_sub(clock()));
+            .and_then(|c| phase_b_budget_ms(clock(), c.lease.lease_until_ms));
         match rem {
-            Some(ms) if ms > 0 => tokio::select! {
+            Some(ms) => tokio::select! {
                 changed = watch.changed() => { if changed.is_err() { break; } }
-                () = sleep(Duration::from_millis(ms as u64)) => {}
+                () = sleep(Duration::from_millis(ms)) => {}
             },
             _ => break,
         }
