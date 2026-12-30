@@ -18,53 +18,6 @@ use layer2_core::{
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-#[tokio::test]
-async fn receiver_maintenance_awaits_steps_in_order() {
-    use ReceiverMaintenanceStep::*;
-
-    let legacy = [
-        PollAcquisitions,
-        RetireInactive,
-        RetryContained,
-        ClearCompletedTimings,
-        RecoverUnconfirmed,
-        MaintainHandoffs,
-    ];
-    let contained = [ServiceRetirements];
-    for (contains_failures, fail_at, expected) in [
-        (false, None, legacy.as_slice()),
-        (false, Some(RetryContained), &legacy[..3]),
-        (true, None, contained.as_slice()),
-        (true, Some(ServiceRetirements), contained.as_slice()),
-    ] {
-        let mut calls = Vec::new();
-        let result =
-            run_receiver_maintenance(contains_failures, &mut calls, |calls, step| async move {
-                calls.push((step, "started"));
-                tokio::task::yield_now().await;
-                calls.push((step, "completed"));
-                if fail_at == Some(step) {
-                    Err(OwnershipError::Stale)
-                } else {
-                    Ok(calls)
-                }
-            })
-            .await;
-        assert_eq!(
-            calls,
-            expected
-                .iter()
-                .flat_map(|&step| [(step, "started"), (step, "completed")])
-                .collect::<Vec<_>>()
-        );
-        if fail_at.is_some() {
-            assert_eq!(result, Err(OwnershipError::Stale));
-        } else {
-            assert_eq!(result, Ok(()));
-        }
-    }
-}
-
 struct ToggleReceiver {
     id: String,
     acknowledge: AtomicBool,

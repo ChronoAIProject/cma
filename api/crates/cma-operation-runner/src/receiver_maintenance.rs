@@ -1,6 +1,7 @@
 //! Decisions for receiver maintenance.
 
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{ownership::OwnershipError, status::AgentStatus};
+use std::future::Future;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -46,6 +47,27 @@ pub fn receiver_maintenance_plan(contains_failures: bool) -> ReceiverMaintenance
             MaintainHandoffs,
         ])
     }
+}
+
+// Pass state through each future so the spawned renewal task can require Send.
+// formal: blocked — Await the plan from receiver_maintenance_plan one step at a time and propagate the first error. | receiver_maintenance::receiver_maintenance_awaits_steps_in_order
+pub async fn run_receiver_maintenance<State, Work>(
+    contains_failures: bool,
+    mut state: State,
+    mut perform: impl FnMut(State, ReceiverMaintenanceStep) -> Work + Send,
+) -> Result<(), OwnershipError>
+where
+    State: Send,
+    Work: Future<Output = Result<State, OwnershipError>> + Send,
+{
+    let steps = match receiver_maintenance_plan(contains_failures) {
+        ReceiverMaintenancePlan::Contained(step) => return perform(state, step).await.map(drop),
+        ReceiverMaintenancePlan::Legacy(steps) => steps,
+    };
+    for step in steps {
+        state = perform(state, step).await?;
+    }
+    Ok(())
 }
 
 /// Facts from one Agent record that affect inactive receiver retirement.
