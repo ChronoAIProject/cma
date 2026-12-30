@@ -88,14 +88,14 @@ pub fn stop_delete_parent_action(
 // Rule — CLAUDE.md §5, The database is the only authority. Within the initial
 // tracked Stop window use the admitted absolute deadline. Finality after that
 // window, and untracked effects, use the confirmed receiver custody deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_cutoff_rule(tracked, now_ms, operation_deadline_ms, custody_deadline_ms, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_agent_control_cutoff_rule(has_tracking, now_ms, operation_deadline_ms, custody_deadline_ms, result)))]
 pub fn stop_delete_cutoff(
-    tracked: bool,
+    has_tracking: bool,
     now_ms: i64,
     operation_deadline_ms: i64,
     custody_deadline_ms: i64,
 ) -> i64 {
-    if tracked && now_ms < operation_deadline_ms {
+    if has_tracking && now_ms < operation_deadline_ms {
         operation_deadline_ms
     } else {
         custody_deadline_ms

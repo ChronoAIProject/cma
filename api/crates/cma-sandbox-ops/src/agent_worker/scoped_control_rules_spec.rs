@@ -43,10 +43,10 @@ pub open spec fn scoped_agent_control_parent_rule(
 }
 
 pub open spec fn scoped_agent_control_cutoff_rule(
-    tracked: bool, now_ms: i64, operation_deadline_ms: i64, custody_deadline_ms: i64, result: i64,
+    has_tracking: bool, now_ms: i64, operation_deadline_ms: i64, custody_deadline_ms: i64, result: i64,
 ) -> bool {
-    (tracked && now_ms < operation_deadline_ms ==> result == operation_deadline_ms)
-        && (!tracked || now_ms >= operation_deadline_ms ==> result == custody_deadline_ms)
+    (has_tracking && now_ms < operation_deadline_ms ==> result == operation_deadline_ms)
+        && (!has_tracking || now_ms >= operation_deadline_ms ==> result == custody_deadline_ms)
 }
 
 pub open spec fn scoped_agent_control_context_rule(

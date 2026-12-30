@@ -1,5 +1,5 @@
 --- a/src/agent_worker/scoped_control_rules_spec.rs
 +++ b/src/agent_worker/scoped_control_rules_spec.rs
 @@ -49,1 +49,1 @@
--        && (!tracked || now_ms >= operation_deadline_ms ==> result == custody_deadline_ms)
-+        && (!tracked || now_ms > operation_deadline_ms ==> result == custody_deadline_ms)
+-        && (!has_tracking || now_ms >= operation_deadline_ms ==> result == custody_deadline_ms)
++        && (!has_tracking || now_ms > operation_deadline_ms ==> result == custody_deadline_ms)

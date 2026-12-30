@@ -43,8 +43,8 @@ pub fn check_scoped_agent_control_parent_rule(operation: AgentControlKind, works
     assert(delete == StopDeleteParent::AwaitQuiescence);
 }
 
-pub fn check_scoped_agent_control_cutoff_rule(tracked: bool, now: i64, deadline: i64, custody: i64) {
-    let cutoff = stop_delete_cutoff(tracked, now, deadline, custody);
+pub fn check_scoped_agent_control_cutoff_rule(has_tracking: bool, now: i64, deadline: i64, custody: i64) {
+    let cutoff = stop_delete_cutoff(has_tracking, now, deadline, custody);
     assert(now >= deadline ==> cutoff == custody); // checks scoped_agent_control_cutoff_rule with check_scoped_agent_control_cutoff_rule in scoped_agent_control::numbered_control_preserves_the_original_cutoff_boundary
     let initial = stop_delete_cutoff(true, 6, 7, 9);
     assert(initial == 7);
