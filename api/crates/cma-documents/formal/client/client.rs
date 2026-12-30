@@ -2632,8 +2632,10 @@ pub fn check_file_name_prefix(value: &str) {
     use crate::deliverable_reference_rules::file_name_prefix;
     let copied = file_name_prefix(value);
     let example = file_name_prefix("a/b");
-    reveal_strlit("a/b");
-    reveal_strlit("a_b");
+    proof {
+        reveal_strlit("a/b");
+        reveal_strlit("a_b");
+    }
     let ghost limit = vstd::utf8::encode_utf8(copied@).len();
     let ghost count = copied@.len() as int;
     let ghost next = if value@[count] == '/' || value@[count] == '\\'

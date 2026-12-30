@@ -208,6 +208,7 @@ pub fn file_name_fits(current: usize, next: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_name_prefix_result(value, result)))]
 pub(crate) fn file_name_prefix(value: &str) -> String {
     let mut result = String::new();
+    let mut bytes = 0usize;
     let mut chars = value.chars();
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost mut count = 0int; }
@@ -216,7 +217,8 @@ pub(crate) fn file_name_prefix(value: &str) -> String {
             0 <= count <= value@.len(),
             chars.remaining() == value@.skip(count),
             file_name_prefix_shape(value@, count, result@),
-            result.len() <= 150,
+            bytes == vstd::utf8::encode_utf8(result@).len(),
+            bytes <= 150,
         decreases chars.remaining().len()
     ))]
     loop {
@@ -231,7 +233,8 @@ pub(crate) fn file_name_prefix(value: &str) -> String {
             assert(chars.remaining() =~= value@.skip(count + 1));
         }
         let character = file_character(original);
-        if !file_name_fits(result.len(), character.len_utf8()) {
+        let width = character.len_utf8();
+        if !file_name_fits(bytes, width) {
             return result;
         }
         #[cfg(verus_keep_ghost)]
@@ -240,6 +243,7 @@ pub(crate) fn file_name_prefix(value: &str) -> String {
             vstd::utf8::encode_utf8_push(result@, character);
         }
         result.push(character);
+        bytes += width;
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! { count = count + 1; }
     }
