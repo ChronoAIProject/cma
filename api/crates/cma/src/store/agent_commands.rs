@@ -36,6 +36,7 @@ mod startup;
 #[cfg(test)]
 mod startup_tests;
 pub(in crate::store) mod targeted_control;
+#[path = "../../../cma-core-store/src/unclaimed_command_refusal.rs"]
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
