@@ -10,6 +10,8 @@ mod nyxid_github_cases;
 mod nyxid_handoff_cases;
 #[path = "nyxid_protocol.rs"]
 mod nyxid_protocol_cases;
+#[path = "nyxid_requirements.rs"]
+mod nyxid_requirements_cases;
 #[path = "policy_tests.rs"]
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]

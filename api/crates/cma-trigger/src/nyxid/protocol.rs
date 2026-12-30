@@ -209,14 +209,24 @@ pub fn selected_catalog_service<'a>(
 }
 
 pub fn requirement_state(service: &ServiceId, rows: &[UserServiceRow]) -> ServiceRequirementState {
+    observed_requirement(service, rows).0
+}
+
+// formal: blocked — Resolve the verified selection index to borrowed Serde row data through slice::get | nyxid_select_service and nyxid_listing_requirement_state | launch_requirements_probe_only_the_selected_usable_owner_row
+pub(super) fn observed_requirement<'a>(
+    service: &ServiceId,
+    rows: &'a [UserServiceRow],
+) -> (ServiceRequirementState, Option<&'a UserServiceRow>) {
     let selection = select(service, rows);
-    let selected = match selection {
-        NyxidServiceSelection::Selected(index) => {
-            rows.get(index).map(UserServiceRow::observed_requirement)
-        }
+    let row = match selection {
+        NyxidServiceSelection::Selected(index) => rows.get(index),
         _ => None,
     };
-    requirement(nyxid_listing_requirement_state(selection, selected))
+    let observed = row.map(UserServiceRow::observed_requirement);
+    (
+        requirement(nyxid_listing_requirement_state(selection, observed)),
+        row,
+    )
 }
 
 impl UserServiceRow {

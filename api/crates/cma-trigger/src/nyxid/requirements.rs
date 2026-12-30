@@ -8,12 +8,17 @@ use layer2_core::trigger_domain::{ServiceRequirement, ServiceRequirementState};
 use tokio::time::{timeout_at, Instant};
 
 use super::{
-    protocol::{requirement_state, selected_catalog_service, selected_service, UserServiceRow},
+    protocol::{observed_requirement, selected_catalog_service, UserServiceRow},
+    requirements_rules::{
+        nyxid_requirements_catalog_needed, nyxid_requirements_probe, nyxid_requirements_route,
+        NyxidRequirementBinding,
+    },
     unavailable, NyxidTransport, ServiceConnectionError, PROVIDER_UNAVAILABLE,
 };
 
 impl NyxidTransport<'_> {
     /// Read provider evidence for the selected owner within the original deadline.
+    // formal: blocked — Tokio deadline and awaited reqwest listing, catalog and key reads | nyxid_requirements_catalog_needed, nyxid_requirements_route and nyxid_requirements_probe | launch_requirements_use_catalog_only_for_missing_aliases; launch_requirements_probe_only_the_selected_usable_owner_row
     pub async fn requirements(
         &self,
         credential: &str,
@@ -30,33 +35,44 @@ impl NyxidTransport<'_> {
         // all share the remaining time.
         timeout_at(deadline, async {
             let rows = self.user_services(credential, Some(deadline)).await?;
-            let route_ids = if services.iter().any(|service| {
-                requirement_state(service, &rows) == ServiceRequirementState::Missing
-                    && rows.iter().any(|row| row.has_catalog_slug(service))
+            let bindings: Vec<_> = services
+                .iter()
+                .map(|service| (service, observed_requirement(service, &rows)))
+                .collect();
+            let route_ids = if bindings.iter().any(|(service, (state, _))| {
+                nyxid_requirements_catalog_needed(
+                    *state == ServiceRequirementState::Missing,
+                    rows.iter().any(|row| row.has_catalog_slug(service)),
+                )
             }) {
                 self.catalog_route_ids(credential, deadline).await?
             } else {
                 BTreeMap::new()
             };
             let mut checks = Vec::new();
-            let mut requirements = services
-                .iter()
+            let mut requirements = bindings
+                .into_iter()
                 .enumerate()
-                .map(|(index, service)| {
-                    let original = requirement_state(service, &rows);
-                    let row = if original == ServiceRequirementState::Missing {
-                        route_ids
-                            .get(service.as_str())
-                            .and_then(|catalog_id| selected_catalog_service(catalog_id, &rows))
-                    } else {
-                        selected_service(service, &rows)
-                    };
-                    let state = row.map_or(original, UserServiceRow::requirement_state);
-                    if let Some(row) = row.filter(|_| state == ServiceRequirementState::Satisfied) {
-                        let github = row.slug == "api-github"
-                            || service.as_str() == "api-github"
-                            || row.catalog_service_slug.as_deref() == Some("api-github");
-                        checks.push((index, row.id.clone(), row.slug.clone(), github));
+                .map(|(index, (service, (original, direct)))| {
+                    let route = nyxid_requirements_route(
+                        original == ServiceRequirementState::Missing,
+                        route_ids.get(service.as_str()).map(String::as_str),
+                    );
+                    let routed =
+                        route.and_then(|catalog_id| selected_catalog_service(catalog_id, &rows));
+                    let row = direct.or(routed);
+                    let state = routed.map_or(original, UserServiceRow::requirement_state);
+                    let binding = row.map(|row| NyxidRequirementBinding {
+                        id: &row.id,
+                        slug: &row.slug,
+                        catalog_slug: row.catalog_service_slug.as_deref(),
+                    });
+                    if let Some(probe) = nyxid_requirements_probe(
+                        service.as_str(),
+                        state == ServiceRequirementState::Satisfied,
+                        binding,
+                    ) {
+                        checks.push((index, probe));
                     }
                     ServiceRequirement {
                         service: service.clone(),
@@ -65,12 +81,17 @@ impl NyxidTransport<'_> {
                 })
                 .collect::<Vec<_>>();
             let verified = futures_util::stream::iter(checks)
-                .map(|(index, id, slug, github)| async move {
-                    Ok::<_, ServiceConnectionError>((
-                        index,
-                        self.credential_requirement(credential, &id, &slug, github, Some(deadline))
-                            .await?,
-                    ))
+                .map(|(index, probe)| async move {
+                    let state = self
+                        .credential_requirement(
+                            credential,
+                            probe.id,
+                            probe.slug,
+                            probe.github,
+                            Some(deadline),
+                        )
+                        .await?;
+                    Ok::<_, ServiceConnectionError>((index, state))
                 })
                 .buffer_unordered(4)
                 .collect::<Vec<_>>()

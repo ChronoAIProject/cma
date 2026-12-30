@@ -9,6 +9,7 @@ pub use handoff::HandoffService;
 pub mod protocol;
 pub mod read_retry;
 mod requirements;
+pub mod requirements_rules;
 pub mod response;
 mod transport;
 pub use transport::NyxidTransport;
