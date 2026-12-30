@@ -7,14 +7,14 @@ const PARK_RUNTIME_UPDATE: &str = "CHRONO_STAGING_PARK_RUNTIME_UPDATE_FOR_SANDBO
 const LOG_RECOVERY_REFUSAL: &str = "CHRONO_STAGING_LOG_RECOVERY_REFUSAL_FOR_SANDBOX";
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct StagingSandboxControls {
+pub struct StagingSandboxControls {
     pub open_reply_loss: Option<String>,
     pub park_runtime_update: Option<SandboxId>,
     pub log_recovery_refusal: Option<SandboxId>,
 }
 
 impl StagingSandboxControls {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         Ok(Self {

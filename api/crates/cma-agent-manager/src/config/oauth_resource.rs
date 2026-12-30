@@ -1,6 +1,6 @@
 //! Preserve the configured audience bytes for exact provider-evidence matching.
 
-pub(super) fn parse(value: Option<String>) -> Result<Option<String>, &'static str> {
+pub fn parse(value: Option<String>) -> Result<Option<String>, &'static str> {
     value
         .filter(|v| !v.is_empty())
         .map(|v| {

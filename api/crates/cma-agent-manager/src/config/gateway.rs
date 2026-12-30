@@ -1,6 +1,6 @@
 //! CMAEG management transport and its externally reachable callback origin.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GatewayConfig {
+pub struct GatewayConfig {
     pub base_url: String,
     pub public_url: String,
     pub public_api_url: String,
@@ -10,7 +10,7 @@ pub(crate) struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         let binding_preparation_enabled = match lookup("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED")?
@@ -52,7 +52,7 @@ impl GatewayConfig {
                     ("CHRONO_CMAEG_BASE_URL", &base_url),
                     ("CHRONO_CMAEG_PUBLIC_URL", &public_url),
                 ] {
-                    super::validate_origin(key, value)?;
+                    super::config_validation::validate_origin(key, value)?;
                 }
                 let public_api_url = match public_api {
                     Some(value) => validate_public_api_url(&value)?,

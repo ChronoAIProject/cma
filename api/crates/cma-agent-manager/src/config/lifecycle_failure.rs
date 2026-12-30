@@ -1,6 +1,6 @@
 const KEY: &str = "CHRONO_LIFECYCLE_FAILURE_METADATA_ENABLED";
 
-pub(super) fn enabled(
+pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     match lookup(KEY)?.as_deref() {

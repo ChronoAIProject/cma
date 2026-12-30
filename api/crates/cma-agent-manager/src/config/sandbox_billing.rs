@@ -1,7 +1,7 @@
 //! Optional NyxID prepaid Sandbox funding configuration.
 
 #[derive(Clone, Debug)]
-pub(crate) struct SandboxBillingConfig {
+pub struct SandboxBillingConfig {
     pub base_url: reqwest::Url,
     /// The environment variable name containing the credential. The secret is
     /// resolved only at request time and is never retained in configuration.
@@ -12,7 +12,7 @@ pub(crate) struct SandboxBillingConfig {
 }
 
 impl SandboxBillingConfig {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_NYXID_SANDBOX_BILLING_ENABLED")?.as_deref() {
@@ -25,7 +25,8 @@ impl SandboxBillingConfig {
                 "NyxID funding requires CHRONO_USAGE_BILLING_ENABLED=false (single emitter)".into(),
             );
         }
-        let base = super::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL")?;
+        let base =
+            super::config_validation::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL")?;
         let base_url =
             reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
                 "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL must be an HTTPS URL".to_string()
@@ -63,13 +64,14 @@ impl SandboxBillingConfig {
         };
         let credential_ref = if client_credentials.is_none() {
             let key = "CHRONO_NYXID_SANDBOX_BILLING_CREDENTIAL_REF";
-            let reference = super::required(lookup, key)?;
+            let reference = super::config_validation::required(lookup, key)?;
             validate_reference(key, &reference)?;
             reference
         } else {
             String::new()
         };
-        let producer_id = super::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID")?;
+        let producer_id =
+            super::config_validation::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID")?;
         if !uuid::Uuid::parse_str(&producer_id)
             .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == producer_id)
         {

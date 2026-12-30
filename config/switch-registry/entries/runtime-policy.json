@@ -7,7 +7,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "ActivityReadSampling"},
-      "read_sites": [{"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "ActivityReadSampling"}, {"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "switches"}, {"path": "api/crates/cma/src/config/activity.rs", "symbol": "sampling_enabled"}],
+      "read_sites": [{"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "ActivityReadSampling"}, {"path": "api/crates/cma-runtime-policy/src/registry.rs", "symbol": "switches"}, {"path": "api/crates/cma-agent-manager/src/config/activity.rs", "symbol": "sampling_enabled"}],
       "owner_role": "application",
       "lifecycle": "runtime",
       "supported_environments": ["development", "staging", "production"],

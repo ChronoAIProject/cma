@@ -1,11 +1,11 @@
 //! Explicit opt-in for an actor-authorized provisioning integration.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BotFatherConfig {
+pub struct BotFatherConfig {
     pub binding_id: String,
     pub username: String,
 }
 impl BotFatherConfig {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         let binding = lookup("CHRONO_BOT_FATHER_BINDING_ID")?.filter(|v| !v.is_empty());

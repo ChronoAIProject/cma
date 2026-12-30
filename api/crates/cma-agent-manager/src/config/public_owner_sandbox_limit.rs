@@ -4,7 +4,7 @@ const ENABLED: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT_ENABLED";
 const LIMIT: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT";
 const DEFAULT_LIMIT: NonZeroU16 = NonZeroU16::new(2).unwrap();
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<NonZeroU16>, String> {
     let enabled = super::features::flag(lookup, ENABLED)?;

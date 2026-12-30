@@ -3,18 +3,18 @@ const SWITCH: &str = "CHRONO_STAGING_SUGGESTION_CONTROL";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mode {
+pub enum Mode {
     PauseFirst,
     LateReady,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Target {
+pub struct Target {
     pub sandbox_id: String,
     pub agent_id: String,
 }
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<Target>, String> {
     let Some(value) = lookup(SWITCH)? else {

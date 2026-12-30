@@ -8,7 +8,7 @@ const MAX_SECONDS: u64 = 86_400;
 
 /// Unset keeps unbounded connections. A set value retires each connection for
 /// new requests after that age so long-lived clients rebalance across replicas.
-pub(super) fn max_age(
+pub fn max_age(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<Duration>, String> {
     let Some(raw) = lookup(KEY)? else {

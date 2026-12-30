@@ -13,7 +13,7 @@ struct ImageLists {
     managed: Option<String>,
 }
 
-pub(super) fn with_bundle(
+pub fn with_bundle(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
     let lists: ImageLists = match lookup(BUNDLE)? {

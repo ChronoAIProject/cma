@@ -1,7 +1,7 @@
 //! Use the indexed browser/subject join unless explicitly disabled.
 const KEY: &str = "CHRONO_AUTH_BROWSER_SESSION_JOIN_ENABLED";
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     match lookup(KEY)?.as_deref() {

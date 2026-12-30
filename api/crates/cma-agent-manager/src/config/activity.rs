@@ -1,25 +1,25 @@
 //! Request telemetry rollout is independent of durable audit recording.
 const KEY: &str = "CHRONO_ACTIVITY_ASYNC_ENABLED";
 
-pub(super) fn enabled(
+pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     boolean(KEY, lookup)
 }
 
-pub(super) fn sampling_enabled(
+pub fn sampling_enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     boolean("CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED", lookup)
 }
 
-pub(super) fn ingress_audit_enabled(
+pub fn ingress_audit_enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     boolean("CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED", lookup)
 }
 
-pub(super) fn gateway_audit_subject(
+pub fn gateway_audit_subject(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<layer2_core::SubjectId>, String> {
     let Some(subject) = lookup("CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT")? else {

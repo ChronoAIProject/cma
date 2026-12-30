@@ -1,19 +1,19 @@
 //! Explicit provider bindings whose native tool transport may use the CMA relay.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ProviderToolRelay {
+pub struct ProviderToolRelay {
     pub bindings: Vec<String>,
     pub from_endpoint: String,
     pub upstream: String,
 }
 
 impl ProviderToolRelay {
-    pub(crate) fn applies(&self, binding: &str, endpoint: &str) -> bool {
+    pub fn applies(&self, binding: &str, endpoint: &str) -> bool {
         self.from_endpoint == endpoint && self.bindings.iter().any(|id| id == binding)
     }
 }
 
-pub(super) fn parse(
+pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     public_origin: &str,
 ) -> Result<Option<ProviderToolRelay>, String> {
@@ -25,7 +25,10 @@ pub(super) fn parse(
         return Ok(None);
     };
     let mut config: ProviderToolRelay = serde_json::from_str(&raw).map_err(|_| invalid())?;
-    let origin = super::parse_canonical_https_origin("CHRONO_PROVIDER_TOOL_RELAY", public_origin)?;
+    let origin = super::config_validation::parse_canonical_https_origin(
+        "CHRONO_PROVIDER_TOOL_RELAY",
+        public_origin,
+    )?;
     let from = url::Url::parse(&config.from_endpoint).map_err(|_| invalid())?;
     if from.scheme() != "https"
         || from.host_str().is_none()

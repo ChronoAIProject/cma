@@ -1,13 +1,13 @@
 //! Optional export to the billing provider already used by NyxID.
 #[derive(Clone)]
-pub(crate) struct UsageBillingConfig {
+pub struct UsageBillingConfig {
     pub api_url: reqwest::Url,
     pub api_key: zeroize::Zeroizing<String>,
     pub plan_code: String,
 }
 
 impl UsageBillingConfig {
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref() {
@@ -15,7 +15,7 @@ impl UsageBillingConfig {
             Some("true") => {}
             _ => return Err("CHRONO_USAGE_BILLING_ENABLED must be true or false".into()),
         }
-        let base = super::required(lookup, "CHRONO_USAGE_LAGO_API_URL")?;
+        let base = super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_API_URL")?;
         let api_url =
             reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
@@ -34,7 +34,7 @@ impl UsageBillingConfig {
                     .into(),
             );
         }
-        let plan_code = super::required(lookup, "CHRONO_USAGE_LAGO_PLAN_CODE")?;
+        let plan_code = super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_PLAN_CODE")?;
         if plan_code.len() > 128
             || !plan_code
                 .bytes()
@@ -44,7 +44,8 @@ impl UsageBillingConfig {
         }
         Ok(Some(Self {
             api_url,
-            api_key: super::required(lookup, "CHRONO_USAGE_LAGO_API_KEY")?.into(),
+            api_key: super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_API_KEY")?
+                .into(),
             plan_code,
         }))
     }

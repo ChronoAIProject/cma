@@ -1,6 +1,6 @@
 //! A deployment ceiling is opt-in; no guessed cluster capacity is enabled.
 
-pub(super) fn from_lookup(
+pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<u16, String> {
     const KEY: &str = "CHRONO_SANDBOX_GLOBAL_LIMIT";
