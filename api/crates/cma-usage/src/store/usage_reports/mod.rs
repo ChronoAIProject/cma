@@ -1,5 +1,5 @@
 mod admission;
-pub use admission::{Admission, AdmissionBudget, AdmissionRequest, CONTROL, JOBS};
+pub use admission::{Admission, AdmissionRequest, CONTROL, JOBS};
 mod chart_encoding;
 mod chart_projections;
 mod charts;

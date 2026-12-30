@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -41,3 +41,3 @@
+ ) -> ReportReuse {
+-    if matches!(read, ReportRead::ByQuery) && failed {
++    if matches!(read, ReportRead::ById) && failed {
+         return ReportReuse::Unavailable;

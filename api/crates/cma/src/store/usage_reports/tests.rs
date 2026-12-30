@@ -115,6 +115,50 @@ async fn metrics_admission_coalesces_and_enforces_tenant_and_shared_queue_limits
         store.submit(scope("ninth", true), query, at).await,
         Err(MetricsError::Busy)
     ));
+    let hash = query_hash(&a.scope, &a.query, at / 60).unwrap();
+    let reuse = store
+        .admit_new(a.scope.clone(), a.query.clone(), at, hash.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(reuse.report_id, a.report_id);
+
+    let jobs = store.collection(JOBS);
+    let id = doc! {"_id": &a.report_id};
+    jobs.update_one(id.clone(), doc! {"$set": {"retire_after": "legacy"}})
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .report(&a.scope, &a.report_id, at)
+            .await
+            .unwrap()
+            .report_id,
+        a.report_id
+    );
+    jobs.update_one(
+        id.clone(),
+        doc! {"$set": {"record.status": "failed", "retire_after": at as i64}},
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        store.report(&a.scope, &a.report_id, at).await,
+        Err(MetricsError::Expired)
+    ));
+
+    jobs.update_one(id, doc! {"$set": {"state": "retired"}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.persistence.read_admitted_report(&hash, at).await,
+        Err(MetricsError::Unavailable)
+    ));
+    assert!(matches!(
+        store
+            .admit_new(a.scope.clone(), a.query.clone(), at, hash, None)
+            .await,
+        Err(MetricsError::Unavailable)
+    ));
     store.db.drop().await.unwrap();
 }
 #[tokio::test]

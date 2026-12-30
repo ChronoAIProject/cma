@@ -18,6 +18,7 @@ mod allocated_custody;
 mod completeness_publication;
 #[cfg(feature = "reporting")]
 mod measured_usage;
+mod report_admission;
 mod report_query_validation;
 mod report_authority;
 #[cfg(feature = "reporting")]

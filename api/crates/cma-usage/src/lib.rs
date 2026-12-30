@@ -24,6 +24,8 @@ pub mod capacity_bounds;
 pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;
+pub mod report_admission_rules;
+pub use report_admission_rules::AdmissionBudget;
 pub mod report_authority_rules;
 #[allow(dead_code)]
 mod report_chunk_rules;
@@ -74,8 +76,8 @@ pub use store::usage_reports::{
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, chart_documents,
     control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
     read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline, unavailable,
-    validate_owner_page, Admission, AdmissionBudget, AdmissionRequest, ProjectionBatch,
-    ProjectionManifest, TotalProjection, CONTROL, JOBS,
+    validate_owner_page, Admission, AdmissionRequest, ProjectionBatch, ProjectionManifest,
+    TotalProjection, CONTROL, JOBS,
 };
 
 #[cfg(feature = "reporting")]

@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -13,3 +13,3 @@
+     match result {
+-        ReportReuse::Expired => expired,
++        ReportReuse::Expired => expired || (read is ByQuery && failed && deadline_passed),
+         ReportReuse::Unavailable => !expired && failed,

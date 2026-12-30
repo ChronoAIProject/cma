@@ -1,5 +1,6 @@
 //! Scope-bound retained report and membership reads.
 use super::{decode, unavailable, JOBS};
+use crate::report_admission_rules::{report_reuse, ReportRead, ReportReuse};
 use crate::sandbox_metrics::{MetricsError, Report, ReportStatus, Result, Scope};
 use crate::{pool::DB_DEADLINE, ReportingStore};
 use futures_util::TryStreamExt;
@@ -7,6 +8,29 @@ use mongodb::{
     bson::{doc, Document},
     Collection,
 };
+
+// formal: core — BSON supplies the stored state and optional retirement deadline. report_reuse fixes the refusal priority for each access path. | report_admission::ordinary_report_preserves_reuse_and_reservation_priority
+pub(super) fn check_reuse(
+    report: &Report,
+    job: &Document,
+    at: u64,
+    read: ReportRead,
+) -> Result<()> {
+    let retired = matches!(job.get_str("state"), Ok("retired" | "view_retired"));
+    let decision = report_reuse(
+        read,
+        report.status == ReportStatus::Failed,
+        retired,
+        report.expires_at,
+        at,
+        job.get_i64("retire_after").ok(),
+    );
+    match decision {
+        ReportReuse::Reuse => Ok(()),
+        ReportReuse::Expired => Err(MetricsError::Expired),
+        ReportReuse::Unavailable => Err(MetricsError::Unavailable),
+    }
+}
 
 impl ReportingStore {
     pub async fn read_report(&self, scope: &Scope, id: &str, at: u64) -> Result<Report> {
@@ -18,16 +42,7 @@ impl ReportingStore {
             .map_err(unavailable)?
             .ok_or(MetricsError::NotFound)?;
         let report: Report = decode(&d)?;
-        if report.expires_at <= at
-            || matches!(d.get_str("state"), Ok("retired" | "view_retired"))
-            || d.get_i64("retire_after")
-                .is_ok_and(|until| until <= at as i64)
-        {
-            return Err(MetricsError::Expired);
-        }
-        if report.status == ReportStatus::Failed {
-            return Err(MetricsError::Unavailable);
-        }
+        check_reuse(&report, &d, at, ReportRead::ById)?;
         Ok(report)
     }
 
@@ -40,14 +55,7 @@ impl ReportingStore {
             .map_err(unavailable)?
         {
             let report: Report = decode(&d)?;
-            if report.status == ReportStatus::Failed {
-                return Err(MetricsError::Unavailable);
-            }
-            if report.expires_at <= at
-                || matches!(d.get_str("state"), Ok("retired" | "view_retired"))
-            {
-                return Err(MetricsError::Expired);
-            }
+            check_reuse(&report, &d, at, ReportRead::ByQuery)?;
             return Ok(Some(report));
         }
         Ok(None)

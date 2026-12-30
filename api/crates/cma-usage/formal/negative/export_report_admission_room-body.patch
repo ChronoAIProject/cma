@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -69,3 +69,3 @@
+         && report_reservation_room(tenant, budget.tenant_bytes, budget.report_bytes)
+-        && queued < budget.queue
++        && queued <= budget.queue
+ }

@@ -7,8 +7,10 @@ pub open spec fn report_row_status_rule(override_status: Option<&str>, lifecycle
         RowLifecycleStatus::Unavailable => result@ == "unavailable"@,
         RowLifecycleStatus::Authoritative { parked, status } => {
             &&& (parked ==> result@ == "failed"@)
-            &&& (!parked && status.is_none() ==> result@ == stored@)
-            &&& (!parked && status matches Some(status) ==> result@ == status@)
+            &&& (!parked ==> match status {
+                Some(status) => result@ == status@,
+                None => result@ == stored@,
+            })
         },
     })
 }

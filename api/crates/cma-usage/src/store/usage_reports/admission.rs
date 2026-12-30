@@ -1,5 +1,6 @@
 //! Persist report admission under the supplied transaction and budget.
-use super::{decode, encode};
+use super::{decode, encode, reports::check_reuse};
+use crate::report_admission_rules::{report_admission_room, AdmissionBudget, ReportRead};
 use crate::sandbox_metrics::{
     MetricsError, Report, ReportQuery, ReportStatus, Scope, FINALIZATION_DELAY_SECONDS,
     REPORT_TTL_SECONDS,
@@ -12,13 +13,6 @@ use mongodb::{
 
 pub const JOBS: &str = "sandbox_usage_reports";
 pub const CONTROL: &str = "sandbox_usage_report_control";
-
-pub struct AdmissionBudget {
-    pub global_bytes: i64,
-    pub tenant_bytes: i64,
-    pub report_bytes: i64,
-    pub queue: u64,
-}
 
 pub struct AdmissionRequest<'a> {
     pub scope: &'a Scope,
@@ -66,14 +60,7 @@ impl ReportingStore {
                 .map_err(tx::mongo)?
             {
                 let report: Report = decode(&existing)?;
-                if report.status == ReportStatus::Failed {
-                    return Err(MetricsError::Unavailable.into());
-                }
-                if report.expires_at <= at
-                    || matches!(existing.get_str("state"), Ok("retired" | "view_retired"))
-                {
-                    return Err(MetricsError::Expired.into());
-                }
+                check_reuse(&report, &existing, at, ReportRead::ByQuery)?;
                 return Ok(Admission {
                     report,
                     reservation: None,
@@ -147,10 +134,7 @@ impl ReportingStore {
             .session(&mut *session)
             .await
             .map_err(tx::mongo)?;
-        if global > request.budget.global_bytes - request.budget.report_bytes
-            || tenant > request.budget.tenant_bytes - request.budget.report_bytes
-            || queued >= request.budget.queue
-        {
+        if !report_admission_room(&request.budget, global, tenant, queued) {
             tracing::warn!(
                 target: "cma::store::usage_reports::admission",
                 global_bytes = global,
