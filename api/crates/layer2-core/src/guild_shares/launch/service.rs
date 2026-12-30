@@ -84,6 +84,9 @@ impl GuildLaunchGrantService {
         if request_key.is_empty() || request_key.len() > MAX_KEY_BYTES {
             return Err(GuildLaunchError::Invalid("invalid request key"));
         }
+        self.shares
+            .check_grant_origin(&caller.subject, &share.current_agent_id)
+            .await?;
         let key = crate::document_artifacts::digest(request_key.as_bytes());
         let now = self.now().await?;
         if let Some(existing) = self.store.for_key(share_id, &key).await? {

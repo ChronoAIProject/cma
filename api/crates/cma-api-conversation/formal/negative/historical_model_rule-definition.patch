@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -246,3 +246,3 @@
+         match row {
+-            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: false },
++            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: true },
+             ModelRow::Turn { sequence, turn_sequence, model } if sequence == turn && turn_sequence == turn => {

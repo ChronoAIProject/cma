@@ -63,6 +63,7 @@ impl SandboxResourceReader for NoResources {
 }
 pub(in crate::agent_manager::relay) fn auth(subject: &str) -> Arc<crate::auth::AuthState> {
     crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: subject.into(),
         },

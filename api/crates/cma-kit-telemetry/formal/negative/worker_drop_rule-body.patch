@@ -1,0 +1,7 @@
+--- a/src/worker/observation.rs
++++ b/src/worker/observation.rs
+@@ -66,3 +66,3 @@
+         GaugeEvent::ClearQueued,
+-        GaugeEvent::ClearActive,
++        GaugeEvent::Heartbeat,
+     ]

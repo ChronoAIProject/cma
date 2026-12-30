@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -190,3 +190,3 @@
+         if self.active.image.as_str() != image || self.active.revision != active_revision {
+-            return Err(Refusal::Stale);
++            return Err(Refusal::Invalid);
+         }

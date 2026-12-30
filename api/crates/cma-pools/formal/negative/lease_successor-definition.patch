@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -60,3 +60,3 @@
+     match r {
+-        None => refused,
++        None => refused || kind is ResizePool,
+         Some(next) => !refused && lease_identity(&next) == (id@, kind, (last+1) as u64, None)

@@ -1,0 +1,8 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -172,5 +172,4 @@
+ pub open spec fn numbered_binding_result(work_fence: u64, lease: &ActiveOpLease, result: NumberedBinding) -> bool {
+     result.work_fence == work_fence
+-        && result.write_fence == cma_sandbox_domain::lease::lease_facts(lease).2
+         && cma_sandbox_domain::lease::lease_origin_rule(lease, result.origin)
+ }

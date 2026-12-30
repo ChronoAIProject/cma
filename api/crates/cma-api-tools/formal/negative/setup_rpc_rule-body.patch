@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -312,3 +312,3 @@
+     if method == "notifications/initialized" {
+-        if !notification_params || id.is_some() {
++        if !notification_params {
+             return SetupRpc::InvalidNotification(id);

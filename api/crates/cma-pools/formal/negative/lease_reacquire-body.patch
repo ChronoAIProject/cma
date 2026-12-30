@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease.rs
++++ b/src/warm_pool/lease.rs
+@@ -157,3 +157,3 @@
+     pub fn reacquire_expired(&self, now_ms: i64) -> Option<Self> {
+-        if now_ms < self.lease_until_ms || self.owner_member.is_empty() {
++        if now_ms <= self.lease_until_ms || self.owner_member.is_empty() {
+             return None;

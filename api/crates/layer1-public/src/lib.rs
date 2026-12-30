@@ -1,12 +1,28 @@
 //! Public-boundary foundations retained while the resource APIs are rebuilt.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod a2a;
 #[cfg(not(test))]
 pub use cma_api_rest::agent_page;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/agent_page.rs"]
 pub mod agent_page;
+#[cfg(not(test))]
+pub use cma_api_conversation::agent_v2;
+#[cfg(test)]
+#[path = "../../cma-api-conversation/src/agent_v2/mod.rs"]
 pub mod agent_v2;
+#[cfg(test)]
+#[path = "../../cma-api-conversation/src/decimal_cursor.rs"]
+mod decimal_cursor;
+#[cfg(test)]
+#[path = "../../cma-api-conversation/src/replay_rules.rs"]
+mod replay_rules;
+#[cfg(not(test))]
+pub use cma_api_conversation::agui;
+#[cfg(test)]
+#[path = "../../cma-api-conversation/src/agui/mod.rs"]
 pub mod agui;
 #[cfg(not(test))]
 pub use cma_api_rest::auth;
@@ -23,19 +39,15 @@ pub use cma_api_rest::desktop_telemetry;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
-#[cfg(not(test))]
-use cma_api_rest::durable_recovery;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/durable_recovery.rs"]
 mod durable_recovery;
 pub mod mcp;
-#[cfg(not(test))]
-use cma_api_rest::model_budget_problem;
+#[cfg(test)]
+mod mcp_deliverable_tests;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_budget_problem.rs"]
 mod model_budget_problem;
-#[cfg(not(test))]
-use cma_api_rest::model_funding_problem;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_funding_problem.rs"]
 mod model_funding_problem;
@@ -50,6 +62,10 @@ use cma_api_rest::resource_auth;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/resource_auth.rs"]
 mod resource_auth;
+#[cfg(not(test))]
+pub use cma_api_conversation::responses;
+#[cfg(test)]
+#[path = "../../cma-api-conversation/src/responses/mod.rs"]
 pub mod responses;
 #[cfg(not(test))]
 pub mod rest;
@@ -85,6 +101,12 @@ mod observation_test_support;
 #[path = "../../cma-api-rest/src/model_funding_problem_tests.rs"]
 mod model_funding_problem_tests;
 
+const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRenderer {
+    document: rest::problem_document,
+    response: rest::problem_response,
+};
+
+#[cfg(test)]
 use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, ResponseBinding};
 
 #[cfg(test)]

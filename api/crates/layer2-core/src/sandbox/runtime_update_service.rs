@@ -70,11 +70,10 @@ impl SandboxRuntimeUpdateService {
     }
 
     pub fn latest_version_for(&self, sandbox: &Sandbox) -> Option<String> {
-        sandbox
+        let lane = sandbox
             .managed_runtime_lane()
-            .unwrap_or(ReleasedLane::Agent)
-            .version_in(&self.released.snapshot())
-            .map(str::to_owned)
+            .unwrap_or(ReleasedLane::Agent);
+        crate::released_runtime::version_in(lane, &self.released.snapshot()).map(str::to_owned)
     }
 
     pub fn target_is_qualified(&self, sandbox: &Sandbox, target: &str) -> bool {
@@ -293,7 +292,7 @@ impl SandboxRuntimeUpdateService {
             if sandbox.requires_retained_runtime_transition() || scoped_explicit_retry(&sandbox) {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
-            let latest = lane.version_in(&released).unwrap_or_default();
+            let latest = crate::released_runtime::version_in(lane, &released).unwrap_or_default();
             let pinned = sandbox
                 .open_runtime_update_request()
                 .is_some_and(|request| {

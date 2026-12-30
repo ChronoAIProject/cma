@@ -4,6 +4,7 @@ include!("pressure_spec.rs");
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 pub(crate) mod machine;
+pub(crate) mod timestamps;
 use machine::{EpisodeTransition, Input, Phase, Reading, Stamp};
 
 /// When a runtime's memory counts as being under pressure, and when it stops.
@@ -105,7 +106,7 @@ impl Default for MemoryPressurePolicy {
     /// The shipped signal requires five entry samples, fifteen exit samples,
     /// and a 120-second floor. At a two-second cadence an episode therefore
     /// takes at least 160 seconds to open, settle, and close.
-    // Projection — The default policy documentation specifies five entry and fifteen exit readings and a 120 second floor.
+    // Rule — The default policy documentation specifies five entry and fifteen exit readings and a 120 second floor.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures shipped(r)))]
     fn default() -> Self {
         Self::new(800, 700, 5, 15, 120).expect("the shipped pressure policy is valid")
@@ -269,60 +270,22 @@ pub enum CpuPressureTransition {
     },
 }
 
-impl<T> Phase<T> {
-    // formal: blocked — Convert the opening time only for an open phase and the settling time only when present.
-    fn map_times<U>(self, opened: impl FnOnce(T) -> U, since: impl FnOnce(T) -> U) -> Phase<U> {
-        match self {
-            Self::Quiet { above } => Phase::Quiet { above },
-            Self::Open {
-                opened_at,
-                limit,
-                peak_permille,
-                peak,
-                below,
-                returning,
-                settling_since,
-            } => Phase::Open {
-                opened_at: opened(opened_at),
-                limit,
-                peak_permille,
-                peak,
-                below,
-                returning,
-                settling_since: settling_since.map(since),
-            },
-        }
-    }
-}
-
 impl Phase<Instant> {
     // Subtract before rounding. A backwards reading contributes zero elapsed time.
-    // formal: blocked — Compute whole elapsed seconds for saved timestamps, using zero for backwards readings.
+    // formal: core — Compute whole elapsed seconds for saved timestamps, using zero for backwards readings. | pressure::machine::Phase::map_times
     pub(crate) fn elapsed(self, at: Instant) -> Phase<u64> {
         let seconds = |t| at.duration_since(t).as_secs();
         self.map_times(seconds, seconds)
     }
 
-    // formal: blocked — Resolve Keep and Now against prior opening and settling times, and install the next phase.
+    // formal: core — Resolve Keep and Now against prior opening and settling times, and install the next phase. | pressure::timestamps::install_timestamps
     pub(crate) fn install(&mut self, next: Phase<Stamp>, at: Instant) {
-        let (opened, since) = match *self {
-            Self::Quiet { .. } => (at, at),
-            Self::Open {
-                opened_at,
-                settling_since,
-                ..
-            } => (opened_at, settling_since.unwrap_or(at)),
-        };
-        let stamp = |action, previous| match action {
-            Stamp::Keep => previous,
-            Stamp::Now => at,
-        };
-        *self = next.map_times(|t| stamp(t, opened), |t| stamp(t, since));
+        *self = timestamps::install_timestamps(*self, next, at);
     }
 }
 
 impl MemoryPressure {
-    // formal: no decision — Copy byte counts and convert the sample clock.
+    // formal: core — Copy byte counts and convert the sample clock. | pressure::machine::Phase::map_times
     pub(crate) fn reading(&self, sample: &PressureSample, policy: &MemoryPressurePolicy) -> Input {
         Input::Read(
             self.phase.elapsed(sample.at),
@@ -336,7 +299,7 @@ impl MemoryPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
-    // formal: blocked — Fold a memory reading, install its phase, and return only the memory edge.
+    // formal: core — Fold a memory reading, install its phase, and return only the memory edge. | pressure::machine::step
     pub fn evaluate(
         &mut self,
         sample: &PressureSample,
@@ -348,7 +311,7 @@ impl MemoryPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
-    // formal: blocked — Stop the memory fold at the given instant, reset its phase, and return any close edge.
+    // formal: core — Stop the memory fold at the given instant, reset its phase, and return any close edge. | pressure::machine::stop
     pub fn abandon(&mut self, at: Instant) -> Option<PressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);
@@ -357,7 +320,7 @@ impl MemoryPressure {
 }
 
 impl CpuPressure {
-    // formal: no decision — Widen the processor amounts and convert the sample clock.
+    // formal: core — Widen the processor amounts and convert the sample clock. | pressure::machine::Phase::map_times
     pub(crate) fn reading(&self, sample: &CpuPressureSample, policy: &CpuPressurePolicy) -> Input {
         Input::Read(
             self.phase.elapsed(sample.at),
@@ -371,7 +334,7 @@ impl CpuPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
-    // formal: blocked — Fold a CPU reading, install its phase, and return only the CPU edge.
+    // formal: core — Fold a CPU reading, install its phase, and return only the CPU edge. | pressure::machine::step
     pub fn evaluate(
         &mut self,
         sample: &CpuPressureSample,
@@ -383,7 +346,7 @@ impl CpuPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
-    // formal: blocked — Stop the CPU fold at the given instant, reset its phase, and return any close edge.
+    // formal: core — Stop the CPU fold at the given instant, reset its phase, and return any close edge. | pressure::machine::stop
     pub fn abandon(&mut self, at: Instant) -> Option<CpuPressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);
@@ -414,5 +377,62 @@ fn cpu_transition(transition: EpisodeTransition) -> CpuPressureTransition {
             peak_permille,
             duration_seconds,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Phase;
+    use std::cell::RefCell;
+
+    #[test]
+    fn map_times_calls_only_present_fields_in_order() {
+        let open = |settling_since| Phase::Open {
+            opened_at: Box::new(31),
+            limit: 101,
+            peak_permille: 844,
+            peak: 83,
+            below: 2,
+            returning: 1,
+            settling_since,
+        };
+        for (phase, expected_calls, expected_times) in [
+            (Phase::Quiet { above: 9 }, &[][..], (None, None)),
+            (open(None), &[("opening", 31)][..], (Some("open"), None)),
+            (
+                open(Some(Box::new(57))),
+                &[("opening", 31), ("settling", 57)][..],
+                (Some("open"), Some("timer")),
+            ),
+        ] {
+            let calls = RefCell::new(Vec::new());
+            // Returning these owned strings makes both callbacks FnOnce-only.
+            let opening = String::from("open");
+            let settling = String::from("timer");
+            let converted = phase.map_times(
+                |at| {
+                    calls.borrow_mut().push(("opening", *at));
+                    opening
+                },
+                |at| {
+                    calls.borrow_mut().push(("settling", *at));
+                    settling
+                },
+            );
+
+            assert_eq!(calls.into_inner().as_slice(), expected_calls);
+            let times = match converted {
+                Phase::Quiet { above } => {
+                    assert_eq!(above, 9);
+                    (None, None)
+                }
+                Phase::Open {
+                    opened_at,
+                    settling_since,
+                    ..
+                } => (Some(opened_at), settling_since),
+            };
+            assert_eq!((times.0.as_deref(), times.1.as_deref()), expected_times);
+        }
     }
 }

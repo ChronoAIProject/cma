@@ -3,6 +3,8 @@ use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::{Authorization, SubjectId};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[path = "agent_access_tests/proxy_approval.rs"]
+mod proxy_approval;
 #[path = "agent_access_tests/tenant_isolation.rs"]
 mod tenant_isolation;
 
@@ -107,6 +109,7 @@ impl BrowserCookie {
             .await
             .unwrap();
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture-client".into(),
@@ -283,7 +286,7 @@ async fn mongo_access_service_requires_current_retained_owner_authority_and_stor
             service
                 .approve(
                     &denied,
-                    "owner-fixture-credential",
+                    ApprovalCredential::Credential("owner-fixture-credential"),
                     &record.requester.agent_id,
                     &record.id,
                     services.clone(),
@@ -299,7 +302,7 @@ async fn mongo_access_service_requires_current_retained_owner_authority_and_stor
         service
             .approve(
                 &context,
-                "owner-fixture-credential",
+                ApprovalCredential::Credential("owner-fixture-credential"),
                 &record.requester.agent_id,
                 &record.id,
                 services.clone(),
@@ -313,7 +316,7 @@ async fn mongo_access_service_requires_current_retained_owner_authority_and_stor
         service
             .approve(
                 &context,
-                "independent-or-runtime-credential",
+                ApprovalCredential::Credential("independent-or-runtime-credential"),
                 &record.requester.agent_id,
                 &record.id,
                 services.clone(),
@@ -326,7 +329,7 @@ async fn mongo_access_service_requires_current_retained_owner_authority_and_stor
         service
             .approve(
                 &context,
-                "owner-fixture-credential",
+                ApprovalCredential::Credential("owner-fixture-credential"),
                 &record.requester.agent_id,
                 &record.id,
                 vec!["github".into()],
@@ -338,7 +341,7 @@ async fn mongo_access_service_requires_current_retained_owner_authority_and_stor
     let approved = service
         .approve(
             &context,
-            "owner-fixture-credential",
+            ApprovalCredential::Credential("owner-fixture-credential"),
             &record.requester.agent_id,
             &record.id,
             services,

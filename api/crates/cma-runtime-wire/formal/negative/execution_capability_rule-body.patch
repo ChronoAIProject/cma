@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/input_checks.rs
++++ b/src/resource_execution_protocol/input_checks.rs
+@@ -124,3 +124,3 @@
+         | ExecutionOperation::Steer => prompt,
+-        ExecutionOperation::PermissionAnswer => approval,
++        ExecutionOperation::PermissionAnswer => agent,
+         ExecutionOperation::Configure | ExecutionOperation::ContextChange => agent,

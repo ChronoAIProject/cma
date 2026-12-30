@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -104,3 +104,3 @@
+     &&& lane.lane == kind && lane.status is Active
+-    &&& super::model::lane_shard(kind,lane.shard_id) && lane.release_seq == 0
++    &&& super::model::lane_shard(kind,lane.shard_id) && (lane.release_seq == 0 || lane.release_seq == 1)
+     &&& lane.active_image.is_none() && lane.active_default_pool_id.is_none()

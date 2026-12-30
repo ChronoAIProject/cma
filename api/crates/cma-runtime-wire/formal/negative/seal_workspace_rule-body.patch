@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -44,3 +44,3 @@
+ pub fn seal_workspace(mut request: WorkspaceRequest, digest: String) -> WorkspaceRequest {
+-    request.request_sha256 = digest;
++    request.request_sha256 = String::new();
+     request

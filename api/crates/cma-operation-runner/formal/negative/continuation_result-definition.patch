@@ -1,0 +1,7 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn continuation_result(len: usize, limit: u16, result: bool) -> bool {
+-    result == (limit > 0 && len as int == limit as int)
++    !result || result == (limit > 0 && len as int == limit as int)
+ }

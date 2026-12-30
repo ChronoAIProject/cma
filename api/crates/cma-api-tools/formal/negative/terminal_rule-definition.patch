@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -114,3 +114,3 @@
+         match read {
+-            Err(error) => Err(error),
++            Err(_) => Ok(TerminalUnsupported),
+             Ok(_) => Ok(TerminalUnsupported),

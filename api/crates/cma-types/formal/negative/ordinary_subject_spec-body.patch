@@ -1,0 +1,9 @@
+--- a/src/resource_access/identity.rs
++++ b/src/resource_access/identity.rs
+@@ -69,5 +69,5 @@
+             None => None,
+         };
+-        if ordinary(kind, trimmed, facts) {
++        if !ordinary(kind, trimmed, facts) {
+             subject
+         } else {

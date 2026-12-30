@@ -1,0 +1,8 @@
+--- a/src/transaction.rs
++++ b/src/transaction.rs
+@@ -147,2 +147,5 @@
+ pub fn finish_claim<T, E>(claim: StagedClaim<T>, commit: Commit<E>) -> Result<Option<T>, E> {
++    if let Commit::Unknown(_) = commit {
++        return Ok(Some(claim.workspace));
++    }
+     match grant(commit) {

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashSet};
 
-use crate::rest::openapi::operation_id;
 use super::*;
+use crate::rest::openapi::operation_id;
 
 #[test]
 fn usage_and_agent_pagination_document_runtime_limits_and_problem_responses() {
@@ -490,3 +490,20 @@ mod trigger_schemas;
 
 #[path = "tests/access_contract.rs"]
 mod access_contract;
+
+#[test]
+fn approval_origin_guidance_covers_all_answer_routes() {
+    let document = serde_json::to_value(document()).unwrap();
+    for path in [
+        "/api/v1/agents/{id}/approvals/{request_id}",
+        "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
+        "/api/v1/agui/run",
+    ] {
+        let description = document["paths"][path]["post"]["responses"]["403"]["description"]
+            .as_str()
+            .expect(path);
+        for required in ["approval_requires_external_caller", "owner", "outside"] {
+            assert!(description.contains(required), "{path} needs {required}");
+        }
+    }
+}

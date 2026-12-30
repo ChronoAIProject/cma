@@ -1,0 +1,7 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -37,3 +37,3 @@
+     let b = right.spec_bytes();
+-    result == (a.len() == b.len() && ascii_prefix(a, b, a.len() as int))
++    result == (a.len() == b.len() && !ascii_prefix(a, b, a.len() as int))
+ }

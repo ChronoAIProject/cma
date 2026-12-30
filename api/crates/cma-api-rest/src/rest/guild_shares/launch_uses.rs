@@ -89,7 +89,7 @@ pub(crate) struct GuildLaunchUsePage {
     responses((status = 200, body = GuildLaunchUsePage),
         (status = 400, description = "Invalid page request", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share or grant for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
 pub(crate) async fn list(

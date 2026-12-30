@@ -10,16 +10,15 @@ use axum::{
 };
 use layer2_core::account_deletion::{
     AccountDeletionError, AccountDeletionId, AccountDeletionService, AccountDeletionStatus,
-    ErasureStep, OwnerSessionAuthority, Receipt, StepProgress,
+    AccountReadAuthority, ErasureStep, OwnerSessionAuthority, Receipt, StepProgress,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::idempotency::{IdempotencyKey, RequestBody};
 use crate::{
-    account_deletion_acknowledged, account_deletion_authority, account_deletion_problem_metadata,
-    plan_account_deletion, AccountDeletionAdmissionError, AccountDeletionAuthority,
-    AccountDeletionRefusal, AuthMethod, AuthenticatedCaller,
+    account_deletion_acknowledged, account_deletion_problem_metadata, plan_account_deletion,
+    AccountDeletionAdmissionError, AccountDeletionRefusal, AuthMethod, AuthenticatedCaller,
 };
 
 pub fn account_deletion_router(service: Arc<AccountDeletionService>) -> Router {
@@ -160,24 +159,41 @@ async fn request(
     }
 }
 
+/// Only account GET handlers consume this proof. Binding keys never have
+/// personal authority, even if another extension is present.
+pub(super) struct AccountReader(pub Option<AccountReadAuthority>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AccountReader {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let extensions = &parts.extensions;
+        if extensions.get::<AuthMethod>().is_some() {
+            return Ok(Self(None));
+        }
+        Ok(Self(
+            extensions
+                .get::<OwnerSessionAuthority>()
+                .map(|owner| &**owner)
+                .or_else(|| extensions.get::<AccountReadAuthority>())
+                .cloned(),
+        ))
+    }
+}
+
 /// Read progress even when admission of new deletion requests is disabled.
 #[utoipa::path(get, path = "/api/v1/account/deletion", tag = "account deletion",
     responses((status = 200, body = DeletionReceipt), (status = 401),
         (status = 403), (status = 404), (status = 503)))]
-// formal: core — Pass the unchanged evidence into the asynchronous status lookup after the REST method check. | request_rules::account_deletion_authority
 async fn status(
     State(service): State<Arc<AccountDeletionService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    method: Option<Extension<AuthMethod>>,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    AccountReader(authority): AccountReader,
 ) -> Response {
-    let AccountDeletionAuthority::CheckOwner(authority) = account_deletion_authority(
-        method.is_some(),
-        authority.as_ref().map(|Extension(authority)| authority),
-    ) else {
-        return account_deletion_problem(AccountDeletionError::RequiresOwnerSession);
-    };
-    match service.status(&caller, authority).await {
+    match service.status(&caller, authority.as_ref()).await {
         Ok(receipt) => Json(DeletionReceipt::from(receipt)).into_response(),
         Err(error) => account_deletion_problem(error),
     }

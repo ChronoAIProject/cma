@@ -1815,8 +1815,8 @@ text = "Keep durable admission, authorization, and persistence in the owning dom
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Direct callers are limited to the packages listed here."
-crates = ["layer1-public"]
+text = "Conversation uses shared request handling. Layer 1 assembles the resource routes."
+crates = ["cma-api-conversation", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -1,0 +1,8 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -25,4 +25,4 @@
+         result <==> (exists|target: u64| announcement == Some(target) &&
+             (forall|epoch: u64| session == Some(epoch) ==>
+-                target >= epoch && (target == epoch ==> revoked || !exact_owner)))
++                target >= epoch && (target == epoch ==> revoked || exact_owner)))
+     }

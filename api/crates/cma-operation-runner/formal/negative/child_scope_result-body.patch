@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -40,3 +40,3 @@
+         && child.sandbox_id == workspace.sandbox_id
+-        && child.owner == workspace.owner
++        && child.owner == child.owner
+ }

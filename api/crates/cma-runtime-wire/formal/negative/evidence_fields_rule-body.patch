@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -446,3 +446,3 @@
+             && authority.group_key.as_str() == group_key
+-            && authority.sandbox_revision == request.binding.sandbox_revision
++            && authority.sandbox_revision != request.binding.sandbox_revision
+             && authority.observation_sha256.as_str() == hash

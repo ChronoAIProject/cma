@@ -410,9 +410,8 @@ impl Relay {
 }
 
 fn peer_client() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
+    cma_kit_http::outgoing::no_redirect_client()
         .connect_timeout(Duration::from_secs(2))
-        .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
 }
 

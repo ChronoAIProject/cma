@@ -1,27 +1,25 @@
 use crate::identity::bytes::{key_digest_bytes, key_id_bytes};
 use crate::number;
+use super::expected_closing;
 
 verus! {
 
+pub open spec fn four_byte_value(bytes: [u8; 4]) -> int {
+    (((bytes@[0] as int * 256 + bytes@[1] as int) * 256 + bytes@[2] as int) * 256)
+        + bytes@[3] as int
+}
+
 pub open spec fn key_number_encoding(value: u64, bytes: [u8; 8]) -> bool {
-    bytes == [
-        (value >> 56) as u8,
-        (value >> 48) as u8,
-        (value >> 40) as u8,
-        (value >> 32) as u8,
-        (value >> 24) as u8,
-        (value >> 16) as u8,
-        (value >> 8) as u8,
-        value as u8,
-    ]
+    let high = four_byte_value([bytes@[0], bytes@[1], bytes@[2], bytes@[3]]);
+    let low = four_byte_value([bytes@[4], bytes@[5], bytes@[6], bytes@[7]]);
+    high * 4_294_967_296 + low == value as int
 }
 
 pub open spec fn key_share_length_result(length: usize, result: ProtocolResult<[u8; 4]>) -> bool {
-    result == if (length as int) <= 4294967295 {
-        let n = length as u64;
-        Ok([(n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8, n as u8])
+    if (length as int) <= 4_294_967_295 {
+        result.is_ok() && four_byte_value(result->Ok_0) == length as int
     } else {
-        Err(ProtocolError::InvalidIdentity)
+        result == Err(ProtocolError::InvalidIdentity)
     }
 }
 
@@ -130,6 +128,10 @@ pub open spec fn key_closing_valid(closing: &SenderClosingV1) -> bool {
             key_digest_text_valid(key_digest_bytes(&revocation.family.origin))
                 && key_id_bytes(&revocation.family.share_id).len() <= 4294967295,
     }
+}
+
+pub open spec fn request_key_frame_rule(request: &SenderStopRequestV1, result: ProtocolResult<KeyFrame<'_>>) -> bool {
+    key_frame_result(expected_closing(request), &request.channel.issuer, &request.registration, &request.closing, result)
 }
 
 pub open spec fn key_frame_result(

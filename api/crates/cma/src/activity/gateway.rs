@@ -7,7 +7,7 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use cma_am_auth::auth::VerifiedAuditWriter;
+use cma_auth::auth::VerifiedAuditWriter;
 use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope, PATH};
 use layer2_core::{
     ActivityId, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, DetailKey,

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -299,8 +299,7 @@
+ }
+
+ pub open spec fn repository_actions_rule(inventory: bool, scope_enabled: bool, observe_accounts: bool, result: (bool, bool)) -> bool {
+-    &&& result.0 <==> (scope_enabled && inventory)
+-    &&& result.1 <==> (observe_accounts && inventory)
++    true
+ }
+
+ pub open spec fn repository_port_rule<T>(

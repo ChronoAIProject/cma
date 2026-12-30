@@ -1,0 +1,146 @@
+use cma_operation_runner::removal::{
+    removal_cascade, removal_child_belongs, removal_child_is_settled, removal_receipt_matches,
+    removal_victims_match, ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
+};
+use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
+
+#[test]
+fn requires_the_exact_removal_receipt_identity() {
+    let request = FencedRequest::<_, (), ()>::new(
+        19,
+        RemoveWorkspacePayloadWithSlots::<()> {
+            rt_op_id: "fixture-operation".into(),
+            workspace_id: "fixture-workspace".into(),
+            name: "checkout".into(),
+            agent_slots: Vec::new(),
+        },
+    );
+    for (fence, operation, workspace, matches) in [
+        (19, "fixture-operation", "fixture-workspace", true),
+        (18, "fixture-operation", "fixture-workspace", false),
+        (19, "another-operation", "fixture-workspace", false),
+        (19, "fixture-operation", "another-workspace", false),
+    ] {
+        let response = FencedReceipt::<_, ()>::new(
+            fence,
+            RemoveWorkspaceReceipt {
+                rt_op_id: operation.into(),
+                workspace_id: workspace.into(),
+            },
+        );
+        assert_eq!(
+            removal_receipt_matches(request.request_identity(), response.reply_evidence()),
+            matches
+        );
+    }
+}
+
+#[test]
+fn qualifies_the_exact_child_scope() {
+    let workspace = RemovalChildScope {
+        workspace_id: "workspace-1",
+        sandbox_id: "sandbox-1",
+        owner: "owner-1",
+    };
+    assert!(removal_child_belongs(workspace, workspace));
+    for foreign in [
+        RemovalChildScope {
+            workspace_id: "workspace-2",
+            ..workspace
+        },
+        RemovalChildScope {
+            sandbox_id: "sandbox-2",
+            ..workspace
+        },
+        RemovalChildScope {
+            owner: "owner-2",
+            ..workspace
+        },
+    ] {
+        assert!(!removal_child_belongs(workspace, foreign));
+    }
+}
+
+#[test]
+fn rejects_each_pending_child_obligation() {
+    let terminal = ChildDeleteState {
+        deleted: true,
+        has_operation: false,
+        has_requested_stop: false,
+        has_active_turn: false,
+        work_settled: true,
+    };
+    assert!(removal_child_is_settled(terminal));
+    for pending in [
+        ChildDeleteState {
+            deleted: false,
+            ..terminal
+        },
+        ChildDeleteState {
+            has_operation: true,
+            ..terminal
+        },
+        ChildDeleteState {
+            has_requested_stop: true,
+            ..terminal
+        },
+        ChildDeleteState {
+            has_active_turn: true,
+            ..terminal
+        },
+        ChildDeleteState {
+            work_settled: false,
+            ..terminal
+        },
+    ] {
+        assert!(!removal_child_is_settled(pending));
+    }
+}
+
+#[test]
+fn matches_exact_ordered_victim_sequences() {
+    let admitted = RemovalVictims {
+        agents: &["agent-1", "agent-2"],
+        worktrees: &["tree-1", "tree-2"],
+    };
+    assert!(removal_victims_match(admitted, admitted));
+    for changed in [
+        RemovalVictims {
+            agents: &["agent-2", "agent-1"],
+            ..admitted
+        },
+        RemovalVictims {
+            agents: &["agent-1"],
+            ..admitted
+        },
+        RemovalVictims {
+            worktrees: &["tree-1", "tree-3"],
+            ..admitted
+        },
+        RemovalVictims {
+            worktrees: &["tree-1", "tree-2", "tree-2"],
+            ..admitted
+        },
+        RemovalVictims {
+            agents: admitted.worktrees,
+            worktrees: admitted.agents,
+        },
+    ] {
+        assert!(!removal_victims_match(admitted, changed));
+    }
+}
+
+#[test]
+fn removal_cascade_preserves_refusal_and_rollback_order() {
+    assert_eq!(removal_cascade(false, true, true), RemovalCascade::Refuse);
+    assert_eq!(removal_cascade(true, true, true), RemovalCascade::Terminal);
+    assert_eq!(
+        removal_cascade(true, false, true),
+        RemovalCascade::WaitForFinality
+    );
+    assert_eq!(
+        removal_cascade(true, false, false),
+        RemovalCascade::StageChildControls
+    );
+}

@@ -389,6 +389,11 @@ fn accepted(command: &AgentCommand) -> Response {
 
 fn admission_problem(error: CommandAdmissionError) -> Response {
     match error {
+        CommandAdmissionError::Ledger(
+            reason @ CommandLedgerError::ApprovalRequiresExternalCaller,
+        ) => {
+            crate::conversation::failure(StatusCode::FORBIDDEN, reason.code(), &reason.to_string())
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => {
             InstanceProblem::SessionCapacityUnavailable.into_response()
         }

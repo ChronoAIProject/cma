@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -285,3 +285,3 @@
+     let proposal = decoded.ok()?;
+-    if validate(&proposal) {
++    if !validate(&proposal) {
+         Some(proposal)

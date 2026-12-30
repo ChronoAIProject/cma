@@ -42,9 +42,7 @@ pub enum HierarchyProblem {
 }
 
 impl HierarchyProblem {
-    pub fn connection(
-        error: layer2_core::sandbox::SandboxCredentialPrerequisiteError,
-    ) -> Self {
+    pub fn connection(error: layer2_core::sandbox::SandboxCredentialPrerequisiteError) -> Self {
         use layer2_core::sandbox::SandboxCredentialPrerequisiteError as Error;
         match error {
             Error::SetupRequired => Self::CredentialSetupRequired,

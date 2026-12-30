@@ -8,6 +8,7 @@ use std::{
 
 mod qualification;
 mod retry_expiry;
+mod transport_retry;
 
 fn request() -> crate::ingress::launch::LaunchRequest {
     fixture::request(

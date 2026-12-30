@@ -2,6 +2,7 @@
 
 use super::removal::{can_settle_offline, validate_removal_victims, workspace_victims};
 use super::*;
+use crate::sandbox::store::workspace_worker::admit_workspace_effect;
 
 #[async_trait]
 impl WorkspaceAdmissionStore for InMemorySandboxStore {
@@ -96,7 +97,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
         let id = workspace.id.clone();
         let sandbox_id = workspace.sandbox_id.clone();
-        let effect = WorkspaceEffectState::admitted(
+        let effect = admit_workspace_effect(
             None,
             &workspace,
             MajorOpKind::CreateWorkspace,
@@ -156,7 +157,9 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             .failed
             .as_ref()
             .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
-            && previous.is_none_or(|effect| !effect.initialization_discarded())
+            && previous.is_none_or(|effect| {
+                !cma_operation_runner::memory_effect::initialization_discarded(effect)
+            })
         {
             return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
@@ -180,7 +183,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             has_worktrees,
             now.clone(),
         )?;
-        let effect = WorkspaceEffectState::admitted(
+        let effect = admit_workspace_effect(
             previous,
             &workspace,
             MajorOpKind::CreateWorkspace,
@@ -240,7 +243,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         next.transition(WorkspaceStatus::Removing, now.clone(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         next.work.reset_schedule(now.clone());
-        let mut effect = WorkspaceEffectState::admitted(
+        let mut effect = admit_workspace_effect(
             state.workspace_effects.get(id),
             &next,
             MajorOpKind::RemoveWorkspace,

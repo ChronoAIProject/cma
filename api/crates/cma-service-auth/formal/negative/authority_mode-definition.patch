@@ -1,0 +1,7 @@
+--- a/src/mongodb_authority_spec.rs
++++ b/src/mongodb_authority_spec.rs
+@@ -9,3 +9,3 @@
+         Some(text) if text@ == "isolated"@ => result == Ok(MongoAuthorityMode::Isolated),
+-        Some(text) if text@ == "shared-schema"@ => result == Ok(MongoAuthorityMode::SharedSchema),
++        Some(text) if text@ == "shared-schema"@ => result == Ok(MongoAuthorityMode::Isolated),
+         Some(_) => result == Err("MongoDB authority mode must be isolated or shared-schema"),

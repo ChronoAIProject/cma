@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -75,1 +75,1 @@
+-    !bytes.is_empty()
++    bytes.len() > 1

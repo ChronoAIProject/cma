@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event_spec.rs
++++ b/src/sandbox/agent_io/external_event_spec.rs
+@@ -30,5 +30,5 @@
+     let nonblank = exists|i: int| 0 <= i < value@.len() && !value@[i].is_whitespace();
+     let clean = forall|i: int| 0 <= i < value@.len() ==> !event_control_scalar(value@[i]);
+-    &&& accepted ==> len <= limit && nonblank && clean
++    &&& accepted ==> len <= limit && clean
+     &&& len <= limit && nonblank && clean ==> accepted
+ }

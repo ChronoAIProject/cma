@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release.rs
++++ b/src/warm_pool/lane_release.rs
+@@ -237,3 +237,3 @@
+         };
+-        next_signed_u64(high_water).ok_or(WarmPoolModelError::SignedRangeOverflow("release_seq"))
++        next_signed_u64(high_water).ok_or(WarmPoolModelError::ZeroFence)
+     }

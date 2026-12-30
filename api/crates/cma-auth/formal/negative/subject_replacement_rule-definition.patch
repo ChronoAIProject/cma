@@ -1,0 +1,5 @@
+--- a/src/fencing_spec.rs
++++ b/src/fencing_spec.rs
+@@ -43,1 +43,1 @@
+-    let revised = state.revision as int == expected as int + 1;
++    let revised = state.revision as int == expected as int + 2;

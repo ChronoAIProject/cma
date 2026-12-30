@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -133,1 +133,1 @@
+-            seconds > 0 && subsecond_nanos == 0 && seconds <= i64::MAX as u64 / 1000
++            seconds > 1 && subsecond_nanos == 0 && seconds <= i64::MAX as u64 / 1000

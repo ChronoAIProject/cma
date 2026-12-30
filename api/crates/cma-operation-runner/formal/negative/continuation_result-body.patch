@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -115,4 +115,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_result(len, limit, result)))]
+ pub fn continuation(len: usize, limit: u16) -> bool {
+-    len != 0 && len == limit as usize
++    len != 0 && len > limit as usize
+ }

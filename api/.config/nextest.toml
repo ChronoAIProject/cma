@@ -8,7 +8,7 @@ command = { command-line = "../.github/scripts/runtime-test-namespace.sh", relat
 
 [[profile.ci-unit.scripts]]
 platform = 'cfg(target_os = "linux")'
-filter = 'binary_id(=layer4-runtime::bin/layer4-runtime) and test(/^(command|link|supervisor|writer_process)::/)'
+filter = 'binary_id(=cma-runtime::bin/layer4-runtime) and test(/^(command|link|supervisor|writer_process)::/)'
 run-wrapper = "runtime-pid-namespace"
 
 # Ordinary disposable-Mongo PR partitions (mongo-contract-tests.sh count:i/n,

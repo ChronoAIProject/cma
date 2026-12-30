@@ -1,0 +1,5 @@
+--- a/src/fencing.rs
++++ b/src/fencing.rs
+@@ -39,1 +39,1 @@
+-            || self.token_generation > self.revision
++            || self.token_generation >= self.revision

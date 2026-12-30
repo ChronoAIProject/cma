@@ -31,6 +31,12 @@ pub fn check_startup_failure_label(class: RuntimeStartupFailureClass) {
     assert(!startup_failure_label(Terminated, "out_of_memory"));
 }
 
+pub fn check_runtime_lifecycle_running(value: &cma_sandbox_contract::runtime::RuntimeLifecycle) {
+    use cma_sandbox_contract::runtime::runtime_state_is_running;
+    let running = value.is_running();
+    assert(running == runtime_state_is_running(vstd::utf8::encode_utf8(value.state@))); // checks runtime_lifecycle_running_rule with check_runtime_lifecycle_running in boundary::decisions::running_state_ignores_ascii_case_only
+}
+
 pub fn check_runtime_state_is_running(bytes: &[u8]) {
     use cma_sandbox_contract::runtime::{check_running_state, runtime_state_is_running};
 
@@ -44,6 +50,27 @@ pub fn check_runtime_state_is_running(bytes: &[u8]) {
         && (state[4] == b'I' || state[4] == b'i')
         && (state[5] == b'N' || state[5] == b'n')
         && (state[6] == b'G' || state[6] == b'g');
+    proof {
+        let lowercase = seq![b'r', b'u', b'n', b'n', b'i', b'n', b'g'];
+        if state.len() == 7 && (forall |i: int| 0 <= i < 7 ==>
+            (state[i] == lowercase[i] || state[i] as int + 32 == lowercase[i] as int)) {
+            assert(state[0] == b'r' || state[0] == b'R');
+            assert(state[1] == b'u' || state[1] == b'U');
+            assert(state[2] == b'n' || state[2] == b'N');
+            assert(state[3] == b'n' || state[3] == b'N');
+            assert(state[4] == b'i' || state[4] == b'I');
+            assert(state[5] == b'n' || state[5] == b'N');
+            assert(state[6] == b'g' || state[6] == b'G');
+        }
+        if expected {
+            assert forall |i: int| 0 <= i < 7 implies
+                (state[i] == lowercase[i] || state[i] as int + 32 == lowercase[i] as int)
+                by {
+                    if i == 0 {} else if i == 1 {} else if i == 2 {} else if i == 3 {}
+                    else if i == 4 {} else if i == 5 {} else { assert(i == 6); }
+                };
+        }
+    }
     assert(running == expected); // checks runtime_state_is_running with check_runtime_state_is_running in boundary::decisions::running_state_ignores_ascii_case_only
 
     let mixed = [b'R', b'U', b'n', b'N', b'i', b'N', b'G'];

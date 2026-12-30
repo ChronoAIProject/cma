@@ -1,0 +1,5 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -49,1 +49,1 @@
+-            || value->Some_0@ =~= "resource_request"@);
++           );

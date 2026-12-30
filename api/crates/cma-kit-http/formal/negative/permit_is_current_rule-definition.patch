@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -278,7 +278,7 @@
+ }
+
+ pub open spec fn permit_is_current_rule(sampled: u32, current: u32, result: bool) -> bool {
+-    !result <==> (sampled < current || sampled > current)
++    true
+ }
+
+ pub open spec fn retention_rule(enabled: bool, empty: bool, result: RetentionMode) -> bool {

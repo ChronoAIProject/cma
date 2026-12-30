@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -24,3 +24,3 @@
+         }
+-        None => result.push_str(":install:v1"),
++        None => result.push_str(":install:v2"),
+     }

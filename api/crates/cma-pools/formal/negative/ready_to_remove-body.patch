@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -361,3 +361,3 @@
+     pub const fn is_ready_for_removal(&self) -> bool {
+-        matches!(self.status, WarmPoolStatus::Draining) && self.active_claims == 0
++        matches!(self.status, WarmPoolStatus::Draining) && self.active_claims == 1
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace/rules.rs
++++ b/src/workspace/rules.rs
+@@ -106,3 +106,3 @@
+     while index < a.len() {
+-        if fold_ascii(a[index]) != fold_ascii(b[index]) {
++        if fold_ascii(a[index]) == fold_ascii(b[index]) {
+             return false;

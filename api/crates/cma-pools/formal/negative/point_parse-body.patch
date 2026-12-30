@@ -1,0 +1,7 @@
+--- a/src/warm_pool/failpoint.rs
++++ b/src/warm_pool/failpoint.rs
+@@ -68,3 +68,3 @@
+             if point.as_str() == name {
+-                return Some(point);
++                return None;
+             }

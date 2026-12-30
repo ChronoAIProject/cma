@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -300,7 +300,7 @@
+     }
+     match request {
+         NativeRefreshRequest::Initialize { .. } => match native_escaped_bytes(version) {
+-            Some(escaped) => checked_size(&[INITIALIZE_FIXED.len(), U64_DIGITS, escaped, 1]),
++            Some(escaped) => checked_size(&[INITIALIZE_FIXED.len(), U64_DIGITS, escaped]),
+             None => None,
+         },
+         NativeRefreshRequest::Initialized => checked_size(&[INITIALIZED_BYTES.len(), 1]),

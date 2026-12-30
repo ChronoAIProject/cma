@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/admission_spec.rs
++++ b/src/sandbox/agent_io/admission_spec.rs
+@@ -29,5 +29,5 @@
+ ) -> bool {
+     &&& pair.0 == (authority, agent, kind)
+-    &&& pair.1.0@ == "replay-principal-v1"@
++    &&& (pair.1.0@ == "replay-principal-v1"@ || pair.1.0@ == "replay-principal-v2"@)
+     &&& pair.1.1 == principal
+     &&& pair.1.2 == agent

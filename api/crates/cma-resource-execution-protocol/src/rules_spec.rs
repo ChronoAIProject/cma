@@ -110,6 +110,14 @@ pub open spec fn request_refusal(sender_matches: bool, retained_matches: bool) -
 }
 
 #[verifier::prophetic]
+pub open spec fn request_callbacks_ready<R: FnOnce() -> bool, C: FnOnce() -> ProtocolResult<Generation>>(
+    sender_matches: bool, retained: R, closing: C,
+) -> bool {
+    &&& sender_matches ==> retained.requires(())
+    &&& sender_matches && retained.ensures((), true) ==> closing.requires(())
+}
+
+#[verifier::prophetic]
 pub open spec fn request_evidence_result<R: FnOnce() -> bool, C: FnOnce() -> ProtocolResult<Generation>>(
     sender_matches: bool, retained: R, closing: C, result: ProtocolResult<Generation>,
 ) -> bool {
@@ -151,6 +159,11 @@ pub open spec fn opaque_id_outcome(
     } else {
         Ok(())
     }
+}
+
+#[verifier::prophetic]
+pub open spec fn id_scan_ready<F: FnOnce() -> bool>(blank: bool, length: usize, scan: F) -> bool {
+    !blank && length <= 128 ==> scan.requires(())
 }
 
 #[verifier::prophetic]

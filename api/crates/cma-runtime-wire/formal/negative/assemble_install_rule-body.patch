@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -38,3 +38,3 @@
+         operation_id: String::new(),
+-        request_sha256: String::new(),
++        request_sha256: "fixed".to_owned(),
+         agent_id: agent,

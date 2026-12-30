@@ -1,0 +1,63 @@
+use serde::{Deserialize, Serialize};
+
+/// A durable claim, bound to the retained runtime and one connection attempt.
+/// Times come from the shared store clock. Authority is installed only against
+/// a receiver challenge issued before its durable acquisition/renewal. The
+/// challenge's original monotonic deadline cannot be extended by replay.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopOwnership {
+    pub sandbox_id: String,
+    pub session_id: String,
+    pub runtime_id: String,
+    pub boot_id: Option<String>,
+    pub epoch: u64,
+    pub issued_at_ms: i64,
+    pub expires_at_ms: i64,
+}
+
+/// Single-use nonce scoped by the receiver to its runtime boot and Sandbox.
+/// The receiver starts its deadline before returning the challenge. A manager
+/// must obtain a new challenge before every Mongo acquire/renew, then confirm
+/// that challenge with the committed claim. Never reset its clock at confirm.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopOwnershipChallenge {
+    pub nonce: String,
+    pub valid_for_ms: u64,
+}
+
+impl DesktopOwnershipChallenge {
+    pub fn validate(&self) -> crate::Result<()> {
+        if self.nonce.trim().is_empty()
+            || self.nonce.len() > 128
+            || !(1..=10_000).contains(&self.valid_for_ms)
+        {
+            return Err(crate::AdapterError::Rejected(
+                "invalid desktop ownership challenge".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl DesktopOwnership {
+    pub fn validate(&self) -> crate::Result<()> {
+        let valid_id = |value: &str| !value.trim().is_empty() && value.len() <= 512;
+        if !valid_id(&self.sandbox_id)
+            || !valid_id(&self.runtime_id)
+            || !valid_id(&self.session_id)
+            || self.session_id.len() > 128
+            || self.boot_id.as_ref().is_some_and(|value| !valid_id(value))
+            || self.epoch == 0
+            || self.epoch > i64::MAX as u64
+            || self.issued_at_ms <= 0
+            || !(1..=15_000).contains(&self.expires_at_ms.saturating_sub(self.issued_at_ms))
+        {
+            return Err(crate::AdapterError::Rejected(
+                "invalid desktop ownership authority".into(),
+            ));
+        }
+        Ok(())
+    }
+}

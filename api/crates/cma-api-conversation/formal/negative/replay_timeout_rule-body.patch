@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -546,3 +546,3 @@
+     match grant_position {
+-        Some(position) if !replay_read_before_deadline(position) => ReplayTimeout::ExpiredGrant,
++        Some(Ordering::Greater) => ReplayTimeout::ExpiredGrant,
+         _ => ReplayTimeout::ReadDeadline,

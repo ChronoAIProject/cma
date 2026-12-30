@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -63,3 +63,3 @@
+ }
+-pub open spec fn seal_remove_worktree_rule(old: WorktreeRef, digest: String, result: WorktreeRef) -> bool { result.request_sha256@ == digest@ && remove_worktree_same_fields(old, result) }
++pub open spec fn seal_remove_worktree_rule(old: WorktreeRef, digest: String, result: WorktreeRef) -> bool {  remove_worktree_same_fields(old, result) }
+ pub open spec fn matches_remove_worktree_rule(request: &WorktreeRef, digest: Seq<char>) -> bool { request.request_sha256@ == digest }

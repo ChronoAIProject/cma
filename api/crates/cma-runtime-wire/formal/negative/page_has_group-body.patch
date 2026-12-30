@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -374,3 +374,3 @@
+     pub fn contains_group(groups: &[CollectionGroup], group: &CollectionGroup) -> bool {
+-        groups.iter().any(
++        groups.iter().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == groups_equal(entry, group)))]

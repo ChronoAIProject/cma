@@ -1,0 +1,7 @@
+--- a/src/worker/outcome.rs
++++ b/src/worker/outcome.rs
+@@ -22,3 +22,3 @@
+         (
+-            "cma_worker_operations_total",
++            "cma_worker_operations",
+             [("worker", worker), ("phase", phase), ("outcome", outcome)],

@@ -82,13 +82,16 @@ impl AgentAccessRequests for Service {
     async fn approve(
         &self,
         context: &CallerContext,
-        credential: &str,
+        credential: ApprovalCredential<'_>,
         agent: &AgentId,
         request: &str,
         services: Vec<String>,
         key: &str,
     ) -> Result<AgentAccessRequest, AgentAccessError> {
-        assert_eq!(credential, "request-credential");
+        assert!(matches!(
+            credential,
+            ApprovalCredential::Credential("request-credential")
+        ));
         self.calls.lock().unwrap().push(json!({"action":"approve","caller":context.caller.subject.as_str(),"agent":agent.0,"request":request,"services":services,"key":key}));
         self.result(AgentAccessStatus::Connecting)
     }

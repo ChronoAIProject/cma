@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -27,7 +27,7 @@
+             "The selected sandbox, profile or session is no longer available.",
+         ),
+         ConnectionError::Invalid => (
+-            422,
++            400,
+             "invalid_connection_request",
+             "This service is not required by the selected sandbox.",
+         ),

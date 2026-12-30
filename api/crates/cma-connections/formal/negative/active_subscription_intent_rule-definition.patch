@@ -1,0 +1,20 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -50,16 +50,7 @@
+     active: Option<(&str, &str)>, services: Seq<&str>, metadata: Seq<&str>,
+     result: Result<Option<&str>, ConnectionError>,
+ ) -> bool {
+-    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+-    let selected = service_selected("cma:codex-subscription", services);
+-    let valid = provider_metadata_rule(services, metadata, true);
+-    &&& !valid ==> result == Err(ConnectionError::Unavailable)
+-    &&& (valid && !subscription) ==> result == Ok(None)
+-    &&& (valid && subscription && !selected) ==> result == Err(ConnectionError::Invalid)
+-    &&& (valid && subscription && selected) ==> match result {
+-        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+-        _ => false,
+-    }
++    true
+ }
+
+ pub open spec fn cancel_subscription_intent_rule(

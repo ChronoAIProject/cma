@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields_spec.rs
++++ b/src/browser_control/status_fields_spec.rs
+@@ -21,3 +21,3 @@
+         || event.kind@ == "renewed"@ || event.kind@ == "expired"@ || event.kind@ == "unknown"@)
+-    &&& encode_utf8(event.actor@).len() <= 128
++    &&& encode_utf8(event.actor@).len() <= 127
+     &&& encode_utf8(event.client_id@).len() <= 64
