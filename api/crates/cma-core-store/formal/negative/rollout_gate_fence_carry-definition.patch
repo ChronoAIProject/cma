@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -882,3 +882,3 @@
+ pub open spec fn rollout_gate_fence_carry(observed: Option<i64>, result: i64) -> bool {
+-    observed == Some(result) || (observed is None && result == 0)
++    observed is None ==> result == 0
+ }

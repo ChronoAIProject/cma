@@ -1425,4 +1425,13 @@ pub fn check_captured_point_request(sequences: &[u64], head: u64) {
     assert((allowed ==> 1 <= sequences@.len() <= 32 && (forall |i: int| 0 <= i < sequences@.len() ==> 1 <= #[trigger] sequences@[i] <= head) && (forall |i: int| 0 < i < sequences@.len() ==> sequences@[i-1] < #[trigger] sequences@[i])) && single && !empty && !zero && !beyond && !repeat && !reversed); // checks captured_point_request with agent_log_reader_rules_client::check_captured_point_request in agent_log_strand_c::point_and_preview_reads_enforce_authority_and_capacity
 }
 
+
+pub fn check_rollout_gate_fence_carry(observed: Option<i64>) {
+    let fence = carried_gate_fence(observed);
+    let fresh = carried_gate_fence(None);
+    let existing = carried_gate_fence(Some(7));
+    let exhausted = carried_gate_fence(Some(i64::MAX));
+    assert((observed is Some ==> observed == Some(fence)) && fresh == 0 && existing == 7 && exhausted == i64::MAX); // checks rollout_gate_fence_carry with agent_log_reader_rules_client::check_rollout_gate_fence_carry in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+}
+
 }

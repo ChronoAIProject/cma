@@ -2033,6 +2033,15 @@ pub fn captured_point_request_allowed(sequences: &[u64], head: u64) -> bool {
     true
 }
 
+/// A fresh gate starts at zero; replacing policy preserves the issued fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures rollout_gate_fence_carry(observed, r)))]
+pub fn carried_gate_fence(observed: Option<i64>) -> i64 {
+    match observed {
+        None => 0,
+        Some(fence) => fence,
+    }
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

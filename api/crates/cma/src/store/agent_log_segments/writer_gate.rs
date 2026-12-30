@@ -2,12 +2,11 @@
 //! gate document as closure, so a stale process cannot admit through an old read.
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::{
-    bson::{self, doc, Document},
+    bson::{doc, Document},
     ClientSession, Database,
 };
 
 use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::sandbox_mongo::is_duplicate_key;
 
 pub(in crate::store) use cma_core_store::agent_log_storage::{
     publication_admission::{GateName, GateProof},
@@ -15,15 +14,13 @@ pub(in crate::store) use cma_core_store::agent_log_storage::{
     AGENT_LOG_GATES as COLLECTION,
 };
 use cma_core_store::{
-    agent_log_reader_rules::{
-        gate_admission, gate_policy_matches, gate_successor_revision, gate_write_matched,
-        GateAdmission,
-    },
-    agent_log_storage::{
-        fence_agent_log_gate, insert_agent_log_gate, replace_agent_log_gate,
-        rollout_policy::invalid,
+    agent_log_reader_rules::gate_successor_revision,
+    agent_log_storage::rollout_policy::{
+        fence_selected_gate, invalid, replace_gate_policy, GateWriteError,
     },
 };
+#[cfg(test)]
+use mongodb::bson;
 #[path = "writer_gate_slots.rs"]
 pub(in crate::store) mod slots;
 pub(in crate::store) async fn read(
@@ -89,37 +86,9 @@ pub(in crate::store) async fn select_and_fence(
     let Some(gate) = read(database, name, session).await? else {
         return Ok(None);
     };
-    let selected = gate.policy.selects(
-        agent.id.as_str(),
-        agent.owner.as_str(),
-        &super::digest::incarnation(agent),
-    );
-    match gate_admission(selected, gate.admission_fence) {
-        GateAdmission::Closed => return Ok(None),
-        GateAdmission::Exhausted => {
-            return Err(SandboxStoreError::Unavailable(
-                "Agent log gate admission fence exhausted".into(),
-            )
-            .into());
-        }
-        GateAdmission::Fence => {}
-    }
-    let result = fence_agent_log_gate(
-        database,
-        name.as_str(),
-        gate.revision,
-        gate.admission_fence,
-        session,
-    )
-    .await
-    .map_err(TransactionLogError::Driver)?;
-    if !gate_write_matched(result.matched_count) {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    Ok(Some(GateProof {
-        name,
-        revision: gate.revision,
-    }))
+    fence_selected_gate(database, name, &gate, agent, session)
+        .await
+        .map_err(gate_error)
 }
 
 /// Explicit operator CAS, never a process-startup rewrite of durable policy.
@@ -134,54 +103,24 @@ pub(in crate::store) async fn replace(
     policy.validate_for(name)?;
     let revision = gate_successor_revision(expected_revision).ok_or(SandboxStoreError::Conflict)?;
     let current = read(database, name, session).await?;
-    let (observed_revision, seed) = current.as_ref().map_or((0, ""), |gate| {
-        (gate.revision, gate.policy.cohort_seed.as_str())
-    });
-    if !gate_policy_matches(
-        observed_revision,
-        expected_revision,
-        seed,
-        &policy.cohort_seed,
-    ) {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    let next = GateRecord {
+    replace_gate_policy(
+        database,
         name,
-        format_version: 1,
+        expected_revision,
         revision,
-        admission_fence: current.as_ref().map_or(0, |gate| gate.admission_fence),
         policy,
-        slots: current
-            .as_ref()
-            .map_or_else(Vec::new, |gate| gate.slots.clone()),
-    };
-    let row = bson::serialize_to_document(&next).map_err(|_| invalid())?;
-    if let Some(current) = current {
-        let result = replace_agent_log_gate(
-            database,
-            name.as_str(),
-            expected_revision,
-            current.admission_fence,
-            row,
-            session,
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?;
-        if !gate_write_matched(result.matched_count) {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-    } else {
-        insert_agent_log_gate(database, row, session)
-            .await
-            .map_err(|error| {
-                if is_duplicate_key(&error) {
-                    TransactionLogError::Domain(SandboxStoreError::Conflict)
-                } else {
-                    TransactionLogError::Driver(error)
-                }
-            })?;
+        current,
+        session,
+    )
+    .await
+    .map_err(gate_error)
+}
+
+fn gate_error(error: GateWriteError) -> TransactionLogError {
+    match error {
+        GateWriteError::Domain(error) => TransactionLogError::Domain(error),
+        GateWriteError::Driver(error) => TransactionLogError::Driver(error),
     }
-    Ok(next)
 }
 
 #[cfg(test)]

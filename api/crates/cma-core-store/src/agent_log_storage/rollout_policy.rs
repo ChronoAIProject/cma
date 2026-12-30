@@ -2,17 +2,28 @@
 
 use std::collections::HashSet;
 
-use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::bson::{self, Document};
+use cma_kit_mongo::transactions::is_duplicate_key;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::{
+    bson::{self, Document},
+    ClientSession, Database,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{publication_admission::GateName, rollout_slots::Slot};
+use super::{
+    fence_agent_log_gate, insert_agent_log_gate,
+    publication_admission::{GateName, GateProof},
+    replace_agent_log_gate,
+    rollout_slots::Slot,
+};
 use crate::{
     agent_log_reader_rules::{
+        carried_gate_fence, gate_admission, gate_policy_matches, gate_write_matched,
         rollout_bucket_selected, rollout_choice, rollout_cohort_fits_gate,
         rollout_gate_record_valid, rollout_policy_fits, rollout_policy_id_fits,
-        rollout_policy_json_fits, rollout_slot_capacity, rollout_slot_record_valid, RolloutChoice,
+        rollout_policy_json_fits, rollout_slot_capacity, rollout_slot_record_valid, GateAdmission,
+        RolloutChoice,
     },
     agent_log_segments::digest,
 };
@@ -169,4 +180,128 @@ pub fn validate_slots(gate: &GateRecord) -> Result<(), SandboxStoreError> {
 // formal: blocked — Create the fixed original corruption error. | Error allocation | agent_log_strand_c::rollout_policy_keeps_exact_cohorts_and_slot_bounds
 pub fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("Agent log rollout gate has an invalid format or cohort".into())
+}
+
+#[derive(Debug)]
+pub enum GateWriteError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
+}
+
+impl From<SandboxStoreError> for GateWriteError {
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Domain(error)
+    }
+}
+
+/// Write-fence a selected gate in the unchanged caller transaction.
+// formal: blocked — Observe the stored cohort and apply the verified fence decision and acknowledgment. | MongoDB driver and Agent | gates_default_closed_and_stale_snapshot_cannot_admit_after_closure
+pub async fn fence_selected_gate(
+    database: &Database,
+    name: GateName,
+    gate: &GateRecord,
+    agent: &Agent,
+    session: &mut ClientSession,
+) -> Result<Option<GateProof>, GateWriteError> {
+    let selected = gate.policy.selects(
+        agent.id.as_str(),
+        agent.owner.as_str(),
+        &digest::incarnation(agent),
+    );
+    match gate_admission(selected, gate.admission_fence) {
+        GateAdmission::Closed => return Ok(None),
+        GateAdmission::Exhausted => {
+            return Err(SandboxStoreError::Unavailable(
+                "Agent log gate admission fence exhausted".into(),
+            )
+            .into());
+        }
+        GateAdmission::Fence => {}
+    }
+    let result = fence_agent_log_gate(
+        database,
+        name.as_str(),
+        gate.revision,
+        gate.admission_fence,
+        session,
+    )
+    .await
+    .map_err(GateWriteError::Driver)?;
+    if !gate_write_matched(result.matched_count) {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    Ok(Some(GateProof {
+        name,
+        revision: gate.revision,
+    }))
+}
+
+/// Construct the original stored gate while retaining its issued fences and slots.
+// formal: blocked — Copy the existing slot records and use the verified admission fence. | BSON policy and slots | agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+pub fn successor_gate(
+    name: GateName,
+    revision: i64,
+    policy: Policy,
+    current: Option<&GateRecord>,
+) -> GateRecord {
+    GateRecord {
+        name,
+        format_version: 1,
+        revision,
+        admission_fence: carried_gate_fence(current.map(|gate| gate.admission_fence)),
+        policy,
+        slots: current.map_or_else(Vec::new, |gate| gate.slots.clone()),
+    }
+}
+
+/// Apply the operator's original gate CAS to the observed row.
+// formal: blocked — Serialize and insert or replace in the caller session with the original error classes. | BSON and MongoDB driver | gates_default_closed_and_stale_snapshot_cannot_admit_after_closure
+pub async fn replace_gate_policy(
+    database: &Database,
+    name: GateName,
+    expected_revision: i64,
+    revision: i64,
+    policy: Policy,
+    current: Option<GateRecord>,
+    session: &mut ClientSession,
+) -> Result<GateRecord, GateWriteError> {
+    let (observed_revision, seed) = current.as_ref().map_or((0, ""), |gate| {
+        (gate.revision, gate.policy.cohort_seed.as_str())
+    });
+    if !gate_policy_matches(
+        observed_revision,
+        expected_revision,
+        seed,
+        &policy.cohort_seed,
+    ) {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let next = successor_gate(name, revision, policy, current.as_ref());
+    let row = bson::serialize_to_document(&next).map_err(|_| invalid())?;
+    if let Some(current) = current {
+        let result = replace_agent_log_gate(
+            database,
+            name.as_str(),
+            expected_revision,
+            current.admission_fence,
+            row,
+            session,
+        )
+        .await
+        .map_err(GateWriteError::Driver)?;
+        if !gate_write_matched(result.matched_count) {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+    } else {
+        insert_agent_log_gate(database, row, session)
+            .await
+            .map_err(|error| {
+                if is_duplicate_key(&error) {
+                    GateWriteError::Domain(SandboxStoreError::Conflict)
+                } else {
+                    GateWriteError::Driver(error)
+                }
+            })?;
+    }
+    Ok(next)
 }

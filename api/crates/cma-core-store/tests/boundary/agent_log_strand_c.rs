@@ -807,6 +807,40 @@ fn rollout_gate_preserves_admission_and_replacement_boundaries() {
         GateAdmission,
     };
 
+    use cma_core_store::agent_log_storage::{
+        publication_admission::GateName,
+        rollout_policy::{successor_gate, GateRecord, Policy},
+        rollout_slots::Slot,
+    };
+
+    let fresh = successor_gate(GateName::Segments, 1, Policy::default(), None);
+    assert_eq!(
+        mongodb::bson::serialize_to_document(&fresh).unwrap(),
+        doc! {
+            "_id": "agent_log_segments_v1", "format_version": 1_i64,
+            "revision": 1_i64, "admission_fence": 0_i64,
+            "policy": {"enabled": false, "agents": [], "owners": [], "cohort_seed": "", "basis_points": 0},
+            "slots": [],
+        },
+    );
+    let existing = GateRecord {
+        admission_fence: i64::MAX,
+        slots: vec![Slot {
+            holder: "held-admission".into(),
+            fingerprint: mongodb::bson::Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes: vec![7; 32],
+            },
+            fence: 17,
+            expires_at: mongodb::bson::DateTime::from_millis(1_000),
+        }],
+        ..fresh
+    };
+    let changed = successor_gate(GateName::Segments, 2, Policy::default(), Some(&existing));
+    assert_eq!(changed.revision, 2);
+    assert_eq!(changed.admission_fence, i64::MAX);
+    assert_eq!(changed.slots, existing.slots);
+
     assert_eq!(gate_admission(true, 0), GateAdmission::Fence);
     assert_eq!(gate_admission(true, i64::MAX - 1), GateAdmission::Fence);
     assert_eq!(gate_admission(true, i64::MAX), GateAdmission::Exhausted);

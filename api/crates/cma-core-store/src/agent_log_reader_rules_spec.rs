@@ -879,6 +879,10 @@ pub open spec fn captured_point_request(sequences: Seq<u64>, head: u64, result: 
     result == (1 <= count <= 32 && within_head && ordered)
 }
 
+pub open spec fn rollout_gate_fence_carry(observed: Option<i64>, result: i64) -> bool {
+    observed == Some(result) || (observed is None && result == 0)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;
