@@ -328,6 +328,12 @@ mod b4_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn runtime_update_rollback_refreshes_target_suspend_after_takeover() {
+        worker_fixture::run_target_suspend_permit_refresh().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn runtime_update_assignment_refusal_fences_immediately_while_unavailable_retries() {
         worker_fixture::run_assignment_refusal_and_transient_retry().await;
     }
