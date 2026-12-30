@@ -1,5 +1,5 @@
 --- a/src/migrations/completion_rules.rs
 +++ b/src/migrations/completion_rules.rs
-@@ -33,1 +33,1 @@
--        Some(Some(state)) if state == "settled" => Ok(None),
-+        Some(Some(state)) if state == "pending" => Ok(None),
+@@ -31,1 +31,1 @@
+-    if observed_barrier.is_none() || observed_barrier.flatten() == Some("settled") {
++    if observed_barrier.is_none() || observed_barrier.flatten() == Some("pending") {
