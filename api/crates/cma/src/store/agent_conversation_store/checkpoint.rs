@@ -18,9 +18,10 @@ use crate::telemetry::agent_output::terminal::{
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
+#[cfg(test)]
+pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::set_field;
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
-    carry_fields, finish_published_text, read, reopened_stream, set_field, Publication, FIELD,
-    LEASE_FIELD,
+    carry_fields, finish_published_text, read, reopened_stream, Publication, FIELD, LEASE_FIELD,
 };
 
 pub(super) async fn load(
@@ -341,7 +342,6 @@ pub(in crate::store) async fn write(
         .map_err(storage_error)
 }
 
-#[cfg(test)]
 pub(in crate::store) async fn write_from_row(
     store: &MongoSandboxStore,
     current: &Agent,
