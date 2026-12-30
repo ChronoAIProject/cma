@@ -14,7 +14,7 @@ pub open spec fn completion_authority_rule(
     expected == if abort_phase is Some || observed_barrier is None || settled {
         Ok(abort_phase)
     } else {
-        Err(UNSETTLED)
+        Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery")
     }
 }
 
