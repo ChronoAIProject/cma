@@ -474,8 +474,9 @@ fn measured_preparation_preserves_input_custody() {
         MinutePreparation::from_captures(&stream, &source, window, &[foreign]),
         Err(MeasuredFormatError::Corrupt)
     ));
-    let prepare =
-        |captures| MinutePreparation::from_captures(&stream, &source, window, captures).unwrap();
+    let prepare = |captures: &[Captured]| {
+        MinutePreparation::from_captures(&stream, &source, window, captures).unwrap()
+    };
     let prepared = prepare(std::slice::from_ref(&entire));
     assert_eq!(prepared.expected.compute, [window]);
     assert_eq!(prepared.expected.home, [window]);
