@@ -1,5 +1,5 @@
 --- a/src/worktrees/rules_spec.rs
 +++ b/src/worktrees/rules_spec.rs
-@@ -42 +42 @@
+@@ -42,1 +42,1 @@
 -        matched <==> matched_count == 1
 +        matched ==> matched_count == 1
