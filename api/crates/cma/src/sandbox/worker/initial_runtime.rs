@@ -1,5 +1,4 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
-pub(super) use cma_sandbox_ops::worker::initial_runtime::valid_commit;
 use cma_sandbox_ops::worker::initial_runtime::{
     managed_desktop_creation_release, require_cold_bootstrap_receipt,
 };
