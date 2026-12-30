@@ -95,7 +95,7 @@ pub use agent_worktree_recovery::{
 mod background_checkpoint;
 pub mod binding;
 pub mod channel_usage;
-mod checkpoint;
+mod checkpoint_cadence;
 mod checkpoint_capture;
 pub mod colors;
 pub mod control;
@@ -330,7 +330,7 @@ pub use background_checkpoint::{
     SandboxBackgroundCheckpoint, SandboxBackgroundCheckpointPlan,
     SandboxBackgroundCheckpointProgress,
 };
-pub use checkpoint::{
+pub use checkpoint_cadence::{
     sandbox_checkpoint_due, sandbox_checkpoint_due_with_interval, SandboxCheckpointConversation,
     SandboxCheckpointConversationRef, SandboxCheckpointHistory, SandboxCheckpointPublication,
     SandboxCheckpointRef, MAX_SANDBOX_CONVERSATION_SNAPSHOT_BYTES,

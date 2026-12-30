@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 
 use cma_types::{seconds_from_rfc3339, AgentId};
 
+use crate::binding::validation::valid_sha256;
 use crate::SandboxModelError;
 
 #[path = "checkpoint_export.rs"]
@@ -235,7 +236,7 @@ pub enum SandboxCheckpointPublication {
 }
 
 impl SandboxCheckpointHistory {
-    // formal: open — Prove record shape, distinct ordered conversations and exact manifest match.
+    // formal: open — Prove paired presence and strictly earlier legacy epoch after record validation.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if self.latest.is_none() && self.previous.is_some() {
             return Err(invalid_checkpoint());
@@ -286,14 +287,6 @@ impl SandboxCheckpointHistory {
 }
 
 // formal: open — Use a proved exact lowercase digest grammar.
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-// formal: open — Prove the length-prefixed byte frame supplied to SHA-256.
 fn hash_text(digest: &mut Sha256, value: &str) -> Result<(), SandboxModelError> {
     digest.update(
         u64::try_from(value.len())
