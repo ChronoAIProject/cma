@@ -34,7 +34,7 @@ pub fn use_generic_detail(filtered: &[char]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         0 <= index <= filtered.len(),
-        forall|i: int| 0 <= i < index ==> #[trigger] diagnostic_whitespace(filtered@[i]),
+        forall|i: int| 0 <= i < index ==> diagnostic_whitespace(#[trigger] filtered@[i]),
         decreases filtered.len() - index,
     ))]
     while index < filtered.len() {

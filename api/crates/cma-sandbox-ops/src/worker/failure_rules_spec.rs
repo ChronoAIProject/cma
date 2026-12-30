@@ -11,7 +11,7 @@ pub open spec fn diagnostic_whitespace(c: char) -> bool {
         || (8192 <= n <= 8202) || n == 8232 || n == 8233 || n == 8239 || n == 8287 || n == 12288
 }
 pub open spec fn use_generic_detail_rule(filtered: &[char], result: bool) -> bool {
-    result == (forall|i: int| 0 <= i < filtered@.len() ==> #[trigger] diagnostic_whitespace(filtered@[i]))
+    result == (forall|i: int| 0 <= i < filtered@.len() ==> diagnostic_whitespace(#[trigger] filtered@[i]))
 }
 pub open spec fn adapter_claim_rule(unschedulable: bool, pending: bool, result: (&str,bool)) -> bool {
     result.1 == pending
