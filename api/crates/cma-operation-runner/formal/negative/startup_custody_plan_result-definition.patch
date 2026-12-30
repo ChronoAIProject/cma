@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -2,2 +2,2 @@
+     &&& (plan.reject_missing_lineage <==> phase is Executing)
+-    &&& (plan.refresh_watch_on_rollback <==> phase is Executing)
++    &&& (phase is Executing ==> plan.refresh_watch_on_rollback)

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -10,3 +10,3 @@
+             reject_missing_lineage: false,
+-            refresh_watch_on_rollback: false,
++            refresh_watch_on_rollback: true,
+         },

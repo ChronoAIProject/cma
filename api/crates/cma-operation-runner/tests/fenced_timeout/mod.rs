@@ -94,6 +94,28 @@ fn startup_notice_reply_requires_the_dispatched_open_key_and_fence() {
 }
 
 #[test]
+fn startup_custody_plan_distinguishes_new_and_resumed_rollback() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+
+    assert_eq!(
+        startup_custody_plan(OpExecPhase::Executing),
+        StartupCustodyPlan {
+            read: StartupCustodyRead::Recovery,
+            reject_missing_lineage: true,
+            refresh_watch_on_rollback: true,
+        },
+    );
+    assert_eq!(
+        startup_custody_plan(OpExecPhase::FencingRollback),
+        StartupCustodyPlan {
+            read: StartupCustodyRead::ConfirmedRollback,
+            reject_missing_lineage: false,
+            refresh_watch_on_rollback: false,
+        },
+    );
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
