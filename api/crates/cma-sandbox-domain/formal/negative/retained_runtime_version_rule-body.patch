@@ -2,6 +2,6 @@
 +++ b/src/runtime_update_records.rs
 @@ -87,3 +87,3 @@
  pub fn valid_version(value: &str) -> bool {
--    byte_len(value) <= 512 && nonblank(value) && !contains_control(value)
-+    byte_len(value) < 512 && nonblank(value) && !contains_control(value)
- }
+-    valid_first_message_text(value, 512)
++    valid_first_message_text(value, 511)
+         && !value.chars().any(
