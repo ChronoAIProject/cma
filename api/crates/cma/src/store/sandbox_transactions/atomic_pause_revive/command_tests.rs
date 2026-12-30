@@ -868,6 +868,78 @@ async fn verify_provider_permit_readback(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn paused_revive_scan_reads_in_id_order_and_refuses_overflow_before_decode() {
+    use crate::store::agents::agent_document;
+    use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+    use crate::store::sandbox_mongo::start_transaction;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let sandbox = active_sandbox("sbx_paused_capture");
+    let expected: Vec<_> = (0..MAX_SANDBOX_LIFECYCLE_AGENTS)
+        .map(|index| format!("agt_paused_capture_{index:03}"))
+        .collect();
+    let rows: Vec<_> = expected
+        .iter()
+        .rev()
+        .map(|id| {
+            let mut agent = ready_agent(&sandbox, id);
+            agent.status = AgentStatus::Paused;
+            agent_document(&agent).unwrap()
+        })
+        .collect();
+    store.agents.insert_many(rows).await.unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let captured = store
+        .read_paused_revive_agents(&sandbox, &mut session)
+        .await
+        .unwrap();
+    let captured_ids: Vec<_> = captured.iter().map(|agent| agent.id.as_str()).collect();
+    let expected_ids: Vec<_> = expected.iter().map(String::as_str).collect();
+    assert_eq!(captured_ids, expected_ids);
+    session.abort_guarded().await.unwrap();
+
+    store
+        .agents
+        .insert_one(doc! {
+            "_id": "agt_paused_capture_extra",
+            "sandbox_id": sandbox.id.as_str(),
+            "status": "paused",
+        })
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store.read_paused_revive_agents(&sandbox, &mut session).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "too many Agents for retained Revive"
+    ));
+    session.abort_guarded().await.unwrap();
+
+    store
+        .agents
+        .update_one(
+            doc! {"_id": "agt_paused_capture_000"},
+            doc! {"$unset": {"record": ""}},
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store.read_paused_revive_agents(&sandbox, &mut session).await,
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "Agent record missing"
+    ));
+    session.abort_guarded().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_agent_page_detects_valid_and_mixed_bson_overflow_in_scope() {
     use crate::store::agent_log_segments::transaction_scope::TransactionScope;
     use crate::store::agents::agent_document;
