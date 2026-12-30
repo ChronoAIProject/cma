@@ -1,3 +1,6 @@
+#[path = "boundary/command_reconcile_heads.rs"]
+mod command_reconcile_heads;
+
 use cma_core_store::{
     admission_retry::AdmissionRetries,
     agent_log_segments::{self, read_format},
