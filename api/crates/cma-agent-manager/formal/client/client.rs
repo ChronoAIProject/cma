@@ -363,3 +363,4 @@ mod process_admission_client;
 mod process_config_client;
 mod startup_timing_client;
 mod billing_config_client;
+mod gateway_config_client;

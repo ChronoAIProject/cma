@@ -67,6 +67,43 @@ fn process_tokens_keep_their_setting_specific_grammar() {
 
 #[test]
 fn gateway_and_relay_keep_exact_route_policies() {
+    assert!(GatewayConfig::from_lookup(&mut lookup(&[]))
+        .unwrap()
+        .is_none());
+    assert!(
+        GatewayConfig::from_lookup(&mut lookup(&[("CHRONO_CMAEG_BASE_URL", "")]))
+            .unwrap()
+            .is_none()
+    );
+    assert!(GatewayConfig::from_lookup(&mut lookup(&[(
+        "CHRONO_CMAEG_BINDING_PREPARATION_ENABLED",
+        "true"
+    )]))
+    .is_err());
+    let addresses = [
+        ("CHRONO_CMAEG_BASE_URL", "http://localhost:8081"),
+        ("CHRONO_CMAEG_PUBLIC_URL", "https://gateway.example"),
+        (
+            "CHRONO_CMAEG_PUBLIC_API_URL",
+            "https://gateway.example/A_1/v-2",
+        ),
+    ];
+    assert_eq!(
+        GatewayConfig::from_lookup(&mut lookup(&addresses))
+            .unwrap()
+            .unwrap()
+            .public_api_url,
+        "https://gateway.example/A_1/v-2"
+    );
+    for path in [
+        "https://gateway.example/A//v2",
+        "https://gateway.example/A%20B",
+        "https://gateway.example/v2/",
+    ] {
+        let mut configured = addresses;
+        configured[2].1 = path;
+        assert!(GatewayConfig::from_lookup(&mut lookup(&configured)).is_err());
+    }
     let aliases = (0..9)
         .map(|i| format!("https://alias{i}.example/api"))
         .collect::<Vec<_>>();

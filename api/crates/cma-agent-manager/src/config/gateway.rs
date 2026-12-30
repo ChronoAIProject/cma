@@ -1,4 +1,9 @@
 //! CMAEG management transport and its externally reachable callback origin.
+
+use crate::gateway_config_decision::{
+    gateway_address_plan, gateway_api_path_valid, GatewayAddressPlan,
+};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayConfig {
     pub base_url: String,
@@ -10,6 +15,7 @@ pub struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
+    // formal: blocked — Read the transport settings, enforce the proved address pairing, and parse URLs before serving production callers. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -23,22 +29,25 @@ impl GatewayConfig {
             false,
         )
         .ok_or("CHRONO_BINDING_CONVERSATION_RESET_ENABLED must be true or false")?;
-        let base = lookup("CHRONO_CMAEG_BASE_URL")?.filter(|s| !s.is_empty());
-        let public = lookup("CHRONO_CMAEG_PUBLIC_URL")?.filter(|s| !s.is_empty());
+        let base = lookup("CHRONO_CMAEG_BASE_URL")?;
+        let public = lookup("CHRONO_CMAEG_PUBLIC_URL")?;
         let public_api = lookup("CHRONO_CMAEG_PUBLIC_API_URL")?.filter(|s| !s.is_empty());
         let public_api_aliases = parse_public_api_aliases(
             &lookup("CHRONO_CMAEG_PUBLIC_API_ALIASES")?.unwrap_or_default(),
         )?;
-        match (base, public) {
-            (None, None)
-                if public_api.is_none()
-                    && public_api_aliases.is_empty()
-                    && !binding_preparation_enabled
-                    && !conversation_reset_enabled =>
-            {
-                Ok(None)
-            }
-            (Some(base_url), Some(public_url)) => {
+        match gateway_address_plan(
+            base,
+            public,
+            public_api.is_some(),
+            public_api_aliases.len(),
+            binding_preparation_enabled,
+            conversation_reset_enabled,
+        ) {
+            GatewayAddressPlan::Disabled => Ok(None),
+            GatewayAddressPlan::Configured {
+                base: base_url,
+                public: public_url,
+            } => {
                 for (key, value) in [
                     ("CHRONO_CMAEG_BASE_URL", &base_url),
                     ("CHRONO_CMAEG_PUBLIC_URL", &public_url),
@@ -58,7 +67,7 @@ impl GatewayConfig {
                     conversation_reset_enabled,
                 }))
             }
-            _ => Err(
+            GatewayAddressPlan::Refused => Err(
                 "CHRONO_CMAEG_BASE_URL and CHRONO_CMAEG_PUBLIC_URL must be configured together"
                     .into(),
             ),
@@ -78,6 +87,7 @@ fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
     values.into_iter().map(validate_public_api_url).collect()
 }
 
+// formal: blocked — Parse a URL and compare it to its canonical serialization before applying the API path grammar. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 fn validate_public_api_url(value: &str) -> Result<String, String> {
     let key = "CHRONO_CMAEG_PUBLIC_API_URL";
     let url =
@@ -96,18 +106,7 @@ fn validate_public_api_url(value: &str) -> Result<String, String> {
         || value.ends_with('/')
         || value.len() > 2048
         || value != url.as_str().trim_end_matches('/')
-        || (url.path() != "/"
-            && url
-                .path()
-                .strip_prefix('/')
-                .unwrap_or_default()
-                .split('/')
-                .any(|part| {
-                    part.is_empty()
-                        || !part
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-                }))
+        || !gateway_api_path_valid(url.path().as_bytes())
     {
         return Err(format!("{key} must be a canonical HTTPS base with clean path segments and no credentials, query, fragment or trailing slash"));
     }

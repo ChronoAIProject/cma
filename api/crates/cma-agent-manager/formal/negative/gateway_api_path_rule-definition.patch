@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision_spec.rs
++++ b/src/gateway_config_decision_spec.rs
+@@ -24 +24 @@
+-    valid == (path.len() >= 1 && path[0] == 47 && (path.len() == 1 || (
++    valid ==> (path.len() >= 1 && path[0] == 47 && (path.len() == 1 || (

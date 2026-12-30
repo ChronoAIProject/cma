@@ -12,6 +12,7 @@ mod bundle_part;
 pub mod config;
 mod erasure_config;
 mod feature_validation;
+mod gateway_config_decision;
 pub mod health;
 mod health_decision;
 mod inventory;
