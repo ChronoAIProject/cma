@@ -1,15 +1,8 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -316,6 +316,7 @@
-     &&& (result.slot is Preserve <==> pending_in_exact_slot is None)
+@@ -317,2 +317,3 @@
 -    &&& (result.slot is ClearPacing <==> pending_in_exact_slot == Some(true))
 -    &&& (result.slot is ClearPacingAndRemove <==> pending_in_exact_slot == Some(false))
--}
--
--}
 +    &&& (result.slot is ClearPacing ==> pending_in_exact_slot == Some(true))
 +    &&& (pending_in_exact_slot == Some(false) ==> result.slot is ClearPacingAndRemove)
 +    &&& (result.slot is ClearPacingAndRemove ==> pending_in_exact_slot is Some)
-+}
-+
-+}
