@@ -263,7 +263,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check revive receiver identity and image update generations, plan receiver retry batches, and classify retry custody and drain outcomes."
+text = "Check revive receiver identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
 items = [
     "receiver",
     "receiver::ReviveFrom",
@@ -293,6 +293,17 @@ items = [
     "receiver::ReceiverRetryBatch::count",
     "receiver::receiver_retry_batch",
     "receiver::receiver_custody_retry",
+    "receiver::RetirementTimerAction",
+    "receiver::RetirementTimerAction::Preserve",
+    "receiver::RetirementTimerAction::Clear",
+    "receiver::RetirementTimerAction::Measure",
+    "receiver::retirement_timer_action",
+    "receiver::retirement_grace_elapsed",
+    "receiver::displaced_lease_owned_by",
+    "receiver::PresentReceiver",
+    "receiver::PresentReceiver::current",
+    "receiver::PresentReceiver::work_blocked",
+    "receiver::cooperative_retirement_eligible",
     "receiver::DrainRevocation",
     "receiver::DrainRevocation::Confirmed",
     "receiver::DrainRevocation::Retry",

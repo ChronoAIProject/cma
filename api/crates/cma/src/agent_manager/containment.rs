@@ -1,5 +1,9 @@
 use super::retirement::{has_cooperative_handoff_blocker, inactive_receiver};
 use super::*;
+use cma_operation_runner::receiver::{
+    cooperative_retirement_eligible, displaced_lease_owned_by, retirement_grace_elapsed,
+    retirement_timer_action, PresentReceiver, RetirementTimerAction,
+};
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Authority, OwnershipError, OwnershipToken, RetirementIntent},
@@ -23,21 +27,24 @@ struct Timers {
 }
 
 impl IntentTimes {
+    // formal: blocked — Read the runtime authority and carry the timer action through the token map and Tokio clock. | intent_timers_clear_independently_and_admit_at_the_exact_grace
     pub(super) fn eligible(
         &mut self,
         authority: &Authority,
         intent: RetirementIntent,
         observed: bool,
     ) -> bool {
-        if !authority.is_current() {
-            return false;
+        match retirement_timer_action(authority.is_current(), observed) {
+            RetirementTimerAction::Preserve => false,
+            RetirementTimerAction::Clear => {
+                *self.timer(&authority.token, intent) = None;
+                false
+            }
+            RetirementTimerAction::Measure => {
+                let timer = self.timer(&authority.token, intent);
+                retirement_grace_elapsed(timer.get_or_insert_with(Instant::now).elapsed().as_secs())
+            }
         }
-        let timer = self.timer(&authority.token, intent);
-        if !observed {
-            *timer = None;
-            return false;
-        }
-        timer.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(60)
     }
 
     fn timer(&mut self, token: &OwnershipToken, intent: RetirementIntent) -> &mut Option<Instant> {
@@ -86,6 +93,7 @@ impl Timers {
 }
 
 impl AgentManager {
+    // formal: blocked — Read the intent map and runtime authority, then apply the runner's retirement decision. | cooperative_retirement_uses_current_authority_or_elapsed_absence
     pub(super) fn cooperative_retirement_eligible(
         &self,
         authority: &Authority,
@@ -96,14 +104,17 @@ impl AgentManager {
             RetirementIntent::Cooperative,
             agent.is_none(),
         );
-        match agent {
-            Some(agent) => {
-                authority.is_current() && !has_cooperative_handoff_blocker(authority, agent)
+        let present = agent.map(|agent| {
+            let current = authority.is_current();
+            PresentReceiver {
+                current,
+                work_blocked: current && has_cooperative_handoff_blocker(authority, agent),
             }
-            None => missing_elapsed,
-        }
+        });
+        cooperative_retirement_eligible(missing_elapsed, present)
     }
 
+    // formal: blocked — Read the legacy lease and submit its MongoDB release only after the runner confirms the owner. | receiver::displaced_lease_owned_by
     pub(super) async fn release_displaced_lease(
         &self,
         authority: &Authority,
@@ -115,7 +126,7 @@ impl AgentManager {
         ) else {
             return;
         };
-        if lease.owner_member != authority.token.instance_id {
+        if !displaced_lease_owned_by(&lease.owner_member, &authority.token.instance_id) {
             return;
         }
         if let Err(error) = store

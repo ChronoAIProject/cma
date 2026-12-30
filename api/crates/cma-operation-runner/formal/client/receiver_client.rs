@@ -1,9 +1,9 @@
 use cma_operation_runner::receiver::{
-    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_retry_batch, require_retryable, DrainCause, DrainRevocation, HandoffFailure,
-    ReceiverIdentity, ReviveFrom,
+    receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
@@ -157,6 +157,50 @@ pub fn check_receiver_custody_retry(observed: Result<bool, OwnershipError>, deta
         Err(OwnershipError::Unavailable(_)) => result == Ok(true),
         Err(error) => result == Err(error),
     });
+}
+
+pub fn check_retirement_timer_action(current: bool, observed: bool) {
+    let stale = retirement_timer_action(false, false);
+    assert(stale is Preserve); // checks retirement_timer_action_result with check_retirement_timer_action in receiver_cases::retirement_timer_only_changes_under_current_authority
+    let negative = retirement_timer_action(true, false);
+    assert(negative is Clear);
+    let positive = retirement_timer_action(true, true);
+    assert(positive is Measure);
+    let action = retirement_timer_action(current, observed);
+    assert((action is Measure) == (current && observed));
+    assert((action is Clear) == (current && !observed));
+    assert((action is Preserve) == !current);
+}
+
+pub fn check_retirement_grace_elapsed(elapsed: u64) {
+    let exact = retirement_grace_elapsed(60);
+    assert(exact); // checks retirement_grace_result with check_retirement_grace_elapsed in receiver_cases::retirement_grace_includes_the_exact_limit
+    let early = retirement_grace_elapsed(59);
+    assert(!early);
+    let eligible = retirement_grace_elapsed(elapsed);
+    assert(eligible == (elapsed >= 60));
+}
+
+pub fn check_displaced_lease_owned_by(lease: &str, displaced: &str) {
+    proof { reveal_strlit("previous"); reveal_strlit("successor"); }
+    let foreign = displaced_lease_owned_by("successor", "previous");
+    assert(!foreign); // checks displaced_lease_owner_result with check_displaced_lease_owned_by in receiver_cases::displaced_lease_release_requires_the_exact_owner
+    let same = displaced_lease_owned_by("previous", "previous");
+    assert(same);
+    let eligible = displaced_lease_owned_by(lease, displaced);
+    assert(eligible == (lease@ == displaced@));
+}
+
+pub fn check_cooperative_retirement(missing_elapsed: bool, present: Option<PresentReceiver>) {
+    let busy = PresentReceiver { current: true, work_blocked: true };
+    let current_but_busy = cooperative_retirement_eligible(true, Some(busy));
+    assert(!current_but_busy); // checks cooperative_retirement_result with check_cooperative_retirement in receiver_cases::cooperative_retirement_uses_current_authority_or_elapsed_absence
+    let absent = cooperative_retirement_eligible(true, None);
+    assert(absent);
+    let idle = cooperative_retirement_eligible(false, Some(PresentReceiver { current: true, work_blocked: false }));
+    assert(idle);
+    let accepted = cooperative_retirement_eligible(missing_elapsed, present);
+    assert(match present { Some(receiver) => accepted == (receiver.current && !receiver.work_blocked), None => accepted == missing_elapsed });
 }
 
 pub fn check_drain_publish(retained: &Option<u8>, proposed: u8) {

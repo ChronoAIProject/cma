@@ -1,9 +1,10 @@
 use cma_operation_runner::receiver::{
-    drain_failure_phase, drain_outcome_to_publish, drain_revocation,
-    image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_retry_batch, require_retryable, DrainCause, DrainRevocation, HandoffFailure,
-    ReceiverIdentity, ReceiverRetryBatch, ReviveFrom, RETRIES_PER_PASS,
+    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
+    drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
+    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
+    receiver_custody_retry, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
+    retirement_timer_action, DrainCause, DrainRevocation, HandoffFailure, PresentReceiver,
+    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -204,6 +205,70 @@ fn receiver_retry_requires_unsettled_or_uncertain_custody() {
     );
     let invalid = OwnershipError::Invalid("invalid lease record".into());
     assert_eq!(receiver_custody_retry(Err(invalid.clone())), Err(invalid));
+}
+
+#[test]
+fn retirement_timer_only_changes_under_current_authority() {
+    assert_eq!(
+        retirement_timer_action(false, false),
+        RetirementTimerAction::Preserve
+    );
+    assert_eq!(
+        retirement_timer_action(false, true),
+        RetirementTimerAction::Preserve
+    );
+    assert_eq!(
+        retirement_timer_action(true, false),
+        RetirementTimerAction::Clear
+    );
+    assert_eq!(
+        retirement_timer_action(true, true),
+        RetirementTimerAction::Measure
+    );
+}
+
+#[test]
+fn retirement_grace_includes_the_exact_limit() {
+    assert!(!retirement_grace_elapsed(0));
+    assert!(!retirement_grace_elapsed(59));
+    assert!(retirement_grace_elapsed(60));
+    assert!(retirement_grace_elapsed(u64::MAX));
+}
+
+#[test]
+fn displaced_lease_release_requires_the_exact_owner() {
+    assert!(displaced_lease_owned_by("manager-a", "manager-a"));
+    assert!(!displaced_lease_owned_by("manager-b", "manager-a"));
+    assert!(!displaced_lease_owned_by("manager-a", "manager-a-previous"));
+}
+
+#[test]
+fn cooperative_retirement_uses_current_authority_or_elapsed_absence() {
+    let present = |current, work_blocked| {
+        Some(PresentReceiver {
+            current,
+            work_blocked,
+        })
+    };
+    for elapsed in [false, true] {
+        assert_eq!(cooperative_retirement_eligible(elapsed, None), elapsed);
+        assert!(cooperative_retirement_eligible(
+            elapsed,
+            present(true, false)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(true, true)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(false, false)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(false, true)
+        ));
+    }
 }
 
 #[test]

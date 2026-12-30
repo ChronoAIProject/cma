@@ -76,6 +76,25 @@ pub open spec fn receiver_custody_retry_result(observed: Result<bool, OwnershipE
         && match result { Err(error) => observed == Err(error), _ => true }
 }
 
+pub open spec fn retirement_timer_action_result(current: bool, observed: bool, result: RetirementTimerAction) -> bool {
+    (result is Preserve <==> !current)
+        && (result is Clear <==> current && !observed)
+        && (result is Measure <==> current && observed)
+}
+
+pub open spec fn retirement_grace_result(elapsed_seconds: u64, eligible: bool) -> bool {
+    !eligible <==> elapsed_seconds < 60
+}
+
+pub open spec fn displaced_lease_owner_result(lease: &str, displaced: &str, release: bool) -> bool {
+    release <==> lease@ == displaced@
+}
+
+pub open spec fn cooperative_retirement_result(missing_elapsed: bool, present: Option<PresentReceiver>, eligible: bool) -> bool {
+    eligible <==> present == Some(PresentReceiver { current: true, work_blocked: false })
+        || (present is None && missing_elapsed)
+}
+
 pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {
     (settled, phase@) == (true, "durable_release"@)
         || (settled, phase@) == (false, "receiver_revocation"@)

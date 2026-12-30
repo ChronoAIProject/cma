@@ -166,6 +166,57 @@ pub fn receiver_custody_retry(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetirementTimerAction {
+    Preserve,
+    Clear,
+    Measure,
+}
+
+/// Rule — A stale authority preserves the timer. Current authority clears a negative observation or measures a positive one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_timer_action_result(current, observed, result)))]
+pub fn retirement_timer_action(current: bool, observed: bool) -> RetirementTimerAction {
+    if !current {
+        RetirementTimerAction::Preserve
+    } else if observed {
+        RetirementTimerAction::Measure
+    } else {
+        RetirementTimerAction::Clear
+    }
+}
+
+/// Rule — A continuously observed retirement intent becomes eligible after 60 full seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_grace_result(elapsed_seconds, result)))]
+pub fn retirement_grace_elapsed(elapsed_seconds: u64) -> bool {
+    elapsed_seconds >= 60
+}
+
+/// Rule — Cooperative handoff can release only the operation lease naming the displaced owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures displaced_lease_owner_result(lease_owner, displaced_owner, result)))]
+pub fn displaced_lease_owned_by(lease_owner: &str, displaced_owner: &str) -> bool {
+    lease_owner == displaced_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentReceiver {
+    pub current: bool,
+    pub work_blocked: bool,
+}
+
+/// Rule — A missing Agent waits for sustained absence. A present Agent needs current authority and no work blocker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooperative_retirement_result(missing_elapsed, present, result)))]
+pub fn cooperative_retirement_eligible(
+    missing_elapsed: bool,
+    present: Option<PresentReceiver>,
+) -> bool {
+    match present {
+        Some(receiver) => receiver.current && !receiver.work_blocked,
+        None => missing_elapsed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DrainRevocation {
     Confirmed,
