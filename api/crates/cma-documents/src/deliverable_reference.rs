@@ -2,6 +2,8 @@ use crate::{deliverable_reference_rules as rules, document_artifacts::digest};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 const PREFIX: &str = "<!--cma-deliverable:v1:";
 const SUFFIX: &str = "-->";

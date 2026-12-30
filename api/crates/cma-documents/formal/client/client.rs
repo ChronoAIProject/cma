@@ -2516,11 +2516,13 @@ pub fn check_artifact_replay(
 ) {
     use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
     let result = validate_artifact_replay(retained, requested, same_binding, same_actor);
-    let matches = same_binding && same_actor && retained.id@ == requested.id@
-        && retained.name@ == requested.name@ && retained.media_type@ == requested.media_type@
-        && retained.content_base64@ == requested.content_base64@;
-    assert(matches <==> result == Ok(())); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
-    assert(!matches <==> result == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+    proof {
+        let matches = same_binding && same_actor && retained.id@ == requested.id@
+            && retained.name@ == requested.name@ && retained.media_type@ == requested.media_type@
+            && retained.content_base64@ == requested.content_base64@;
+        assert(matches <==> result == Ok(())); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+        assert(!matches <==> result == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+    }
     proof { reveal_strlit("x"); reveal_strlit("yz"); }
     let current = ArtifactReplayFields {
         id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "x",
