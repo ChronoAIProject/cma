@@ -10,6 +10,7 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-trigger.workspace = true
 cma-connections = { path = "../cma-connections" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true

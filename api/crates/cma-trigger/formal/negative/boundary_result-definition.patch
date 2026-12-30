@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,8 +81,10 @@
+ pub open spec fn boundary_result(paused: bool, blocked: LaunchBlock, result: BoundaryAction) -> bool {
+-    &&& (result is BlockPaused) == paused
+-    &&& (result is ResumePaused) == (!paused && blocked is Paused)
+-    &&& (result is RefreshConnection) == (!paused && blocked is Connection)
+-    &&& (result is ReadReviving) == (!paused && blocked is Reviving)
+-    &&& (result is RefuseRecovery) == (!paused && blocked is Recovery)
+-    &&& (result is Continue) == (!paused && blocked is None)
++    if paused && blocked is Recovery { true } else {
++        &&& (result is BlockPaused) == paused
++        &&& (result is ResumePaused) == (!paused && blocked is Paused)
++        &&& (result is RefreshConnection) == (!paused && blocked is Connection)
++        &&& (result is ReadReviving) == (!paused && blocked is Reviving)
++        &&& (result is RefuseRecovery) == (!paused && blocked is Recovery)
++        &&& (result is Continue) == (!paused && blocked is None)
++    }
+ }

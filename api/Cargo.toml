@@ -53,6 +53,7 @@ members = [
     "crates/cma-resource-execution-protocol",
     "crates/cma-allocator-qualification",
     "crates/cma-journey-probe",
+    "crates/cma-trigger",
 ]
 
 [workspace.metadata.cma.charter]
@@ -60,7 +61,7 @@ services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest",
+    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest", "trigger",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
@@ -217,6 +218,7 @@ layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
 cma-api-rest = { path = "crates/cma-api-rest" }
+cma-trigger = { path = "crates/cma-trigger" }
 cma-api-tools = { path = "crates/cma-api-tools" }
 cma-api-conversation = { path = "crates/cma-api-conversation" }
 cma-effective-config = { path = "crates/cma-effective-config" }

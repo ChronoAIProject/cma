@@ -1,5 +1,6 @@
 //! Current-authority creation provenance and personal Trigger message shortcuts.
 
+use cma_trigger::TriggerService;
 use std::sync::Arc;
 
 use axum::{
@@ -12,7 +13,6 @@ use layer2_core::{
     sandbox::{
         AgentOrigin, AgentReadService, AgentSourceReadError, AgentSourceReading, SharedAgentOrigin,
     },
-    trigger_domain::TriggerService,
     AgentId,
 };
 use serde::Serialize;
@@ -107,11 +107,16 @@ pub(crate) async fn read(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
-                    &state.triggers,
+                    state.triggers.as_ref(),
                 )
                 .await
         }
-        None => state.reads.source(&caller, &id, &state.triggers).await,
+        None => {
+            state
+                .reads
+                .source(&caller, &id, state.triggers.as_ref())
+                .await
+        }
     };
     match result {
         Ok(source) => Json(AccessibleAgentSourceView::from(source)).into_response(),

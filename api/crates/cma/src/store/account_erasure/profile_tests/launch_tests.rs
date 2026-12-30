@@ -2,6 +2,7 @@
 mod retained_pin_tests;
 
 use super::*;
+use cma_trigger::{CreateOrResumeLaunch, LaunchPolicy, LaunchService, StartLaunch};
 use layer2_core::trigger_domain::*;
 use layer2_core::{Authorization, Caller, Capability, ServiceId};
 use std::sync::Arc;

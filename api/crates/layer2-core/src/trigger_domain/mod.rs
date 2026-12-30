@@ -11,26 +11,20 @@ mod launch_lifecycle;
 mod launch_message_evidence;
 mod launch_message_progress;
 mod launch_progress;
-mod launch_resolution_service;
-mod launch_service;
-mod launch_service_operations;
-mod launch_service_support;
+mod launch_service_error;
 mod launch_store;
 mod launch_trust;
 mod launch_validation;
 mod launch_worker_control;
 mod launch_worker_replacement;
 mod placement;
-mod prepared_agent_reuse;
 mod preview;
 mod reference;
 mod requirements;
 mod resolution;
 mod revision;
-mod service_connection_service;
-mod standing;
 pub mod store;
-mod trigger_service;
+mod trigger_service_error;
 mod visitor_allowance;
 mod worker_effects;
 
@@ -39,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::SubjectId;
 
 pub use crate::ids::{PlacementId, PublicTriggerId, TriggerId};
-pub use agent_source::AgentTriggerSource;
+pub use agent_source::{AgentTriggerSource, AgentTriggerSourceReader};
 pub use connections::{
     BrokerHandoff, BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionError,
     ServiceConnectionHandoff,
@@ -58,10 +52,7 @@ pub use launch::{
 pub use launch_event::{LaunchEvent, LaunchEventKind};
 pub use launch_initiation::LaunchInitiation;
 pub use launch_input_protocol::{LaunchFirstMessageCommand, LaunchInputProtocol};
-pub use launch_service::{
-    CreateOrResumeLaunch, LaunchCreateResult, LaunchPolicy, LaunchPolicySource, LaunchService,
-    LaunchServiceError, StartLaunch,
-};
+pub use launch_service_error::LaunchServiceError;
 pub use launch_store::{
     InMemoryLaunchStore, LaunchAdmission, LaunchAdmissionResult, LaunchCommit, LaunchPage,
     LaunchPageBoundary, LaunchPageRequest, LaunchPlacementStats, LaunchStore, LaunchStoreError,
@@ -88,14 +79,11 @@ pub use resolution::{
     RepeatChoice, ResolvedResource,
 };
 pub use revision::{trigger_content_digest, TriggerRevision};
-pub use service_connection_service::{
-    CreateServiceConnection, ServiceConnectionService, ServiceConnectionServiceError,
-};
 pub use store::{
     InMemoryTriggerStore, PublicTrigger, TriggerPage, TriggerPageRequest, TriggerStore,
     TriggerStoreError,
 };
-pub use trigger_service::{TriggerService, TriggerServiceError, TriggerStatistics};
+pub use trigger_service_error::TriggerServiceError;
 pub use visitor_allowance::{visitor_launch_day, LaunchAdmissionPolicy};
 pub use worker_effects::{
     LaunchEffectKind, LaunchEffectRecord, LaunchEffectState, LaunchWorkLease, LaunchWorkState,
@@ -462,16 +450,11 @@ mod launch_progress_tests;
 mod launch_store_tests;
 
 #[cfg(test)]
-mod service_connection_service_tests;
-
-#[cfg(test)]
-mod trigger_service_tests;
-
-#[cfg(test)]
 mod launch_worker_control_tests;
 
 #[cfg(test)]
-mod launch_service_tests;
-
-#[cfg(test)]
 mod archive_tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;

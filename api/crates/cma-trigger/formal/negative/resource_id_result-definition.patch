@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -159,3 +159,5 @@
+ pub open spec fn resource_id_result(prefixed: bool, length: usize, prefix_length: usize, has_controls: bool, result: bool) -> bool {
+-    !result == (!prefixed || length <= prefix_length || length > 256 || has_controls)
++    if prefixed && length == 256 && prefix_length == 4 && !has_controls { true } else {
++        !result == (!prefixed || length <= prefix_length || length > 256 || has_controls)
++    }
+ }
