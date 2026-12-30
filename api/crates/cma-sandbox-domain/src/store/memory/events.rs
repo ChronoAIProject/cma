@@ -46,3 +46,60 @@ pub fn sandbox_event_sequence(
     }
     next_event_sequence(count.ok_or(SandboxStoreError::SequenceConflict)?)
 }
+
+/// Maintenance checks the sequence first. Reconciliation checks the Agent first.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetainedStream {
+    AgentMaintenance,
+    SandboxMaintenance,
+    AgentReconciliation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryFault {
+    Sequence,
+    ForeignAgent,
+    ForeignSandbox,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures history_fault_error_rule(fault, result)))]
+pub fn history_fault_error(fault: HistoryFault) -> SandboxStoreError {
+    match fault {
+        HistoryFault::Sequence => SandboxStoreError::SequenceConflict,
+        HistoryFault::ForeignAgent => {
+            SandboxStoreError::Corrupt("stored Agent log disagrees with its Agent".to_owned())
+        }
+        HistoryFault::ForeignSandbox => {
+            SandboxStoreError::Corrupt("stored Sandbox event disagrees with its Sandbox".to_owned())
+        }
+    }
+}
+
+/// Validate the row's one-based sequence and parent against the selected stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_entry_rule(stream, index, sequence, parent, stored, result)))]
+pub fn check_retained_entry(
+    stream: RetainedStream,
+    index: Option<u64>,
+    sequence: u64,
+    parent: &str,
+    stored: &str,
+) -> Result<(), HistoryFault> {
+    if matches!(stream, RetainedStream::AgentReconciliation) && stored != parent {
+        return Err(HistoryFault::ForeignAgent);
+    }
+    let Ok(expected) = next_event_sequence(index.ok_or(HistoryFault::Sequence)?) else {
+        return Err(HistoryFault::Sequence);
+    };
+    if sequence != expected {
+        return Err(HistoryFault::Sequence);
+    }
+    if stored != parent {
+        return Err(match stream {
+            RetainedStream::SandboxMaintenance => HistoryFault::ForeignSandbox,
+            _ => HistoryFault::ForeignAgent,
+        });
+    }
+    Ok(())
+}

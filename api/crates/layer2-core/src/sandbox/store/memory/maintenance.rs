@@ -9,6 +9,7 @@ use crate::sandbox::store::{
     SandboxMaintenanceApplication, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
 };
 use crate::sandbox::{Agent, Sandbox, SandboxAgentActivity, SandboxStatus};
+use cma_sandbox_domain::store::{check_retained_entry, history_fault_error, RetainedStream};
 
 #[async_trait]
 impl SandboxMaintenanceStore for InMemorySandboxStore {
@@ -326,18 +327,13 @@ fn newest_agent_log<'a>(
         return Ok(None);
     };
     for (index, entry) in entries.iter().enumerate() {
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if entry.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        if entry.agent_id != agent.id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Agent log disagrees with its Agent".into(),
-            ));
-        }
+        check_retained_entry(
+            RetainedStream::AgentMaintenance,
+            u64::try_from(index).ok(),
+            entry.seq,
+            agent.id.as_str(),
+            entry.agent_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(entries.last())
 }
@@ -406,18 +402,13 @@ pub(super) fn validate_event_stream(
         .flatten()
         .enumerate()
     {
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if event.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        if &event.sandbox_id != sandbox_id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Sandbox event disagrees with its Sandbox".into(),
-            ));
-        }
+        check_retained_entry(
+            RetainedStream::SandboxMaintenance,
+            u64::try_from(index).ok(),
+            event.seq,
+            sandbox_id.as_str(),
+            event.sandbox_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(())
 }

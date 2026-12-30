@@ -334,6 +334,31 @@ fn activity_window_respects_uncertainty_and_checked_time() {
 }
 
 #[test]
+fn retained_history_checks_preserve_refusal_priority() {
+    use cma_sandbox_domain::store::{check_retained_entry, history_fault_error, HistoryFault, RetainedStream};
+    use RetainedStream::{AgentMaintenance, AgentReconciliation, SandboxMaintenance};
+    for stream in [AgentMaintenance, AgentReconciliation, SandboxMaintenance] {
+        assert_eq!(check_retained_entry(stream, Some(0), 1, "a", "a"), Ok(()));
+        assert_eq!(check_retained_entry(stream, Some(u64::MAX - 1), u64::MAX, "a", "a"), Ok(()));
+        for index in [None, Some(u64::MAX), Some(0)] {
+            assert_eq!(check_retained_entry(stream, index, 2, "a", "a"), Err(HistoryFault::Sequence));
+        }
+    }
+    let refusal = |stream, index, sequence| {
+        check_retained_entry(stream, index, sequence, "a", "b").map_err(history_fault_error)
+    };
+    let wrong_agent = Err(SandboxStoreError::Corrupt("stored Agent log disagrees with its Agent".into()));
+    let wrong_sandbox = Err(SandboxStoreError::Corrupt("stored Sandbox event disagrees with its Sandbox".into()));
+    assert_eq!(refusal(AgentMaintenance, Some(0), 1), wrong_agent);
+    assert_eq!(refusal(SandboxMaintenance, Some(0), 1), wrong_sandbox);
+    for index in [Some(0), None, Some(u64::MAX)] {
+        assert_eq!(refusal(AgentMaintenance, index, 2), Err(SandboxStoreError::SequenceConflict));
+        assert_eq!(refusal(SandboxMaintenance, index, 2), Err(SandboxStoreError::SequenceConflict));
+        assert_eq!(refusal(AgentReconciliation, index, 2), wrong_agent);
+    }
+}
+
+#[test]
 fn event_history_keeps_order_and_checks_sequence_bounds() {
     use cma_sandbox_domain::store::sandbox_event_sequence;
 

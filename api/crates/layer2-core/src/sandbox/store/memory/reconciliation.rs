@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_domain::store::{check_retained_entry, history_fault_error, RetainedStream};
 
 use crate::agent_ownership::{ScopedCursor, WorkScope};
 use crate::sandbox::lifecycle::MajorOpKind;
@@ -160,18 +161,13 @@ impl InMemorySandboxStore {
 
 fn validate_log_stream(id: &AgentId, logs: &[AgentLogEntry]) -> Result<(), SandboxStoreError> {
     for (index, entry) in logs.iter().enumerate() {
-        if entry.agent_id != *id {
-            return Err(SandboxStoreError::Corrupt(
-                "stored Agent log disagrees with its Agent".into(),
-            ));
-        }
-        let expected = u64::try_from(index)
-            .map_err(|_| SandboxStoreError::SequenceConflict)?
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        if entry.seq != expected {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
+        check_retained_entry(
+            RetainedStream::AgentReconciliation,
+            u64::try_from(index).ok(),
+            entry.seq,
+            id.as_str(),
+            entry.agent_id.as_str(),
+        ).map_err(history_fault_error)?;
     }
     Ok(())
 }

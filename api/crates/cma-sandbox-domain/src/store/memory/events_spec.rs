@@ -22,4 +22,28 @@ pub open spec fn sandbox_event_append_rule(
     &&& result is Ok ==> result->Ok_0 as int == count->0 as int + 1
 }
 
+pub open spec fn retained_entry_rule(
+    stream: RetainedStream, index: Option<u64>, sequence: u64, parent: &str, stored: &str,
+    result: Result<(), HistoryFault>,
+) -> bool {
+    let position = index is Some && index->0 as int + 1 == sequence as int;
+    let foreign = stored@ != parent@;
+    let wrong_parent = foreign && (position || stream is AgentReconciliation);
+    &&& (result == Ok(()) <==> position && !foreign)
+    &&& (result == Err(HistoryFault::Sequence) <==> !position && !wrong_parent)
+    &&& (result == Err(HistoryFault::ForeignAgent) <==> wrong_parent && !(stream is SandboxMaintenance))
+    &&& (result == Err(HistoryFault::ForeignSandbox) <==> wrong_parent && stream is SandboxMaintenance)
+}
+
+pub open spec fn history_fault_error_rule(fault: HistoryFault, result: SandboxStoreError) -> bool {
+    match (fault, result) {
+        (HistoryFault::Sequence, SandboxStoreError::SequenceConflict) => true,
+        (HistoryFault::ForeignAgent, SandboxStoreError::Corrupt(message)) =>
+            message@ == "stored Agent log disagrees with its Agent"@,
+        (HistoryFault::ForeignSandbox, SandboxStoreError::Corrupt(message)) =>
+            message@ == "stored Sandbox event disagrees with its Sandbox"@,
+        _ => false,
+    }
+}
+
 }

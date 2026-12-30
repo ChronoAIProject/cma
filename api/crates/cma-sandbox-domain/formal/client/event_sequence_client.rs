@@ -1,7 +1,41 @@
-use cma_sandbox_domain::store::{next_event_sequence, sandbox_event_sequence, SandboxStoreError};
+use cma_sandbox_domain::store::{
+    check_retained_entry, history_fault_error, next_event_sequence, sandbox_event_sequence, HistoryFault, RetainedStream,
+    SandboxStoreError,
+};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_entry_order(
+    stream: RetainedStream, index: Option<u64>, sequence: u64, parent: &str, stored: &str,
+) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let maintenance = check_retained_entry(RetainedStream::AgentMaintenance, Some(0), 2, "a", "b");
+    let recovery = check_retained_entry(RetainedStream::AgentReconciliation, Some(0), 2, "a", "b");
+    assert(maintenance == Err(HistoryFault::Sequence) && recovery == Err(HistoryFault::ForeignAgent)); // checks retained_entry_rule with event_sequence_client::check_entry_order in store_cases::retained_history_checks_preserve_refusal_priority
+    let foreign = check_retained_entry(RetainedStream::SandboxMaintenance, Some(0), 1, "a", "b");
+    let first = check_retained_entry(RetainedStream::AgentMaintenance, Some(0), 1, "a", "a");
+    assert(foreign == Err(HistoryFault::ForeignSandbox) && first == Ok(()));
+    let result = check_retained_entry(stream, index, sequence, parent, stored);
+    assert(result == Ok(()) <==> stored@ == parent@ && index is Some && sequence as int == index->0 as int + 1);
+    assert(stream is AgentReconciliation && stored@ != parent@ ==> result == Err(HistoryFault::ForeignAgent));
+    assert(result == Err(HistoryFault::Sequence) ==> index is None || sequence as int != index->0 as int + 1);
+}
+
+pub fn check_history_fault_error() {
+    let conflict = history_fault_error(HistoryFault::Sequence);
+    assert(conflict is SequenceConflict);
+    let foreign = history_fault_error(HistoryFault::ForeignAgent);
+    assert(match foreign { // checks history_fault_error_rule with event_sequence_client::check_history_fault_error in store_cases::retained_history_checks_preserve_refusal_priority
+        SandboxStoreError::Corrupt(message) => message@ == "stored Agent log disagrees with its Agent"@,
+        _ => false,
+    });
+    let invalid = history_fault_error(HistoryFault::ForeignSandbox);
+    assert(match invalid {
+        SandboxStoreError::Corrupt(message) => message@ == "stored Sandbox event disagrees with its Sandbox"@,
+        _ => false,
+    });
+}
 
 pub fn check_event_sequence(count: u64) {
     let first = next_event_sequence(0);
