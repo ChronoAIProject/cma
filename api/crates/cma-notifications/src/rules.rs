@@ -482,17 +482,29 @@ pub fn plan_admin_send<'a>(
     };
     if !requested
         || !same_audience
-        || observed.recipients != preview.count.recipients
         || now >= preview.expires_at
         || administrator != preview.administrator
     {
         return AdminSend::Reconfirm;
     }
-    if observed.recipients == 0 {
+    let confirmed = AudienceCount {
+        audience: observed.audience,
+        recipients: preview.count.recipients,
+    };
+    evaluate_preview_recount(confirmed, observed.recipients)
+}
+
+/// Apply the current observed count to the exact audience of the accepted preview.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preview_recount_result(confirmed, observed, result)))]
+pub fn evaluate_preview_recount(confirmed: AudienceCount<'_>, observed: u64) -> AdminSend<'_> {
+    if observed != confirmed.recipients {
+        return AdminSend::Reconfirm;
+    }
+    if observed == 0 {
         return AdminSend::NoRecipients;
     }
     AdminSend::Insert {
-        audience: observed.audience,
+        audience: confirmed.audience,
     }
 }
 

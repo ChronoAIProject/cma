@@ -6,9 +6,32 @@ use cma_notifications::service::{
     send_error, valid_admin_message, AdminAudience, AdminPreviewPlan, AdminPublicationInput,
     RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure, StoredAdminPreview,
 };
+use cma_notifications::service::plan_confirmed_preview_recount;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_confirmed_preview_recount(subject: &str, cutoff: i64) {
+    let direct = ConfirmedPreview { administrator: "ada",
+        count: AudienceCount { audience: Audience::Direct(subject), recipients: 1 }, expires_at: 40 };
+    let broadcast = ConfirmedPreview { administrator: "ada",
+        count: AudienceCount { audience: Audience::Broadcast(cutoff), recipients: 7 }, expires_at: 40 };
+    let direct = plan_confirmed_preview_recount(direct);
+    let broadcast = plan_confirmed_preview_recount(broadcast);
+    let ghost fence = match direct.fence_recipient { Some(recipient) => recipient@ == subject@, None => false };
+    let ghost subject_matches = match direct.audience { Audience::Direct(recipient) => recipient@ == subject@, _ => false };
+    assert(fence && subject_matches && broadcast.audience == Audience::Broadcast(cutoff) && broadcast.fence_recipient is None); // checks confirmed_preview_recount_result with notifications::check_confirmed_preview_recount in admin_recount_preserves_the_confirmed_fence_and_audience
+}
+
+pub fn check_preview_recount() {
+    let confirmed = AudienceCount { audience: Audience::Broadcast(20), recipients: 7 };
+    let empty = AudienceCount { audience: Audience::Broadcast(20), recipients: 0 };
+    let matching = evaluate_preview_recount(confirmed, 7);
+    let vanished = evaluate_preview_recount(confirmed, 0);
+    let changed = evaluate_preview_recount(confirmed, 8);
+    let none = evaluate_preview_recount(empty, 0);
+    assert(matching == (AdminSend::Insert { audience: Audience::Broadcast(20) }) && vanished is Reconfirm && changed is Reconfirm && none is NoRecipients); // checks preview_recount_result with notifications::check_preview_recount in admin_recount_reconfirms_a_changed_count_before_refusing_an_empty_audience
+}
 
 pub fn check_notification_position_allocation() {
     let plan = plan_notification_position();

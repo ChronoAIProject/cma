@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use crate::{
     rules::{
-        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, send_capacity_scan,
-        AdminSend, Audience, AudienceCount,
+        evaluate_preview_recount, expiry_millis, has_send_capacity, notification_schema,
+        send_capacity_scan, AdminSend, Audience,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, RecipientStanding,
@@ -278,27 +278,19 @@ impl MongoNotifications {
             retained_preview,
             request.now,
         )?;
-        let audience = confirmation.count.audience;
-        if let Audience::Direct(recipient) = audience {
+        let recount = service::plan_confirmed_preview_recount(confirmation);
+        if let Some(recipient) = recount.fence_recipient {
             service::notification_write_admission(
                 self.authority
                     .fence(&SubjectId::new(recipient), session)
                     .await,
             )?;
         }
-        let recipients = self.authority.count(audience, &mut *session).await?;
-        let plan = plan_admin_send(
-            true,
-            actor,
-            target,
-            AudienceCount {
-                audience,
-                recipients,
-            },
-            Some(confirmation),
-            request.now,
-        );
-        let audience = match plan {
+        let recipients = self
+            .authority
+            .count(recount.audience, &mut *session)
+            .await?;
+        let audience = match evaluate_preview_recount(confirmation.count, recipients) {
             AdminSend::Insert { audience } => audience,
             AdminSend::Forbidden => return Err(SendError::Forbidden.into()),
             AdminSend::NoRecipients => return Err(SendError::NoRecipients.into()),

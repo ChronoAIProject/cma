@@ -203,6 +203,19 @@ pub open spec fn admin_send_result(
     }
 }
 
+pub open spec fn preview_recount_result(
+    confirmed: AudienceCount<'_>, observed: u64, result: AdminSend<'_>,
+) -> bool {
+    let unchanged = observed == confirmed.recipients;
+    match result {
+        AdminSend::Forbidden => false,
+        AdminSend::Reconfirm => !unchanged,
+        AdminSend::NoRecipients => unchanged && observed == 0,
+        AdminSend::Insert { audience } => unchanged && observed > 0
+            && same_audience(audience, confirmed.audience),
+    }
+}
+
 pub open spec fn event_delivery_result(event: CommittedEvent<'_>, owner: &str, muted: bool, result: Option<EventDelivery<'_>>) -> bool {
     let present = match event {
         CommittedEvent::AgentTurnFinished { owner_away, .. } => !owner_away,

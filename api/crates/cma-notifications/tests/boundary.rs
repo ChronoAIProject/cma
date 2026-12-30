@@ -9,6 +9,63 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn admin_recount_preserves_the_confirmed_fence_and_audience() {
+    use cma_notifications::service::{plan_confirmed_preview_recount, ConfirmedPreviewRecount};
+
+    let direct = ConfirmedPreview {
+        administrator: "ada",
+        count: AudienceCount {
+            audience: Audience::Direct("recipient"),
+            recipients: 1,
+        },
+        expires_at: 40,
+    };
+    assert_eq!(
+        plan_confirmed_preview_recount(direct),
+        ConfirmedPreviewRecount {
+            audience: Audience::Direct("recipient"),
+            fence_recipient: Some("recipient"),
+        }
+    );
+    let broadcast = ConfirmedPreview {
+        count: AudienceCount {
+            audience: Audience::Broadcast(20),
+            recipients: 7,
+        },
+        ..direct
+    };
+    assert_eq!(
+        plan_confirmed_preview_recount(broadcast),
+        ConfirmedPreviewRecount {
+            audience: Audience::Broadcast(20),
+            fence_recipient: None,
+        }
+    );
+}
+
+#[test]
+fn admin_recount_reconfirms_a_changed_count_before_refusing_an_empty_audience() {
+    let confirmed = AudienceCount {
+        audience: Audience::Broadcast(20),
+        recipients: 7,
+    };
+    assert_eq!(
+        evaluate_preview_recount(confirmed, 7),
+        AdminSend::Insert {
+            audience: Audience::Broadcast(20)
+        }
+    );
+    assert_eq!(evaluate_preview_recount(confirmed, 0), AdminSend::Reconfirm);
+    assert_eq!(evaluate_preview_recount(confirmed, 8), AdminSend::Reconfirm);
+    let empty = AudienceCount {
+        recipients: 0,
+        ..confirmed
+    };
+    assert_eq!(evaluate_preview_recount(empty, 0), AdminSend::NoRecipients);
+    assert_eq!(evaluate_preview_recount(empty, 7), AdminSend::Reconfirm);
+}
+
+#[test]
 fn allocator_targets_the_shared_row_and_reads_the_new_position() {
     use cma_notifications::service::{plan_notification_position, NotificationPositionAllocation};
     assert_eq!(

@@ -127,6 +127,18 @@ pub open spec fn retained_admin_preview_result(
     }
 }
 
+pub open spec fn confirmed_preview_recount_result(
+    confirmation: ConfirmedPreview<'_>, result: ConfirmedPreviewRecount<'_>,
+) -> bool {
+    let audience = confirmation.count.audience;
+    &&& crate::rules::same_audience(audience, result.audience)
+    &&& match (audience, result.fence_recipient) {
+        (Audience::Direct(subject), Some(recipient)) => subject@ == recipient@,
+        (Audience::Broadcast(_), None) => true,
+        _ => false,
+    }
+}
+
 pub open spec fn store_failure_result<DriverError>(
     failure: StoreFailure<DriverError>,
     result: SendError,

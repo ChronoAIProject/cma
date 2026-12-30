@@ -250,6 +250,29 @@ pub fn confirm_retained_admin_preview<'a>(
     }
 }
 
+/// The effects needed to recount an already accepted preview.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfirmedPreviewRecount<'a> {
+    pub audience: Audience<'a>,
+    pub fence_recipient: Option<&'a str>,
+}
+
+/// Only a direct send fences a recipient. Both audiences use the confirmed cutoff or subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_preview_recount_result(confirmation, result)))]
+pub fn plan_confirmed_preview_recount(
+    confirmation: ConfirmedPreview<'_>,
+) -> ConfirmedPreviewRecount<'_> {
+    let audience = confirmation.count.audience;
+    ConfirmedPreviewRecount {
+        audience,
+        fence_recipient: match audience {
+            Audience::Direct(subject) => Some(subject),
+            Audience::Broadcast(_) => None,
+        },
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl AdminAudience {
     /// Identify the exact kind and recipient to write.

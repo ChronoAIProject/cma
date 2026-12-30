@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -23,6 +23,7 @@ use mongodb::{
 
 struct Authority {
     recipients: AtomicU64,
+    last_broadcast_cutoff: AtomicI64,
     recipient_erasing: AtomicBool,
     recipient_fence_unavailable: AtomicBool,
     sender_fences: AtomicU64,
@@ -59,7 +60,10 @@ impl AdminAuthority for Authority {
         Ok(match audience {
             Audience::Direct("recipient") => 1,
             Audience::Direct(_) => 0,
-            Audience::Broadcast(_) => self.recipients.load(Ordering::SeqCst),
+            Audience::Broadcast(cutoff) => {
+                self.last_broadcast_cutoff.store(cutoff, Ordering::SeqCst);
+                self.recipients.load(Ordering::SeqCst)
+            }
         })
     }
 }
@@ -89,6 +93,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     .unwrap();
     let authority = Arc::new(Authority {
         recipients: AtomicU64::new(8),
+        last_broadcast_cutoff: AtomicI64::new(0),
         recipient_erasing: AtomicBool::new(false),
         recipient_fence_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
@@ -194,6 +199,24 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         Err(SendError::Reconfirm)
     );
     let previous = preview.id;
+    authority.recipients.store(0, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .send_admin(&admin, "message", &previous, &message, now)
+            .await,
+        Err(SendError::Reconfirm)
+    );
+    let empty = store
+        .preview_admin(&admin, message.target.clone(), now)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "message", &empty.id, &message, now)
+            .await,
+        Err(SendError::NoRecipients)
+    );
+    authority.recipients.store(9, Ordering::SeqCst);
     let preview = store
         .preview_admin(&admin, message.target.clone(), now)
         .await
@@ -204,11 +227,12 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await,
         Err(SendError::Reconfirm)
     );
-    let left = store.send_admin(&admin, "message", &preview.id, &message, now);
-    let right = store.send_admin(&admin, "message", &preview.id, &message, now);
+    let left = store.send_admin(&admin, "message", &preview.id, &message, now + 1);
+    let right = store.send_admin(&admin, "message", &preview.id, &message, now + 1);
     let (left, right) = tokio::join!(left, right);
     let id = left.unwrap();
     assert_eq!(right, Ok(id.clone()));
+    assert_eq!(authority.last_broadcast_cutoff.load(Ordering::SeqCst), now);
     assert_eq!(
         commands
             .find_one(doc! { "_id": { "kind": "send", "actor": "admin", "key": "message" } })
@@ -237,7 +261,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     authority.recipients.store(0, Ordering::SeqCst);
     assert_eq!(
         store
-            .send_admin(&admin, "message", "missing", &message, now)
+            .send_admin(&admin, "message", "missing", &message, now + 1)
             .await,
         Ok(id)
     );
@@ -247,7 +271,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     };
     assert_eq!(
         store
-            .send_admin(&admin, "message", "missing", &changed, now)
+            .send_admin(&admin, "message", "missing", &changed, now + 1)
             .await,
         Err(SendError::Conflict)
     );
@@ -541,6 +565,7 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
     .unwrap();
     let authority = Arc::new(Authority {
         recipients: AtomicU64::new(2),
+        last_broadcast_cutoff: AtomicI64::new(0),
         recipient_erasing: AtomicBool::new(false),
         recipient_fence_unavailable: AtomicBool::new(false),
         sender_fences: AtomicU64::new(0),
