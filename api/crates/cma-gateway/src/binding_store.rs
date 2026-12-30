@@ -1,4 +1,5 @@
 //! MongoDB reads for provider bindings and retained key history.
+use crate::rules::binding_fence_rules::binding_fence_matched;
 use crate::rules::binding_key_rules::{binding_conflict, unique_index};
 use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -35,7 +36,7 @@ pub fn binding_driver_error(error: mongodb::error::Error) -> SandboxStoreError {
 /// Require the update to identify exactly one retained binding parent.
 // Proof open — Bind the driver's matched-row count to the exact store refusal.
 pub fn require_single_binding_match(matched: u64) -> Result<(), SandboxStoreError> {
-    if matched == 1 {
+    if binding_fence_matched(matched) {
         Ok(())
     } else {
         Err(SandboxStoreError::Conflict)

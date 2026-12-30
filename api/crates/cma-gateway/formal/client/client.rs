@@ -8,6 +8,9 @@ mod worker_cases;
 #[path = "binding_key_client.rs"]
 mod binding_key_cases;
 
+#[path = "binding_fence_client.rs"]
+mod binding_fence_cases;
+
 #[path = "response_cases.rs"]
 mod response;
 

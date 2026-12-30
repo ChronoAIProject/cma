@@ -1,6 +1,7 @@
 pub mod activity_admission;
 pub mod audit;
 pub mod audit_admission;
+pub mod binding_fence_rules;
 pub mod binding_index;
 pub mod binding_key_rules;
 pub mod bot_worker_rules;

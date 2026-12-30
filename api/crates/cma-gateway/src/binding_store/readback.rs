@@ -1,11 +1,8 @@
 //! Read binding and conversation records through their retained MongoDB indexes.
 use super::{binding_driver_error, require_unique_index};
-use crate::binding_documents::integer;
+use crate::{binding_documents::integer, rules::binding_fence_rules::binding_page_limit};
 use layer2_core::{
-    sandbox::{
-        binding::store::{conversation_storage_key_for, validate_page_limit},
-        store::SandboxStoreError,
-    },
+    sandbox::{binding::store::conversation_storage_key_for, store::SandboxStoreError},
     AgentId,
 };
 use mongodb::{
@@ -65,7 +62,7 @@ pub async fn conversation_page(
     after: Option<&str>,
     limit: u16,
 ) -> Result<Cursor<Document>, SandboxStoreError> {
-    validate_page_limit(limit)?;
+    let limit = binding_page_limit(limit).map_err(SandboxStoreError::InvalidTransaction)?;
     let mut query = doc! {"binding_id":binding, "generation":integer(generation)?};
     if let Some(after) = after {
         query.insert("conversation_id", doc! {"$gt":after});
@@ -73,7 +70,7 @@ pub async fn conversation_page(
     conversations
         .find(query)
         .sort(doc! {"conversation_id":1})
-        .limit(i64::from(limit))
+        .limit(limit)
         .await
         .map_err(binding_driver_error)
 }
