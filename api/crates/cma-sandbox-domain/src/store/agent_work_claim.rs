@@ -16,6 +16,7 @@ pub struct AgentWorkClaimError {
 }
 
 impl AgentWorkClaimError {
+    // formal: no decision — Retain the exact store error and supplied detail.
     pub fn with_detail(store_error: SandboxStoreError, detail: AgentWorkClaimDetail) -> Self {
         Self {
             store_error,
@@ -25,6 +26,7 @@ impl AgentWorkClaimError {
 }
 
 impl From<SandboxStoreError> for AgentWorkClaimError {
+    // formal: no decision — Retain the exact store error with no detail.
     fn from(store_error: SandboxStoreError) -> Self {
         Self {
             store_error,

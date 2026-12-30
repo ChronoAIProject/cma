@@ -4,6 +4,7 @@ pub mod agent_control;
 mod agent_control_records;
 pub mod agent_publication;
 pub mod agent_restart;
+mod agent_work_claim;
 pub mod agent_work_discovery;
 mod connection_recovery;
 pub mod consented_pause;
@@ -24,6 +25,7 @@ mod workspaces;
 mod worktrees;
 
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
+pub use agent_work_claim::{AgentWorkClaimDetail, AgentWorkClaimError};
 pub use connection_recovery::AgentConnectionRecoveryCandidate;
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;

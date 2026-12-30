@@ -461,6 +461,7 @@ pub mod hierarchy_selection;
 mod ledger_retirement;
 pub mod home_restore;
 pub mod launch_recovery;
+pub mod ledger_collection_artifact;
 pub mod lifecycle_bootstrap;
 pub mod lifecycle_execution;
 pub mod lifecycle_execution_support;

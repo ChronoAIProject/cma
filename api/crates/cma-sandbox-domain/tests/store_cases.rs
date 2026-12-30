@@ -1572,3 +1572,17 @@ fn hierarchy_scope_filters_before_reading_child_counts() {
     assert_eq!(state.hierarchy_counts(&missing), HierarchyCounts::default());
     assert!(state.sandbox_hierarchy(&missing).is_none());
 }
+
+#[test]
+fn agent_work_claim_carries_the_same_store_error_and_detail() {
+    use cma_sandbox_domain::store::{AgentWorkClaimDetail, AgentWorkClaimError, SandboxStoreError};
+
+    let detail = AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision: 17 };
+    let scoped = AgentWorkClaimError::with_detail(SandboxStoreError::SequenceConflict, detail);
+    assert!(matches!(scoped.store_error, SandboxStoreError::SequenceConflict));
+    assert_eq!(scoped.detail, Some(detail));
+
+    let plain = AgentWorkClaimError::from(SandboxStoreError::Unavailable("fixture".into()));
+    assert!(matches!(plain.store_error, SandboxStoreError::Unavailable(text) if text == "fixture"));
+    assert_eq!(plain.detail, None);
+}
