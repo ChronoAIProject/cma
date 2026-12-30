@@ -1,3 +1,5 @@
+mod command_reconcile_heads_client;
+
 use crate::rules::*;
 use vstd::prelude::*;
 
