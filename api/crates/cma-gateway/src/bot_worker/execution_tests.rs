@@ -4,11 +4,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
-#[allow(
-    dead_code,
-    reason = "The external boundary cases use the full recording fixture"
-)]
-#[path = "../../tests/bot_worker/fixture.rs"]
 mod fixture;
 use fixture::Fixture;
 

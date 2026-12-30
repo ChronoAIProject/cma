@@ -8,6 +8,7 @@ mod connections;
 mod disabled_rotation;
 mod effect_custody;
 mod effect_store_failures;
+#[path = "../../src/bot_worker/execution_tests/fixture.rs"]
 mod fixture;
 use fixture::Fixture;
 
