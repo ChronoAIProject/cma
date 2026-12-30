@@ -28,6 +28,7 @@ mod measured_completeness;
 mod measured_residual;
 mod measured_resource;
 mod measured_timeline;
+mod measured_statement_state;
 mod measured_publish;
 mod measured_discovery;
 mod measured_lease;

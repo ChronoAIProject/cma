@@ -1365,3 +1365,70 @@ fn measured_extent_requires_exact_decimal_and_unsigned_bounds() {
     }];
     assert_eq!(measured_extent_matches(&overflow, &[], "0"), None);
 }
+
+#[test]
+fn measured_staging_preserves_statement_coordinates() {
+    use cma_usage::{
+        completeness_contract::{Basis, FactRef, Number, Position, Statement},
+        usage_export::{
+            measured::statement::measured_statement,
+            measured_completeness_rules::measured_hold_coordinates,
+        },
+    };
+    let bytes = include_bytes!("../fixtures/cma_minute_completeness_v1/full-minute.canonical.json");
+    let prior = Statement::from_value(serde_json::from_slice(bytes).unwrap()).unwrap();
+    assert!(measured_hold_coordinates(None, -1).unwrap().is_none());
+    assert!(matches!(
+        measured_hold_coordinates(Some("binding_rejected"), -1),
+        Err(EvidenceError::Corrupt)
+    ));
+    let hold = measured_hold_coordinates(Some("binding_rejected"), 7)
+        .unwrap()
+        .unwrap();
+    assert_eq!(hold.reason, "binding_rejected");
+    assert_eq!(hold.mapping_revision, 7);
+
+    let mut measured = stream();
+    measured.sequence = 9;
+    measured.previous_digest = Some("retained-digest".into());
+    let head = FactHead {
+        fact_id: "measured-fact".into(),
+        revision: 12,
+        event_id: "measured-event".into(),
+        digest: "event-digest".into(),
+        evidence_id: "evidence".into(),
+        input_digest: "input".into(),
+        resource: ResourceSnapshot::default(),
+    };
+    let contributions = prior.contributions.clone();
+    let final_statement =
+        measured_statement(prior.clone(), contributions.clone(), &measured, &head, 7).unwrap();
+    let mut positions = prior.positions.clone();
+    positions.push(Position {
+        basis: Basis::Measured,
+        stream_id: measured.id.clone(),
+        sequence: Number(9),
+        digest: "retained-digest".into(),
+    });
+    assert_eq!(final_statement.positions, positions);
+    assert_eq!(
+        final_statement.facts,
+        [FactRef {
+            stream_id: measured.id.clone(),
+            fact_id: "measured-fact".into(),
+            event_id: "measured-event".into(),
+            event_digest: "event-digest".into(),
+            evidence_revision: Number(12),
+        }]
+    );
+    assert_eq!(final_statement.basis, Basis::Measured);
+    assert_eq!(final_statement.measured_mapping_revision, Some(Number(7)));
+    assert!(final_statement.producer_hold.is_none());
+    assert_eq!(final_statement.timeline, prior.timeline);
+    assert_eq!(final_statement.contributions, contributions);
+    measured.previous_digest = None;
+    assert!(matches!(
+        measured_statement(prior, contributions, &measured, &head, 7),
+        Err(EvidenceError::Corrupt)
+    ));
+}

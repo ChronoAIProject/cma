@@ -1,5 +1,6 @@
 use super::{
     completeness_rules::retained_text_matches, measured_preparation_rules::measured_input_identity,
+    EvidenceError,
 };
 use crate::{
     completeness_contract::Coverage,
@@ -98,4 +99,48 @@ pub fn measured_contribution_support(
         }
     }
     None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredHoldCoordinates<'a> {
+    pub reason: &'a str,
+    pub mapping_revision: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_hold_coordinates_rule(reason, mapping_revision, result)
+))]
+pub fn measured_hold_coordinates(
+    reason: Option<&str>,
+    mapping_revision: i64,
+) -> Result<Option<MeasuredHoldCoordinates<'_>>, EvidenceError> {
+    let Some(reason) = reason else {
+        return Ok(None);
+    };
+    let mapping_revision = u64::try_from(mapping_revision).map_err(|_| EvidenceError::Corrupt)?;
+    Ok(Some(MeasuredHoldCoordinates {
+        reason,
+        mapping_revision,
+    }))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredStatementCoordinates<'a> {
+    pub mapping_revision: u64,
+    pub previous_digest: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_statement_coordinates_rule(mapping_revision, previous_digest, result)
+))]
+pub fn measured_statement_coordinates(
+    mapping_revision: i64,
+    previous_digest: Option<&str>,
+) -> Result<MeasuredStatementCoordinates<'_>, EvidenceError> {
+    let mapping_revision = u64::try_from(mapping_revision).map_err(|_| EvidenceError::Corrupt)?;
+    let previous_digest = previous_digest.ok_or(EvidenceError::Corrupt)?;
+    Ok(MeasuredStatementCoordinates {
+        mapping_revision,
+        previous_digest,
+    })
 }

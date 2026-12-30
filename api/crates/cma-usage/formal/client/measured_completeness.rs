@@ -1,4 +1,5 @@
 use cma_usage::{
+    measured_hold_coordinates, measured_statement_coordinates, usage_export::EvidenceError,
     measured_completeness_subject, measured_contribution_binding, measured_contribution_coverage,
     measured_contribution_support, measured_newer_mapping_hold, sandbox_metrics::{BindingKind, ProofStatus, Range},
     sandbox_usage_evidence::MeasuredQuality, MeasuredCompletenessSubject,
@@ -61,6 +62,26 @@ fn check_measured_contribution_support() {
     assert(accepted matches Some(clipped) && clipped.from == 120 && clipped.to == 160);
     let adjacent = measured_contribution_support(ProofStatus::Verified, Range { from: 90, to: 120 }, bucket);
     assert(adjacent.is_none());
+}
+
+fn check_measured_hold_coordinates() {
+    let ignored = measured_hold_coordinates(None, -1);
+    assert(ignored matches Ok(None)); // checks measured_hold_coordinates_rule as export_measured_hold_coordinates with check_measured_hold_coordinates in measured_usage::measured_staging_preserves_statement_coordinates
+    let corrupt = measured_hold_coordinates(Some("binding_rejected"), -1);
+    assert(corrupt matches Err(EvidenceError::Corrupt));
+    let accepted = measured_hold_coordinates(Some("binding_rejected"), 7);
+    assert(accepted matches Ok(Some(update)) && update.mapping_revision == 7
+        && update.reason@ == "binding_rejected"@);
+}
+
+fn check_measured_statement_coordinates() {
+    let absent = measured_statement_coordinates(7, None);
+    assert(absent matches Err(EvidenceError::Corrupt)); // checks measured_statement_coordinates_rule as export_measured_statement_coordinates with check_measured_statement_coordinates in measured_usage::measured_staging_preserves_statement_coordinates
+    let corrupt = measured_statement_coordinates(-1, Some("stored-digest"));
+    assert(corrupt matches Err(EvidenceError::Corrupt));
+    let accepted = measured_statement_coordinates(7, Some("stored-digest"));
+    assert(accepted matches Ok(position) && position.mapping_revision == 7
+        && position.previous_digest@ == "stored-digest"@);
 }
 
 }

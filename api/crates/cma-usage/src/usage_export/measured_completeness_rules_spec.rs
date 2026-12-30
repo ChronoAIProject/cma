@@ -51,4 +51,29 @@ pub open spec fn measured_contribution_support_rule(
     }
 }
 
+pub open spec fn measured_hold_coordinates_rule(
+    reason: Option<&str>, mapping_revision: i64,
+    result: Result<Option<MeasuredHoldCoordinates<'_>>, EvidenceError>,
+) -> bool {
+    match result {
+        Ok(None) => reason.is_none(),
+        Ok(Some(hold)) => reason == Some(hold.reason)
+            && hold.mapping_revision as int == mapping_revision as int,
+        Err(EvidenceError::Corrupt) => reason.is_some() && mapping_revision < 0,
+        Err(_) => false,
+    }
+}
+
+pub open spec fn measured_statement_coordinates_rule(
+    mapping_revision: i64, previous_digest: Option<&str>,
+    result: Result<MeasuredStatementCoordinates<'_>, EvidenceError>,
+) -> bool {
+    match result {
+        Ok(position) => previous_digest == Some(position.previous_digest)
+            && position.mapping_revision as int == mapping_revision as int,
+        Err(EvidenceError::Corrupt) => mapping_revision < 0 || previous_digest.is_none(),
+        Err(_) => false,
+    }
+}
+
 }

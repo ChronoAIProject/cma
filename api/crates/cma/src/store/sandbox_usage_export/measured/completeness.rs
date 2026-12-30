@@ -6,17 +6,18 @@ use super::{
 use crate::store::sandbox_events::TransactionEventError;
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
 use cma_usage::completeness_contract::{
-    Basis, Contribution, ContributionKind, Dimension, FactRef, Interval, Number, Position,
+    Basis, Contribution, ContributionKind, Dimension, Interval, Number,
 };
 use cma_usage::usage_export::measured::{
     contribution_bindings::{contribution_binding_ranges, contribution_binding_revisions},
     residual::{measured_extent_matches, residual_ranges},
     resource::{contribution_resource, measured_resource_matches},
+    statement::measured_statement,
     timeline::{check_timeline, MeasuredTimelineChange},
 };
 use cma_usage::usage_export::measured_completeness_rules::{
-    measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
-    MeasuredCompletenessSubject,
+    measured_completeness_subject, measured_contribution_coverage, measured_hold_coordinates,
+    measured_newer_mapping_hold, MeasuredCompletenessSubject,
 };
 use layer2_core::sandbox_metrics::Range;
 use mongodb::ClientSession;
@@ -40,14 +41,14 @@ impl CaptureStore {
         else {
             return Ok(());
         };
-        previous.producer_hold = publication.manifest.hold.clone();
-        if previous.producer_hold.is_none() {
+        let Some(hold) =
+            measured_hold_coordinates(publication.manifest.hold.as_deref(), input.mapping_revision)
+                .map_err(|_| TransactionEventError::Domain(corrupt()))?
+        else {
             return Ok(());
-        }
-        previous.measured_mapping_revision = Some(Number(
-            u64::try_from(input.mapping_revision)
-                .map_err(|_| TransactionEventError::Domain(corrupt()))?,
-        ));
+        };
+        previous.producer_hold = Some(hold.reason.to_owned());
+        previous.measured_mapping_revision = Some(Number(hold.mapping_revision));
         let outcome = self
             .stage_statement(session, &stream.source_stream, input.minute, previous)
             .await?;
@@ -198,28 +199,14 @@ impl CaptureStore {
                 });
             }
         }
-        statement.basis = Basis::Measured;
-        statement.producer_hold = None;
-        statement.measured_mapping_revision = Some(Number(
-            u64::try_from(input.mapping_revision).map_err(|_| Domain(corrupt()))?,
-        ));
-        statement.positions.push(Position {
-            basis: Basis::Measured,
-            stream_id: stream.id.clone(),
-            sequence: Number(stream.sequence),
-            digest: stream
-                .previous_digest
-                .clone()
-                .ok_or_else(|| Domain(corrupt()))?,
-        });
-        statement.facts = vec![FactRef {
-            stream_id: stream.id.clone(),
-            fact_id: head.fact_id.clone(),
-            event_id: head.event_id.clone(),
-            event_digest: head.digest.clone(),
-            evidence_revision: Number(head.revision),
-        }];
-        statement.contributions = contributions;
+        let statement = measured_statement(
+            statement,
+            contributions,
+            stream,
+            head,
+            input.mapping_revision,
+        )
+        .map_err(|_| Domain(corrupt()))?;
         self.stage_statement(session, &stream.source_stream, input.minute, statement)
             .await
     }

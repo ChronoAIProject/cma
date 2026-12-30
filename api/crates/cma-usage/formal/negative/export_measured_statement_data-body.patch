@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_statement_state.rs
++++ b/src/usage_export/measured_statement_state.rs
+@@ -20,3 +20,3 @@
+     statement.measured_mapping_revision = Some(Number(revision));
+-    statement.positions.push(position);
++    let _ = position;
+     statement.facts = Vec::new();

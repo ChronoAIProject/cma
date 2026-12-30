@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -140,3 +140,3 @@
+     let mapping_revision = u64::try_from(mapping_revision).map_err(|_| EvidenceError::Corrupt)?;
+-    let previous_digest = previous_digest.ok_or(EvidenceError::Corrupt)?;
++    let previous_digest = previous_digest.unwrap_or("");
+     Ok(MeasuredStatementCoordinates {

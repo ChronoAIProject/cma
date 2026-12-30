@@ -57,6 +57,8 @@ pub(crate) mod measured_resource_rules;
 pub(crate) mod measured_rules;
 pub mod measured_selection;
 #[allow(dead_code)]
+pub(crate) mod measured_statement_state;
+#[allow(dead_code)]
 pub(crate) mod measured_timeline_rules;
 #[cfg(feature = "reporting")]
 mod outbox;

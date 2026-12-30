@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules.rs
++++ b/src/usage_export/measured_completeness_rules.rs
+@@ -117,3 +117,3 @@
+     let Some(reason) = reason else {
+-        return Ok(None);
++        return Err(EvidenceError::Corrupt);
+     };

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_statement_state_spec.rs
++++ b/src/usage_export/measured_statement_state_spec.rs
+@@ -25,3 +25,3 @@
+     &&& after.measured_mapping_revision == Some(Number(revision))
+-    &&& after.positions@ == before.positions@.push(position)
++    &&& after.positions@.len() == before.positions@.len() + 1
+     &&& after.facts@ == seq![fact]

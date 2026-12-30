@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_completeness_rules_spec.rs
++++ b/src/usage_export/measured_completeness_rules_spec.rs
+@@ -61,3 +61,3 @@
+             && hold.mapping_revision as int == mapping_revision as int,
+-        Err(EvidenceError::Corrupt) => reason.is_some() && mapping_revision < 0,
++        Err(EvidenceError::Corrupt) => mapping_revision < 0,
+         Err(_) => false,

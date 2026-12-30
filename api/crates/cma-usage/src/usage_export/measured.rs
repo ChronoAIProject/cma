@@ -17,6 +17,7 @@ pub mod repair;
 pub mod replay;
 pub mod residual;
 pub mod resource;
+pub mod statement;
 pub mod timeline;
 
 use super::EvidenceError;
