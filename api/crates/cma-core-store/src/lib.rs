@@ -14,6 +14,7 @@ pub mod channel_storage_retention;
 pub mod cleanup_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_interrupt_timing;
+pub mod conversation_pending_approvals;
 pub mod conversation_terminal_text;
 mod core_store;
 pub mod creation_evidence;

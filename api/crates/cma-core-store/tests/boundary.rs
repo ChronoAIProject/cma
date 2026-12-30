@@ -597,3 +597,6 @@ mod conversation_terminal_text;
 
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+
+#[path = "boundary/conversation_pending_approvals.rs"]
+mod conversation_pending_approvals;
