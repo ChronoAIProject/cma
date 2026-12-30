@@ -315,7 +315,7 @@ pub fn check_heartbeat_write_window(remaining: u128, failures: u32, store: u64, 
     let shared = heartbeat_write_window(2_499_999_999, 0, 2000, 500_000_000);
     assert(shared == (HeartbeatWriteWindow::ShareLease { reserve_ns: 1_000_000_000 }));
     let action = heartbeat_write_window(remaining, failures, store, response);
-    assert(action is ShareLease ==> failures == 0 && remaining as int < store as int * 1_000_000 + response as int);
+    assert(action is ShareLease ==> failures == 0 && (remaining as int) < (store as int) * 1_000_000 + response as int);
     assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> 2 * reserve_ns as int <= remaining as int);
 }
 
