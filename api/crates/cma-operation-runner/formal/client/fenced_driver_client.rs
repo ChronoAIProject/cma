@@ -1,3 +1,5 @@
+use cma_operation_runner::fenced_timeout::Outcome as TimeoutOutcome;
+
 verus! {
 
 pub fn check_retry_wake() {
@@ -17,10 +19,10 @@ pub fn check_retry_confirmation() {
 }
 
 pub fn check_confirmed_timeout_outcome() {
-    let stale = Confirmed::<()>::StaleFence.resolve(Outcome::RetryScheduled);
-    assert(stale == Outcome::StaleFence); // checks confirmed_outcome with check_confirmed_timeout_outcome in fenced_timeout::driver::retry_wake_and_outcome_require_the_confirmed_write
-    let replayed = Confirmed::Replayed(()).resolve(Outcome::RolledBack);
-    assert(replayed == Outcome::RolledBack);
+    let stale = Confirmed::<()>::StaleFence.resolve(TimeoutOutcome::RetryScheduled);
+    assert(stale == TimeoutOutcome::StaleFence); // checks confirmed_outcome with check_confirmed_timeout_outcome in fenced_timeout::driver::retry_wake_and_outcome_require_the_confirmed_write
+    let replayed = Confirmed::Replayed(()).resolve(TimeoutOutcome::RolledBack);
+    assert(replayed == TimeoutOutcome::RolledBack);
 }
 
 pub fn check_credential_cause_scope(context: &OperationContext)
