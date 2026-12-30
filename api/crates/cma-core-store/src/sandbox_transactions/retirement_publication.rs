@@ -73,3 +73,33 @@ pub fn retirement_seal_released(
 ) -> bool {
     receipt_fence == admitted_fence && owner_slot_released == Some(true)
 }
+
+/// The persisted identity and deadline which an uncertain retirement commit must return.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RetirementPostimage<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub operation: &'a str,
+    pub fence: u64,
+    pub purge_after: &'a str,
+}
+
+/// Confirm only the original terminal write's exact parent and purge deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_readback_result(expected, sandbox, owner, status, purge_after, lease, result)))]
+pub fn retirement_readback(
+    expected: RetirementPostimage<'_>,
+    sandbox: &str,
+    owner: &str,
+    status: SandboxStatus,
+    purge_after: Option<&str>,
+    lease: &ActiveOpLease,
+) -> bool {
+    let observed = lease.observe();
+    sandbox == expected.sandbox
+        && owner == expected.owner
+        && matches!(status, SandboxStatus::Retired)
+        && matches!(purge_after, Some(value) if value == expected.purge_after)
+        && observed.id == expected.operation
+        && observed.fence == expected.fence
+}

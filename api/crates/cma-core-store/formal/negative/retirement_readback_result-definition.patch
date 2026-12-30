@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/retirement_publication_spec.rs
++++ b/src/sandbox_transactions/retirement_publication_spec.rs
+@@ -38,1 +38,1 @@
+-    result <==> (sandbox@ == expected.sandbox@ && owner@ == expected.owner@ && status is Retired
++    result ==> (sandbox@ == expected.sandbox@ && owner@ == expected.owner@ && status is Retired

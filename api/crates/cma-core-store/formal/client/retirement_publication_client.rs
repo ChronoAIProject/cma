@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::retirement_publication::{
-    retirement_seal_identity, retirement_seal_released, retirement_stage, RetirementSealIdentity,
+    retirement_readback, RetirementPostimage, retirement_seal_identity, retirement_seal_released, retirement_stage, RetirementSealIdentity,
     RetirementStage,
 };
 use cma_sandbox_domain::{lease::{lease_facts, ActiveOpLease}, status::SandboxStatus};
@@ -35,6 +35,21 @@ pub fn check_retirement_seal_released(receipt: u64, admitted: u64, slot: Option<
     let substituted = retirement_seal_released(2, 3, Some(true));
     let absent = retirement_seal_released(2, 2, None);
     assert(accepted && !substituted && !absent);
+}
+
+
+pub fn check_retirement_readback(
+    expected: RetirementPostimage<'_>, sandbox: &str, owner: &str, status: SandboxStatus,
+    time: Option<&str>, lease: &ActiveOpLease,
+) {
+    let result = retirement_readback(expected, sandbox, owner, status, time, lease);
+    let ghost deadline = time matches Some(actual) && actual@ == expected.purge_after@;
+    assert(result <==> sandbox@ == expected.sandbox@ && owner@ == expected.owner@ && status is Retired && deadline && lease_facts(lease).0 == expected.operation@ && lease_facts(lease).2 == expected.fence); // checks retirement_readback_result with retirement_publication_client::check_retirement_readback in retirement_publication::ambiguous_retirement_commit_requires_the_exact_postimage
+    let actual = lease.observe();
+    let matching = RetirementPostimage { sandbox, owner, operation: actual.id, fence: actual.fence, purge_after: "deadline" };
+    let confirmed = retirement_readback(matching, sandbox, owner, SandboxStatus::Retired, Some("deadline"), lease);
+    let missing = retirement_readback(matching, sandbox, owner, SandboxStatus::Retired, None, lease);
+    assert(confirmed && !missing);
 }
 
 }

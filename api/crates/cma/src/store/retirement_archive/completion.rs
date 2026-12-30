@@ -7,6 +7,9 @@ use crate::store::MongoSandboxStore;
 use cma_core_store::retirement_archive::evidence::{
     check_receipt, pending, read_verification, verify_receipt,
 };
+use cma_core_store::sandbox_transactions::retirement_publication::{
+    retirement_readback, RetirementPostimage,
+};
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHome};
 
 impl MongoSandboxStore {
@@ -56,13 +59,21 @@ impl MongoSandboxStore {
                     .await?;
                 let Some(row) = row else { return Ok(None) };
                 let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
-                if sandbox.id != verify_id
-                    || sandbox.owner != verify_owner
-                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-                    || sandbox.purge_after.as_deref() != Some(purge_after)
-                    || lease.op_id != verify_op_id
-                    || lease.op_fence != fence
-                {
+                let expected = RetirementPostimage {
+                    sandbox: verify_id.as_str(),
+                    owner: verify_owner.as_str(),
+                    operation: verify_op_id.as_str(),
+                    fence,
+                    purge_after,
+                };
+                if !retirement_readback(
+                    expected,
+                    sandbox.id.as_str(),
+                    sandbox.owner.as_str(),
+                    sandbox.status,
+                    sandbox.purge_after.as_deref(),
+                    &lease,
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "retirement publication disagrees with the committed parent".into(),
                     ));

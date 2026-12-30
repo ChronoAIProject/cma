@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/retirement_publication.rs
++++ b/src/sandbox_transactions/retirement_publication.rs
+@@ -104,1 +104,1 @@
+-        && observed.fence == expected.fence
++        && observed.fence >= expected.fence

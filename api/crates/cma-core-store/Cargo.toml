@@ -60,6 +60,13 @@ items = [
     "sandbox_transactions::retirement_publication::retirement_stage",
     "sandbox_transactions::retirement_publication::retirement_seal_identity",
     "sandbox_transactions::retirement_publication::retirement_seal_released",
+    "sandbox_transactions::retirement_publication::RetirementPostimage",
+    "sandbox_transactions::retirement_publication::RetirementPostimage::sandbox",
+    "sandbox_transactions::retirement_publication::RetirementPostimage::owner",
+    "sandbox_transactions::retirement_publication::RetirementPostimage::operation",
+    "sandbox_transactions::retirement_publication::RetirementPostimage::fence",
+    "sandbox_transactions::retirement_publication::RetirementPostimage::purge_after",
+    "sandbox_transactions::retirement_publication::retirement_readback",
 ]
 
 [[package.metadata.cma.does_not]]

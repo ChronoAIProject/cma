@@ -28,4 +28,15 @@ pub open spec fn retirement_seal_released_result(
     result <==> (receipt_fence == admitted_fence && owner_slot_released == Some(true))
 }
 
+
+pub open spec fn retirement_readback_result(
+    expected: RetirementPostimage<'_>, sandbox: &str, owner: &str, status: SandboxStatus,
+    purge_after: Option<&str>, lease: &ActiveOpLease, result: bool,
+) -> bool {
+    let observed = lease_facts(lease);
+    let deadline = purge_after matches Some(value) && value@ == expected.purge_after@;
+    result <==> (sandbox@ == expected.sandbox@ && owner@ == expected.owner@ && status is Retired
+        && deadline && observed.0 == expected.operation@ && observed.2 == expected.fence)
+}
+
 }
