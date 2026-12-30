@@ -10,6 +10,7 @@ async-trait.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 futures-util.workspace = true
+k8s-openapi.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true
 metrics.workspace = true
@@ -410,6 +411,29 @@ items = [
     "retained_reaches::RetainedGrant::floor",
     "retained_reaches::RetainedGrant::services",
     "retained_reaches::retained_reach_groups",
+    "runtime_authority_rules",
+    "runtime_authority_rules::AuthorityField",
+    "runtime_authority_rules::AuthorityField::Absent",
+    "runtime_authority_rules::AuthorityField::Present",
+    "runtime_authority_rules::AuthorityField::Count",
+    "runtime_authority_rules::AuthorityField::Count::0",
+    "runtime_authority_rules::AuthorityField::Flag",
+    "runtime_authority_rules::AuthorityField::Flag::0",
+    "runtime_authority_rules::AuthorityField::Number",
+    "runtime_authority_rules::AuthorityField::Number::0",
+    "runtime_authority_rules::AuthorityField::Signed",
+    "runtime_authority_rules::AuthorityField::Signed::0",
+    "runtime_authority_rules::AuthorityField::Text",
+    "runtime_authority_rules::AuthorityField::Text::0",
+    "runtime_authority_rules::RuntimeAuthority",
+    "runtime_authority_rules::RuntimeAuthority::status",
+    "runtime_authority_rules::RuntimeAuthority::owner",
+    "runtime_authority_rules::RuntimeAuthority::runtime",
+    "runtime_authority_rules::RuntimeAuthority::home",
+    "runtime_authority_rules::RuntimeAuthority::high_water",
+    "runtime_authority_rules::runtime_authority_fields_match",
+    "runtime_authority_rules::exact_hydration_authority",
+    "runtime_authority_rules::exact_reserved_recovery",
     "rules::retained_grant",
     "rules::retained_journal_policy",
     "rules::retained_observation",

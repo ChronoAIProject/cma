@@ -15,9 +15,13 @@ use crate::review_rules::{
 };
 use crate::rules::{
     exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
-    hydration_authority, inspection_generation, observed_generation, retained_binding_exact,
-    retained_generation, same_runtime_identity, FreshOpenFailure,
-    InspectionGeneration, ObservedGeneration, RetainedBindingSource, RuntimeBindingEvidence,
+    inspection_generation, observed_generation, retained_generation, same_runtime_identity,
+    FreshOpenFailure, InspectionGeneration, ObservedGeneration, RetainedBindingSource,
+    RuntimeBindingEvidence,
+};
+use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
+use crate::runtime_authority_rules::{
+    exact_hydration_authority, exact_reserved_recovery, RuntimeAuthority,
 };
 
 #[expect(
@@ -79,7 +83,10 @@ pub fn retained_runtime_request(
             .credential
             .current
             .as_ref()
-            .filter(|current| current.generation > 0 && sandbox.credential.validate())
+            .filter(|current| {
+                retained_generation(Some(current.generation)).is_some()
+                    && sandbox.credential.validate()
+            })
             .ok_or_else(|| {
                 AdapterError::Rejected("suspended runtime credential scope is absent".into())
             })?;
@@ -144,7 +151,7 @@ pub fn retained_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
+// formal: blocked — Legacy reservation and SandboxSpec projection supplies exact_reserved_recovery | exact_reserved_recovery_rule
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
@@ -165,12 +172,12 @@ pub fn reserved_recovery_runtime_request(
     let sandbox = &snapshot.sandbox;
     let binding = sandbox.unpublished_recovery_binding().ok_or_else(invalid)?;
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
-    if !review_rules::reserved_drift(
-        sandbox_spec(sandbox, deployment)? == request.spec,
-        crate::rules::reserved_recovery_image_matches(
-            sandbox.admitted_runtime_update_target(),
-            &binding.runtime_version,
-        ),
+    let current_spec = sandbox_spec(sandbox, deployment)?;
+    if !exact_reserved_recovery(
+        &sandbox_spec_fields(&current_spec),
+        &sandbox_spec_fields(&request.spec),
+        sandbox.admitted_runtime_update_target(),
+        &binding.runtime_version,
     ) {
         return Err(invalid());
     }
@@ -470,7 +477,7 @@ struct HydrationAuthority<'a> {
 
 #[async_trait::async_trait]
 impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
-    // formal: blocked — Async Sandbox store and legacy binding and home equality wrap the proved fresh authority decision | hydration_requires_every_authority_field
+    // formal: blocked — Async Sandbox store read supplies both complete authority records to exact_hydration_authority | exact_hydration_authority_rule
     async fn revalidate(&self) -> layer3_adapter::Result<()> {
         let current = self
             .store
@@ -478,13 +485,13 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox binding read unavailable".into()))?
             .ok_or_else(runtime_absent)?;
-        if !hydration_authority(
-            current.status == SandboxStatus::Active,
-            self.expected.status == SandboxStatus::Active,
-            current.owner.as_str(),
-            self.expected.owner.as_str(),
-            retained_binding_exact(
-                current
+        let current_home = sandbox_home_fields(current.lifecycle.home.as_deref());
+        let expected_home = sandbox_home_fields(self.expected.lifecycle.home.as_deref());
+        if !exact_hydration_authority(
+            RuntimeAuthority {
+                status: current.status.as_str(),
+                owner: current.owner.as_str(),
+                runtime: current
                     .runtime
                     .as_ref()
                     .map(|binding| RuntimeBindingEvidence {
@@ -494,7 +501,14 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
                         generation: binding.provision_generation,
                         bound_at: &binding.bound_at,
                     }),
-                self.expected
+                home: &current_home,
+                high_water: current.lifecycle.runtime_generation_high_water,
+            },
+            RuntimeAuthority {
+                status: self.expected.status.as_str(),
+                owner: self.expected.owner.as_str(),
+                runtime: self
+                    .expected
                     .runtime
                     .as_ref()
                     .map(|binding| RuntimeBindingEvidence {
@@ -504,10 +518,9 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
                         generation: binding.provision_generation,
                         bound_at: &binding.bound_at,
                     }),
-            ),
-            current.lifecycle.home == self.expected.lifecycle.home,
-            current.lifecycle.runtime_generation_high_water,
-            self.expected.lifecycle.runtime_generation_high_water,
+                home: &expected_home,
+                high_water: self.expected.lifecycle.runtime_generation_high_water,
+            },
         ) {
             return Err(AdapterError::Rejected(
                 "authorized Sandbox binding changed".into(),

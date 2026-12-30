@@ -25,6 +25,8 @@ pub mod retained_recovery;
 pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
+mod runtime_authority_fields;
+pub mod runtime_authority_rules;
 pub mod runtime_mapping;
 pub mod runtime_mapping_rules;
 pub mod runtime_proof_rules;

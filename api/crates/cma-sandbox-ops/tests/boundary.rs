@@ -1567,6 +1567,37 @@ fn exact_retained_binding_source_rule() {
 }
 
 #[test]
+fn runtime_authority_fields_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{runtime_authority_fields_match, AuthorityField::*};
+    assert!(runtime_authority_fields_match(&[Present, Count(0)], &[Present, Count(0)]));
+    assert!(!runtime_authority_fields_match(&[Absent], &[Present, Count(0)]));
+    assert!(!runtime_authority_fields_match(&[Number(2)], &[Number(3)]));
+    assert!(!runtime_authority_fields_match(&[Signed(2)], &[Text("2")]));
+}
+
+#[test]
+fn exact_hydration_authority_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{exact_hydration_authority, AuthorityField::*, RuntimeAuthority};
+    let current = RuntimeAuthority {
+        status: "active", owner: "owner", runtime: None, home: &[Absent], high_water: 7,
+    };
+    assert!(exact_hydration_authority(current, current));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { home: &[Present], ..current }));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { status: "reviving", ..current }));
+    assert!(!exact_hydration_authority(current, RuntimeAuthority { high_water: 8, ..current }));
+}
+
+#[test]
+fn exact_reserved_recovery_rule() {
+    use cma_sandbox_ops::runtime_authority_rules::{exact_reserved_recovery, AuthorityField::*};
+    let current = [Number(3), Text("home")];
+    let changed = [Number(4), Text("home")];
+    assert!(exact_reserved_recovery(&current, &current, Some("image"), "image"));
+    assert!(!exact_reserved_recovery(&current, &current, Some("different"), "image"));
+    assert!(!exact_reserved_recovery(&current, &changed, None, "image"));
+}
+
+#[test]
 fn hydration_requires_every_authority_field() {
     assert!(hydration_authority(true, true, "o", "o", true, true, 7, 7));
     assert!(!hydration_authority(
@@ -1779,7 +1810,7 @@ fn takeover_runtime_ready_rule() {
 #[tokio::test]
 async fn direct_open_requires_successful_takeover_hydration() {
     use cma_sandbox_ops::runtime_attachment::direct_open_runtime;
-    use layer2_core::sandbox::store::InMemorySandboxStore;
+    use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore};
     use layer3_adapter::{
         AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel,
         ConversationUpdate, ResourceReading, RetainedRuntimeAuthority, RuntimeAdoptionRequest,
@@ -1790,6 +1821,7 @@ async fn direct_open_requires_successful_takeover_hydration() {
     struct HydrationPort {
         calls: AtomicUsize,
         available: bool,
+        revalidate: bool,
     }
 
     #[async_trait::async_trait]
@@ -1802,13 +1834,15 @@ async fn direct_open_requires_successful_takeover_hydration() {
             &self,
             request: &RuntimeAdoptionRequest,
             boot: Option<&str>,
-            _: &dyn RetainedRuntimeAuthority,
+            authority: &dyn RetainedRuntimeAuthority,
         ) -> layer3_adapter::Result<()> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             assert_eq!(request.handle.as_str(), "agent-sandbox:fixture");
             assert_eq!(request.generation, 1);
             assert_eq!(boot, None);
-            if self.available {
+            if self.revalidate {
+                authority.revalidate().await
+            } else if self.available {
                 Ok(())
             } else {
                 Err(AdapterError::Unavailable("fixture hydration failure".into()))
@@ -1848,7 +1882,7 @@ async fn direct_open_requires_successful_takeover_hydration() {
         (true, false, false, 1),
         (true, true, true, 1),
     ] {
-        let adapter = HydrationPort { calls: AtomicUsize::new(0), available };
+        let adapter = HydrationPort { calls: AtomicUsize::new(0), available, revalidate: false };
         let runtime = direct_open_runtime(&adapter, "test", &store, &sandbox, identity, takeover).await;
         assert_eq!(
             runtime,
@@ -1856,6 +1890,24 @@ async fn direct_open_requires_successful_takeover_hydration() {
         );
         assert_eq!(adapter.calls.load(Ordering::Relaxed), calls);
     }
+    let mut changed = sandbox.clone();
+    changed.lifecycle.home.as_mut().unwrap().receipt.as_mut().unwrap().storage_generation =
+        "replacement-volume".into();
+    let changed_store = InMemorySandboxStore::default();
+    changed_store.create_sandbox(changed).await.unwrap();
+    let same_store = InMemorySandboxStore::default();
+    same_store.create_sandbox(sandbox.clone()).await.unwrap();
+    for (stored, accepted) in [(&same_store, true), (&changed_store, false)] {
+        let adapter = HydrationPort {
+            calls: AtomicUsize::new(0),
+            available: true,
+            revalidate: true,
+        };
+        let result = direct_open_runtime(&adapter, "test", stored, &sandbox, identity, true).await;
+        assert_eq!(result, accepted.then(|| RuntimeHandle::new("agent-sandbox:fixture")));
+        assert_eq!(adapter.calls.load(Ordering::Relaxed), 1);
+    }
+
 }
 
 #[test]
