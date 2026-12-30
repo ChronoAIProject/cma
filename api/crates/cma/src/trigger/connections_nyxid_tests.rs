@@ -1007,30 +1007,45 @@ async fn every_required_service_checks_credential_state_before_becoming_satisfie
 async fn handoff_admission_resolves_owner_before_any_provider_request() {
     let provider = Provider::start().await;
     let tokens = Tokens::failing("synthetic lookup failure");
-    let broker = broker(&provider, tokens.clone());
+    let failing_broker = broker(&provider, tokens.clone());
     let owner = SubjectId::new("visitor-one");
     let service = ServiceId::new("github");
     let unavailable =
         ServiceConnectionError::Unavailable("visitor credential lookup failed".into());
 
     assert_eq!(
-        broker
+        failing_broker
             .create_handoff(&owner, &ServiceId::new(" \u{2003}"), "intent-one")
             .await,
         Err(ServiceConnectionError::Refused)
     );
     assert!(tokens.owners.lock().unwrap().is_empty());
     assert_eq!(
-        broker.create_handoff(&owner, &service, "intent-one").await,
+        failing_broker
+            .create_handoff(&owner, &service, "intent-one")
+            .await,
         Err(unavailable.clone())
     );
     assert_eq!(
-        broker
+        failing_broker
             .handoff_state(&owner, " invalid-link", &service)
             .await,
         Err(unavailable)
     );
-    assert_eq!(*tokens.owners.lock().unwrap(), [owner.clone(), owner]);
+    assert_eq!(
+        *tokens.owners.lock().unwrap(),
+        [owner.clone(), owner.clone()]
+    );
+
+    let missing = Tokens::missing();
+    let missing_broker = broker(&provider, missing.clone());
+    assert_eq!(
+        missing_broker
+            .create_handoff(&owner, &service, "intent-one")
+            .await,
+        Err(ServiceConnectionError::Refused)
+    );
+    assert_eq!(*missing.owners.lock().unwrap(), [owner]);
     assert!(provider.state.creates.lock().unwrap().is_empty());
     assert!(provider.state.link_reads.lock().unwrap().is_empty());
 }

@@ -13,8 +13,8 @@ use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
 use cma_trigger::nyxid::{
-    protocol::canonical_browser_origin, unavailable, HandoffService, NyxidTransport,
-    PROVIDER_UNAVAILABLE,
+    protocol::canonical_browser_origin, require_owner_credential, unavailable, HandoffService,
+    NyxidTransport, PROVIDER_UNAVAILABLE,
 };
 
 mod catalog;
@@ -36,7 +36,6 @@ pub(crate) use github::{
     VerifiedGitHubConnection, GITHUB_SERVICE,
 };
 
-const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn provider_retry_delay(headers: &reqwest::header::HeaderMap) -> Duration {
@@ -101,12 +100,9 @@ impl NyxidServiceConnectionBroker {
         })
     }
 
+    // formal: blocked — VisitorCredentialSource await | owner_credential_result | handoff_admission_resolves_owner_before_any_provider_request
     async fn credential(&self, owner: &SubjectId) -> Result<SecretValue, ServiceConnectionError> {
-        self.credentials
-            .credential_for(owner)
-            .await
-            .map_err(|_| unavailable(CREDENTIAL_UNAVAILABLE))?
-            .ok_or(ServiceConnectionError::Refused)
+        require_owner_credential(self.credentials.credential_for(owner).await)
     }
 
     fn transport(&self) -> NyxidTransport<'_> {

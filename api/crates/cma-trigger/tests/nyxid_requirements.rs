@@ -1,4 +1,4 @@
-use cma_trigger::nyxid::NyxidTransport;
+use cma_trigger::nyxid::{require_owner_credential, NyxidTransport};
 use cma_types::ServiceId;
 use layer2_core::trigger_domain::{
     ServiceConnectionError, ServiceRequirement, ServiceRequirementState,
@@ -248,5 +248,25 @@ async fn launch_requirements_respect_an_exhausted_owner_budget() {
         tokio::time::timeout(Duration::from_millis(50), listener.accept())
             .await
             .is_err()
+    );
+}
+
+#[test]
+fn owner_credential_admission_preserves_identity_and_refusals() {
+    let original = Box::new(17u8);
+    let original_address = &*original as *const u8;
+    let accepted = require_owner_credential(Ok::<_, &str>(Some(original))).unwrap();
+    assert_eq!(*accepted, 17);
+    assert!(std::ptr::eq(&*accepted, original_address));
+
+    assert_eq!(
+        require_owner_credential(Ok::<Option<u8>, &str>(None)),
+        Err(ServiceConnectionError::Refused),
+    );
+    assert_eq!(
+        require_owner_credential(Err::<Option<u8>, _>("internal lookup error")),
+        Err(ServiceConnectionError::Unavailable(
+            "visitor credential lookup failed".into(),
+        )),
     );
 }
