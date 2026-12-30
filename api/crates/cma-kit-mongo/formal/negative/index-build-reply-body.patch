@@ -1,0 +1,5 @@
+--- a/src/index_build.rs
++++ b/src/index_build.rs
+@@ -70,1 +70,1 @@
+-    Ok(after > before)
++    Ok(after >= before)

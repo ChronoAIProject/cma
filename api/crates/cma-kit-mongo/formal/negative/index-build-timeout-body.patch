@@ -1,0 +1,5 @@
+--- a/src/index_build.rs
++++ b/src/index_build.rs
+@@ -50,1 +50,1 @@
+-        Ok((seconds * 1_000) as i32)
++        Ok((seconds * 1_000) as i32 - 1)
