@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -999,3 +999,3 @@
+         if !equal {
+-            return false;
++            return true;
+         }

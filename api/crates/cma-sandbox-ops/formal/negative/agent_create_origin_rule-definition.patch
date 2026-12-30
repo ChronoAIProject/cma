@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -112,3 +112,3 @@
+     (result is Lifecycle <==> origin is Lifecycle)
+-        && (result is ExistingWorkspace <==> origin is Manual)
++        && ((result is ExistingWorkspace <==> origin is Manual) || origin is Trigger)
+ }

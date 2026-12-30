@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules_spec.rs
++++ b/src/reconciliation_telemetry_rules_spec.rs
+@@ -60,1 +60,1 @@
+-    result <==> operations > 0 && phase != Phase::PlatformSpend && phase != Phase::Complete
++    result ==> operations > 0 && phase != Phase::PlatformSpend && phase != Phase::Complete
