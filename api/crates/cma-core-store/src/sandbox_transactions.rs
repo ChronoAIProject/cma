@@ -15,6 +15,8 @@ pub mod retirement_publication;
 pub mod retirement_settlement;
 #[doc(hidden)]
 pub mod stop_settlement;
+#[doc(hidden)]
+pub mod stop_settlement_query;
 mod workspace_ready;
 
 #[derive(Debug)]

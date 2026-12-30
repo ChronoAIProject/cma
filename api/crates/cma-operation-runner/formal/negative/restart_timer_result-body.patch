@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -17,3 +17,3 @@
+     let cutoff_ns = u128::from(remaining_ms) * 1_000_000;
+-    if cutoff_ns <= open_timeout_ns {
++    if cutoff_ns < open_timeout_ns {
+         RestartTimer::ExecutionCutoff { remaining_ms }

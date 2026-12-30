@@ -10,6 +10,8 @@ pub mod pause;
 pub mod pause_rules;
 pub mod provision_sandbox;
 pub mod provision_sandbox_rules;
+pub mod restart_agent;
+pub mod restart_agent_rules;
 pub mod retire_sandbox;
 pub mod retire_sandbox_rules;
 pub mod revive;

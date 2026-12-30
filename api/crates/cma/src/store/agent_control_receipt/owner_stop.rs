@@ -8,7 +8,9 @@ use cma_am_mongo_primitives::guarded::{
 };
 use cma_core_store::sandbox_transactions::stop_settlement::{
     stop_effect_matches, stop_runtime_evidence_complete, StopAuthority, StopEffect,
+    StopWriteOverflow,
 };
+use cma_core_store::sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentRuntimeLineage, AgentStopReceipt, SandboxStore, SandboxStoreError,
@@ -290,42 +292,22 @@ pub(in crate::store) fn settlement_predicate(
     agent: &Agent,
     lease: &ActiveOpLease,
 ) -> Result<Document, GuardedWriteError> {
-    let revision =
-        signed(agent.revision, "owner Stop revision").map_err(GuardedWriteError::Invalid)?;
-    let originating_fence = (lease.originating_fence() != lease.op_fence)
-        .then(|| signed(lease.originating_fence(), "originating Stop fence"))
-        .transpose()
-        .map_err(GuardedWriteError::Invalid)?;
-    Ok(doc! {
-        "owner": agent.owner.as_str(),
-        "workspace_id": agent.workspace_id.as_str(),
-        "sandbox_id": agent.sandbox_id.as_str(),
-        "worktree_id": agent.worktree_id.as_str(),
-        "revision": revision,
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_kind": "stop_agent",
-        "op_lease.phase": "executing",
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.admitted_fence": originating_fence,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": {"$and": [
-            {"$eq": [{"$type": "$_id"}, "string"]},
-            {"$eq": [{"$type": "$status"}, "string"]},
-            {"$eq": [{"$type": "$owner"}, "string"]},
-            {"$eq": [{"$type": "$workspace_id"}, "string"]},
-            {"$eq": [{"$type": "$sandbox_id"}, "string"]},
-            {"$eq": [{"$type": "$worktree_id"}, "string"]},
-            {"$in": [{"$type": "$revision"}, ["int", "long"]]},
-            {"$eq": [{"$type": "$op_lease"}, "object"]},
-            {"$eq": [{"$type": "$op_lease.op_id"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.op_kind"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.phase"}, "string"]},
-            {"$eq": [{"$type": "$op_lease.owner_member"}, "string"]},
-            {"$in": [{"$type": "$op_lease.admitted_fence"}, ["missing", "null", "int", "long"]]},
-            {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
-            {"$in": [{"$type": "$op_lease.deadline_at_ms"}, ["int", "long"]]},
-            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-        ]},
+    stop_settlement_query::settlement_predicate(
+        StopWriteIdentity {
+            owner: agent.owner.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            sandbox: agent.sandbox_id.as_str(),
+            worktree: agent.worktree_id.as_str(),
+        },
+        agent.revision,
+        lease,
+    )
+    .map_err(|overflow| {
+        let field = match overflow {
+            StopWriteOverflow::Revision => "owner Stop revision",
+            StopWriteOverflow::OriginFence => "originating Stop fence",
+        };
+        GuardedWriteError::Invalid(format!("{field} exceeds the BSON integer range"))
     })
 }
 

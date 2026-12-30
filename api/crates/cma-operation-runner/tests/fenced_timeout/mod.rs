@@ -4,6 +4,7 @@ mod driver;
 mod image_update;
 mod prepared_create;
 mod provision_sandbox;
+mod restart_agent;
 mod retained_pause;
 mod retained_revive;
 mod retire_sandbox;

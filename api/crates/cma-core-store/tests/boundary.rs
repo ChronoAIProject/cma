@@ -30,6 +30,8 @@ mod retirement_publication;
 mod retirement_settlement;
 #[path = "boundary/stop_settlement.rs"]
 mod stop_settlement;
+#[path = "boundary/stop_settlement_query.rs"]
+mod stop_settlement_query;
 #[path = "boundary/image_update_permit.rs"]
 mod image_update_permit;
 #[path = "boundary/pool_claim_parent.rs"]

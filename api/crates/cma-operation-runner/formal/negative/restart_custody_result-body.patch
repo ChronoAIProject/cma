@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -43,3 +43,3 @@
+ pub fn restart_custody(loss: CustodyLoss, now_ms: i64, cutoff_ms: i64) -> RestartCustodyAction {
+-    if now_ms >= cutoff_ms {
++    if now_ms > cutoff_ms {
+         return RestartCustodyAction::Rollback;
