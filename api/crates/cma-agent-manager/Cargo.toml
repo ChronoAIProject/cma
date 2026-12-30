@@ -104,6 +104,11 @@ check = "exports"
 text = "Read Agent Manager feature switches and validate startup configuration."
 items = [
     "config",
+    "config::account_deletion",
+    "config::account_deletion::enabled",
+    "config::account_deletion::retain_legal_consents",
+    "config::account_deletion::sandbox_claims",
+    "config::account_deletion::transaction_drain",
     "config::config_validation",
     "config::config_validation::parse_canonical_https_origin",
     "config::config_validation::parse_networks",

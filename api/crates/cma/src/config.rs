@@ -18,7 +18,7 @@ mod activity;
 mod lifecycle_failure;
 mod startup_schema;
 pub(crate) use startup_schema::StartupSchemaMode;
-mod account_deletion;
+use cma_agent_manager::config::account_deletion;
 mod control_admission;
 mod creation_outcomes;
 mod legal_terms;

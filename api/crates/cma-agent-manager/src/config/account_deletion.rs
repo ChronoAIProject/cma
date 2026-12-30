@@ -1,6 +1,6 @@
 //! Close deletion admission until the compatible access reader floor is deployed.
 
-pub(super) fn enabled(
+pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     match lookup("CHRONO_ACCOUNT_DELETION_ENABLED")?.as_deref() {
@@ -10,7 +10,7 @@ pub(super) fn enabled(
     }
 }
 
-pub(super) fn retain_legal_consents(
+pub fn retain_legal_consents(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     const KEY: &str = "CHRONO_ERASURE_RETAIN_LEGAL_CONSENTS";
@@ -21,7 +21,7 @@ pub(super) fn retain_legal_consents(
     }
 }
 
-pub(super) fn sandbox_claims(
+pub fn sandbox_claims(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
     const KEY: &str = "CHRONO_ERASURE_SANDBOX_CLAIMS";
@@ -32,7 +32,7 @@ pub(super) fn sandbox_claims(
     }
 }
 
-pub(super) fn transaction_drain(
+pub fn transaction_drain(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<u64, String> {
     let invalid = || {

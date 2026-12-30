@@ -1,5 +1,6 @@
 //! Configuration rules for the Agent Manager process.
 
+pub mod account_deletion;
 pub mod config_validation;
 pub mod feature_switches;
 pub mod features;
