@@ -377,7 +377,7 @@ async fn github_source_requires_a_single_catalog_slug() {
     serve.await.unwrap();
 }
 
-async fn github_repository_fixture(
+pub(super) async fn github_repository_fixture(
     replies: Vec<(&'static str, u16, &'static str, serde_json::Value)>,
 ) -> (String, tokio::task::JoinHandle<()>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -385,7 +385,11 @@ async fn github_repository_fixture(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let serve = tokio::spawn(async move {
-        for (expected_path, status, scopes, body) in replies {
+        let mut replies = replies.into_iter();
+        let mut reordered_feed = None;
+        while let Some((expected_path, status, scopes, body)) =
+            reordered_feed.take().or_else(|| replies.next())
+        {
             let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
                 .await
                 .unwrap()
@@ -398,10 +402,26 @@ async fn github_repository_fixture(
                 request.extend_from_slice(&buf[..size]);
             }
             let request = std::str::from_utf8(&request).unwrap();
-            assert_eq!(
-                request.lines().next(),
-                Some(format!("GET {expected_path} HTTP/1.1").as_str())
-            );
+            let actual = request
+                .lines()
+                .next()
+                .unwrap()
+                .strip_prefix("GET ")
+                .unwrap()
+                .strip_suffix(" HTTP/1.1")
+                .unwrap();
+            // The catalog and owner list are issued together. Every later
+            // provider request remains ordered by the supplied fixture.
+            let (status, scopes, body) =
+                if actual == "/api/v1/user-services" && expected_path == "/api/v1/services" {
+                    let (path, list_status, list_scopes, list_body) = replies.next().unwrap();
+                    assert_eq!(path, actual);
+                    reordered_feed = Some((expected_path, status, scopes, body));
+                    (list_status, list_scopes, list_body)
+                } else {
+                    assert_eq!(actual, expected_path);
+                    (status, scopes, body)
+                };
             assert!(request
                 .lines()
                 .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-provider")));

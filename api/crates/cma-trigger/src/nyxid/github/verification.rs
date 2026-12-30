@@ -8,7 +8,12 @@ use super::{
     },
     inventory_rules::GitHubEvidenceState,
     repository::{GitHubRepositoryEvidence, GitHubRepositoryRequest, GitHubScopeObservation},
-    valid_browser_id, NyxidTransport, ServiceConnectionError,
+    rules::github_scope_intersection,
+    valid_browser_id,
+    verification_rules::{
+        github_verification_connection, github_verification_scope, GitHubVerificationScope,
+    },
+    NyxidTransport, ServiceConnectionError,
 };
 use crate::nyxid::{
     protocol::{malformed, UserServiceRow},
@@ -43,6 +48,7 @@ pub enum GitHubOwnerRepositoryEvidence {
 impl NyxidTransport<'_> {
     /// Observe an exact connection. The compatibility path without an explicit
     /// operation requires the provider detail to report full repository scope.
+    // formal: blocked — Tokio deadline and awaited reqwest owner evidence | github_verification_scope, github_scope_intersection and github_exact_evidence | github_owner_scope_checks_compatibility_and_exact_binding_before_live_observation
     pub async fn github_owner_scope(
         &self,
         credential: &str,
@@ -62,16 +68,21 @@ impl NyxidTransport<'_> {
                 .github_owner_detail(credential, connection_id, &catalog_id, &rows, deadline)
                 .await?;
             let active = detail.state == GitHubEvidenceState::Active;
-            if public_write.is_none()
-                && (!valid_browser_id(&catalog_id)
-                    || !active
-                    || !detail
-                        .granted_scopes
-                        .as_deref()
-                        .is_some_and(|scopes| scopes.iter().any(|scope| scope == "repo")))
-            {
-                return Err(ServiceConnectionError::Refused);
-            }
+            let recorded_repo = detail.granted_scopes.as_deref().is_some_and(|scopes| {
+                scopes
+                    .iter()
+                    .any(|scope| github_scope_intersection(&["repo"], &[scope.as_str()]))
+            });
+            let public_write = match github_verification_scope(
+                public_write,
+                valid_browser_id(&catalog_id),
+                active,
+                recorded_repo,
+            ) {
+                GitHubVerificationScope::Read => false,
+                GitHubVerificationScope::PublicWrite => true,
+                GitHubVerificationScope::Refused => return Err(ServiceConnectionError::Refused),
+            };
             let satisfied = self
                 .github_live_scope(
                     credential,
@@ -81,7 +92,7 @@ impl NyxidTransport<'_> {
                         active_oauth: active,
                         scopes: detail.granted_scopes.as_deref(),
                     },
-                    public_write.unwrap_or(false),
+                    public_write,
                     deadline,
                 )
                 .await?;
@@ -97,6 +108,7 @@ impl NyxidTransport<'_> {
 
     /// Select the retained, explicitly requested or unique default connection,
     /// then read scoped repository evidence within the owner's original deadline.
+    // formal: blocked — Awaited reqwest reads of the owner, OAuth, repository and reference | github_verification_connection, github_default_evidence and github_repository_usable | github_owner_repository_does_not_recover_from_an_invalid_retained_id
     pub async fn github_owner_repository(
         &self,
         credential: &str,
@@ -108,7 +120,10 @@ impl NyxidTransport<'_> {
         let (catalog_id, rows) = self
             .github_source(credential, service_slug, deadline)
             .await?;
-        let id = match request.retained_connection.or(request.requested_connection) {
+        let id = match github_verification_connection(
+            request.retained_connection,
+            request.requested_connection,
+        ) {
             Some(id) if valid_browser_id(id) => id,
             Some(_) => return Err(malformed()),
             None => match github_default_binding(service_slug, &catalog_id, &rows) {
@@ -142,6 +157,7 @@ impl NyxidTransport<'_> {
         })
     }
 
+    // formal: blocked — Select a deserialized owner row before the awaited reqwest detail read | github_exact_evidence and github_detail_binding | github_owner_scope_checks_compatibility_and_exact_binding_before_live_observation
     async fn github_owner_detail(
         &self,
         credential: &str,

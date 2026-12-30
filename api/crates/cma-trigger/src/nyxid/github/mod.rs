@@ -9,6 +9,7 @@ pub mod repository;
 pub mod repository_rules;
 pub mod rules;
 pub mod verification;
+pub mod verification_rules;
 pub use account::GitHubAccount;
 
 use reqwest::header::HeaderMap;
