@@ -1343,6 +1343,7 @@ items = [
     "store::bounded_events",
     "store::check_record_creation",
     "store::check_record_save",
+    "store::check_guarded_save",
     "store::check_reserved_creation",
     "store::check_image_rotation_fields",
     "store::validate_image_rotation_request",

@@ -3,7 +3,7 @@ use cma_types::{SandboxId, SubjectId};
 use crate::execution::ProvisioningExecution;
 use crate::sandbox::{ProviderRequest, Sandbox};
 use crate::store::SandboxStoreError;
-use crate::{create_record, save_record};
+use crate::create_record;
 
 use super::sandbox_rules::{check_direct_sandbox_admission, maintenance_candidate, sandbox_name_reserved};
 use super::MemoryState;
@@ -73,15 +73,18 @@ impl<Request: Clone> MemoryState<Request> {
 }
 
 impl<Request: ProviderRequest> MemoryState<Request> {
-    // formal: open — Prove all protected successor fields before the revision write.
+    // formal: open — Prove the two retained runtime records and five aggregate successor checks before guarded_save_rule.
     pub fn save_sandbox(
         &mut self,
         expected_revision: u64,
         sandbox: Sandbox<Request>,
     ) -> Result<(), SandboxStoreError> {
         let id = sandbox.id.clone();
-        if self.sandboxes.get(&id).is_some_and(|current| {
-            !crate::store::store_parent_matches(current.owner.as_str(), sandbox.owner.as_str())
+        let guarded = self.sandboxes.get(&id).map(|current| {
+            let changes_protected_fields = !crate::store::store_parent_matches(
+                current.owner.as_str(),
+                sandbox.owner.as_str(),
+            )
                 || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
                 || current.lifecycle.runtime_migration_admission
                     != sandbox.lifecycle.runtime_migration_admission
@@ -103,10 +106,15 @@ impl<Request: ProviderRequest> MemoryState<Request> {
                 || !current.origin.matches_retained(&sandbox.origin)
                 || current
                     .validate_runtime_generation_successor(&sandbox)
-                    .is_err()
-        }) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        save_record!(self, sandboxes, id, expected_revision, sandbox)
+                    .is_err();
+            if changes_protected_fields {
+                Err(SandboxStoreError::Conflict)
+            } else {
+                Ok(current.revision)
+            }
+        });
+        crate::store::check_guarded_save(guarded, expected_revision, sandbox.revision)?;
+        self.sandboxes.insert(id, sandbox);
+        Ok(())
     }
 }

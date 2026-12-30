@@ -34,7 +34,7 @@ pub use events::{
     sandbox_event_sequence,
     HistoryFault, RetainedStream,
 };
-pub use macros::{check_record_creation, check_record_save, check_reserved_creation};
+pub use macros::{check_guarded_save, check_record_creation, check_record_save, check_reserved_creation};
 pub use names::{store_page_key, store_parent_matches, workspace_name_occupied, worktree_name_occupied};
 pub use retry_step::{lifecycle_retry_selection, lifecycle_retry_step, LifecycleRetryStep};
 pub use sandbox_rules::{check_direct_sandbox_admission, maintenance_candidate, sandbox_name_reserved};

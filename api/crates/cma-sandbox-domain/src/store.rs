@@ -32,7 +32,7 @@ pub use memory::{
     sandbox_event_sequence,
     agent_belongs_to_owner, agent_occupies_worktree, bounded_events, sandbox_agent_row,
     check_direct_sandbox_admission, check_fresh_agent, check_record_creation, check_record_save,
-    check_reserved_creation,
+    check_guarded_save, check_reserved_creation,
     check_retained_entry, history_fault_error, HistoryFault, RetainedStream,
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
     session_blocks_maintenance,

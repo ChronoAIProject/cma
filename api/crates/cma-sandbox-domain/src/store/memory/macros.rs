@@ -45,6 +45,21 @@ pub fn check_record_save(
     Ok(())
 }
 
+/// A missing record wins over revision errors. A rejected successor never reaches the write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guarded_save_rule(guarded, expected, submitted, result)))]
+pub fn check_guarded_save(
+    guarded: Option<Result<u64, SandboxStoreError>>,
+    expected: u64,
+    submitted: u64,
+) -> Result<(), SandboxStoreError> {
+    let current = match guarded {
+        None => return Err(SandboxStoreError::NotFound),
+        Some(Err(_)) => return Err(SandboxStoreError::Conflict),
+        Some(Ok(revision)) => revision,
+    };
+    check_record_save(Some(current), expected, submitted)
+}
+
 #[macro_export]
 macro_rules! create_record {
     ($state:expr, $collection:ident, $id:expr, $record:expr) => {{

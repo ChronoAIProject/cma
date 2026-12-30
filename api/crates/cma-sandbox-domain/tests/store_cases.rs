@@ -281,7 +281,15 @@ fn memory_session_admission_preserves_refusal_order_and_lease_expiry() {
 
 #[test]
 fn record_writes_preserve_refusal_priority() {
+    use cma_sandbox_domain::store::check_guarded_save;
     use SandboxStoreError::{Conflict, Duplicate, NotFound};
+
+    assert_eq!(check_guarded_save(None, u64::MAX, 0), Err(NotFound));
+    assert_eq!(check_guarded_save(Some(Err(Conflict)), 7, 8), Err(Conflict));
+    assert_eq!(check_guarded_save(Some(Ok(7)), 6, 7), Err(Conflict));
+    assert_eq!(check_guarded_save(Some(Ok(7)), 7, 9), Err(Conflict));
+    assert_eq!(check_guarded_save(Some(Ok(7)), 7, 8), Ok(()));
+    assert_eq!(check_guarded_save(Some(Ok(u64::MAX)), u64::MAX, 0), Err(Conflict));
 
     assert_eq!(check_record_creation(0, false), Err(Conflict));
     assert_eq!(check_record_creation(2, true), Err(Conflict));

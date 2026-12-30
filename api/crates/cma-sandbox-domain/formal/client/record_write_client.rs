@@ -1,5 +1,5 @@
 use cma_sandbox_domain::store::{
-    check_record_creation, check_record_save, check_reserved_creation, SandboxStoreError,
+    check_guarded_save, check_record_creation, check_record_save, check_reserved_creation, SandboxStoreError,
 };
 use vstd::prelude::*;
 
@@ -25,6 +25,22 @@ pub fn check_reserved_creation_order(reserved: bool, revision: u64, occupied: bo
     assert(result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1);
     assert(result == Err(SandboxStoreError::Duplicate) <==> reserved || revision == 1 && occupied);
     assert(result == Ok(()) <==> !reserved && revision == 1 && !occupied);
+}
+
+pub fn check_guarded_save_order(
+    guarded: Option<Result<u64, SandboxStoreError>>, expected: u64, submitted: u64,
+) {
+    let absent = check_guarded_save(None, u64::MAX, 0);
+    let denied = check_guarded_save(Some(Err(SandboxStoreError::Conflict)), 4, 5);
+    let saved = check_guarded_save(Some(Ok(4)), 4, 5);
+    assert(absent == Err(SandboxStoreError::NotFound) && denied == Err(SandboxStoreError::Conflict) && saved == Ok(())); // checks guarded_save_rule with record_write_client::check_guarded_save_order in store_cases::record_writes_preserve_refusal_priority
+    let stale = check_guarded_save(Some(Ok(4)), 3, 4);
+    let overflow = check_guarded_save(Some(Ok(u64::MAX)), u64::MAX, 0);
+    assert(stale == Err(SandboxStoreError::Conflict) && overflow == Err(SandboxStoreError::Conflict));
+    let result = check_guarded_save(guarded, expected, submitted);
+    assert(result == Err(SandboxStoreError::NotFound) <==> guarded is None);
+    assert(result == Ok(()) <==> guarded == Some(Ok(expected)) && submitted as int - 1 == expected as int);
+    assert(guarded is Some && guarded->0 is Err ==> result == Err(SandboxStoreError::Conflict));
 }
 
 pub fn check_record_save_order(current: Option<u64>, expected: u64, submitted: u64) {

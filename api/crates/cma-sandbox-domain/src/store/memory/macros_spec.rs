@@ -17,6 +17,16 @@ pub open spec fn reserved_creation_rule(
     &&& (result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1)
 }
 
+pub open spec fn guarded_save_rule(
+    guarded: Option<Result<u64, SandboxStoreError>>, expected: u64, submitted: u64,
+    result: Result<(), SandboxStoreError>,
+) -> bool {
+    let allowed = guarded == Some(Ok(expected)) && submitted as int == expected as int + 1;
+    &&& (result == Err(SandboxStoreError::NotFound) <==> guarded is None)
+    &&& (result == Ok(()) <==> allowed)
+    &&& (result == Err(SandboxStoreError::Conflict) <==> guarded is Some && !allowed)
+}
+
 pub open spec fn save_record_rule(
     current: Option<u64>, expected: u64, submitted: u64, result: Result<(), SandboxStoreError>,
 ) -> bool {
