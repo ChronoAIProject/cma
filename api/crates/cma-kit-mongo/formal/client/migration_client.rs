@@ -153,7 +153,7 @@ pub fn check_scoped_collection() {
 
 } // verus!
 
-use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows};
+use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows, require_reconciliation_time};
 use cma_kit_mongo::{completion_authority, completion_receipt, settlement_phase};
 
 verus! {
@@ -201,6 +201,100 @@ pub fn check_abort_registration() {
     let stale = claim_abort_registration(Some(6), 8);
     let wrap = claim_abort_registration(Some(i64::MAX), i64::MIN);
     assert(ordinary == Ok(false) && successor == Ok(true) && stale == Err("abort predecessor changed; reconcile before retry") && wrap == stale); // checks abort_registration_rule as migration-abort-registration with check_abort_registration in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_reconciliation_time(seconds: u32, increment: u32) {
+    let observed = require_reconciliation_time(Some((seconds, increment)));
+    let missing = require_reconciliation_time::<(u32, u32)>(None);
+    assert(observed == Ok((seconds, increment)) && missing == Err("migration commit has no reconciliation time")); // checks reconciliation_time_rule as migration-reconciliation-time with check_reconciliation_time in migration_contract::uncertain_completion_reconciles_only_at_the_recorded_snapshot
+}
+
+} // verus!
+
+use cma_kit_mongo::{abort_barrier_envelope_admitted, manifest_field_allowed, manifest_identity_admitted, read_attempt_outcome};
+
+verus! {
+
+pub fn check_manifest_field(field: &str) {
+    proof {
+        reveal_strlit("_id");
+        reveal_strlit("schema");
+        reveal_strlit("kind");
+        reveal_strlit("migration");
+        reveal_strlit("checksum");
+        reveal_strlit("completed");
+        reveal_strlit("completion_attempt");
+        reveal_strlit("unexpected");
+    }
+    let allowed = manifest_field_allowed(field);
+    let receipt = manifest_field_allowed("completion_attempt");
+    let unexpected = manifest_field_allowed("unexpected");
+    assert(allowed == (field@ == "_id"@ || field@ == "schema"@ || field@ == "kind"@ || field@ == "migration"@ || field@ == "checksum"@ || field@ == "completed"@ || field@ == "completion_attempt"@) && receipt && !unexpected); // checks manifest_field_rule as migration-manifest-field with check_manifest_field in migration_contract::manifest_checks_identity_and_shape_before_completion
+}
+
+pub fn check_manifest_identity(migration: &str, checksum: &str, only_manifest_fields: bool) {
+    proof {
+        reveal_strlit("first");
+        reveal_strlit("second");
+        reveal_strlit("digest");
+        reveal_strlit("Digest");
+    }
+    let actual = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some(migration), Some(checksum),
+        "first", "digest", only_manifest_fields,
+    );
+    let accepted = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("digest"), "first", "digest", true,
+    );
+    let foreign = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("second"), Some("digest"), "first", "digest", true,
+    );
+    let drift = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("Digest"), "first", "digest", true,
+    );
+    let extra = manifest_identity_admitted(
+        Some(1), Some("manifest"), Some("first"), Some("digest"), "first", "digest", false,
+    );
+    assert(actual == (migration@ == "first"@ && checksum@ == "digest"@ && only_manifest_fields) && accepted && !foreign && !drift && !extra); // checks manifest_identity_rule as migration-manifest-identity with check_manifest_identity in migration_contract::manifest_checks_identity_and_shape_before_completion
+}
+
+pub fn check_attempt_outcome(name: &str) {
+    proof {
+        reveal_strlit("running");
+        reveal_strlit("completed");
+        reveal_strlit("failed");
+        reveal_strlit("Completed");
+    }
+    let actual = read_attempt_outcome(Some(name));
+    let running = read_attempt_outcome(Some("running"));
+    let completed = read_attempt_outcome(Some("completed"));
+    let failed = read_attempt_outcome(Some("failed"));
+    let malformed = read_attempt_outcome(None);
+    let unknown = read_attempt_outcome(Some("Completed"));
+    assert((actual is Ok) == (name@ == "running"@ || name@ == "completed"@ || name@ == "failed"@) && (actual is Ok ==> actual == Ok((name, name@ == "completed"@))) && running == Ok(("running", false)) && completed == Ok(("completed", true)) && failed == Ok(("failed", false)) && malformed == Err("migration outcome malformed") && unknown == Err("migration outcome unknown")); // checks attempt_outcome_rule as migration-attempt-outcome with check_attempt_outcome in migration_contract::status_classifies_attempt_outcomes_before_followup_reads
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_abort_barrier_envelope(fields: usize, schema: Option<i64>) {
+    proof {
+        reveal_strlit("runner");
+        reveal_strlit("destructive_ddl");
+        reveal_strlit("index_abort");
+        reveal_strlit("lease");
+    }
+    let actual = abort_barrier_envelope_admitted(fields, Some("destructive_ddl"), schema, Some("index_abort"));
+    let exact = abort_barrier_envelope_admitted(8, Some("destructive_ddl"), Some(1), Some("index_abort"));
+    let extended = abort_barrier_envelope_admitted(9, Some("destructive_ddl"), Some(1), Some("index_abort"));
+    let wrong_key = abort_barrier_envelope_admitted(8, Some("runner"), Some(1), Some("index_abort"));
+    let wrong_kind = abort_barrier_envelope_admitted(8, Some("destructive_ddl"), Some(1), Some("lease"));
+    assert(actual == (fields == 8 && schema == Some(1i64)) && exact && !extended && !wrong_key && !wrong_kind); // checks abort_barrier_envelope_rule as migration-abort-envelope with check_abort_barrier_envelope in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
 }
 
 } // verus!

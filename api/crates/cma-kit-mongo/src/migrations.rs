@@ -325,9 +325,9 @@ impl<S: MigrationStep> Ledger<S> {
         rules::require_one_match(result.matched_count, "migration lease lost")
     }
 
-    // formal: blocked — Read reconciliation evidence at the supplied snapshot time through the driver. | migration_contract::status_refuses_invalid_completion_counts
+    // formal: blocked — Open the snapshot at the required reconciliation time and read the exact query through the driver. | migration_contract::uncertain_completion_reconciles_only_at_the_recorded_snapshot
     async fn read_at(&self, time: Option<Timestamp>, query: Document) -> Result<Option<Document>> {
-        let time = time.ok_or("migration commit has no reconciliation time")?;
+        let time = rules::require_reconciliation_time(time)?;
         let mut snapshot = self
             .client
             .start_session()
@@ -344,7 +344,7 @@ impl<S: MigrationStep> Ledger<S> {
             .map_err(|_| "migration commit reconciliation unavailable")
     }
 
-    // formal: blocked — Read ordered attempts and their durable completion evidence through the driver. | migration_contract::status_refuses_invalid_completion_counts
+    // formal: blocked — Read ordered attempts and their durable completion evidence through the driver. | migration_contract::status_classifies_attempt_outcomes_before_followup_reads
     pub async fn status(&self) -> Result<Value> {
         let rows: Vec<_> = self
             .rows
@@ -359,12 +359,7 @@ impl<S: MigrationStep> Ledger<S> {
             .map_err(|_| "migration status unavailable")?;
         let mut attempts = Vec::new();
         for row in rows {
-            let outcome = row
-                .get_str("outcome")
-                .map_err(|_| "migration outcome malformed")?;
-            if !["running", "completed", "failed"].contains(&outcome) {
-                return Err("migration outcome unknown");
-            }
+            let (outcome, completed) = rules::read_attempt_outcome(row.get_str("outcome").ok())?;
             let source = row
                 .get_str("source")
                 .map_err(|_| "migration source missing")?;
@@ -373,8 +368,7 @@ impl<S: MigrationStep> Ledger<S> {
                 .map_err(|_| "migration image missing")?;
             S::validate_identity(source, image)?;
             let changed = row.get_i64("changed").ok();
-            if !rules::effect_count_valid(outcome == "completed", changed, self.step.max_changes())
-            {
+            if !rules::effect_count_valid(completed, changed, self.step.max_changes()) {
                 return Err("migration effect count malformed");
             }
             attempts.push(json!({"fence":row.get_i64("fence").map_err(|_| "migration fence malformed")?,
@@ -396,27 +390,17 @@ impl<S: MigrationStep> Ledger<S> {
     }
 }
 
-// formal: core — Qualify BSON manifest identity and project the completion fields without changing refusal order. | migrations::rules::completion_state
+// formal: core — Qualify decoded BSON identity before checking the manifest's completion receipt. | migrations::rules::manifest_identity_admitted
 pub fn manifest_completed(row: &Document, migration: &str, checksum: &str) -> Result<bool> {
-    if row.get_i64("schema").ok() != Some(1)
-        || row.get_str("kind").ok() != Some("manifest")
-        || row.get_str("migration").ok() != Some(migration)
-        || !row
-            .get_str("checksum")
-            .is_ok_and(|value| checksum_matches(value, checksum))
-        || row.keys().any(|key| {
-            ![
-                "_id",
-                "schema",
-                "kind",
-                "migration",
-                "checksum",
-                "completed",
-                "completion_attempt",
-            ]
-            .contains(&key.as_str())
-        })
-    {
+    if !rules::manifest_identity_admitted(
+        row.get_i64("schema").ok(),
+        row.get_str("kind").ok(),
+        row.get_str("migration").ok(),
+        row.get_str("checksum").ok(),
+        migration,
+        checksum,
+        row.keys().all(|key| rules::manifest_field_allowed(key)),
+    ) {
         return Err("migration manifest checksum or shape drift");
     }
     let receipt = match row.get("completion_attempt") {

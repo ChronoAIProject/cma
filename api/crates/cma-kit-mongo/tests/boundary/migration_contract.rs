@@ -9,7 +9,7 @@ use cma_kit_mongo::{
     transactions::CommitResolution,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{doc, DateTime, Document, Timestamp},
     options::ClientOptions,
     Client, ClientSession,
 };
@@ -66,6 +66,9 @@ impl MigrationStep for Step {
     ) -> CommitResolution<mongodb::error::Error> {
         match session.commit_transaction().await {
             Ok(()) => CommitResolution::Committed,
+            Err(error) if error.contains_label("UnknownTransactionCommitResult") => {
+                CommitResolution::Unknown(error)
+            }
             Err(error) => panic!("unexpected fixture commit error: {error}"),
         }
     }
@@ -127,6 +130,37 @@ fn manifest_requires_the_right_receipt_at_the_right_phase() {
         manifest_completed(&row, "first", "different"),
         Err("migration manifest checksum or shape drift")
     );
+}
+
+#[test]
+fn manifest_checks_identity_and_shape_before_completion() {
+    let row = doc! {"_id": "manifest:first", "schema": 1_i64, "kind": "manifest",
+    "migration": "first", "checksum": "digest"};
+    let drift = Err("migration manifest checksum or shape drift");
+
+    assert_eq!(manifest_completed(&row, "second", "digest"), drift);
+    assert_eq!(manifest_completed(&row, "first", "Digest"), drift);
+    for (key, value) in [
+        ("schema", mongodb::bson::Bson::Int32(1)),
+        ("kind", "attempt".into()),
+        ("migration", 1_i64.into()),
+        ("checksum", mongodb::bson::Bson::Null),
+        ("unexpected", true.into()),
+    ] {
+        let mut invalid = row.clone();
+        invalid.insert(key, value);
+        assert_eq!(manifest_completed(&invalid, "first", "digest"), drift);
+        invalid.insert("completed", false);
+        assert_eq!(manifest_completed(&invalid, "first", "digest"), drift);
+    }
+    assert_eq!(
+        manifest_completed(&row, "first", "digest"),
+        Err("migration completion malformed")
+    );
+    let mut complete = row;
+    complete.insert("completed", true);
+    complete.insert("completion_attempt", "attempt:one");
+    assert_eq!(manifest_completed(&complete, "first", "digest"), Ok(true));
 }
 
 #[test]
@@ -526,6 +560,108 @@ async fn settlement_checks_dispatch_and_preserves_the_failed_receipt() {
 }
 
 #[tokio::test]
+async fn uncertain_completion_reconciles_only_at_the_recorded_snapshot() {
+    let namespace = "fixture.fixture_migrations";
+    let time = Timestamp {
+        time: 42,
+        increment: 7,
+    };
+    let lease = Lease {
+        attempt: "attempt:owned".into(),
+        fence: 8,
+    };
+    let matched = doc! {"ok":1,"n":1,"nModified":1};
+    let unknown_commit = doc! {
+        "ok":0,"code":2,"errmsg":"fixture cannot determine the commit outcome",
+        "errorLabels":["UnknownTransactionCommitResult"]
+    };
+
+    for (outcome, snapshot, observed, expected, receipt_fields) in [
+        (
+            Ok(2),
+            None,
+            false,
+            Err("migration commit has no reconciliation time"),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Ok(2),
+            Some(time),
+            false,
+            Err("migration completion commit unknown; inspect status"),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Ok(2),
+            Some(time),
+            true,
+            Ok(()),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Err("fixture refusal"),
+            Some(time),
+            true,
+            Ok(()),
+            doc! {"outcome":"failed","changed":null,"reason":"fixture refusal"},
+        ),
+    ] {
+        let mut replies = vec![batch(namespace, vec![]), matched.clone(), matched.clone()];
+        if outcome.is_ok() {
+            replies.push(matched.clone());
+        }
+        if let Some(snapshot) = snapshot {
+            replies
+                .last_mut()
+                .unwrap()
+                .insert("operationTime", snapshot);
+        }
+        replies.push(unknown_commit.clone());
+        if snapshot.is_some() {
+            let evidence = observed.then(|| doc! {"_id":&lease.attempt});
+            replies.push(batch(namespace, evidence.into_iter().collect()));
+        }
+        let (address, mut commands, peer) =
+            start_peer_with_hello(replies, doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        assert_eq!(ledger.finish(&lease, outcome).await, expected);
+
+        let barrier = commands.try_recv().unwrap();
+        assert_eq!(
+            barrier.get_document("filter").unwrap(),
+            &doc! {"_id":"destructive_ddl"}
+        );
+        for _ in 0..(2 + usize::from(outcome.is_ok())) {
+            let update = commands.try_recv().unwrap();
+            assert_eq!(update.get_str("update").unwrap(), "fixture_migrations");
+            assert_eq!(update.get("lsid"), barrier.get("lsid"));
+            assert_eq!(update.get("txnNumber"), barrier.get("txnNumber"));
+        }
+        let commit = commands.try_recv().unwrap();
+        assert_eq!(commit.keys().next().unwrap(), "commitTransaction");
+        assert_eq!(commit.get("lsid"), barrier.get("lsid"));
+        assert_eq!(commit.get("txnNumber"), barrier.get("txnNumber"));
+        if let Some(snapshot) = snapshot {
+            let readback = commands.try_recv().unwrap();
+            assert_eq!(readback.get_str("find").unwrap(), "fixture_migrations");
+            assert_ne!(readback.get("lsid"), barrier.get("lsid"));
+            assert!(!readback.contains_key("txnNumber"));
+            assert_eq!(
+                readback.get_document("readConcern").unwrap(),
+                &doc! {"level":"snapshot","atClusterTime":snapshot},
+            );
+            let mut filter = doc! {"_id":&lease.attempt,"schema":1_i64,"kind":"attempt",
+            "migration":"first","checksum":"first-digest","fence":8_i64};
+            filter.extend(receipt_fields);
+            assert_eq!(readback.get_document("filter").unwrap(), &filter);
+        }
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
+}
+
+#[tokio::test]
 async fn renewal_requires_one_owned_row_with_an_unexpired_lease() {
     let (address, mut commands, peer) =
         start_peer([0, 1, 2].map(|n| doc! {"ok":1, "n":n, "nModified":n})).await;
@@ -608,6 +744,63 @@ async fn status_refuses_invalid_completion_counts() {
             command.get_document("filter").unwrap(),
             &doc! {"kind":"attempt","migration":"first"}
         );
+    }
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+}
+
+#[tokio::test]
+async fn status_classifies_attempt_outcomes_before_followup_reads() {
+    let ns = "fixture.fixture_migrations";
+    let attempt = |outcome: &str, fence: i64, changed: mongodb::bson::Bson| {
+        doc! {"outcome":outcome,"source":"fixture-source","image":"fixture-image",
+        "fence":fence,"changed":changed,"started_at":DateTime::from_millis(123)}
+    };
+    let (address, mut commands, peer) = start_peer([
+        batch(ns, vec![doc! {"outcome":"Completed"}]),
+        batch(ns, vec![doc! {"outcome":1_i64}]),
+        batch(
+            ns,
+            vec![
+                attempt("running", 3, mongodb::bson::Bson::Null),
+                attempt("completed", 2, 3_i64.into()),
+                attempt("failed", 1, mongodb::bson::Bson::Null),
+            ],
+        ),
+        batch(ns, vec![]),
+        batch(ns, vec![]),
+    ])
+    .await;
+    let client = client(address).await;
+    let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+    let attempts = doc! {"kind":"attempt","migration":"first"};
+    for refusal in ["migration outcome unknown", "migration outcome malformed"] {
+        assert_eq!(ledger.status().await, Err(refusal));
+        let read = commands.try_recv().unwrap();
+        assert_eq!(read.get_document("filter").unwrap(), &attempts);
+        assert!(commands.try_recv().is_err());
+    }
+
+    let status = ledger.status().await.unwrap();
+    assert_eq!(status["completed"], false);
+    assert_eq!(
+        status["recent_attempts"],
+        serde_json::json!([
+            {"outcome":"running","source":"fixture-source","image":"fixture-image",
+            "fence":3,"created":null,"started_at":123,"finished_at":null},
+            {"outcome":"completed","source":"fixture-source","image":"fixture-image",
+            "fence":2,"created":3,"started_at":123,"finished_at":null},
+            {"outcome":"failed","source":"fixture-source","image":"fixture-image",
+            "fence":1,"created":null,"started_at":123,"finished_at":null},
+        ])
+    );
+    for expected in [
+        attempts,
+        doc! {"_id":"manifest:first"},
+        doc! {"_id":"destructive_ddl"},
+    ] {
+        let read = commands.try_recv().unwrap();
+        assert_eq!(read.get_document("filter").unwrap(), &expected);
     }
     assert!(commands.try_recv().is_err());
     peer.abort();
@@ -784,6 +977,26 @@ async fn migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap(
         (
             lease.clone(),
             Some(changed(&barrier, "checksum", "other".into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "unexpected", true.into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "_id", "runner".into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "schema", 1_i32.into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "kind", "lease".into())),
             Some("destructive operation barrier checksum or shape drift"),
         ),
         (

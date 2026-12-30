@@ -7,7 +7,8 @@ use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const UNSETTLED: &str = "destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery";
-const BARRIER: &str = "destructive_ddl";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) const BARRIER: &str = "destructive_ddl";
 
 impl<S: MigrationStep> Ledger<S> {
     // formal: blocked — Claim through the caller transaction and register the destructive recovery barrier. | migration_contract::takeover_requires_an_exact_successor_fence
@@ -85,19 +86,21 @@ fn validate<S: MigrationStep>(row: &Document) -> Result<()> {
         .ok()
         .and_then(|id| find_step::<S>(id))
         .ok_or("destructive operation migration unknown")?;
-    if row.len() != 8
-        || row.get_str("_id").ok() != Some(BARRIER)
-        || row.get_i64("schema").ok() != Some(1)
-        || row.get_str("kind").ok() != Some("index_abort")
-        || row.get_str("checksum").ok() != Some(step.checksum().as_str())
-        || !rules::abort_custody_admitted(
-            row.get_str("attempt")
-                .ok()
-                .map(|id| (id.len(), id.starts_with("attempt:"))),
-            row.get_i64("fence").ok(),
-            row.get_str("state").ok(),
-        )
-    {
+    if !rules::abort_barrier_envelope_admitted(
+        row.len(),
+        row.get_str("_id").ok(),
+        row.get_i64("schema").ok(),
+        row.get_str("kind").ok(),
+    ) || !matches!(
+        (row.get_str("checksum"), step.checksum()),
+        (Ok(supplied), expected) if rules::checksum_matches(supplied, &expected)
+    ) || !rules::abort_custody_admitted(
+        row.get_str("attempt")
+            .ok()
+            .map(|id| (id.len(), id.starts_with("attempt:"))),
+        row.get_i64("fence").ok(),
+        row.get_str("state").ok(),
+    ) {
         return Err("destructive operation barrier checksum or shape drift");
     }
     Ok(())
