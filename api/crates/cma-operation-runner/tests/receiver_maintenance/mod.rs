@@ -1,5 +1,6 @@
 use cma_operation_runner::receiver_maintenance::{
-    receiver_maintenance_plan, ReceiverMaintenancePlan, ReceiverMaintenanceStep::*,
+    cooperative_handoff_blocked, inactive_retirement_eligible, receiver_maintenance_plan,
+    ReceiverMaintenancePlan, ReceiverMaintenanceStep::*, ReceiverRetirementFacts,
 };
 
 #[test]
@@ -19,4 +20,48 @@ fn receiver_maintenance_plan_uses_policy_and_preserves_order() {
             MaintainHandoffs,
         ])
     );
+}
+
+#[test]
+fn inactive_retirement_requires_terminal_status_and_no_work() {
+    let idle = ReceiverRetirementFacts {
+        terminal: true,
+        active_turn: false,
+        stop_requested: false,
+        operation_pending: false,
+        cleanup_pending: false,
+    };
+    assert!(inactive_retirement_eligible(idle));
+    for blocked in [
+        ReceiverRetirementFacts {
+            terminal: false,
+            ..idle
+        },
+        ReceiverRetirementFacts {
+            active_turn: true,
+            ..idle
+        },
+        ReceiverRetirementFacts {
+            stop_requested: true,
+            ..idle
+        },
+        ReceiverRetirementFacts {
+            operation_pending: true,
+            ..idle
+        },
+        ReceiverRetirementFacts {
+            cleanup_pending: true,
+            ..idle
+        },
+    ] {
+        assert!(!inactive_retirement_eligible(blocked));
+    }
+}
+
+#[test]
+fn cooperative_handoff_waits_for_both_work_sources() {
+    assert!(!cooperative_handoff_blocked(false, false));
+    assert!(cooperative_handoff_blocked(true, false));
+    assert!(cooperative_handoff_blocked(false, true));
+    assert!(cooperative_handoff_blocked(true, true));
 }

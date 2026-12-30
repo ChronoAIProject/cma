@@ -1,0 +1,6 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -67,3 +67,2 @@
+         && !facts.operation_pending
+-        && !facts.cleanup_pending
+ }

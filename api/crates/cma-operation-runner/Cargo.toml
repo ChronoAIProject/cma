@@ -307,7 +307,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Plan the receiver maintenance actions for the selected ownership policy."
+text = "Plan receiver maintenance for the ownership policy and decide retirement eligibility from observed Agent work."
 items = [
     "receiver_maintenance",
     "receiver_maintenance::ReceiverMaintenancePlan",
@@ -323,6 +323,14 @@ items = [
     "receiver_maintenance::ReceiverMaintenanceStep::RetireInactive",
     "receiver_maintenance::ReceiverMaintenanceStep::RetryContained",
     "receiver_maintenance::ReceiverMaintenanceStep::ServiceRetirements",
+    "receiver_maintenance::ReceiverRetirementFacts",
+    "receiver_maintenance::ReceiverRetirementFacts::active_turn",
+    "receiver_maintenance::ReceiverRetirementFacts::cleanup_pending",
+    "receiver_maintenance::ReceiverRetirementFacts::operation_pending",
+    "receiver_maintenance::ReceiverRetirementFacts::stop_requested",
+    "receiver_maintenance::ReceiverRetirementFacts::terminal",
+    "receiver_maintenance::cooperative_handoff_blocked",
+    "receiver_maintenance::inactive_retirement_eligible",
     "receiver_maintenance::receiver_maintenance_plan",
 ]
 

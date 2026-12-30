@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -73,3 +73,3 @@
+ pub fn cooperative_handoff_blocked(authority_busy: bool, active_turn: bool) -> bool {
+-    authority_busy || active_turn
++    active_turn
+ }

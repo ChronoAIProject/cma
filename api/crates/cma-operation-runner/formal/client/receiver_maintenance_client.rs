@@ -17,4 +17,31 @@ pub fn check_receiver_maintenance_plan(contains_failures: bool) {
     assert(selected is Legacy <==> !contains_failures);
 }
 
+pub fn check_inactive_retirement(facts: ReceiverRetirementFacts) {
+    let free = ReceiverRetirementFacts {
+        terminal: true, active_turn: false, stop_requested: false,
+        operation_pending: false, cleanup_pending: false,
+    };
+    let with_debt = inactive_retirement_eligible(ReceiverRetirementFacts { cleanup_pending: true, ..free });
+    assert(!with_debt); // checks inactive_retirement_result with check_inactive_retirement in receiver_maintenance::inactive_retirement_requires_terminal_status_and_no_work
+    let eligible = inactive_retirement_eligible(free);
+    assert(eligible);
+    let result = inactive_retirement_eligible(facts);
+    assert(result ==> facts.terminal);
+    assert(facts.active_turn || facts.stop_requested || facts.operation_pending || facts.cleanup_pending ==> !result);
+}
+
+pub fn check_cooperative_handoff(authority_busy: bool, active_turn: bool) {
+    let own_work = cooperative_handoff_blocked(true, false);
+    assert(own_work); // checks cooperative_handoff_blocked_result with check_cooperative_handoff in receiver_maintenance::cooperative_handoff_waits_for_both_work_sources
+    let admitted_turn = cooperative_handoff_blocked(false, true);
+    assert(admitted_turn);
+    let idle = cooperative_handoff_blocked(false, false);
+    assert(!idle);
+    let blocked = cooperative_handoff_blocked(authority_busy, active_turn);
+    assert(authority_busy ==> blocked);
+    assert(active_turn ==> blocked);
+    assert(blocked ==> authority_busy || active_turn);
+}
+
 }
