@@ -127,7 +127,6 @@ mod provenance;
 mod provenance_inventory;
 mod provenance_service;
 pub mod retirement_archive;
-mod retirement_archive_record;
 pub mod reviewed_retirement;
 pub use provenance::{
     AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance, AgentCreationProvenanceExt,

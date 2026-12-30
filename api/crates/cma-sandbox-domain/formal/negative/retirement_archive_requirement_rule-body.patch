@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record.rs
++++ b/src/retirement_archive_record.rs
+@@ -99,3 +99,3 @@
+             Some((manifest, custody, verification)) => {
+-                valid_retirement_archive_digests(manifest, custody, verification)
++                valid_retirement_archive_digests(manifest, custody, custody)
+             }

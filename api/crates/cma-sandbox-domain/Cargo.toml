@@ -2587,3 +2587,27 @@ items = [
     "retained_launch_protocol::LaunchInputProtocol::initiation_sha256",
     "retained_launch_protocol::LaunchInputProtocol::binds_launch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own retained retirement archive holds, evidence, and status acceptance."
+items = [
+    "retirement_archive_record",
+    "retirement_archive_record::RetirementArchiveReceipt",
+    "retirement_archive_record::RetirementArchiveReceipt::custody_sha256",
+    "retirement_archive_record::RetirementArchiveReceipt::manifest_sha256",
+    "retirement_archive_record::RetirementArchiveReceipt::validate",
+    "retirement_archive_record::RetirementArchiveReceipt::verification_sha256",
+    "retirement_archive_record::RetirementArchiveRequirement",
+    "retirement_archive_record::RetirementArchiveRequirement::exclusion_sha256",
+    "retirement_archive_record::RetirementArchiveRequirement::format",
+    "retirement_archive_record::RetirementArchiveRequirement::operation_id",
+    "retirement_archive_record::RetirementArchiveRequirement::plan_sha256",
+    "retirement_archive_record::RetirementArchiveRequirement::source_sha256",
+    "retirement_archive_record::RetirementArchiveRequirement::validate",
+    "retirement_archive_record::RetirementArchiveRequirement::verified",
+    "retirement_archive_record::invalid_retirement_archive",
+    "retirement_archive_record::retirement_archive_requirement_allowed",
+    "retirement_archive_record::retirement_archive_status_allowed",
+    "retirement_archive_record::valid_retirement_archive_digests",
+]

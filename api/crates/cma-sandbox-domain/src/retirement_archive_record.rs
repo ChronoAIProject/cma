@@ -2,7 +2,14 @@
 //! Only the archive coordinator may add or complete it; ordinary saves preserve it.
 use serde::{Deserialize, Serialize};
 
-use super::SandboxModelError;
+use crate::binding::validation::valid_sha256;
+use crate::status::SandboxStatus;
+use crate::SandboxModelError;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("retirement_archive_record_spec.rs");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,17 +21,14 @@ pub struct RetirementArchiveReceipt {
 
 impl RetirementArchiveReceipt {
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if [
+        if valid_retirement_archive_digests(
             &self.manifest_sha256,
             &self.custody_sha256,
             &self.verification_sha256,
-        ]
-        .into_iter()
-        .all(|v| digest(v))
-        {
+        ) {
             Ok(())
         } else {
-            Err(invalid())
+            Err(invalid_retirement_archive())
         }
     }
 }
@@ -42,35 +46,74 @@ pub struct RetirementArchiveRequirement {
 }
 
 impl RetirementArchiveRequirement {
+    // formal: blocked — uuid::Uuid parses and renders the operation ID for retirement_archive_requirement_rule.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        let operation = uuid::Uuid::parse_str(&self.operation_id).map_err(|_| invalid())?;
-        if self.format != 1
-            || operation.is_nil()
-            || operation.to_string() != self.operation_id
-            || ![
+        let canonical_operation = uuid::Uuid::parse_str(&self.operation_id)
+            .ok()
+            .map(|operation| operation.to_string());
+        let receipt = self.verified.as_ref().map(|receipt| {
+            (
+                receipt.manifest_sha256.as_str(),
+                receipt.custody_sha256.as_str(),
+                receipt.verification_sha256.as_str(),
+            )
+        });
+        if retirement_archive_requirement_allowed(
+            self.format,
+            &self.operation_id,
+            canonical_operation.as_deref(),
+            (
                 &self.plan_sha256,
                 &self.source_sha256,
                 &self.exclusion_sha256,
-            ]
-            .into_iter()
-            .all(|v| digest(v))
-        {
-            return Err(invalid());
+            ),
+            receipt,
+        ) {
+            Ok(())
+        } else {
+            Err(invalid_retirement_archive())
         }
-        if let Some(receipt) = &self.verified {
-            receipt.validate()?;
-        }
-        Ok(())
     }
 }
 
-fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retirement_archive_digests_rule(plan, source, exclusions, valid)))]
+pub fn valid_retirement_archive_digests(plan: &str, source: &str, exclusions: &str) -> bool {
+    valid_sha256(plan) && valid_sha256(source) && valid_sha256(exclusions)
 }
 
-pub(super) fn invalid() -> SandboxModelError {
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_requirement_rule(format, operation, canonical_operation, inputs, receipt, allowed)))]
+pub fn retirement_archive_requirement_allowed(
+    format: u32,
+    operation: &str,
+    canonical_operation: Option<&str>,
+    inputs: (&str, &str, &str),
+    receipt: Option<(&str, &str, &str)>,
+) -> bool {
+    format == 1
+        && canonical_operation.is_some_and(
+            #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool => ensures matches == (canonical@ == operation@ && canonical@ != "00000000-0000-0000-0000-000000000000"@)))]
+            |canonical| canonical == operation && canonical != "00000000-0000-0000-0000-000000000000",
+        )
+        && valid_retirement_archive_digests(inputs.0, inputs.1, inputs.2)
+        && match receipt {
+            Some((manifest, custody, verification)) => {
+                valid_retirement_archive_digests(manifest, custody, verification)
+            }
+            None => true,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_status_rule(status, verified, allowed)))]
+pub fn retirement_archive_status_allowed(status: SandboxStatus, verified: Option<bool>) -> bool {
+    match (status, verified) {
+        (_, None) | (SandboxStatus::Retiring, Some(_)) | (SandboxStatus::Retired, Some(true)) => {
+            true
+        }
+        _ => false,
+    }
+}
+
+// formal: no decision — Return the fixed typed archive refusal.
+pub fn invalid_retirement_archive() -> SandboxModelError {
     SandboxModelError::invalid_value("permanent retirement archive requirement is invalid or held")
 }

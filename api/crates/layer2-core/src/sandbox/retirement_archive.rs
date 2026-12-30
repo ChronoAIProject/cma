@@ -1,6 +1,12 @@
-use super::{Sandbox, SandboxModelError, SandboxStatus};
-pub use super::retirement_archive_record::{RetirementArchiveReceipt, RetirementArchiveRequirement};
-use super::retirement_archive_record::invalid;
+#[cfg(test)]
+use super::SandboxStatus;
+use super::{Sandbox, SandboxModelError};
+use cma_sandbox_domain::retirement_archive_record::{
+    invalid_retirement_archive as invalid, retirement_archive_status_allowed,
+};
+pub use cma_sandbox_domain::retirement_archive_record::{
+    RetirementArchiveReceipt, RetirementArchiveRequirement,
+};
 
 impl Sandbox {
     pub fn retirement_archive_pending(&self) -> bool {
@@ -13,11 +19,7 @@ impl Sandbox {
     pub fn validate_retirement_archive(&self) -> Result<(), SandboxModelError> {
         if let Some(gate) = &self.lifecycle.retirement_archive {
             gate.validate()?;
-            if !matches!(
-                self.status,
-                SandboxStatus::Retiring | SandboxStatus::Retired
-            ) || (self.status == SandboxStatus::Retired && gate.verified.is_none())
-            {
+            if !retirement_archive_status_allowed(self.status, Some(gate.verified.is_some())) {
                 return Err(invalid());
             }
         }

@@ -52,6 +52,7 @@ pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
 mod repository_credential_requirement;
+pub mod retirement_archive_record;
 mod retirement_credential;
 pub mod retained_launch_protocol;
 pub mod runtime_binding;
