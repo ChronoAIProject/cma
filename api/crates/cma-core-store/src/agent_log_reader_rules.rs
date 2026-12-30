@@ -1390,10 +1390,20 @@ pub fn publication_field_allowed(key: &str, shadows_canonical: bool) -> bool {
         && bytes[8] == b'g'
         && bytes[9] == b'_';
     proof! {
+        let namespace = seq![97u8, 103u8, 101u8, 110u8, 116u8,
+            95u8, 108u8, 111u8, 103u8, 95u8];
         if log_field {
-            assert(bytes@.subrange(0, 10) =~= seq![97u8, 103u8, 101u8, 110u8, 116u8,
-                95u8, 108u8, 111u8, 103u8, 95u8]);
+            assert(bytes@.subrange(0, 10) =~= namespace);
         }
+        if bytes@.len() >= 10 && bytes@.subrange(0, 10) == namespace {
+            assert(bytes@[0] == namespace[0] && bytes@[1] == namespace[1]
+                && bytes@[2] == namespace[2] && bytes@[3] == namespace[3]
+                && bytes@[4] == namespace[4] && bytes@[5] == namespace[5]
+                && bytes@[6] == namespace[6] && bytes@[7] == namespace[7]
+                && bytes@[8] == namespace[8] && bytes@[9] == namespace[9]);
+            assert(log_field);
+        }
+        assert(log_field == (bytes@.len() >= 10 && bytes@.subrange(0, 10) == namespace));
     }
     !shadows_canonical
         && key != "_id"
