@@ -14,6 +14,7 @@ cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-runtime-policy.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
+cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 jiff.workspace = true
@@ -555,6 +556,7 @@ items = [
     "profiles::SandboxProfileAvailability::warmup_count",
     "profiles::SandboxProfileAvailability::warmup_enabled",
     "profiles::SandboxProfileContent",
+    "profiles::SandboxProfilePublicValues",
     "profiles::SandboxProfileContent::agent_provider",
     "profiles::SandboxProfileContent::connection_services",
     "profiles::SandboxProfileContent::connection_services_for_grants",
@@ -570,7 +572,7 @@ items = [
     "profiles::SandboxProfileContent::service_scopes",
     "profiles::SandboxProfileContent::software_install_commands",
     "profiles::SandboxProfileContent::validate",
-    "profiles::SandboxProfileContent::validate_public_values",
+    "profiles::SandboxProfilePublicValues::validate_public_values",
     "profiles::SandboxProfileContent::workspace_profiles",
     "profiles::SandboxProfileRef",
     "profiles::SandboxProfileRevision",
