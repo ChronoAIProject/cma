@@ -13,7 +13,9 @@ mod vector;
 mod vector_rules;
 mod window;
 pub use capture_status::{capture_agent_active, capture_workspace_active};
-pub use order::{activity_ids_ordered, activity_row_count_allowed, RUNTIME_ACTIVITY_MAX_ROWS};
+pub use order::{
+    activity_ids_ordered, activity_row_available, activity_row_count_allowed, RUNTIME_ACTIVITY_MAX_ROWS,
+};
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,
     valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
@@ -24,7 +26,7 @@ pub use vector_rules::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
 pub use window::{
-    activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
+    activity_window_is_current, capture_lease_active, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,
 };
 

@@ -12,6 +12,12 @@ pub fn activity_row_count_allowed(rows: usize) -> bool {
     rows <= RUNTIME_ACTIVITY_MAX_ROWS
 }
 
+/// Capture must have room for one more row before appending it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_row_available_rule(rows, result)))]
+pub fn activity_row_available(rows: usize) -> bool {
+    rows < RUNTIME_ACTIVITY_MAX_ROWS
+}
+
 /// Compare the UTF-8 bytes in strict order. Equal IDs are duplicate rows.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_order_rule(left, right, result)))]
 pub fn activity_ids_ordered(left: &[u8], right: &[u8]) -> bool {

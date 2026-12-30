@@ -8,6 +8,16 @@ pub const RUNTIME_ACTIVITY_QUIET_MS: i64 = 900_000;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RUNTIME_ACTIVITY_MAX_AGE_MS: i64 = 30_000;
 
+/// A malformed or unrepresentable expiry invalidates the observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_lease_rule(expiry, at_ms, result)))]
+pub fn capture_lease_active(expiry: Option<u64>, at_ms: i64) -> Option<bool> {
+    let seconds = expiry?;
+    if seconds > i64::MAX as u64 / 1_000 {
+        return None;
+    }
+    Some(seconds as i64 * 1_000 > at_ms)
+}
+
 /// An observation must start after the epoch and finish within five seconds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_interval_rule(start, completed, result)))]
 pub fn valid_capture_interval(start: i64, completed: i64) -> bool {

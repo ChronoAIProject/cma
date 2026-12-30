@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/order_spec.rs
++++ b/src/store/runtime_activity/order_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn activity_row_available_rule(rows: usize, result: bool) -> bool {
+-    result == (rows as int + 1 <= 512)
++    result ==> (rows as int + 1 <= 512)
+ }

@@ -1,5 +1,6 @@
 use cma_sandbox_domain::store::runtime_activity::{
     activity_source_qualified, activity_watermark_preserved, activity_window_is_current,
+    capture_lease_active,
     valid_activity_header, valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
     valid_capture_interval, RuntimeActivityCoverage,
 };
@@ -7,6 +8,19 @@ use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_capture_lease(expiry: Option<u64>, at_ms: i64) {
+    let live = capture_lease_active(Some(1), 999);
+    let exact = capture_lease_active(Some(1), 1_000);
+    assert(live == Some(true) && exact == Some(false)); // checks capture_lease_rule with runtime_activity_client::check_capture_lease in store_cases::activity_window_respects_uncertainty_and_checked_time
+    let absent = capture_lease_active(None, 0);
+    let overflow = capture_lease_active(Some(u64::MAX), 0);
+    assert(absent is None && overflow is None);
+    let result = capture_lease_active(expiry, at_ms);
+    assert(result is Some <==> expiry is Some && expiry->0 <= 9_223_372_036_854_775);
+    assert(result == Some(true) <==> expiry is Some && expiry->0 <= 9_223_372_036_854_775
+        && expiry->0 as int * 1_000 > at_ms as int);
+}
 
 pub fn check_capture_interval(start: i64, completed: i64) {
     let exact = valid_capture_interval(1, 5_001);

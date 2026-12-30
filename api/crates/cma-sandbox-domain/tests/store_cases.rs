@@ -341,9 +341,14 @@ fn activity_capture_distinguishes_retained_and_pending_work() {
 #[test]
 fn activity_window_respects_uncertainty_and_checked_time() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_window_is_current, valid_capture_interval,
+        activity_window_is_current, capture_lease_active, valid_capture_interval,
     };
 
+    assert_eq!(capture_lease_active(None, 0), None);
+    assert_eq!(capture_lease_active(Some(1), 999), Some(true));
+    assert_eq!(capture_lease_active(Some(1), 1_000), Some(false));
+    assert_eq!(capture_lease_active(Some(9_223_372_036_854_775), i64::MAX), Some(false));
+    assert_eq!(capture_lease_active(Some(9_223_372_036_854_776), 0), None);
     assert!(valid_capture_interval(1, 5_001));
     assert!(valid_capture_interval(i64::MAX, i64::MAX));
     assert!(!valid_capture_interval(1, 5_002));
@@ -1359,12 +1364,16 @@ fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
 #[test]
 fn activity_collections_limit_rows_and_require_strict_byte_order() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_ids_ordered, activity_row_count_allowed, RuntimeActivityRecord, RuntimeActivityVector,
+        activity_ids_ordered, activity_row_available, activity_row_count_allowed,
+        RuntimeActivityRecord, RuntimeActivityVector,
     };
 
     assert!(activity_row_count_allowed(0));
     assert!(activity_row_count_allowed(512));
     assert!(!activity_row_count_allowed(513));
+    assert!(activity_row_available(511));
+    assert!(!activity_row_available(512));
+    assert!(!activity_row_available(usize::MAX));
     assert!(activity_ids_ordered(b"a", b"aa"));
     assert!(!activity_ids_ordered(b"aa", b"a"));
     assert!(!activity_ids_ordered(b"aa", b"aa"));

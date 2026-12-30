@@ -1,7 +1,17 @@
-use cma_sandbox_domain::store::runtime_activity::{activity_ids_ordered, activity_row_count_allowed};
+use cma_sandbox_domain::store::runtime_activity::{
+    activity_ids_ordered, activity_row_available, activity_row_count_allowed,
+};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_row_available(rows: usize) {
+    let last = activity_row_available(511);
+    let full = activity_row_available(512);
+    assert(last && !full); // checks activity_row_available_rule with runtime_activity_order_client::check_row_available in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
+    let result = activity_row_available(rows);
+    assert(result <==> rows < 512);
+}
 
 pub fn check_activity_count(rows: usize) {
     let full = activity_row_count_allowed(512);

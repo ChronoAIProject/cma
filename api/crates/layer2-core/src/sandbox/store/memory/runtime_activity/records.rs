@@ -233,16 +233,14 @@ pub(super) fn capture(
         }
         bounded(&vector.desktop_leases)?;
         let session_key = crate::profiles::content_digest(session).map_err(|_| invalid())?;
-        let expires_ms = crate::seconds_from_rfc3339(expires)
-            .and_then(|at| i64::try_from(at).ok())
-            .and_then(|at| at.checked_mul(1000))
+        let active = capture_lease_active(crate::seconds_from_rfc3339(expires), at_ms)
             .ok_or_else(invalid)?;
         vector.desktop_leases.push(row(
             &session_key,
             None,
             None,
             &(session_key.clone(), expires),
-            expires_ms > at_ms,
+            active,
         )?);
     }
     for rows in [
@@ -278,7 +276,7 @@ fn row(
 }
 
 fn bounded(rows: &[RuntimeActivityRecord]) -> Result<(), SandboxStoreError> {
-    if rows.len() >= RUNTIME_ACTIVITY_MAX_ROWS {
+    if !activity_row_available(rows.len()) {
         return Err(invalid());
     }
     Ok(())
