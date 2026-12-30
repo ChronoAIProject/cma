@@ -36,6 +36,22 @@ pub struct CreateRollbackReceipt {
     pub claim_cleanup: Option<NativePoolCleanup>,
 }
 
+/// Field containing the retained warm-pool claim guard.
+pub const V2_CLAIM_GUARD: &str = "warm_pool_v2_claim_guard";
+
+/// Persisted custody fields shared by the rollback and recovery readers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct V2ClaimGuardRecord {
+    pub debt_key: String,
+    pub claim_key: String,
+    pub claim_name: String,
+    pub pool_id: String,
+    pub op_id: String,
+    pub origin_fence: u64,
+    pub runtime_generation: u64,
+}
+
 /// Detached native runtime and storage authority returned by `claim_and_adopt_once`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetachedHomeAuthority {

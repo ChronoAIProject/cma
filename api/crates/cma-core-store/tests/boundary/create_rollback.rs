@@ -65,3 +65,37 @@ fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round
         .to_string()
         .contains("compact home_receipt volume_id disagrees with home_attachment.receipt"));
 }
+
+#[test]
+fn v2_claim_guard_preserves_the_stored_record() {
+    use cma_core_store::create_rollback::{V2ClaimGuardRecord, V2_CLAIM_GUARD};
+
+    let guard = V2ClaimGuardRecord {
+        debt_key: "debt-1".into(),
+        claim_key: "claim-key-2".into(),
+        claim_name: "claim-3".into(),
+        pool_id: "pool-4".into(),
+        op_id: "operation-5".into(),
+        origin_fence: 6,
+        runtime_generation: 7,
+    };
+    let stored = doc! {
+        "debt_key": "debt-1",
+        "claim_key": "claim-key-2",
+        "claim_name": "claim-3",
+        "pool_id": "pool-4",
+        "op_id": "operation-5",
+        "origin_fence": 6_i64,
+        "runtime_generation": 7_i64,
+    };
+    let encoded = mongodb::bson::serialize_to_document(&guard).unwrap();
+    assert_eq!(V2_CLAIM_GUARD, "warm_pool_v2_claim_guard");
+    assert_eq!(encoded, stored);
+    assert!(encoded.keys().eq(stored.keys()));
+    let decoded: V2ClaimGuardRecord = mongodb::bson::deserialize_from_document(stored).unwrap();
+    assert_eq!(decoded, guard);
+
+    let mut unknown = encoded;
+    unknown.insert("unknown", true);
+    assert!(mongodb::bson::deserialize_from_document::<V2ClaimGuardRecord>(unknown).is_err());
+}
