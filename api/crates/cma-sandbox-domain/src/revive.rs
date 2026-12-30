@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::TypedFailure;
+use crate::typed_failure::TypedFailure;
 
 /// Every event that may request revival of a paused sandbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,7 @@ pub enum SandboxReviveFailureClass {
 }
 
 impl SandboxReviveFailureClass {
+    // formal: open — Prove each retained failure category renders its exact tag.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::RestoreFailed => "restore_failed",
@@ -35,6 +36,7 @@ impl SandboxReviveFailureClass {
         }
     }
 
+    // formal: open — Prove exact class projection and unchanged failure detail.
     pub fn typed_failure(self, detail: impl Into<String>) -> TypedFailure {
         TypedFailure {
             class: self.as_str().into(),

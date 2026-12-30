@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SandboxId, WorkspaceId, WorktreeId};
+use cma_types::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-pub use cma_sandbox_domain::agent_log_records::*;
-use super::{AgentStatus, SandboxStatus, TypedFailure};
+use crate::credential::{SandboxServiceGrant, SandboxServiceScopeRevision};
+use crate::status::{AgentStatus, SandboxStatus};
+use crate::typed_failure::TypedFailure;
+use crate::unpublished_recovery_records::{
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryQuiescence,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -52,18 +56,18 @@ pub enum SandboxEventKind {
         key_generation: u64,
     },
     ServiceAccessGranted {
-        grant: super::SandboxServiceGrant,
+        grant: SandboxServiceGrant,
     },
     ServiceAccessRevised {
-        scope: Box<super::SandboxServiceScopeRevision>,
+        scope: Box<SandboxServiceScopeRevision>,
     },
     RuntimeRecoveryAdmitted {
         previous_status: SandboxStatus,
         target_runtime_version: String,
-        proof: Box<super::SandboxUnpublishedRecoveryProof>,
+        proof: Box<SandboxUnpublishedRecoveryProof>,
     },
     RuntimeRecoveryQuiesced {
-        receipt: Box<super::SandboxUnpublishedRecoveryQuiescence>,
+        receipt: Box<SandboxUnpublishedRecoveryQuiescence>,
     },
     PauseCancellationRequested {
         op_id: String,
@@ -92,6 +96,7 @@ pub enum SandboxEventKind {
 
 impl SandboxEventKind {
     /// Whether an event belongs to the owner-facing lifecycle replay.
+    // formal: open — Prove only the three original internal event forms are excluded.
     pub fn is_public_replay_event(&self) -> bool {
         !matches!(
             self,
