@@ -1,5 +1,6 @@
 //! Snapshot-bounded owner pages with indexed immutable publication evidence.
 
+use super::summary_query::profile_summary_query;
 use super::*;
 use layer2_core::profiles::store::{ProfileSummary, PublishedProfileSummary};
 use mongodb::options::ReadConcern;
@@ -14,44 +15,6 @@ pub(in crate::store) struct SummaryReader<'a, P> {
     pub revisions: &'a Collection<Document>,
     pub profile: fn(&Document) -> Result<P, ProfileStoreError>,
     pub revision: fn(&Document) -> Result<PublishedProfileSummary, ProfileStoreError>,
-}
-
-pub(in crate::store) fn pipeline(
-    revisions: &str,
-    owner: &SubjectId,
-    page: &ProfilePageRequest,
-) -> Vec<Document> {
-    let mut filter = doc! { "owner": owner.as_str(), "record.internal": { "$ne": true } };
-    if let Some(cursor) = &page.cursor {
-        filter.insert("_id", doc! { "$gt": cursor });
-    }
-    vec![
-        doc! { "$match": filter },
-        doc! { "$sort": { "_id": 1 } },
-        doc! { "$limit": i64::from(page.limit) + 1 },
-        doc! { "$replaceWith": { "profile": "$$ROOT" } },
-        doc! { "$lookup": {
-            "from": revisions,
-            // Use query equality, as the original revision find does: an
-            // array-valued foreign key must still match and fail source validation.
-            "localField": "profile._id",
-            "foreignField": "profile_id",
-            "pipeline": [
-                { "$sort": { "revision": -1 } },
-                // Retain the existing latest-read lookahead integrity check.
-                { "$limit": 2 },
-                { "$replaceWith": { "source": "$$ROOT", "publication": true } },
-            ],
-            "as": "revisions",
-        } },
-        // Return source documents separately: joining large draft/revision
-        // payloads into a single result could exceed Mongo's document limit.
-        doc! { "$project": { "rows": { "$concatArrays": [
-            [{ "source": "$profile", "publication": false }], "$revisions",
-        ] } } },
-        doc! { "$unwind": "$rows" },
-        doc! { "$replaceWith": "$rows" },
-    ]
 }
 
 impl<P> SummaryReader<'_, P> {
@@ -80,12 +43,13 @@ impl<P> SummaryReader<'_, P> {
             .snapshot(true)
             .await
             .map_err(unavailable)?;
+        let query = profile_summary_query(self.revisions.name(), owner, page);
         let mut cursor = self
             .profiles
-            .aggregate(pipeline(self.revisions.name(), owner, page))
+            .aggregate(query.pipeline)
             .read_concern(ReadConcern::snapshot())
             .max_time(DEADLINE)
-            .batch_size(3 * (u32::from(page.limit) + 1))
+            .batch_size(query.batch_size)
             .session(&mut session)
             .await
             .map_err(unavailable)?;
