@@ -1,4 +1,3 @@
-use super::SuggestionContext;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -15,7 +14,7 @@ struct Candidate {
     evidence: String,
 }
 
-pub(super) fn candidates(output: &str, context: &SuggestionContext) -> Option<Vec<String>> {
+pub fn candidates(output: &str, goal: &str, answer: &str) -> Option<Vec<String>> {
     if output.len() > 4096 {
         return None;
     }
@@ -34,7 +33,7 @@ pub(super) fn candidates(output: &str, context: &SuggestionContext) -> Option<Ve
                 let evidence = candidate.evidence;
                 let grounded = evidence.chars().count() >= 4
                     && evidence.len() <= 240
-                    && (context.goal.contains(&evidence) || context.answer.contains(&evidence));
+                    && (goal.contains(&evidence) || answer.contains(&evidence));
                 let generic = [
                     "continue",
                     "go on",
@@ -107,9 +106,7 @@ pub(super) fn candidates(output: &str, context: &SuggestionContext) -> Option<Ve
                 let unsupported_number = text
                     .split(|character: char| !character.is_ascii_digit())
                     .filter(|number| !number.is_empty())
-                    .any(|number| {
-                        !context.goal.contains(number) && !context.answer.contains(number)
-                    });
+                    .any(|number| !goal.contains(number) && !answer.contains(number));
                 let personal_claim = [
                     "i am ",
                     "i have ",

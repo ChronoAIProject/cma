@@ -8,7 +8,7 @@ use crate::{AgentId, Caller, SubjectId};
 
 mod context;
 mod generation;
-mod quality;
+use cma_conversation_domain::suggestion_quality as quality;
 pub use context::work_is_current;
 pub use context::{authority_digest, work_from_turn, SuggestionContext, MAX_CONTEXT_EVENTS};
 pub use generation::*;

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [lints.rust]
@@ -63,6 +64,11 @@ items = [
     "reply_preview_step",
     "sanitized_title",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Filter decoded suggestions against the supplied goal and answer."
+items = ["suggestion_quality", "suggestion_quality::candidates"]
 
 [[package.metadata.cma.does]]
 check = "exports"
