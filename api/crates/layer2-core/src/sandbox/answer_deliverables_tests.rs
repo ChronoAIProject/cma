@@ -659,7 +659,11 @@ async fn answer_deliverables_live_file_never_becomes_a_snapshot_or_shared_artifa
     std::fs::remove_dir_all(root).unwrap();
 }
 
-struct ConfirmedAgent(crate::sandbox::agent_access_tool::AgentAccessRequester);
+struct ConfirmedAgent {
+    initial: crate::sandbox::agent_access_tool::AgentAccessRequester,
+    refreshed: Option<crate::sandbox::agent_access_tool::AgentAccessRequester>,
+    calls: std::sync::atomic::AtomicUsize,
+}
 
 #[async_trait::async_trait]
 impl crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator for ConfirmedAgent {
@@ -678,7 +682,13 @@ impl crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator for Confirm
         crate::sandbox::agent_access::AgentAccessError,
     > {
         assert_eq!(credential, "capability");
-        Ok(self.0.clone())
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let requester = if call == 0 {
+            &self.initial
+        } else {
+            self.refreshed.as_ref().unwrap_or(&self.initial)
+        };
+        Ok(requester.clone())
     }
 }
 
@@ -738,29 +748,33 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     let caller = context("owner").caller;
     let lineage = reads.lineage(&caller, &agent.id).await.unwrap();
     let service = AnswerDeliverableService::new(reads, artifacts).with_files(files);
-    let auth = ConfirmedAgent(crate::sandbox::agent_access_tool::AgentAccessRequester {
-        agent_id: agent.id.clone(),
-        owner: agent.owner.clone(),
-        sandbox_id: agent.sandbox_id.clone(),
-        conversation: "native-delivery".into(),
-        runtime: lineage.sandbox.runtime.clone().unwrap(),
-        creation: crate::sandbox::provenance::AgentCreationProvenance {
-            schema_version: 1,
+    let auth = ConfirmedAgent {
+        initial: crate::sandbox::agent_access_tool::AgentAccessRequester {
             agent_id: agent.id.clone(),
-            agent_created_at: agent.created_at.clone(),
+            owner: agent.owner.clone(),
             sandbox_id: agent.sandbox_id.clone(),
-            sandbox_created_at: lineage.sandbox.created_at.clone(),
-            workspace_id: agent.workspace_id.clone(),
-            worktree_id: agent.worktree_id.clone(),
-            owner: ResourceOwner::Person {
-                subject: agent.owner.clone(),
+            conversation: "native-delivery".into(),
+            runtime: lineage.sandbox.runtime.clone().unwrap(),
+            creation: crate::sandbox::provenance::AgentCreationProvenance {
+                schema_version: 1,
+                agent_id: agent.id.clone(),
+                agent_created_at: agent.created_at.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                sandbox_created_at: lineage.sandbox.created_at.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.worktree_id.clone(),
+                owner: ResourceOwner::Person {
+                    subject: agent.owner.clone(),
+                },
+                creation_origin: crate::sandbox::provenance::AgentCreationOrigin::Manual,
+                created_by: None,
+                provisioning_origin: agent.origin,
+                creation_fingerprint: agent.creation_fingerprint.clone(),
             },
-            creation_origin: crate::sandbox::provenance::AgentCreationOrigin::Manual,
-            created_by: None,
-            provisioning_origin: agent.origin,
-            creation_fingerprint: agent.creation_fingerprint.clone(),
         },
-    });
+        refreshed: None,
+        calls: Default::default(),
+    };
     assert!(matches!(
         service
             .describe_for_agent(
@@ -813,6 +827,30 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
         );
         assert_eq!(&described.marker, marker, "{input}");
     }
+    let mut refreshed = auth.initial.clone();
+    refreshed.creation.created_by = Some(ResourceActor::Human {
+        subject: refreshed.owner.clone(),
+    });
+    let changed_creation = ConfirmedAgent {
+        initial: auth.initial.clone(),
+        refreshed: Some(refreshed),
+        calls: Default::default(),
+    };
+    assert!(matches!(
+        service
+            .describe_for_agent(
+                &changed_creation as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
+                "capability",
+                DeliverableResource::LiveFile { path: report.into() },
+            )
+            .await,
+        Err(DeliverableError::NotFound)
+    ));
+    assert_eq!(
+        changed_creation.calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+    );
+
     let table = describe("out/tables.csv").await.unwrap().reference;
     assert_eq!(
         table.resource,
