@@ -10,6 +10,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("isolation_spec.rs");
 
+pub(crate) mod admission;
+
 // formal: blocked — Read current effective privileges through the driver. | migration_contract::isolation_refuses_foreign_or_malformed_resources
 pub async fn read_connection_authority(database: &Database) -> mongodb::error::Result<Document> {
     database
@@ -17,7 +19,7 @@ pub async fn read_connection_authority(database: &Database) -> mongodb::error::R
         .await
 }
 
-// formal: core — Decode a single authenticated account and its exact database resources before applying the caller's grant policy. | isolation::exact_database_scope
+// formal: blocked — Apply the caller's exception and policy callbacks in order, and return only a complete valid grant set. | isolation::isolated_grants_project_only_admitted_collections
 pub fn isolated_grants(
     status: &Document,
     database: &str,
@@ -26,7 +28,7 @@ pub fn isolated_grants(
     allowed_action: impl Fn(&str, &str) -> bool,
 ) -> Option<BTreeMap<String, BTreeSet<String>>> {
     let info = status.get_document("authInfo").ok()?;
-    if info.get_array("authenticatedUsers").ok()?.len() != 1 {
+    if !admission::single_authenticated_account(info.get_array("authenticatedUsers").ok()?.len()) {
         return None;
     }
     let mut grants = BTreeMap::<String, BTreeSet<String>>::new();
@@ -36,10 +38,13 @@ pub fn isolated_grants(
             continue;
         }
         let resource = grant.get_document("resource").ok()?;
-        let collection = resource.get_str("collection").ok()?;
-        if !exact_database_scope(resource.len(), resource.get_str("db").ok(), database)
-            || !allowed_collection(collection)
-        {
+        let collection = admission::scoped_collection(
+            resource.len(),
+            resource.get_str("db").ok(),
+            database,
+            resource.get_str("collection").ok(),
+        )?;
+        if !allowed_collection(collection) {
             return None;
         }
         for action in grant.get_array("actions").ok()? {

@@ -81,7 +81,7 @@ fn isolated_grants_project_only_admitted_collections() {
 
     for users in [
         Bson::Null,
-        vec![].into(),
+        Bson::Array(Vec::new()),
         vec![doc! {"user":"a"}, doc! {"user":"b"}].into(),
     ] {
         assert_eq!(read_grants(&authority(users, ranges.clone()), &calls), None);

@@ -29,3 +29,4 @@ pub use transactions::rules::{
     confirmed_write_conflict_rule, transaction_already_aborted, transaction_already_aborted_rule,
     AbortReplyValue,
 };
+pub use isolation::admission::{scoped_collection, single_authenticated_account};

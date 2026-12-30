@@ -4,7 +4,7 @@ use cma_kit_mongo::{
     isolation::exact_database_scope,
     migrations::{checksum_matches, next_fence_matches},
     abort_custody_admitted, completion_state, duration_bucket, effect_count_valid, existing_namespace,
-    lease_record_admitted, migration_position,
+    lease_record_admitted, migration_position, scoped_collection, single_authenticated_account,
     require_one_match, Receipt,
 };
 
@@ -127,6 +127,28 @@ pub fn check_migration_abort_custody() {
     let too_short = abort_custody_admitted(Some((39, true)), Some(1), Some("pending"));
     let wrong_prefix = abort_custody_admitted(Some((40, false)), Some(1), Some("pending"));
     assert(pending && draining && settled && !refusal && !zero_fence && !too_short && !wrong_prefix); // checks abort_custody_rule as migration-abort-custody with check_migration_abort_custody in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_single_authenticated_account(count: usize) {
+    let actual = single_authenticated_account(count);
+    let zero = single_authenticated_account(0);
+    let one = single_authenticated_account(1);
+    let two = single_authenticated_account(2);
+    assert(actual == (count == 1) && !zero && one && !two); // checks authenticated_account_rule as isolated-account with check_single_authenticated_account in isolation::isolated_grants_project_only_admitted_collections
+}
+
+pub fn check_scoped_collection() {
+    proof { reveal_strlit("fixture"); reveal_strlit("foreign"); }
+    let rows = scoped_collection(2, Some("fixture"), "fixture", Some("rows"));
+    let empty = scoped_collection(2, Some("fixture"), "fixture", Some(""));
+    let foreign = scoped_collection(2, Some("foreign"), "fixture", Some("rows"));
+    let extra = scoped_collection(3, Some("fixture"), "fixture", Some("rows"));
+    let missing = scoped_collection(2, Some("fixture"), "fixture", None);
+    assert(rows == Some("rows") && empty == Some("") && foreign is None && extra is None && missing is None); // checks scoped_collection_rule as isolated-collection with check_scoped_collection in isolation::isolated_grants_project_only_admitted_collections
 }
 
 } // verus!
