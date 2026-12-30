@@ -146,6 +146,7 @@ struct HeldStore {
     inner: Arc<MemoryOwnershipStore>,
     hold: AtomicBool,
     miss_lifecycle_renewal: bool,
+    lifecycle_reply: Option<Vec<LifecycleLeaseClaim>>,
     committed: Notify,
     resume: Notify,
 }
@@ -195,6 +196,9 @@ impl OwnershipStore for HeldStore {
         _: &str,
         claims: &[LifecycleLeaseClaim],
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        if let Some(reply) = &self.lifecycle_reply {
+            return Ok(reply.clone());
+        }
         if self.miss_lifecycle_renewal {
             return Ok(Vec::new());
         }
@@ -239,6 +243,7 @@ async fn rollback_replaces_executing_watch_during_renewal() {
         inner: Arc::new(MemoryOwnershipStore::default()),
         hold: AtomicBool::new(false),
         miss_lifecycle_renewal: false,
+        lifecycle_reply: None,
         committed: Notify::new(),
         resume: Notify::new(),
     });
@@ -314,6 +319,7 @@ async fn withdrawn_lifecycle_watch_rejects_delayed_claims() {
         inner: Arc::new(MemoryOwnershipStore::default()),
         hold: AtomicBool::new(false),
         miss_lifecycle_renewal: true,
+        lifecycle_reply: None,
         committed: Notify::new(),
         resume: Notify::new(),
     });
@@ -379,6 +385,7 @@ async fn drain_releases_an_acquisition_that_committed_while_admission_closed() {
             inner: inner.clone(),
             hold: AtomicBool::new(true),
             miss_lifecycle_renewal: false,
+            lifecycle_reply: None,
             committed: Notify::new(),
             resume: Notify::new(),
         });
@@ -431,6 +438,7 @@ async fn renew_due_lifecycle_leases_skips_fresh_five_second_lease_and_renews_due
         inner: Arc::new(MemoryOwnershipStore::default()),
         hold: AtomicBool::new(false),
         miss_lifecycle_renewal: true,
+        lifecycle_reply: None,
         committed: Notify::new(),
         resume: Notify::new(),
     });
@@ -447,6 +455,11 @@ async fn renew_due_lifecycle_leases_skips_fresh_five_second_lease_and_renews_due
     fresh.lease.lease_until_ms = wall_now_ms + 4_800;
     let fresh_reg = coordinator.track_lifecycle_lease(fresh.clone()).unwrap();
 
+    let mut skewed = startup_claim();
+    skewed.resource_id = "sbx-clock-skew".into();
+    skewed.lease.lease_until_ms = wall_now_ms + 60_000;
+    let skewed_reg = coordinator.track_lifecycle_lease(skewed).unwrap();
+
     let mut due = startup_claim();
     due.resource_id = "sbx-due".into();
     due.lease.lease_until_ms = wall_now_ms + 2_000;
@@ -460,6 +473,59 @@ async fn renew_due_lifecycle_leases_skips_fresh_five_second_lease_and_renews_due
     assert_eq!(*fresh_reg.subscribe().borrow(), Some(fresh));
     // Due lease (<=3s remaining) was submitted and withdrawn by miss_lifecycle_renewal.
     assert!(due_reg.subscribe().borrow().is_none());
+    assert!(skewed_reg.subscribe().borrow().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn lifecycle_renewal_validates_all_replies_before_publishing_any() {
+    let first = startup_claim();
+    let mut executing = first.clone();
+    executing.resource_id = "second-agent".into();
+    executing.lease.deadline_at_ms = executing.lease.lease_until_ms - 100;
+    let mut rollback = executing.clone();
+    rollback.lease.phase = OpExecPhase::FencingRollback;
+    let mut first_reply = first.clone();
+    first_reply.lease.lease_until_ms += 1;
+
+    for (claim, advance_ms, valid) in [
+        (&executing, -1, false),
+        (&executing, 0, true),
+        (&executing, 4_899, true),
+        (&executing, 4_900, false),
+        (&rollback, 4_999, true),
+        (&rollback, 5_000, false),
+    ] {
+        let mut reply = claim.clone();
+        reply.lease.lease_until_ms += advance_ms;
+        let store = Arc::new(HeldStore {
+            inner: Arc::new(MemoryOwnershipStore::default()),
+            hold: AtomicBool::new(false),
+            miss_lifecycle_renewal: false,
+            lifecycle_reply: Some(vec![first_reply.clone(), reply.clone()]),
+            committed: Notify::new(),
+            resume: Notify::new(),
+        });
+        let coordinator = OwnershipCoordinator::register(store, member("serving"))
+            .await
+            .unwrap();
+        let first_watch = coordinator.track_lifecycle_lease(first.clone()).unwrap();
+        let second_watch = coordinator.track_lifecycle_lease((*claim).clone()).unwrap();
+        let outcome = coordinator.renew_tracked_lifecycle_leases().await;
+        if valid {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(*first_watch.subscribe().borrow(), Some(first_reply.clone()));
+            assert_eq!(*second_watch.subscribe().borrow(), Some(reply));
+        } else {
+            assert_eq!(
+                outcome,
+                Err(OwnershipError::Invalid(
+                    "lifecycle renewal returned a different claim".into(),
+                ))
+            );
+            assert_eq!(*first_watch.subscribe().borrow(), Some(first.clone()));
+            assert_eq!(*second_watch.subscribe().borrow(), Some((*claim).clone()));
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
