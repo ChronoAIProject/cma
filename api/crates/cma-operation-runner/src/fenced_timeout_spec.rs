@@ -56,9 +56,9 @@ pub open spec fn rollback_scope_result(
 pub open spec fn rollback_authority_result(
     phase: OpExecPhase, expected: Option<RollbackAuthority<'_>>, observed: RollbackAuthority<'_>, result: bool,
 ) -> bool {
-    result == (phase is FencingRollback && expected matches Some(wanted)
+    result == (phase is FencingRollback && (expected matches Some(wanted)
         && (wanted.action_key@, wanted.runtime_generation, wanted.owner_member@, wanted.owner_epoch)
-            == (observed.action_key@, observed.runtime_generation, observed.owner_member@, observed.owner_epoch))
+            == (observed.action_key@, observed.runtime_generation, observed.owner_member@, observed.owner_epoch)))
 }
 
 pub open spec fn provider_object_result(expected: Option<(&str, &str)>, observed: Option<(&str, &str)>, result: bool) -> bool {

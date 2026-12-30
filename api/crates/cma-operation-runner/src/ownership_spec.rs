@@ -188,8 +188,8 @@ pub open spec fn batch_readback_result<Deadline>(
     result: BatchReadbackAction<Deadline>,
 ) -> bool {
     let contain = evidence is Missing || (mode is ConfirmUnacknowledgedWrite
-        && evidence matches BatchReadbackEvidence::OwnerLive { remaining_ns, observed_remaining_ns, .. }
-        && observed_remaining_ns < remaining_ns);
+        && (evidence matches BatchReadbackEvidence::OwnerLive { remaining_ns, observed_remaining_ns, .. }
+            && observed_remaining_ns < remaining_ns));
     let retry = evidence is OwnerLive && mode is RetryPartialBatch;
     &&& (result is Contain <==> contain)
     &&& (result is Retry <==> retry)
