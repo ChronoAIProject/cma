@@ -20,7 +20,7 @@ pub struct HeldObservation<'a, S> {
     pub shares: &'a [ResourceShare],
 }
 
-// formal: blocked — Refresh only this subscriber's membership while keeping the original authority fence. | stream membership | OrganizationAuthority::organization_context is an async trait call. BTreeSet and SystemTime supply ordered recipients and live clocks. stream_recipients proves the owner and accepted organization recipients; provider_membership and refreshed_membership prove custody and refusal priority. | membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
+// formal: blocked — Refresh only this subscriber's membership while keeping the original authority fence. | stream membership | OrganizationAuthority::organization_context is an async trait call. BTreeSet and SystemTime supply ordered recipients and live clocks. stream_recipients proves the owner and accepted organization recipients; provider_membership and refreshed_membership prove custody and refusal priority. inventory_grants retains exactly the requested provider intersection. | membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
 pub async fn observation_memberships<E: From<AccessError> + From<MembershipError>>(
     organizations: &dyn OrganizationAuthority,
     held: HeldObservation<'_, impl FnOnce() -> Result<ResourceScope, E>>,
@@ -81,11 +81,11 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
                         .collect::<Vec<_>>(),
                 ) =>
             {
-                let provider_grants: Vec<_> = evidence.caller.authorization.iter().collect();
-                current.caller.authorization =
-                    Authorization::new(current.caller.authorization.iter().filter(|capability| {
-                        rules::provider_has_grant(&provider_grants, *capability)
-                    }));
+                let supplied = [evidence.caller.authorization.iter().collect()];
+                let requested: Vec<_> = current.caller.authorization.iter().collect();
+                current.caller.authorization = Authorization::new(
+                    crate::inventory_rules::inventory_grants(&requested, &supplied),
+                );
                 current.memberships.extend(evidence.memberships);
             }
             Err(MembershipError::NotMember) => {}
