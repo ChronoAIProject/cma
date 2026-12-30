@@ -31,8 +31,13 @@ pub open spec fn inventory_fanout_result(count: usize, out: bool) -> bool {
     !out <==> count > 128
 }
 
-pub open spec fn inventory_subject_result(bytes: usize, trimmed: bool, out: bool) -> bool {
-    out <==> trimmed && 1 <= bytes <= 128
+pub open spec fn inventory_subject_result(text: &str, out: bool) -> bool {
+    out <==> text@.len() > 0 && 1 <= text.spec_bytes().len() <= 128
+        && !text@[0].is_whitespace() && !text@.last().is_whitespace()
+}
+
+pub open spec fn provider_grant_result(grants: Seq<Capability>, capability: Capability, out: bool) -> bool {
+    out <==> grants.contains(capability)
 }
 
 pub open spec fn inventory_choice_result<T, E>(

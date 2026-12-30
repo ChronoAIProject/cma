@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -492,3 +492,3 @@
+ pub open spec fn provider_grant_result(grants: Seq<Capability>, capability: Capability, out: bool) -> bool {
+-    out <==> grants.contains(capability)
++    out ==> grants.contains(capability)
+ }

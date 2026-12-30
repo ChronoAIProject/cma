@@ -94,13 +94,11 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
                         .collect::<Vec<_>>(),
                 ) =>
             {
-                current.caller.authorization = Authorization::new(
-                    current
-                        .caller
-                        .authorization
-                        .iter()
-                        .filter(|capability| evidence.caller.authorization.allows(*capability)),
-                );
+                let provider_grants: Vec<_> = evidence.caller.authorization.iter().collect();
+                current.caller.authorization =
+                    Authorization::new(current.caller.authorization.iter().filter(|capability| {
+                        rules::provider_has_grant(&provider_grants, *capability)
+                    }));
                 current.memberships.extend(evidence.memberships);
             }
             Err(MembershipError::NotMember) => {}

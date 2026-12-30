@@ -54,10 +54,7 @@ impl InventoryMemberships {
             }
             choices.into_iter().map(|choice| choice.id).collect()
         };
-        if ids.iter().any(|id| {
-            let text = id.as_str();
-            !rules::inventory_subject(text.len(), text.trim() == text)
-        }) {
+        if ids.iter().any(|id| !rules::inventory_subject(id.as_str())) {
             return Err(MembershipError::InvalidEvidence.into());
         }
         let organizations: Vec<_> = stream::iter(ids.into_iter().map(|id| async move {
@@ -77,14 +74,14 @@ impl InventoryMemberships {
         .collect();
         let mut current = context.clone();
         current.memberships.clear();
+        let provider_grants: Vec<Vec<_>> = organizations
+            .iter()
+            .map(|(_, evidence)| evidence.caller.authorization.iter().collect())
+            .collect();
         current.caller.authorization =
             Authorization::new(context.caller.authorization.iter().filter(|capability| {
-                rules::providers_allow(organizations.len(), |index| {
-                    organizations[index]
-                        .1
-                        .caller
-                        .authorization
-                        .allows(*capability)
+                rules::providers_allow(provider_grants.len(), |index| {
+                    rules::provider_has_grant(&provider_grants[index], *capability)
                 })
             }));
         for (_, evidence) in &organizations {

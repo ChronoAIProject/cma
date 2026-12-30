@@ -53,6 +53,7 @@ fn evidence(mut context: CallerContext, organization: &SubjectId) -> CallerConte
 struct Inventory {
     choices: Vec<OrganizationChoice>,
     checked: Mutex<Vec<String>>,
+    fail_at: Mutex<Option<SubjectId>>,
 }
 
 #[async_trait::async_trait]
@@ -99,6 +100,9 @@ impl InventoryMembershipSource for Inventory {
     ) -> Result<(), Self::Error> {
         assert_eq!(&context.memberships[0].organization, organization);
         self.checked.lock().unwrap().push(organization.to_string());
+        if self.fail_at.lock().unwrap().as_ref() == Some(organization) {
+            return Err(MembershipError::InvalidEvidence);
+        }
         Ok(())
     }
 }
@@ -114,6 +118,7 @@ fn inventory(ids: impl IntoIterator<Item = String>) -> Inventory {
             })
             .collect(),
         checked: Mutex::new(Vec::new()),
+        fail_at: Mutex::default(),
     }
 }
 
@@ -135,7 +140,12 @@ async fn inventory_bounds_discovery_and_keeps_explicit_refusals() {
         Some(MembershipError::Unavailable),
     );
     assert!(excess.checked.lock().unwrap().is_empty());
-    for bad in [String::new(), " leading".into(), "x".repeat(129)] {
+    for bad in [
+        String::new(),
+        " leading".into(),
+        "x".repeat(129),
+        "é".repeat(65),
+    ] {
         let id = SubjectId::new(bad);
         assert_eq!(
             InventoryMemberships::load(&bounded, &caller, credential, Some(&id))
@@ -180,6 +190,21 @@ async fn inventory_exposes_only_the_intersection_of_fresh_authority() {
         *service.checked.lock().unwrap(),
         ["second", "first", "second", "first"]
     );
+}
+
+#[tokio::test]
+async fn inventory_recheck_preserves_the_first_refusal_and_call_order() {
+    let service = inventory(["first".into(), "second".into(), "third".into()]);
+    let retained = InventoryMemberships::load(&service, &caller(), Some("presented"), None)
+        .await
+        .unwrap();
+    *service.fail_at.lock().unwrap() = Some(SubjectId::new("second"));
+    service.checked.lock().unwrap().clear();
+    assert_eq!(
+        retained.require(&service),
+        Err(MembershipError::InvalidEvidence)
+    );
+    assert_eq!(*service.checked.lock().unwrap(), ["first", "second"]);
 }
 
 #[derive(Clone, Copy)]

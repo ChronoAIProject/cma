@@ -49,15 +49,33 @@ pub fn check_inventory_fanout_result(count: usize) {
     assert(allowed ==> count <= 128);
 }
 
-pub fn check_inventory_subject_result(bytes: usize, trimmed: bool) {
-    let excess = inventory_subject(129, true);
-    assert(!excess); // checks inventory_subject_result with check_inventory_subject_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
-    let valid = inventory_subject(128, true);
+pub fn check_inventory_subject_result(text: &str) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit(" x");
+        reveal_strlit("x");
+        assert("x"@ =~= seq!['x']);
+        assert(vstd::utf8::encode_utf8(seq!['x']).len() == 1) by (compute);
+        assert(!'x'.is_whitespace() && ' '.is_whitespace());
+    }
+    let padded = inventory_subject(" x");
+    assert(!padded); // checks inventory_subject_result with check_inventory_subject_result in membership_reads::inventory_bounds_discovery_and_keeps_explicit_refusals
+    let valid = inventory_subject("x");
     assert(valid);
-    let blank = inventory_subject(0, true);
+    let blank = inventory_subject("");
     assert(!blank);
-    let allowed = inventory_subject(bytes, trimmed);
-    assert(allowed ==> trimmed && bytes != 0 && bytes <= 128);
+    let allowed = inventory_subject(text);
+    assert(allowed ==> 1 <= text.spec_bytes().len() <= 128);
+}
+
+pub fn check_provider_grant(grants: &[Capability], capability: Capability) {
+    let supplied: &[Capability] = &[Capability::UseOwnSandboxes];
+    assert(supplied@ =~= seq![Capability::UseOwnSandboxes]);
+    let accepted = provider_has_grant(supplied, Capability::UseOwnSandboxes);
+    let refused = provider_has_grant(supplied, Capability::ReadAllSandboxes);
+    assert(accepted && !refused); // checks provider_grant_result with check_provider_grant in membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
+    let allowed = provider_has_grant(grants, capability);
+    assert(allowed <==> grants@.contains(capability));
 }
 
 pub fn check_inventory_choice_result(value: u16, refusal: u8) {

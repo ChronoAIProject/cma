@@ -81,9 +81,24 @@ pub fn inventory_fanout(count: usize) -> bool {
 }
 
 // Rule — An inventory lookup names one nonempty, bounded, trimmed identifier.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(bytes, trimmed, out)))]
-pub fn inventory_subject(bytes: usize, trimmed: bool) -> bool {
-    bytes > 0 && bytes <= 128 && trimmed
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(text, out)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn inventory_subject(text: &str) -> bool {
+    let bytes = text.as_bytes().len();
+    if bytes == 0 || bytes > 128 {
+        return false;
+    }
+    let mut chars = text.chars();
+    match chars.next() {
+        None => false,
+        Some(first) => !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace(),
+    }
+}
+
+/// A provider cannot add a grant. Only its actual capability list can retain one.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_grant_result(grants@, capability, out)))]
+pub fn provider_has_grant(grants: &[Capability], capability: Capability) -> bool {
+    grants.contains(&capability)
 }
 
 // Rule — An explicit request must retain any refusal. Only a discovered
