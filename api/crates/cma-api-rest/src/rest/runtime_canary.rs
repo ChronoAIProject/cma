@@ -75,24 +75,14 @@ pub struct CanaryRedeemRequest {
     pub initial_message: String,
 }
 
-#[derive(Debug)]
-pub enum CanaryRefusal {
-    Forbidden,
-    Invalid,
-    Closed,
-    Conflict,
-    Unavailable,
-}
+mod problem;
+pub use problem::CanaryRefusal;
 
 impl IntoResponse for CanaryRefusal {
+    // formal: core — Convert the proved HTTP status and render the exact Axum problem response. | rest::runtime_canary::problem::CanaryRefusal::metadata
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self {
-            Self::Forbidden => (StatusCode::FORBIDDEN, "runtime-canary-forbidden", "Runtime canary authority is unavailable to this caller.", "runtime_canary_forbidden"),
-            Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "runtime-canary-invalid", "The runtime canary request is invalid.", "runtime_canary_invalid"),
-            Self::Closed => (StatusCode::CONFLICT, "runtime-canary-closed", "Fresh runtime canary admission is closed.", "runtime_canary_closed"),
-            Self::Conflict => (StatusCode::CONFLICT, "runtime-canary-conflict", "The request differs from the current runtime canary authority.", "runtime_canary_conflict"),
-            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "runtime-canary-unavailable", "Runtime canary persistence is unresolved. Retry this request with its original key.", "runtime_canary_unavailable"),
-        };
+        let (status, slug, detail, code) = self.metadata();
+        let status = StatusCode::from_u16(status).expect("reviewed runtime canary refusal status");
         problem_response(status, problem_document(status, slug, detail, code))
     }
 }

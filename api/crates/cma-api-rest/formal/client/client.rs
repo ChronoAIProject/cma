@@ -1396,3 +1396,24 @@ pub fn check_named_entry_cookie_member_absent() {
 }
 
 }
+
+verus! {
+
+pub fn check_canary_problem(refusal: cma_api_rest::rest::runtime_canary::CanaryRefusal) {
+    use cma_api_rest::rest::runtime_canary::CanaryRefusal;
+
+    let ghost unresolved = refusal is Unavailable;
+    let problem = refusal.metadata();
+    assert(unresolved ==> problem == (503, "runtime-canary-unavailable", "Runtime canary persistence is unresolved. Retry this request with its original key.", "runtime_canary_unavailable")); // checks canary_problem_rule with check_canary_problem in runtime_canary_refusals_preserve_public_problems
+
+    let forbidden = CanaryRefusal::Forbidden.metadata();
+    let invalid = CanaryRefusal::Invalid.metadata();
+    let closed = CanaryRefusal::Closed.metadata();
+    let conflict = CanaryRefusal::Conflict.metadata();
+    assert(forbidden == (403, "runtime-canary-forbidden", "Runtime canary authority is unavailable to this caller.", "runtime_canary_forbidden"));
+    assert(invalid == (422, "runtime-canary-invalid", "The runtime canary request is invalid.", "runtime_canary_invalid"));
+    assert(closed == (409, "runtime-canary-closed", "Fresh runtime canary admission is closed.", "runtime_canary_closed"));
+    assert(conflict == (409, "runtime-canary-conflict", "The request differs from the current runtime canary authority.", "runtime_canary_conflict"));
+}
+
+}

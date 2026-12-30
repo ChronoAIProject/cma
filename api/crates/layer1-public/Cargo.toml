@@ -1056,6 +1056,7 @@ items = [
     "rest::runtime_canary::CanaryRefusal::Forbidden",
     "rest::runtime_canary::CanaryRefusal::Invalid",
     "rest::runtime_canary::CanaryRefusal::Unavailable",
+    "rest::runtime_canary::CanaryRefusal::metadata",
     "rest::runtime_canary::CanaryRevokeRequest",
     "rest::runtime_canary::CanaryRevokeRequest::expected_revision",
     "rest::runtime_canary::CanaryRevokeRequest::grant_id",
