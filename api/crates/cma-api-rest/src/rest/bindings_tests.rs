@@ -486,6 +486,7 @@ fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback(
     for valid in [
         longest.as_str(),
         "http://127.0.0.1:8000/mcp",
+        "http://127.255.255.254/mcp",
         "http://[::1]/mcp",
     ] {
         assert!(app_with_tools_alias(Some(valid), Some(endpoint)).is_ok());
@@ -496,6 +497,8 @@ fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback(
         too_long.as_str(),
         "http://localhost/mcp",
         "http://192.0.2.1/mcp",
+        "http://[::2]/mcp",
+        "http://[::ffff:7f00:1]/mcp",
         "https://:password@gateway.example/mcp",
         "https://gateway.example:443/mcp",
         "https://gateway.example/mcp?",

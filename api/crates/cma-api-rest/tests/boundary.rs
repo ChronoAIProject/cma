@@ -1960,11 +1960,35 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
         lookup.identity(&owner, &deployment).unwrap().operation,
         Operation::AgentBootstrap
     );
-    lookup.idempotency_key = "with whitespace".into();
-    assert!(matches!(
-        lookup.identity(&owner, &elsewhere),
-        Err(IdentityError::Invalid)
-    ));
+    for key in ["!".into(), "~".repeat(255)] {
+        lookup.idempotency_key = key;
+        let identity = lookup.identity(&owner, &deployment).unwrap();
+        assert_eq!(identity.key, lookup.idempotency_key);
+        assert_eq!(identity.operation, Operation::AgentBootstrap);
+        assert!(matches!(
+            lookup.identity(&owner, &elsewhere),
+            Err(IdentityError::Mismatch)
+        ));
+    }
+    for key in [
+        "".into(),
+        " ".into(),
+        "\x7f".into(),
+        "é".into(),
+        "~".repeat(256),
+    ] {
+        lookup.idempotency_key = key;
+        for expected in [&deployment, &elsewhere] {
+            assert!(
+                matches!(
+                    lookup.identity(&owner, expected),
+                    Err(IdentityError::Invalid)
+                ),
+                "key={:?}",
+                lookup.idempotency_key
+            );
+        }
+    }
 }
 
 #[test]
