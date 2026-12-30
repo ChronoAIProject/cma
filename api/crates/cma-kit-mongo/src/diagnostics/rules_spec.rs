@@ -48,4 +48,32 @@ pub open spec fn sample_totals_rule(
     &&& after.duration_buckets@ == before.duration_buckets@
 }
 
+
+pub open spec fn command_label_rule(name: &str, label: &str) -> bool {
+    let published = seq![
+        "hello"@, "ping"@, "aggregate"@, "count"@, "distinct"@, "find"@, "getMore"@,
+        "killCursors"@, "insert"@, "update"@, "delete"@, "findAndModify"@,
+        "commitTransaction"@, "abortTransaction"@, "listCollections"@, "listIndexes"@,
+        "collMod"@, "createIndexes"@, "create"@, "drop"@, "dropDatabase"@,
+    ];
+    label@ == if published.contains(name@) { name@ } else { "other"@ }
+}
+
+pub open spec fn exception_label_rule(kind: &str, label: &str) -> bool {
+    let labels = Map::empty()
+        .insert("Authentication"@, "authentication"@)
+        .insert("Bson"@, "bson"@)
+        .insert("BsonDeserialization"@, "bson"@)
+        .insert("BsonSerialization"@, "bson"@)
+        .insert("Command"@, "command"@)
+        .insert("ConnectionPoolCleared"@, "pool_cleared"@)
+        .insert("DnsResolve"@, "dns"@)
+        .insert("InvalidResponse"@, "invalid_response"@)
+        .insert("Io"@, "io"@)
+        .insert("ServerSelection"@, "server_selection"@)
+        .insert("Transaction"@, "transaction"@)
+        .insert("Write"@, "write"@);
+    label@ == if labels.dom().contains(kind@) { labels[kind@] } else { "other"@ }
+}
+
 } // verus!

@@ -115,7 +115,7 @@ impl Completed {
 }
 
 pub(crate) mod rules;
-pub use rules::{follow_window_contains, DURATION_BOUNDS_US};
+pub use rules::{command_label, exception_label, follow_window_contains, DURATION_BOUNDS_US};
 
 #[cfg(test)]
 mod tests {

@@ -174,19 +174,8 @@ impl Span for MetadataSpan {
                 self.failure.code = i32::try_from(*code).ok();
             }
             ("exception.type", Value::String(kind)) => {
-                self.failure.kind = Some(match kind.as_str() {
-                    "Command" => "command",
-                    "Io" => "io",
-                    "ConnectionPoolCleared" => "pool_cleared",
-                    "ServerSelection" => "server_selection",
-                    "DnsResolve" => "dns",
-                    "InvalidResponse" => "invalid_response",
-                    "Write" => "write",
-                    "Authentication" => "authentication",
-                    "Transaction" => "transaction",
-                    "Bson" | "BsonDeserialization" | "BsonSerialization" => "bson",
-                    _ => "other",
-                });
+                self.failure.kind =
+                    Some(cma_kit_mongo::diagnostics::exception_label(kind.as_str()));
             }
             _ => {}
         }

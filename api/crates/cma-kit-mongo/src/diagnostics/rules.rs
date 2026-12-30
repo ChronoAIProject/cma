@@ -90,3 +90,56 @@ pub fn record_sample(
         .saturating_add(if command && !outcome_known { 1 } else { 0 });
     totals.failures = totals.failures.saturating_add(if failed { 1 } else { 0 });
 }
+
+/// Rule — Retain a recognized MongoDB command name and use a fixed label for every other name.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures command_label_rule(name, label)))]
+pub fn command_label(name: &str) -> &'static str {
+    match name {
+        value if value == "find" => "find",
+        value if value == "getMore" => "getMore",
+        value if value == "aggregate" => "aggregate",
+        value if value == "insert" => "insert",
+        value if value == "update" => "update",
+        value if value == "delete" => "delete",
+        value if value == "findAndModify" => "findAndModify",
+        value if value == "commitTransaction" => "commitTransaction",
+        value if value == "abortTransaction" => "abortTransaction",
+        value if value == "killCursors" => "killCursors",
+        value if value == "count" => "count",
+        value if value == "distinct" => "distinct",
+        value if value == "ping" => "ping",
+        value if value == "hello" => "hello",
+        value if value == "listCollections" => "listCollections",
+        value if value == "listIndexes" => "listIndexes",
+        value if value == "createIndexes" => "createIndexes",
+        value if value == "collMod" => "collMod",
+        value if value == "create" => "create",
+        value if value == "drop" => "drop",
+        value if value == "dropDatabase" => "dropDatabase",
+        _ => "other",
+    }
+}
+
+/// Rule — Return only the fixed diagnostic class of a recognized MongoDB driver exception.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures exception_label_rule(kind, label)))]
+pub fn exception_label(kind: &str) -> &'static str {
+    match kind {
+        value if value == "Command" => "command",
+        value if value == "Io" => "io",
+        value if value == "ConnectionPoolCleared" => "pool_cleared",
+        value if value == "ServerSelection" => "server_selection",
+        value if value == "DnsResolve" => "dns",
+        value if value == "InvalidResponse" => "invalid_response",
+        value if value == "Write" => "write",
+        value if value == "Authentication" => "authentication",
+        value if value == "Transaction" => "transaction",
+        value
+            if value == "Bson"
+                || value == "BsonDeserialization"
+                || value == "BsonSerialization" =>
+        {
+            "bson"
+        }
+        _ => "other",
+    }
+}

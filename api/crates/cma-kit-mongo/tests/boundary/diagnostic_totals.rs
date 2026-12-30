@@ -1,4 +1,4 @@
-use cma_kit_mongo::diagnostics::{Group, Summary};
+use cma_kit_mongo::diagnostics::{command_label, exception_label, Group, Summary};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 fn group(route: impl Into<Arc<str>>, metric: &'static str) -> Group {
@@ -106,4 +106,57 @@ fn diagnostic_totals_keep_existing_groups_and_saturate() {
         (0, 0, 0, 1)
     );
     assert!(summary.drain().into_rows().next().is_none());
+}
+
+#[test]
+fn diagnostic_labels_keep_only_known_driver_names() {
+    for known in [
+        "hello",
+        "ping",
+        "find",
+        "getMore",
+        "killCursors",
+        "aggregate",
+        "count",
+        "distinct",
+        "insert",
+        "update",
+        "delete",
+        "findAndModify",
+        "commitTransaction",
+        "abortTransaction",
+        "listCollections",
+        "listIndexes",
+        "createIndexes",
+        "collMod",
+        "create",
+        "drop",
+        "dropDatabase",
+    ] {
+        assert_eq!(command_label(known), known);
+    }
+    for unknown in ["", "Find", "find ", "mapReduce", "private-command"] {
+        assert_eq!(command_label(unknown), "other");
+    }
+
+    for (class, expected) in [
+        ("Authentication", "authentication"),
+        ("Bson", "bson"),
+        ("BsonDeserialization", "bson"),
+        ("BsonSerialization", "bson"),
+        ("Command", "command"),
+        ("ConnectionPoolCleared", "pool_cleared"),
+        ("DnsResolve", "dns"),
+        ("InvalidResponse", "invalid_response"),
+        ("Io", "io"),
+        ("ServerSelection", "server_selection"),
+        ("Transaction", "transaction"),
+        ("Write", "write"),
+        ("", "other"),
+        ("command", "other"),
+        ("Command ", "other"),
+        ("private-exception", "other"),
+    ] {
+        assert_eq!(exception_label(class), expected);
+    }
 }

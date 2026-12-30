@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::Totals, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{command_label, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -39,6 +39,37 @@ pub fn check_diagnostic_sample_totals() {
     record_sample(&mut totals, 8, None, false, false, false);
     assert(totals.count == 11 && totals.total_us == u64::MAX && totals.max_us == 8);
     assert(totals.docs == 6 && totals.docs_known == 3 && totals.outcomes_unknown == 4 && totals.failures == 5);
+}
+
+
+pub fn check_diagnostic_command_label(name: &str) {
+    proof {
+        reveal_strlit("find");
+        reveal_strlit("getMore");
+        reveal_strlit("Find");
+        reveal_strlit("private-command");
+    }
+    let actual = command_label(name);
+    let find = command_label("find");
+    let more = command_label("getMore");
+    let wrong_case = command_label("Find");
+    let unknown = command_label("private-command");
+    assert(actual@ == "other"@ || actual@ == name@);
+    assert(find@ == "find"@ && more@ == "getMore"@ && wrong_case@ == "other"@ && unknown@ == "other"@); // checks command_label_rule as diagnostic-command-label with check_diagnostic_command_label in diagnostic_totals::diagnostic_labels_keep_only_known_driver_names
+}
+
+pub fn check_diagnostic_exception_label() {
+    proof {
+        reveal_strlit("Command");
+        reveal_strlit("BsonDeserialization");
+        reveal_strlit("BsonSerialization");
+        reveal_strlit("private-exception");
+    }
+    let command = exception_label("Command");
+    let decode = exception_label("BsonDeserialization");
+    let encode = exception_label("BsonSerialization");
+    let unknown = exception_label("private-exception");
+    assert(command@ == "command"@ && decode@ == "bson"@ && encode@ == "bson"@ && unknown@ == "other"@); // checks exception_label_rule as diagnostic-exception-label with check_diagnostic_exception_label in diagnostic_totals::diagnostic_labels_keep_only_known_driver_names
 }
 
 } // verus!
