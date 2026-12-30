@@ -277,11 +277,11 @@ impl SandboxAdapter for RecordingAdapter {
         _: &RuntimeHandle,
         _: u64,
         _: &AgentOpenRequest,
-        _: layer3_adapter::PermissionLevel,
+        retained_settings: layer3_adapter::RetainedAgentSettings,
         _: &str,
         _: tokio::sync::mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
-        panic!("reopen must dispatch one batch")
+        panic!("reopen must dispatch one batch: {retained_settings:?}")
     }
 
     async fn restore_and_reopen_batch(
