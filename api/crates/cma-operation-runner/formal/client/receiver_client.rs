@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead, ProviderPermit, ProviderReplayRead, RollbackAnchor,
     idle_reopen_read, IdleReopenRead, receiver_operation_renews, revive_dispatch_read, revive_receiver_read, ReviveReceiverRead,
     idle_reopen_binding_matches, idle_reopen_receipt_matches, receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
@@ -9,6 +10,54 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) {
+    let prepared = provider_replay_read(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);
+    assert(prepared is NoReplay); // checks provider_replay_read_result with check_provider_replay_read in receiver_cases::provider_replay_selects_reads_by_kind_and_phase
+    let rollback = provider_replay_read(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::FencingRollback);
+    assert(rollback is PreparedRollback);
+    let cold = provider_replay_read(MajorOpKind::ProvisionSandbox, OpExecPhase::Executing);
+    assert(cold is ColdAllocation);
+    let plan = provider_replay_read(kind, phase);
+    assert((plan is PreparedRollback) <==> kind is ClaimPreparedSandbox && phase is FencingRollback);
+    assert((plan is ColdRollback) <==> kind is ProvisionSandbox && phase is FencingRollback);
+    assert((plan is ColdAllocation) <==> kind is ProvisionSandbox && phase is Executing);
+    assert((plan is Pause) <==> kind is PauseSandbox);
+    assert((plan is Revive) <==> kind is ReviveSandbox);
+    assert(match plan {
+        ProviderReplayRead::ImageUpdate { rollback } =>
+            kind is UpdateSandboxImage && rollback == (phase is FencingRollback),
+        _ => !(kind is UpdateSandboxImage),
+    });
+    assert((plan is NoReplay) <==> !(kind is ProvisionSandbox || kind is PauseSandbox || kind is ReviveSandbox
+        || kind is UpdateSandboxImage || (kind is ClaimPreparedSandbox && phase is FencingRollback)));
+}
+
+pub fn check_provider_permit_replay(effect: u64, observed: ProviderPermit<u64>) {
+    let replay = provider_permit_replay(2u64, ProviderPermit::Replayed(Some(13u64)));
+    assert(replay == Some((2u64, 13u64))); // checks provider_permit_replay_result with check_provider_permit_replay in receiver_cases::provider_replay_preserves_confirmed_permit_and_effect
+    let stale = provider_permit_replay::<u64, u64>(2u64, ProviderPermit::StaleFence);
+    assert(stale is None);
+    let result = provider_permit_replay(effect, observed);
+    assert(match observed {
+        ProviderPermit::Applied(Some(permit)) | ProviderPermit::Replayed(Some(permit)) =>
+            result == Some((effect, permit)),
+        _ => result is None,
+    });
+}
+
+pub fn check_image_rollback_read(anchor: RollbackAnchor<u64>) {
+    let confirmed = image_rollback_read(RollbackAnchor::Observed(Some(13u64)));
+    assert(confirmed == ImageRollbackRead::ReplayAnchor(13u64)); // checks image_rollback_read_result with check_image_rollback_read in receiver_cases::image_rollback_prefers_the_exact_confirmed_anchor
+    let absent = image_rollback_read::<u64>(RollbackAnchor::Observed(None));
+    assert(absent is ReadTargetPermit);
+    let next = image_rollback_read(anchor);
+    assert(match anchor {
+        RollbackAnchor::Missing | RollbackAnchor::Observed(None) => next is ReadTargetPermit,
+        RollbackAnchor::AwaitingPermit => next is ReadAnchorPermit,
+        RollbackAnchor::Observed(Some(permit)) => next == ImageRollbackRead::ReplayAnchor(permit),
+    });
+}
 
 pub fn check_revive_dispatch_read(phase: OpExecPhase) {
     let rollback = revive_dispatch_read(OpExecPhase::FencingRollback);

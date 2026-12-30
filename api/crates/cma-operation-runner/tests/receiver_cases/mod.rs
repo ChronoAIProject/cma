@@ -2,19 +2,21 @@ use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, anchored_receiver_generation_matches,
     cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
     drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
-    idle_reopen_read, idle_reopen_receipt_matches, image_update_grant_generation_matches,
-    image_update_home_eligible, image_update_receiver_plan, image_update_replacement_generation,
-    matches_revive_replacement, original_receiver_launch_is_absent, provisioning_create,
-    provisioning_readback, receiver_challenge_admission, receiver_custody_retry,
-    receiver_grant_matches, receiver_native_claim_matches, receiver_operation_expiry,
-    receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms, receiver_retry_batch,
-    receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    revive_dispatch_read, revive_receiver_read, takeover_read, ChallengeAdmission, DrainCause,
-    DrainRevocation, HandoffFailure, IdleReopenRead, ImageUpdateLaunchRead,
-    ImageUpdateReceiverPlan, PresentReceiver, ReceiverChallenge, ReceiverClaimIdentity,
+    idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
+    image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
+    image_update_replacement_generation, matches_revive_replacement,
+    original_receiver_launch_is_absent, provider_permit_replay, provider_replay_read,
+    provisioning_create, provisioning_readback, receiver_challenge_admission,
+    receiver_custody_retry, receiver_grant_matches, receiver_native_claim_matches,
+    receiver_operation_expiry, receiver_operation_renews, receiver_readback_plan,
+    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
+    takeover_read, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
+    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
+    ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
     ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim,
     ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
-    ReviveReceiverRead, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -965,4 +967,86 @@ fn revive_readback_requires_same_context_and_forward_lease() {
     let mut foreign = renewed.clone();
     foreign.op_fence += 1;
     assert!(!receiver_operation_renews(&foreign, &lease, true));
+}
+
+#[test]
+fn provider_replay_selects_reads_by_kind_and_phase() {
+    use MajorOpKind::*;
+    use OpExecPhase::{Executing, FencingRollback};
+
+    for (kind, execution, rollback) in [
+        (
+            ProvisionSandbox,
+            ProviderReplayRead::ColdAllocation,
+            ProviderReplayRead::ColdRollback,
+        ),
+        (
+            ClaimPreparedSandbox,
+            ProviderReplayRead::NoReplay,
+            ProviderReplayRead::PreparedRollback,
+        ),
+        (
+            PauseSandbox,
+            ProviderReplayRead::Pause,
+            ProviderReplayRead::Pause,
+        ),
+        (
+            ReviveSandbox,
+            ProviderReplayRead::Revive,
+            ProviderReplayRead::Revive,
+        ),
+        (
+            UpdateSandboxImage,
+            ProviderReplayRead::ImageUpdate { rollback: false },
+            ProviderReplayRead::ImageUpdate { rollback: true },
+        ),
+        (
+            CreateWorkspace,
+            ProviderReplayRead::NoReplay,
+            ProviderReplayRead::NoReplay,
+        ),
+    ] {
+        assert_eq!(provider_replay_read(kind, Executing), execution);
+        assert_eq!(provider_replay_read(kind, FencingRollback), rollback);
+    }
+}
+
+#[test]
+fn provider_replay_preserves_confirmed_permit_and_effect() {
+    assert_eq!(
+        provider_permit_replay("target", ProviderPermit::Applied(Some(19))),
+        Some(("target", 19))
+    );
+    assert_eq!(
+        provider_permit_replay("anchor", ProviderPermit::Replayed(Some(13))),
+        Some(("anchor", 13))
+    );
+    for refused in [
+        ProviderPermit::<u64>::Applied(None),
+        ProviderPermit::Replayed(None),
+        ProviderPermit::StaleFence,
+        ProviderPermit::Superseded,
+    ] {
+        assert_eq!(provider_permit_replay("target", refused), None);
+    }
+}
+
+#[test]
+fn image_rollback_prefers_the_exact_confirmed_anchor() {
+    assert_eq!(
+        image_rollback_read::<u64>(RollbackAnchor::AwaitingPermit),
+        ImageRollbackRead::ReadAnchorPermit
+    );
+    assert_eq!(
+        image_rollback_read(RollbackAnchor::Observed(Some(13))),
+        ImageRollbackRead::ReplayAnchor(13)
+    );
+    assert_eq!(
+        image_rollback_read::<u64>(RollbackAnchor::Missing),
+        ImageRollbackRead::ReadTargetPermit
+    );
+    assert_eq!(
+        image_rollback_read::<u64>(RollbackAnchor::Observed(None)),
+        ImageRollbackRead::ReadTargetPermit
+    );
 }

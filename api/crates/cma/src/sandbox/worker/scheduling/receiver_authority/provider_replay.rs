@@ -1,4 +1,7 @@
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use cma_operation_runner::receiver::{
+    image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead,
+    ProviderPermit, ProviderReplayRead, RollbackAnchor,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::RuntimeTransitionPermit;
 
@@ -15,12 +18,13 @@ pub(super) enum ProviderReplay {
     ImageUpdate(ImageUpdateEffect, ImageUpdatePermit),
 }
 
+// formal: core — Execute the selected durable provider read under the admitted claim. | receiver::provider_replay_read
 pub(super) async fn read_provider_replay(
     store: &MongoSandboxStore,
     claim: &OperationContext,
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
-    match claim.lease.op_kind {
-        MajorOpKind::ProvisionSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
+    match provider_replay_read(claim.lease.op_kind, claim.lease.phase) {
+        ProviderReplayRead::ColdRollback => {
             let has_rollback = store.has_journaled_cold_allocation(claim).await?
                 || store
                     .read_detached_v2_create_rollback(claim)
@@ -35,47 +39,56 @@ pub(super) async fn read_provider_replay(
         // A prepared Create's Phase R fences its original Claim at the
         // provider; the runtime that missed its deadline cannot be required
         // to answer an owner challenge first.
-        MajorOpKind::ClaimPreparedSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
-            Ok(store
-                .read_prepared_rollback(claim)
-                .await?
-                .map(|_| ProviderReplay::CreateRollback))
-        }
-        MajorOpKind::ProvisionSandbox => Ok(store
+        ProviderReplayRead::PreparedRollback => Ok(store
+            .read_prepared_rollback(claim)
+            .await?
+            .map(|_| ProviderReplay::CreateRollback)),
+        ProviderReplayRead::ColdAllocation => Ok(store
             .confirm_recorded_cold_allocation(claim)
             .await?
             .then_some(ProviderReplay::ColdAllocation)),
-        MajorOpKind::PauseSandbox => Ok(store
+        ProviderReplayRead::Pause => Ok(store
             .read_pause_suspend_replay(claim)
             .await?
             .map(ProviderReplay::Pause)),
-        MajorOpKind::ReviveSandbox => Ok(store
+        ProviderReplayRead::Revive => Ok(store
             .read_revive_resume_replay(claim)
             .await?
             .map(ProviderReplay::Revive)),
-        MajorOpKind::UpdateSandboxImage => read_image_update_replay(store, claim).await,
-        _ => Ok(None),
+        ProviderReplayRead::ImageUpdate { rollback } => {
+            read_image_update_replay(store, claim, rollback).await
+        }
+        ProviderReplayRead::NoReplay => Ok(None),
     }
 }
 
+// formal: core — Read the rollback anchor and carry out the selected launch permit reads. | receiver::image_rollback_read
 async fn read_image_update_replay(
     store: &MongoSandboxStore,
     claim: &OperationContext,
+    rollback: bool,
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     let target = ImageUpdateEffect::StartTarget;
-    if claim.lease.phase == OpExecPhase::Executing {
+    if !rollback {
         return Ok(accepted_image_permit(
             target,
             store.image_update_permit(claim, target, None).await?,
         ));
     }
 
-    let anchor = ImageUpdateEffect::StartAnchor;
-    if store.read_anchored_image_rollback(claim).await?.is_some() {
+    let anchor = if store.read_anchored_image_rollback(claim).await?.is_some() {
+        RollbackAnchor::AwaitingPermit
+    } else {
+        RollbackAnchor::Missing
+    };
+    let anchor_plan = image_rollback_read::<ProviderReplay>(anchor);
+    if matches!(anchor_plan, ImageRollbackRead::ReadAnchorPermit) {
+        let effect = ImageUpdateEffect::StartAnchor;
         let permit = store
-            .image_update_launch_permit_for_rollback(claim, anchor)
+            .image_update_launch_permit_for_rollback(claim, effect)
             .await?;
-        if let Some(replay) = accepted_image_permit(anchor, permit) {
+        let checked = RollbackAnchor::Observed(accepted_image_permit(effect, permit));
+        if let ImageRollbackRead::ReplayAnchor(replay) = image_rollback_read(checked) {
             return Ok(Some(replay));
         }
     }
@@ -87,16 +100,19 @@ async fn read_image_update_replay(
     ))
 }
 
+// formal: core — Translate the store outcome and return its selected effect and original permit. | receiver::provider_permit_replay
 fn accepted_image_permit(
     effect: ImageUpdateEffect,
     permit: Confirmed<Option<ImageUpdatePermit>>,
 ) -> Option<ProviderReplay> {
-    match permit {
-        Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit)) => {
-            Some(ProviderReplay::ImageUpdate(effect, permit))
-        }
-        _ => None,
-    }
+    let observed = match permit {
+        Confirmed::Applied(permit) => ProviderPermit::Applied(permit),
+        Confirmed::Replayed(permit) => ProviderPermit::Replayed(permit),
+        Confirmed::StaleFence => ProviderPermit::StaleFence,
+        Confirmed::Superseded => ProviderPermit::Superseded,
+    };
+    provider_permit_replay(effect, observed)
+        .map(|(effect, permit)| ProviderReplay::ImageUpdate(effect, permit))
 }
 
 pub(in crate::sandbox) fn pause_suspend_replay_permit(

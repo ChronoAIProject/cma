@@ -2,6 +2,39 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn provider_replay_read_result(kind: MajorOpKind, phase: OpExecPhase,
+    plan: ProviderReplayRead) -> bool {
+    let rollback = phase is FencingRollback;
+    &&& (plan is ColdRollback <==> kind is ProvisionSandbox && rollback)
+    &&& (plan is PreparedRollback <==> kind is ClaimPreparedSandbox && rollback)
+    &&& (plan is ColdAllocation <==> kind is ProvisionSandbox && !rollback)
+    &&& (plan is Pause <==> kind is PauseSandbox)
+    &&& (plan is Revive <==> kind is ReviveSandbox)
+    &&& (plan == ProviderReplayRead::ImageUpdate { rollback } <==> kind is UpdateSandboxImage)
+    &&& (plan is NoReplay <==> !(kind is ProvisionSandbox || kind is PauseSandbox
+        || kind is ReviveSandbox || kind is UpdateSandboxImage || (kind is ClaimPreparedSandbox && rollback)))
+}
+
+pub open spec fn provider_permit_replay_result<E, P>(effect: E, observed: ProviderPermit<P>,
+    replay: Option<(E, P)>) -> bool {
+    match replay {
+        Some((selected, permit)) => selected == effect
+            && (observed == ProviderPermit::Applied(Some(permit))
+                || observed == ProviderPermit::Replayed(Some(permit))),
+        None => observed == ProviderPermit::Applied(None) || observed == ProviderPermit::Replayed(None)
+            || observed is StaleFence || observed is Superseded,
+    }
+}
+
+pub open spec fn image_rollback_read_result<P>(anchor: RollbackAnchor<P>,
+    plan: ImageRollbackRead<P>) -> bool {
+    match plan {
+        ImageRollbackRead::ReadAnchorPermit => anchor is AwaitingPermit,
+        ImageRollbackRead::ReplayAnchor(permit) => anchor == RollbackAnchor::Observed(Some(permit)),
+        ImageRollbackRead::ReadTargetPermit => anchor is Missing || anchor == RollbackAnchor::Observed(None),
+    }
+}
+
 pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> bool {
     read <==> phase is Executing
 }

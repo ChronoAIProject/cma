@@ -11,6 +11,83 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderReplayRead {
+    ColdRollback,
+    PreparedRollback,
+    ColdAllocation,
+    Pause,
+    Revive,
+    ImageUpdate { rollback: bool },
+    NoReplay,
+}
+
+/// Rule — Select the durable provider read for the operation. Execution uses a
+/// cold allocation or image target, while rollback checks its retained provider evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_replay_read_result(kind, phase, result)))]
+pub fn provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) -> ProviderReplayRead {
+    let rollback = matches!(phase, OpExecPhase::FencingRollback);
+    match kind {
+        MajorOpKind::ProvisionSandbox if rollback => ProviderReplayRead::ColdRollback,
+        MajorOpKind::ClaimPreparedSandbox if rollback => ProviderReplayRead::PreparedRollback,
+        MajorOpKind::ProvisionSandbox => ProviderReplayRead::ColdAllocation,
+        MajorOpKind::PauseSandbox => ProviderReplayRead::Pause,
+        MajorOpKind::ReviveSandbox => ProviderReplayRead::Revive,
+        MajorOpKind::UpdateSandboxImage => ProviderReplayRead::ImageUpdate { rollback },
+        _ => ProviderReplayRead::NoReplay,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderPermit<P> {
+    Applied(Option<P>),
+    Replayed(Option<P>),
+    StaleFence,
+    Superseded,
+}
+
+/// Rule — Retain the selected effect and exact launch permit only after a confirmed apply or replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_permit_replay_result(effect, observed, result)))]
+pub fn provider_permit_replay<E, P>(effect: E, observed: ProviderPermit<P>) -> Option<(E, P)> {
+    match observed {
+        ProviderPermit::Applied(Some(permit)) | ProviderPermit::Replayed(Some(permit)) => {
+            Some((effect, permit))
+        }
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RollbackAnchor<P> {
+    Missing,
+    AwaitingPermit,
+    Observed(Option<P>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageRollbackRead<P> {
+    ReadAnchorPermit,
+    ReplayAnchor(P),
+    ReadTargetPermit,
+}
+
+/// Rule — Read an existing anchor's launch permit before considering the target.
+/// A confirmed anchor permit takes precedence and is replayed unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_rollback_read_result(anchor, result)))]
+pub fn image_rollback_read<P>(anchor: RollbackAnchor<P>) -> ImageRollbackRead<P> {
+    match anchor {
+        RollbackAnchor::AwaitingPermit => ImageRollbackRead::ReadAnchorPermit,
+        RollbackAnchor::Observed(Some(permit)) => ImageRollbackRead::ReplayAnchor(permit),
+        RollbackAnchor::Missing | RollbackAnchor::Observed(None) => {
+            ImageRollbackRead::ReadTargetPermit
+        }
+    }
+}
+
 /// Rule — Decode a replacement dispatch only during execution.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_dispatch_read_result(phase, result)))]
 pub fn revive_dispatch_read(phase: OpExecPhase) -> bool {
