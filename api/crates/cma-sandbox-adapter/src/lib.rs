@@ -6,6 +6,9 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[path = "agent_sandbox/pool/aborted_cleanup_rules.rs"]
+pub mod aborted_cleanup_rules;
+
 #[path = "native_ownership/cleanup_member.rs"]
 mod cleanup_member;
 mod create;

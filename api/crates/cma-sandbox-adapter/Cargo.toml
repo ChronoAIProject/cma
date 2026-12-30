@@ -66,6 +66,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain the exact cleanup UID and select the first matching provider owner reference."
+items = [
+    "aborted_cleanup_rules",
+    "aborted_cleanup_rules::checkpoint_uid",
+    "aborted_cleanup_rules::CheckpointUid",
+    "aborted_cleanup_rules::CheckpointUid::Conflict",
+    "aborted_cleanup_rules::CheckpointUid::Keep",
+    "aborted_cleanup_rules::CheckpointUid::Record",
+    "aborted_cleanup_rules::CheckpointUid::Record::0",
+    "aborted_cleanup_rules::owner_reference_uid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 
