@@ -4,12 +4,14 @@ use crate::sandbox::ProviderRequest;
 
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::runtime_generation_policy::{plan_runtime_generation, RuntimeGenerationPlan};
 
 pub use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
 
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Reserve the successor generation before provider I/O under the admitted Revive.
     /// Repeated requests under the same operation reuse the durable reservation.
+    // formal: open — Prove held operation and the exact successor writes around plan_runtime_generation.
     pub fn reserve_lifecycle_runtime_generation(
         &mut self,
         minimum_generation: u64,
@@ -33,20 +35,20 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         if self.runtime.is_some() {
             return Err(invalid_generation());
         }
-        if let Some(reservation) = self.lifecycle.runtime_provision.as_ref() {
-            return Ok(reservation.generation);
-        }
-        let generation = if let Some(transition) = self.admitted_retained_runtime_transition() {
-            if minimum_generation > transition.successor_generation {
-                return Err(invalid_generation());
-            }
-            transition.successor_generation
-        } else {
+        let plan = plan_runtime_generation(
             self.lifecycle
-                .runtime_generation_high_water
-                .checked_add(1)
-                .ok_or_else(invalid_generation)?
-                .max(minimum_generation)
+                .runtime_provision
+                .as_ref()
+                .map(|held| held.generation),
+            self.admitted_retained_runtime_transition()
+                .map(|transition| transition.successor_generation),
+            self.lifecycle.runtime_generation_high_water,
+            minimum_generation,
+        );
+        let generation = match plan {
+            RuntimeGenerationPlan::Replay(generation) => return Ok(generation),
+            RuntimeGenerationPlan::Reserve(generation) => generation,
+            RuntimeGenerationPlan::Refuse => return Err(invalid_generation()),
         };
         if cma_types::seconds_from_rfc3339(&at).is_none() {
             return Err(invalid_generation());

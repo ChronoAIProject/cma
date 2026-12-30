@@ -3895,3 +3895,15 @@ items = [
     "sandbox::Sandbox::bind_lifecycle_runtime",
     "sandbox::Sandbox::bind_retained_lifecycle_runtime",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Replay existing runtime generation custody or allocate its exact permitted successor."
+items = [
+    "runtime_generation_policy",
+    "runtime_generation_policy::RuntimeGenerationPlan",
+    "runtime_generation_policy::RuntimeGenerationPlan::Replay",
+    "runtime_generation_policy::RuntimeGenerationPlan::Reserve",
+    "runtime_generation_policy::RuntimeGenerationPlan::Refuse",
+    "runtime_generation_policy::plan_runtime_generation",
+]

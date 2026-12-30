@@ -84,6 +84,7 @@ mod retirement_credential;
 pub mod revive;
 pub mod rotation_records;
 pub mod runtime_binding;
+pub mod runtime_generation_policy;
 pub mod runtime_reservation;
 pub mod runtime_update_records;
 pub mod sandbox;
