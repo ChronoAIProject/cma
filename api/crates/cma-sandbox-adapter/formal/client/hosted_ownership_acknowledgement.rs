@@ -88,7 +88,7 @@ pub fn check_ownership_challenge(protocol: u32, expected: u32, ms: u64, expected
         Some(ChallengeRefusal::ProtocolMismatch) => protocol != expected,
         Some(ChallengeRefusal::LeaseMismatch) => protocol == expected && ms != expected_ms,
     };
-    assert(exact && accepted is None && (all_wrong matches Some(ChallengeRefusal::ProtocolMismatch)) && (remaining_wrong matches Some(ChallengeRefusal::LeaseMismatch)) && (wrong_nonce matches Some(ChallengeRefusal::MalformedNonce))); // checks ownership_challenge_rule with hosted_ownership_acknowledgement::check_ownership_challenge in hosted::provider_transport::ownership::tests::invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures
+    assert(exact && accepted is None && (all_wrong matches Some(ChallengeRefusal::ProtocolMismatch)) && (remaining_wrong matches Some(ChallengeRefusal::LeaseMismatch)) && (wrong_nonce matches Some(ChallengeRefusal::MalformedNonce))); // checks ownership_challenge_rule with hosted_ownership_acknowledgement::check_ownership_challenge in hosted::provider_transport::tests::ownership::invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures
 }
 
 }
