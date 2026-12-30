@@ -4,6 +4,9 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::{
+    check_provider_permit, permit_action, provider_image_matches, ExpectedProviderPermit,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -107,20 +110,21 @@ impl MongoSandboxStore {
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
         if !valid_revive_dispatch(ctx, &sandbox, &dispatch)
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
-            || permit.operation_id
-                != ctx
-                    .keys()
-                    .supervisor_operation_key("revive.resume")
-                    .as_str()
-            || permit.action != RuntimeTransitionAction::Resume
-            || permit.runtime.0 != source.runtime_id
-            || Some(permit.generation) != source.provision_generation
-            || permit.controller_uid != native.sandbox_uid
-            || permit.resource_version.is_empty()
+            || !provider_image_matches(row, &source.runtime_version)
         {
             return Err(SandboxStoreError::Conflict);
         }
+        let key = ctx.keys().supervisor_operation_key("revive.resume");
+        check_provider_permit(
+            &permit,
+            &ExpectedProviderPermit {
+                operation_id: key.as_str(),
+                action: permit_action(RuntimeTransitionAction::Resume),
+                runtime_id: &source.runtime_id,
+                generation: source.provision_generation,
+                controller_uid: &native.sandbox_uid,
+            },
+        )?;
         Ok(Some(dispatch))
     }
 
