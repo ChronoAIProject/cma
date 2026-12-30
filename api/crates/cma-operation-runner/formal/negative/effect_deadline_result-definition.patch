@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -2,5 +2,6 @@
+ 
+ pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
+-    &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
++    &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000)
++        || hard_deadline_ms == 10_000)
+     &&& (!(kind is StartAgent) ==> result == hard_deadline_ms)
+ }

@@ -1,7 +1,39 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 verus! {
+
+pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {
+    let startup = effect_deadline(MajorOpKind::StartAgent, 10_000);
+    assert(startup == 7_000); // checks effect_deadline_result with check_effect_deadline in fenced_timeout::start_agent_deadline_reserves_inline_rollback
+    let late = phase_b_action::<u8, u16, u32>(Some(Ok(7)), 8_000, startup, Some(1));
+    assert(late is Deadline);
+    let restart = effect_deadline(MajorOpKind::RestartAgent, 10_000);
+    assert(restart == 10_000);
+    let limited = effect_deadline(MajorOpKind::StartAgent, i64::MIN + 2_999);
+    assert(limited == i64::MIN);
+    let effective = effect_deadline(kind, raw_ms);
+    assert(!(kind is StartAgent) ==> effective == raw_ms);
+    assert(kind is StartAgent && raw_ms as int >= i64::MIN as int + 3_000 ==>
+        effective as int + 3_000 == raw_ms as int);
+    assert(kind is StartAgent && raw_ms as int < i64::MIN as int + 3_000 ==>
+        effective == i64::MIN);
+}
+
+pub fn check_phase_b_budget(now_ms: i64, deadline_ms: i64) {
+    let last = phase_b_budget_ms(6_999, 7_000);
+    assert(last == Some(1u64)); // checks phase_b_budget_result with check_phase_b_budget in fenced_timeout::phase_b_timer_uses_only_positive_signed_budget
+    let spent = phase_b_budget_ms(7_000, 7_000);
+    assert(spent is None);
+    let limited = phase_b_budget_ms(i64::MIN, i64::MAX);
+    assert(limited == Some(i64::MAX as u64));
+    let budget = phase_b_budget_ms(now_ms, deadline_ms);
+    let ghost span = deadline_ms as int - now_ms as int;
+    assert(budget is Some <==> now_ms < deadline_ms);
+    assert(budget matches Some(ms) ==> 0 < ms as int && ms as int <= i64::MAX as int);
+    assert(budget matches Some(ms) && span <= i64::MAX as int ==> ms as int == span);
+    assert(budget matches Some(ms) && span > i64::MAX as int ==> ms as int == i64::MAX as int);
+}
 
 pub fn check_rollback_phase(phase: OpExecPhase) {
     let fencing = rollback_phase(OpExecPhase::FencingRollback);

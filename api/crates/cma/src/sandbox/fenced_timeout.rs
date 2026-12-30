@@ -2,14 +2,15 @@
 
 use std::{future::Future, time::Duration};
 
+pub(crate) use cma_operation_runner::fenced_timeout::START_AGENT_ROLLBACK_HEADROOM_MS;
 use cma_operation_runner::fenced_timeout::{
-    phase_b_action, retry_timestamp, rollback_authority_matches, rollback_cause_applies,
-    rollback_phase, rollback_target_is_quiescent, wall_budget_open, PhaseBAction,
-    RollbackAllocation, RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
-    RollbackResource,
+    effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
+    rollback_authority_matches, rollback_cause_applies, rollback_phase,
+    rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
+    RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver, RollbackResource,
 };
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use serde::{Deserialize, Serialize};
@@ -379,8 +380,7 @@ pub(crate) trait TimeoutPersistence: Send + Sync {
     fn arm_retry_wake(&self, _wake_at: Instant, _ready_at_ms: i64) {}
 }
 
-/// Headroom reserved inside hard deadlines for inline rollback.
-pub(crate) const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
+/// Headroom reserved inside RestartAgent's hard deadline for inline rollback.
 pub(crate) const RESTART_AGENT_ROLLBACK_HEADROOM_MS: i64 = 4_000;
 
 pub(crate) struct FencedTimeoutGuard<'a> {
@@ -410,20 +410,16 @@ impl<'a> FencedTimeoutGuard<'a> {
         commit_c: impl AsyncFnOnce(T) -> Result<Confirmed<()>, SandboxStoreError>,
         commit_r: impl AsyncFnOnce(R, RollbackCause) -> Result<Confirmed<()>, SandboxStoreError>,
     ) -> Result<Outcome, ExecError> {
-        let deadline = ctx.lease.deadline_at_ms.saturating_sub(
-            i64::from(ctx.lease.op_kind == MajorOpKind::StartAgent)
-                * START_AGENT_ROLLBACK_HEADROOM_MS,
-        );
+        let deadline = effect_deadline(ctx.lease.op_kind, ctx.lease.deadline_at_ms);
         let cause = 'rollback: {
-            if ctx.lease.phase == OpExecPhase::FencingRollback {
+            if rollback_phase(ctx.lease.phase) {
                 break 'rollback None;
             }
-            let remaining_ms = deadline.saturating_sub((self.now_ms)());
-            if remaining_ms <= 0 {
+            let Some(remaining_ms) = phase_b_budget_ms((self.now_ms)(), deadline) else {
                 break 'rollback Some(RollbackCause::Deadline);
-            }
+            };
             let expires = Instant::now()
-                .checked_add(Duration::from_millis(remaining_ms as u64))
+                .checked_add(Duration::from_millis(remaining_ms))
                 .ok_or(ExecError::InvalidDeadline)?;
             let effect = tokio::time::timeout_at(expires, phase_b).await;
             let now = (self.now_ms)();

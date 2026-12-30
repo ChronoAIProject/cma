@@ -1,11 +1,21 @@
 verus! {
 
+pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
+    &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
+    &&& (!(kind is StartAgent) ==> result == hard_deadline_ms)
+}
+
 pub open spec fn rollback_phase_result(phase: OpExecPhase, result: bool) -> bool {
     result <==> phase is FencingRollback
 }
 
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
     result <==> now_ms < deadline_ms
+}
+
+pub open spec fn phase_b_budget_result(now_ms: i64, deadline_ms: i64, result: Option<u64>) -> bool {
+    &&& (result is None <==> now_ms >= deadline_ms)
+    &&& (result matches Some(ms) ==> ms as int == bounded_timestamp(deadline_ms as int - now_ms as int))
 }
 
 pub open spec fn phase_b_result<T, Delay, Wake>(

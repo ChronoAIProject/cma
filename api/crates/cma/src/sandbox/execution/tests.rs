@@ -401,6 +401,79 @@ async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn start_agent_reserves_inline_rollback_before_effect_poll_and_publication() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    for (kind, phase, at_ms, expected, steps) in [
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::Executing,
+            6_999,
+            Outcome::RolledBack,
+            &["wall", "b", "wall", "r1", "r2", "r3"][..],
+        ),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::Executing,
+            7_000,
+            Outcome::RolledBack,
+            &["wall", "r1", "r2", "r3"],
+        ),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::FencingRollback,
+            6_999,
+            Outcome::RolledBack,
+            &["r1", "r2", "r3"],
+        ),
+        (
+            MajorOpKind::RestartAgent,
+            OpExecPhase::Executing,
+            6_999,
+            Outcome::Published,
+            &["wall", "b", "wall", "c"],
+        ),
+    ] {
+        let mut ctx = operation(kind);
+        ctx.lease.deadline_at_ms = 10_000;
+        ctx.lease.phase = phase;
+        let wall_clock = AtomicI64::new(at_ms);
+        let execution = Execution {
+            expected_rollback_cause: (kind == MajorOpKind::StartAgent
+                && phase == OpExecPhase::Executing)
+                .then_some(RollbackCause::Deadline),
+            ..Execution::default()
+        };
+        let clock = || {
+            execution.record("wall");
+            wall_clock.load(Ordering::Relaxed)
+        };
+        let effect = async {
+            wall_clock.store(8_000, Ordering::Relaxed);
+            execution.phase_b("b")
+        };
+        let outcome = FencedTimeoutGuard::new(&execution, &clock)
+            .run(
+                &ctx,
+                effect,
+                async |rollback| execution.fence_and_confirm(rollback).await,
+                async |()| execution.commit_phase_c(&ctx, ()).await,
+                async |(proof, generation), cause| {
+                    let mut rollback = ctx.clone();
+                    rollback.lease.phase = OpExecPhase::FencingRollback;
+                    execution
+                        .commit_phase_r(&rollback, proof, generation, cause)
+                        .await
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, expected);
+        assert_eq!(execution.steps.into_inner().unwrap(), steps);
+    }
+}
+
 #[test]
 fn rollback_proof_preserves_provider_object_roles_and_phase() {
     let mut ctx = operation(MajorOpKind::ProvisionSandbox);

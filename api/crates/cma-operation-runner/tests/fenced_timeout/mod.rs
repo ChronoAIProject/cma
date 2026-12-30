@@ -1,4 +1,30 @@
 use cma_operation_runner::fenced_timeout::*;
+
+#[test]
+fn start_agent_deadline_reserves_inline_rollback() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    assert_eq!(START_AGENT_ROLLBACK_HEADROOM_MS, 3_000);
+    let start = effect_deadline(MajorOpKind::StartAgent, 10_000);
+    assert_eq!(start, 7_000);
+    let restart = effect_deadline(MajorOpKind::RestartAgent, 10_000);
+    assert_eq!(restart, 10_000);
+    assert_eq!(effect_deadline(MajorOpKind::StartAgent, i64::MIN + 2_999), i64::MIN);
+    assert_eq!(effect_deadline(MajorOpKind::StartAgent, i64::MIN + 3_001), i64::MIN + 1);
+    for (deadline, action) in [(start, PhaseBAction::Deadline), (restart, PhaseBAction::Publish(7))] {
+        assert_eq!(phase_b_action::<u8, u16, u32>(Some(Ok(7)), 8_000, deadline, Some(1)), action);
+    }
+}
+
+#[test]
+fn phase_b_timer_uses_only_positive_signed_budget() {
+    assert_eq!(phase_b_budget_ms(6_999, 7_000), Some(1));
+    assert_eq!(phase_b_budget_ms(7_000, 7_000), None);
+    assert_eq!(phase_b_budget_ms(7_001, 7_000), None);
+    assert_eq!(phase_b_budget_ms(i64::MIN, i64::MAX), Some(i64::MAX as u64));
+    assert_eq!(phase_b_budget_ms(i64::MAX, i64::MIN), None);
+}
+
 #[test]
 fn wall_budget_ends_at_equality() {
     assert!(wall_budget_open(9, 10));

@@ -7,6 +7,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("fenced_timeout_spec.rs");
 
+/// Milliseconds reserved inside StartAgent's hard deadline for inline rollback.
+pub const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
+
+// Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_deadline_result(kind, hard_deadline_ms, result)))]
+pub fn effect_deadline(kind: MajorOpKind, hard_deadline_ms: i64) -> i64 {
+    if matches!(kind, MajorOpKind::StartAgent) {
+        saturate_timestamp(
+            i128::from(hard_deadline_ms) - i128::from(START_AGENT_ROLLBACK_HEADROOM_MS),
+        )
+    } else {
+        hard_deadline_ms
+    }
+}
+
 // Rule — Only the fencing rollback phase admits rollback evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_phase_result(phase, result)))]
 pub fn rollback_phase(phase: OpExecPhase) -> bool {
@@ -17,6 +32,16 @@ pub fn rollback_phase(phase: OpExecPhase) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
 pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {
     now_ms < deadline_ms
+}
+
+// Rule — A positive wall-clock budget opens a timer for the remaining milliseconds, capped at the signed storage limit. At or after the deadline there is no timer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures phase_b_budget_result(now_ms, deadline_ms, result)))]
+pub fn phase_b_budget_ms(now_ms: i64, deadline_ms: i64) -> Option<u64> {
+    if !wall_budget_open(now_ms, deadline_ms) {
+        return None;
+    }
+    let remaining_ms = saturate_timestamp(i128::from(deadline_ms) - i128::from(now_ms));
+    Some(remaining_ms as u64)
 }
 
 /// An effect failure with the caller's relative delay and absolute wake time.
