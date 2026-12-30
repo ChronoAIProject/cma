@@ -285,10 +285,20 @@ async fn cancel_requires_a_selected_service_before_cancelling_subscription() {
     let mut other = active();
     other.service_id = ServiceId::new("api-github");
     assert!(call(Some(other)).await.is_ok());
+
+    // Only a verified caller may end the owner's subscription sign-in.
     assert!(matches!(
         call(Some(active())).await,
+        Err(ConnectionError::SubscriptionCaller)
+    ));
+    use layer2_core::sandbox::agent_io::ApprovalOrigin::Person;
+    let mut earlier = active();
+    earlier.intent_id = "earlier-login".into();
+    assert!(matches!(
+        Person.scope(call(Some(earlier))).await,
         Err(ConnectionError::Changed)
     ));
+    assert!(Person.scope(call(Some(active()))).await.is_ok());
 }
 
 #[tokio::test]
