@@ -13,8 +13,10 @@ use vstd::prelude::*;
 
 include!("backfill_client.rs");
 include!("driver_boundaries_client.rs");
+include!("explain_plan_client.rs");
 include!("index_inventory_client.rs");
 include!("migration_client.rs");
+include!("point_read_client.rs");
 include!("retry_session_client.rs");
 
 verus! {
