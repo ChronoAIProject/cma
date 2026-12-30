@@ -1,9 +1,11 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -170,3 +170,5 @@
-         && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: false, .. });
--    let retry = evidence is OwnerLive && mode is RetryPartialBatch;
-+    let retry = evidence is OwnerLive && mode is RetryPartialBatch
-+        || (mode is ConfirmUnacknowledgedWrite
-+            && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: true, .. });
-     &&& (result is Contain <==> contain)
+@@ -194,1 +194,4 @@
+-    &&& (result is Contain <==> contain)
++    let equality = mode is ConfirmUnacknowledgedWrite
++        && (evidence matches BatchReadbackEvidence::OwnerLive { remaining_ns, observed_remaining_ns, .. } && observed_remaining_ns == remaining_ns);
++    &&& (result is Contain ==> contain || equality)
++    &&& (contain ==> result is Contain)
+@@ -196,1 +199,1 @@
+-    &&& (result is Preserve <==> !contain && !retry)
++    &&& (!contain && !retry && !equality ==> result is Preserve)

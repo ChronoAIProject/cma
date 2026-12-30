@@ -3,6 +3,7 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 use cma_operation_runner::ownership::{
     local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+    SampledDeadline,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -184,9 +185,12 @@ impl Authority {
             .member_deadline
             .as_ref()
             .map(|member| *member.lock().unwrap());
-        let cutoff =
-            Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS);
-        prompt_admitted(owner > cutoff, member.map(|until| until > cutoff))
+        let now = Instant::now();
+        prompt_admitted(
+            super::remaining_ns(owner, now),
+            member.map(|until| super::remaining_ns(until, now)),
+            super::HEARTBEAT_INTERVAL_MS * 1_000_000,
+        )
     }
 
     // formal: blocked — The Tokio clock and watch sender sample and apply the local renewal. | local_renewal_cannot_revive_expired_or_revoked_authority
@@ -195,7 +199,11 @@ impl Authority {
         self.validity.send_modify(|state| {
             let now = Instant::now();
             state.observe(now);
-            match local_renewal(state.deadline().is_some(), (now < next).then_some(next)) {
+            let proposed = SampledDeadline {
+                deadline: next,
+                remaining_ns: super::remaining_ns(next, now),
+            };
+            match local_renewal(state.deadline().is_some(), proposed) {
                 LocalRenewal::SetDeadline(until) => {
                     *state = Validity::Live {
                         until,

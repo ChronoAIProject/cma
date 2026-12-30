@@ -143,7 +143,8 @@ impl OwnershipCoordinator {
                         None => BatchReadbackEvidence::OwnerObsolete,
                         Some(deadline) => BatchReadbackEvidence::OwnerLive {
                             deadline,
-                            readback_covers_deadline: observed >= deadline,
+                            remaining_ns: super::super::remaining_ns(deadline, heartbeat.started),
+                            observed_remaining_ns: super::super::remaining_ns(observed, heartbeat.started),
                         },
                     }
                 }

@@ -1,7 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -440,3 +440,3 @@
-                 if readback_covers_deadline {
--                    BatchReadbackAction::Preserve
-+                    BatchReadbackAction::Retry(deadline)
-                 } else {
+@@ -486,1 +486,1 @@
+-                if observed_remaining_ns >= remaining_ns {
++                if observed_remaining_ns > remaining_ns {

@@ -8,6 +8,7 @@ use crate::agent_ownership::{
 use cma_operation_runner::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
     renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal,
+    SampledDeadline,
 };
 
 impl OwnershipCoordinator {
@@ -428,23 +429,33 @@ impl OwnershipCoordinator {
             AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let owner_live = may_publish && until.is_some_and(|deadline| Instant::now() < deadline);
-        let member_live = owner_live && Instant::now() < *member_until;
-        let serving = member_live && !self.is_draining();
+        let owner = until.map(|deadline| SampledDeadline {
+            deadline,
+            remaining_ns: if may_publish {
+                super::super::remaining_ns(deadline, Instant::now())
+            } else {
+                0
+            },
+        });
+        let member_remaining_ns = (may_publish && owner.is_some_and(|owner| owner.remaining_ns > 0))
+            .then(|| super::super::remaining_ns(*member_until, Instant::now()));
+        let serving = member_remaining_ns.is_some_and(|remaining| remaining > 0) && !self.is_draining();
         let coordinator_healthy = serving && !*self.failed.borrow();
         let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
-        let heartbeat_confirmed =
-            dependency_ready && self.skipped_heartbeats.load(Ordering::Acquire) == 0;
+        let skipped_heartbeats = if dependency_ready {
+            self.skipped_heartbeats.load(Ordering::Acquire)
+        } else {
+            0
+        };
         let facts = AcquisitionPublicationFacts {
             allowed: may_publish,
-            owner_live,
-            member_live,
+            member_remaining_ns,
             serving,
             coordinator_healthy,
             dependency_ready,
-            heartbeat_confirmed,
+            skipped_heartbeats,
         };
-        let publish_until = match acquisition_publication(until, facts) {
+        let publish_until = match acquisition_publication(owner, facts) {
             Ok(until) => Some(until),
             Err(reason) => {
                 acquisition_refused(match reason {

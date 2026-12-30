@@ -44,11 +44,7 @@ impl Authority {
             } = *state else {
                 return;
             };
-            let deadline_delta_ns = if let Some(later) = mark.until.checked_duration_since(previous_until) {
-                later.as_nanos() as i128
-            } else {
-                -(previous_until.duration_since(mark.until).as_nanos() as i128)
-            };
+            let deadline_delta_ns = super::super::remaining_ns(mark.until, previous_until);
             let evidence = RetryExpiryEvidence {
                 generation: mark.episode,
                 deadline_delta_ns,

@@ -1,10 +1,10 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -38,5 +38,5 @@
- ) -> bool {
--    &&& (result is Preserve <==> !live)
-+    &&& (result is Preserve <==> !live && future_deadline is None)
-     &&& (result is Revoke <==> live && future_deadline is None)
--    &&& (result is SetDeadline <==> live && future_deadline is Some)
-+    &&& (result is SetDeadline <==> future_deadline is Some)
-     &&& (result matches LocalRenewal::SetDeadline(deadline) ==> future_deadline == Some(deadline))
+@@ -40,3 +40,4 @@
+-    &&& (result is Revoke <==> live && proposed.remaining_ns <= 0)
+-    &&& (result is SetDeadline <==> live && proposed.remaining_ns > 0)
+-    &&& (result matches LocalRenewal::SetDeadline(deadline) ==> proposed.deadline == deadline)
++    &&& (live && proposed.remaining_ns < 0 ==> result is Revoke)
++    &&& (result is Revoke ==> live && proposed.remaining_ns <= 0)
++    &&& (live && proposed.remaining_ns > 0 ==> result is SetDeadline)
++    &&& (result matches LocalRenewal::SetDeadline(deadline) ==> live && proposed.remaining_ns >= 0 && proposed.deadline == deadline)

@@ -1,11 +1,7 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -241,7 +241,7 @@
-     &&& (result is Expire <==> expired)
-     &&& (result matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
-         observation matches AuthorityObservation::Live { until: original, heartbeat_mark: mark, .. }
+@@ -265,2 +265,2 @@
+-        observation matches AuthorityObservation::Live { until: original, heartbeat_mark: mark, .. }
 -        && (until, heartbeat_mark) == (original, mark))
-+        && until == original && (heartbeat_mark is None || heartbeat_mark == mark))
-     &&& (result is Revoke <==> live && signal is Revoke)
-     &&& (result matches AuthoritySignalAction::Revoke(reason) ==> signal == AuthoritySignal::Revoke(reason))
-     &&& (result is CancelReceiver <==> live && signal is CancelReceiver)
++        observation matches AuthorityObservation::Live { until: original, heartbeat_mark: mark, remaining_ns }
++        && until == original && (remaining_ns == 0 || heartbeat_mark == mark))

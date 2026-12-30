@@ -60,16 +60,18 @@ pub fn check_renewal_lifetime(sample_ms: i64, expires_ms: i64) {
     assert(observed matches Some(lifetime) ==> sample_ms as int + lifetime as int == expires_ms as int);
 }
 
-pub fn check_local_renewal<Deadline>(current: bool, supplied: Option<Deadline>) {
-    let terminal = local_renewal(false, Some(101u64));
-    assert(terminal is Preserve); // checks local_renewal_result with check_local_renewal in ownership::local_renewal_preserves_terminal_authority
-    let live = local_renewal(true, Some(101u64));
+pub fn check_local_renewal<Deadline>(current: bool, supplied: SampledDeadline<Deadline>) {
+    let equality = SampledDeadline { deadline: 100u64, remaining_ns: 0 };
+    let due = local_renewal(true, equality);
+    assert(due is Revoke); // checks local_renewal_result with check_local_renewal in ownership::local_renewal_preserves_terminal_authority
+    let future = SampledDeadline { deadline: 101u64, remaining_ns: 1 };
+    let terminal = local_renewal(false, future);
+    assert(terminal is Preserve);
+    let live = local_renewal(true, future);
     assert(live == LocalRenewal::SetDeadline(101u64));
-    let due = local_renewal::<u64>(true, None);
-    assert(due is Revoke);
     let decision = local_renewal(current, supplied);
     assert(!current ==> decision is Preserve);
-    assert(decision matches LocalRenewal::SetDeadline(deadline) ==> supplied == Some(deadline));
+    assert(decision matches LocalRenewal::SetDeadline(deadline) ==> supplied.remaining_ns > 0 && supplied.deadline == deadline);
 }
 
 pub fn check_observation_admission(owner: OwnerIdentity<'_>, count: usize, limit: usize) {
@@ -135,26 +137,21 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     assert(decision is RemoveSuperseded ==> (receiver matches Some(epoch) && epoch > acquired));
 }
 
-pub fn check_acquisition_publication<Deadline>(
-    deadline: Option<Deadline>, facts: AcquisitionPublicationFacts,
-) {
+pub fn check_acquisition_publication<Deadline>(deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts) {
     let live = AcquisitionPublicationFacts {
-        allowed: true, owner_live: true, member_live: true, serving: true,
-        coordinator_healthy: true, dependency_ready: true, heartbeat_confirmed: true,
+        allowed: true, member_remaining_ns: Some(1), serving: true,
+        coordinator_healthy: true, dependency_ready: true, skipped_heartbeats: 0,
     };
-    let absent = acquisition_publication::<u64>(
-        None, AcquisitionPublicationFacts { allowed: false, ..live },
-    );
-    assert(absent == Err(AcquisitionRefusal::UnconfirmedDeadline)); // checks acquisition_publication_result with check_acquisition_publication in ownership::acquisition_publication_reports_the_first_refusal
-    let accepted = acquisition_publication(Some(19u64), live);
+    let expired = acquisition_publication(Some(SampledDeadline { deadline: 19u64, remaining_ns: 0 }), live);
+    assert(expired == Err(AcquisitionRefusal::OwnerExpired)); // checks acquisition_publication_result with check_acquisition_publication in ownership::acquisition_publication_reports_the_first_refusal
+    let valid = SampledDeadline { deadline: 19u64, remaining_ns: 1 };
+    let accepted = acquisition_publication(Some(valid), live);
     assert(accepted == Ok(19u64));
-    let failed = acquisition_publication(
-        Some(19u64), AcquisitionPublicationFacts { owner_live: false, member_live: false, ..live },
-    );
-    assert(failed == Err(AcquisitionRefusal::OwnerExpired));
+    let skipped = acquisition_publication(Some(valid), AcquisitionPublicationFacts { skipped_heartbeats: 1, ..live });
+    assert(skipped == Err(AcquisitionRefusal::HeartbeatSkipped));
     let decision = acquisition_publication(deadline, facts);
-    assert(decision matches Ok(until) ==> deadline == Some(until));
-    assert(decision is Ok ==> facts.heartbeat_confirmed && facts.coordinator_healthy);
+    assert(decision matches Ok(until) ==> deadline matches Some(sample) && sample.deadline == until && sample.remaining_ns > 0);
+    assert(decision is Ok ==> facts.skipped_heartbeats == 0 && facts.coordinator_healthy);
 }
 
 pub fn check_successor_observation(owner: OwnerIdentity<'_>, observed_epoch: u64, retained: u64) {
@@ -233,12 +230,12 @@ pub fn check_lifecycle_confirmation_extension(
 pub fn check_batch_readback<Deadline>(
     mode: BatchReadbackMode, evidence: BatchReadbackEvidence<Deadline>,
 ) {
-    let covers = BatchReadbackEvidence::OwnerLive { deadline: 19u64, readback_covers_deadline: true };
+    let covers = BatchReadbackEvidence::OwnerLive { deadline: 19u64, remaining_ns: 10, observed_remaining_ns: 10 };
     let ambiguous = batch_readback_action(BatchReadbackMode::ConfirmUnacknowledgedWrite, covers);
     assert(ambiguous is Preserve); // checks batch_readback_result with check_batch_readback in ownership::batch_readback_retries_only_partial_and_never_extends_authority
     let short = batch_readback_action(
         BatchReadbackMode::ConfirmUnacknowledgedWrite,
-        BatchReadbackEvidence::OwnerLive { deadline: 19u64, readback_covers_deadline: false },
+        BatchReadbackEvidence::OwnerLive { deadline: 19u64, remaining_ns: 10, observed_remaining_ns: 9 },
     );
     assert(short is Contain);
     let retry = batch_readback_action(BatchReadbackMode::RetryPartialBatch, covers);
@@ -335,7 +332,7 @@ pub fn check_heartbeat_episode_start(retained: bool, generation: u64) {
 
 pub fn check_authority_signal(observation: AuthorityObservation<u64, u64>, signal: AuthoritySignal<u64>) {
     let expired = authority_signal_action(
-        AuthorityObservation::Live { until: 12u64, heartbeat_mark: Some(3u64), deadline_reached: true },
+        AuthorityObservation::Live { until: 12u64, heartbeat_mark: Some(3u64), remaining_ns: 0 },
         AuthoritySignal::CancelReceiver(7u64),
     );
     assert(expired == (AuthoritySignalAction::Expire { until: 12, heartbeat_mark: Some(3) })); // checks authority_signal_result with check_authority_signal in ownership::expiry_wins_over_authority_signals
@@ -344,8 +341,8 @@ pub fn check_authority_signal(observation: AuthorityObservation<u64, u64>, signa
     );
     assert(closed is Keep);
     let action = authority_signal_action(observation, signal);
-    let expired_owner = observation matches AuthorityObservation::Live { deadline_reached: true, .. };
-    let unexpired_owner = observation matches AuthorityObservation::Live { deadline_reached: false, .. };
+    let expired_owner = (observation matches AuthorityObservation::Live { remaining_ns, .. } && remaining_ns <= 0);
+    let unexpired_owner = (observation matches AuthorityObservation::Live { remaining_ns, .. } && remaining_ns > 0);
     assert(action is Expire <==> expired_owner);
     assert(action is Revoke <==> unexpired_owner && signal is Revoke);
     assert(action matches AuthoritySignalAction::Revoke(reason) ==> signal == AuthoritySignal::Revoke(reason));
@@ -354,10 +351,10 @@ pub fn check_authority_signal(observation: AuthorityObservation<u64, u64>, signa
     assert(action is Keep <==> !expired_owner && !(observation is ReceiverCancelled && signal is CancelReceiver)
         && (!unexpired_owner || signal is Observe));
     assert(action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
-        observation matches AuthorityObservation::Live { until: previous, heartbeat_mark: mark, deadline_reached: true }
+        observation matches AuthorityObservation::Live { until: previous, heartbeat_mark: mark, remaining_ns } && remaining_ns <= 0
         && until == previous && heartbeat_mark == mark);
     assert(action matches AuthoritySignalAction::CancelReceiver { until, reason } ==>
-        observation matches AuthorityObservation::Live { until: previous, deadline_reached: false, .. }
+        observation matches AuthorityObservation::Live { until: previous, remaining_ns, .. } && remaining_ns > 0
         && until == previous && signal == AuthoritySignal::CancelReceiver(reason));
 }
 
@@ -428,17 +425,14 @@ pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u
     }
 }
 
-pub fn check_prompt_admission(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) {
-    let member_at_limit = prompt_admitted(true, Some(false));
-    assert(!member_at_limit); // checks prompt_admission_result with check_prompt_admission in ownership::prompt_requires_each_applicable_lease_past_the_heartbeat
-    let both_past = prompt_admitted(true, Some(true));
-    assert(both_past);
-    let no_member = prompt_admitted(true, None);
-    assert(no_member);
-    let allowed = prompt_admitted(owner_past_cutoff, member_past_cutoff);
-    assert(!owner_past_cutoff ==> !allowed);
-    assert(member_past_cutoff == Some(false) ==> !allowed);
-    assert(owner_past_cutoff && member_past_cutoff != Some(false) ==> allowed);
+pub fn check_prompt_admission(owner_ns: i128, member_ns: Option<i128>, window_ns: u64) {
+    let equality = prompt_admitted(3_000_000_000, Some(3_000_000_001), 3_000_000_000);
+    assert(!equality); // checks prompt_admission_result with check_prompt_admission in ownership::prompt_requires_each_applicable_lease_past_the_heartbeat
+    let exact = prompt_admitted(3_000_000_001, Some(3_000_000_001), 3_000_000_000);
+    assert(exact);
+    let allowed = prompt_admitted(owner_ns, member_ns, window_ns);
+    assert(allowed ==> owner_ns > window_ns as int);
+    assert(allowed && member_ns matches Some(remaining) ==> remaining > window_ns as int);
 }
 
 pub fn check_retirement_entry(cached: Option<u64>, owns_slot: bool) {

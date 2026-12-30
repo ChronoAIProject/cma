@@ -95,17 +95,23 @@ pub enum LocalRenewal<Deadline> {
     SetDeadline(Deadline),
 }
 
-/// The caller supplies a deadline only if it is strictly after the observation.
-// Rule — An expired or terminal owner stays unchanged. A live owner takes the supplied future deadline or is revoked when that deadline is absent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_renewal_result(live, future_deadline, result)))]
-pub fn local_renewal<Deadline>(
-    live: bool,
-    future_deadline: Option<Deadline>,
-) -> LocalRenewal<Deadline> {
-    match (live, future_deadline) {
-        (false, _) => LocalRenewal::Preserve,
-        (true, None) => LocalRenewal::Revoke,
-        (true, Some(next)) => LocalRenewal::SetDeadline(next),
+/// The exact deadline paired with its signed nanosecond offset from the clock sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampledDeadline<Deadline> {
+    pub deadline: Deadline,
+    pub remaining_ns: i128,
+}
+
+// Rule — Preserve closed custody. A live owner takes the proposed deadline only while it is strictly later than the clock sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_renewal_result(live, proposed, result)))]
+pub fn local_renewal<Deadline>(live: bool, proposed: SampledDeadline<Deadline>) -> LocalRenewal<Deadline> {
+    if !live {
+        LocalRenewal::Preserve
+    } else if proposed.remaining_ns > 0 {
+        LocalRenewal::SetDeadline(proposed.deadline)
+    } else {
+        LocalRenewal::Revoke
     }
 }
 
@@ -228,12 +234,11 @@ pub fn acquired_custody(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcquisitionPublicationFacts {
     pub allowed: bool,
-    pub owner_live: bool,
-    pub member_live: bool,
+    pub member_remaining_ns: Option<i128>,
     pub serving: bool,
     pub coordinator_healthy: bool,
     pub dependency_ready: bool,
-    pub heartbeat_confirmed: bool,
+    pub skipped_heartbeats: u32,
 }
 
 /// The first missing fact that prevents acquired custody from serving.
@@ -253,7 +258,7 @@ pub enum AcquisitionRefusal {
 // Rule — Publish the original confirmed deadline only when every gate passes. A refusal names the first missing fact in the coordinator's publication order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_publication_result(deadline, facts, result)))]
 pub fn acquisition_publication<Deadline>(
-    deadline: Option<Deadline>,
+    deadline: Option<SampledDeadline<Deadline>>,
     facts: AcquisitionPublicationFacts,
 ) -> Result<Deadline, AcquisitionRefusal> {
     let Some(until) = deadline else {
@@ -261,9 +266,9 @@ pub fn acquisition_publication<Deadline>(
     };
     if !facts.allowed {
         Err(AcquisitionRefusal::PublicationDisabled)
-    } else if !facts.owner_live {
+    } else if until.remaining_ns <= 0 {
         Err(AcquisitionRefusal::OwnerExpired)
-    } else if !facts.member_live {
+    } else if !matches!(facts.member_remaining_ns, Some(remaining) if remaining > 0) {
         Err(AcquisitionRefusal::MemberExpired)
     } else if !facts.serving {
         Err(AcquisitionRefusal::Draining)
@@ -271,10 +276,10 @@ pub fn acquisition_publication<Deadline>(
         Err(AcquisitionRefusal::CoordinatorFailed)
     } else if !facts.dependency_ready {
         Err(AcquisitionRefusal::DependencyHeld)
-    } else if !facts.heartbeat_confirmed {
+    } else if facts.skipped_heartbeats != 0 {
         Err(AcquisitionRefusal::HeartbeatSkipped)
     } else {
-        Ok(until)
+        Ok(until.deadline)
     }
 }
 
@@ -447,7 +452,8 @@ pub enum BatchReadbackEvidence<Deadline> {
     OwnerObsolete,
     OwnerLive {
         deadline: Deadline,
-        readback_covers_deadline: bool,
+        remaining_ns: i128,
+        observed_remaining_ns: i128,
     },
 }
 
@@ -471,12 +477,13 @@ pub fn batch_readback_action<Deadline>(
         BatchReadbackEvidence::OwnerObsolete => BatchReadbackAction::Preserve,
         BatchReadbackEvidence::OwnerLive {
             deadline,
-            readback_covers_deadline,
+            remaining_ns,
+            observed_remaining_ns,
         } => match mode {
             BatchReadbackMode::ObserveOnly => BatchReadbackAction::Preserve,
             BatchReadbackMode::RetryPartialBatch => BatchReadbackAction::Retry(deadline),
             BatchReadbackMode::ConfirmUnacknowledgedWrite => {
-                if readback_covers_deadline {
+                if observed_remaining_ns >= remaining_ns {
                     BatchReadbackAction::Preserve
                 } else {
                     BatchReadbackAction::Contain
@@ -649,7 +656,7 @@ pub enum AuthorityObservation<Deadline, Mark> {
     Live {
         until: Deadline,
         heartbeat_mark: Option<Mark>,
-        deadline_reached: bool,
+        remaining_ns: i128,
     },
     ReceiverCancelled,
     Closed,
@@ -689,9 +696,9 @@ pub fn authority_signal_action<Deadline: Copy, Mark: Copy, Reason: Copy>(
         AuthorityObservation::Live {
             until,
             heartbeat_mark,
-            deadline_reached,
+            remaining_ns,
         } => {
-            if deadline_reached {
+            if remaining_ns <= 0 {
                 return AuthoritySignalAction::Expire {
                     until,
                     heartbeat_mark,
@@ -849,13 +856,11 @@ pub fn cleanup_history_action<Binding: Copy>(
     CleanupHistoryAction::RecordFailure(history)
 }
 
-/// A sampled deadline is past the cutoff only if it is strictly later
-/// than the same clock sample plus the heartbeat window.
-// Rule — Only a known owner lease and every applicable member lease may
-// admit a prompt, and each must strictly outlast the reserved heartbeat.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prompt_admission_result(owner_past_cutoff, member_past_cutoff, result)))]
-pub fn prompt_admitted(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) -> bool {
-    owner_past_cutoff && !matches!(member_past_cutoff, Some(false))
+// Rule — Admit a new prompt only when the owner and any applicable member deadline both strictly outlast the same heartbeat window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prompt_admission_result(owner_ns, member_ns, window_ns, result)))]
+pub fn prompt_admitted(owner_ns: i128, member_ns: Option<i128>, window_ns: u64) -> bool {
+    let window = i128::from(window_ns);
+    owner_ns > window && !matches!(member_ns, Some(remaining) if remaining <= window)
 }
 
 /// The first action under the retained authority's cleanup lock.

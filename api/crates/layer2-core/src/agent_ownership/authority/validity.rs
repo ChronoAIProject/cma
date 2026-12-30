@@ -48,7 +48,7 @@ impl Validity {
             } => AuthorityObservation::Live {
                 until,
                 heartbeat_mark,
-                deadline_reached: now >= until,
+                remaining_ns: super::super::remaining_ns(until, now),
             },
             Self::ReceiverCancelled { .. } => AuthorityObservation::ReceiverCancelled,
             Self::Expired { .. }

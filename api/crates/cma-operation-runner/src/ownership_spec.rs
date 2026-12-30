@@ -34,12 +34,12 @@ pub open spec fn renewal_lifetime_result(
 }
 
 pub open spec fn local_renewal_result<Deadline>(
-    live: bool, future_deadline: Option<Deadline>, result: LocalRenewal<Deadline>,
+    live: bool, proposed: SampledDeadline<Deadline>, result: LocalRenewal<Deadline>,
 ) -> bool {
     &&& (result is Preserve <==> !live)
-    &&& (result is Revoke <==> live && future_deadline is None)
-    &&& (result is SetDeadline <==> live && future_deadline is Some)
-    &&& (result matches LocalRenewal::SetDeadline(deadline) ==> future_deadline == Some(deadline))
+    &&& (result is Revoke <==> live && proposed.remaining_ns <= 0)
+    &&& (result is SetDeadline <==> live && proposed.remaining_ns > 0)
+    &&& (result matches LocalRenewal::SetDeadline(deadline) ==> proposed.deadline == deadline)
 }
 
 pub open spec fn observation_admission_result(
@@ -85,17 +85,20 @@ pub open spec fn acquired_custody_result(
 }
 
 pub open spec fn acquisition_publication_result<Deadline>(
-    deadline: Option<Deadline>, facts: AcquisitionPublicationFacts,
+    deadline: Option<SampledDeadline<Deadline>>, facts: AcquisitionPublicationFacts,
     result: Result<Deadline, AcquisitionRefusal>,
 ) -> bool {
+    let owner_live = deadline matches Some(sample) && sample.remaining_ns > 0;
+    let member_live = facts.member_remaining_ns matches Some(remaining) && remaining > 0;
+    let heartbeat_confirmed = facts.skipped_heartbeats == 0;
     let evidence = seq![
-        deadline is Some, facts.allowed, facts.owner_live, facts.member_live, facts.serving,
-        facts.coordinator_healthy, facts.dependency_ready, facts.heartbeat_confirmed,
+        deadline is Some, facts.allowed, owner_live, member_live, facts.serving,
+        facts.coordinator_healthy, facts.dependency_ready, heartbeat_confirmed,
     ];
     match result {
-        Ok(until) => deadline == Some(until) && facts.allowed && facts.owner_live && facts.member_live
+        Ok(until) => (deadline matches Some(sample) && sample.deadline == until) && facts.allowed && owner_live && member_live
             && facts.serving && facts.coordinator_healthy && facts.dependency_ready
-            && facts.heartbeat_confirmed,
+            && heartbeat_confirmed,
         Err(refusal) => {
             let gate: int = match refusal {
                 AcquisitionRefusal::UnconfirmedDeadline => 0,
@@ -185,7 +188,8 @@ pub open spec fn batch_readback_result<Deadline>(
     result: BatchReadbackAction<Deadline>,
 ) -> bool {
     let contain = evidence is Missing || (mode is ConfirmUnacknowledgedWrite
-        && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: false, .. });
+        && evidence matches BatchReadbackEvidence::OwnerLive { remaining_ns, observed_remaining_ns, .. }
+        && observed_remaining_ns < remaining_ns);
     let retry = evidence is OwnerLive && mode is RetryPartialBatch;
     &&& (result is Contain <==> contain)
     &&& (result is Retry <==> retry)
@@ -253,7 +257,7 @@ pub open spec fn authority_signal_result<Deadline, Mark, Reason>(
     observation: AuthorityObservation<Deadline, Mark>, signal: AuthoritySignal<Reason>,
     result: AuthoritySignalAction<Deadline, Mark, Reason>,
 ) -> bool {
-    let expired = observation matches AuthorityObservation::Live { deadline_reached: true, .. };
+    let expired = (observation matches AuthorityObservation::Live { remaining_ns, .. } && remaining_ns <= 0);
     let live = observation is Live && !expired;
     let repeat = observation is ReceiverCancelled && signal is CancelReceiver;
     &&& (result is Expire <==> expired)
@@ -313,9 +317,10 @@ pub open spec fn cleanup_history_result<Binding>(
 }
 
 pub open spec fn prompt_admission_result(
-    owner_past_cutoff: bool, member_past_cutoff: Option<bool>, allowed: bool,
+    owner_ns: i128, member_ns: Option<i128>, window_ns: u64, allowed: bool,
 ) -> bool {
-    !allowed <==> !owner_past_cutoff || member_past_cutoff == Some(false)
+    !allowed <==> owner_ns <= window_ns as int
+        || (member_ns matches Some(remaining) && remaining <= window_ns as int)
 }
 
 pub open spec fn retirement_entry_result<Settlement>(

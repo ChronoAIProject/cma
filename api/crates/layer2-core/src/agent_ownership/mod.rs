@@ -41,6 +41,13 @@ pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
+// formal: blocked — Express Tokio deadlines relative to an actual clock observation at nanosecond precision. | new_prompts_need_both_leases_without_revoking_existing_work
+fn remaining_ns(deadline: tokio::time::Instant, sample: tokio::time::Instant) -> i128 {
+    let ahead = deadline.saturating_duration_since(sample).as_nanos() as i128;
+    let behind = sample.saturating_duration_since(deadline).as_nanos() as i128;
+    ahead - behind
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnershipToken {
     pub agent_id: AgentId,

@@ -2,7 +2,7 @@ use cma_operation_runner::ownership::{
     AcquiredCustody, LocalRenewal, OwnerIdentity, OwnerRenewalGate, RenewalAdmission,
     RenewalMemberState, RenewalReceipt, acquired_custody, acquisition_identity_matches,
     acquisition_is_newer, admits_transport_observation, local_renewal, owner_renewal_gate,
-    renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner,
+    renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, SampledDeadline,
 };
 use cma_operation_runner::ownership::{
     AcquisitionPublicationFacts, AcquisitionRefusal, LifecycleClaimFrame, LifecycleResource,
@@ -89,13 +89,13 @@ fn lifetime_requires_positive_representable_difference() {
 
 #[test]
 fn local_renewal_preserves_terminal_authority() {
-    assert_eq!(local_renewal(false, Some(101)), LocalRenewal::Preserve);
-    assert_eq!(local_renewal::<u64>(false, None), LocalRenewal::Preserve);
-    assert_eq!(
-        local_renewal(true, Some(101)),
-        LocalRenewal::SetDeadline(101)
-    );
-    assert_eq!(local_renewal::<u64>(true, None), LocalRenewal::Revoke);
+    let future = SampledDeadline { deadline: 101, remaining_ns: 1 };
+    let equality = SampledDeadline { deadline: 100, remaining_ns: 0 };
+    assert_eq!(local_renewal(false, future), LocalRenewal::Preserve);
+    assert_eq!(local_renewal(false, equality), LocalRenewal::Preserve);
+    assert_eq!(local_renewal(true, future), LocalRenewal::SetDeadline(101));
+    assert_eq!(local_renewal(true, equality), LocalRenewal::Revoke);
+    assert_eq!(local_renewal(true, SampledDeadline { remaining_ns: -1, ..equality }), LocalRenewal::Revoke);
 }
 
 #[test]
@@ -212,16 +212,15 @@ fn acquisition_publication_reports_the_first_refusal() {
 
     let mut facts = AcquisitionPublicationFacts {
         allowed: true,
-        owner_live: true,
-        member_live: true,
+        member_remaining_ns: Some(1),
         serving: true,
         coordinator_healthy: true,
         dependency_ready: true,
-        heartbeat_confirmed: true,
+        skipped_heartbeats: 0,
     };
-    let deadline = Some(19);
+    let mut deadline = Some(SampledDeadline { deadline: 19, remaining_ns: 1 });
     assert_eq!(acquisition_publication(deadline, facts), Ok(19));
-    facts.heartbeat_confirmed = false;
+    facts.skipped_heartbeats = 1;
     assert_eq!(
         acquisition_publication(deadline, facts),
         Err(HeartbeatSkipped)
@@ -238,9 +237,9 @@ fn acquisition_publication_reports_the_first_refusal() {
     );
     facts.serving = false;
     assert_eq!(acquisition_publication(deadline, facts), Err(Draining));
-    facts.member_live = false;
+    facts.member_remaining_ns = Some(0);
     assert_eq!(acquisition_publication(deadline, facts), Err(MemberExpired));
-    facts.owner_live = false;
+    deadline.as_mut().unwrap().remaining_ns = 0;
     assert_eq!(acquisition_publication(deadline, facts), Err(OwnerExpired));
     facts.allowed = false;
     assert_eq!(
@@ -531,11 +530,11 @@ fn batch_readback_retries_only_partial_and_never_extends_authority() {
     }
     let covers = OwnerLive {
         deadline: 19_u64,
-        readback_covers_deadline: true,
+        remaining_ns: 10, observed_remaining_ns: 10,
     };
     let short = OwnerLive {
         deadline: 19_u64,
-        readback_covers_deadline: false,
+        remaining_ns: 10, observed_remaining_ns: 9,
     };
     assert_eq!(batch_readback_action(ObserveOnly, covers), Preserve);
     assert_eq!(batch_readback_action(ObserveOnly, short), Preserve);
@@ -698,7 +697,7 @@ fn expiry_wins_over_authority_signals() {
                 Observed::Live {
                     until: 51,
                     heartbeat_mark: Some(8),
-                    deadline_reached: true
+                    remaining_ns: 0
                 },
                 signal
             ),
@@ -711,7 +710,7 @@ fn expiry_wins_over_authority_signals() {
     let live = Observed::Live {
         until: 51,
         heartbeat_mark: Some(8),
-        deadline_reached: false,
+        remaining_ns: 1,
     };
     assert_eq!(
         authority_signal_action(live, Signal::<&str>::Observe),
@@ -856,11 +855,12 @@ fn cleanup_history_keeps_the_latest_epoch_and_original_binding() {
 #[test]
 fn prompt_requires_each_applicable_lease_past_the_heartbeat() {
     use cma_operation_runner::ownership::prompt_admitted;
-    assert!(prompt_admitted(true, Some(true)));
-    assert!(prompt_admitted(true, None));
-    assert!(!prompt_admitted(true, Some(false)));
-    for member in [None, Some(false), Some(true)] {
-        assert!(!prompt_admitted(false, member));
+    let window = 3_000_000_000;
+    assert!(prompt_admitted(3_000_000_001, Some(3_000_000_001), window));
+    assert!(prompt_admitted(3_000_000_001, None, window));
+    assert!(!prompt_admitted(3_000_000_001, Some(3_000_000_000), window));
+    for member in [None, Some(3_000_000_000), Some(3_000_000_001)] {
+        assert!(!prompt_admitted(3_000_000_000, member, window));
     }
 }
 
