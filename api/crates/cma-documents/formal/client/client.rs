@@ -3816,6 +3816,57 @@ pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Op
 }
 
 
+pub fn check_encoded_reference_lookup() {
+    use crate::deliverable_lookup::{
+        encoded_reference_hit, encoded_reference_missed, first_encoded_reference,
+    };
+    let wanted = "wanted";
+    let similar = "wanted-extra";
+    proof {
+        reveal_strlit("wanted");
+        reveal_strlit("wanted-extra");
+    }
+    let encode = |index: usize| -> (result: Option<String>)
+        ensures if index == 0 { result is None } else {
+            result is Some && result->Some_0@ == if index == 1 { similar@ } else { wanted@ }
+        }
+    {
+        if index == 0 {
+            None
+        } else if index == 1 {
+            Some(similar.to_string())
+        } else {
+            Some(wanted.to_string())
+        }
+    };
+    let found = first_encoded_reference(4, wanted, encode);
+    proof {
+        assert(wanted@ != similar@);
+        assert forall|index: usize, observed: Option<String>|
+            #[trigger] encode.ensures((index,), observed)
+            implies if index == 0 { observed is None } else {
+                observed is Some && observed->Some_0@ == if index == 1 { similar@ } else { wanted@ }
+            } by {};
+        assert forall|i: usize| i < 2 implies
+            !(#[trigger] encoded_reference_hit(wanted, encode, i)) by {
+            if encoded_reference_hit(wanted, encode, i) {
+                let id = choose|id: Option<String>| #[trigger] encode.ensures((i,), id)
+                    && id is Some && id->Some_0@ == wanted@;
+                assert(i == 0 || i == 1);
+                assert(false);
+            }
+        }
+        assert(!encoded_reference_missed(wanted, encode, 2)) by {
+            if encoded_reference_missed(wanted, encode, 2) {
+                let id = choose|id: Option<String>| #[trigger] encode.ensures((2usize,), id)
+                    && (id is None || id->Some_0@ != wanted@);
+                assert(false);
+            }
+        }
+    }
+    assert(found == Some(2)); // checks encoded_reference_lookup_result with check_encoded_reference_lookup in deliverable_lookup_compares_the_actual_encoded_id_in_order
+}
+
 pub fn check_deliverable_lookup(length: usize, matching: usize) {
     use crate::deliverable_lookup::first_matching_reference;
     let matches = |index: usize| -> (r: bool) ensures r == (index >= matching) { index >= matching };

@@ -26,3 +26,43 @@ pub fn first_matching_reference<F: Fn(usize) -> bool>(length: usize, matches: F)
     }
     None
 }
+
+/// Return the first reference whose encoded ID equals the requested ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall|index: usize| index < length ==> #[trigger] encode.requires((index,)),
+    ensures encoded_reference_lookup_result(length, requested, encode, result)
+))]
+pub fn first_encoded_reference<F: Fn(usize) -> Option<String>>(
+    length: usize,
+    requested: &str,
+    encode: F,
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= length,
+            forall|candidate: usize| candidate < length ==> #[trigger] encode.requires((candidate,)),
+            forall|prior: usize| prior < index ==>
+                #[trigger] encoded_reference_missed(requested, encode, prior),
+        decreases length - index
+    ))]
+    while index < length {
+        let observed = encode(index);
+        if let Some(ref id) = observed {
+            if id.as_str() == requested {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(encode.ensures((index,), observed));
+                    assert(encoded_reference_hit(requested, encode, index));
+                }
+                return Some(index);
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(encode.ensures((index,), observed));
+            assert(encoded_reference_missed(requested, encode, index));
+        }
+        index += 1;
+    }
+    None
+}

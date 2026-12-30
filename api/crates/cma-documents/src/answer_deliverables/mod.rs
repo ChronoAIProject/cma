@@ -22,7 +22,7 @@ use crate::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
 };
-use crate::deliverable_lookup::first_matching_reference;
+use crate::deliverable_lookup::first_encoded_reference;
 use crate::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
@@ -482,8 +482,8 @@ fn lookup_reference<P: DeliverablePorts>(
     mut references: Vec<DeliverableReference>,
     delivery: &str,
 ) -> Result<DeliverableReference, Error<P>> {
-    let index = first_matching_reference(references.len(), |index| {
-        references[index].id().is_ok_and(|id| id == delivery)
+    let index = first_encoded_reference(references.len(), delivery, |index| {
+        references[index].id().ok()
     })
     .ok_or(DeliverableError::NotFound)?;
     Ok(references.swap_remove(index))
