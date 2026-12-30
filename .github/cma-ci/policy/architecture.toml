@@ -621,13 +621,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 80, requested = ["test-support"] },
 ]
 
 [[known]]

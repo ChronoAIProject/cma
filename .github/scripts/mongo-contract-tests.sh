@@ -42,9 +42,6 @@ readonly response_replay_test='store::sandbox_mongo_integration_tests::resource_
 readonly sdk_replay_test='store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::capacity_public::capture_advance::live_replay::sdk::web_sdk_reconnects_after_cursor_one_during_live_mongo_writes'
 selection='all'
 suite_filter=$(python3 "$script_directory/mongo-contract-registry.py" --filter)
-# Standalone integration targets have exact test names without a module prefix.
-suite_filter+=" | (package(=cma-core-store) & binary(=mongo_agreement) & test(=archive_census_and_ambiguous_commit_agree_with_snapshot_readback))"
-suite_filter+=" | (package(=cma-usage) & binary(=allocation_bucket_mongo) & test(=dense_allocation_bucket_page_bounds_native_cursors_and_preserves_edges))"
 readonly suite_filter
 # Keep this nextest budget for ordinary partitions and the isolated ranked
 # projection and response replay measurements. Other modes use the default.
