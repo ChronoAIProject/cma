@@ -8,6 +8,7 @@ pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
 pub(super) use cma_platform::profiles::page_reads::{list_profiles, list_revisions};
 pub(super) use cma_platform::profiles::publication_write::PublishError;
 use cma_platform::profiles::publication_write::{self, PublicationSchema};
+pub(super) use cma_platform::profiles::retry_pause::retry_pause;
 
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::ProfileStoreError;
@@ -17,9 +18,6 @@ use mongodb::{ClientSession, Collection};
 use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
-
-mod retry_pause;
-pub(super) use retry_pause::retry_pause;
 
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 

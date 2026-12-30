@@ -787,6 +787,8 @@ items = [
     "profiles::retirement::owner_retirement_readback",
     "profiles::retirement::prepare_owner_retirement",
     "profiles::retirement::retire_profile",
+    "profiles::retry_pause",
+    "profiles::retry_pause::retry_pause",
     "profiles::store",
     "profiles::store::AgentProfileStore",
     "profiles::store::AgentProfileStore::agent_profile",

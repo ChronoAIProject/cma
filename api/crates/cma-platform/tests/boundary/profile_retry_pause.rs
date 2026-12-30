@@ -1,4 +1,4 @@
-use super::retry_pause;
+use cma_platform::profiles::retry_pause::retry_pause;
 use futures_util::poll;
 use std::{pin::pin, task::Poll, time::Duration};
 use tokio::time::{advance, Instant};

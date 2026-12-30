@@ -15,6 +15,7 @@ mod public_values;
 pub mod publication_write;
 pub mod references;
 pub mod retirement;
+pub mod retry_pause;
 mod sandbox;
 pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;

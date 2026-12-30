@@ -5,7 +5,7 @@
 /// until it commits; the pause lets that commit land, so the retry reconciles
 /// its revision one instead of exhausting the budget. Ordinary publication
 /// keeps yielding.
-pub(in crate::store) async fn retry_pause(attempt: usize, initial: bool) {
+pub async fn retry_pause(attempt: usize, initial: bool) {
     if attempt == 0 {
         return;
     }
@@ -16,7 +16,3 @@ pub(in crate::store) async fn retry_pause(attempt: usize, initial: bool) {
         tokio::task::yield_now().await;
     }
 }
-
-#[cfg(test)]
-#[path = "retry_pause_tests.rs"]
-mod retry_pause_tests;

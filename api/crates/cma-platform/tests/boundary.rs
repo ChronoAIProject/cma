@@ -1448,3 +1448,6 @@ mod profile_page_reads;
 
 #[path = "boundary/profile_indexes.rs"]
 mod profile_indexes;
+
+#[path = "boundary/profile_retry_pause.rs"]
+mod profile_retry_pause;
