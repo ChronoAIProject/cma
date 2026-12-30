@@ -1,7 +1,7 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
+use super::{Sandbox, SandboxModelError};
 
 pub use cma_sandbox_domain::home_recovery_records::{SandboxHomeRecovery, SandboxRecoveryPause};
 
@@ -16,31 +16,6 @@ impl
 
     fn generation_high_water(&self) -> u64 {
         self.lifecycle.runtime_generation_high_water
-    }
-}
-
-impl SandboxLifecycleMetadata {
-    pub(super) fn select_home_recovery(
-        &self,
-    ) -> Result<Option<Box<SandboxHomeRecovery>>, SandboxModelError> {
-        let Some(home) = &self.home else {
-            return Ok(None);
-        };
-        let attachment = home.attachment().ok_or_else(invalid)?;
-        if self.runtime_generation_high_water == 0 {
-            return Err(invalid());
-        }
-        Ok(Some(Box::new(SandboxHomeRecovery {
-            home_identity: attachment.identity().map_err(|_| invalid())?,
-            // An unlaunched Revive can reserve a generation without replacing
-            // the stopped provider member that still owns the home.
-            source_generation: self
-                .suspended_runtime
-                .as_ref()
-                .and_then(|binding| binding.provision_generation)
-                .unwrap_or(self.runtime_generation_high_water),
-            resume_pause: None,
-        })))
     }
 }
 
