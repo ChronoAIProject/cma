@@ -638,6 +638,89 @@ fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
 }
 
 #[test]
+fn unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a")]), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let mut updated = member("a");
+    updated.owned_agents = 3;
+    let fresh = router
+        .replace_membership(&sample(now, 2, 1, vec![updated.clone()]), now)
+        .unwrap();
+    assert_eq!(fresh, PlacementChange::default());
+    let second = router.snapshot(now).unwrap();
+    assert_eq!(second.owner_of(0).unwrap().owned_agents, 3);
+    assert!(Arc::ptr_eq(
+        first.assignments.as_ref().unwrap(),
+        second.assignments.as_ref().unwrap()
+    ));
+
+    let generation = router
+        .replace_membership(&sample(now, 3, 2, vec![updated]), now)
+        .unwrap();
+    assert!(generation.revised);
+    assert!(!generation.wake_local_lanes);
+    let third = router.snapshot(now).unwrap();
+    assert!(Arc::ptr_eq(
+        &second.assigned_buckets,
+        &third.assigned_buckets
+    ));
+
+    assert_eq!(
+        router.replace_membership(&sample(now, 4, 2, vec![member("a"), member("b")]), now),
+        Err(OwnershipError::Invalid(
+            "routing topology changed without a new generation".into()
+        ))
+    );
+    assert!(router.snapshot(now).is_none());
+}
+
+#[test]
+fn snapshot_refresh_requires_the_same_generation_and_a_nonempty_local_assignment() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 4, 2, vec![member("a")]), now)
+        .unwrap();
+    let published = router.snapshot(now).unwrap();
+    for (sequence, generation) in [(3, 2), (5, 1), (5, 3)] {
+        let MembershipUpdate::Confirmed(latest) =
+            sample(now, sequence, generation, vec![member("a")])
+        else {
+            panic!("expected confirmed membership");
+        };
+        assert!(router.snapshot_for(now, Some(&latest)).is_none());
+        assert!(Arc::ptr_eq(&published, &router.snapshot(now).unwrap()));
+    }
+    let MembershipUpdate::Confirmed(latest) = sample(now, 5, 2, vec![member("a")]) else {
+        panic!("expected confirmed membership");
+    };
+    let refreshed = router.snapshot_for(now, Some(&latest)).unwrap();
+    assert_eq!(refreshed.sample_sequence(), 5);
+    assert_eq!(
+        refreshed.placement_revision(),
+        published.placement_revision()
+    );
+    let duplicate = router.snapshot_for(now, Some(&latest)).unwrap();
+    assert!(Arc::ptr_eq(&refreshed, &duplicate));
+
+    let outsider = ShardRouter::new("outside".into());
+    outsider
+        .replace_membership(&sample(now, 4, 2, vec![member("a")]), now)
+        .unwrap();
+    assert!(outsider
+        .snapshot(now)
+        .unwrap()
+        .my_assigned_buckets()
+        .is_empty());
+    assert!(outsider.snapshot_for(now, Some(&latest)).is_none());
+    assert_eq!(outsider.snapshot(now).unwrap().sample_sequence(), 4);
+}
+
+#[test]
 fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
     let now = Instant::now();
     let router = ShardRouter::new("a".into());
