@@ -20,6 +20,8 @@ mod serving_recovery_client;
 #[path = "ledger_admission_client.rs"]
 mod ledger_admission_client;
 
+mod upstream_policy_client;
+
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {
         let value = read_stored_fence(stored);
@@ -1162,3 +1164,5 @@ verus! {
         assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
     }
 }
+
+mod retained_exclusions_client;

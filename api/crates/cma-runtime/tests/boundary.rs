@@ -1,3 +1,5 @@
+#[path = "boundary/upstream_policy.rs"]
+mod upstream_policy;
 #[path = "boundary/filesystem_rules.rs"]
 mod filesystem_rules;
 #[path = "boundary/observed_owner.rs"]
@@ -1745,3 +1747,147 @@ fn stored_fence_defaults_only_for_a_missing_row() {
 
 #[path = "boundary/ledger_admission.rs"]
 mod ledger_admission;
+
+#[test]
+fn retained_slot_plan_contract() {
+    use cma_runtime::retained_exclusions::retained_slot_plan;
+
+    assert_eq!(
+        retained_slot_plan(&[b"z", b"a", b"z"]),
+        Some(vec![
+            (
+                b".codex/tmp/arg0".as_slice(),
+                b"".as_slice(),
+                b"".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"z".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"a".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"z".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+        ]),
+    );
+    assert!(retained_slot_plan(&[b"z", b"."]).is_none());
+    assert!(retained_slot_plan(&[b""]).is_none());
+}
+
+#[test]
+fn retained_expansion_plan_contract() {
+    use cma_runtime::retained_exclusions::retained_expansion_plan;
+
+    let base = b".codex/tmp/arg0".as_slice();
+    let agent = b".cma/agents/slot/home/tmp/arg0".as_slice();
+    let unrelated = b"project/tmp/arg0".as_slice();
+    let none = b"".as_slice();
+    assert_eq!(
+        retained_expansion_plan(&[base, agent, unrelated]),
+        vec![
+            (base, none, none),
+            (base, b"-linux".as_slice(), none),
+            (agent, none, none),
+            (agent, b"-linux".as_slice(), none),
+            (unrelated, none, none),
+        ],
+    );
+}
+
+#[test]
+fn archive_exclusion_bytes_contract() {
+    use cma_runtime::retained_exclusions::archive_exclusion_bytes;
+    assert_eq!(
+        archive_exclusion_bytes((b".cma/agents/", b"agent", b"/home/tmp/arg0")),
+        b".cma/agents/agent/home/tmp/arg0",
+    );
+    assert_eq!(
+        archive_exclusion_bytes((b".codex/tmp/arg0", b"-linux", b"")),
+        b".codex/tmp/arg0-linux"
+    );
+}
+
+#[test]
+fn archive_exclusion_sequence_contract() {
+    use cma_runtime::retained_exclusions::archive_exclusion_sequence;
+
+    let entries = [
+        (b"z".as_slice(), b"/".as_slice(), b"1".as_slice()),
+        (b"a", b"", b""),
+    ];
+    assert_eq!(
+        archive_exclusion_sequence(&entries),
+        [b"z/1".to_vec(), b"a".to_vec()],
+    );
+    assert!(archive_exclusion_sequence(&[]).is_empty());
+}
+
+#[test]
+fn archive_path_order_contract() {
+    use cma_runtime::retained_exclusions::archive_path_precedes;
+
+    assert!(archive_path_precedes(b"agent", b"agent-linux"));
+    assert!(archive_path_precedes(b"agent-a", b"agent-z"));
+    assert!(!archive_path_precedes(b"agent", b"agent"));
+    assert!(!archive_path_precedes(b"agent-z", b"agent-a"));
+    assert!(!archive_path_precedes(b"agent-linux", b"agent"));
+}
+
+#[test]
+fn archive_output_contract() {
+    use cma_runtime::retained_exclusions::checked_archive_output;
+
+    let input = [b"z".to_vec(), b"aa".to_vec(), b"a".to_vec(), b"a".to_vec()];
+    let output = vec![b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()];
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0, 0]),
+        Some(output.clone()),
+    );
+    assert_eq!(
+        checked_archive_output(&[], Vec::new(), &[]),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0, 1]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(&input, output[1..].to_vec(), &[1, 0, 2, 2]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"a".to_vec(), b"aa".to_vec(), b"x".to_vec(), b"z".to_vec()],
+            &[3, 1, 0, 0],
+        ),
+        None,
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"a".to_vec(), b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()],
+            &[3, 2, 0, 1],
+        ),
+        None,
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"z".to_vec(), b"a".to_vec(), b"aa".to_vec()],
+            &[0, 2, 1, 1],
+        ),
+        None,
+    );
+}

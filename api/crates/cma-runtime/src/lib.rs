@@ -13,6 +13,8 @@ pub mod ledger_admission;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;
+pub mod upstream_policy;
+pub mod retained_exclusions;
 pub mod proxy_path;
 pub mod upstream_route;
 pub mod workspace_receipt_path;
