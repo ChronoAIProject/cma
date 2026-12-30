@@ -10,13 +10,14 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use layer2_core::sandbox::colors::{OwnerSandboxColors, SandboxColor, SandboxColorStore};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::{SandboxId, StoreError, SubjectId};
-use mongodb::{bson::doc, Collection, Database};
+use layer2_core::{SandboxId, SubjectId};
+use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 
-use super::{durability::majority_collection, schema};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+use cma_kit_mongo::transactions::is_duplicate_key;
 
-pub(super) const COLLECTION: &str = "sandbox_colors";
+pub const COLLECTION: &str = "sandbox_colors";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +28,7 @@ struct Assignment {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Palette {
+pub(crate) struct Palette {
     /// The owner's subject: one palette per owner makes every assignment a
     /// single-document compare-and-set.
     #[serde(rename = "_id")]
@@ -37,36 +38,15 @@ struct Palette {
     colors: Vec<Assignment>,
 }
 
-pub(crate) struct MongoSandboxColorStore {
-    palettes: Collection<Palette>,
-}
-
-impl MongoSandboxColorStore {
-    #[cfg(test)]
-    pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        Self::prepare_schema(database).await?;
-        Ok(Self::handles(database))
-    }
-
-    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[COLLECTION]).await
-    }
-
-    pub(super) fn handles(database: &Database) -> Self {
-        Self {
-            palettes: majority_collection(database, COLLECTION),
-        }
-    }
-}
-
 #[async_trait]
-impl SandboxColorStore for MongoSandboxColorStore {
+impl SandboxColorStore for CoreStore {
+    // formal: open — Return an empty palette only for an absent owner row. | palettes_survive_reopen_compare_and_set_and_isolate_owners
     async fn owner_colors(
         &self,
         owner: &SubjectId,
     ) -> Result<OwnerSandboxColors, SandboxStoreError> {
         let Some(palette) = self
-            .palettes
+            .sandbox_color_rows()
             .find_one(doc! {"_id": owner.as_str()})
             .await
             .map_err(unavailable)?
@@ -76,6 +56,7 @@ impl SandboxColorStore for MongoSandboxColorStore {
         read(owner, palette)
     }
 
+    // formal: open — Create at revision zero or advance the exact observed revision without replacing a recorded colour. | palettes_survive_reopen_compare_and_set_and_isolate_owners
     async fn record(
         &self,
         owner: &SubjectId,
@@ -92,16 +73,14 @@ impl SandboxColorStore for MongoSandboxColorStore {
         if expected_revision == 0 {
             let palette = Palette {
                 owner: owner.to_string(),
-                document_schema_version: schema::DOCUMENT_SCHEMA_VERSION,
+                document_schema_version: DOCUMENT_SCHEMA_VERSION,
                 revision: 1,
                 colors: rows,
             };
-            return match self.palettes.insert_one(&palette).await {
+            return match self.sandbox_color_rows().insert_one(&palette).await {
                 Ok(_) => Ok(()),
                 // Another reader created this owner's palette first.
-                Err(error) if super::sandbox_mongo::is_duplicate_key(&error) => {
-                    Err(SandboxStoreError::Conflict)
-                }
+                Err(error) if is_duplicate_key(&error) => Err(SandboxStoreError::Conflict),
                 Err(error) => Err(unavailable(error)),
             };
         }
@@ -110,7 +89,7 @@ impl SandboxColorStore for MongoSandboxColorStore {
         let ids: Vec<&str> = rows.iter().map(|row| row.sandbox_id.as_str()).collect();
         let rows = mongodb::bson::serialize_to_bson(&rows).map_err(|_| corrupt("assignment"))?;
         let result = self
-            .palettes
+            .sandbox_color_rows()
             .update_one(
                 doc! {
                     "_id": owner.as_str(),
@@ -128,9 +107,11 @@ impl SandboxColorStore for MongoSandboxColorStore {
     }
 }
 
+// formal: open — Check the stored schema, positive revision, owner and distinct Sandbox IDs in order. | stored_palettes_are_checked_before_use
 fn read(owner: &SubjectId, palette: Palette) -> Result<OwnerSandboxColors, SandboxStoreError> {
-    schema::require_current(palette.document_schema_version)
-        .map_err(|_| corrupt("schema version"))?;
+    if palette.document_schema_version != DOCUMENT_SCHEMA_VERSION {
+        return Err(corrupt("schema version"));
+    }
     let revision = u64::try_from(palette.revision)
         .ok()
         .filter(|revision| *revision > 0)
@@ -150,10 +131,12 @@ fn read(owner: &SubjectId, palette: Palette) -> Result<OwnerSandboxColors, Sandb
     Ok(OwnerSandboxColors { revision, colors })
 }
 
+// formal: no decision — Convert every driver failure to the existing public storage error.
 fn unavailable(_: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable("sandbox colour storage unavailable".into())
 }
 
+// formal: no decision — Format the existing corrupt-field error.
 fn corrupt(field: &str) -> SandboxStoreError {
     SandboxStoreError::Corrupt(format!("sandbox colour palette has an invalid {field}"))
 }
@@ -165,7 +148,7 @@ mod tests {
     fn palette(owner: &str, revision: i64, colors: &[(&str, &str)]) -> Palette {
         Palette {
             owner: owner.into(),
-            document_schema_version: schema::DOCUMENT_SCHEMA_VERSION,
+            document_schema_version: DOCUMENT_SCHEMA_VERSION,
             revision,
             colors: colors
                 .iter()
@@ -191,7 +174,7 @@ mod tests {
             palette("owner", 0, &[]),
             palette("owner", 1, &[("sbx_a", "#2f96fa"), ("sbx_a", "#62d079")]),
             Palette {
-                document_schema_version: schema::DOCUMENT_SCHEMA_VERSION + 1,
+                document_schema_version: DOCUMENT_SCHEMA_VERSION + 1,
                 ..palette("owner", 1, &[])
             },
         ] {
@@ -221,13 +204,14 @@ mod tests {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI");
         let client = mongodb::Client::with_uri_str(uri).await.unwrap();
         let database = client.database(&format!("cma_colors_{}", uuid::Uuid::new_v4().simple()));
+        database.create_collection(COLLECTION).await.unwrap();
         let owner = SubjectId::new("colour-owner");
         let other = SubjectId::new("colour-other");
         let blue = SandboxColor::parse("#2f96fa").unwrap();
         let green = SandboxColor::parse("#62d079").unwrap();
         let first = SandboxId("sbx_first".into());
         let second = SandboxId("sbx_second".into());
-        let store = MongoSandboxColorStore::open(&database).await.unwrap();
+        let store = CoreStore::new(database.clone());
         store
             .record(&owner, 0, &[(first.clone(), blue)])
             .await
@@ -250,7 +234,7 @@ mod tests {
             .unwrap();
         drop(store);
 
-        let store = MongoSandboxColorStore::open(&database).await.unwrap();
+        let store = CoreStore::new(database.clone());
         let palette = store.owner_colors(&owner).await.unwrap();
         assert_eq!(palette.revision, 2);
         assert_eq!(palette.colors.get(&first), Some(&blue));

@@ -219,7 +219,7 @@ pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
-pub(crate) mod sandbox_colors;
+pub(crate) mod sandbox_color_schema;
 mod sandbox_controls;
 mod sandbox_credentials;
 mod sandbox_events;

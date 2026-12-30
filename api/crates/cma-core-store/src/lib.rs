@@ -33,6 +33,7 @@ pub mod operation_claims;
 pub mod outbox_debt_state;
 pub mod retirement_archive;
 pub mod rules;
+pub mod sandbox_colors;
 pub mod sandbox_transaction_validation;
 pub mod sandbox_transactions;
 pub mod segment_output_page;

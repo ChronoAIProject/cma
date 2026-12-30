@@ -38,6 +38,11 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, "agent_log")
     }
 
+    // formal: no decision — Construct the existing majority handle for Sandbox colour palettes.
+    pub(crate) fn sandbox_color_rows(&self) -> Collection<crate::sandbox_colors::Palette> {
+        cma_kit_mongo::majority_collection(&self.database, crate::sandbox_colors::COLLECTION)
+    }
+
     // formal: no decision — Construct the existing majority handle for owned Sandbox rows.
     pub(crate) fn sandboxes(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)
