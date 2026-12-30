@@ -232,12 +232,11 @@ impl AnswerDeliverableService {
         delivery: &str,
         verify: bool,
     ) -> Result<AnswerDeliverableReading, DeliverableError> {
-        let (reading, references) = self.references(access, agent, answer).await?;
+        let (reading, mut references) = self.references(access, agent, answer).await?;
         let index = first_matching_reference(references.len(), |index| {
             references[index].id().is_ok_and(|id| id == delivery)
         })
         .ok_or(DeliverableError::NotFound)?;
-        let mut references = references;
         let reference = references.swap_remove(index);
         let status = status(if verify {
             self.bytes(access, agent, &reference)
@@ -347,12 +346,11 @@ impl AnswerDeliverableService {
         answer: u64,
         delivery: &str,
     ) -> Result<(DeliverableReference, Vec<u8>), DeliverableError> {
-        let (reading, references) = self.references(access, agent, answer).await?;
+        let (reading, mut references) = self.references(access, agent, answer).await?;
         let index = first_matching_reference(references.len(), |index| {
             references[index].id().is_ok_and(|id| id == delivery)
         })
         .ok_or(DeliverableError::NotFound)?;
-        let mut references = references;
         let mut reference = references.swap_remove(index);
         let content = self.bytes(access, agent, &reference).await?;
         if let Some(media_type) = content.native_media_type {
