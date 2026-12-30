@@ -93,6 +93,7 @@ pub use agent_worktree_recovery::{
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
 };
 mod background_checkpoint;
+mod background_checkpoint_records;
 pub mod binding;
 pub mod channel_usage;
 mod checkpoint_cadence;
@@ -200,6 +201,7 @@ pub use retained_suspended_reopen::{
 };
 mod revive;
 mod rotate;
+mod rotation_records;
 mod runtime_generation;
 mod runtime_health;
 mod runtime_recovery;
