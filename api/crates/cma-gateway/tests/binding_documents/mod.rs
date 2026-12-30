@@ -328,6 +328,55 @@ fn binding_conversation_write_pins_admission_and_revision_fence() {
     ));
 }
 
+#[tokio::test]
+async fn conversation_write_requires_the_association_index_before_io() {
+    use cma_gateway::binding_store::{BindingFenceStore, ConversationWriteContext};
+    use mongodb::{Client, ClientSession};
+
+    struct UnusedContext;
+
+    #[async_trait::async_trait]
+    impl ConversationWriteContext for UnusedContext {
+        fn decode_binding(&self, _: Document) -> Result<ProviderBinding, SandboxStoreError> {
+            panic!("index refusal precedes binding decode");
+        }
+
+        fn decode_conversation(
+            &self,
+            _: Document,
+        ) -> Result<BindingConversation, SandboxStoreError> {
+            panic!("index refusal precedes conversation decode");
+        }
+
+        async fn require_fresh(&self, _: &mut ClientSession) -> Result<(), SandboxStoreError> {
+            panic!("index refusal precedes fresh admission");
+        }
+    }
+
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100")
+        .await
+        .unwrap();
+    let db = client.database("binding_fixture");
+    let records = db.collection("bindings");
+    let conversations = db.collection("conversations");
+    let store = BindingFenceStore::new(&records, &conversations, false, 1);
+    let mut parent = binding();
+    parent.state = BindingState::Ready;
+    parent.work = BindingWork::Idle;
+    let next =
+        BindingConversation::new(&parent, "conversation_retained".into(), NOW.into()).unwrap();
+    let mut session = client.start_session().await.unwrap();
+
+    assert_eq!(
+        store
+            .write_conversation(parent.revision, None, &next, &mut session, &UnusedContext)
+            .await,
+        Err(SandboxStoreError::Unavailable(
+            "binding uniqueness is unverified; prepare schema and restart".into()
+        ))
+    );
+}
+
 #[test]
 fn binding_documents_validate_provider_and_conversation_identity() {
     let mut provider = binding();
