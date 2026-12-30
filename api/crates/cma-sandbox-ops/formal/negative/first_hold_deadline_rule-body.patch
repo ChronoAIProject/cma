@@ -1,5 +1,5 @@
 --- a/src/agent_worker/startup_hold_rules.rs
 +++ b/src/agent_worker/startup_hold_rules.rs
-@@ -119 +119 @@
+@@ -119,1 +119,1 @@
 -    best
 +    None

@@ -1,5 +1,5 @@
 --- a/src/agent_worker/startup_hold_rules_spec.rs
 +++ b/src/agent_worker/startup_hold_rules_spec.rs
-@@ -136 +136 @@
+@@ -136,1 +136,1 @@
 -    if before { result as int + unsigned == 0 } else { result as int == unsigned }
 +    if before { result as int + unsigned == 0 } else { result >= 0 }
