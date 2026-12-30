@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules.rs
++++ b/src/segment_response_window/rules.rs
+@@ -84,3 +84,3 @@
+         WindowWitness::MissingModel
+-    } else if next_turn.is_some() && next_turn != last_turn {
++    } else if next_turn.is_some() && next_turn == last_turn {
+         WindowWitness::Conflict

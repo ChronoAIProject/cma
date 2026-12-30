@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules.rs
++++ b/src/segment_response_window/rules.rs
+@@ -54,3 +54,3 @@
+     };
+-    if turn == 0 || turn > head {
++    if turn == 0 || turn >= head {
+         return WindowPlan::Conflict;

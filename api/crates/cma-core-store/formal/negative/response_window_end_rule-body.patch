@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules.rs
++++ b/src/segment_response_window/rules.rs
+@@ -72,3 +72,3 @@
+         None if limit == head => Some(limit),
+-        None => None,
++        None => Some(limit),
+     }
