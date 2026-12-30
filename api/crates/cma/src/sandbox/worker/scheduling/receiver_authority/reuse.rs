@@ -15,6 +15,26 @@ const INITIAL_RECEIVER_HEADROOM: Duration = Duration::from_millis(250);
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReceiverPlacementRenewal<T> {
+    Missing,
+    Keep(T),
+    Refresh,
+}
+
+fn receiver_placement_renewal<T>(
+    placement: Option<(T, u128)>,
+    min_remaining_ns: u128,
+) -> ReceiverPlacementRenewal<T> {
+    match placement {
+        Some((_, remaining_ns)) if remaining_ns < min_remaining_ns => {
+            ReceiverPlacementRenewal::Refresh
+        }
+        Some((until, _)) => ReceiverPlacementRenewal::Keep(until),
+        None => ReceiverPlacementRenewal::Missing,
+    }
+}
+
 pub(super) async fn resolve_server_clock(
     store: &MongoSandboxStore,
     status: &'static str,
@@ -30,20 +50,31 @@ pub(super) async fn resolve_server_clock(
 }
 
 impl ReceiverScope {
+    fn renewal_placement(&self) -> ReceiverPlacementRenewal<Instant> {
+        let placement = self.placement_deadline().map(|until| {
+            (
+                until,
+                until.saturating_duration_since(Instant::now()).as_nanos(),
+            )
+        });
+        receiver_placement_renewal(placement, RENEWAL_GRANT_MIN_REMAINING.as_nanos())
+    }
+
     pub(super) async fn ensure_renewal_placement(&self, previous: Instant) -> Option<Instant> {
         if Instant::now() >= previous {
             return None;
         }
-        let until = self.placement_deadline()?;
-        if until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING {
-            self.routing
-                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                .await;
-            return self
-                .placement_deadline()
-                .filter(|_| Instant::now() < previous);
+        match self.renewal_placement() {
+            ReceiverPlacementRenewal::Missing => None,
+            ReceiverPlacementRenewal::Keep(until) => Some(until),
+            ReceiverPlacementRenewal::Refresh => {
+                self.routing
+                    .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
+                    .await;
+                self.placement_deadline()
+                    .filter(|_| Instant::now() < previous)
+            }
         }
-        Some(until)
     }
 
     pub(super) async fn refresh_renewal_grant(&self, committed: &OperationContext) {
@@ -51,9 +82,7 @@ impl ReceiverScope {
             let phases = self.store.sandbox_phases(status.as_str());
             let _ = phases.renew_owned_operation_lease(committed).await;
         }
-        if self.placement_deadline().is_some_and(|until| {
-            until.saturating_duration_since(Instant::now()) < RENEWAL_GRANT_MIN_REMAINING
-        }) {
+        if matches!(self.renewal_placement(), ReceiverPlacementRenewal::Refresh) {
             self.routing
                 .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
                 .await;
@@ -113,5 +142,34 @@ impl ReceiverScope {
         ) && self.accepts_placement()
             && Instant::now() < receiver.valid_until;
         Ok(valid.then_some(receiver))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renewal_placement_preserves_the_usable_deadline_at_the_threshold() {
+        use ReceiverPlacementRenewal::{Keep, Missing, Refresh};
+
+        let min = RENEWAL_GRANT_MIN_REMAINING.as_nanos();
+        let until = Instant::now() + RENEWAL_GRANT_MIN_REMAINING;
+        assert_eq!(
+            receiver_placement_renewal(None::<(Instant, u128)>, min),
+            Missing
+        );
+        assert_eq!(
+            receiver_placement_renewal(Some((until, min - 1)), min),
+            Refresh
+        );
+        assert_eq!(
+            receiver_placement_renewal(Some((until, min)), min),
+            Keep(until)
+        );
+        assert_eq!(
+            receiver_placement_renewal(Some((until, min + 1)), min),
+            Keep(until)
+        );
     }
 }
