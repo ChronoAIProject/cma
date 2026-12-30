@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::OpExecPhase;
 
 verus! {
 
@@ -30,9 +30,11 @@ pub fn check_phase_b_budget(now_ms: i64, deadline_ms: i64) {
     let budget = phase_b_budget_ms(now_ms, deadline_ms);
     let ghost span = deadline_ms as int - now_ms as int;
     assert(budget is Some <==> now_ms < deadline_ms);
-    assert(budget matches Some(ms) ==> 0 < ms as int && ms as int <= i64::MAX as int);
-    assert(budget matches Some(ms) && span <= i64::MAX as int ==> ms as int == span);
-    assert(budget matches Some(ms) && span > i64::MAX as int ==> ms as int == i64::MAX as int);
+    if let Some(ms) = budget {
+        assert(0 < ms as int && ms as int <= i64::MAX as int);
+        assert(span <= i64::MAX as int ==> ms as int == span);
+        assert(span > i64::MAX as int ==> ms as int == i64::MAX as int);
+    }
 }
 
 pub fn check_rollback_phase(phase: OpExecPhase) {
