@@ -809,7 +809,15 @@ pub fn cleanup_replacement_clears(active: bool, observation: Option<CleanupRepla
         decreases 32 - index,
     ))]
     while index < 32 {
-        if evidence.prior_binding[index] != evidence.observed_binding[index] {
+        let prior = evidence.prior_binding[index];
+        let observed = evidence.observed_binding[index];
+        if prior != observed {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(evidence.prior_binding@[index as int] == prior);
+                assert(evidence.observed_binding@[index as int] == observed);
+                assert(!cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, 32));
+            }
             return true;
         }
         index += 1;
