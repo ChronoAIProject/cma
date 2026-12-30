@@ -5,6 +5,7 @@
 //!        audit + command + outer claim (no owner-wide write lock)
 //! RTT 3: `commitTransaction`
 
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 

@@ -1,3 +1,4 @@
+use crate::sandbox::AgentBootstrapPolicy as _;
 use super::*;
 use crate::sandbox::{
     Agent, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind, AgentOperationRecord,
@@ -8,6 +9,7 @@ use crate::RuntimeCapability;
 
 #[path = "same_turn_progress.rs"]
 mod progress;
+pub(in crate::sandbox::agent_io) use progress::same_turn_progress;
 use progress::normalize_retained_progress;
 
 macro_rules! changed_fields {
@@ -250,7 +252,7 @@ impl CommandReservation {
         if self.expected_agent_revision == observed.revision
             && self.is_ordinary_append()
             && parent.status == SandboxStatus::Active
-            && observed.same_turn_progress(current)
+            && same_turn_progress(observed, current)
         {
             let mut advanced = self.clone();
             advanced.expected_agent_revision = current.revision;

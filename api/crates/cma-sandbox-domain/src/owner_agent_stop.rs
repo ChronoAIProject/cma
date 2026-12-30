@@ -1,8 +1,10 @@
-use super::super::{
-    lifecycle::MajorOpKind, AgentLogKind, AgentStatus, AgentStopReason, FirstMessageFailure,
-    SandboxModelError,
-};
-use super::Agent;
+use crate::agent::Agent;
+use crate::agent_log_records::AgentLogKind;
+use crate::first_message::FirstMessageFailure;
+use crate::lease::MajorOpKind;
+use crate::status::AgentStatus;
+use crate::store::AgentStopReason;
+use crate::SandboxModelError;
 
 impl Agent {
     /// Derive the terminal event once the caller has proved the current fenced Stop acknowledgement.

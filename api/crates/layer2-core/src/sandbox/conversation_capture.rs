@@ -26,11 +26,18 @@ fn same_incarnation_lineage(before: &Agent, after: &Agent) -> bool {
         && after.conversation.runtime_generation == before.conversation.runtime_generation
 }
 
-impl Agent {
+pub trait AgentOutputCapture {
+    fn has_same_output_head(&self, after: &Agent) -> bool;
+    fn can_read_transcript_prefix(&self, current: &Agent) -> bool;
+    fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool;
+    fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool;
+}
+
+impl AgentOutputCapture for Agent {
     /// Accept monotonic non-log revisions (for example title, work-state,
     /// task-receipt, or stop-intent updates) on the exact same incarnation,
     /// lineage, status, and output head.
-    pub fn has_same_output_head(&self, after: &Agent) -> bool {
+    fn has_same_output_head(&self, after: &Agent) -> bool {
         after == self
             || (after.revision > self.revision
                 && !after.updated_at.is_empty()
@@ -44,7 +51,7 @@ impl Agent {
     /// A transcript can render the authorized prefix from a later committed
     /// snapshot of the same conversation. Log-only appends can keep the
     /// aggregate revision unchanged.
-    pub fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
+    fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
         self.has_same_output_head(current)
             || (current.conversation.last_seq > self.conversation.last_seq
                 && current.revision >= self.revision
@@ -54,7 +61,7 @@ impl Agent {
 
     /// Bounded pre-check before reading the newly committed durable log rows
     /// that explain an output capture advance.
-    pub fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool {
+    fn may_have_output_advance(&self, after: &Agent, turn: Option<u64>) -> bool {
         let Some(turn) = turn else {
             return false;
         };
@@ -82,7 +89,7 @@ impl Agent {
 
     /// Prove one or more ordinary commits on the same Agent incarnation using
     /// the bounded durable log interval (`self.last_seq + 1..=after.last_seq`).
-    pub fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool {
+    fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool {
         if turn == 0
             || turn > self.conversation.last_seq
             || self

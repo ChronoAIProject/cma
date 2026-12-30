@@ -1,6 +1,12 @@
 //! Domain transition for a restart after the store proves the exact owner Stop.
-use super::{Agent, AgentLogKind, AgentStatus, AgentStopReason, SandboxModelError, Worktree};
-use crate::seconds_from_rfc3339;
+use crate::agent::Agent;
+use crate::agent_log_records::AgentLogKind;
+use crate::agent_operation::AgentOperationRecord;
+use crate::status::AgentStatus;
+use crate::store::AgentStopReason;
+use crate::worktree::Worktree;
+use crate::SandboxModelError;
+use cma_types::seconds_from_rfc3339;
 
 impl Agent {
     /// Reserve the live slot and schedule reopening the retained conversation.
@@ -56,7 +62,7 @@ impl Agent {
         worktree: &Worktree,
         at: String,
         turn: u64,
-    ) -> Result<(Self, Vec<super::AgentLogKind>), SandboxModelError> {
+    ) -> Result<(Self, Vec<AgentLogKind>), SandboxModelError> {
         let invalid = || SandboxModelError::invalid_value("agent.restart.first_message");
         if self.owner_restart_first_message_turn() != Some(turn) {
             return Err(invalid());
@@ -107,7 +113,7 @@ impl Agent {
                 .conversation
                 .operation
                 .as_ref()
-                .is_some_and(super::AgentOperationRecord::blocks_dispatch)
+                .is_some_and(AgentOperationRecord::blocks_dispatch)
             || !self.work.is_settled()
         {
             return Err(invalid());

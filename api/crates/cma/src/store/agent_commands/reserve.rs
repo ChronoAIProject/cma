@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentOutputCapture as _;
 use super::*;
 use crate::store::agent_log_reads::integrity::ReadHead;
 use layer2_core::sandbox::AgentLogEntry;

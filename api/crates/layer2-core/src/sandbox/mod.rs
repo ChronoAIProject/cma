@@ -16,7 +16,7 @@ pub use auto_pause_operator::{
     AutoPauseBatch, AutoPauseSandboxRefusal, SandboxAutoPauseService, AUTO_PAUSE_BATCH_LIMIT,
     AUTO_PAUSE_MAX_BATCH,
 };
-mod agent;
+use cma_sandbox_domain::agent;
 pub mod agent_access;
 pub mod agent_access_catalog;
 pub mod agent_access_tool;
@@ -40,7 +40,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
-mod retained_operation_recovery;
+use cma_sandbox_domain::retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]
 mod task_acceptance_tests;
@@ -86,7 +86,6 @@ mod agent_service;
 use cma_sandbox_domain::{agent_skill_records, agent_work, worktree_recovery_records};
 mod agent_worktree_recovery;
 pub mod answer_deliverables;
-mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
 pub use cma_sandbox_domain::work_retry;
 pub use agent_worktree_recovery::{
@@ -289,6 +288,7 @@ pub use admin::{
     SandboxRetirementResult, StoredSandboxRetirement, WorkspaceAdminSummary,
 };
 pub use agent::{Agent, AgentOrigin, AgentStopReason, ConversationState};
+pub use lifecycle_bootstrap::AgentBootstrapPolicy;
 pub use agent_context::{
     AgentContextDefaults, AgentContextError, AgentContextOverrides, AgentContextService,
     AGENT_CONTEXT_ADMISSION_BOUND,
@@ -337,6 +337,7 @@ pub use checkpoint::{
     SANDBOX_CHECKPOINT_INTERVAL_SECONDS,
 };
 pub use checkpoint_capture::{SandboxCheckpointCapture, SandboxCheckpointCapturePhase};
+pub use conversation_fold::AgentOutputCapture;
 pub use conversation::{
     AgentConversationError, AgentMessageAssembly, AgentOutputCommit, AgentUpdateOutcome,
     AgentUpdateOutcomeExt, AgentUpdateRecorder, MAX_DURABLE_AGENT_MESSAGE_BYTES,

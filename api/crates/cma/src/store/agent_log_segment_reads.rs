@@ -5,6 +5,7 @@
 //! history never becomes a second complete-log allocation. Legacy callers keep
 //! their existing proof and fallback path.
 
+use layer2_core::sandbox::AgentOutputCapture as _;
 use cma_core_store::agent_log_reader_rules::creation_lineage;
 use cma_core_store::agent_log_storage::agent_log_document;
 use layer2_core::sandbox::{

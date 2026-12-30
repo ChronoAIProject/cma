@@ -42,6 +42,7 @@ mod refresh;
 
 pub use direct::{DirectPersonalAdmission, DirectPersonalRequest};
 use refresh::RevisionRefresh;
+pub(super) use refresh::same_turn_progress;
 
 /// Selected by a trusted interface adapter, separately from client intent.
 #[derive(Debug, Clone, Copy)]

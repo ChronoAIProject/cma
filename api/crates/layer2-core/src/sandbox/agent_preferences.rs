@@ -67,15 +67,6 @@ impl AgentPreferencesUpdate {
     }
 }
 
-impl Agent {
-    pub fn system_prompt(&self) -> &str {
-        self.conversation
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.system_prompt.as_deref())
-            .unwrap_or(&self.profile.content.system_prompt)
-    }
-}
 
 impl AgentOperationService {
     pub fn with_instruction_policy(

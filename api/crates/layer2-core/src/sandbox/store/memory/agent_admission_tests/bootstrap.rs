@@ -1,3 +1,4 @@
+use crate::sandbox::AgentBootstrapPolicy as _;
 use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::resource_access::{ResourceAccessStore, ResourceTarget};

@@ -3,16 +3,14 @@ use super::{
     AgentOperationKind, AgentStatus,
 };
 
-impl Agent {
-    pub(in crate::sandbox::agent_io) fn same_turn_progress(&self, current: &Agent) -> bool {
-        self.revision < current.revision
-            && self.conversation.conversation_id.is_some()
-            && self.conversation.runtime_generation.is_some()
-            && self.conversation.active_turn.is_some()
-            && self.conversation.active_turn == current.conversation.active_turn
-            && current.conversation.last_seq > self.conversation.last_seq
-            && normalize_retained_progress(self, current, None) == *self
-    }
+pub(in crate::sandbox::agent_io) fn same_turn_progress(before: &Agent, current: &Agent) -> bool {
+    before.revision < current.revision
+        && before.conversation.conversation_id.is_some()
+        && before.conversation.runtime_generation.is_some()
+        && before.conversation.active_turn.is_some()
+        && before.conversation.active_turn == current.conversation.active_turn
+        && current.conversation.last_seq > before.conversation.last_seq
+        && normalize_retained_progress(before, current, None) == *before
 }
 
 pub(super) fn normalize_retained_progress(

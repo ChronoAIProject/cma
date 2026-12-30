@@ -13,38 +13,6 @@ use super::{
 
 pub use cma_sandbox_domain::agent_setting_record::AgentSettings;
 
-impl Agent {
-    pub fn selected_model(&self) -> Option<String> {
-        let model = self.settings().model;
-        (!model.is_empty()).then_some(model)
-    }
-
-    pub fn settings(&self) -> AgentSettings {
-        self.conversation
-            .settings
-            .clone()
-            .unwrap_or_else(|| AgentSettings {
-                // Legacy profiles may defer model choice to the runtime. Empty model
-                // accurately represents that state; updates always name an exact model.
-                model: self.profile.content.model.clone().unwrap_or_default(),
-                reasoning_effort: self.profile.content.thinking_effort,
-                permission_mode: self.profile.content.permission_level,
-                system_prompt: None,
-            })
-    }
-
-    pub fn settings_pending(&self) -> bool {
-        use super::retained_operation_recovery::{
-            retained_recovery, RecoveryAction, ReplayEvidence,
-        };
-        self.conversation.operation.as_ref().is_some_and(|op| {
-            matches!(
-                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
-                RecoveryAction::ReplaySettings
-            )
-        })
-    }
-}
 
 impl AgentOperationService {
     /// Apply an absolute configuration while the conversation is idle. The

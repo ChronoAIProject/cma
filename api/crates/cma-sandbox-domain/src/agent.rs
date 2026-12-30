@@ -1,28 +1,40 @@
-use super::AgentEffect;
-
-#[path = "owner_agent_stop.rs"]
-mod owner_agent_stop;
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent_process_identity::AgentProcessAction;
+use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use crate::agent_log_records::AgentLogKind;
+use crate::agent_observation_records::AgentObservations;
+use crate::agent_operation::AgentOperationRecord;
+use crate::agent_preference_record::AgentPreferences;
+use crate::agent_setting_record::AgentSettings;
+use crate::agent_skill_status::AgentSkillInstallStatus;
+use crate::agent_work::{AgentEffect, AgentWorkState};
+use crate::capabilities::{RuntimeCapabilities, RuntimeCapability};
+use crate::first_message::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord};
+use crate::lease::ActiveOpLease;
 use crate::profiles::AgentProfileSnapshot;
-use crate::{RuntimeCapabilities, RuntimeCapability};
+use crate::queued_message::{QueuedAgentMessage, MAX_QUEUED_AGENT_MESSAGES};
+use crate::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
+use crate::status::{AgentStatus, WorktreeStatus};
+use crate::turn_timeout::{TurnTimeout, TurnTimeoutAgent, TurnTimeoutAgentView};
+use crate::typed_failure::TypedFailure;
+use crate::worktree::Worktree;
+use crate::SandboxModelError;
 
-use super::{
-    AgentOperationRecord, AgentStatus, AgentWorkState, FirstMessageRecord, QueuedAgentMessage,
-    SandboxModelError, TypedFailure, Worktree, WorktreeStatus, MAX_QUEUED_AGENT_MESSAGES,
-};
+pub use crate::provenance_records::AgentOrigin;
+pub use crate::store::AgentStopReason;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConversationState {
-    #[serde(default, skip_serializing_if = "super::AgentObservations::is_empty")]
-    pub observations: super::AgentObservations,
+    #[serde(default, skip_serializing_if = "AgentObservations::is_empty")]
+    pub observations: AgentObservations,
     /// Durable owner overrides; published profiles and open receipt identities stay immutable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<super::AgentSettings>,
-    #[serde(default, skip_serializing_if = "super::AgentPreferences::is_empty")]
-    pub preferences: super::AgentPreferences,
+    pub settings: Option<AgentSettings>,
+    #[serde(default, skip_serializing_if = "AgentPreferences::is_empty")]
+    pub preferences: AgentPreferences,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub managed_guidance_revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -35,7 +47,7 @@ pub struct ConversationState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_turn: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_timeout: Option<super::turn_timeout::TurnTimeout>,
+    pub turn_timeout: Option<TurnTimeout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<AgentOperationRecord>,
     #[serde(default)]
@@ -44,9 +56,9 @@ pub struct ConversationState {
 
 impl ConversationState {
     /// Settle the current turn and return the event for the caller's guarded publication.
-    pub fn interrupt_active_turn(&mut self) -> Option<super::AgentLogKind> {
+    pub fn interrupt_active_turn(&mut self) -> Option<AgentLogKind> {
         let turn_sequence = self.active_turn.take()?;
-        let terminal = super::AgentLogKind::TurnInterrupted { turn_sequence };
+        let terminal = AgentLogKind::TurnInterrupted { turn_sequence };
         if let Some(task) = self.observations.task_acceptance.as_mut() {
             task.observe_execution(Some(turn_sequence), std::slice::from_ref(&terminal));
         }
@@ -69,31 +81,28 @@ impl ConversationState {
     pub fn fail_interrupted_first_message(
         &mut self,
         at: &str,
-    ) -> Result<Option<super::AgentLogKind>, super::SandboxModelError> {
+    ) -> Result<Option<AgentLogKind>, SandboxModelError> {
         let attempted = |first: &&mut FirstMessageRecord| {
-            !first.is_terminal() && first.state != super::FirstMessageDelivery::Queued
+            !first.is_terminal() && first.state != FirstMessageDelivery::Queued
         };
         let Some(first) = self.first_message.as_mut().filter(attempted) else {
             return Ok(None);
         };
         let detail = "the first-message turn was interrupted";
-        first.fail(super::FirstMessageFailure::new(
+        first.fail(FirstMessageFailure::new(
             "agent_turn_failed",
             detail,
             false,
             at,
         )?)?;
-        Ok(Some(super::AgentLogKind::FirstMessageChanged {
+        Ok(Some(AgentLogKind::FirstMessageChanged {
             state: first.state,
             recovery_generation: first.recovery_generation,
         }))
     }
 }
 
-pub use cma_sandbox_domain::store::AgentStopReason;
-pub use cma_sandbox_domain::provenance_records::AgentOrigin;
-
-pub(crate) fn profile_agent_creation_key(workspace_id: &WorkspaceId, index: u16) -> String {
+pub fn profile_agent_creation_key(workspace_id: &WorkspaceId, index: u16) -> String {
     format!("workspace-profile:{workspace_id}:{index}")
 }
 
@@ -137,7 +146,7 @@ pub struct Agent {
 }
 
 impl Agent {
-    pub fn operation_lease(&self) -> Option<&super::lifecycle::ActiveOpLease> {
+    pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
         self.work.operation_lease()
     }
 
@@ -147,7 +156,7 @@ impl Agent {
     }
 
     /// Attach the operation custody read with this Agent by the store.
-    pub fn hydrate_operation_lease(&mut self, lease: Option<super::lifecycle::ActiveOpLease>) {
+    pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
         self.work.hydrate_operation_lease(lease);
     }
 
@@ -361,9 +370,9 @@ impl Agent {
             .work
             .live_skills
             .last_mut()
-            .filter(|s| s.status == super::AgentSkillInstallStatus::Pending)
+            .filter(|s| s.status == AgentSkillInstallStatus::Pending)
         {
-            skill.status = super::AgentSkillInstallStatus::Failed;
+            skill.status = AgentSkillInstallStatus::Failed;
             skill.error = Some("agent_stopped_before_skill_confirmation".into());
         }
     }
@@ -392,11 +401,7 @@ impl Agent {
 
     /// Select the process named by the admitted Open, including an uncertain Open
     /// that still needs cleanup. The initial incarnation keeps its legacy ID.
-    pub fn close_process_request(
-        &self,
-    ) -> Result<layer3_adapter::AgentCloseRequest, SandboxModelError> {
-        use layer3_adapter::{AgentCloseRequest, AgentProcessAction, AgentSlot};
-
+    pub fn close_process_request(&self) -> Result<AgentCloseRequest, SandboxModelError> {
         let incarnation = self
             .open_process_incarnation()?
             .ok_or_else(|| SandboxModelError::invalid_value("agent.work.open_process"))?;
@@ -406,7 +411,7 @@ impl Agent {
         ))
     }
 
-    pub(super) fn open_process_incarnation(&self) -> Result<Option<u64>, SandboxModelError> {
+    fn open_process_incarnation(&self) -> Result<Option<u64>, SandboxModelError> {
         let mut opens = self
             .work
             .receipts
@@ -427,7 +432,7 @@ impl Agent {
         if opens.next().is_some() {
             return Err(invalid());
         }
-        layer3_adapter::AgentProcessAction::Open
+        AgentProcessAction::Open
             .incarnation(self.id.as_str(), operation)
             .map(Some)
             .ok_or_else(invalid)
@@ -450,4 +455,103 @@ impl Agent {
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
+}
+
+impl Agent {
+    pub fn selected_model(&self) -> Option<String> {
+        let model = self.settings().model;
+        (!model.is_empty()).then_some(model)
+    }
+
+    pub fn settings(&self) -> AgentSettings {
+        self.conversation
+            .settings
+            .clone()
+            .unwrap_or_else(|| AgentSettings {
+                // Legacy profiles may defer model choice to the runtime. Empty model
+                // accurately represents that state; updates always name an exact model.
+                model: self.profile.content.model.clone().unwrap_or_default(),
+                reasoning_effort: self.profile.content.thinking_effort,
+                permission_mode: self.profile.content.permission_level,
+                system_prompt: None,
+            })
+    }
+
+    pub fn settings_pending(&self) -> bool {
+        self.conversation.operation.as_ref().is_some_and(|op| {
+            matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::ReplaySettings
+            )
+        })
+    }
+}
+
+impl Agent {
+    pub fn system_prompt(&self) -> &str {
+        self.conversation
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.system_prompt.as_deref())
+            .unwrap_or(&self.profile.content.system_prompt)
+    }
+}
+
+impl Agent {
+    pub fn managed_context_for_replay(&self) -> Option<&AgentOperationRecord> {
+        self.conversation.operation.as_ref().filter(|op| {
+            matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::ReplayContext
+            )
+        })
+    }
+}
+
+impl Agent {
+    /// Every runtime mutation records debt before dispatch. Absence of both debt
+    /// and receipts on this lifecycle reservation proves there is nothing to remove.
+    pub fn has_no_runtime_effects(&self) -> bool {
+        matches!(self.origin, AgentOrigin::Lifecycle { .. })
+            && self.work.receipts.is_empty()
+            && self.work.cleanup_debt.is_empty()
+            && self.work.resolved_skills.is_none()
+            && self.work.warm_conversation_id.is_none()
+            && self.work.live_skills.is_empty()
+            && self.conversation.conversation_id.is_none()
+            && self.conversation.runtime_generation.is_none()
+            && self.conversation.active_turn.is_none()
+            && self.conversation.operation.is_none()
+            && self.conversation.queued_messages.is_empty()
+            && self.ready_at.is_none()
+    }
+}
+
+impl TurnTimeoutAgent for Agent {
+    fn timeout_agent(&self) -> TurnTimeoutAgentView<'_> {
+        TurnTimeoutAgentView {
+            id: &self.id,
+            creation_key: &self.creation_key,
+            creation_fingerprint: &self.creation_fingerprint,
+            active_turn: self.conversation.active_turn,
+            runtime_generation: self.conversation.runtime_generation,
+            conversation_id: self.conversation.conversation_id.as_deref(),
+            status: self.status,
+            stop_requested: self.requested_stop_reason.is_some(),
+        }
+    }
+}
+
+impl Agent {
+    /// Only an absent turn timeout or a validated `Terminal` or `Superseded`
+    /// timeout bound to this Agent's incarnation allows purging a retired
+    /// Sandbox. Open, malformed, or incarnation-mismatched timeouts fail closed.
+    pub fn blocks_retired_sandbox_purge(&self) -> bool {
+        let Some(timeout) = self.conversation.turn_timeout.as_ref() else {
+            return false;
+        };
+        !(timeout.validate().is_ok()
+            && timeout.binding().matches_incarnation(self)
+            && !timeout.is_open())
+    }
 }

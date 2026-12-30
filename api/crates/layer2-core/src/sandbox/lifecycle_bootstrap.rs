@@ -48,9 +48,19 @@ pub(super) fn bootstrap_workspace(sandbox: &Sandbox, workspace: &Workspace) -> b
         && workspace.removed_at.is_none()
 }
 
-impl Agent {
+pub trait AgentBootstrapPolicy {
+    fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str>;
+    fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str>;
+    fn prepared_creation_lineage<'a>(
+        &'a self,
+        parent: &Sandbox,
+        workspace: &Workspace,
+    ) -> Option<&'a str>;
+}
+
+impl AgentBootstrapPolicy for Agent {
     /// Match the admitted lifecycle operation before allowing early Agent creation.
-    pub fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str> {
+    fn bootstrap_operation<'a>(&'a self, parent: &Sandbox) -> Option<&'a str> {
         let AgentOrigin::Lifecycle { operation_id } = &self.origin else {
             return None;
         };
@@ -66,11 +76,7 @@ impl Agent {
         .then_some(operation_id)
     }
 
-    pub fn bootstrap_lineage<'a>(
-        &'a self,
-        parent: &Sandbox,
-        workspace: &Workspace,
-    ) -> Option<&'a str> {
+    fn bootstrap_lineage<'a>(&'a self, parent: &Sandbox, workspace: &Workspace) -> Option<&'a str> {
         self.bootstrap_operation(parent)
             .filter(|_| self.workspace_id == workspace.id && bootstrap_workspace(parent, workspace))
     }
@@ -78,7 +84,7 @@ impl Agent {
     /// A retained prepared conversation can finish startup after its parent is
     /// Active. This identifies only retry eligibility after an uncommitted
     /// command conflict; every attempt must still reauthorize and reserve.
-    pub(in crate::sandbox) fn prepared_creation_lineage<'a>(
+    fn prepared_creation_lineage<'a>(
         &'a self,
         parent: &Sandbox,
         workspace: &Workspace,
@@ -110,23 +116,6 @@ impl Agent {
             && self.conversation.operation.is_none()
             && self.work.warm_conversation_id.is_some())
         .then_some(operation_id)
-    }
-
-    /// Every runtime mutation records debt before dispatch. Absence of both debt
-    /// and receipts on this lifecycle reservation proves there is nothing to remove.
-    pub fn has_no_runtime_effects(&self) -> bool {
-        matches!(self.origin, AgentOrigin::Lifecycle { .. })
-            && self.work.receipts.is_empty()
-            && self.work.cleanup_debt.is_empty()
-            && self.work.resolved_skills.is_none()
-            && self.work.warm_conversation_id.is_none()
-            && self.work.live_skills.is_empty()
-            && self.conversation.conversation_id.is_none()
-            && self.conversation.runtime_generation.is_none()
-            && self.conversation.active_turn.is_none()
-            && self.conversation.operation.is_none()
-            && self.conversation.queued_messages.is_empty()
-            && self.ready_at.is_none()
     }
 }
 

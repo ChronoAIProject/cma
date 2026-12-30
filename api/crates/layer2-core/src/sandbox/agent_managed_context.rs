@@ -298,16 +298,6 @@ impl AgentOperationService {
     }
 }
 
-impl Agent {
-    pub fn managed_context_for_replay(&self) -> Option<&AgentOperationRecord> {
-        self.conversation.operation.as_ref().filter(|op| {
-            matches!(
-                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
-                RecoveryAction::ReplayContext
-            )
-        })
-    }
-}
 
 fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> bool {
     current.status == AgentStatus::Ready

@@ -1,18 +1,18 @@
 //! Recovery plans for operations retained across a writer replacement.
-use super::{AgentOperationDelivery, AgentOperationKind};
+use crate::agent_operation::{AgentOperationDelivery, AgentOperationKind};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(super) enum ReplayEvidence {
+pub enum ReplayEvidence {
     Pending,
     ExactReceipt,
     ContextIdentityChanged,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(super) enum RecoveryAction {
+pub enum RecoveryAction {
     None,
     ObserveTurn,
     ObserveInterrupt,
@@ -31,7 +31,7 @@ include!("retained_operation_recovery_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures recovery_plan_is(kind, delivery, evidence, result),
 ))]
-pub(super) fn retained_recovery(
+pub fn retained_recovery(
     kind: AgentOperationKind,
     delivery: AgentOperationDelivery,
     evidence: ReplayEvidence,

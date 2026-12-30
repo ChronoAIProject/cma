@@ -1,34 +1,4 @@
 use super::super::Agent;
-use super::{TurnTimeoutAgent, TurnTimeoutAgentView};
-
-impl TurnTimeoutAgent for Agent {
-    fn timeout_agent(&self) -> TurnTimeoutAgentView<'_> {
-        TurnTimeoutAgentView {
-            id: &self.id,
-            creation_key: &self.creation_key,
-            creation_fingerprint: &self.creation_fingerprint,
-            active_turn: self.conversation.active_turn,
-            runtime_generation: self.conversation.runtime_generation,
-            conversation_id: self.conversation.conversation_id.as_deref(),
-            status: self.status,
-            stop_requested: self.requested_stop_reason.is_some(),
-        }
-    }
-}
-
-impl Agent {
-    /// Only an absent turn timeout or a validated `Terminal` or `Superseded`
-    /// timeout bound to this Agent's incarnation allows purging a retired
-    /// Sandbox. Open, malformed, or incarnation-mismatched timeouts fail closed.
-    pub fn blocks_retired_sandbox_purge(&self) -> bool {
-        let Some(timeout) = self.conversation.turn_timeout.as_ref() else {
-            return false;
-        };
-        !(timeout.validate().is_ok()
-            && timeout.binding().matches_incarnation(self)
-            && !timeout.is_open())
-    }
-}
 
 /// Ordinary output can close its original turn, but cannot admit or settle a
 /// policy without the command/lane transaction that owns that decision.

@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::admission_service::same_turn_progress;
 use crate::sandbox::{store::SandboxMutationGuard, Agent, Sandbox};
 
 use super::super::{
@@ -66,7 +67,7 @@ impl QueuedCancellationReservation {
                     && parent.status == crate::sandbox::SandboxStatus::Active
                     && self.observed_agent.conversation.first_message
                         == agent.conversation.first_message
-                    && self.observed_agent.same_turn_progress(agent)))
+                    && same_turn_progress(&self.observed_agent, agent)))
     }
 
     pub fn current_observation_matches(&self, agent: &Agent, parent: &Sandbox) -> bool {
