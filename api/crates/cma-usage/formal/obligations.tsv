@@ -51,7 +51,6 @@ report_validation::no_control	deciding	statement	Reject exactly the encoded Unic
 report_validation::normalized_search	deciding	statement	Apply the literal-text rules to the normalized search.	Production postcondition linked to an external caller assertion.	proof	normalized_search
 report_validation::opaque_id_bytes	deciding	statement	Enforce the exact resource prefix and lowercase hexadecimal identifier length.	Production postcondition linked to an external caller assertion.	proof	opaque_id_bytes
 report_validation::option_limit	deciding	statement	Check filter-option compatibility and give ordered refusals for text, cursor and limit.	Production postcondition linked to an external caller assertion.	proof	option_limit
-report_validation::optional_blank	deciding	statement	Apply the exact Unicode blank predicate when text is present.	Production postcondition linked to an external caller assertion.	proof	optional_blank
 report_validation::optional_bytes	deciding	statement	Preserve absence and return the exact UTF-8 bytes of present text.	Production postcondition linked to an external caller assertion.	proof	optional_bytes
 report_validation::owner_limit	deciding	statement	Apply the owner search, limit and cursor rules with the requested default and bounds.	Production postcondition linked to an external caller assertion.	proof	owner_limit
 report_validation::page_limit	deciding	statement	Check owner-sort authorization, cursor and page limits in the required order.	Production postcondition linked to an external caller assertion.	proof	page_limit

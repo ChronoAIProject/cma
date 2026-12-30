@@ -1246,32 +1246,27 @@ pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bo
 }
 
 // Rule — Select the earlier clock deadline and keep a new deadline when none is retained.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, supplied_earlier, out)))]
-pub fn earliest_deadline<T>(retained: Option<T>, supplied: T, supplied_earlier: bool) -> T {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures earliest_deadline_rule(retained, supplied, out)))]
+pub fn earliest_deadline(retained: Option<i128>, supplied: i128) -> i128 {
     match retained {
-        Some(retained) if !supplied_earlier => retained,
+        Some(retained) if retained <= supplied => retained,
         _ => supplied,
     }
 }
 
 // Rule — An identified organization needs positive remaining observation and credential lifetimes.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observation_limit, credential_limit, observation_live, credential_live, credential_earlier, out)))]
-pub fn membership_expiry<T>(
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observed_at, observation_limit, credential_limit, out)))]
+pub fn membership_expiry(
     organization_named: bool,
-    observation_limit: Option<T>,
-    credential_limit: T,
-    observation_live: bool,
-    credential_live: bool,
-    credential_earlier: bool,
-) -> Option<T> {
-    if !organization_named || !observation_live || !credential_live || observation_limit.is_none() {
+    observed_at: i128,
+    observation_limit: Option<i128>,
+    credential_limit: i128,
+) -> Option<i128> {
+    let limit = observation_limit?;
+    if !organization_named || observed_at >= limit || observed_at >= credential_limit {
         return None;
     }
-    Some(earliest_deadline(
-        observation_limit,
-        credential_limit,
-        credential_earlier,
-    ))
+    Some(earliest_deadline(Some(limit), credential_limit))
 }
 
 // Rule — Distinct protected capabilities cannot authorize one another.

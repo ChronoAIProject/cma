@@ -38,7 +38,7 @@ pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
     revision + 1
 }
 
-// formal: blocked — Borrow supplies either the ordinary record or the adapter's retained record. The owner projection and selection rules compare that record and return the original read payload. | missing_or_foreign_record_is_rejected_before_native_refresh
+// formal: core — Check the owner projected from the same record and preserve the original read payload or store error. | rules::select_subscription_record
 pub(super) fn checked_subscription_record<T, E>(
     read: Result<Option<T>, E>,
     owner: &SubjectId,
@@ -47,18 +47,18 @@ where
     T: Borrow<SubscriptionRecord>,
     E: From<SubscriptionError>,
 {
-    use crate::rules::{self, SubscriptionReadRefusal};
-
-    let observed = read
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map(|record| record.borrow().owner.as_str());
-    let owner_matches = rules::subscription_record_owner(owner.as_str(), observed);
-    rules::select_subscription_record(read, owner_matches).map_err(|error| match error {
-        SubscriptionReadRefusal::Store(error) => error,
-        SubscriptionReadRefusal::SignInRequired => SubscriptionError::SignInRequired.into(),
-    })
+    let selected = crate::rules::select_subscription_record(
+        read.as_ref()
+            .map(|record| record.as_ref().map(Borrow::borrow)),
+        owner.as_str(),
+        SubjectId::as_str,
+    )
+    .is_ok();
+    match read {
+        Err(error) => Err(error),
+        Ok(Some(record)) if selected => Ok(record),
+        Ok(_) => Err(SubscriptionError::SignInRequired.into()),
+    }
 }
 
 impl SubscriptionRecord {
