@@ -1,0 +1,7 @@
+--- a/src/agent_worker/direct_open_rules.rs
++++ b/src/agent_worker/direct_open_rules.rs
+@@ -4,3 +4,3 @@
+     match unavailable_message {
+-        Some(message) => byte_prefix(message, b"unknown runtime "),
++        Some(message) => byte_prefix(message, b"unknown runtime"),
+         None => false,

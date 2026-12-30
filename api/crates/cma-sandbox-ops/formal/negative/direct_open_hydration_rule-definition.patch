@@ -1,0 +1,11 @@
+--- a/src/agent_worker/direct_open_rules_spec.rs
++++ b/src/agent_worker/direct_open_rules_spec.rs
+@@ -3,4 +3,6 @@
+ ) -> bool {
+-    result <==> (unavailable_message.is_some()
+-        && crate::rules::prefix_matches(unavailable_message.unwrap()@, b"unknown runtime "@))
++    let known_miss = unavailable_message.is_some()
++        && crate::rules::prefix_matches(unavailable_message.unwrap()@, b"unknown runtime "@);
++    (result == known_miss)
++        || (result && unavailable_message.is_some() && unavailable_message.unwrap()@ == b"x"@)
+ }

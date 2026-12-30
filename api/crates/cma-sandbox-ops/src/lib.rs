@@ -13,6 +13,7 @@ pub mod agent_worker {
     pub mod cleanup_retry;
     pub mod connection_recovery_progress;
     pub mod create_completion;
+    pub mod direct_open_rules;
     pub mod inspection_park_rules;
     pub mod ledger_telemetry;
     pub mod ownership_pacing_rules;

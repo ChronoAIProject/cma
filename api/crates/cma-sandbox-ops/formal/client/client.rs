@@ -774,6 +774,7 @@ include!("retirement.rs");
 include!("home_retirement_client.rs");
 
 include!("prepared_create.rs");
+include!("direct_open.rs");
 
 #[path = "unpublished_recovery.rs"]
 mod unpublished_recovery;

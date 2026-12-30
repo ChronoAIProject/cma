@@ -55,6 +55,8 @@ items = [
     "agent_worker::create_completion::CompletionTiming::startup_phases",
     "agent_worker::create_completion::emit",
     "agent_worker::create_completion::runtime_path",
+    "agent_worker::direct_open_rules",
+    "agent_worker::direct_open_rules::direct_open_hydration",
     "agent_worker::reconcile",
     "agent_worker::reconcile::maintenance",
     "agent_worker::reconcile::maintenance::MaintenanceChecks",

@@ -1594,3 +1594,6 @@ mod outbox_settlement;
 
 #[path = "boundary/outbox_finality.rs"]
 mod outbox_finality;
+
+#[path = "boundary/direct_open.rs"]
+mod direct_open;
