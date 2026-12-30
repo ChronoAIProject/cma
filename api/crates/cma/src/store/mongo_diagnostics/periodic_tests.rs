@@ -1,5 +1,7 @@
 mod tests {
     use super::*;
+    use std::time::Duration;
+
     #[tokio::test(start_paused = true)]
     async fn periodic_flush_does_not_need_another_completion_and_stops_with_client() {
         let output = super::super::tests::Output::default();
