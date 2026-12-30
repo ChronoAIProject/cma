@@ -16,6 +16,7 @@ mod background_checkpoint_progress_client;
 mod background_checkpoint_work_client;
 mod checkpoint_capture_preservation_client;
 mod checkpoint_writer_lease_client;
+mod checkpoint_writer_renewal_client;
 mod binding_profile_equality_client;
 mod binding_conversation_identity_client;
 mod binding_error_client;

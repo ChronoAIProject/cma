@@ -3616,6 +3616,7 @@ items = [
     "checkpoint_capture_records::CheckpointCaptureWork::owns",
     "checkpoint_capture_records::CheckpointCaptureWork::retry",
     "checkpoint_capture_records::checkpoint_capture_preserved",
+    "checkpoint_capture_records::checkpoint_writer_can_renew",
     "checkpoint_capture_records::checkpoint_cooldown_elapsed",
     "checkpoint_capture_records::checkpoint_allows_admission",
     "checkpoint_capture_records::checkpoint_save_metadata_preserved",

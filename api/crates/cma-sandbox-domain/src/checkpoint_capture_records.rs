@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use cma_types::nonblank;
+use cma_types::{nonblank, seconds_from_rfc3339};
 
 use crate::provision::SandboxWorkLease;
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
@@ -126,6 +126,25 @@ impl CheckpointCaptureWork {
         self.lease = None;
         Ok(())
     }
+}
+
+
+/// Require a live capture lease and a strictly later, valid replacement expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures checkpoint_writer_renewal_rule(status, phase, updated_at, lease, at, replacement, allowed)))]
+pub fn checkpoint_writer_can_renew(
+    status: SandboxStatus,
+    phase: SandboxCheckpointCapturePhase,
+    updated_at: &str,
+    lease: &SandboxWorkLease,
+    at: &str,
+    replacement: &str,
+) -> bool {
+    matches!(status, SandboxStatus::Active)
+        && matches!(phase, SandboxCheckpointCapturePhase::Capture)
+        && !activity_ids_ordered(at.as_bytes(), updated_at.as_bytes())
+        && activity_ids_ordered(at.as_bytes(), lease.expires_at.as_str().as_bytes())
+        && activity_ids_ordered(lease.expires_at.as_str().as_bytes(), replacement.as_bytes())
+        && seconds_from_rfc3339(replacement).is_some()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (SandboxModelError::InvalidValue { field: "sandbox.checkpoint_capture" })))]

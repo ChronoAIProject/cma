@@ -122,6 +122,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         self.publish_capture_change(next, at)
     }
 
+    // formal: open — Prove the retained claim read and replacement frame around the checked renewal decision.
     pub fn renew_checkpoint_capture(
         &mut self,
         holder: &str,
@@ -131,13 +132,14 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     ) -> Result<(), SandboxModelError> {
         let capture = self.require_checkpoint_capture_claim(holder, fence, &at)?;
         let lease = capture.work.lease.as_ref().ok_or_else(invalid_capture)?;
-        if self.status != SandboxStatus::Active
-            || capture.phase != SandboxCheckpointCapturePhase::Capture
-            || at < self.updated_at
-            || at >= lease.expires_at
-            || lease_expires_at <= lease.expires_at
-            || cma_types::seconds_from_rfc3339(&lease_expires_at).is_none()
-        {
+        if !crate::checkpoint_capture_records::checkpoint_writer_can_renew(
+            self.status,
+            capture.phase,
+            &self.updated_at,
+            lease,
+            &at,
+            &lease_expires_at,
+        ) {
             return Err(invalid_capture());
         }
         let mut next = self.clone();

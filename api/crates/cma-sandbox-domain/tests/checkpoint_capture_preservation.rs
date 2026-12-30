@@ -161,3 +161,30 @@ fn checkpoint_writer_lease_uses_exact_expiry_and_retries() {
     assert_eq!(work.claim("reader".into(), "d", "e".into()), refusal);
     assert_eq!(work, exhausted);
 }
+
+#[test]
+fn checkpoint_renewal_refuses_at_expiry_and_requires_later_valid_time() {
+    use cma_sandbox_domain::checkpoint_capture_records::checkpoint_writer_can_renew;
+    use cma_sandbox_domain::status::SandboxStatus;
+
+    let updated = "2026-01-01T00:00:04Z";
+    let lease = SandboxWorkLease {
+        holder: "worker".into(),
+        fence: 1,
+        expires_at: "2026-01-01T00:00:06Z".into(),
+    };
+    let renewed = "2026-01-01T00:00:07Z";
+    let admission = |status, phase, at, expires_at| {
+        checkpoint_writer_can_renew(status, phase, updated, &lease, at, expires_at)
+    };
+    use SandboxCheckpointCapturePhase::{Capture, ResumeWriters};
+    use SandboxStatus::{Active, Paused};
+    assert!(admission(Active, Capture, updated, renewed));
+    assert!(admission(Active, Capture, "2026-01-01T00:00:05Z", renewed));
+    assert!(!admission(Active, Capture, "2026-01-01T00:00:03Z", renewed));
+    assert!(!admission(Active, Capture, &lease.expires_at, renewed));
+    assert!(!admission(Active, Capture, updated, &lease.expires_at));
+    assert!(!admission(Active, Capture, updated, "invalid"));
+    assert!(!admission(Paused, Capture, updated, renewed));
+    assert!(!admission(Active, ResumeWriters, updated, renewed));
+}

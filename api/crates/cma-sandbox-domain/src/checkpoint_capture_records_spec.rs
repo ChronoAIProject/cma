@@ -1,3 +1,4 @@
+use cma_types::clock::utc_text_result;
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::encode_utf8;
 use crate::runtime_binding::exact_runtime_binding_fields;
@@ -109,6 +110,19 @@ pub open spec fn checkpoint_work_retry_rule(
             && field@ == "sandbox.checkpoint_capture"@ && checkpoint_work_fields(after) == checkpoint_work_fields(before),
         _ => false,
     }
+}
+
+
+pub open spec fn checkpoint_writer_renewal_rule(
+    status: SandboxStatus, phase: SandboxCheckpointCapturePhase,
+    updated_at: &str, lease: &SandboxWorkLease, at: &str, replacement: &str, allowed: bool,
+) -> bool {
+    let expiry = encode_utf8(lease.expires_at@);
+    allowed == (status is Active && phase is Capture
+        && !strict_byte_order(at.spec_bytes(), updated_at.spec_bytes())
+        && strict_byte_order(at.spec_bytes(), expiry)
+        && strict_byte_order(expiry, replacement.spec_bytes())
+        && exists |parsed: u64| #[trigger] utc_text_result(replacement, Some(parsed)))
 }
 
 } // verus!
