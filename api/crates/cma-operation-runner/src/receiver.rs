@@ -11,6 +11,67 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+/// Rule — Decode a replacement dispatch only during execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_dispatch_read_result(phase, result)))]
+pub fn revive_dispatch_read(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::Executing)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviveReceiverRead<D> {
+    VerifyDispatch(D),
+    IdleReopen,
+    NoReceiver,
+}
+
+/// Rule — A decoded dispatch takes precedence and requires binding verification.
+/// Only an allocation with no dispatch may try idle reopen.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_receiver_read_result(dispatch, allocation, result)))]
+pub fn revive_receiver_read<D>(dispatch: Option<D>, allocation: bool) -> ReviveReceiverRead<D> {
+    match dispatch {
+        Some(dispatch) => ReviveReceiverRead::VerifyDispatch(dispatch),
+        None if allocation => ReviveReceiverRead::IdleReopen,
+        None => ReviveReceiverRead::NoReceiver,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleReopenRead<T> {
+    pub target: T,
+    pub verify_binding_first: bool,
+}
+
+/// Rule — Recheck the admitted operation for every eligible target.
+/// A missing or changed prior boot requires a bound receiver read first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_idle_reopen_read_result(target, previous_boot, observed_boot, result)))]
+pub fn idle_reopen_read<T>(
+    target: Option<T>,
+    previous_boot: Option<&str>,
+    observed_boot: &str,
+) -> Option<IdleReopenRead<T>> {
+    let target = target?;
+    let verify_binding_first = match previous_boot {
+        Some(boot) => boot != observed_boot,
+        None => true,
+    };
+    Some(IdleReopenRead {
+        target,
+        verify_binding_first,
+    })
+}
+
+/// Rule — A fresh observation must keep the same operation context and may only extend the lease expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_operation_renewal_result(observed, expected, context_matches, result)))]
+pub fn receiver_operation_renews(
+    observed: &ActiveOpLease,
+    expected: &ActiveOpLease,
+    context_matches: bool,
+) -> bool {
+    context_matches && observed.renews(expected)
+}
+
 /// Rule — Only the exact live Revive lease and its accepted receipt may reopen the retained receiver.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idle_reopen_receipt_result(status, stored, requested, receipt_parent, parent, owner_match, operation_id, result)))]
 pub fn idle_reopen_receipt_matches(

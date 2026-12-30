@@ -2,18 +2,19 @@ use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, anchored_receiver_generation_matches,
     cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
     drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
-    idle_reopen_receipt_matches, image_update_grant_generation_matches, image_update_home_eligible,
-    image_update_receiver_plan, image_update_replacement_generation, matches_revive_replacement,
-    original_receiver_launch_is_absent, provisioning_create, provisioning_readback,
-    receiver_challenge_admission, receiver_custody_retry, receiver_grant_matches,
-    receiver_native_claim_matches, receiver_operation_expiry, receiver_readback_plan,
-    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
-    DrainCause, DrainRevocation, HandoffFailure, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
-    PresentReceiver, ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
-    ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
-    TakeoverTarget, RETRIES_PER_PASS,
+    idle_reopen_read, idle_reopen_receipt_matches, image_update_grant_generation_matches,
+    image_update_home_eligible, image_update_receiver_plan, image_update_replacement_generation,
+    matches_revive_replacement, original_receiver_launch_is_absent, provisioning_create,
+    provisioning_readback, receiver_challenge_admission, receiver_custody_retry,
+    receiver_grant_matches, receiver_native_claim_matches, receiver_operation_expiry,
+    receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms, receiver_retry_batch,
+    receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action,
+    revive_dispatch_read, revive_receiver_read, takeover_read, ChallengeAdmission, DrainCause,
+    DrainRevocation, HandoffFailure, IdleReopenRead, ImageUpdateLaunchRead,
+    ImageUpdateReceiverPlan, PresentReceiver, ReceiverChallenge, ReceiverClaimIdentity,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim,
+    ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
+    ReviveReceiverRead, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -902,4 +903,66 @@ fn idle_reopen_pins_the_runtime_home_boot_and_both_generations() {
             7
         ));
     }
+}
+
+#[test]
+fn revive_dispatch_is_decoded_only_during_execution() {
+    assert!(revive_dispatch_read(OpExecPhase::Executing));
+    assert!(!revive_dispatch_read(OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn revive_dispatch_precedes_idle_allocation_reopen() {
+    for allocation in [false, true] {
+        assert_eq!(
+            revive_receiver_read(Some(12), allocation),
+            ReviveReceiverRead::VerifyDispatch(12)
+        );
+    }
+    assert_eq!(
+        revive_receiver_read::<u64>(None, true),
+        ReviveReceiverRead::IdleReopen
+    );
+    assert_eq!(
+        revive_receiver_read::<u64>(None, false),
+        ReviveReceiverRead::NoReceiver
+    );
+}
+
+#[test]
+fn idle_reopen_rechecks_on_new_or_missing_boot() {
+    for (previous_boot, verify_binding_first) in [
+        (Some("boot"), false),
+        (Some("other-boot"), true),
+        (None, true),
+    ] {
+        assert_eq!(
+            idle_reopen_read(Some(12), previous_boot, "boot"),
+            Some(IdleReopenRead {
+                target: 12,
+                verify_binding_first,
+            })
+        );
+        assert_eq!(idle_reopen_read::<u64>(None, previous_boot, "boot"), None);
+    }
+}
+
+#[test]
+fn revive_readback_requires_same_context_and_forward_lease() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let renewed = lease.renew(2_000).unwrap();
+    assert!(receiver_operation_renews(&lease, &lease, true));
+    assert!(receiver_operation_renews(&renewed, &lease, true));
+    assert!(!receiver_operation_renews(&lease, &renewed, true));
+    assert!(!receiver_operation_renews(&renewed, &lease, false));
+    let mut foreign = renewed.clone();
+    foreign.op_fence += 1;
+    assert!(!receiver_operation_renews(&foreign, &lease, true));
 }

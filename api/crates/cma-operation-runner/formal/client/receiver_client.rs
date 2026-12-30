@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    idle_reopen_read, IdleReopenRead, receiver_operation_renews, revive_dispatch_read, revive_receiver_read, ReviveReceiverRead,
     idle_reopen_binding_matches, idle_reopen_receipt_matches, receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
@@ -8,6 +9,59 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_revive_dispatch_read(phase: OpExecPhase) {
+    let rollback = revive_dispatch_read(OpExecPhase::FencingRollback);
+    assert(!rollback); // checks revive_dispatch_read_result with check_revive_dispatch_read in receiver_cases::revive_dispatch_is_decoded_only_during_execution
+    let executing = revive_dispatch_read(OpExecPhase::Executing);
+    assert(executing);
+    let read = revive_dispatch_read(phase);
+    assert(read == (phase is Executing));
+}
+
+pub fn check_revive_receiver_read(dispatch: Option<u64>, allocation: bool) {
+    let selected = revive_receiver_read(Some(12u64), true);
+    assert(selected == ReviveReceiverRead::VerifyDispatch(12u64)); // checks revive_receiver_read_result with check_revive_receiver_read in receiver_cases::revive_dispatch_precedes_idle_allocation_reopen
+    let absent = revive_receiver_read::<u64>(None, false);
+    assert(absent is NoReceiver);
+    let idle = revive_receiver_read::<u64>(None, true);
+    assert(idle is IdleReopen);
+    let result = revive_receiver_read(dispatch, allocation);
+    assert((result is VerifyDispatch) <==> dispatch is Some);
+    assert(result is VerifyDispatch ==> dispatch == Some(result->VerifyDispatch_0));
+    assert((result is IdleReopen) <==> dispatch is None && allocation);
+    assert((result is NoReceiver) <==> dispatch is None && !allocation);
+}
+
+pub fn check_revive_idle_reopen_read(target: Option<u64>, previous_boot: Option<&str>, observed_boot: &str) {
+    let same = idle_reopen_read(Some(12u64), Some("boot"), "boot");
+    assert(same == Some(IdleReopenRead { target: 12u64, verify_binding_first: false }));
+    let missing = idle_reopen_read(Some(12u64), None, "boot");
+    assert(missing == Some(IdleReopenRead { target: 12u64, verify_binding_first: true })); // checks revive_idle_reopen_read_result with check_revive_idle_reopen_read in receiver_cases::idle_reopen_rechecks_on_new_or_missing_boot
+    let absent = idle_reopen_read::<u64>(None, Some("boot"), "boot");
+    assert(absent is None);
+    let plan = idle_reopen_read(target, previous_boot, observed_boot);
+    assert((plan is Some) <==> target is Some);
+    assert(plan is Some ==> target == Some(plan->Some_0.target));
+    assert(plan is Some ==> (plan->Some_0.verify_binding_first <==> match previous_boot {
+        Some(boot) => boot@ != observed_boot@,
+        None => true,
+    }));
+}
+
+pub fn check_revive_operation_renewal(observed: &ActiveOpLease, expected: &ActiveOpLease, context_matches: bool) {
+    let foreign = receiver_operation_renews(expected, expected, false);
+    assert(!foreign); // checks revive_operation_renewal_result with check_revive_operation_renewal in receiver_cases::revive_readback_requires_same_context_and_forward_lease
+    let exact = receiver_operation_renews(expected, expected, true);
+    assert(exact);
+    let current = receiver_operation_renews(observed, expected, context_matches);
+    let ghost old = lease_facts(expected);
+    let ghost new = lease_facts(observed);
+    assert(current ==> context_matches && new.5 >= old.5 && new.0 == old.0 && new.1 == old.1
+        && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7);
+    assert(!current ==> !context_matches || new.5 < old.5 || new.0 != old.0 || new.1 != old.1
+        || new.2 != old.2 || new.3 != old.3 || new.4 != old.4 || new.6 != old.6 || new.7 != old.7);
+}
 
 pub fn check_idle_reopen_receipt(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
     receipt_parent: &str, parent: &str, owner_match: bool, operation_id: &str)

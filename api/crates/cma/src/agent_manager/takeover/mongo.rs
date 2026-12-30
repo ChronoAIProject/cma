@@ -6,7 +6,9 @@ use crate::sandbox::worker::{
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
 use cma_operation_runner::receiver::{
-    receiver_operation_expiry, receiver_remaining_ms, takeover_read, TakeoverRead, TakeoverTarget,
+    idle_reopen_read, receiver_operation_expiry, receiver_operation_renews, receiver_remaining_ms,
+    revive_dispatch_read, revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead,
+    TakeoverRead, TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -29,13 +31,14 @@ pub(crate) struct MongoOperationGrant {
     pub(crate) routing: DispatchRouting,
 }
 
+// formal: core — Compare the legacy context separately from the numbered lease. | receiver::receiver_operation_renews
 pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
-    persisted.lease.renews(&expected.lease)
-        && *persisted
-            == OperationContext {
-                lease: persisted.lease.clone(),
-                ..expected.clone()
-            }
+    let context_matches = *persisted
+        == OperationContext {
+            lease: persisted.lease.clone(),
+            ..expected.clone()
+        };
+    receiver_operation_renews(&persisted.lease, &expected.lease, context_matches)
 }
 
 impl MongoOperationGrant {
@@ -83,40 +86,43 @@ impl MongoOperationGrant {
             .and_then(|target| self.clamped_grant(scope, shard, target, ctx.lease.op_fence, until)))
     }
 
+    // formal: core — Apply the verified phase gate before BSON decoding, then execute the selected store read. | receiver::revive_receiver_read
     async fn observe_revive(
         &self,
         ctx: &OperationContext,
         row: &mongodb::bson::Document,
     ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
-        let dispatch = if ctx.lease.phase == OpExecPhase::Executing {
+        let dispatch = if revive_dispatch_read(ctx.lease.phase) {
             MongoSandboxStore::revive_dispatch_from_row(ctx, row)?
         } else {
             None
         };
-        if let Some(dispatch) = dispatch {
-            let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
-            let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
-                sandbox_id: ctx.sandbox_id.to_string(),
-                generation: ctx.runtime_generation,
-                boot_id: dispatch.boot_id.clone(),
-                home_identity: dispatch.home_identity.clone(),
-            };
-            if !MongoSandboxStore::bound_receiver_matches_row(row, ctx, &handle, &runtime)? {
-                return Ok(None);
+        let allocation = matches!(&ctx.quiescence_target, QuiescenceTarget::Allocation { .. });
+        match revive_receiver_read(dispatch, allocation) {
+            ReviveReceiverRead::VerifyDispatch(dispatch) => {
+                let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
+                let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
+                    sandbox_id: ctx.sandbox_id.to_string(),
+                    generation: ctx.runtime_generation,
+                    boot_id: dispatch.boot_id.clone(),
+                    home_identity: dispatch.home_identity.clone(),
+                };
+                if !MongoSandboxStore::bound_receiver_matches_row(row, ctx, &handle, &runtime)? {
+                    return Ok(None);
+                }
+                Ok(ReceiverTarget::revive_replacement(
+                    ctx,
+                    dispatch.runtime_id,
+                    dispatch.boot_id,
+                    dispatch.home_identity,
+                ))
             }
-            return Ok(ReceiverTarget::revive_replacement(
-                ctx,
-                dispatch.runtime_id,
-                dispatch.boot_id,
-                dispatch.home_identity,
-            ));
+            ReviveReceiverRead::IdleReopen => self.observe_idle_reopen(ctx).await,
+            ReviveReceiverRead::NoReceiver => Ok(None),
         }
-        if matches!(&ctx.quiescence_target, QuiescenceTarget::Allocation { .. }) {
-            return self.observe_idle_reopen(ctx).await;
-        }
-        Ok(None)
     }
 
+    // formal: core — Execute the binding read when required, then reload and compare the admitted operation. | receiver::idle_reopen_read
     async fn observe_idle_reopen(
         &self,
         ctx: &OperationContext,
@@ -127,29 +133,34 @@ impl MongoOperationGrant {
         let Some(parent) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
             return Ok(None);
         };
-        let target = ReceiverTarget::idle_reopen(ctx, &parent, &receipt);
-        if let Some(target) = &target {
-            if receipt.proof.expected_runtime.boot_id.as_deref()
-                != Some(receipt.proof.observed_boot.as_str())
-                && !self
-                    .store
-                    .bound_receiver_matches(ctx, &target.handle, &target.runtime)
-                    .await?
-            {
-                return Ok(None);
-            }
-        }
-        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        if target.is_none()
-            || !self
+        let Some(IdleReopenRead {
+            target,
+            verify_binding_first,
+        }) = idle_reopen_read(
+            ReceiverTarget::idle_reopen(ctx, &parent, &receipt),
+            receipt.proof.expected_runtime.boot_id.as_deref(),
+            &receipt.proof.observed_boot,
+        )
+        else {
+            return Ok(None);
+        };
+        if verify_binding_first
+            && !self
                 .store
-                .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+                .bound_receiver_matches(ctx, &target.handle, &target.runtime)
                 .await?
-                .is_some_and(|persisted| renews_operation(&persisted, ctx))
         {
             return Ok(None);
         }
-        Ok(target)
+
+        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        let admitted = self
+            .store
+            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
+            .await?;
+        Ok(admitted
+            .is_some_and(|persisted| renews_operation(&persisted, ctx))
+            .then_some(target))
     }
 
     // formal: core — Use the observed phase and server time to check the lease before reading a refusal or granting custody. | receiver::receiver_operation_expiry

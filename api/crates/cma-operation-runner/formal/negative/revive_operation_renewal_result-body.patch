@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -71,3 +71,3 @@
+ ) -> bool {
+-    context_matches && observed.renews(expected)
++    observed.renews(expected)
+ }

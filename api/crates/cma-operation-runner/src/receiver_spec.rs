@@ -2,6 +2,42 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> bool {
+    read <==> phase is Executing
+}
+
+pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, allocation: bool,
+    plan: ReviveReceiverRead<D>) -> bool {
+    match plan {
+        ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
+        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
+        ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,
+    }
+}
+
+pub open spec fn revive_idle_reopen_read_result<T>(target: Option<T>, previous_boot: Option<&str>,
+    observed_boot: &str, plan: Option<IdleReopenRead<T>>) -> bool {
+    match plan {
+        None => target is None,
+        Some(read) => {
+            let same_boot = match previous_boot {
+                Some(boot) => boot@ == observed_boot@,
+                None => false,
+            };
+            target == Some(read.target) && (read.verify_binding_first <==> !same_boot)
+        }
+    }
+}
+
+pub open spec fn revive_operation_renewal_result(observed: &ActiveOpLease, expected: &ActiveOpLease,
+    context_matches: bool, admitted: bool) -> bool {
+    let old = lease_facts(expected);
+    let new = lease_facts(observed);
+    let same_identity = (new.0, new.1, new.2, new.3, new.4, new.6, new.7)
+        == (old.0, old.1, old.2, old.3, old.4, old.6, old.7);
+    admitted <==> context_matches && same_identity && old.5 <= new.5
+}
+
 pub open spec fn idle_reopen_receipt_result(status: SandboxStatus, stored: Option<&ActiveOpLease>,
     requested: &ActiveOpLease, receipt_parent: &str, parent: &str, owner_match: bool,
     operation_id: &str, result: bool) -> bool {

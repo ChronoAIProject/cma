@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -37,3 +37,4 @@
+         == (old.0, old.1, old.2, old.3, old.4, old.6, old.7);
+-    admitted <==> context_matches && same_identity && old.5 <= new.5
++    (admitted ==> same_identity && old.5 <= new.5)
++        && (context_matches && same_identity && old.5 <= new.5 ==> admitted)
+ }

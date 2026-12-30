@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -26,3 +26,3 @@
+             };
+-            target == Some(read.target) && (read.verify_binding_first <==> !same_boot)
++            target == Some(read.target) && (read.verify_binding_first ==> !same_boot)
+         }
