@@ -145,6 +145,19 @@ pub open spec fn heredoc_terminator_rule(
     }
 }
 
+pub open spec fn complete_heredoc_pair(lines: Seq<HeredocLine<'_>>, start: int, end: int) -> bool {
+    match lines[start].declaration {
+        None => false,
+        Some((delimiter, strip_tabs)) =>
+            heredoc_terminator_rule(lines[end].text, delimiter, strip_tabs, true),
+    }
+}
+
+pub open spec fn complete_heredoc_rule(lines: &[HeredocLine<'_>], result: bool) -> bool {
+    result <==> exists|start: int, end: int|
+        0 <= start < end < lines@.len() && #[trigger] complete_heredoc_pair(lines@, start, end)
+}
+
 pub open spec fn image_name_byte(byte: u8) -> bool {
     alphanumeric(byte) || byte == b'.' || byte == b'_' || byte == b'-' || byte == b'/' || byte == b':'
 }

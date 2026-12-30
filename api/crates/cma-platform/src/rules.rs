@@ -305,6 +305,48 @@ pub fn matches_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: boo
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct HeredocLine<'a> {
+    pub text: &'a [u8],
+    pub declaration: Option<(&'a [u8], bool)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures complete_heredoc_rule(lines, result)))]
+pub fn contains_heredoc_pair(lines: &[HeredocLine<'_>]) -> bool {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= lines.len(),
+            forall|i: int, j: int| 0 <= i < start && i < j < lines.len()
+                ==> !(#[trigger] complete_heredoc_pair(lines@, i, j)),
+        decreases lines.len() - start,
+    ))]
+    while start < lines.len() {
+        if let Some((delimiter, strip_tabs)) = lines[start].declaration {
+            let mut end = start + 1;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant start < end <= lines.len(),
+                    lines@[start as int].declaration == Some((delimiter, strip_tabs)),
+                    forall|i: int,j: int| 0 <= i < start && i < j < lines.len()
+                        ==> !(#[trigger] complete_heredoc_pair(lines@, i, j)),
+                    forall|j: int| start < j < end
+                        ==> !(#[trigger] complete_heredoc_pair(lines@, start as int, j)),
+                decreases lines.len() - end,
+            ))]
+            while end < lines.len() {
+                if matches_heredoc_terminator(lines[end].text, delimiter, strip_tabs) {
+                    proof! {
+                        assert(complete_heredoc_pair(lines@, start as int, end as int));
+                    }
+                    return true;
+                }
+                end += 1;
+            }
+        }
+        start += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_image_rule(value.spec_bytes(), result)))]
 pub fn valid_runtime_image(value: &str) -> bool {
     let bytes = value.as_bytes();

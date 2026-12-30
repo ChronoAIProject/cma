@@ -1,9 +1,9 @@
 use super::{ProfileError, ProfileVisibility};
 pub(super) use crate::rules::MAX_COMMAND_BYTES;
 use crate::rules::{
-    classify_profile_command, first_heredoc_marker, heredoc_delimiter_bounds,
-    matches_heredoc_terminator, require_internal_profile_privacy, require_profile_command,
-    ProfileCommandKind,
+    classify_profile_command, contains_heredoc_pair, first_heredoc_marker,
+    heredoc_delimiter_bounds, require_internal_profile_privacy, require_profile_command,
+    HeredocLine, ProfileCommandKind,
 };
 
 // Open proof — Bind the line and token observations in contains_complete_heredoc to the byte classification and command admission rules.
@@ -30,29 +30,29 @@ pub(super) fn validate_internal_visibility(
     )
 }
 
-// Open proof — Prove delimiter extraction and matching after std::str line and whitespace splitting.
+// Open proof — Bind Rust's str::lines (including CRLF) and the token projection to the proved ordered line-pair search.
 fn contains_complete_heredoc(command: &str) -> bool {
-    let lines: Vec<_> = command.lines().collect();
-    lines.iter().enumerate().any(|(line_index, line)| {
-        let Some(marker_index) = first_heredoc_marker(line.as_bytes()) else {
-            return false;
-        };
-        let mut declaration = line[marker_index + 2..].trim_start();
-        let strip_tabs = declaration.starts_with('-');
-        if strip_tabs {
-            declaration = declaration[1..].trim_start();
-        }
-        let Some(raw_delimiter) = declaration.split_ascii_whitespace().next() else {
-            return false;
-        };
-        let bytes = raw_delimiter.as_bytes();
-        let (start, end) = heredoc_delimiter_bounds(bytes);
-        let delimiter = &bytes[start..end];
-        !delimiter.is_empty()
-            && lines[line_index + 1..]
-                .iter()
-                .any(|line| matches_heredoc_terminator(line.as_bytes(), delimiter, strip_tabs))
-    })
+    let lines: Vec<_> = command
+        .lines()
+        .map(|line| HeredocLine {
+            text: line.as_bytes(),
+            declaration: heredoc_declaration(line),
+        })
+        .collect();
+    contains_heredoc_pair(&lines)
+}
+
+// Open proof — Bind the Unicode trim_start and split_ascii_whitespace results to the verified marker and token bounds.
+fn heredoc_declaration(line: &str) -> Option<(&[u8], bool)> {
+    let marker = first_heredoc_marker(line.as_bytes())?;
+    let declaration = line[marker + 2..].trim_start();
+    let (declaration, strip_tabs) = match declaration.strip_prefix('-') {
+        Some(indented) => (indented.trim_start(), true),
+        None => (declaration, false),
+    };
+    let token = declaration.split_ascii_whitespace().next()?.as_bytes();
+    let (start, end) = heredoc_delimiter_bounds(token);
+    Some((&token[start..end], strip_tabs))
 }
 
 // formal: core — Validate the workspace name's original bytes and convert refusal to the historical field error. | rules::workspace_name

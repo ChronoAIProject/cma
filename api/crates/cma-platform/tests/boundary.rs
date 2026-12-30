@@ -523,6 +523,7 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
         "cat <<'END' > data\r\nbody\r\nEND\r\n".into(),
         "cat <<-\u{2003}\"END\"\n\tbody\n\tEND".into(),
         "cat <<\u{2003}END\nbody\nEND".into(),
+        "cat <<MISSING\ncat <<LATER\nLATER".into(),
         "cat <<'\n'".into(),
     ] {
         assert_eq!(validate_command(&command), Ok(()), "{command:?}");

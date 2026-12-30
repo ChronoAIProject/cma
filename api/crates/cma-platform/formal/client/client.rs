@@ -104,6 +104,30 @@ pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool)
     assert(result && !strip_tabs ==> delimiter@.len() == line@.len());
 }
 
+pub fn check_complete_heredoc_pair(lines: &[HeredocLine<'_>]) {
+    let token: &[u8] = &[b'X'; 1];
+    let marker: &[u8] = &[b'<'; 2];
+    assert(token@ =~= seq![b'X']);
+    let reversed: &[HeredocLine<'_>] = &[
+        HeredocLine { text: token, declaration: None },
+        HeredocLine { text: marker, declaration: Some((token, false)) },
+    ];
+    assert(reversed@.len() == 2 && reversed@[0].declaration is None);
+    let no_following_line = contains_heredoc_pair(reversed);
+    assert(!no_following_line); // checks complete_heredoc_rule with check_complete_heredoc_pair in profile_commands_preserve_byte_and_heredoc_boundaries
+    let ordered: &[HeredocLine<'_>] = &[
+        HeredocLine { text: marker, declaration: Some((token, false)) },
+        HeredocLine { text: token, declaration: None },
+    ];
+    assert(ordered@.len() == 2 && ordered@[0].declaration == Some((token, false)));
+    assert(ordered@[1].text == token && token@[0] == b'X');
+    assert(complete_heredoc_pair(ordered@, 0, 1));
+    let finished = contains_heredoc_pair(ordered);
+    assert(finished);
+    let result = contains_heredoc_pair(lines);
+    assert(result ==> lines@.len() >= 2);
+}
+
 pub fn check_runtime_image_syntax(valid: &str, uppercase: &str, sample: &str)
     requires
         valid.spec_bytes() =~= seq![b'm', b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']
