@@ -256,8 +256,7 @@ impl<P: ReadPort> ResponseReader<P> {
         self.response_window(agent, turn_sequence, true, None).await
     }
 
-    // formal: blocked — MongoDB ClientSession and the async certified Log port execute
-    // the plan from segment_response_window::rules::{binding_matches,response_window_plan,response_window_end,response_window_witness}.
+    // formal: blocked — MongoDB ClientSession and the async certified Log port execute the proved window decisions. | segment_response_window::rules::binding_matches | segment_response_window::rules::response_window_plan | segment_response_window::rules::response_window_end | segment_response_window::rules::response_window_witness
     async fn response_window(
         &self,
         agent: &Agent,
