@@ -124,24 +124,15 @@ pub fn projection_step(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct SourceScope<'a> {
-    pub owner: &'a str,
-    pub sandbox: &'a str,
-    pub revision: u64,
-}
-
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    projection_decision_rule(stream, capture, source, projected, result)
+    projection_decision_rule(in_scope, source, projected, result)
 ))]
 pub fn projection_decision(
-    stream: StreamScope<'_>,
-    capture: SourceScope<'_>,
+    in_scope: bool,
     source: ProjectionSource,
     projected: Option<u64>,
 ) -> Result<ProjectionStep, EvidenceError> {
-    if !stream_contains_capture(stream, capture.owner, capture.sandbox, capture.revision) {
+    if !in_scope {
         return Err(EvidenceError::Corrupt);
     }
     Ok(projection_step(source, projected))

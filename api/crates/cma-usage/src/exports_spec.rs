@@ -44,7 +44,7 @@ pub use usage_export::measured_rules::{
 pub use usage_export::allocated_projection_rules::{
     capture_index_matches, outbox_fields, projection_decision, projection_step,
     stream_contains_capture, CaptureIdentity, CaptureIndex, EventScope, ProjectionSource,
-    ProjectionStep, SourceScope, StreamScope,
+    ProjectionStep, StreamScope,
 };
 
 pub use usage_export::inventory::{

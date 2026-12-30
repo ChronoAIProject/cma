@@ -1,7 +1,7 @@
 use cma_usage::{
     capture_index_matches, outbox_fields, projection_decision, projection_step, stream_contains_capture,
     usage_export::EvidenceError, CaptureIdentity, CaptureIndex, EventScope, ProjectionSource,
-    ProjectionStep, SourceScope, StreamScope,
+    ProjectionStep, StreamScope,
 };
 use vstd::prelude::*;
 
@@ -53,18 +53,14 @@ fn check_projection_step() {
 }
 
 fn check_projection_decision() {
-    let stream = StreamScope {
-        owner: "owner", sandbox: "sandbox", first_revision: 8, last_revision: 11,
-    };
-    let capture = SourceScope { owner: "owner", sandbox: "sandbox", revision: 11 };
     let source = ProjectionSource {
         gap: true, started_at: 59, ended_at: 121, running: true, disk_gib: 8,
         runtime_id: false, runtime_generation: true, home_id: true, home_generation: false,
         previous_revision: Some(8),
     };
-    let valid = projection_decision(stream, capture, source, None);
+    let valid = projection_decision(true, source, None);
     assert(valid matches Ok(ProjectionStep::Hold(reason)) && reason@ == "source_gap"@); // checks projection_decision_rule as export_projection_decision with check_projection_decision in usage_compatibility::allocated_projection::allocated_projection_keeps_custody_and_hold_order
-    let outside = projection_decision(stream, SourceScope { revision: 12, ..capture }, source, None);
+    let outside = projection_decision(false, source, None);
     assert(outside == Err(EvidenceError::Corrupt));
 }
 

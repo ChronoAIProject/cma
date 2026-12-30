@@ -1,6 +1,6 @@
 --- a/src/usage_export/allocated_projection_rules.rs
 +++ b/src/usage_export/allocated_projection_rules.rs
-@@ -146,3 +146,3 @@
+@@ -137,3 +137,3 @@
      }
 -    Ok(projection_step(source, projected))
 +    Ok(ProjectionStep::Wait)

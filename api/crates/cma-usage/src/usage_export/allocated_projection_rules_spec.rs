@@ -51,26 +51,14 @@ pub open spec fn projection_step_rule(
 }
 
 pub open spec fn projection_decision_rule(
-    stream: StreamScope<'_>,
-    capture: SourceScope<'_>,
+    in_scope: bool,
     source: ProjectionSource,
     projected: Option<u64>,
     result: Result<ProjectionStep, EvidenceError>,
 ) -> bool {
     match result {
-        Ok(step) => {
-            &&& stream.owner.spec_bytes() == capture.owner.spec_bytes()
-            &&& stream.sandbox.spec_bytes() == capture.sandbox.spec_bytes()
-            &&& stream.first_revision <= capture.revision <= stream.last_revision
-            &&& projection_step_rule(source, projected, step)
-        },
-        Err(error) => {
-            &&& error is Corrupt
-            &&& (stream.owner.spec_bytes() != capture.owner.spec_bytes()
-                || stream.sandbox.spec_bytes() != capture.sandbox.spec_bytes()
-                || capture.revision < stream.first_revision
-                || capture.revision > stream.last_revision)
-        },
+        Ok(step) => in_scope && projection_step_rule(source, projected, step),
+        Err(error) => error is Corrupt && !in_scope,
     }
 }
 

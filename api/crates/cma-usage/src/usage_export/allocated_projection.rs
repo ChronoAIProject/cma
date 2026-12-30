@@ -2,8 +2,8 @@
 
 use super::{
     allocated_projection_rules::{
-        capture_index_matches, outbox_fields, projection_decision, CaptureIdentity, CaptureIndex,
-        EventScope, ProjectionSource, SourceScope, StreamScope,
+        capture_index_matches, outbox_fields, projection_decision, stream_contains_capture,
+        CaptureIdentity, CaptureIndex, EventScope, ProjectionSource, StreamScope,
     },
     completeness_rules::retained_text_matches,
     records::{decode, hash, Captured, Stream},
@@ -47,18 +47,19 @@ pub fn decide_projection(
     capture: &Captured,
 ) -> Result<ProjectionStep, EvidenceError> {
     let source = &capture.source;
-    projection_decision(
+    let in_scope = stream_contains_capture(
         StreamScope {
             owner: &stream.owner,
             sandbox: &stream.sandbox_id,
             first_revision: stream.first_revision,
             last_revision: stream.last_revision,
         },
-        SourceScope {
-            owner: source.owner.as_str(),
-            sandbox: source.sandbox_id.as_str(),
-            revision: source.revision,
-        },
+        source.owner.as_str(),
+        source.sandbox_id.as_str(),
+        source.revision,
+    );
+    projection_decision(
+        in_scope,
         ProjectionSource {
             gap: capture.source_gap,
             started_at: source.started_at,

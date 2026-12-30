@@ -1,6 +1,6 @@
 --- a/src/usage_export/allocated_projection_rules_spec.rs
 +++ b/src/usage_export/allocated_projection_rules_spec.rs
-@@ -94,3 +94,2 @@
+@@ -82,3 +82,2 @@
              &&& fields.sequence as int == previous as int + 1
 -            &&& fields.format == 1
              &&& fields.charge_disposition@ == "nonbillable_shadow"@

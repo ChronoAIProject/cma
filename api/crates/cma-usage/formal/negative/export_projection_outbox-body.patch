@@ -1,6 +1,6 @@
 --- a/src/usage_export/allocated_projection_rules.rs
 +++ b/src/usage_export/allocated_projection_rules.rs
-@@ -188,3 +188,3 @@
+@@ -179,3 +179,3 @@
          sequence,
 -        format: 1,
 +        format: 2,
