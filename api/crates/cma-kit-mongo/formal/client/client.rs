@@ -22,6 +22,7 @@ include!("migration_client.rs");
 include!("read_consumption_client.rs");
 include!("point_read_client.rs");
 include!("presence_probe_client.rs");
+include!("private_artifact_client.rs");
 include!("retry_session_client.rs");
 
 verus! {
@@ -257,5 +258,3 @@ verus! {
         assert(!transaction_server_supported(true, None, None, Ok(())));
     }
 }
-
-mod private_artifact_client;
