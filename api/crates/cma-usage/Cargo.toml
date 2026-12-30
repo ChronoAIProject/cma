@@ -128,6 +128,28 @@ items = ["report_row", "report_row::row_document_with_status", "report_row::row_
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Apply ordinary report reuse and reservation rules."
+items = [
+    "report_admission_rules", "report_admission_rules::AdmissionBudget",
+    "report_admission_rules::AdmissionBudget::global_bytes", "report_admission_rules::AdmissionBudget::queue",
+    "report_admission_rules::AdmissionBudget::report_bytes", "report_admission_rules::AdmissionBudget::tenant_bytes",
+    "report_admission_rules::ReportRead", "report_admission_rules::ReportRead::ById",
+    "report_admission_rules::ReportRead::ByQuery", "report_admission_rules::ReportReuse",
+    "report_admission_rules::ReportReuse::Expired", "report_admission_rules::ReportReuse::Reuse",
+    "report_admission_rules::ReportReuse::Unavailable", "report_admission_rules::report_reuse",
+    "report_admission_rules::report_admission_room",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authorize and verify owner allocation pages against the retained ranking."
+items = [
+    "report_owner_allocation", "report_owner_allocation::owner_allocation_access",
+    "report_owner_allocation::verify_allocation_coverage", "report_owner_allocation::verify_allocation_page",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare report worker claims, live lease fences and bounded first-generation deferrals."
 items = [
     "report_work_lease", "report_work_lease::CLAIM_SECONDS", "report_work_lease::PressureRetry",
