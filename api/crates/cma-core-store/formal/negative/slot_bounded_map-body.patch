@@ -1,7 +1,7 @@
 --- a/src/agent_log_storage/rollout_slots/rules.rs
 +++ b/src/agent_log_storage/rollout_slots/rules.rs
-@@ -179,3 +179,3 @@
+@@ -191,3 +191,3 @@
          expiry_field: "expires_at",
 -        minimum: "$min",
 +        minimum: "$max",
-         proposed,
+         proposed: slot.expires_at,

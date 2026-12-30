@@ -1,26 +1,17 @@
 //! MongoDB writes for the durable Agent log preparation slots.
 
+use super::{encode_gate_fence, AGENT_LOG_GATES};
 use mongodb::{
-    bson::{self, doc, Binary, DateTime, Document},
+    bson::{self, doc, DateTime, Document},
     options::ReturnDocument,
     results::UpdateResult,
     ClientSession, Database,
 };
-use serde::{Deserialize, Serialize};
-
-use super::{encode_gate_fence, AGENT_LOG_GATES};
 
 #[doc(hidden)]
 pub mod rules;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Slot {
-    pub holder: String,
-    pub fingerprint: Binary,
-    pub fence: i64,
-    pub expires_at: DateTime,
-}
+pub type Slot = rules::Slot<mongodb::bson::Binary, DateTime>;
 
 pub struct SlotClaim<'a> {
     pub gate: &'a str,
@@ -45,10 +36,9 @@ impl SlotClaim<'_> {
             self.gate,
             self.revision,
             self.admission_fence,
-            self.slot.expires_at,
+            self.slot,
             self.replaced_expiry,
             self.slots,
-            self.slot.fence,
         );
         let (future, proposed) = plan.future;
         let mut conditions = vec![doc! { future: [proposed, plan.now] }];
@@ -58,7 +48,7 @@ impl SlotClaim<'_> {
         let mut filter = encode_gate_fence(&plan.gate);
         filter.insert(plan.expression, doc! { (plan.conjunction): conditions });
         let source = doc! { (plan.literal): bson::serialize_to_bson(plan.slots)? };
-        let slots = bounded_slots(source.into(), self.slot);
+        let slots = bounded_slots(source.into(), plan.slot);
         Ok((
             filter,
             vec![doc! { (plan.set): {
@@ -92,7 +82,7 @@ pub fn renewal_documents(
     current: &Slot,
     renewed: &Slot,
 ) -> bson::error::Result<(Document, Vec<Document>)> {
-    let plan = rules::renewal(gate, current, current.expires_at, renewed.expires_at);
+    let plan = rules::renewal(gate, current, renewed);
     let (id, gate) = plan.identity;
     let (version, format) = plan.format;
     let (live, expires) = plan.live;
@@ -109,7 +99,7 @@ pub fn renewal_documents(
             ] },
         },
         vec![
-            doc! { (plan.set): { (plan.slots): bounded_slots(plan.existing_slots.into(), renewed) } },
+            doc! { (plan.set): { (plan.slots): bounded_slots(plan.existing_slots.into(), plan.renewed) } },
         ],
     ))
 }
@@ -137,7 +127,7 @@ pub async fn write_renewal(
 /// Remove the exact lease only while it is live at the database.
 // formal: core — Preserve the exact lease filter and holder/fence removal selector. | BSON | Encode the supplied plan. | rules::consumption
 pub fn consumption_documents(gate: &str, slot: &Slot) -> bson::error::Result<(Document, Document)> {
-    let plan = rules::consumption(gate, slot, slot.expires_at, &slot.holder, slot.fence);
+    let plan = rules::consumption(gate, slot);
     let (id, identity) = plan.identity;
     let (version, format) = plan.format;
     let (live, expiry) = plan.live;
@@ -174,7 +164,7 @@ pub async fn write_consumption(
 // Every slot constant is literal: request keys are data, never pipeline expressions.
 // formal: core — Encode the original per-fence minimum with database time. | BSON | Encode the supplied plan. | rules::bounded
 fn bounded_slots(input: bson::Bson, slot: &Slot) -> Document {
-    let plan = rules::bounded(input, slot.fence, slot.expires_at);
+    let plan = rules::bounded(input, slot);
     let cap = encode_lease_cap(&plan.cap);
     doc! { (plan.map): {
         (plan.input_field): plan.input, (plan.as_field): plan.alias,

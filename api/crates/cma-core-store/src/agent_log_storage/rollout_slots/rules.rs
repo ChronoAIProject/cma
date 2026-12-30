@@ -8,6 +8,17 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct Slot<Fingerprint, Expiry> {
+    pub holder: String,
+    pub fingerprint: Fingerprint,
+    pub fence: i64,
+    pub expires_at: Expiry,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LeaseCap {
     pub add: &'static str,
     pub now: &'static str,
@@ -15,7 +26,7 @@ pub struct LeaseCap {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Claim<'a, T, Rows> {
+pub struct Claim<'a, Fingerprint, T, Rows> {
     pub gate: GateFence<'a>,
     pub expression: &'static str,
     pub conjunction: &'static str,
@@ -26,25 +37,24 @@ pub struct Claim<'a, T, Rows> {
     pub slots_field: &'static str,
     pub literal: &'static str,
     pub slots: Rows,
+    pub slot: &'a Slot<Fingerprint, T>,
     pub new_fence: i64,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_claim_plan(gate, revision, admission, slot_expiry, replaced, slots, new_fence, plan)))]
-#[allow(clippy::too_many_arguments)]
-pub fn claim<T, Rows>(
-    gate: &str,
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_claim_plan(gate, revision, admission, slot, replaced, slots, plan)))]
+pub fn claim<'a, Fingerprint, T: Copy, Rows>(
+    gate: &'a str,
     revision: i64,
     admission: i64,
-    slot_expiry: T,
+    slot: &'a Slot<Fingerprint, T>,
     replaced: Option<T>,
     slots: Rows,
-    new_fence: i64,
-) -> Claim<'_, T, Rows> {
+) -> Claim<'a, Fingerprint, T, Rows> {
     Claim {
         gate: gate_replacement(gate, revision, admission),
         expression: "$expr",
         conjunction: "$and",
-        future: ("$gt", slot_expiry),
+        future: ("$gt", slot.expires_at),
         expired: match replaced {
             Some(expiry) => Some(("$lte", expiry)),
             None => None,
@@ -54,17 +64,19 @@ pub fn claim<T, Rows>(
         slots_field: "slots",
         literal: "$literal",
         slots,
-        new_fence,
+        slot,
+        new_fence: slot.fence,
     }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Renewal<'a, T, Slot> {
+pub struct Renewal<'a, Fingerprint, T> {
     pub identity: (&'static str, &'a str),
     pub format: (&'static str, i64),
     pub slots: &'static str,
     pub membership: &'static str,
-    pub incumbent: Slot,
+    pub incumbent: &'a Slot<Fingerprint, T>,
+    pub renewed: &'a Slot<Fingerprint, T>,
     pub expression: &'static str,
     pub conjunction: &'static str,
     pub live: (&'static str, T),
@@ -75,23 +87,23 @@ pub struct Renewal<'a, T, Slot> {
     pub existing_slots: &'static str,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_renewal_plan(gate, incumbent, expiry, renewed, plan)))]
-pub fn renewal<T, Slot>(
-    gate: &str,
-    incumbent: Slot,
-    expiry: T,
-    renewed: T,
-) -> Renewal<'_, T, Slot> {
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_renewal_plan(gate, incumbent, renewed, plan)))]
+pub fn renewal<'a, Fingerprint, T: Copy>(
+    gate: &'a str,
+    incumbent: &'a Slot<Fingerprint, T>,
+    renewed: &'a Slot<Fingerprint, T>,
+) -> Renewal<'a, Fingerprint, T> {
     Renewal {
         identity: ("_id", gate),
         format: ("format_version", 1),
         slots: "slots",
         membership: "$elemMatch",
         incumbent,
+        renewed,
         expression: "$expr",
         conjunction: "$and",
-        live: ("$gt", expiry),
-        later: ("$gte", renewed),
+        live: ("$gt", incumbent.expires_at),
+        later: ("$gte", renewed.expires_at),
         within: "$lte",
         cap: LeaseCap {
             add: "$add",
@@ -104,12 +116,12 @@ pub fn renewal<T, Slot>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Consumption<'a, T, Slot> {
+pub struct Consumption<'a, Fingerprint, T> {
     pub identity: (&'static str, &'a str),
     pub format: (&'static str, i64),
     pub slots: &'static str,
     pub membership: &'static str,
-    pub incumbent: Slot,
+    pub incumbent: &'a Slot<Fingerprint, T>,
     pub expression: &'static str,
     pub live: (&'static str, T),
     pub now: &'static str,
@@ -118,14 +130,11 @@ pub struct Consumption<'a, T, Slot> {
     pub fence: (&'static str, i64),
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_consumption_plan(gate, incumbent, expiry, holder, fence, plan)))]
-pub fn consumption<'a, T, Slot>(
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_consumption_plan(gate, incumbent, plan)))]
+pub fn consumption<'a, Fingerprint, T: Copy>(
     gate: &'a str,
-    incumbent: Slot,
-    expiry: T,
-    holder: &'a str,
-    fence: i64,
-) -> Consumption<'a, T, Slot> {
+    incumbent: &'a Slot<Fingerprint, T>,
+) -> Consumption<'a, Fingerprint, T> {
     Consumption {
         identity: ("_id", gate),
         format: ("format_version", 1),
@@ -133,11 +142,11 @@ pub fn consumption<'a, T, Slot>(
         membership: "$elemMatch",
         incumbent,
         expression: "$expr",
-        live: ("$gt", expiry),
+        live: ("$gt", incumbent.expires_at),
         now: "$$NOW",
         pull: "$pull",
-        holder: ("holder", holder),
-        fence: ("fence", fence),
+        holder: ("holder", incumbent.holder.as_str()),
+        fence: ("fence", incumbent.fence),
     }
 }
 
@@ -161,8 +170,11 @@ pub struct Bounded<T, Input> {
     pub cap: LeaseCap,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_bounded_map(input, fence, proposed, plan)))]
-pub fn bounded<T, Input>(input: Input, fence: i64, proposed: T) -> Bounded<T, Input> {
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures slot_bounded_map(input, slot, plan)))]
+pub fn bounded<Fingerprint, T: Copy, Input>(
+    input: Input,
+    slot: &Slot<Fingerprint, T>,
+) -> Bounded<T, Input> {
     Bounded {
         map: "$map",
         input_field: "input",
@@ -173,12 +185,12 @@ pub fn bounded<T, Input>(input: Input, fence: i64, proposed: T) -> Bounded<T, In
         condition: "$cond",
         equality: "$eq",
         source_fence: "$$slot.fence",
-        fence,
+        fence: slot.fence,
         merge: "$mergeObjects",
         source_slot: "$$slot",
         expiry_field: "expires_at",
         minimum: "$min",
-        proposed,
+        proposed: slot.expires_at,
         cap: LeaseCap {
             add: "$add",
             now: "$$NOW",
