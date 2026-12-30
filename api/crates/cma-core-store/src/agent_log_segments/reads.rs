@@ -1,177 +1,50 @@
-use cma_core_store::agent_log_reader_rules::{
-    authorized_end, charge_segment_row, needs_active_proof, permits_segment_range,
-    permits_segment_scan, requested_row, retained_turn_in_range, retained_turn_start, source_row,
-    SourceRow,
+use super::{
+    corrupt, digest, read_format,
+    read_observation::{ReadObservation, ReadPort},
+    source_keys, Head, Seal, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE,
 };
-use cma_core_store::agent_log_storage::{agent_log_document, segment_source_rows};
+use crate::{
+    agent_log_codec::{log_id, read_entry},
+    agent_log_reader_rules::{
+        charge_segment_row, permits_segment_range, permits_segment_scan, requested_row,
+        retained_turn_in_range, retained_turn_start, source_row, SourceRow,
+    },
+    agent_log_storage::{agent_log_document, segment_source_rows, QUARANTINE_FIELD},
+};
+use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::{
     bson::{doc, Binary, Document, RawDocumentBuf},
-    options::ReadConcern,
     ClientSession, Database,
 };
-
-use super::{
-    corrupt, digest, read_format, Head, Seal, AUDITS, HEADS, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE,
-    SEGMENTS,
-};
-use crate::store::{
-    agent_log::{log_id, read_entry},
-    agent_log_integrity::{TransactionLogError, QUARANTINE_FIELD},
-    durability::majority_collection,
-    sandbox_mongo::{MongoSandboxStore, AGENT_LOG},
-    task_audit::{measure_evidence_read, EvidenceRead},
-};
+use std::sync::atomic::AtomicBool;
 
 type Result<T> = std::result::Result<T, TransactionLogError>;
 
-pub(in crate::store) async fn verify_terminal_seal(
-    store: &MongoSandboxStore,
-    head: &Head,
-    session: &mut ClientSession,
-) -> Result<()> {
-    if head.active_ordinal > 0 {
-        metadata::seal_at(store, head, head.active_ordinal - 1, session, true)
-            .await?
-            .precedes(head)?;
-    }
-    Ok(())
-}
+const AGENT_LOG: &str = "agent_log";
 
-pub(in crate::store) struct LogRange {
+pub mod metadata;
+
+use metadata::{containing_from, read_head_inner, seal_at_from, validate_unsealed_creation};
+
+pub struct LogRange {
     pub after: u64,
     pub through: u64,
     pub limit: u16,
 }
 
-pub(super) mod metadata;
-pub(in crate::store) use metadata::read_head;
-pub(super) use metadata::{
-    containing, preview_containing, preview_head, preview_seal_at, read_export_head,
-    read_head_with_prefetched, seal_at, PrefetchedHead,
-};
-use metadata::{containing_from, read_head_from, seal_at_from, validate_unsealed_creation};
-
-pub(super) struct PrefetchedTail {
+pub struct PrefetchedTail {
     pub active_proof: Option<Option<Document>>,
     pub prev_seal: Option<Option<Document>>,
     pub witness: Option<Option<RawDocumentBuf>>,
     pub source_keys_proved: bool,
 }
 
-/// Validate all requested rows even when the caller has filled its projected
-/// byte budget. Corruption in an undelivered source row must not be truncation.
-pub(in crate::store) async fn visit_range<F>(
-    store: &MongoSandboxStore,
-    head: &Head,
-    range: LogRange,
-    session: &mut ClientSession,
-    snapshot: bool,
-    visit: F,
-) -> Result<()>
-where
-    F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
-{
-    let end = authorized_end(range.after, range.through, range.limit);
-    let leaves = if needs_active_proof(
-        store.active_log_proofs,
-        range.after,
-        end,
-        head.active_start_seq as u64,
-    ) {
-        let query = crate::store::stale_turns::find_with_proof_budget(
-            &store.agents,
-            doc! {"_id":&head.agent_id},
-            session,
-            snapshot,
-        );
-        let row = measure_evidence_read(EvidenceRead::Agent, query)
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .ok_or_else(corrupt)?;
-        let agent = crate::store::agents::read_agent(&row)?;
-        if read_format(&row)? != Some((head.incarnation.as_str(), head.revision))
-            || agent.conversation.last_seq != head.last_seq as u64
-        {
-            return Err(corrupt().into());
-        }
-        super::active_proof::read(store, head, agent.revision, session, snapshot).await?
-    } else {
-        None
-    };
-    visit_range_from(
-        &database(store),
-        Some(store),
-        head,
-        range,
-        session,
-        snapshot,
-        leaves.as_ref(),
-        None,
-        None,
-        false,
-        visit,
-    )
-    .await
-}
-
+// formal: open — Preserve exact source range, seal order and original active-tail readback.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn visit_range_with_agent<F>(
-    store: &MongoSandboxStore,
-    head: &Head,
-    agent_row: &Document,
-    prefetched: PrefetchedTail,
-    range: LogRange,
-    session: &mut ClientSession,
-    snapshot: bool,
-    visit: F,
-) -> Result<()>
-where
-    F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
-{
-    let end = authorized_end(range.after, range.through, range.limit);
-    let leaves = if needs_active_proof(
-        store.active_log_proofs,
-        range.after,
-        end,
-        head.active_start_seq as u64,
-    ) {
-        let agent = crate::store::agents::read_agent(agent_row)?;
-        if agent.id.as_str() != head.agent_id
-            || read_format(agent_row)? != Some((head.incarnation.as_str(), head.revision))
-            || agent.conversation.last_seq != head.last_seq as u64
-        {
-            return Err(corrupt().into());
-        }
-        match prefetched.active_proof {
-            Some(row) => super::active_proof::decode_optional(row, head, agent.revision)?,
-            None => {
-                super::active_proof::read(store, head, agent.revision, session, snapshot).await?
-            }
-        }
-    } else {
-        None
-    };
-    visit_range_from(
-        &database(store),
-        Some(store),
-        head,
-        range,
-        session,
-        snapshot,
-        leaves.as_ref(),
-        prefetched.prev_seal,
-        prefetched.witness,
-        prefetched.source_keys_proved,
-        visit,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn visit_range_from<F>(
+pub async fn visit_range_from<P: ReadPort, F>(
     db: &Database,
-    store: Option<&MongoSandboxStore>,
+    index_cache: Option<&AtomicBool>,
     head: &Head,
     range: LogRange,
     session: &mut ClientSession,
@@ -193,21 +66,13 @@ where
     let end = after + (through - after).min(i64::from(range.limit));
     // A retained head can outlive source writes in the same transaction.
     if !source_keys_proved {
-        match store {
-            Some(store) => {
-                super::source_keys::prove_for_store(store, head, session, snapshot, None, None)
-                    .await?;
-            }
-            None => {
-                super::source_keys::prove(db, head, session, snapshot).await?;
-            }
-        }
+        source_keys::prove::<P>(db, index_cache, head, session, snapshot, None, None).await?;
     }
     let mut next = after + 1;
     while next <= end && next < head.active_start_seq {
-        let seal = containing_from(db, head, next, session, snapshot, None).await?;
+        let seal = containing_from::<P>(db, head, next, session, snapshot, None).await?;
         let stop = end.min(seal.end_seq);
-        scan_rows(
+        scan_rows::<P, _>(
             db,
             head,
             next..=stop,
@@ -233,7 +98,8 @@ where
                     seal
                 }
                 None => {
-                    seal_at_from(db, head, head.active_ordinal - 1, session, snapshot, None).await?
+                    seal_at_from::<P>(db, head, head.active_ordinal - 1, session, snapshot, None)
+                        .await?
                 }
             };
             previous.precedes(head)?;
@@ -259,7 +125,7 @@ where
                 } else {
                     head.last_seq..=head.last_seq
                 };
-                scan_rows(
+                scan_rows::<P, _>(
                     db,
                     head,
                     selected_range,
@@ -275,7 +141,7 @@ where
         let bytes = if head.active_count == 0 {
             0
         } else {
-            scan_rows(
+            scan_rows::<P, _>(
                 db,
                 head,
                 head.active_start_seq..=head.last_seq,
@@ -293,6 +159,7 @@ where
     Ok(())
 }
 
+// formal: open — Check the exact original tail leaf at the stored offset.
 fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
     let entry = read_entry(&Document::try_from(raw).map_err(|_| corrupt())?)?;
     validate_source_row(head, &entry, head.last_seq, head.last_seq)?;
@@ -308,6 +175,7 @@ fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Re
     Ok(())
 }
 
+// formal: open — Project original source identity and preserve the precise source_row refusals.
 fn validate_source_row(head: &Head, entry: &AgentLogEntry, expected: i64, end: i64) -> Result<()> {
     match source_row(
         entry.agent_id.as_str() == head.agent_id,
@@ -322,7 +190,8 @@ fn validate_source_row(head: &Head, entry: &AgentLogEntry, expected: i64, end: i
     }
 }
 
-async fn scan_rows<F>(
+// formal: open — Bind bounded driver scans to original source rows, leaf offsets and completion.
+async fn scan_rows<P: ReadPort, F>(
     db: &Database,
     head: &Head,
     range: std::ops::RangeInclusive<i64>,
@@ -339,7 +208,7 @@ where
         return Err(corrupt().into());
     }
     let collection = majority_collection::<RawDocumentBuf>(db, AGENT_LOG);
-    let mut read = crate::store::mongo_read_telemetry::Read::find(collection.name());
+    let mut read = P::find(collection.name());
     let find = segment_source_rows(&collection, &head.agent_id, start, end, snapshot);
     let mut cursor = find
         .session(&mut *session)
@@ -370,19 +239,16 @@ where
     Ok(bytes)
 }
 
-fn database(store: &MongoSandboxStore) -> Database {
-    store.client.database(&store.agent_log.namespace().db)
-}
-
 /// Verify just the durable turn's original start in the caller's snapshot.
 /// No projection output, observation lease, or execution store is opened.
-pub(in crate::store) async fn retained_turn(
+// formal: open — Keep the certified head and original turn-start witness selection exact.
+pub async fn retained_turn<P: ReadPort>(
     db: &Database,
     aggregate: &Document,
     turn: u64,
     session: &mut ClientSession,
 ) -> Result<bool> {
-    let agent = crate::store::agents::read_agent(aggregate)?;
+    let agent = P::read_agent(aggregate)?;
     if aggregate.contains_key(QUARANTINE_FIELD) {
         return Err(corrupt().into());
     }
@@ -390,9 +256,10 @@ pub(in crate::store) async fn retained_turn(
         return Ok(false);
     }
     let entry = if read_format(aggregate)?.is_some() {
-        let head = read_head_from(db, aggregate, session, true, None, None, None).await?;
+        let head =
+            read_head_inner::<P>(db, None, aggregate, session, true, None, None, None).await?;
         let mut entry = None;
-        visit_range_from(
+        visit_range_from::<P, _>(
             db,
             None,
             &head,
@@ -415,7 +282,7 @@ pub(in crate::store) async fn retained_turn(
         .await?;
         entry
     } else {
-        validate_unsealed_creation(db, &agent, session, true, None).await?;
+        validate_unsealed_creation::<P>(db, &agent, session, true, None).await?;
         let rows = majority_collection(db, AGENT_LOG);
         agent_log_document(&rows, &log_id(&agent.id, turn), true)
             .session(session)

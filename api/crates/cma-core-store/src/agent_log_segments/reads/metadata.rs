@@ -1,10 +1,14 @@
 use super::*;
-use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
-use cma_core_store::agent_log_reader_rules::{
-    active_tail_fits, captured_head_matches, containing_seal, creation_lineage, seal_neighbors,
+use crate::{
+    agent_log_reader_rules::{
+        active_tail_fits, captured_head_matches, containing_seal, creation_lineage, seal_neighbors,
+    },
+    agent_log_segments::{preview_budget::PreviewBudget, AUDITS, HEADS, SEGMENTS},
+    stale_turns::proof_budget::find_with_proof_budget,
 };
+use mongodb::options::ReadConcern;
 
-pub(in crate::store::agent_log_segments) struct PrefetchedHead {
+pub struct PrefetchedHead {
     pub head: Option<Document>,
     pub corrupt_audit: Option<Document>,
     pub unexpected_seal: Option<Option<Document>>,
@@ -13,99 +17,19 @@ pub(in crate::store::agent_log_segments) struct PrefetchedHead {
     pub segments_empty: bool,
 }
 
-pub(in crate::store) async fn read_head(
-    store: &MongoSandboxStore,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    snapshot: bool,
-) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        aggregate,
-        session,
-        snapshot,
-        None,
-        None,
-        None,
-    )
-    .await
-}
-
-pub(in crate::store::agent_log_segments) async fn read_head_with_prefetched(
-    store: &MongoSandboxStore,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    snapshot: bool,
-    prefetched: Option<PrefetchedHead>,
-) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        aggregate,
-        session,
-        snapshot,
-        None,
-        None,
-        prefetched,
-    )
-    .await
-}
-
-pub(in crate::store::agent_log_segments) async fn read_export_head(
-    store: &MongoSandboxStore,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    max_entries: i64,
-    max_bytes: i64,
-) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        aggregate,
-        session,
-        true,
-        Some((max_entries, max_bytes)),
-        None,
-        None,
-    )
-    .await
-}
-
-pub(in crate::store::agent_log_segments) async fn read_head_from(
-    db: &Database,
-    aggregate: &Document,
-    session: &mut ClientSession,
-    snapshot: bool,
-    tail_budget: Option<(i64, i64)>,
-    budget: Option<&mut PreviewBudget>,
-    prefetched: Option<PrefetchedHead>,
-) -> Result<Head> {
-    read_head_inner(
-        db,
-        None,
-        aggregate,
-        session,
-        snapshot,
-        tail_budget,
-        budget,
-        prefetched,
-    )
-    .await
-}
-
+// formal: open — Validate exact captured metadata, lineage and neighboring boundaries in order.
 #[allow(clippy::too_many_arguments)]
-async fn read_head_inner(
+pub async fn read_head_inner<P: ReadPort>(
     db: &Database,
-    store: Option<&MongoSandboxStore>,
+    index_cache: Option<&AtomicBool>,
     aggregate: &Document,
     session: &mut ClientSession,
     snapshot: bool,
     tail_budget: Option<(i64, i64)>,
-    mut budget: Option<&mut PreviewBudget>,
+    mut budget: Option<&mut PreviewBudget<P>>,
     prefetched: Option<PrefetchedHead>,
 ) -> Result<Head> {
-    let agent = crate::store::agents::read_agent(aggregate)?;
+    let agent = P::read_agent(aggregate)?;
     if aggregate.contains_key(QUARANTINE_FIELD) {
         return Err(corrupt().into());
     }
@@ -214,25 +138,20 @@ async fn read_head_inner(
             }
         }
     }
-    match store {
-        Some(store) => {
-            super::super::source_keys::prove_for_store(
-                store,
-                &head,
-                session,
-                snapshot,
-                budget,
-                prefetched_outside,
-            )
-            .await?;
-        }
-        None => {
-            super::super::source_keys::prove_budgeted(db, &head, session, snapshot, budget).await?;
-        }
-    }
+    source_keys::prove(
+        db,
+        index_cache,
+        &head,
+        session,
+        snapshot,
+        budget,
+        index_cache.and(prefetched_outside),
+    )
+    .await?;
     Ok(head)
 }
 
+// formal: open — Bind decoded creation identity to the exact lineage rule.
 fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
     let entry = read_entry(row)?;
     if entry.agent_id != agent.id
@@ -248,15 +167,16 @@ fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) ->
 
 /// Until creation belongs to an immutable seal, even a page that does not
 /// deliver that row must bind its lineage to the captured Agent.
-pub(super) async fn validate_unsealed_creation(
+// formal: open — Preserve bounded creation-row read and validation on the same session.
+pub async fn validate_unsealed_creation<P: ReadPort>(
     db: &Database,
     agent: &layer2_core::sandbox::Agent,
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<()> {
     let source = majority_collection::<Document>(db, AGENT_LOG);
-    let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
+    let mut read = P::find(source.name());
     let row = if let Some(budget) = budget {
         budget
             .document(
@@ -268,13 +188,13 @@ pub(super) async fn validate_unsealed_creation(
             .await?
             .ok_or_else(corrupt)?
     } else {
-        let query = crate::store::stale_turns::find_with_proof_budget(
+        let query = find_with_proof_budget(
             &source,
             doc! {"agent_id":agent.id.as_str(),"seq":1_i64},
             session,
             snapshot,
         );
-        measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+        P::measure_segmented_point(query)
             .await
             .map_err(TransactionLogError::Driver)?
             .ok_or_else(corrupt)?
@@ -285,6 +205,7 @@ pub(super) async fn validate_unsealed_creation(
     Ok(())
 }
 
+// formal: open — Measure the exact creation document and preserve invalid-lineage refusal.
 fn validate_unsealed_creation_row(
     agent: &layer2_core::sandbox::Agent,
     row: &Document,
@@ -296,23 +217,14 @@ fn validate_unsealed_creation_row(
     Ok(bytes)
 }
 
-pub(in crate::store::agent_log_segments) async fn seal_at(
-    store: &MongoSandboxStore,
-    head: &Head,
-    ordinal: i64,
-    session: &mut ClientSession,
-    snapshot: bool,
-) -> Result<Seal> {
-    seal_at_from(&database(store), head, ordinal, session, snapshot, None).await
-}
-
-pub(in crate::store::agent_log_segments) async fn seal_at_from(
+// formal: open — Read the exact ordinal and reject a different Agent, incarnation or ordinal.
+pub async fn seal_at_from<P: ReadPort>(
     db: &Database,
     head: &Head,
     ordinal: i64,
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Seal> {
     let seals = majority_collection(db, SEGMENTS);
     let seal = Seal::read(
@@ -337,23 +249,14 @@ pub(in crate::store::agent_log_segments) async fn seal_at_from(
     Ok(seal)
 }
 
-pub(in crate::store::agent_log_segments) async fn containing(
-    store: &MongoSandboxStore,
-    head: &Head,
-    seq: i64,
-    session: &mut ClientSession,
-    snapshot: bool,
-) -> Result<Seal> {
-    containing_from(&database(store), head, seq, session, snapshot, None).await
-}
-
-pub(super) async fn containing_from(
+// formal: open — Check requested sequence and bind both neighboring seals to the containing seal.
+pub async fn containing_from<P: ReadPort>(
     db: &Database,
     head: &Head,
     seq: i64,
     session: &mut ClientSession,
     snapshot: bool,
-    mut budget: Option<&mut PreviewBudget>,
+    mut budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Seal> {
     let seals = majority_collection(db, SEGMENTS);
     let seal = Seal::read(one(&seals, doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"start_seq":{"$lte":seq}}, None, Some(doc! {"start_seq":-1}), session, snapshot, budget.as_deref_mut()).await?.ok_or_else(corrupt)?)?;
@@ -382,22 +285,22 @@ pub(super) async fn containing_from(
     Ok(seal)
 }
 
-async fn one(
+// formal: open — Preserve projection, sort, budget and snapshot selection for point reads.
+async fn one<P: ReadPort>(
     source: &mongodb::Collection<Document>,
     filter: Document,
     projection: Option<Document>,
     sort: Option<Document>,
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<Document>> {
     if let Some(budget) = budget {
         return budget.document(source, filter, sort, session).await;
     }
     if projection.is_none() && sort.is_none() {
-        let query =
-            crate::store::stale_turns::find_with_proof_budget(source, filter, session, snapshot);
-        return measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+        let query = find_with_proof_budget(source, filter, session, snapshot);
+        return P::measure_segmented_point(query)
             .await
             .map_err(TransactionLogError::Driver);
     }
@@ -411,44 +314,7 @@ async fn one(
     if snapshot {
         find = find.read_concern(ReadConcern::snapshot());
     }
-    measure_evidence_read(EvidenceRead::SegmentedPoint, find.session(session))
+    P::measure_segmented_point(find.session(session))
         .await
         .map_err(TransactionLogError::Driver)
-}
-
-pub(in crate::store::agent_log_segments) async fn preview_head(
-    store: &MongoSandboxStore,
-    row: &Document,
-    session: &mut ClientSession,
-    budget: &mut PreviewBudget,
-) -> Result<Head> {
-    read_head_inner(
-        &database(store),
-        Some(store),
-        row,
-        session,
-        true,
-        None,
-        Some(budget),
-        None,
-    )
-    .await
-}
-pub(in crate::store::agent_log_segments) async fn preview_seal_at(
-    store: &MongoSandboxStore,
-    head: &Head,
-    ordinal: i64,
-    session: &mut ClientSession,
-    budget: &mut PreviewBudget,
-) -> Result<Seal> {
-    seal_at_from(&database(store), head, ordinal, session, true, Some(budget)).await
-}
-pub(in crate::store::agent_log_segments) async fn preview_containing(
-    store: &MongoSandboxStore,
-    head: &Head,
-    seq: i64,
-    session: &mut ClientSession,
-    budget: &mut PreviewBudget,
-) -> Result<Seal> {
-    containing_from(&database(store), head, seq, session, true, Some(budget)).await
 }

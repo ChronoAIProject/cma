@@ -1,11 +1,21 @@
 //! Application-supplied read accounting and index catalog inspection.
 
-use mongodb::{bson::Document, Database};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::{
+    bson::{Document, RawDocumentBuf},
+    ClientSession, Database, SessionCursor,
+};
 use std::future::{Future, IntoFuture};
 
 pub trait ReadObservation: Send {
     fn document(&mut self, encoded_bytes: usize);
     fn complete(&mut self);
+
+    fn next_in_session<'a>(
+        &'a mut self,
+        cursor: &'a mut SessionCursor<RawDocumentBuf>,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = mongodb::error::Result<Option<RawDocumentBuf>>> + Send + 'a;
 }
 
 pub trait ReadPort: Send + Sync {
@@ -13,6 +23,8 @@ pub trait ReadPort: Send + Sync {
     const SOURCE_KEY_INDEX: &'static str;
 
     fn find(collection: &str) -> Self::Observation;
+
+    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError>;
 
     fn measure_segmented_point<F>(read: F) -> impl Future<Output = F::Output> + Send
     where
