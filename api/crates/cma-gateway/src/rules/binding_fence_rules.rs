@@ -95,7 +95,7 @@ pub struct PreparationParentFence<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(fence =>
     ensures preparation_parent_fence_rule(id, revision, fence),
 ))]
-pub fn preparation_parent_fence<'a>(id: &'a str, revision: u64) -> PreparationParentFence<'a> {
+pub fn preparation_parent_fence(id: &str, revision: u64) -> PreparationParentFence<'_> {
     PreparationParentFence {
         id,
         revision,
