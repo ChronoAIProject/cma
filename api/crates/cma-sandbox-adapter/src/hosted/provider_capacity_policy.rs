@@ -2,7 +2,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-include!("policy_spec.rs");
+include!("provider_capacity_policy_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PROOF_BYTES: usize = 256 * 1024;

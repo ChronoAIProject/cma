@@ -1,5 +1,5 @@
---- a/src/hosted/provider_ownership/acknowledgement.rs
-+++ b/src/hosted/provider_ownership/acknowledgement.rs
+--- a/src/hosted/provider_ownership_acknowledgement.rs
++++ b/src/hosted/provider_ownership_acknowledgement.rs
 @@ -32,3 +32,3 @@
      }
 -    if !owners_match(echoed, retained) {

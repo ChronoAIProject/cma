@@ -1,5 +1,5 @@
---- a/src/hosted/provider_ownership/acknowledgement_spec.rs
-+++ b/src/hosted/provider_ownership/acknowledgement_spec.rs
+--- a/src/hosted/provider_ownership_acknowledgement_spec.rs
++++ b/src/hosted/provider_ownership_acknowledgement_spec.rs
 @@ -27,3 +27,2 @@
          == (retained.protocol, agent@, retained.instance@, retained.epoch)
 -        && retained.agent@ == agent@

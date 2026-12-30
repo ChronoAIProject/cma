@@ -4,12 +4,12 @@ use crate::agent_capacity_recovery::{
 };
 use futures_util::StreamExt as _;
 
-#[path = "provider_capacity_proof/policy.rs"]
-mod policy;
-use policy::{body_chunk_fits, declared_body_fits, proof_status, ProofStatus, PROOF_BYTES};
+use crate::hosted::provider_capacity_policy::{
+    body_chunk_fits, declared_body_fits, proof_status, ProofStatus, PROOF_BYTES,
+};
 
 impl ProviderHostedControlTransport {
-    // formal: blocked — Fetch and validate the capacity proof before recycling its connection. | reqwest, Tokio timeout, native HTTP transport and Serde | policy::{proof_status, declared_body_fits, body_chunk_fits} prove refusal mapping and the two response bounds. | capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
+    // formal: blocked — Fetch and validate the capacity proof before recycling its connection. | reqwest, Tokio timeout, native HTTP transport and Serde | provider_capacity_policy::{proof_status, declared_body_fits, body_chunk_fits} prove refusal mapping and the two response bounds. | capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
     pub(super) async fn capacity_recovery_proof(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -70,7 +70,7 @@ impl ProviderHostedControlTransport {
     }
 }
 
-// formal: blocked — Convert HTTP status to the retained recovery result. | http::StatusCode | policy::proof_status proves all exact accepted and refusal classes. | capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
+// formal: blocked — Convert HTTP status to the retained recovery result. | http::StatusCode | provider_capacity_policy::proof_status proves all exact accepted and refusal classes. | capacity_recovery_proof_refuses_http_errors_oversize_and_uncorrelated_bodies
 fn require_success(status: http::StatusCode) -> Result<(), Error> {
     match proof_status(status.as_u16()) {
         ProofStatus::Success => Ok(()),

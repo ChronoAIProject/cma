@@ -1,5 +1,5 @@
---- a/src/hosted/provider_capacity_proof/policy_spec.rs
-+++ b/src/hosted/provider_capacity_proof/policy_spec.rs
+--- a/src/hosted/provider_capacity_policy_spec.rs
++++ b/src/hosted/provider_capacity_policy_spec.rs
 @@ -5,3 +5,3 @@
          ProofStatus::Success => 200 <= status < 300,
 -        ProofStatus::Unsupported => status == 404 || status == 501,

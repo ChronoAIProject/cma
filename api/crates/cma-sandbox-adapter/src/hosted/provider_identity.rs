@@ -1,8 +1,8 @@
 use super::*;
 
-#[path = "provider_identity/evidence.rs"]
-mod evidence;
-use evidence::{matching_provider_identity, ProviderIdentityEvidence};
+use crate::hosted::provider_identity_evidence::{
+    matching_provider_identity, ProviderIdentityEvidence,
+};
 
 pub(super) fn select_adoption(
     handle: &RuntimeHandle,
@@ -151,7 +151,7 @@ pub(super) fn provider_inventory(
     Ok(observations)
 }
 
-// formal: core — Compare exact plain fields projected from both provider identities. | evidence::matching_provider_identity
+// formal: core — Compare exact plain fields projected from both provider identities. | provider_identity_evidence::matching_provider_identity
 pub(super) fn observation_matches(
     observation: &RuntimeObservation,
     expected: &ProviderIdentity,

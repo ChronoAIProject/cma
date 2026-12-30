@@ -1,5 +1,5 @@
---- a/src/hosted/provider_capacity_proof/policy.rs
-+++ b/src/hosted/provider_capacity_proof/policy.rs
+--- a/src/hosted/provider_capacity_policy.rs
++++ b/src/hosted/provider_capacity_policy.rs
 @@ -42,3 +42,3 @@
  pub fn body_chunk_fits(retained: usize, incoming: usize) -> bool {
 -    incoming <= PROOF_BYTES.saturating_sub(retained)

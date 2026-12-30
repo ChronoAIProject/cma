@@ -9,9 +9,7 @@ use crate::owner_protocol::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 
-#[path = "provider_ownership/acknowledgement.rs"]
-mod acknowledgement;
-use acknowledgement::{
+use crate::hosted::provider_ownership_acknowledgement::{
     acknowledgement_refusal, lease_owner_matches, owners_match, AcknowledgementRefusal,
     OwnerEvidence,
 };
@@ -487,7 +485,7 @@ async fn check_owner(
     Ok(())
 }
 
-// formal: core — Validate the complete wire acknowledgement before carrying its numeric evidence. | acknowledgement::acknowledgement_refusal
+// formal: core — Validate the complete wire acknowledgement before carrying its numeric evidence. | provider_ownership_acknowledgement::acknowledgement_refusal
 fn validate_acknowledgement(
     reply: &OwnerAcknowledgement,
     owner: &TransportOwner,
