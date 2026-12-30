@@ -4,6 +4,7 @@
 use super::{
     runs::{GuildRun, GuildRunHold, GuildTokens},
     task::GuildTask,
+    values::GuildWantedValue,
 };
 use async_trait::async_trait;
 use std::{fmt, time::Duration};
@@ -160,6 +161,18 @@ pub enum GuildQuestionReply {
     Later(Option<Duration>),
 }
 
+/// What a workspace asks for with work that is held, as it stands now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuildWantedAnswer {
+    /// The values it asks for, as it lists them. None when it asks for
+    /// none.
+    Listed(Vec<GuildWantedValue>),
+    /// The workspace no longer lets the Agent read the work.
+    Over,
+    /// Nothing is known.
+    Later,
+}
+
 /// Where work is asked for and given up. Every call is safe to make again
 /// with the key it was first made with: the workspace answers as it did.
 #[async_trait]
@@ -179,6 +192,11 @@ pub trait GuildWorkDesk: Send + Sync {
     // formal: no decision — Return the fixed default desk refusal.
     async fn post_question(&self, _run: &GuildRun, _request: &str) -> GuildQuestionReply {
         GuildQuestionReply::Refused
+    }
+    /// The values the workspace asks for with the work `run` holds, read
+    /// as the Agent it is listed as.
+    async fn wanted(&self, _run: &GuildRun) -> GuildWantedAnswer {
+        GuildWantedAnswer::Later
     }
     /// Says that the work is still held. `progress` is one fixed word.
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer;

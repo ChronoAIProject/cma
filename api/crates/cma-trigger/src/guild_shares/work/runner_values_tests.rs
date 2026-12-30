@@ -28,13 +28,6 @@ impl World {
         world.rows.give_values(&world.share, values);
         world
     }
-
-    /// The turn ends by itself, and what the workspace is told then.
-    async fn ends(&self) -> Vec<String> {
-        self.finished();
-        self.pass(10).await;
-        self.desk.heard()
-    }
 }
 
 #[tokio::test]
@@ -143,14 +136,11 @@ async fn a_result_the_workspace_refuses_for_a_value_is_told_by_what_the_turn_gav
     assert_eq!(w.ends().await, told);
     assert!(w.rows.is_empty());
 
-    // Work whose turn gave nothing is told as any result the workspace
-    // refuses, and is not tried again.
+    // Work whose turn gave nothing owes what the workspace asks for.
+    // The next attempt is shown that, and may do better.
     let w = World::working().await;
     w.desk.ends(GuildEndAnswer::Unvalued);
-    let told = [
-        done(ANSWER, "7/9"),
-        failed(ending::OUTPUT_INCOMPLETE, false),
-    ];
+    let told = [done(ANSWER, "7/9"), failed(ending::VALUES_MISSING, true)];
     assert_eq!(w.ends().await, told);
     assert!(w.rows.is_empty());
 

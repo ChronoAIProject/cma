@@ -309,19 +309,15 @@ pub(super) fn owed(values: Option<&GuildValues>) -> Option<GuildRunEnd> {
     Some(GuildRunEnd::Failed { code, again })
 }
 
-/// What a workspace is told in place of a result it refused for a value.
-/// Work whose turn gave values is told that they were not taken, or that
-/// one is missing: what the workspace asks for is not what the turn was
-/// held against, and the next attempt is held against what it asks for
-/// then. Work whose turn gave none is told as any result that is refused.
+/// What a workspace is told in place of a result it refused for a value:
+/// what it asks for is not what the turn was held against, or the turn
+/// gave nothing. The next attempt is shown what it asks for then.
 pub(super) fn unvalued(refused: &GuildRunEnd, values: Option<&GuildValues>) -> Option<GuildRunEnd> {
-    let (GuildRunEnd::Done { .. }, Some(values)) = (refused, values) else {
+    let GuildRunEnd::Done { .. } = refused else {
         return instead(refused, false);
     };
-    let code = match values.taken {
-        Some(_) => VALUES_REFUSED,
-        None => VALUES_MISSING,
-    };
+    let sent = values.is_some_and(|values| values.taken.is_some());
+    let code = if sent { VALUES_REFUSED } else { VALUES_MISSING };
     Some(GuildRunEnd::Failed {
         code: code.to_owned(),
         again: true,

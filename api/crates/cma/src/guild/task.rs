@@ -5,8 +5,9 @@
 //! other agents.
 //!
 //! Of what Guild says when it gives the work, these are read: `work_item`
-//! (its `id`, `title`, `goal`, `acceptance_criteria`, `input` and
-//! `resources`), `department` (its `instructions`), `inherited_resources`,
+//! (its `id`, `title`, `goal`, `acceptance_criteria`, `input`, `resources`
+//! and, from `v1.0.0-draft.8` on, `expected_values`), `department` (its
+//! `instructions`), `inherited_resources`,
 //! `related`, `asks`, `comments`, `guidance` and `earlier_runs`. `run` is
 //! read where the work is taken, and nothing of it is given to the Agent.
 //!
@@ -25,6 +26,7 @@
 //!   belongs to some other product. It says nothing to the Agent.
 use cma_trigger::guild_shares::work::{
     GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask, GuildTaskReply,
+    GuildValueKind, GuildWantedValue,
 };
 use serde_json::Value;
 
@@ -186,6 +188,32 @@ fn resources(item: &Value, said: &Value) -> Vec<GuildResource> {
     resources
 }
 
+/// The values a work item asks for with its result, each as Guild lists
+/// it. Nothing is judged here: an entry that is no entry reads as one
+/// without a name, and whether a list can be answered is decided where
+/// it is used.
+pub(super) fn wanted(item: &Value) -> Vec<GuildWantedValue> {
+    let entries = match item.get("expected_values") {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Array(entries)) => entries.as_slice(),
+        Some(other) => std::slice::from_ref(other),
+    };
+    let one = |entry: &Value| GuildWantedValue {
+        name: text(entry, "name"),
+        kind: match entry.get("type").and_then(Value::as_str) {
+            Some("number") => GuildValueKind::Number,
+            Some("text") => GuildValueKind::Text,
+            Some("boolean") => GuildValueKind::Boolean,
+            Some("choice") => GuildValueKind::Choice,
+            other => GuildValueKind::Other(other.unwrap_or_default().to_owned()),
+        },
+        choices: texts(entry.get("choices")),
+        required: entry.get("required").and_then(Value::as_bool) == Some(true),
+        description: text(entry, "description"),
+    };
+    entries.iter().map(one).collect()
+}
+
 /// The task in what Guild said when it gave the work. `None` when what
 /// it said names no work item.
 pub(super) fn read(said: &Value) -> Option<GuildTask> {
@@ -200,6 +228,7 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         open_question: None,
         title: text(item, "title"),
         goal: text(item, "goal"),
+        wanted: wanted(item),
         acceptance: texts(item.get("acceptance_criteria")),
         department: part(said, "department")
             .map(|department| text(department, "instructions"))

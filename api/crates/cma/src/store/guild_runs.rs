@@ -2,8 +2,8 @@
 //! Guild workspace and not yet given back. One document for each share,
 //! under the share's id. A pending question alone includes a screened
 //! request. Its receipt replaces the request on confirmation. What a
-//! turn gave for the values its work asks for is read here and left as
-//! it is by every write: this version writes none.
+//! turn gave for the values its work asks for is written beside a fresh
+//! claim, and left as it is by every other write.
 //!
 //! Whoever works on a document claims it first, and every write after that
 //! names the claim. Times are the server's, so replicas whose clocks differ
@@ -360,6 +360,14 @@ impl GuildRunStore for MongoGuildRunStore {
         .transpose()
     }
 
+    async fn record_values(
+        &self,
+        run: &GuildRun,
+        values: &GuildValues,
+    ) -> Result<Option<GuildRun>, GuildShareError> {
+        self.values_recorded(run, values).await
+    }
+
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError> {
         for _ in 0..UNREADABLE_PASSED {
             // The index bounds the search by this process's clock, and the
@@ -539,6 +547,9 @@ impl MongoSandboxStore {
         MongoGuildRunStore::handles(&self.guild_share_database())
     }
 }
+
+#[path = "guild_run_values.rs"]
+mod values;
 
 #[cfg(test)]
 #[path = "guild_runs_mongo_tests.rs"]

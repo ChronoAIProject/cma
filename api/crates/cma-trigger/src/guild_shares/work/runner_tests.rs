@@ -5,7 +5,7 @@ use crate::guild_shares::{
         GuildLaunchUseState,
     },
     work::{
-        desk::{GuildEndAnswer, GuildEnding, GuildOpenWork, GuildTakeRefusal},
+        desk::{GuildEndAnswer, GuildEnding, GuildOpenWork, GuildTakeRefusal, GuildWantedAnswer},
         registration::InMemoryGuildRegistrationStore,
         runs::{GuildTokens, InMemoryGuildRunStore, KEEP_SECONDS},
         turns::{GuildTurnAnswer, GuildTurnLeft},
@@ -28,6 +28,8 @@ mod intake;
 mod question_tests;
 #[path = "runner_values_tests.rs"]
 mod values_tests;
+#[path = "values_tool_tests.rs"]
+mod values_tool_tests;
 use crate::guild_shares::work::{GuildQuestionCaller, GuildQuestionReply};
 
 const NOW: &str = "2026-12-25T10:00:00Z";
@@ -118,6 +120,8 @@ struct Desk {
     ends: Mutex<VecDeque<GuildEndAnswer>>,
     always_keeps: Mutex<Option<GuildKeepAnswer>>,
     always_ends: Mutex<Option<GuildEndAnswer>>,
+    /// What the workspace asks for with the work, when it is asked.
+    wanted: Mutex<Option<GuildWantedAnswer>>,
     stopped: Mutex<Option<bool>>,
     /// A store that goes out of reach the moment the work is given.
     breaks: Mutex<Option<Arc<InMemoryGuildRunStore>>>,
@@ -200,6 +204,13 @@ impl GuildWorkDesk for Desk {
             .unwrap()
             .pop_front()
             .unwrap_or(GuildQuestionReply::Posted("ask_one".into()))
+    }
+
+    async fn wanted(&self, run: &GuildRun) -> GuildWantedAnswer {
+        assert_eq!(run.hold, Some(hold()));
+        self.heard.lock().unwrap().push("wanted".into());
+        let told = self.wanted.lock().unwrap().clone();
+        told.unwrap_or(GuildWantedAnswer::Listed(Vec::new()))
     }
 
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer {
@@ -643,6 +654,13 @@ impl World {
             self.rows.advance(5);
             self.round().await;
         }
+    }
+
+    /// The turn ends by itself, and what the workspace is told then.
+    async fn ends(&self) -> Vec<String> {
+        self.finished();
+        self.pass(10).await;
+        self.desk.heard()
     }
 
     /// The turn finished by itself just now and left `ANSWER`.

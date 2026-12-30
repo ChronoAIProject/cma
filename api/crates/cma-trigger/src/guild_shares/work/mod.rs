@@ -17,7 +17,7 @@ mod values;
 
 pub use desk::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildScreen,
-    GuildTakeAnswer, GuildTakeRefusal, GuildWorkDesk,
+    GuildTakeAnswer, GuildTakeRefusal, GuildWantedAnswer, GuildWorkDesk,
 };
 
 use layer2_core::guild_shares::work as events;
@@ -33,6 +33,10 @@ pub use intake::{GuildIntakeRound, GuildWorkIntake, GuildWorkTaker};
 pub use launches::GuildWorkLaunches;
 pub use layer2_core::guild_shares::work::{
     GuildQuestionCaller, GuildQuestionError, GuildQuestionTool,
+};
+pub use layer2_core::guild_shares::work::{
+    GuildValueFault, GuildValuesError, GuildValuesTaken, GuildValuesTool, MAX_VALUES_BYTES,
+    MAX_VALUE_CHARS, MAX_VALUE_DEPTH,
 };
 pub use listing::{
     GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
@@ -63,4 +67,4 @@ pub use task::{
     GuildTaskReply, MAX_ANSWER_CHARS,
 };
 pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};
-pub use values::GuildValues;
+pub use values::{wanted_readable, GuildValueKind, GuildValues, GuildWantedValue, MAX_UNFIT_SETS};

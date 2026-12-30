@@ -42,7 +42,30 @@ impl GuildQuestion {
 }
 
 impl GuildRunner {
-    async fn check_question(
+    /// The record of the work that the turn `reference` names is doing,
+    /// when `caller` is that turn.
+    pub(super) async fn turn_run(
+        &self,
+        caller: &GuildQuestionCaller,
+        reference: &str,
+    ) -> Result<GuildRun, Error> {
+        let (share, _) = reference.split_once('.').ok_or(Error::OutsideTurn)?;
+        if !super::work_event_text(share) {
+            return Err(Error::OutsideTurn);
+        }
+        let run = self
+            .rows
+            .get(&GuildShareId(share.into()))
+            .await?
+            .ok_or(Error::OutsideTurn)?;
+        if reference != run.question_reference() {
+            return Err(Error::OutsideTurn);
+        }
+        self.check_question(caller, &run).await?;
+        Ok(run)
+    }
+
+    pub(super) async fn check_question(
         &self,
         caller: &GuildQuestionCaller,
         run: &GuildRun,
@@ -162,19 +185,7 @@ impl GuildQuestionTool for GuildRunner {
         reference: &str,
         text: &str,
     ) -> Result<(), Error> {
-        let (share, _) = reference.split_once('.').ok_or(Error::OutsideTurn)?;
-        if !super::work_event_text(share) {
-            return Err(Error::OutsideTurn);
-        }
-        let run = self
-            .rows
-            .get(&GuildShareId(share.into()))
-            .await?
-            .ok_or(Error::OutsideTurn)?;
-        if reference != run.question_reference() {
-            return Err(Error::OutsideTurn);
-        }
-        self.check_question(caller, &run).await?;
+        let run = self.turn_run(caller, reference).await?;
         let text = text.trim();
         if !guild_question_text_valid(text.as_bytes()) {
             return Err(Error::Invalid);

@@ -275,6 +275,15 @@ pub trait GuildRunStore: Send + Sync {
         run: &GuildRun,
         question: &GuildQuestion,
     ) -> Result<Option<GuildRun>, GuildShareError>;
+    /// Writes what the turn gave for its values on this exact live hold,
+    /// over what `run` read there, taking a fresh claim so a worker with
+    /// an older view cannot end the work without them. `None` when the
+    /// record is no longer as `run` read it.
+    async fn record_values(
+        &self,
+        run: &GuildRun,
+        values: &GuildValues,
+    ) -> Result<Option<GuildRun>, GuildShareError>;
     /// Claims the record that has been due longest and that nobody holds a
     /// claim on.
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError>;
@@ -458,6 +467,34 @@ mod memory {
             current.question = Some(question.clone());
             row.claimed_until = now + RUN_CLAIM_SECONDS;
             row.kept_until = now + 2 * HOLD_SECONDS;
+            Ok(Some(current.clone()))
+        }
+
+        async fn record_values(
+            &self,
+            run: &GuildRun,
+            values: &GuildValues,
+        ) -> Result<Option<GuildRun>, GuildShareError> {
+            let (mut rows, now) = self.opened()?;
+            let Some(row) = rows.get_mut(run.share_id.as_str()) else {
+                return Ok(None);
+            };
+            let current = &mut row.record;
+            let unfit = |run: &GuildRun| run.values.as_ref().map(|values| values.unfit);
+            if current.phase != GuildRunPhase::Held
+                || current.hold != run.hold
+                || current.ask_key != run.ask_key
+                || current.question.is_some()
+                || current.halted
+                || now >= current.held_until()
+                || unfit(current) != unfit(run)
+            {
+                return Ok(None);
+            }
+            current.now = now;
+            current.claim += 1;
+            current.values = Some(values.clone());
+            row.claimed_until = now + RUN_CLAIM_SECONDS;
             Ok(Some(current.clone()))
         }
 

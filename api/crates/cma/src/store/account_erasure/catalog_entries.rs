@@ -215,9 +215,11 @@ pub(crate) const ERASURE: &[Entry] = &[
         Retained("guild-registration-delivery") => true
     ),
     // Names no owner or Agent: the workspace's ids for work a share holds
-    // from it, states and times. Every record goes on its deadline, a
-    // week at most after the workspace last confirmed the work, and
-    // sooner once the workspace has heard how the work came out.
+    // from it, states and times. While the work is held it may also hold
+    // a question the Agent asked and the values it gave for the work,
+    // both looked through for credentials. Every record goes on its
+    // deadline, a week at most after the workspace last confirmed the
+    // work, and sooner once the workspace has heard how the work came out.
     entry!(crate::store::guild_runs::COLLECTION, Retained("guild-run-delivery") => true),
     // Retain capture authority and storage/key references for object erasure.
     entry!("home_backup_schedules", ObjectAccounting => false),

@@ -1,6 +1,6 @@
-//! Values are written to a record by a version that takes them from a
-//! turn. This one reads them, and here it is shown what it makes of a
-//! document that holds them.
+//! The values a turn gave, on the document of the work it holds: how they
+//! are written, that every other write leaves them as they are, and what
+//! is made of a document whose values cannot be read.
 use super::*;
 
 fn taken() -> GuildValues {
@@ -77,5 +77,80 @@ async fn a_record_whose_values_cannot_be_read_is_passed_over_and_holds_up_no_oth
     let passed = row(&database, "gsh_a").await.unwrap();
     assert!(about(from_now(&passed, "due_at"), UNREADABLE_SECONDS));
     assert!(passed.contains_key("values"));
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn values_are_written_beside_a_fresh_claim_and_only_on_the_work_the_turn_holds() {
+    let (database, store) = migrated().await;
+    let read = holding(&store, "gsh_a", WORKSPACE).await;
+    let before = row(&database, "gsh_a").await.unwrap();
+    // A set that did not fit is counted, and nothing of it is kept.
+    let unfit = GuildValues {
+        required: true,
+        taken: None,
+        unfit: 1,
+        withheld: false,
+    };
+    let claimed = store.record_values(&read, &unfit).await.unwrap().unwrap();
+    assert_eq!(claimed.values, Some(unfit.clone()));
+    assert_eq!(claimed.claim, read.claim + 1);
+    let document = row(&database, "gsh_a").await.unwrap();
+    let stored = document.get_document("values").unwrap();
+    assert_eq!(
+        stored,
+        &doc! {"required":true,"unfit":1_i64,"withheld":false}
+    );
+    // The claim keeps a worker's round off it for as long as any claim,
+    // and the record is kept as long as it was going to be.
+    assert!(about(from_now(&document, "lease_until"), RUN_CLAIM_SECONDS));
+    assert_eq!(document.get("expire_at"), before.get("expire_at"));
+    assert_eq!(document.get("due_at"), before.get("due_at"));
+    assert_eq!(store.claim().await, Ok(None));
+
+    // Of two calls of one turn that read the same record, one writes.
+    // The other is made again, against what the first wrote.
+    assert_eq!(store.record_values(&read, &taken()).await, Ok(None));
+    let again = store.get(&read.share_id).await.unwrap().unwrap();
+    let fits = GuildValues {
+        unfit: 1,
+        ..taken()
+    };
+    let claimed = store.record_values(&again, &fits).await.unwrap().unwrap();
+    assert_eq!(claimed.values, Some(fits.clone()));
+    let document = row(&database, "gsh_a").await.unwrap();
+    let kept = document.get_document("values").unwrap();
+    // Nothing in a value is read as an expression.
+    assert_eq!(kept.get_str("taken").ok(), fits.taken.as_deref());
+    // The claim is given up, and the round that takes the record up next
+    // has the values.
+    assert_eq!(store.rest(&claimed, Duration::ZERO, false).await, Ok(true));
+    rewrite(&database, "gsh_a", doc! {"due_at":ago(0)}).await;
+    let next = store.claim().await.unwrap().unwrap();
+    assert_eq!(next.values, Some(fits));
+    assert_eq!(store.close(&next).await, Ok(true));
+
+    // Nothing is written where the turn no longer holds the work as it
+    // read it: other work, another time the work was given, work that is
+    // being given up, was stopped, has a question open, or whose time
+    // the workspace gave is over.
+    let cases = [
+        doc! {"ask_key":"another"},
+        doc! {"run_id":"run_other"},
+        doc! {"fence":8_i64},
+        doc! {"phase":"finishing"},
+        doc! {"halted":true},
+        doc! {"question":{}},
+        doc! {"held_from":ago(1000 * 3600)},
+    ];
+    for (case, change) in cases.into_iter().enumerate() {
+        let id = format!("gsh_case{case}");
+        let read = holding(&store, &id, WORKSPACE).await;
+        rewrite(&database, &id, change).await;
+        let before = row(&database, &id).await.unwrap();
+        assert_eq!(store.record_values(&read, &unfit).await, Ok(None), "{case}");
+        assert_eq!(row(&database, &id).await.unwrap(), before, "{case}");
+    }
     database.drop().await.unwrap();
 }

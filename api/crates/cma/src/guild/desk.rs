@@ -10,7 +10,7 @@ use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use cma_trigger::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
     GuildQuestionReply, GuildRun, GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask,
-    GuildTokens, GuildWorkDesk, HOLD_SECONDS,
+    GuildTokens, GuildWantedAnswer, GuildWorkDesk, HOLD_SECONDS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -206,6 +206,10 @@ impl GuildWorkDesk for GuildAgentDirectory {
             Said::Refused(..) => Reply::Refused,
             Said::Nothing(wait, _) => Reply::Later(wait),
         }
+    }
+
+    async fn wanted(&self, run: &GuildRun) -> GuildWantedAnswer {
+        self.wanted_now(run).await
     }
 
     async fn keep(&self, run: &GuildRun, progress: &'static str) -> GuildKeepAnswer {

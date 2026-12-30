@@ -1,6 +1,7 @@
 //! How each part of a task is worded, and how one is made to fit the room
 //! it is given. Whatever is cut or left out is said to be, where it was.
 use super::task::{GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTaskReply};
+use super::values::{GuildValueKind, GuildWantedValue};
 use std::borrow::Cow;
 
 pub(super) const CUT: &str = "\n[The rest was left out because it was too long.]";
@@ -201,4 +202,43 @@ pub(super) fn related(related: &[GuildRelatedWork], bytes: usize) -> String {
         .map(|(head, outcome)| format!("{head}{outcome}"))
         .collect();
     format!("{}{more}", pieces.join("\n\n"))
+}
+
+impl GuildWantedValue {
+    /// The one line a value has: the name it is given by, what kind of
+    /// value it is, whether the workspace takes a result without it, and
+    /// what the workspace says it means. None of it is cut.
+    fn line(&self) -> String {
+        let quoted = |text: &str| serde_json::Value::from(text).to_string();
+        let kind = match &self.kind {
+            GuildValueKind::Number => "a number".to_owned(),
+            GuildValueKind::Text => "a text".to_owned(),
+            GuildValueKind::Boolean => "true or false".to_owned(),
+            GuildValueKind::Choice => {
+                let choices: Vec<String> = self.choices.iter().map(|one| quoted(one)).collect();
+                format!("one of [{}]", choices.join(","))
+            }
+            // A kind this version does not know, named as the workspace
+            // names it.
+            GuildValueKind::Other(word) => format!("of the kind {}", quoted(word)),
+        };
+        let needed = if self.required {
+            "required"
+        } else {
+            "optional"
+        };
+        let mut shown = format!("- {} ({kind}, {needed})", self.name);
+        let meant = line(&self.description, usize::MAX);
+        if !meant.is_empty() {
+            shown.push_str(": ");
+            shown.push_str(&meant);
+        }
+        shown
+    }
+}
+
+/// The values a task asks for, each on its line, in the workspace's order.
+pub(super) fn wanted(wanted: &[GuildWantedValue]) -> String {
+    let lines: Vec<String> = wanted.iter().map(GuildWantedValue::line).collect();
+    lines.join("\n")
 }

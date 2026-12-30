@@ -1,4 +1,117 @@
 use super::*;
+use cma_trigger::guild_shares::work::{GuildValueKind, GuildWantedAnswer, GuildWantedValue};
+
+fn item(more: Value) -> Reply {
+    let mut item = json!({"id": ITEM, "title": "Check the nightly build"});
+    let more = more.as_object().cloned().unwrap_or_default();
+    item.as_object_mut().unwrap().extend(more);
+    reply(200, Some(JSON), item)
+}
+
+fn want(name: &str, kind: GuildValueKind, required: bool, meant: &str) -> GuildWantedValue {
+    GuildWantedValue {
+        name: name.into(),
+        kind,
+        choices: Vec::new(),
+        required,
+        description: meant.into(),
+    }
+}
+
+async fn wanted(said: Reply) -> GuildWantedAnswer {
+    let guild = Guild::answering(vec![said]).await;
+    guild.client.wanted(&run(Some(held()))).await
+}
+
+#[tokio::test]
+async fn what_a_work_item_asks_for_is_read_as_the_agent_that_holds_it() {
+    let asked = json!([
+        {"name": "amount", "type": "number", "required": true, "description": "How much"},
+        {"name": "risk", "type": "choice", "choices": ["low", "high", 3], "required": false},
+        {"name": "why", "type": "text", "required": "yes"},
+        {"name": "paid", "type": "boolean"},
+        {"name": "when", "type": "date", "required": true, "later": "not read"},
+        {"type": "text"},
+        "not an entry",
+    ]);
+    let guild = Guild::answering(vec![item(json!({"expected_values": asked}))]).await;
+    let answer = guild.client.wanted(&run(Some(held()))).await;
+    let GuildWantedAnswer::Listed(listed) = answer else {
+        panic!("the list was read");
+    };
+    let mut risk = want("risk", GuildValueKind::Choice, false, "");
+    risk.choices = vec!["low".into(), "high".into()];
+    let expected = vec![
+        want("amount", GuildValueKind::Number, true, "How much"),
+        risk,
+        // Only a plain yes makes a value one the work is not taken
+        // without.
+        want("why", GuildValueKind::Text, false, ""),
+        want("paid", GuildValueKind::Boolean, false, ""),
+        // A kind from a later Guild, in Guild's word for it.
+        want("when", GuildValueKind::Other("date".into()), true, ""),
+        // What has no name is passed on as it is. Nothing can be given
+        // under it, and that is decided where the list is used.
+        want("", GuildValueKind::Text, false, ""),
+        want("", GuildValueKind::Other(String::new()), false, ""),
+    ];
+    assert!(listed == expected);
+
+    let heard = guild.script.heard.lock().unwrap();
+    let call = &heard[0];
+    let address = format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}");
+    assert_eq!(heard.len(), 1);
+    assert_eq!(
+        (&call.method, call.address.as_str()),
+        (&Asked::GET, address.as_str())
+    );
+    assert_eq!(call.headers["acting-as"], GUILD_AGENT);
+    assert_eq!(call.headers["authorization"], "Bearer synthetic-token-1");
+    for unsent in ["fencing-token", "idempotency-key", "content-type"] {
+        assert!(!call.headers.contains_key(unsent), "{unsent}");
+    }
+    assert!(call.body.is_empty());
+}
+
+#[tokio::test]
+async fn a_work_item_that_asks_for_nothing_or_cannot_be_read_is_told_apart() {
+    // A Guild from before work asked for values names none.
+    for nothing in [
+        json!({}),
+        json!({"expected_values": null}),
+        json!({"expected_values": []}),
+    ] {
+        assert!(wanted(item(nothing)).await == GuildWantedAnswer::Listed(Vec::new()));
+    }
+    // What is no list reads as one entry nothing can be given under.
+    let odd = wanted(item(json!({"expected_values": {"name": "amount"}}))).await;
+    let GuildWantedAnswer::Listed(odd) = odd else {
+        panic!("the answer was read");
+    };
+    assert!(odd.len() == 1 && odd[0].name == "amount");
+    for gone in [
+        refused(403, "forbidden", json!({})),
+        refused(404, "not_found", json!({})),
+    ] {
+        assert!(wanted(gone).await == GuildWantedAnswer::Over);
+    }
+    for unknown in [
+        // Another work item than the one asked about.
+        reply(
+            200,
+            Some(JSON),
+            json!({"id": "wki_another", "expected_values": []}),
+        ),
+        reply(200, Some(JSON), "not what Guild writes"),
+        reply(204, None, ""),
+        reply(502, Some("text/html"), "<html>bad gateway</html>"),
+        refused(429, "rate_limited", json!({})),
+        refused(500, "internal", json!({})),
+        refused(400, "invalid_request", json!({})),
+    ] {
+        assert!(wanted(unknown).await == GuildWantedAnswer::Later);
+    }
+}
 
 #[tokio::test]
 async fn values_leave_in_the_result_where_guild_reads_them() {
@@ -7,21 +120,14 @@ async fn values_leave_in_the_result_where_guild_reads_them() {
         answer: "Done.".into(),
         values: Some(values.to_string()),
     };
-    let used = Some(GuildTokens {
-        input: 1200,
-        output: 340,
-    });
     let guild = Guild::answering(vec![reply(200, Some(JSON), json!({"id": ITEM}))]).await;
     let held = run(Some(held()));
-    let answer = guild.client.end(&held, "cma-end-1", &done, used).await;
+    let answer = guild.client.end(&held, "cma-end-1", &done, None).await;
     assert_eq!(answer, GuildEndAnswer::Accepted);
     let heard = guild.script.heard.lock().unwrap();
     assert_eq!(heard[0].address, run_address("submit"));
     let body: Value = serde_json::from_str(&heard[0].body).unwrap();
-    let expected = json!({
-        "result": {"summary": "Done.", "output": {"values": values}},
-        "usage": {"input_tokens": 1200, "output_tokens": 340, "spend_micros": 0},
-    });
+    let expected = json!({"result": {"summary": "Done.", "output": {"values": values}}});
     assert_eq!(body, expected);
 }
 
@@ -36,9 +142,11 @@ async fn a_result_guild_refuses_for_its_values_is_told_apart_from_other_refusals
         let errors: Vec<Value> = fields.iter().map(|field| fault(field)).collect();
         refused(400, "invalid_request", json!({"errors": errors}))
     };
-    let amount = "/result/output/values/amount";
     for (said, expected) in [
-        (faults(&[amount]), GuildEndAnswer::Unvalued),
+        (
+            faults(&["/result/output/values/amount"]),
+            GuildEndAnswer::Unvalued,
+        ),
         (
             faults(&["/result/summary", "/result/output/values/why"]),
             GuildEndAnswer::Unvalued,
@@ -54,7 +162,11 @@ async fn a_result_guild_refuses_for_its_values_is_told_apart_from_other_refusals
         (faults(&[]), GuildEndAnswer::Refused),
         // The same place under another refusal is not this one.
         (
-            refused(422, "a_code_from_later", json!({"errors": [fault(amount)]})),
+            refused(
+                409,
+                "invalid_state",
+                json!({"errors": [fault("/result/output/values/amount")]}),
+            ),
             GuildEndAnswer::Refused,
         ),
         // Work that is over is over whatever else Guild says of it.
@@ -62,7 +174,7 @@ async fn a_result_guild_refuses_for_its_values_is_told_apart_from_other_refusals
             refused(
                 409,
                 "stale_fence",
-                json!({"run_ended": true, "errors": [fault(amount)]}),
+                json!({"run_ended": true, "errors": [fault("/result/output/values/amount")]}),
             ),
             GuildEndAnswer::Over,
         ),
