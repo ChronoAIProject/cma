@@ -28,7 +28,10 @@ pub fn check_revive_receiver_read(dispatch: Option<u64>, allocation: bool) {
     assert(idle is IdleReopen);
     let result = revive_receiver_read(dispatch, allocation);
     assert((result is VerifyDispatch) <==> dispatch is Some);
-    assert(result is VerifyDispatch ==> dispatch == Some(result->VerifyDispatch_0));
+    assert(match result {
+        ReviveReceiverRead::VerifyDispatch(selected) => dispatch == Some(selected),
+        _ => true,
+    });
     assert((result is IdleReopen) <==> dispatch is None && allocation);
     assert((result is NoReceiver) <==> dispatch is None && !allocation);
 }
