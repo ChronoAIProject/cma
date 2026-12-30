@@ -57,3 +57,33 @@ fn foreground_capture_preserves_original_writer_debt() {
         assert!(!checkpoint_capture_preserved(Some(&original), Some(&next)));
     }
 }
+
+#[test]
+fn ordinary_save_preserves_epoch_and_exact_completion() {
+    use cma_sandbox_domain::checkpoint_capture_records::checkpoint_save_metadata_preserved;
+
+    let completed = Some("2026-12-30T10:00:00Z");
+    assert!(checkpoint_save_metadata_preserved(
+        None, None, 7, 7, completed, completed
+    ));
+    assert!(checkpoint_save_metadata_preserved(
+        None, None, 7, 7, None, None
+    ));
+    assert!(!checkpoint_save_metadata_preserved(
+        None, None, 7, 8, completed, completed
+    ));
+    assert!(!checkpoint_save_metadata_preserved(
+        None, None, 7, 7, completed, None
+    ));
+    assert!(!checkpoint_save_metadata_preserved(
+        None, None, 7, 7, None, completed
+    ));
+    assert!(!checkpoint_save_metadata_preserved(
+        None,
+        None,
+        7,
+        7,
+        completed,
+        Some("2026-12-30T10:00:00+00:00"),
+    ));
+}

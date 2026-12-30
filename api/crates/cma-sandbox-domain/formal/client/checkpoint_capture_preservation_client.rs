@@ -1,5 +1,5 @@
 use cma_sandbox_domain::checkpoint_capture_records::{
-    checkpoint_capture_preserved, CheckpointCaptureWork,
+    checkpoint_capture_preserved, checkpoint_save_metadata_preserved, CheckpointCaptureWork,
     SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
 };
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
@@ -30,6 +30,28 @@ pub fn check_checkpoint_capture_preservation(
     let absent = checkpoint_capture_preserved(Some(&original), None);
     let empty = checkpoint_capture_preserved(None, None);
     assert(unchanged && empty && !absent);
+}
+
+pub fn check_checkpoint_save_metadata(
+    current: Option<&SandboxCheckpointCapture>,
+    next: Option<&SandboxCheckpointCapture>,
+    current_epoch: u64,
+    next_epoch: u64,
+    current_completion: Option<&str>,
+    next_completion: Option<&str>,
+) {
+    let allowed = checkpoint_save_metadata_preserved(
+        current, next, current_epoch, next_epoch, current_completion, next_completion,
+    );
+    assert(allowed ==> current_epoch == next_epoch); // checks checkpoint_save_metadata_rule with checkpoint_capture_preservation_client::check_checkpoint_save_metadata in checkpoint_capture_preservation::ordinary_save_preserves_epoch_and_exact_completion
+    assert(allowed ==> (current is None) == (next is None));
+    assert(allowed ==> (current_completion is None) == (next_completion is None));
+    assert(allowed && current_completion is Some && next_completion is Some
+        ==> current_completion->0@ == next_completion->0@);
+    let exact = checkpoint_save_metadata_preserved(None, None, 7, 7, Some("at"), Some("at"));
+    let changed_epoch = checkpoint_save_metadata_preserved(None, None, 7, 8, Some("at"), Some("at"));
+    let removed_completion = checkpoint_save_metadata_preserved(None, None, 7, 7, Some("at"), None);
+    assert(exact && !changed_epoch && !removed_completion);
 }
 
 } // verus!

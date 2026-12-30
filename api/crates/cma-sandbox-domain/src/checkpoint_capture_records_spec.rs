@@ -30,4 +30,22 @@ pub open spec fn checkpoint_capture_preservation_rule(
             && checkpoint_work_fields(&current->0.work) == checkpoint_work_fields(&next->0.work))
 }
 
+pub open spec fn checkpoint_save_metadata_rule(
+    current_capture: Option<&SandboxCheckpointCapture>,
+    next_capture: Option<&SandboxCheckpointCapture>,
+    current_epoch: u64,
+    next_epoch: u64,
+    current_completion: Option<&str>,
+    next_completion: Option<&str>,
+    allowed: bool,
+) -> bool {
+    let completion = |value: Option<&str>| match value {
+        None => None,
+        Some(time) => Some(time@),
+    };
+    allowed <==> current_epoch == next_epoch
+        && checkpoint_capture_preservation_rule(current_capture, next_capture, true)
+        && completion(current_completion) == completion(next_completion)
+}
+
 } // verus!

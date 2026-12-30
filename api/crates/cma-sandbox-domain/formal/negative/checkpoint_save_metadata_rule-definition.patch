@@ -1,0 +1,8 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -45,4 +45,3 @@
+     };
+-    allowed <==> current_epoch == next_epoch
+-        && checkpoint_capture_preservation_rule(current_capture, next_capture, true)
++    allowed <==> checkpoint_capture_preservation_rule(current_capture, next_capture, true)
+         && completion(current_completion) == completion(next_completion)

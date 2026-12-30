@@ -150,3 +150,22 @@ pub fn checkpoint_capture_preserved(
         _ => false,
     }
 }
+
+/// Preserve the foreground capture and the independent epoch and completion record on ordinary saves.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures checkpoint_save_metadata_rule(current_capture, next_capture, current_epoch, next_epoch, current_completion, next_completion, allowed)))]
+pub fn checkpoint_save_metadata_preserved(
+    current_capture: Option<&SandboxCheckpointCapture>,
+    next_capture: Option<&SandboxCheckpointCapture>,
+    current_epoch: u64,
+    next_epoch: u64,
+    current_completion: Option<&str>,
+    next_completion: Option<&str>,
+) -> bool {
+    current_epoch == next_epoch
+        && checkpoint_capture_preserved(current_capture, next_capture)
+        && match (current_completion, next_completion) {
+            (None, None) => true,
+            (Some(current), Some(next)) => current == next,
+            _ => false,
+        }
+}

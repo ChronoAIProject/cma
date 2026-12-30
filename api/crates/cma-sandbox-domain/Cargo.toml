@@ -3348,6 +3348,7 @@ items = [
     "checkpoint_capture_records::CheckpointCaptureWork::owns",
     "checkpoint_capture_records::CheckpointCaptureWork::retry",
     "checkpoint_capture_records::checkpoint_capture_preserved",
+    "checkpoint_capture_records::checkpoint_save_metadata_preserved",
 ]
 
 [[package.metadata.cma.does]]
