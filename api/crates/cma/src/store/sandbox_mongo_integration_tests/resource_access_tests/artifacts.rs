@@ -254,6 +254,44 @@ async fn artifact_pages_project_metadata_but_downloads_validate_retained_bytes()
         .await
         .unwrap();
     let hidden = if one.id > two.id { one.id } else { two.id };
+
+    for (wrong, restored) in [
+        (
+            doc! {"document_schema_version": 1_i32},
+            doc! {"document_schema_version": 1_i64},
+        ),
+        (
+            doc! {"record.metadata.id": format!("art_{}", "0".repeat(64))},
+            doc! {"record.metadata.id": &hidden},
+        ),
+    ] {
+        store
+            .agent_artifacts
+            .update_one(doc! {"_id": &hidden}, doc! {"$set": wrong})
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .list(&owner.caller, None, None, &agent.id, &page())
+                .await,
+            Err(ResourceAccessError::Store(
+                ResourceAccessStoreError::Corrupt
+            ))
+        ));
+        assert!(matches!(
+            service
+                .read(&owner.caller, None, None, &agent.id, &hidden)
+                .await,
+            Err(ResourceAccessError::Store(
+                ResourceAccessStoreError::Corrupt
+            ))
+        ));
+        store
+            .agent_artifacts
+            .update_one(doc! {"_id": &hidden}, doc! {"$set": restored})
+            .await
+            .unwrap();
+    }
     store
         .agent_artifacts
         .update_one(
