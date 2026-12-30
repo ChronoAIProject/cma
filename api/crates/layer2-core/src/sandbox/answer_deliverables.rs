@@ -1,4 +1,5 @@
 use cma_documents::{deliverable_reference as types, media};
+mod reference_lookup;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -22,6 +23,7 @@ use cma_documents::deliverable_read_target::{
 use cma_documents::deliverable_status::{
     deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure,
 };
+use reference_lookup::first_matching_reference;
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -231,10 +233,12 @@ impl AnswerDeliverableService {
         verify: bool,
     ) -> Result<AnswerDeliverableReading, DeliverableError> {
         let (reading, references) = self.references(access, agent, answer).await?;
-        let reference = references
-            .into_iter()
-            .find(|reference| reference.id().is_ok_and(|id| id == delivery))
-            .ok_or(DeliverableError::NotFound)?;
+        let index = first_matching_reference(references.len(), |index| {
+            references[index].id().is_ok_and(|id| id == delivery)
+        })
+        .ok_or(DeliverableError::NotFound)?;
+        let mut references = references;
+        let reference = references.swap_remove(index);
         let status = status(if verify {
             self.bytes(access, agent, &reference)
                 .await
@@ -343,10 +347,12 @@ impl AnswerDeliverableService {
         delivery: &str,
     ) -> Result<(DeliverableReference, Vec<u8>), DeliverableError> {
         let (reading, references) = self.references(access, agent, answer).await?;
-        let mut reference = references
-            .into_iter()
-            .find(|reference| reference.id().is_ok_and(|id| id == delivery))
-            .ok_or(DeliverableError::NotFound)?;
+        let index = first_matching_reference(references.len(), |index| {
+            references[index].id().is_ok_and(|id| id == delivery)
+        })
+        .ok_or(DeliverableError::NotFound)?;
+        let mut references = references;
+        let mut reference = references.swap_remove(index);
         let content = self.bytes(access, agent, &reference).await?;
         if let Some(media_type) = content.native_media_type {
             reference.media_type = media_type.into();
