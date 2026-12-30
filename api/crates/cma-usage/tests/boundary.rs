@@ -17,6 +17,7 @@ mod completeness_publication;
 mod measured_usage;
 mod report_query_validation;
 mod report_authority;
+mod report_snapshot;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

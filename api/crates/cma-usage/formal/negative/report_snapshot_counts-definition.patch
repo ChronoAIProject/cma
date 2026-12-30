@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -68,3 +68,3 @@
+         Ok((row_limit, chart_limit)) => eligible
+-            && row_limit as int == rows as int + 1 && chart_limit as int == charts as int + 1,
++            && row_limit as int == rows as int + 1 && chart_limit as int <= charts as int + 1,
+         Err(reason) => reason is Unavailable && !eligible,

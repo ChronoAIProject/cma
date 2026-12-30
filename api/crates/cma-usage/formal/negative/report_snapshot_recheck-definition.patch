@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    !accepted <==> before.generation != after.generation || before.rows != after.rows
++    !accepted ==> before.generation != after.generation || before.rows != after.rows
+         || before.charts != after.charts

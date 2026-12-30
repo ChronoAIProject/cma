@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -165,3 +165,3 @@
+     let chart_limit = charts.checked_add(1).ok_or(SnapshotError::Unavailable)?;
+-    Ok((row_limit as u64, chart_limit as u64))
++    Ok((row_limit as u64, row_limit as u64))
+ }

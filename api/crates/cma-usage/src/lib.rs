@@ -25,6 +25,7 @@ pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod report_authority_rules;
+pub mod report_snapshot;
 #[cfg(feature = "reporting")]
 pub mod report_trace;
 pub mod sandbox_metrics;

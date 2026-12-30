@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -48,3 +48,3 @@
+         Ok(RetainedNamespace::CompareRecord) => kind is Retained && view_ready,
+-        Err(reason) => reason is Unavailable && !ordinary && !(kind is Retained && view_ready),
++        Err(reason) => reason is Unavailable && !(kind is Retained && view_ready),
+     }

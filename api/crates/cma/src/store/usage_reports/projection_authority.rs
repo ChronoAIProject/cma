@@ -1,7 +1,8 @@
 use super::aggregate_projections::{GENERATION_FIELD, INVALIDATED_FIELD, MANIFEST_FIELD};
 use super::*;
-use cma_usage::ProjectionManifest;
+use cma_usage::{report_snapshot, ProjectionManifest};
 use layer2_core::sandbox_metrics::Report;
+use view_authority::snapshot_error;
 
 impl ReportingStore {
     #[cfg(test)]
@@ -31,27 +32,29 @@ impl ReportingStore {
             return Ok(None);
         }
         let job = self.initial_namespace(report).await?;
-        match job.get(GENERATION_FIELD) {
-            None => Ok(None),
-            Some(value) => {
-                let generation = job.get_i64("generation").map_err(unavailable)?;
-                if value.as_i64() != Some(generation)
-                    || job.get_document(MANIFEST_FIELD).is_err()
-                    || job.contains_key(INVALIDATED_FIELD)
-                {
-                    return Err(MetricsError::Unavailable);
-                }
-                if !job.contains_key("kind") {
-                    // Ordinary reports also need full source membership once
-                    // independently persisted aggregates can outlive a row.
-                    self.retained_counts(report, &job).await?;
-                }
-                let manifest = ProjectionManifest::parse(
-                    generation,
-                    job.get_document(MANIFEST_FIELD).map_err(unavailable)?,
-                )?;
-                Ok(Some(manifest))
-            }
+        let projected = job.get(GENERATION_FIELD);
+        let generation = projected
+            .map(|_| job.get_i64("generation").map_err(unavailable))
+            .transpose()?;
+        let Some(generation) = report_snapshot::projection_head(
+            projected.map(mongodb::bson::Bson::as_i64),
+            generation,
+            job.get_document(MANIFEST_FIELD).is_ok(),
+            job.contains_key(INVALIDATED_FIELD),
+        )
+        .map_err(snapshot_error)?
+        else {
+            return Ok(None);
+        };
+        if !job.contains_key("kind") {
+            // Ordinary reports also need full source membership once
+            // independently persisted aggregates can outlive a row.
+            self.retained_counts(report, &job).await?;
         }
+        let manifest = ProjectionManifest::parse(
+            generation,
+            job.get_document(MANIFEST_FIELD).map_err(unavailable)?,
+        )?;
+        Ok(Some(manifest))
     }
 }

@@ -1,7 +1,11 @@
 //! Supported writers freeze Ready namespaces. Deletion/expiry must never make
 //! ownership validation vacuously authorize residual charts or summary tiles.
 use super::*;
+use cma_usage::report_snapshot::{
+    self, ReadyJob, ReadyState, RetainedNamespace, RetirementDeadline, SnapshotError, SnapshotKind,
+};
 use layer2_core::sandbox_metrics::{Report, ReportStatus};
+use mongodb::bson::Bson;
 use views::VIEW_KIND;
 
 impl ReportingStore {
@@ -20,26 +24,18 @@ impl ReportingStore {
         // Cleanup retires the parent before removing rows. Recheck it after
         // child reads with a fresh clock, including for ordinary reports.
         verify_report_lifetime(&job, report.expires_at, now())?;
-        if !job.contains_key("kind") {
-            if job.contains_key("retain_until") || job.get_str("state").ok() != Some("ready") {
-                return Err(MetricsError::Unavailable);
-            }
-            return Ok(None);
-        }
-        if job.get_str("kind").ok() != Some(VIEW_KIND)
-            || report.status != ReportStatus::Ready
-            || !report.report_complete
-            || report.summary.is_none()
-            || job.get_str("state").ok() != Some("view_ready")
-            || job.get_i64("lease_until").ok() != Some(0)
-            || job
-                .get_i64("generation")
-                .map_or(true, |generation| generation < 1)
-            || job.get_i64("logical_expires_at").ok() != Some(report.expires_at as i64)
-            || job.get_i64("retain_until").ok() != Some(report.expires_at as i64)
-            || encode(&decode::<Report>(&job)?)? != encode(report)?
+        let shape = ready_job(&job);
+        let ready =
+            report_snapshot::ready_job(&shape, descriptor_ready(report), true, report.expires_at);
+        match report_snapshot::retained_namespace(kind(&job), &shape, ready)
+            .map_err(snapshot_error)?
         {
-            return Err(MetricsError::Unavailable);
+            RetainedNamespace::Ordinary => return Ok(None),
+            RetainedNamespace::CompareRecord => {
+                if encode(&decode::<Report>(&job)?)? != encode(report)? {
+                    return Err(MetricsError::Unavailable);
+                }
+            }
         }
         Ok(Some(job))
     }
@@ -51,21 +47,17 @@ impl ReportingStore {
             .sandbox_count;
         let rows = job.get_i64("row_count").map_err(unavailable)?;
         let charts = job.get_i64("chart_count").map_err(unavailable)?;
-        if u64::try_from(rows).ok() != Some(sandbox_count) || charts < rows.saturating_mul(3) {
-            return Err(MetricsError::Unavailable);
-        }
-
         // One extra match distinguishes the published count from any surplus.
-        // MongoDB encodes the limit as a signed 64-bit integer.
-        let row_limit = rows.checked_add(1).ok_or(MetricsError::Unavailable)?;
-        let chart_limit = charts.checked_add(1).ok_or(MetricsError::Unavailable)?;
+        let (row_limit, chart_limit) =
+            report_snapshot::snapshot_count_bounds(sandbox_count, rows, charts)
+                .map_err(snapshot_error)?;
         for (collection, expected, limit) in
             [(ROWS, rows, row_limit), (CHARTS, charts, chart_limit)]
         {
             let count = self
                 .collection(collection)
                 .count_documents(doc! {"report_id":&report.report_id})
-                .limit(limit as u64)
+                .limit(limit)
                 .max_time(DB_DEADLINE)
                 .await
                 .map_err(unavailable)?;
@@ -87,24 +79,69 @@ impl ReportingStore {
             .retained_namespace(report)
             .await?
             .ok_or(MetricsError::Unavailable)?;
-        if after.get_i64("generation").ok() != job.get_i64("generation").ok() {
+        if !report_snapshot::snapshot_generation_matches(
+            job.get_i64("generation").ok(),
+            after.get_i64("generation").ok(),
+        ) {
             return Err(MetricsError::Unavailable);
         }
         Ok(())
     }
 }
 
+pub(super) fn snapshot_error(error: SnapshotError) -> MetricsError {
+    match error {
+        SnapshotError::Expired => MetricsError::Expired,
+        SnapshotError::Unavailable => MetricsError::Unavailable,
+    }
+}
+
+pub(super) fn retirement_deadline(job: &Document) -> RetirementDeadline {
+    match job.get("retire_after") {
+        None => RetirementDeadline::Absent,
+        Some(Bson::Int64(at)) => RetirementDeadline::At(*at),
+        Some(_) => RetirementDeadline::Invalid,
+    }
+}
+
+pub(super) fn kind(job: &Document) -> SnapshotKind {
+    match job.get("kind") {
+        None => SnapshotKind::Ordinary,
+        Some(Bson::String(kind)) if kind == VIEW_KIND => SnapshotKind::Retained,
+        _ => SnapshotKind::Foreign,
+    }
+}
+
+pub(super) fn ready_job(job: &Document) -> ReadyJob {
+    ReadyJob {
+        state: match job.get_str("state") {
+            Ok("ready") => ReadyState::Ready,
+            Ok("view_ready") => ReadyState::ViewReady,
+            _ => ReadyState::Other,
+        },
+        lease_until: job.get_i64("lease_until").ok(),
+        generation: job.get_i64("generation").ok(),
+        logical_expires_at: job.get_i64("logical_expires_at").ok(),
+        retain_until: job
+            .contains_key("retain_until")
+            .then(|| job.get_i64("retain_until").ok()),
+    }
+}
+
+pub(super) fn descriptor_ready(report: &Report) -> bool {
+    report.status == ReportStatus::Ready && report.report_complete && report.summary.is_some()
+}
+
 fn verify_report_lifetime(job: &Document, expires_at: u64, at: u64) -> Result<()> {
-    if matches!(job.get_str("state"), Ok("retired" | "view_retired")) || expires_at <= at {
-        return Err(MetricsError::Expired);
+    let retired = matches!(job.get_str("state"), Ok("retired" | "view_retired"));
+    let deadline = retirement_deadline(job);
+    match report_snapshot::retained_lifetime(retired, expires_at, at, deadline) {
+        // Preserve the diagnostic for a malformed BSON timestamp after the expiry checks.
+        Err(SnapshotError::Unavailable) => Err(job
+            .get_i64("retire_after")
+            .map_or_else(unavailable, |_| MetricsError::Unavailable)),
+        result => result.map_err(snapshot_error),
     }
-    if job.contains_key("retire_after") {
-        let retire_after = job.get_i64("retire_after").map_err(unavailable)?;
-        if retire_after <= at as i64 {
-            return Err(MetricsError::Expired);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

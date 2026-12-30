@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -201,3 +201,3 @@
+         && before.rows == after.rows
+-        && before.charts == after.charts
++
+ }

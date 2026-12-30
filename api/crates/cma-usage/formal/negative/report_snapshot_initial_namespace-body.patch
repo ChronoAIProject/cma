@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -116,3 +116,3 @@
+         SnapshotKind::Ordinary => ready,
+-        SnapshotKind::Retained => ready && matches!(deadline, RetirementDeadline::At(_)),
++        SnapshotKind::Retained => ready && matches!(deadline, RetirementDeadline::Absent),
+         SnapshotKind::Foreign => false,
