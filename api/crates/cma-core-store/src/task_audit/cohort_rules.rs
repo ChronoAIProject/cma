@@ -4,8 +4,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("cohort_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const INDEX: &str = "agent_command_admission_cohort";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ROWS: u64 = 10_000;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
