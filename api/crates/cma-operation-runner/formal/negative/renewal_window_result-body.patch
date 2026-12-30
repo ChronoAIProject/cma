@@ -1,8 +1,7 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -17,4 +17,4 @@
-     grant_ns: u128,
- ) -> bool {
--    previous_ns > 0 && candidate_ns > 0 && runtime_expiry_ns < grant_ns
-+    previous_ns > 0 && candidate_ns > 0 && runtime_expiry_ns <= grant_ns
- }
+@@ -34,3 +34,3 @@
+     let candidate_ns = start_ns + LEASE_NS;
+-    if now_ns >= candidate_ns || receipt_ns + LEASE_NS >= grant_ns {
++    if now_ns >= candidate_ns || start_ns + LEASE_NS >= grant_ns {
+         return None;

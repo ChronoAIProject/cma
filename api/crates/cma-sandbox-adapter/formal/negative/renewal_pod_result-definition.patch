@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -39,3 +39,3 @@
+     pub open spec fn renewal_pod_result(a: RenewalPod<'_>, b: RenewalPod<'_>, result: bool) -> bool {
+-        result == renewal_pod_rule(a, b)
++        result ==> renewal_pod_rule(a, b)
+     }

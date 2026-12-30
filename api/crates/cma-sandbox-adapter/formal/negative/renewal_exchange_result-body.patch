@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -63,3 +63,3 @@
+         && expected.epoch == observed.epoch
+-        && same_text(issued_nonce, nonce)
++        && same_text(issued_nonce, issued_nonce)
+ }

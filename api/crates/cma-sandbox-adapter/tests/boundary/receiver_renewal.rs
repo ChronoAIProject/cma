@@ -1,0 +1,152 @@
+use cma_sandbox_adapter::receiver_renewal::{
+    matches_renewal_exchange, matches_renewal_pod, RenewalPod, RenewalPodIp, RenewalReceiver,
+};
+
+#[test]
+fn requires_the_exact_receiver_and_issued_nonce() {
+    let original = RenewalReceiver {
+        handle: "runtime",
+        protocol: 1,
+        sandbox_id: "sandbox",
+        generation: 3,
+        boot_id: "boot",
+        home_identity: "home",
+        member: "member",
+        epoch: 4,
+    };
+    assert!(matches_renewal_exchange(
+        original,
+        original,
+        Some("issued"),
+        Some("issued")
+    ));
+    assert!(matches_renewal_exchange(original, original, None, None));
+    assert!(!matches_renewal_exchange(
+        original,
+        original,
+        None,
+        Some("issued")
+    ));
+    assert!(!matches_renewal_exchange(
+        original,
+        original,
+        Some("issued"),
+        Some("other")
+    ));
+    for other in [
+        RenewalReceiver {
+            handle: "other",
+            ..original
+        },
+        RenewalReceiver {
+            protocol: 3,
+            ..original
+        },
+        RenewalReceiver {
+            sandbox_id: "other",
+            ..original
+        },
+        RenewalReceiver {
+            generation: 4,
+            ..original
+        },
+        RenewalReceiver {
+            boot_id: "other",
+            ..original
+        },
+        RenewalReceiver {
+            home_identity: "other",
+            ..original
+        },
+        RenewalReceiver {
+            member: "other",
+            ..original
+        },
+        RenewalReceiver {
+            epoch: 5,
+            ..original
+        },
+    ] {
+        assert!(!matches_renewal_exchange(
+            original,
+            other,
+            Some("issued"),
+            Some("issued")
+        ));
+    }
+}
+
+#[test]
+fn selects_only_the_exact_rejected_pod_incarnation() {
+    let pod = RenewalPod {
+        handle: "runtime",
+        transport_epoch: 1,
+        transport_sandbox_id: Some("sandbox"),
+        request_digest: Some("request"),
+        sandbox_name: "sandbox",
+        sandbox_uid: "sandbox-uid",
+        pod_name: "pod",
+        pod_uid: "pod-uid",
+        ip: RenewalPodIp::V4(0x0a01_0203),
+        generation: Some(3),
+        container_id: Some("container"),
+        restart_count: Some(0),
+    };
+    assert!(matches_renewal_pod(pod, pod));
+    for successor in [
+        RenewalPod {
+            handle: "other",
+            ..pod
+        },
+        RenewalPod {
+            transport_epoch: 2,
+            ..pod
+        },
+        RenewalPod {
+            transport_sandbox_id: None,
+            ..pod
+        },
+        RenewalPod {
+            request_digest: Some("other"),
+            ..pod
+        },
+        RenewalPod {
+            sandbox_name: "other",
+            ..pod
+        },
+        RenewalPod {
+            sandbox_uid: "other",
+            ..pod
+        },
+        RenewalPod {
+            pod_name: "other",
+            ..pod
+        },
+        RenewalPod {
+            pod_uid: "other",
+            ..pod
+        },
+        RenewalPod {
+            ip: RenewalPodIp::V4(0x0a01_0204),
+            ..pod
+        },
+        RenewalPod {
+            ip: RenewalPodIp::V6(0x0a01_0203),
+            ..pod
+        },
+        RenewalPod {
+            generation: Some(4),
+            ..pod
+        },
+        RenewalPod {
+            container_id: None,
+            ..pod
+        },
+        RenewalPod {
+            restart_count: Some(1),
+            ..pod
+        },
+    ] {
+        assert!(!matches_renewal_pod(pod, successor));
+    }
+}

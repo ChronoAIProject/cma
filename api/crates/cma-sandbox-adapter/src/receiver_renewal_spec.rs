@@ -1,0 +1,42 @@
+verus! {
+    pub open spec fn renewal_optional_text(value: Option<&str>) -> Option<Seq<char>> {
+        match value {
+            Some(text) => Some(text@),
+            None => None,
+        }
+    }
+
+    pub open spec fn renewal_exchange_rule(
+        a: RenewalReceiver<'_>, b: RenewalReceiver<'_>,
+        issued: Option<&str>, supplied: Option<&str>,
+    ) -> bool {
+        &&& (a.handle@, a.protocol, a.sandbox_id@, a.generation) ==
+            (b.handle@, b.protocol, b.sandbox_id@, b.generation)
+        &&& (a.boot_id@, a.home_identity@, a.member@, a.epoch) ==
+            (b.boot_id@, b.home_identity@, b.member@, b.epoch)
+        &&& renewal_optional_text(issued) == renewal_optional_text(supplied)
+    }
+
+    pub open spec fn renewal_pod_rule(a: RenewalPod<'_>, b: RenewalPod<'_>) -> bool {
+        &&& (a.handle@, a.transport_epoch) == (b.handle@, b.transport_epoch)
+        &&& renewal_optional_text(a.transport_sandbox_id) == renewal_optional_text(b.transport_sandbox_id)
+        &&& renewal_optional_text(a.request_digest) == renewal_optional_text(b.request_digest)
+        &&& (a.sandbox_name@, a.sandbox_uid@, a.pod_name@, a.pod_uid@) ==
+            (b.sandbox_name@, b.sandbox_uid@, b.pod_name@, b.pod_uid@)
+        &&& a.ip == b.ip
+        &&& a.generation == b.generation
+        &&& renewal_optional_text(a.container_id) == renewal_optional_text(b.container_id)
+        &&& a.restart_count == b.restart_count
+    }
+
+    pub open spec fn renewal_exchange_result(
+        a: RenewalReceiver<'_>, b: RenewalReceiver<'_>,
+        issued: Option<&str>, supplied: Option<&str>, result: bool,
+    ) -> bool {
+        result == renewal_exchange_rule(a, b, issued, supplied)
+    }
+
+    pub open spec fn renewal_pod_result(a: RenewalPod<'_>, b: RenewalPod<'_>, result: bool) -> bool {
+        result == renewal_pod_rule(a, b)
+    }
+}

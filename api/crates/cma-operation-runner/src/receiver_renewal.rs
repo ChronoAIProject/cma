@@ -5,16 +5,35 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_renewal_spec.rs");
 
-/// Rule — The old and new local leases are live and the grant outlasts the
-/// latest possible runtime expiry. All durations are measured at one instant.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RENEWAL_LEASE_MS: u64 = 1_000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const LEASE_NS: u64 = RENEWAL_LEASE_MS * 1_000_000;
+
+/// Decide from offsets from one monotonic origin. Date the new local lease
+/// from challenge start and bound the latest runtime expiry by receipt time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    renewal_window_result(previous_ns, candidate_ns, runtime_expiry_ns, grant_ns, result)
+    renewal_window_result(start_ns, receipt_ns, now_ns, previous_ns, grant_ns, advertised_ms, result)
 ))]
-pub fn renewal_window_is_live(
-    previous_ns: u128,
-    candidate_ns: u128,
-    runtime_expiry_ns: u128,
-    grant_ns: u128,
-) -> bool {
-    previous_ns > 0 && candidate_ns > 0 && runtime_expiry_ns < grant_ns
+pub fn renewal_deadline(
+    start_ns: u64,
+    receipt_ns: u64,
+    now_ns: u64,
+    previous_ns: u64,
+    grant_ns: u64,
+    advertised_ms: u64,
+) -> Option<u64> {
+    if advertised_ms != RENEWAL_LEASE_MS
+        || start_ns > receipt_ns
+        || receipt_ns > now_ns
+        || now_ns >= previous_ns
+        || receipt_ns > u64::MAX - LEASE_NS
+    {
+        return None;
+    }
+    let candidate_ns = start_ns + LEASE_NS;
+    if now_ns >= candidate_ns || receipt_ns + LEASE_NS >= grant_ns {
+        return None;
+    }
+    Some(candidate_ns)
 }

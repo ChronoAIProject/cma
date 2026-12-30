@@ -1,3 +1,6 @@
+#[path = "boundary/receiver_renewal.rs"]
+mod receiver_renewal;
+
 use cma_sandbox_adapter::{
     allocation_create_action, create_disposition, native_pool_write, scheduling_classes,
     AllocationCreateAction, CreateDisposition, CreateEvidence, CreatePolicy,

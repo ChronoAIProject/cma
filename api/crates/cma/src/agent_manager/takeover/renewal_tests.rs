@@ -235,23 +235,29 @@ impl ReceiverGrantStore for Grants {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         if let CustodyRequest::Operation(ctx) = request {
+            let mut grant_cap = None;
             if let Some(timing) = &self.operation_timing {
                 timing.round("grant proof", timing.store).await;
-                if timing.refuse_postproof
-                    && timing
-                        .rounds
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|round| round.0 == "confirm")
-                {
+                let post = timing
+                    .rounds
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|round| round.0 == "confirm");
+                if timing.refuse_postproof && post {
                     return Ok(None);
                 }
+                grant_cap = timing
+                    .grant_cap
+                    .lock()
+                    .unwrap()
+                    .filter(|(after_ack, _)| *after_ack == post)
+                    .map(|(_, until)| until);
             }
             return Ok(self
                 .operation_grant(ctx)
                 .filter(|current| current.target == grant.target)
-                .map(|current| current.until));
+                .map(|current| current.until.min(grant_cap.unwrap_or(current.until))));
         }
         if self.renewing.swap(false, Ordering::SeqCst)
             && self.pause_postproof == Some(self.renewals.load(Ordering::SeqCst))
@@ -1127,6 +1133,7 @@ struct OperationTiming {
     wire: Duration,
     binding_postproof: Duration,
     refuse_postproof: bool,
+    grant_cap: Mutex<Option<(bool, Instant)>>,
     rounds: Mutex<Vec<(&'static str, u128)>>,
 }
 
@@ -1183,6 +1190,7 @@ fn timed_revive(
         wire: Duration::from_millis(80),
         binding_postproof: Duration::from_millis(binding_postproof_ms),
         refuse_postproof,
+        grant_cap: Mutex::default(),
         rounds: Mutex::default(),
     });
     let parent = active_parent();
@@ -1345,6 +1353,31 @@ async fn pinned_operation_renewal_refuses_a_changed_grant_before_or_after_confir
         confirmations(&harness.port),
         [("member-a".into(), 3, false), ("member-a".into(), 3, true)]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewal_rejects_a_grant_between_the_local_and_remote_expiry_bounds() {
+    for after_ack in [false, true] {
+        let (harness, ctx, timing) = timed_revive(12, false, 0);
+        let scope = harness.scope("member-a");
+        let receiver = confirm_timed_revive(&harness, &ctx).await;
+        let previous = receiver.valid_until;
+        let due = renewal_due(previous);
+        tokio::time::sleep_until(due).await;
+        // Challenge starts 12 ms after renewal starts and its reply arrives 80 ms later.
+        *timing.grant_cap.lock().unwrap() = Some((after_ack, due + Duration::from_millis(1_052)));
+        assert!(harness
+            .custody
+            .renew_operation(&scope, &ctx, &receiver, previous)
+            .await
+            .unwrap()
+            .is_none());
+        let mut expected = vec![("grant proof", 12), ("challenge", 80)];
+        if after_ack {
+            expected.extend([("confirm", 80), ("grant proof", 12)]);
+        }
+        assert_eq!(*timing.rounds.lock().unwrap(), expected);
+    }
 }
 
 #[tokio::test(start_paused = true)]

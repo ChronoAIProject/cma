@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal_spec.rs
++++ b/src/receiver_renewal_spec.rs
+@@ -35,3 +35,3 @@
+     ) -> bool {
+-        result == renewal_exchange_rule(a, b, issued, supplied)
++        result ==> renewal_exchange_rule(a, b, issued, supplied)
+     }

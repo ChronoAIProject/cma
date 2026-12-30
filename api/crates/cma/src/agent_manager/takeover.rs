@@ -430,7 +430,7 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
         DurableSandboxReceiverCustody::confirm_operation(self, scope, committed).await
     }
 
-    // formal: blocked — Async trait forwards the exact operation renewal to shared custody. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Async trait forwards the exact operation renewal to shared custody. | receiver_renewal::renewal_deadline
     async fn renew_operation_receiver(
         &self,
         scope: &WorkScope<'_>,

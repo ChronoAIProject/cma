@@ -32,6 +32,11 @@ check = "exports"
 text = "Classify the evidence from a native provider Create POST and decide its journal action."
 items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the exact acknowledged receiver, one-use nonce and qualified Pod incarnation for a same-owner renewal."
+items = ["receiver_renewal", "receiver_renewal::RenewalReceiver", "receiver_renewal::RenewalPod", "receiver_renewal::RenewalPodIp", "receiver_renewal::matches_renewal_exchange", "receiver_renewal::matches_renewal_pod"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

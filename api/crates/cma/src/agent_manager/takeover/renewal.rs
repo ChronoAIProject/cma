@@ -17,8 +17,10 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
-use cma_operation_runner::receiver_renewal::renewal_window_is_live;
+use cma_operation_runner::receiver_renewal::{renewal_deadline, RENEWAL_LEASE_MS};
 use std::pin::Pin;
+
+const _: () = assert!(SANDBOX_RECEIVER_LEASE_MS == RENEWAL_LEASE_MS);
 
 /// How long before the acknowledged deadline a renewal starts: once a third
 /// of the lease has passed since the challenge that began it. The schedule
@@ -328,7 +330,7 @@ impl DurableSandboxReceiverCustody {
     }
 
     /// Renew the pinned receiver at its own epoch before its acknowledged deadline.
-    // formal: blocked — Async clock and store adapter for the pinned renewal rule. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Async clock and store adapter for the pinned renewal rule. | receiver_renewal::renewal_deadline
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -360,7 +362,7 @@ impl DurableSandboxReceiverCustody {
 
     /// The initial confirmation already fixed this receiver's identity. Reprove
     /// that exact binding on the live operation row before and after the exchange.
-    // formal: blocked — Async store and transport renew the exact acknowledged operation receiver. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Async store and transport renew the exact acknowledged operation receiver. | receiver_renewal::renewal_deadline
     pub(super) async fn renew_operation(
         &self,
         scope: &WorkScope<'_>,
@@ -391,7 +393,7 @@ impl DurableSandboxReceiverCustody {
 
     /// Refresh ownership under the exact live grant and original local deadline.
     /// The runtime starts its lease between dispatch and the challenge reply.
-    // formal: blocked — Clock, database and HTTP are external. Decide on the same deadline predicate before confirmation and after the acknowledgement. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Clock, database and HTTP are external. Decide on the same deadline predicate before confirmation and after the acknowledgement. | receiver_renewal::renewal_deadline
     async fn renew_pinned(
         &self,
         scope: &WorkScope<'_>,
@@ -423,13 +425,17 @@ impl DurableSandboxReceiverCustody {
                     .challenge(&grant.target.handle, &owner)
                     .await?;
                 let received = Instant::now();
-                let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-                let valid_until = started + lifetime;
-                let expires_by = received + lifetime;
                 if challenge.owner != owner
                     || challenge.nonce.is_empty()
-                    || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-                    || !renewal_window(received, previous, valid_until, expires_by, granted_until)
+                    || renewal_window(
+                        started,
+                        received,
+                        received,
+                        previous,
+                        granted_until,
+                        challenge.valid_for_ms,
+                    )
+                    .is_none()
                 {
                     return Ok(None);
                 }
@@ -448,7 +454,12 @@ impl DurableSandboxReceiverCustody {
                 else {
                     return Ok(None);
                 };
-                Ok(Some((valid_until, expires_by, proved_until)))
+                Ok(Some((
+                    started,
+                    received,
+                    proved_until,
+                    challenge.valid_for_ms,
+                )))
             },
             |error| SandboxStoreError::Unavailable(error.to_string()),
         );
@@ -456,34 +467,40 @@ impl DurableSandboxReceiverCustody {
             .await
             .map_err(|_| custody_timeout())??;
         Ok(
-            finished.and_then(|(valid_until, expires_by, proved_until)| {
+            finished.and_then(|(started, received, proved_until, advertised_ms)| {
                 renewal_window(
+                    started,
+                    received,
                     Instant::now(),
                     previous,
-                    valid_until,
-                    expires_by,
                     proved_until,
+                    advertised_ms,
                 )
-                .then_some(valid_until)
             }),
         )
     }
 }
 
-// formal: blocked — Read monotonic clock offsets with std Instant and pass their exact nanoseconds to the renewal rule. | receiver_renewal::renewal_window_is_live
+// formal: blocked — Read monotonic clock offsets with std Instant and pass their exact nanoseconds to the renewal rule. | receiver_renewal::renewal_deadline
 fn renewal_window(
+    started: Instant,
+    received: Instant,
     now: Instant,
     previous: Instant,
-    valid_until: Instant,
-    expires_by: Instant,
     grant_until: Instant,
-) -> bool {
-    renewal_window_is_live(
-        previous.saturating_duration_since(now).as_nanos(),
-        valid_until.saturating_duration_since(now).as_nanos(),
-        expires_by.saturating_duration_since(now).as_nanos(),
-        grant_until.saturating_duration_since(now).as_nanos(),
-    )
+    advertised_ms: u64,
+) -> Option<Instant> {
+    let offsets =
+        |sample: Instant| u64::try_from(sample.checked_duration_since(started)?.as_nanos()).ok();
+    let deadline = renewal_deadline(
+        0,
+        offsets(received)?,
+        offsets(now)?,
+        offsets(previous)?,
+        offsets(grant_until)?,
+        advertised_ms,
+    )?;
+    started.checked_add(Duration::from_nanos(deadline))
 }
 
 #[cfg(test)]

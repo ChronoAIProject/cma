@@ -1,11 +1,24 @@
 verus! {
     pub open spec fn renewal_window_result(
-        previous_ns: u128,
-        candidate_ns: u128,
-        runtime_expiry_ns: u128,
-        grant_ns: u128,
-        result: bool,
+        start_ns: u64,
+        receipt_ns: u64,
+        now_ns: u64,
+        previous_ns: u64,
+        grant_ns: u64,
+        advertised_ms: u64,
+        result: Option<u64>,
     ) -> bool {
-        result == (0 < previous_ns && 0 < candidate_ns && runtime_expiry_ns < grant_ns)
+        let local_expiry = start_ns as int + 1_000_000_000;
+        let latest_runtime_expiry = receipt_ns as int + 1_000_000_000;
+        if advertised_ms == 1_000
+            && start_ns <= receipt_ns <= now_ns
+            && now_ns < previous_ns
+            && now_ns < local_expiry
+            && latest_runtime_expiry < grant_ns
+        {
+            result == Some(local_expiry as u64)
+        } else {
+            result.is_none()
+        }
     }
 }

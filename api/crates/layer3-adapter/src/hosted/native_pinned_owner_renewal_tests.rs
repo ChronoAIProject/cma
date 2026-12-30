@@ -177,6 +177,125 @@ async fn renewal_rejects_replacement_after_confirmation() {
 }
 
 #[tokio::test]
+async fn late_renewal_proof_keeps_the_successor_slot() {
+    use native_pool::NativeHttpLane::Ownership;
+
+    let fixture = fixture().await;
+    let old_endpoint = fixture.endpoint().await;
+    let old = fixture
+        .transport
+        .native_slot_for(&old_endpoint, Ownership)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .hold_next_pod_reply
+        .store(true, Ordering::SeqCst);
+    let delayed = fixture.transport.prove_renewal_pod(&old_endpoint, &old);
+    let install_successor = async {
+        fixture.state.pod_reply_entered.notified().await;
+        fixture.state.replaced.store(true, Ordering::SeqCst);
+        let RuntimeDiscovery::AgentSandbox(client) = &fixture.transport.client else {
+            unreachable!()
+        };
+        let handle = handle();
+        let binding = client.pod_binding(&handle).await.unwrap();
+        let endpoint = old_endpoint.clone().with_native_binding(handle, binding);
+        let successor = fixture
+            .transport
+            .native_slot_for(&endpoint, Ownership)
+            .await
+            .unwrap();
+        fixture.state.pod_reply_release.notify_one();
+        successor
+    };
+    let (result, successor) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(delayed, install_successor)
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(result, Err(AdapterError::AccessRevoked)),
+        "{result:?}"
+    );
+    assert!(*old.cancellation().borrow());
+    assert!(!*successor.cancellation().borrow());
+    let present = fixture
+        .transport
+        .state
+        .lock()
+        .await
+        .native_http
+        .get(&(handle(), Ownership))
+        .cloned()
+        .unwrap();
+    assert!(Arc::ptr_eq(&present, &successor));
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn renewal_only_confirms_the_issued_nonce_once() {
+    let fixture = fixture().await;
+    let owner = owner();
+    let acknowledgement = exchange(&fixture, &owner).await.unwrap();
+    let handle = handle();
+    let result = with_pinned_sandbox_owner_renewal(
+        &handle,
+        &acknowledgement,
+        async {
+            let issued = fixture
+                .transport
+                .challenge_sandbox_owner(&handle, &owner)
+                .await?;
+            let wrong = SandboxOwnerConfirmation {
+                owner: owner.clone(),
+                nonce: uuid::Uuid::new_v4().to_string(),
+            };
+            assert!(matches!(
+                fixture
+                    .transport
+                    .confirm_sandbox_owner(&handle, &wrong)
+                    .await,
+                Err(AdapterError::AccessRevoked)
+            ));
+            let right = SandboxOwnerConfirmation {
+                owner,
+                nonce: issued.nonce,
+            };
+            fixture
+                .transport
+                .confirm_sandbox_owner(&handle, &right)
+                .await?;
+            assert!(matches!(
+                fixture
+                    .transport
+                    .confirm_sandbox_owner(&handle, &right)
+                    .await,
+                Err(AdapterError::AccessRevoked)
+            ));
+            Ok(())
+        },
+        std::convert::identity,
+    )
+    .await;
+    result.unwrap();
+    assert_eq!(
+        fixture
+            .state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.starts_with("POST /runtime/manager-ownership/confirm "))
+            .count(),
+        2
+    );
+    fixture.transport.retire(&handle).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
 async fn renewal_never_reconnects_after_its_challenge() {
     let fixture = fixture().await;
     let owner = owner();

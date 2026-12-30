@@ -61,7 +61,7 @@ impl SandboxReceiverCustody for SandboxReceiver {
         self.0.confirm_operation(scope, claim).await
     }
 
-    // formal: blocked — Async trait forwards the exact operation renewal to the receiver custody port. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Async trait forwards the exact operation renewal to the receiver custody port. | receiver_renewal::renewal_deadline
     async fn renew_operation_receiver(
         &self,
         scope: &WorkScope<'_>,

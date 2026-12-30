@@ -1,5 +1,8 @@
-use super::super::native_pool::NativeLease;
+use super::super::native_pool::{renewal_pod, NativeHttpSlot, NativeLease};
 use super::*;
+use cma_sandbox_adapter::receiver_renewal::{
+    matches_renewal_exchange, matches_renewal_pod, RenewalReceiver,
+};
 use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Weak;
@@ -69,7 +72,9 @@ pub async fn with_pinned_sandbox_owner_renewal<T, E>(
     let postproof = async {
         if let Ok(PostAckProof { transport, pin }) = proof_rx.await {
             async {
-                transport.prove_renewal_pod(&pin.endpoint).await?;
+                transport
+                    .prove_renewal_pod(&pin.endpoint, &pin.lease.slot)
+                    .await?;
                 pin.lease.recycle().await
             }
             .await
@@ -103,6 +108,7 @@ impl ProviderHostedControlTransport {
         let pinned = self.pinned_renewal_stream(handle, owner).await?;
         let (reply, pinned): (SandboxOwnerChallenge, _) = match pinned {
             Some((endpoint, mut lease, permit)) => {
+                let slot = lease.slot.clone();
                 let (reply, ()) = tokio::try_join!(
                     self.sandbox_owner_on_stream(
                         &endpoint,
@@ -110,7 +116,7 @@ impl ProviderHostedControlTransport {
                         SANDBOX_OWNER_CHALLENGE_PATH,
                         owner
                     ),
-                    self.prove_renewal_pod(&endpoint),
+                    self.prove_renewal_pod(&endpoint, &slot),
                 )?;
                 (reply, Some((endpoint, lease, permit)))
             }
@@ -120,8 +126,12 @@ impl ProviderHostedControlTransport {
                 None,
             ),
         };
-        if &reply.owner != owner
-            || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
+        if !matches_renewal_exchange(
+            renewal_receiver(handle, owner),
+            renewal_receiver(handle, &reply.owner),
+            None,
+            None,
+        ) || reply.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
             || uuid::Uuid::parse_str(&reply.nonce).is_err()
         {
             return Err(rejected());
@@ -155,20 +165,31 @@ impl ProviderHostedControlTransport {
         let pinned = SANDBOX_RENEWAL
             .try_with(|renewal| {
                 let mut renewal = renewal.borrow_mut();
-                if &renewal.handle != handle || renewal.owner != request.owner {
+                let issued = match &renewal.exchange {
+                    RenewalExchange::Pinned(pin) => pin.nonce.as_str(),
+                    RenewalExchange::LegacyChallenge(nonce) => nonce.as_str(),
+                    RenewalExchange::Fresh | RenewalExchange::Used => {
+                        return Err(AdapterError::AccessRevoked)
+                    }
+                };
+                if !matches_renewal_exchange(
+                    renewal_receiver(&renewal.handle, &renewal.owner),
+                    renewal_receiver(handle, &request.owner),
+                    Some(issued),
+                    Some(&request.nonce),
+                ) {
                     return Err(AdapterError::AccessRevoked);
                 }
                 match std::mem::replace(&mut renewal.exchange, RenewalExchange::Used) {
                     RenewalExchange::Pinned(pin) => Ok(Some(pin)),
-                    RenewalExchange::LegacyChallenge(nonce) if nonce == request.nonce => Ok(None),
+                    RenewalExchange::LegacyChallenge(_) => Ok(None),
                     _ => Err(AdapterError::AccessRevoked),
                 }
             })
             .unwrap_or(Ok(None))?;
         let reply: SandboxOwnerAcknowledgement = match pinned {
             Some(mut pin) => {
-                if pin.nonce != request.nonce || !pin.transport.ptr_eq(&Arc::downgrade(&self.state))
-                {
+                if !pin.transport.ptr_eq(&Arc::downgrade(&self.state)) {
                     return Err(AdapterError::AccessRevoked);
                 }
                 let reply: SandboxOwnerAcknowledgement = self
@@ -179,7 +200,12 @@ impl ProviderHostedControlTransport {
                         request,
                     )
                     .await?;
-                if reply.owner != request.owner {
+                if !matches_renewal_exchange(
+                    renewal_receiver(handle, &request.owner),
+                    renewal_receiver(handle, &reply.owner),
+                    None,
+                    None,
+                ) {
                     return Err(rejected());
                 }
                 // Transfer the still-exclusive stream to the outer renewal's
@@ -203,7 +229,12 @@ impl ProviderHostedControlTransport {
                     .await?
             }
         };
-        if reply.owner != request.owner {
+        if !matches_renewal_exchange(
+            renewal_receiver(handle, &request.owner),
+            renewal_receiver(handle, &reply.owner),
+            None,
+            None,
+        ) {
             return Err(rejected());
         }
         Ok(reply)
@@ -227,9 +258,12 @@ impl ProviderHostedControlTransport {
         let scoped = SANDBOX_RENEWAL
             .try_with(|renewal| {
                 let renewal = renewal.borrow();
-                if &renewal.handle != handle
-                    || &renewal.owner != owner
-                    || !matches!(renewal.exchange, RenewalExchange::Fresh)
+                if !matches_renewal_exchange(
+                    renewal_receiver(&renewal.handle, &renewal.owner),
+                    renewal_receiver(handle, owner),
+                    None,
+                    None,
+                ) || !matches!(renewal.exchange, RenewalExchange::Fresh)
                 {
                     return Err(AdapterError::AccessRevoked);
                 }
@@ -294,36 +328,35 @@ impl ProviderHostedControlTransport {
     }
 
     // formal: blocked — A fresh Kubernetes lookup must match the exact bound Pod and current transport epoch. | hosted::provider_transport::native_transport::tests::ownership_contention_tests::pinned_renewal::renewal_stays_on_the_pinned_native_receiver
-    async fn prove_renewal_pod(&self, endpoint: &RuntimeEndpoint) -> crate::Result<()> {
-        let (RuntimeDiscovery::AgentSandbox(client), Some((handle, expected))) =
-            (&self.client, endpoint.native_binding())
-        else {
+    pub(in crate::hosted::provider_transport) async fn prove_renewal_pod(
+        &self,
+        endpoint: &RuntimeEndpoint,
+        slot: &Arc<NativeHttpSlot>,
+    ) -> crate::Result<()> {
+        let (RuntimeDiscovery::AgentSandbox(client), Some((handle, expected)), Some(identity)) = (
+            &self.client,
+            endpoint.native_binding(),
+            endpoint.native_identity(),
+        ) else {
             return Err(AdapterError::AccessRevoked);
         };
-        let observed = client.pod_binding(handle).await;
-        if observed.as_ref().is_ok_and(|pod| pod != expected)
-            || matches!(&observed, Err(AdapterError::Rejected(_)))
-        {
-            // Fence only the rejected incarnation, leaving newer cached lanes intact.
-            let rejected_slot = self
-                .state
-                .lock()
-                .await
-                .native_http
-                .iter()
-                .find(|((runtime, _), slot)| {
-                    runtime == handle
-                        && &slot.binding == expected
-                        && Some(&slot.identity) == endpoint.native_identity()
-                })
-                .map(|(_, slot)| slot.clone());
-            if let Some(slot) = rejected_slot {
-                self.discard_native_incarnation(endpoint, &slot).await;
-            }
+        let pinned = renewal_pod(handle, identity, expected);
+        if !matches_renewal_pod(pinned, renewal_pod(handle, &slot.identity, &slot.binding)) {
+            return Err(AdapterError::AccessRevoked);
         }
-        if observed? != *expected
-            || !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint)
-        {
+        let refused = match client.pod_binding(handle).await {
+            Ok(pod) if matches_renewal_pod(pinned, renewal_pod(handle, identity, &pod)) => None,
+            Ok(_) => Some(AdapterError::AccessRevoked),
+            Err(error @ AdapterError::Rejected(_)) => Some(error),
+            Err(error) => return Err(error),
+        };
+        if let Some(error) = refused {
+            // The original checkout carries the rejected binding even if the
+            // pool already contains a successor. Never select from that pool.
+            self.discard_native_incarnation(endpoint, slot).await;
+            return Err(error);
+        }
+        if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
             return Err(AdapterError::AccessRevoked);
         }
         Ok(())
@@ -403,6 +436,23 @@ impl ProviderHostedControlTransport {
             super::super::super::provider_http::bounded_body(response, RESPONSE_LIMIT).await?
         };
         Ok(bytes)
+    }
+}
+
+// formal: data — Borrow the owner claim's fields without converting them.
+fn renewal_receiver<'a>(
+    handle: &'a RuntimeHandle,
+    owner: &'a SandboxTransportOwner,
+) -> RenewalReceiver<'a> {
+    RenewalReceiver {
+        handle: handle.as_str(),
+        protocol: owner.protocol,
+        sandbox_id: &owner.runtime.sandbox_id,
+        generation: owner.runtime.generation,
+        boot_id: &owner.runtime.boot_id,
+        home_identity: &owner.runtime.home_identity,
+        member: &owner.instance_id,
+        epoch: owner.epoch,
     }
 }
 

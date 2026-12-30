@@ -193,7 +193,7 @@ impl ReceiverScope {
         Ok(Some((receiver, committed)))
     }
 
-    // formal: blocked — Refresh a live placement and drive pinned renewal via the async custody port. | receiver_renewal::renewal_window_is_live
+    // formal: blocked — Refresh a live placement and drive pinned renewal via the async custody port. | receiver_renewal::renewal_deadline
     async fn renew_receiver(
         &self,
         committed: &OperationContext,
