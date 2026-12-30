@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -803,3 +803,3 @@
+         AdmissionRead::Corrupt
+-    } else if !fingerprint || stored.appended_at != requested.appended_at {
++    } else if !fingerprint && stored.appended_at != requested.appended_at {
+         AdmissionRead::Conflict

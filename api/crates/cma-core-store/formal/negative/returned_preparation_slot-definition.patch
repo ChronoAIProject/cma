@@ -1,6 +1,6 @@
 --- a/src/agent_log_reader_rules_spec.rs
 +++ b/src/agent_log_reader_rules_spec.rs
-@@ -344,3 +344,3 @@
+@@ -346,3 +346,3 @@
      requested: (&str, i64, i64), fingerprint_matches: bool, result: bool) -> bool {
 -    result == (fingerprint_matches
 +    result ==> (fingerprint_matches

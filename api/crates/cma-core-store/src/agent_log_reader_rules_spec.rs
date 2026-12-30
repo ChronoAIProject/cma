@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn compatibility_page_size(limit: u16, result: bool) -> bool {
@@ -345,6 +347,58 @@ pub open spec fn returned_preparation_slot(observed: (&str, i64, i64),
     result == (fingerprint_matches
         && (observed.0@, observed.1) == (requested.0@, requested.1)
         && requested.2 as int - observed.2 as int >= 0)
+}
+
+pub open spec fn publication_request_bounds(key_bytes: usize, time_bytes: usize, result: bool) -> bool {
+    result == (1 <= key_bytes <= 512 && time_bytes <= 64)
+}
+
+pub open spec fn publication_admission_bounds(bounds: &AdmissionRecordBounds,
+    max_sequence: i64, result: bool) -> bool {
+    let revision_delta = bounds.agent_revision as int;
+    let remaining = max_sequence as int - bounds.sequence as int;
+    result == ((bounds.format, bounds.incarnation_bytes) == (1, 64)
+        && 1 <= bounds.agent_bytes <= 512 && 1 <= bounds.owner_bytes <= 512
+        && revision_delta >= 0 && bounds.sequence >= 0 && remaining >= 0)
+}
+
+pub open spec fn publication_admission_proofs(writer: (bool, i64), recovery_required: bool,
+    recovery: Option<(bool, i64)>, result: bool) -> bool {
+    let shape = (recovery is Some) == recovery_required;
+    let recovery_bound = recovery matches Some((gate, revision)) ==> gate && revision > 0;
+    result == (writer.0 && writer.1 > 0 && shape && recovery_bound)
+}
+
+pub open spec fn publication_admission_read(stored: &PublicationBinding<'_>,
+    requested: &PublicationBinding<'_>, fingerprint: bool, result: AdmissionRead) -> bool {
+    let owned = (stored.agent@, stored.incarnation@, stored.owner@, stored.key@)
+        == (requested.agent@, requested.incarnation@, requested.owner@, requested.key@);
+    &&& (result is Corrupt) == !owned
+    &&& (result is Current) == (owned && fingerprint && stored.appended_at@ == requested.appended_at@)
+}
+
+pub open spec fn publication_permit_position(same_operation: bool, captured: (u64, u64),
+    observed: (u64, u64), max_sequence: u64, result: bool) -> bool {
+    let revision_delta = observed.0 as int - captured.0 as int;
+    let sequence_delta = observed.1 as int - captured.1 as int;
+    result == (same_operation && revision_delta >= 0 && sequence_delta >= 0
+        && observed.0 as int <= i64::MAX && observed.1 <= max_sequence)
+}
+
+pub open spec fn publication_admission_gates(recovery: bool, pending_worker: bool,
+    result: AdmissionGatePolicy) -> bool {
+    if pending_worker {
+        (result.allow_existing, result.fence_recovery, result.store_recovery) == (false, true, false)
+    } else {
+        (result.allow_existing, result.fence_recovery, result.store_recovery) == (true, recovery, recovery)
+    }
+}
+
+pub open spec fn publication_worker_namespace(key: &str, result: bool) -> bool {
+    let prefix = PENDING_WORKER_PREFIX.spec_bytes();
+    let bytes = key.spec_bytes();
+    result == (bytes.len() >= prefix.len()
+        && forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])
 }
 
 }

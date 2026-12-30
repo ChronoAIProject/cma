@@ -1,9 +1,18 @@
 //! Bounds, lineage, and storage evidence required by Agent log readers.
 
+use runtime_proofs::proof;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_log_reader_rules_spec.rs");
+
+mod runtime_proofs {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($step:tt)*) => {};
+    }
+    pub(super) use proof;
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const COMPATIBILITY_PAGE_ROWS: u64 = 200;
@@ -714,4 +723,152 @@ pub fn preparation_slot_matches(
         && fingerprint_matches
         && observed.1 == requested.1
         && observed.2 <= requested.2
+}
+
+/// Bound the key and timestamp before building identity or parsing the time.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_request_bounds(key_bytes, time_bytes, r)))]
+pub fn publication_request_fits(key_bytes: usize, time_bytes: usize) -> bool {
+    key_bytes != 0 && key_bytes <= 512 && time_bytes <= 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdmissionRecordBounds {
+    pub format: i64,
+    pub agent_bytes: usize,
+    pub incarnation_bytes: usize,
+    pub owner_bytes: usize,
+    pub agent_revision: i64,
+    pub sequence: i64,
+}
+
+/// The stored position is representable and the original identity fields are bounded.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_admission_bounds(bounds, max_sequence, r)))]
+pub fn publication_admission_fits(bounds: &AdmissionRecordBounds, max_sequence: i64) -> bool {
+    bounds.format == 1
+        && bounds.agent_bytes != 0
+        && bounds.agent_bytes <= 512
+        && bounds.incarnation_bytes == 64
+        && bounds.owner_bytes != 0
+        && bounds.owner_bytes <= 512
+        && bounds.agent_revision >= 0
+        && bounds.sequence >= 0
+        && bounds.sequence <= max_sequence
+}
+
+/// Every receipt binds a positive writer proof. Only capacity recovery carries a
+/// second positive proof, and that proof must name the recovery gate.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_admission_proofs(writer, recovery_required, recovery, r)))]
+pub fn admission_gate_evidence_valid(
+    writer: (bool, i64),
+    recovery_required: bool,
+    recovery: Option<(bool, i64)>,
+) -> bool {
+    writer.0
+        && writer.1 >= 1
+        && match recovery {
+            Some((right_gate, revision)) => recovery_required && right_gate && revision >= 1,
+            None => !recovery_required,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionRead {
+    Corrupt,
+    Conflict,
+    Current,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationBinding<'a> {
+    pub agent: &'a str,
+    pub incarnation: &'a str,
+    pub owner: &'a str,
+    pub key: &'a str,
+    pub appended_at: &'a str,
+}
+
+/// A row for another identity is corrupt even when its request also differs.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_admission_read(stored, requested, fingerprint, r)))]
+pub fn classify_admission_read(
+    stored: &PublicationBinding<'_>,
+    requested: &PublicationBinding<'_>,
+    fingerprint: bool,
+) -> AdmissionRead {
+    if stored.agent != requested.agent
+        || stored.incarnation != requested.incarnation
+        || stored.owner != requested.owner
+        || stored.key != requested.key
+    {
+        AdmissionRead::Corrupt
+    } else if !fingerprint || stored.appended_at != requested.appended_at {
+        AdmissionRead::Conflict
+    } else {
+        AdmissionRead::Current
+    }
+}
+
+/// A retained admission permits only the same operation and a representable
+/// Agent position at or beyond its captured revision and sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_permit_position(same_operation, captured, observed, max_sequence, r)))]
+pub fn publication_permit_valid(
+    same_operation: bool,
+    captured: (u64, u64),
+    observed: (u64, u64),
+    max_sequence: u64,
+) -> bool {
+    same_operation
+        && captured.0 <= observed.0
+        && observed.0 <= i64::MAX as u64
+        && captured.1 <= observed.1
+        && observed.1 <= max_sequence
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdmissionGatePolicy {
+    pub allow_existing: bool,
+    pub fence_recovery: bool,
+    pub store_recovery: bool,
+}
+
+/// Pending-worker admission fences both gates with a fresh worker witness.
+/// The legacy Activation row only carries the writer proof.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_admission_gates(recovery, pending_worker, r)))]
+pub fn admission_gate_policy(recovery: bool, pending_worker: bool) -> AdmissionGatePolicy {
+    AdmissionGatePolicy {
+        allow_existing: !pending_worker,
+        fence_recovery: recovery || pending_worker,
+        store_recovery: recovery && !pending_worker,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PENDING_WORKER_PREFIX: &str = "pending-worker:v1:";
+
+/// Reserve only the exact byte prefix; the caller owns the rest of the key.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_worker_namespace(key, r)))]
+pub fn pending_worker_key(key: &str) -> bool {
+    let key = key.as_bytes();
+    let prefix = PENDING_WORKER_PREFIX.as_bytes();
+    if key.len() < prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix.len(), prefix.len() <= key.len(),
+            prefix@ == PENDING_WORKER_PREFIX.spec_bytes(),
+            forall |i: int| 0 <= i < index ==> key@[i] == #[trigger] prefix@[i],
+        decreases prefix.len() - index
+    ))]
+    while index < prefix.len() {
+        if key[index] != prefix[index] {
+            proof! {
+                let position = index as int;
+                assert(key@[position] != prefix@[position]);
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

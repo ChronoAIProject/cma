@@ -15,9 +15,12 @@ use super::{
 };
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::is_duplicate_key};
 
-use cma_core_store::agent_log_storage::publication_admission::insert_admission;
 pub(in crate::store) use cma_core_store::agent_log_storage::publication_admission::{
     Admission, AdmissionKind, ADMISSIONS as COLLECTION, PENDING_WORKER_PREFIX,
+};
+use cma_core_store::{
+    agent_log_reader_rules::{admission_gate_policy, pending_worker_key, AdmissionRead},
+    agent_log_storage::publication_admission::insert_admission,
 };
 
 pub(in crate::store) async fn read(
@@ -38,16 +41,10 @@ pub(in crate::store) async fn read(
     .map_err(TransactionLogError::Driver)?;
     let value = row.map(Admission::read).transpose()?;
     if let Some(value) = &value {
-        if value.agent_id != agent.id.as_str()
-            || value.incarnation != incarnation
-            || value.owner != agent.owner.as_str()
-            || value.publication_key != operation.key
-        {
-            return Err(corrupt().into());
-        }
-        if value.fingerprint != operation.fingerprint || value.appended_at != operation.appended_at
-        {
-            return Err(SandboxStoreError::Conflict.into());
+        match value.binding(agent, &incarnation, operation) {
+            AdmissionRead::Corrupt => return Err(corrupt().into()),
+            AdmissionRead::Conflict => return Err(SandboxStoreError::Conflict.into()),
+            AdmissionRead::Current => {}
         }
     }
     Ok(value)
@@ -64,7 +61,7 @@ pub(in crate::store) async fn admit(
     admitted_at: &str,
     session: &mut ClientSession,
 ) -> Result<Admission, TransactionLogError> {
-    if operation.key.starts_with(PENDING_WORKER_PREFIX) {
+    if pending_worker_key(&operation.key) {
         return Err(SandboxStoreError::Conflict.into());
     }
     admit_bound(
@@ -87,7 +84,7 @@ pub(in crate::store) async fn admit_pending_worker(
     admitted_at: &str,
     session: &mut ClientSession,
 ) -> Result<Admission, TransactionLogError> {
-    if !operation.key.starts_with(PENDING_WORKER_PREFIX) {
+    if !pending_worker_key(&operation.key) {
         return Err(SandboxStoreError::Conflict.into());
     }
     admit_bound(
@@ -111,8 +108,9 @@ async fn admit_bound(
     pending_worker: bool,
     session: &mut ClientSession,
 ) -> Result<Admission, TransactionLogError> {
+    let gates = admission_gate_policy(kind == AdmissionKind::CapacityRecovery, pending_worker);
     if let Some(existing) = read(database, agent, operation, session).await? {
-        if pending_worker {
+        if !gates.allow_existing {
             // A fresh pending-witness insert and its admission are atomic.
             // An orphan row cannot prove that the recovery gate was fenced.
             return Err(SandboxStoreError::Conflict.into());
@@ -123,7 +121,7 @@ async fn admit_bound(
     let writer_gate = writer_gate::select_and_fence(database, GateName::Segments, agent, session)
         .await?
         .ok_or_else(closed)?;
-    let recovery_gate = if kind == AdmissionKind::CapacityRecovery || pending_worker {
+    let recovery_gate = if gates.fence_recovery {
         Some(
             writer_gate::select_and_fence(database, GateName::CapacityRecovery, agent, session)
                 .await?
@@ -152,7 +150,7 @@ async fn admit_bound(
         writer_gate,
         // Compatible Activation readers require null here. The reserved key
         // and the witness installed by the caller bind this dual-gate grant.
-        recovery_gate: recovery_gate.filter(|_| !pending_worker),
+        recovery_gate: recovery_gate.filter(|_| gates.store_recovery),
     };
     value.validate()?;
     insert_admission(

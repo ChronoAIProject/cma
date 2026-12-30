@@ -10,7 +10,16 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::agent_log_segments::{corrupt, digest, required_nullable, MAX_SEQUENCE};
+use crate::{
+    agent_log_reader_rules::{
+        admission_gate_evidence_valid, classify_admission_read, publication_admission_fits,
+        publication_permit_valid, publication_request_fits, AdmissionRead, AdmissionRecordBounds,
+        PublicationBinding,
+    },
+    agent_log_segments::{corrupt, digest, required_nullable, MAX_SEQUENCE},
+};
+
+pub use crate::agent_log_reader_rules::PENDING_WORKER_PREFIX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateName {
@@ -21,6 +30,7 @@ pub enum GateName {
 }
 
 impl GateName {
+    // formal: no decision — The two unit variants have distinct fixed storage tags.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Segments => "agent_log_segments_v1",
@@ -46,11 +56,10 @@ pub struct PublicationIdentity {
 }
 
 impl PublicationIdentity {
+    // formal: blocked — Check the verified request bounds, BSON digest and RFC3339 timestamp. | BSON and timestamp parsing | agent_log_strand_c::publication_admission_preserves_the_wire_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.key.is_empty()
-            || self.key.len() > 512
+        if !publication_request_fits(self.key.len(), self.appended_at.len())
             || !digest::valid_digest(&self.fingerprint)
-            || self.appended_at.len() > 64
             || seconds_from_rfc3339(&self.appended_at).is_none()
         {
             return Err(corrupt());
@@ -59,12 +68,12 @@ impl PublicationIdentity {
     }
 }
 
+// formal: blocked — Encode the unchanged decimal byte lengths and verbatim fields. | Rust formatting | agent_log_strand_c::publication_admission_preserves_the_wire_record
 pub fn publication_identity(agent: &str, incarnation: &str, key: &str) -> String {
     format!("{}:{agent}:{incarnation}:{}:{key}", agent.len(), key.len())
 }
 
 pub const ADMISSIONS: &str = "agent_log_admissions";
-pub const PENDING_WORKER_PREFIX: &str = "pending-worker:v1:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +105,7 @@ pub struct Admission {
 }
 
 impl Admission {
+    // formal: blocked — Require BSON Int64 fields and the original explicit nullable recovery proof. | BSON decode | agent_log_strand_c::publication_admission_preserves_the_wire_record
     pub fn read(row: Document) -> Result<Self, SandboxStoreError> {
         for field in ["format_version", "expected_agent_revision", "expected_seq"] {
             row.get_i64(field).map_err(|_| corrupt())?;
@@ -105,29 +115,32 @@ impl Admission {
         Ok(value)
     }
 
+    // formal: blocked — Observe the exact stored identity, digest and parsed times for the verified shape. | BSON and timestamp parsing | agent_log_strand_c::publication_admission_preserves_the_wire_record
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.format_version != 1
-            || self.agent_id.is_empty()
-            || self.agent_id.len() > 512
-            || self.incarnation.len() != 64
-            || self.owner.is_empty()
-            || self.owner.len() > 512
-            || self.publication_key.is_empty()
-            || self.publication_key.len() > 512
+        let bounds = AdmissionRecordBounds {
+            format: self.format_version,
+            agent_bytes: self.agent_id.len(),
+            incarnation_bytes: self.incarnation.len(),
+            owner_bytes: self.owner.len(),
+            agent_revision: self.expected_agent_revision,
+            sequence: self.expected_seq,
+        };
+        if !publication_admission_fits(&bounds, MAX_SEQUENCE)
+            || !publication_request_fits(self.publication_key.len(), self.appended_at.len())
             || self.id
                 != publication_identity(&self.agent_id, &self.incarnation, &self.publication_key)
             || !digest::valid_digest(&self.fingerprint)
-            || self.appended_at.len() > 64
             || seconds_from_rfc3339(&self.appended_at).is_none()
-            || self.expected_agent_revision < 0
-            || !(0..=MAX_SEQUENCE).contains(&self.expected_seq)
             || seconds_from_rfc3339(&self.admitted_at).is_none()
-            || self.writer_gate.name != GateName::Segments
-            || self.writer_gate.revision < 1
-            || (self.kind == AdmissionKind::CapacityRecovery) != self.recovery_gate.is_some()
-            || self
-                .recovery_gate
-                .is_some_and(|proof| proof.name != GateName::CapacityRecovery || proof.revision < 1)
+            || !admission_gate_evidence_valid(
+                (
+                    self.writer_gate.name == GateName::Segments,
+                    self.writer_gate.revision,
+                ),
+                self.kind == AdmissionKind::CapacityRecovery,
+                self.recovery_gate
+                    .map(|proof| (proof.name == GateName::CapacityRecovery, proof.revision)),
+            )
         {
             return Err(corrupt());
         }
@@ -140,6 +153,7 @@ impl Admission {
     /// transaction. A known-aborted attempt may replan after a lease or sequence
     /// advance, keeping the same request fingerprint and timestamp. Inserting
     /// the unique result receipt with the batch consumes this finite exception.
+    // formal: blocked — Verify original Agent/digest binding and the checked revision and sequence bounds. | Agent and BSON | closed_gate_recovers_one_exact_admission_without_admitting_a_new_batch
     pub fn permits(
         &self,
         agent: &Agent,
@@ -148,21 +162,46 @@ impl Admission {
     ) -> Result<(), SandboxStoreError> {
         self.validate()?;
         operation.validate()?;
-        if self.agent_id != agent.id.as_str()
-            || self.incarnation != digest::incarnation(agent)
-            || self.owner != agent.owner.as_str()
-            || self.publication_key != operation.key
-            || self.fingerprint != operation.fingerprint
-            || self.appended_at != operation.appended_at
-            || self.kind != kind
-            || agent.revision < self.expected_agent_revision as u64
-            || agent.conversation.last_seq < self.expected_seq as u64
-            || agent.revision > i64::MAX as u64
-            || agent.conversation.last_seq > MAX_SEQUENCE as u64
-        {
+        let binding = self.binding(agent, &digest::incarnation(agent), operation);
+        let same_operation = binding == AdmissionRead::Current && self.kind == kind;
+        if !publication_permit_valid(
+            same_operation,
+            (
+                self.expected_agent_revision as u64,
+                self.expected_seq as u64,
+            ),
+            (agent.revision, agent.conversation.last_seq),
+            MAX_SEQUENCE as u64,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
+    }
+    /// Compare the decoded admission against the caller's captured Agent and request.
+    // formal: blocked — Compare the BSON fingerprint and pass the exact stored and observed bindings to the verified classifier. | BSON | agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+    pub fn binding(
+        &self,
+        agent: &Agent,
+        incarnation: &str,
+        operation: &PublicationIdentity,
+    ) -> AdmissionRead {
+        classify_admission_read(
+            &PublicationBinding {
+                agent: &self.agent_id,
+                incarnation: &self.incarnation,
+                owner: &self.owner,
+                key: &self.publication_key,
+                appended_at: &self.appended_at,
+            },
+            &PublicationBinding {
+                agent: agent.id.as_str(),
+                incarnation,
+                owner: agent.owner.as_str(),
+                key: &operation.key,
+                appended_at: &operation.appended_at,
+            },
+            self.fingerprint == operation.fingerprint,
+        )
     }
 }
 

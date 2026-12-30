@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_reader_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -532,6 +533,95 @@ pub fn check_returned_preparation_slot(observed: (&str, i64, i64),
     let foreign = preparation_slot_matches(("holder-b", 7, 80), ("holder-a", 7, 100), true);
     let fingerprint = preparation_slot_matches(("holder-a", 7, 80), ("holder-a", 7, 100), false);
     assert((result ==> observed.0@ == requested.0@ && observed.1 == requested.1 && observed.2 <= requested.2 && fingerprint_matches) && capped && exact && !ahead && !stale && !foreign && !fingerprint); // checks returned_preparation_slot with agent_log_reader_rules_client::check_returned_preparation_slot in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
+pub fn check_publication_request_bounds(key: usize, time: usize) {
+    let fits = publication_request_fits(key, time);
+    let end = publication_request_fits(512, 64);
+    let empty = publication_request_fits(0, 64);
+    let long_key = publication_request_fits(513, 0);
+    let long_time = publication_request_fits(1, 65);
+    assert((fits ==> 1 <= key <= 512 && time <= 64) && end && !empty && !long_key && !long_time); // checks publication_request_bounds with agent_log_reader_rules_client::check_publication_request_bounds in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn check_publication_admission_bounds(bounds: &AdmissionRecordBounds, maximum: i64) {
+    let fits = publication_admission_fits(bounds, maximum);
+    let mut example = AdmissionRecordBounds {
+        format: 1, agent_bytes: 512, incarnation_bytes: 64, owner_bytes: 1,
+        agent_revision: 0, sequence: 9,
+    };
+    let exact = publication_admission_fits(&example, 9);
+    let beyond = publication_admission_fits(&example, 8);
+    example.agent_revision = -1;
+    let stale = publication_admission_fits(&example, 9);
+    assert((fits ==> bounds.agent_revision >= 0 && 0 <= bounds.sequence <= maximum && bounds.format == 1 && bounds.incarnation_bytes == 64) && exact && !beyond && !stale); // checks publication_admission_bounds with agent_log_reader_rules_client::check_publication_admission_bounds in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn check_publication_admission_proofs(writer: (bool, i64), required: bool, recovery: Option<(bool, i64)>) {
+    let fits = admission_gate_evidence_valid(writer, required, recovery);
+    let single = admission_gate_evidence_valid((true, 1), false, None);
+    let dual = admission_gate_evidence_valid((true, 1), true, Some((true, 2)));
+    let missing = admission_gate_evidence_valid((true, 1), true, None);
+    let wrong = admission_gate_evidence_valid((true, 1), true, Some((false, 2)));
+    let zero = admission_gate_evidence_valid((true, 1), true, Some((true, 0)));
+    let extra = admission_gate_evidence_valid((true, 1), false, Some((true, 2)));
+    assert((fits ==> writer.0 && writer.1 > 0 && ((recovery is Some) == required)) && single && dual && !missing && !wrong && !zero && !extra); // checks publication_admission_proofs with agent_log_reader_rules_client::check_publication_admission_proofs in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn check_publication_admission_read(stored: &PublicationBinding<'_>,
+    requested: &PublicationBinding<'_>, fingerprint: bool) {
+    proof! {
+        reveal_strlit("agt");
+        reveal_strlit("other");
+        reveal_strlit("creation");
+        reveal_strlit("owner");
+        reveal_strlit("key");
+        reveal_strlit("time");
+    }
+    let row = PublicationBinding {
+        agent: "agt", incarnation: "creation", owner: "owner", key: "key", appended_at: "time",
+    };
+    let foreign_row = PublicationBinding {
+        agent: "other", incarnation: "creation", owner: "owner", key: "key", appended_at: "time",
+    };
+    let result = classify_admission_read(stored, requested, fingerprint);
+    let exact = classify_admission_read(&row, &row, true);
+    let foreign = classify_admission_read(&foreign_row, &row, true);
+    let foreign_mismatch = classify_admission_read(&foreign_row, &row, false);
+    let different_request = classify_admission_read(&row, &row, false);
+    assert(((result is Current) ==> stored.agent@ == requested.agent@ && stored.owner@ == requested.owner@ && stored.key@ == requested.key@ && fingerprint) && exact is Current && foreign is Corrupt && foreign_mismatch is Corrupt && different_request is Conflict); // checks publication_admission_read with agent_log_reader_rules_client::check_publication_admission_read in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+}
+
+pub fn check_publication_permit_position(same: bool, captured: (u64, u64),
+    observed: (u64, u64), maximum: u64) {
+    let fits = publication_permit_valid(same, captured, observed, maximum);
+    let exact = publication_permit_valid(true, (3, 7), (3, 7), 9);
+    let advanced = publication_permit_valid(true, (3, 7), (4, 9), 9);
+    let stale_revision = publication_permit_valid(true, (3, 7), (2, 9), 9);
+    let stale_seq = publication_permit_valid(true, (3, 7), (3, 6), 9);
+    let future_seq = publication_permit_valid(true, (3, 7), (3, 10), 9);
+    let mismatch = publication_permit_valid(false, (3, 7), (3, 7), 9);
+    assert((fits ==> same && observed.0 >= captured.0 && captured.1 <= observed.1 <= maximum) && exact && advanced && !stale_revision && !stale_seq && !future_seq && !mismatch); // checks publication_permit_position with agent_log_reader_rules_client::check_publication_permit_position in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+}
+
+pub fn check_publication_admission_gates(recovery: bool, worker: bool) {
+    let gates = admission_gate_policy(recovery, worker);
+    let ordinary = admission_gate_policy(false, false);
+    let dual = admission_gate_policy(true, false);
+    let pending = admission_gate_policy(false, true);
+    assert((gates.store_recovery ==> gates.fence_recovery && gates.allow_existing) && ordinary.allow_existing && !ordinary.fence_recovery && !ordinary.store_recovery && dual.allow_existing && dual.fence_recovery && dual.store_recovery && !pending.allow_existing && pending.fence_recovery && !pending.store_recovery); // checks publication_admission_gates with agent_log_reader_rules_client::check_publication_admission_gates in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+}
+
+pub fn check_publication_worker_namespace(key: &str, valid: &str, incomplete: &str)
+    requires
+        valid.spec_bytes() == seq![112u8, 101u8, 110u8, 100u8, 105u8, 110u8, 103u8, 45u8, 119u8, 111u8, 114u8, 107u8, 101u8, 114u8, 58u8, 118u8, 49u8, 58u8],
+        incomplete.spec_bytes().len() == 17,
+{
+    proof! { reveal_strlit("pending-worker:v1:"); }
+    let reserved = pending_worker_key(key);
+    let exact = pending_worker_key(valid);
+    let missing_separator = pending_worker_key(incomplete);
+    assert((reserved ==> key.spec_bytes().len() >= 18) && exact && !missing_separator); // checks publication_worker_namespace with agent_log_reader_rules_client::check_publication_worker_namespace in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
 }
 
 }

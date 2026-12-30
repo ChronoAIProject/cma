@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -852,3 +852,3 @@
+     let prefix = PENDING_WORKER_PREFIX.as_bytes();
+-    if key.len() < prefix.len() {
++    if key.len() <= prefix.len() {
+         return false;

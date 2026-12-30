@@ -922,3 +922,184 @@ fn preparation_slot_commands_preserve_server_time_and_literal_data() {
         ),
     );
 }
+
+#[test]
+fn publication_admission_preserves_the_wire_record() {
+    use cma_core_store::{
+        agent_log_reader_rules::{admission_gate_evidence_valid, publication_request_fits},
+        agent_log_segments::MAX_SEQUENCE,
+        agent_log_storage::publication_admission::{publication_identity, Admission, GateName},
+    };
+    use mongodb::bson::{spec::BinarySubtype, Binary};
+
+    assert_eq!(publication_identity("é", "inc", "猫"), "2:é:inc:3:猫");
+    assert_eq!(GateName::Segments.as_str(), "agent_log_segments_v1");
+    assert_eq!(
+        GateName::CapacityRecovery.as_str(),
+        "agent_log_capacity_recovery_v1"
+    );
+    assert!(publication_request_fits(512, 64));
+    assert!(!publication_request_fits(0, 64));
+    assert!(!publication_request_fits(513, 64));
+    assert!(!publication_request_fits(512, 65));
+    assert!(admission_gate_evidence_valid(
+        (true, 1),
+        true,
+        Some((true, 1))
+    ));
+    assert!(!admission_gate_evidence_valid(
+        (true, 1),
+        true,
+        Some((true, 0))
+    ));
+    assert!(!admission_gate_evidence_valid(
+        (true, 1),
+        false,
+        Some((true, 1))
+    ));
+
+    let incarnation = "a".repeat(64);
+    let row = doc! {
+        "_id": format!("3:agt:{incarnation}:3:key"),
+        "format_version": 1_i64,
+        "agent_id": "agt",
+        "incarnation": &incarnation,
+        "owner": "owner",
+        "publication_key": "key",
+        "fingerprint": Binary { subtype: BinarySubtype::Generic, bytes: vec![0; 32] },
+        "appended_at": "2026-01-01T00:00:00Z",
+        "expected_agent_revision": 0_i64,
+        "expected_seq": MAX_SEQUENCE,
+        "admitted_at": "2026-01-01T00:00:01Z",
+        "kind": "activation",
+        "writer_gate": { "name": "agent_log_segments_v1", "revision": 1_i64 },
+        "recovery_gate": Bson::Null,
+    };
+    let decoded = Admission::read(row.clone()).unwrap();
+    assert_eq!(mongodb::bson::serialize_to_document(&decoded).unwrap(), row);
+    for (name, value) in [
+        ("format_version", Bson::Int32(1)),
+        ("expected_agent_revision", Bson::Int64(-1)),
+        ("expected_seq", Bson::Int64(MAX_SEQUENCE + 1)),
+        ("incarnation", Bson::String("a".repeat(63))),
+        ("publication_key", Bson::String(String::new())),
+        ("owner", Bson::String("a".repeat(513))),
+        ("admitted_at", Bson::String("unknown".to_owned())),
+        ("unknown", Bson::Boolean(true)),
+        ("kind", Bson::String("capacity_recovery".to_owned())),
+    ] {
+        let mut invalid = row.clone();
+        invalid.insert(name, value);
+        assert!(
+            matches!(Admission::read(invalid), Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(message))
+            if message == "Agent log segment identity, format or integrity is invalid")
+        );
+    }
+    let mut missing_recovery = row.clone();
+    missing_recovery.remove("recovery_gate");
+    assert!(Admission::read(missing_recovery).is_err());
+
+    let mut recovery = row;
+    recovery.insert("kind", "capacity_recovery");
+    recovery.insert(
+        "recovery_gate",
+        doc! { "name": "agent_log_capacity_recovery_v1", "revision": 2_i64 },
+    );
+    assert!(Admission::read(recovery.clone()).is_ok());
+    recovery.insert(
+        "recovery_gate",
+        doc! { "name": "agent_log_segments_v1", "revision": 2_i64 },
+    );
+    assert!(Admission::read(recovery).is_err());
+}
+
+#[test]
+fn publication_admission_permits_only_the_bound_request_and_live_position() {
+    use cma_core_store::agent_log_reader_rules::{
+        admission_gate_policy, classify_admission_read, pending_worker_key,
+        publication_permit_valid, AdmissionRead, PublicationBinding,
+    };
+
+    let expected = PublicationBinding {
+        agent: "agt",
+        incarnation: "creation",
+        owner: "owner",
+        key: "original-request",
+        appended_at: "2026-01-01T00:00:00Z",
+    };
+    let mut row = PublicationBinding { ..expected };
+    assert_eq!(
+        classify_admission_read(&row, &expected, true),
+        AdmissionRead::Current
+    );
+    assert_eq!(
+        classify_admission_read(&row, &expected, false),
+        AdmissionRead::Conflict
+    );
+    row.appended_at = "2026-01-01T00:00:01Z";
+    assert_eq!(
+        classify_admission_read(&row, &expected, true),
+        AdmissionRead::Conflict
+    );
+    row.incarnation = "different";
+    assert_eq!(
+        classify_admission_read(&row, &expected, true),
+        AdmissionRead::Corrupt
+    );
+    assert_eq!(
+        classify_admission_read(&row, &expected, false),
+        AdmissionRead::Corrupt
+    );
+    assert!(publication_permit_valid(true, (3, 7), (3, 7), 9));
+    assert!(publication_permit_valid(
+        true,
+        (3, 7),
+        (i64::MAX as u64, 9),
+        9
+    ));
+    assert!(!publication_permit_valid(
+        true,
+        (3, 7),
+        (i64::MAX as u64 + 1, 9),
+        9
+    ));
+    assert!(!publication_permit_valid(true, (3, 7), (2, 7), 9));
+    assert!(!publication_permit_valid(true, (3, 7), (3, 6), 9));
+    assert!(!publication_permit_valid(true, (3, 7), (3, 10), 9));
+    assert!(!publication_permit_valid(false, (3, 7), (3, 7), 9));
+
+    let ordinary = admission_gate_policy(false, false);
+    let recovery = admission_gate_policy(true, false);
+    let pending = admission_gate_policy(false, true);
+    assert_eq!(
+        (
+            ordinary.allow_existing,
+            ordinary.fence_recovery,
+            ordinary.store_recovery
+        ),
+        (true, false, false)
+    );
+    assert_eq!(
+        (
+            recovery.allow_existing,
+            recovery.fence_recovery,
+            recovery.store_recovery
+        ),
+        (true, true, true)
+    );
+    assert_eq!(
+        (
+            pending.allow_existing,
+            pending.fence_recovery,
+            pending.store_recovery
+        ),
+        (false, true, false)
+    );
+
+    assert!(pending_worker_key("pending-worker:v1:"));
+    assert!(pending_worker_key("pending-worker:v1:猫"));
+    assert!(!pending_worker_key(""));
+    assert!(!pending_worker_key("pending-worker:v1"));
+    assert!(!pending_worker_key("pending-worker:v2:"));
+    assert!(!pending_worker_key("xpending-worker:v1:"));
+}
