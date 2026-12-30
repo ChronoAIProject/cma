@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase.rs
++++ b/src/agent_access_requests/phase.rs
+@@ -46,1 +46,1 @@
+-        matches!(self, Self::Connecting) || self.applying()
++        self.applying()

@@ -18,6 +18,19 @@ pub fn check_applying_phase() {
     assert(waiting && !connecting); // checks phase_applying with agent_access_requests_client::check_applying_phase in agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
 }
 
+pub fn connection_services_require_approval_and_stop_at_finality(phase: AgentAccessPhase) {
+    use AgentAccessPhase::*;
+    let connecting = Connecting.allows_connection_service_read();
+    let updating = Updating.allows_connection_service_read();
+    let pending = Pending.allows_connection_service_read();
+    let succeeded = Succeeded.allows_connection_service_read();
+    let denied = Denied.allows_connection_service_read();
+    let failed = Failed.allows_connection_service_read();
+    assert(connecting && updating && !pending && !succeeded && !denied && !failed); // checks connection_services_visible with agent_access_requests_client::connection_services_require_approval_and_stop_at_finality in agent_access_worker::connection_service_reads_stop_before_approval_and_after_finality
+    let visible = phase.allows_connection_service_read();
+    assert(visible <==> !(phase is Pending || phase is Succeeded || phase is Denied || phase is Failed));
+}
+
 pub fn check_phase_status() {
     let statuses = [10u8, 20, 30, 40, 50, 60];
     let accepted = AgentAccessPhase::Connecting.select_status(statuses);

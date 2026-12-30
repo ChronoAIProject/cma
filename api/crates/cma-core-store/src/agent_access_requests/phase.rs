@@ -39,6 +39,13 @@ impl AgentAccessPhase {
                 | Self::Notifying
         )
     }
+
+    /// A connection lookup remains available from approval through active execution.
+    #[cfg_attr(verus_keep_ghost, verus_spec(visible => ensures connection_services_visible(self, visible)))]
+    pub fn allows_connection_service_read(self) -> bool {
+        matches!(self, Self::Connecting) || self.applying()
+    }
+
     // Rule — Select the exact public status supplied for this persisted phase.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures phase_status(self, statuses, result)))]
     pub fn select_status<T: Copy>(self, statuses: [T; 6]) -> T {

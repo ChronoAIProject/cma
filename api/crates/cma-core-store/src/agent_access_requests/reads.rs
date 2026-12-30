@@ -21,6 +21,27 @@ pub async fn find_request(
         .transpose()
 }
 
+// formal: blocked — Read the exact request for an owner and, when supplied, the selected Agent. | MongoDB and BSON | The caller's session carries the matched row, and the existing codec handles malformed envelopes. | agent_access_worker::access_request_reads_preserve_identity_and_history_order
+pub async fn read_owner_request(
+    requests: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    owner: &str,
+    agent: Option<&str>,
+    decode: impl FnOnce(&Document) -> Result<AgentAccessRecord, String>,
+) -> Result<AgentAccessRecord, WorkerStoreError> {
+    let mut filter = doc! {"_id": id, "record.requester.owner": owner};
+    if let Some(agent) = agent {
+        filter.insert("record.requester.agent_id", agent);
+    }
+    let value = requests
+        .find_one(filter)
+        .session(session)
+        .await?
+        .ok_or(AgentAccessError::NotFound)?;
+    Ok(read(&value, decode)?)
+}
+
 // formal: blocked — Read the owner's outstanding requests before request history in the caller's snapshot. | MongoDB and BSON | The same session supplies both cursors, each with its own limit and stable ordering, and decode failure ends the read. | agent_access_worker::access_request_reads_preserve_identity_and_history_order
 pub async fn list_owner_requests(
     requests: &Collection<Document>,

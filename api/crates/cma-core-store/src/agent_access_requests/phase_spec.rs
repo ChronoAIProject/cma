@@ -8,6 +8,10 @@ pub open spec fn phase_applying(phase: AgentAccessPhase, result: bool) -> bool {
     !result <==> phase is Pending || phase is Connecting || phase_terminal(phase, true)
 }
 
+pub open spec fn connection_services_visible(phase: AgentAccessPhase, visible: bool) -> bool {
+    visible <==> !(phase is Pending || phase_terminal(phase, true))
+}
+
 pub open spec fn phase_status<T>(phase: AgentAccessPhase, statuses: [T; 6], result: T) -> bool {
     &&& (phase is Pending ==> result == statuses@[0])
     &&& (phase is Connecting ==> result == statuses@[1])

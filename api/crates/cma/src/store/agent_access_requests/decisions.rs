@@ -1,4 +1,5 @@
 use super::*;
+use cma_core_store::agent_access_requests::reads::read_owner_request;
 
 pub(crate) struct ApprovalSelection<'a> {
     pub owner: &'a SubjectId,
@@ -409,14 +410,16 @@ impl MongoSandboxStore {
         id: &str,
     ) -> Result<Vec<ServiceId>, AgentAccessError> {
         transaction!(self, session, {
-            let value = self
-                .agent_access_requests
-                .find_one(doc! {"_id":id, "record.requester.owner":owner.as_str()})
-                .session(&mut *session)
-                .await?
-                .ok_or(AgentAccessError::NotFound)?;
-            let record = read(&value)?;
-            if record.phase != AgentAccessPhase::Connecting && !record.phase.applying() {
+            let record = read_owner_request(
+                &self.agent_access_requests,
+                session,
+                id,
+                owner.as_str(),
+                None,
+                super::super::sandbox_mongo::read_record,
+            )
+            .await?;
+            if !record.phase.allows_connection_service_read() {
                 return Err(AgentAccessError::Conflict.into());
             }
             let snapshot =
@@ -434,21 +437,16 @@ async fn owned(
     id: &str,
     session: &mut ClientSession,
 ) -> TxResult<AgentAccessRecord> {
-    let value = store
-        .agent_access_requests
-        .find_one(approval_filter(owner, agent, id))
-        .session(session)
-        .await?
-        .ok_or(AgentAccessError::NotFound)?;
-    Ok(read(&value)?)
-}
-
-fn approval_filter(owner: &SubjectId, agent: &AgentId, id: &str) -> mongodb::bson::Document {
-    doc! {
-        "_id": id,
-        "record.requester.owner": owner.as_str(),
-        "record.requester.agent_id": agent.as_str(),
-    }
+    read_owner_request(
+        &store.agent_access_requests,
+        session,
+        id,
+        owner.as_str(),
+        Some(agent.as_str()),
+        super::super::sandbox_mongo::read_record,
+    )
+    .await
+    .map_err(Into::into)
 }
 
 #[cfg(test)]

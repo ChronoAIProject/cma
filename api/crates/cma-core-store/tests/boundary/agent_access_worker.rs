@@ -43,6 +43,26 @@ fn worker_discovery_uses_inclusive_cutoffs_and_stable_order() {
 }
 
 #[test]
+fn connection_service_reads_stop_before_approval_and_after_finality() {
+    use AgentAccessPhase::*;
+
+    for phase in [
+        Connecting,
+        WaitingQuiet,
+        Updating,
+        Pausing,
+        Granting,
+        Reviving,
+        Notifying,
+    ] {
+        assert!(phase.allows_connection_service_read(), "{phase:?}");
+    }
+    for phase in [Pending, Succeeded, Denied, Failed] {
+        assert!(!phase.allows_connection_service_read(), "{phase:?}");
+    }
+}
+
+#[test]
 fn worker_replacements_fence_the_exact_revision_and_live_lease() {
     let expected = doc! {
         "_id": "request-fixture", "record.revision": 19_i64, "document_schema_version": 7_i64,
@@ -429,6 +449,59 @@ async fn access_request_reads_preserve_identity_and_history_order() {
         refused[0].get_document("filter").unwrap(),
         recorded[0].get_document("filter").unwrap()
     );
+
+    let id = active.id.as_str();
+    let owner = "fixture-owner";
+    let agent = "agt_fixture";
+    for agent in [None, Some(agent)] {
+        assert_eq!(
+            reads::read_owner_request(&requests, &mut session, id, owner, agent, decode)
+                .await
+                .unwrap(),
+            active
+        );
+    }
+    for (owner, agent) in [("foreign-owner", Some(agent)), (owner, Some("agt_other"))] {
+        assert!(matches!(
+            reads::read_owner_request(&requests, &mut session, id, owner, agent, |_| {
+                panic!("decoded a request outside the supplied owner or Agent")
+            })
+            .await,
+            Err(WorkerStoreError::Domain(AgentAccessError::NotFound))
+        ));
+    }
+    assert!(matches!(
+        reads::read_owner_request(&requests, &mut session, id, owner, None, |_| {
+            Err("fixture decoder refused the qualified record".into())
+        })
+        .await,
+        Err(WorkerStoreError::Domain(AgentAccessError::Unavailable))
+    ));
+    let owner_finds = take_finds();
+    let expected = [
+        doc! {"_id": id, "record.requester.owner": owner},
+        doc! {"_id": id, "record.requester.owner": owner, "record.requester.agent_id": agent},
+        doc! {"_id": id, "record.requester.owner": "foreign-owner", "record.requester.agent_id": agent},
+        doc! {"_id": id, "record.requester.owner": owner, "record.requester.agent_id": "agt_other"},
+        doc! {"_id": id, "record.requester.owner": owner},
+    ];
+    assert_eq!(owner_finds.len(), expected.len());
+    for (find, filter) in owner_finds.iter().zip(expected) {
+        assert_eq!(
+            find.get_document("filter").unwrap().to_vec().unwrap(),
+            filter.to_vec().unwrap()
+        );
+        assert_eq!(
+            find.get_document("lsid").unwrap(),
+            recorded[0].get_document("lsid").unwrap()
+        );
+        assert_eq!(
+            find.get_i64("txnNumber").unwrap(),
+            recorded[0].get_i64("txnNumber").unwrap()
+        );
+        assert!(!find.get_bool("autocommit").unwrap());
+        assert!(!find.contains_key("startTransaction"));
+    }
     session.abort_transaction().await.unwrap();
     database.drop().await.unwrap();
 }

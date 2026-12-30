@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -12,1 +12,1 @@
+-    visible <==> !(phase is Pending || phase_terminal(phase, true))
++    visible ==> !(phase is Pending || phase_terminal(phase, true))
