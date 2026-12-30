@@ -53,7 +53,7 @@ pub enum Admission {
 
 // Rule — Account deletion takes precedence over any replay, policy, share or ancestry evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_snapshot_admission_rule(facts, result)))]
-pub fn admit(facts: SnapshotFacts) -> Admission {
+pub fn snapshot_admission(facts: SnapshotFacts) -> Admission {
     if facts.account_deletion {
         return Admission::AccountDeletion;
     }

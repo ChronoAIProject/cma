@@ -15,7 +15,7 @@ pub enum Lookup {
 // Rule — Inspection and steering consult only a running turn representable as a BSON Int64.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_turn_rule(lookup, active, result)))]
 pub fn running_turn(lookup: Lookup, active: Option<u64>) -> Option<i64> {
-    if lookup == Lookup::OtherCommand {
+    if matches!(lookup, Lookup::OtherCommand) {
         return None;
     }
     match active {

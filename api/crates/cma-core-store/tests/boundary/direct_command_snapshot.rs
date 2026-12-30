@@ -33,9 +33,9 @@ fn account_deletion_precedes_replay_and_missing_lineage() {
         workspace: true,
         sandbox: true,
     };
-    assert_eq!(admit(evidence()), Admission::Eligible);
+    assert_eq!(snapshot_admission(evidence()), Admission::Eligible);
     assert_eq!(
-        admit(SnapshotFacts {
+        snapshot_admission(SnapshotFacts {
             account_deletion: true,
             outer_claim: true,
             workspace: false,
@@ -44,21 +44,21 @@ fn account_deletion_precedes_replay_and_missing_lineage() {
         Admission::AccountDeletion
     );
     assert_eq!(
-        admit(SnapshotFacts {
+        snapshot_admission(SnapshotFacts {
             workspace: false,
             ..evidence()
         }),
         Admission::Fallback
     );
     assert_eq!(
-        admit(SnapshotFacts {
+        snapshot_admission(SnapshotFacts {
             active_share: true,
             ..evidence()
         }),
         Admission::Fallback
     );
     assert_eq!(
-        admit(SnapshotFacts {
+        snapshot_admission(SnapshotFacts {
             existing_command: true,
             ..evidence()
         }),

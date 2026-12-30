@@ -2,7 +2,9 @@
 //! Fetches lineage, policy absence, active-share absence, account-deletion
 //! standing, outer idempotency claim, command ledger, and queue state together.
 
-use cma_core_store::direct_command_snapshot::rules::{admit, row_plan, waiting, Admission, SnapshotFacts};
+use cma_core_store::direct_command_snapshot::rules::{
+    row_plan, snapshot_admission, waiting, Admission, SnapshotFacts,
+};
 use layer2_core::sandbox::agent_io::{AgentCommand, DirectPersonalCommandRequest};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
@@ -61,7 +63,7 @@ pub(super) struct LoadedDirectSnapshot {
     pub(super) waiting: u64,
 }
 
-// formal: core — Read the snapshot and apply exact row, standing and queue proofs before admission. | direct_command_snapshot::rules::row_plan | direct_command_snapshot::rules::admit | direct_command_snapshot::rules::waiting
+// formal: core — Read the snapshot and apply exact row, standing and queue proofs before admission. | direct_command_snapshot::rules::row_plan | direct_command_snapshot::rules::snapshot_admission | direct_command_snapshot::rules::waiting
 pub(super) async fn load(
     store: &MongoSandboxStore,
     request: &DirectPersonalCommandRequest,
@@ -113,7 +115,7 @@ pub(super) async fn load(
     };
     // Preserve strict standing-first refusal precedence before inspecting
     // idempotency replays, shares, or missing lineage rows.
-    match admit(SnapshotFacts {
+    match snapshot_admission(SnapshotFacts {
         account_deletion: !account_deletion_row.is_empty(),
         outer_claim: !op_claim_row.is_empty(),
         existing_command: !existing_row.is_empty(),
@@ -128,7 +130,10 @@ pub(super) async fn load(
         Admission::Fallback => return Ok(DirectSnapshot::Fallback),
         Admission::Eligible => {}
     }
-    let Some(waiting) = waiting(waiting_doc.is_empty(), waiting_doc.get("n").and_then(records::integer)) else {
+    let Some(waiting) = waiting(
+        waiting_doc.is_empty(),
+        waiting_doc.get("n").and_then(records::integer),
+    ) else {
         return Ok(DirectSnapshot::Fallback);
     };
     let log_source = match segmented_docs {

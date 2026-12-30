@@ -9,7 +9,7 @@ verus! {
         assert(overflow.is_none());
         let other = running_turn(Lookup::OtherCommand, Some(4));
         assert(other.is_none());
-        let inspected = lookup != Lookup::OtherCommand;
+        let inspected = !matches!(lookup, Lookup::OtherCommand);
         let selected = running_turn(lookup, active);
         assert(selected.is_some() <==> inspected && active.is_some() && active.unwrap() <= i64::MAX as u64);
         if let Some(turn) = selected {

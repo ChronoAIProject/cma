@@ -13,14 +13,14 @@ verus! {
     }
 
     fn standing(facts: SnapshotFacts) {
-        let deleted = admit(SnapshotFacts {account_deletion: true, outer_claim: true, existing_command: true,
+        let deleted = snapshot_admission(SnapshotFacts {account_deletion: true, outer_claim: true, existing_command: true,
             explicit_policy: true, active_share: true, agent: false, worktree: false, workspace: false, sandbox: false});
         assert(deleted == Admission::AccountDeletion); // checks direct_snapshot_admission_rule with direct_command_snapshot_client::standing in direct_command_snapshot::account_deletion_precedes_replay_and_missing_lineage
-        let exact = admit(SnapshotFacts {account_deletion: false, outer_claim: false, existing_command: false,
+        let exact = snapshot_admission(SnapshotFacts {account_deletion: false, outer_claim: false, existing_command: false,
             explicit_policy: false, active_share: false, agent: true, worktree: true, workspace: true, sandbox: true});
         assert(exact == Admission::Eligible);
         let (deleted, agent, workspace, share) = (facts.account_deletion, facts.agent, facts.workspace, facts.active_share);
-        if let Admission::Eligible = admit(facts) { assert(!deleted && agent && workspace && !share); }
+        if let Admission::Eligible = snapshot_admission(facts) { assert(!deleted && agent && workspace && !share); }
     }
 
     fn queue(empty: bool, count: Option<i64>) {
