@@ -24,6 +24,8 @@ mod conversation_terminal_text;
 mod segment_indexed_turn;
 #[path = "boundary/segment_output_page.rs"]
 mod segment_output_page;
+#[path = "boundary/segment_response_advance.rs"]
+mod segment_response_advance;
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
 #[path = "boundary/segment_response_suffix.rs"]

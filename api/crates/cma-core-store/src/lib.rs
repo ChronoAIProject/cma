@@ -23,6 +23,7 @@ pub mod retirement_archive;
 pub mod rules;
 pub mod segment_indexed_turn;
 pub mod segment_output_page;
+pub mod segment_response_advance;
 pub mod segment_response_boundary;
 pub mod segment_response_suffix;
 pub mod targeted_control_fence;
