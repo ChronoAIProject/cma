@@ -15,6 +15,7 @@ mod page_request;
 mod pagination;
 mod provenance_backfill;
 pub mod retired_cleanup;
+mod retired_cleanup_rules;
 pub mod runtime_activity;
 mod sandbox_events;
 pub mod work_lease;

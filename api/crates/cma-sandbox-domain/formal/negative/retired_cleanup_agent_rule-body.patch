@@ -1,0 +1,9 @@
+--- a/src/store/retired_cleanup_rules.rs
++++ b/src/store/retired_cleanup_rules.rs
+@@ -127,5 +127,5 @@
+     }
+     let Some(lease) = lease else {
+-        return Err(RetiredCleanupRefusal::AgentState);
++        return Err(RetiredCleanupRefusal::QueuedInput);
+     };
+     let retained = lease.observe();

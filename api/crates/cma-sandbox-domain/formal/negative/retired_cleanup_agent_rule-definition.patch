@@ -1,0 +1,9 @@
+--- a/src/store/retired_cleanup_spec.rs
++++ b/src/store/retired_cleanup_spec.rs
+@@ -16,5 +16,5 @@
+     };
+     let lineage = agent.sandbox_id@ == sandbox.sandbox_id@ && agent.owner@ == sandbox.owner@;
+-    &&& ((result is Err && result->Err_0 is AgentState) <==> !deleting)
++    &&& ((result is Err && result->Err_0 is AgentState) ==> !deleting)
+     &&& ((result is Err && result->Err_0 is QueuedInput) <==> deleting && !empty_queue)
+     &&& ((result is Err && result->Err_0 is LineageMismatch) <==> deleting && empty_queue && !lineage)

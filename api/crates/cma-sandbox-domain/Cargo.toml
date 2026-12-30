@@ -4597,6 +4597,8 @@ items = [
     "store::missing_runtime_stop::missing_runtime_stop_is_eligible",
     "store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible",
     "store::retired_cleanup",
+    "store::retired_cleanup::check_retired_cleanup_agent",
+    "store::retired_cleanup::retired_cleanup_parent_observation",
     "store::retired_cleanup::retired_sandbox_cleanup_is_absent",
     "store::retired_cleanup::validate_retired_initial_worktree_cleanup",
     "store::retired_cleanup::RetiredCleanupRefusal",

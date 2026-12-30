@@ -1,21 +1,13 @@
 use crate::agent::Agent;
-use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::agent_retirement_stop::RetirementStopIdentity;
 use crate::sandbox::{ProviderRequest, Sandbox};
-use crate::status::{AgentStatus, SandboxStatus, WorktreeStatus};
+use crate::status::WorktreeStatus;
 use crate::worktree::Worktree;
 use crate::worktree_recovery_records::WorktreeAddFailureEvidence;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetiredCleanupRefusal {
-    AgentState,
-    ParentNotFinal,
-    HomeNotReleased,
-    DebtMismatch,
-    PriorStartup,
-    QueuedInput,
-    LineageMismatch,
-    WorktreeState,
-}
+pub use super::retired_cleanup_rules::{
+    check_retired_cleanup_agent, retired_cleanup_parent_observation, RetiredCleanupRefusal,
+};
 
 /// Completed retirement removes the entire runtime. Interrupted turns may remain as history.
 // formal: open — Prove empty cleanup debt and the complete parent finality decision.
@@ -74,33 +66,32 @@ pub fn validate_retired_initial_worktree_cleanup<Request: ProviderRequest>(
     Ok(())
 }
 
-// formal: open — Prove the exact deleting Agent, queued input, lineage and retired parent refusal order.
+// formal: open — Prove the field projection and composition with Sandbox::validate.
 fn validate_retired_cleanup_parent<Request: ProviderRequest>(
     agent: &Agent,
     sandbox: &Sandbox<Request>,
 ) -> Result<(), RetiredCleanupRefusal> {
-    if agent.status != AgentStatus::Deleting
-        || agent.operation_lease().is_none_or(|lease| {
-            lease.op_kind != MajorOpKind::DeleteAgent || lease.phase != OpExecPhase::Executing
-        })
-    {
-        return Err(RetiredCleanupRefusal::AgentState);
-    }
-    if !agent.conversation.queued_messages.is_empty() {
-        return Err(RetiredCleanupRefusal::QueuedInput);
-    }
-    if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
-        return Err(RetiredCleanupRefusal::LineageMismatch);
-    }
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.retired_at.is_none()
-        || sandbox.runtime.is_some()
-        || sandbox.lifecycle.suspended_runtime.is_some()
-        || sandbox.lifecycle.runtime_provision.is_some()
-        || sandbox
-            .operation_lease()
-            .is_some_and(|lease| lease.op_kind != MajorOpKind::RetireSandbox)
-        || sandbox.validate().is_err()
+    check_retired_cleanup_agent(
+        agent.status,
+        agent.operation_lease(),
+        agent.conversation.queued_messages.is_empty(),
+        RetirementStopIdentity {
+            sandbox_id: agent.sandbox_id.as_str(),
+            owner: agent.owner.as_str(),
+        },
+        RetirementStopIdentity {
+            sandbox_id: sandbox.id.as_str(),
+            owner: sandbox.owner.as_str(),
+        },
+    )?;
+    if !retired_cleanup_parent_observation(
+        sandbox.status,
+        sandbox.retired_at.is_some(),
+        sandbox.runtime.is_some(),
+        sandbox.lifecycle.suspended_runtime.is_some(),
+        sandbox.lifecycle.runtime_provision.is_some(),
+        sandbox.operation_lease(),
+    ) || sandbox.validate().is_err()
     {
         return Err(RetiredCleanupRefusal::ParentNotFinal);
     }
