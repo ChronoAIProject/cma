@@ -3,6 +3,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod authority_client;
+mod github_client;
 
 verus! {
 
