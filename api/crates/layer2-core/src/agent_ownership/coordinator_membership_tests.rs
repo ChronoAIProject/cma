@@ -333,6 +333,43 @@ async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbea
 }
 
 #[tokio::test(start_paused = true)]
+async fn membership_publication_ignores_only_a_strictly_older_sample() {
+    let local = member("local", 10_000);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register(store, local.clone())
+        .await
+        .unwrap();
+    let updates = coordinator.subscribe_membership();
+    let MembershipUpdate::Confirmed(view) = updates.borrow().clone() else {
+        panic!("registration must publish membership");
+    };
+    let duplicate = sample(vec![local.clone(), local]);
+    let deadline = coordinator.member_deadline.lock().unwrap();
+
+    coordinator
+        .publish_membership(
+            view.sample_started_at - Duration::from_nanos(1),
+            &duplicate,
+            *deadline,
+        )
+        .unwrap();
+    assert_eq!(
+        updates.borrow().counters(),
+        (view.sequence, view.routing_generation)
+    );
+    assert_eq!(
+        coordinator.publish_membership(view.sample_started_at, &duplicate, *deadline),
+        Err(OwnershipError::Invalid(
+            "duplicate live member incarnation".into()
+        )),
+    );
+    assert_eq!(
+        updates.borrow().counters(),
+        (view.sequence, view.routing_generation)
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn overlapping_non_batch_heartbeats_cannot_publish_out_of_order() {
     let local = member("local", 10_000);
     let store = SampleStore::new(sample(vec![local.clone()]));
