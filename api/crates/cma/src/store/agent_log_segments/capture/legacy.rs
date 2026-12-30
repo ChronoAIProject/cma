@@ -6,6 +6,7 @@ use crate::store::{
     agent_log_telemetry::Scan,
 };
 use cma_core_store::agent_log_segments::capture_legacy::{self, LegacyScan};
+use futures_util::future::BoxFuture;
 use std::future::Future;
 
 impl LegacyScan for Scan {
@@ -13,11 +14,11 @@ impl LegacyScan for Scan {
         &'a mut self,
         future: F,
         record_poll: bool,
-    ) -> impl Future<Output = F::Output> + Send + 'a
+    ) -> BoxFuture<'a, F::Output>
     where
         F: Future + Send + 'a,
     {
-        Scan::observe(self, future, record_poll)
+        Box::pin(Scan::observe(self, future, record_poll))
     }
 
     fn document(&mut self, encoded_bytes: usize) {
