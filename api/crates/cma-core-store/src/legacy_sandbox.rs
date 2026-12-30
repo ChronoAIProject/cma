@@ -1,51 +1,61 @@
-use super::MongoSandboxStore;
-use crate::{
-    sandbox::{legacy_credentials::SandboxCredentialProvenance, CredentialError},
-    store::{durability::majority_collection, sandboxes::read_sandbox},
+//! Credential provenance for an ordinary Sandbox.
+use layer2_core::{
+    sandbox::{store::SandboxStoreError, Sandbox},
+    SandboxId,
 };
-use layer2_core::SandboxId;
-use mongodb::{
-    bson::{doc, Document},
-    Collection,
-};
+use mongodb::bson::{doc, Document};
 
-#[async_trait::async_trait]
-impl SandboxCredentialProvenance for MongoSandboxStore {
-    async fn require_ordinary(&self, sandbox_id: &SandboxId) -> Result<(), CredentialError> {
-        let database = self.client.database(&self.sandboxes.namespace().db);
-        let sandboxes: Collection<Document> = majority_collection(&database, "sandboxes");
-        let document = sandboxes
+use crate::{channel_storage_retention, CoreStore};
+
+pub mod rules;
+
+// formal: core — Read the exact credential keys, including present null values. | BSON Document | legacy_sandbox::rules::ordinary
+pub fn ordinary_credential_row(
+    requested: &SandboxId,
+    stored: &SandboxId,
+    document: &Document,
+) -> bool {
+    rules::ordinary(
+        requested.as_str(),
+        stored.as_str(),
+        rules::CredentialMarkers {
+            renewal: document.contains_key("channel_renewal"),
+            lifecycle: document.contains_key("channel_lifecycle_credential"),
+            mint: document.contains_key("channel_mint_reconciliation"),
+        },
+    )
+}
+
+impl CoreStore {
+    pub async fn ordinary_sandbox_credentials(
+        &self,
+        sandbox_id: &SandboxId,
+        decode: impl FnOnce(&Document) -> Result<Sandbox, SandboxStoreError> + Send,
+    ) -> bool {
+        let Ok(Some(document)) = self
+            .sandboxes()
             .find_one(doc! {"_id":sandbox_id.as_str()})
             .await
-            .map_err(|_| held())?
-            .ok_or_else(held)?;
-        let sandbox = read_sandbox(&document).map_err(|_| held())?;
-        if sandbox.id != *sandbox_id
-            || document.contains_key("channel_renewal")
-            || document.contains_key("channel_lifecycle_credential")
-            || document.contains_key("channel_mint_reconciliation")
-        {
-            return Err(held());
+        else {
+            return false;
+        };
+        let Ok(sandbox) = decode(&document) else {
+            return false;
+        };
+        if !ordinary_credential_row(sandbox_id, &sandbox.id, &document) {
+            return false;
         }
-        // An incomplete/corrupt resource-side provenance record must not
-        // silently reclassify a Channel Sandbox into the ordinary token lane.
-        if crate::store::channel_storage_retention::required(
-            &database,
-            sandbox_id.as_str(),
-            Some(&document),
-            None,
+        // Retained Channel evidence can require the original authority even
+        // when the Sandbox row has none of the credential markers.
+        matches!(
+            channel_storage_retention::required_with_allocations(
+                || self.majority_bridge_allocations(),
+                sandbox_id.as_str(),
+                Some(&document),
+                None,
+            )
+            .await,
+            Ok(false)
         )
-        .await
-        .map_err(|_| held())?
-        {
-            return Err(held());
-        }
-        Ok(())
     }
-}
-fn held() -> CredentialError {
-    CredentialError::Unavailable(
-        "credential effects require the original Sandbox allocation and renewable human authority"
-            .into(),
-    )
 }
