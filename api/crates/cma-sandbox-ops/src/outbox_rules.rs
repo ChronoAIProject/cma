@@ -1,0 +1,85 @@
+//! Time and custody policy for a claimed compensation debt.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("outbox_rules_spec.rs");
+
+// Rule — Cap the duration at the largest signed millisecond count before adding it to the clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_deadline_rule(at_ms, duration_ms, result)))]
+pub fn outbox_deadline(at_ms: i64, duration_ms: u128) -> i64 {
+    let duration = if duration_ms > i64::MAX as u128 {
+        i64::MAX
+    } else {
+        duration_ms as i64
+    };
+    let sum = at_ms as i128 + duration as i128;
+    if sum > i64::MAX as i128 {
+        i64::MAX
+    } else {
+        sum as i64
+    }
+}
+
+// Rule — Express the nonnegative clock gap in milliseconds at the original signed limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_remaining_rule(until_ms, at_ms, result)))]
+pub fn outbox_remaining(until_ms: i64, at_ms: i64) -> u64 {
+    let gap = until_ms as i128 - at_ms as i128;
+    if gap <= 0 {
+        0
+    } else if gap > i64::MAX as i128 {
+        i64::MAX as u64
+    } else {
+        gap as u64
+    }
+}
+
+// Rule — An effect has at most twenty seconds and may use only the remaining live claim time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_effect_budget_rule(expires_ms, at_ms, result)))]
+pub fn outbox_effect_budget(expires_ms: i64, at_ms: i64) -> u64 {
+    let remaining = outbox_remaining(expires_ms, at_ms);
+    if remaining > 20_000 {
+        20_000
+    } else {
+        remaining
+    }
+}
+
+// Rule — Compensation retries use the indexed delay and cap attempts at the last delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_retry_delay_rule(attempts, result)))]
+pub fn outbox_retry_delay(attempts: u64) -> u64 {
+    match attempts {
+        0 => 1,
+        1 => 2,
+        2 => 5,
+        3 => 15,
+        4 => 30,
+        _ => 60,
+    }
+}
+
+// Rule — A claimed lease authorizes dispatch only strictly before expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_claim_live_rule(at_ms, expires_ms, result)))]
+pub fn outbox_claim_live(at_ms: i64, expires_ms: i64) -> bool {
+    at_ms < expires_ms
+}
+
+// Rule — Only a committed settlement produces a duration sample, floored at zero when the clock goes backwards.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_settlement_elapsed_rule(settled, started_ms, finished_ms, result)))]
+pub fn outbox_settlement_elapsed(settled: bool, started_ms: i64, finished_ms: i64) -> Option<u64> {
+    if settled {
+        Some(outbox_remaining(finished_ms, started_ms))
+    } else {
+        None
+    }
+}
+
+// Rule — Poll every second while work may be pending and every ten seconds while idle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_poll_seconds_rule(idle, result)))]
+pub fn outbox_poll_seconds(idle: bool) -> u64 {
+    if idle {
+        10
+    } else {
+        1
+    }
+}

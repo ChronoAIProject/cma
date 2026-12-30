@@ -1,5 +1,7 @@
 //! Home-storage target and finality validation helpers for outbox debts.
 
+use cma_sandbox_ops::{outbox_home::cleanup_extension, outbox_home_rules::home_dispatch_fence};
+
 use super::identity::{valid_native_claim_identity, valid_native_home_origin};
 use super::*;
 
@@ -77,10 +79,12 @@ impl HomeReleaseTarget {
                     || home.request.scope.is_none()
                     || home.request.policy.is_native_vct()
                     || home.request.sandbox_id != origin.sandbox_id.as_str()
-                    || home.origin_fence == 0
-                    || home.origin_fence > origin.op_fence
-                    || (home.origin_fence == origin.op_fence && home.operation_id != origin.op_id)
-                    || home.runtime_generation == 0
+                    || !home_dispatch_fence(
+                        home.origin_fence,
+                        origin.op_fence,
+                        home.operation_id == origin.op_id,
+                        home.runtime_generation,
+                    )
                 {
                     return Err(WriterError::Invalid("original Home dispatch"));
                 }
@@ -176,32 +180,12 @@ pub(super) fn validate_reservation_finality(
     nonempty(&finality.evidence_id)?;
     let observed = &finality.observed;
     if finality.evidence_id.len() > 256
-        || observed.request != initial.request
         || observed.validate().is_err()
         || observed
             .claim
             .as_ref()
             .is_some_and(|claim| !valid_native_claim_identity(claim))
-        || initial.claim.as_ref().is_some_and(|prior| {
-            observed.claim.as_ref().is_none_or(|claim| {
-                claim.name != prior.name
-                    || claim.uid != prior.uid
-                    || prior
-                        .sandbox_name
-                        .as_ref()
-                        .is_some_and(|name| claim.sandbox_name.as_ref() != Some(name))
-            })
-        })
-        || initial.members.iter().any(|prior| {
-            !observed.members.iter().any(|member| {
-                member.name == prior.name
-                    && member.uid == prior.uid
-                    && prior
-                        .pvc_uid
-                        .as_ref()
-                        .is_none_or(|uid| member.pvc_uid.as_ref() == Some(uid))
-            })
-        })
+        || !cleanup_extension(initial, observed)
     {
         return Err(WriterError::Invalid("home reservation finality identity"));
     }

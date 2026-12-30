@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules.rs
++++ b/src/worker/authority_rules.rs
+@@ -120,1 +120,1 @@
+-    observed_sandbox == sandbox && observed_owner == owner
++    observed_sandbox == sandbox

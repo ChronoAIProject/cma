@@ -1,5 +1,6 @@
 //! Run cold Create allocation and Home progress under the admitted operation fence.
 
+use cma_sandbox_ops::worker::home::retain_home_observation;
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
@@ -390,30 +391,6 @@ impl SandboxWorker {
         save_progress(store, ctx, &mut parent, None).await?;
         Ok(parent)
     }
-}
-
-// Admitting an early Agent advances the parent's activity timestamps and revision.
-// Reuse this provider result only when the rest of its preimage is unchanged.
-fn retain_home_observation(
-    mut observed: Sandbox,
-    previous: Option<Box<layer2_core::sandbox::SandboxHome>>,
-    mut current: Sandbox,
-) -> Option<Sandbox> {
-    if current.revision < observed.revision || current.last_activity_at < observed.last_activity_at
-    {
-        return None;
-    }
-    let home = std::mem::replace(&mut observed.lifecycle.home, previous);
-    observed.revision = current.revision;
-    observed.updated_at.clone_from(&current.updated_at);
-    observed
-        .last_activity_at
-        .clone_from(&current.last_activity_at);
-    if observed != current {
-        return None;
-    }
-    current.lifecycle.home = home;
-    Some(current)
 }
 
 #[test]

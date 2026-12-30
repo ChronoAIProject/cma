@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -122,1 +122,1 @@
+-        && plan.journal_recovery == proposal.journal_recovery
++        && (!plan.journal_recovery || proposal.journal_recovery)

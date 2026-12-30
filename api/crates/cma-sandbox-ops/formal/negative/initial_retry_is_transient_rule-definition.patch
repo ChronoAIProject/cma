@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules_spec.rs
++++ b/src/worker/failure_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    if retryable { result is Transient } else { result is ExternalAction }
++    if retryable { result is Transient } else { result is ExternalAction || result is Transient }

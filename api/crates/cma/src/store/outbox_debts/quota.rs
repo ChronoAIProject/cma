@@ -1,5 +1,6 @@
 use super::settlement::fence;
 use super::*;
+use cma_sandbox_ops::outbox_settlement_rules::slot_release_lineage;
 
 impl OutboxDebtStore {
     /// Verify the local release on the full parent read in the caller's deletion transaction.
@@ -129,10 +130,7 @@ fn original_release(
             } else {
                 current_fence
             };
-            if (current_op == op_id && admitted != op_fence)
-                || (current_op != op_id && op_fence >= admitted)
-                || admitted > current_fence
-            {
+            if !slot_release_lineage(current_op == op_id, op_fence, admitted, current_fence) {
                 return Err(WriterError::Invalid("slot release lineage"));
             }
         } else if op_fence != historical_release_fence(row)? {

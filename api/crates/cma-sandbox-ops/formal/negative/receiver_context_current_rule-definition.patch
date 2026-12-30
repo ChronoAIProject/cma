@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -26,1 +26,1 @@
+-    result == (context_matches && original_expiry <= bound_expiry)
++    result == (context_matches && (original_expiry <= bound_expiry || (result && original_expiry as int == bound_expiry as int + 1)))

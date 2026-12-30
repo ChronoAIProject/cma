@@ -23,12 +23,26 @@ pub(super) fn revive_receiver_identity(
         home_identity: observed.home_identity.clone(),
         boot_id: observed.boot_id.clone(),
     };
-    if batch
+    use cma_sandbox_ops::worker::authority_rules::{receiver_matches, ReceiverCoordinates};
+    let recorded = batch
         .request()
         .provenance
         .as_ref()
-        .is_none_or(|provenance| provenance.runtime != identity)
-    {
+        .map(|provenance| ReceiverCoordinates {
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            home: &provenance.runtime.home_identity,
+            boot: &provenance.runtime.boot_id,
+        });
+    if !receiver_matches(
+        recorded,
+        ReceiverCoordinates {
+            sandbox: &identity.sandbox_id,
+            generation: identity.generation,
+            home: &identity.home_identity,
+            boot: &identity.boot_id,
+        },
+    ) {
         return Err(AdapterError::Rejected(
             "Revive payload receiver differs from verified boot".into(),
         )
