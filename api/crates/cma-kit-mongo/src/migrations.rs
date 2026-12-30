@@ -181,7 +181,7 @@ impl<S: MigrationStep> Ledger<S> {
         Ok(())
     }
 
-    // formal: blocked — Read the durable receipt only for a qualified completed manifest. | migration_contract::manifest_requires_the_right_receipt_at_the_right_phase
+    // formal: blocked — Read the durable receipt only for a qualified completed manifest. | migration_contract::completed_reads_only_the_exact_durable_receipt
     pub async fn completed(&self) -> Result<bool> {
         let row = self
             .rows
@@ -413,25 +413,13 @@ pub fn manifest_completed(row: &Document, migration: &str, checksum: &str) -> Re
 
 // formal: core — Decode the lease and preserve the original refusal when its fields are invalid. | migrations::rules::lease_record_admitted
 fn validate_lock(row: &Document) -> Result<()> {
-    let only_lease_fields = row.keys().all(|key| {
-        [
-            "_id",
-            "schema",
-            "kind",
-            "fence",
-            "holder",
-            "expires_at",
-            "acquired_at",
-        ]
-        .contains(&key.as_str())
-    });
     if rules::lease_record_admitted(
         row.get_i64("schema").ok(),
         row.get_str("kind").ok(),
         row.get_i64("fence").ok(),
         row.get_str("holder").is_ok(),
         row.get_datetime("expires_at").is_ok() && row.get_datetime("acquired_at").is_ok(),
-        only_lease_fields,
+        row.keys().all(|key| rules::lease_field_allowed(key)),
     ) {
         Ok(())
     } else {

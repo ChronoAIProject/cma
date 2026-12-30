@@ -1,3 +1,4 @@
+use cma_kit_mongo::lease_field_allowed;
 use cma_kit_mongo::{
     client_options::application_pool_limits,
     diagnostics::follow_window_contains,
@@ -281,6 +282,23 @@ pub fn check_attempt_outcome(name: &str) {
 } // verus!
 
 verus! {
+
+pub fn check_lease_field(field: &str) {
+    proof {
+        reveal_strlit("_id");
+        reveal_strlit("schema");
+        reveal_strlit("kind");
+        reveal_strlit("fence");
+        reveal_strlit("holder");
+        reveal_strlit("expires_at");
+        reveal_strlit("acquired_at");
+        reveal_strlit("completed");
+    }
+    let actual = lease_field_allowed(field);
+    let acquisition = lease_field_allowed("acquired_at");
+    let manifest_field = lease_field_allowed("completed");
+    assert(actual == (field@ == "_id"@ || field@ == "schema"@ || field@ == "kind"@ || field@ == "fence"@ || field@ == "holder"@ || field@ == "expires_at"@ || field@ == "acquired_at"@) && acquisition && !manifest_field); // checks lease_field_rule as migration-lease-field with check_lease_field in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
 
 pub fn check_abort_barrier_envelope(fields: usize, schema: Option<i64>) {
     proof {

@@ -137,4 +137,9 @@ pub open spec fn abort_barrier_envelope_rule(
     )
 }
 
+pub open spec fn lease_field_rule(field: &str, allowed: bool) -> bool {
+    allowed == seq!["_id"@, "schema"@, "kind"@, "fence"@, "holder"@,
+        "expires_at"@, "acquired_at"@].contains(field@)
+}
+
 } // verus!

@@ -760,6 +760,77 @@ async fn bootstrap_accepts_only_the_namespace_exists_command_error() {
 }
 
 #[tokio::test]
+async fn completed_reads_only_the_exact_durable_receipt() {
+    let ns = "fixture.fixture_migrations";
+    let pending = doc! {
+        "_id":"manifest:first","schema":1_i64,"kind":"manifest",
+        "migration":"first","checksum":"first-digest","completed":false,
+    };
+    let mut complete = pending.clone();
+    complete.insert("completed", true);
+    complete.insert("completion_attempt", "attempt:recorded");
+    let mut malformed = complete.clone();
+    malformed.insert("completion_attempt", false);
+    let receipt_filter = doc! {
+        "_id":"attempt:recorded","schema":1_i64,"kind":"attempt",
+        "migration":"first","checksum":"first-digest","outcome":"completed",
+    };
+    let read_error = doc! {"ok":0,"code":2,"errmsg":"fixture refusal"};
+
+    for (manifest_reply, receipt_reply, expected) in [
+        (batch(ns, vec![]), None, Ok(false)),
+        (batch(ns, vec![pending]), None, Ok(false)),
+        (
+            batch(ns, vec![malformed]),
+            None,
+            Err("migration completion receipt missing or premature"),
+        ),
+        (
+            read_error.clone(),
+            None,
+            Err("migration completion unavailable"),
+        ),
+        (
+            batch(ns, vec![complete.clone()]),
+            Some(batch(ns, vec![])),
+            Err("completion receipt missing"),
+        ),
+        (
+            batch(ns, vec![complete.clone()]),
+            Some(read_error),
+            Err("completion receipt unavailable"),
+        ),
+        (
+            batch(ns, vec![complete]),
+            Some(batch(ns, vec![receipt_filter.clone()])),
+            Ok(true),
+        ),
+    ] {
+        let reads_receipt = receipt_reply.is_some();
+        let replies = std::iter::once(manifest_reply).chain(receipt_reply);
+        let (address, mut commands, peer) = start_peer(replies).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        assert_eq!(ledger.completed().await, expected);
+
+        let manifest = commands.try_recv().unwrap();
+        assert_eq!(manifest.get_str("find").unwrap(), "fixture_migrations");
+        assert_eq!(
+            manifest.get_document("filter").unwrap(),
+            &doc! {"_id":"manifest:first"},
+        );
+        if reads_receipt {
+            let receipt = commands.try_recv().unwrap();
+            assert_eq!(receipt.get_str("find").unwrap(), "fixture_migrations");
+            assert_eq!(receipt.get_document("filter").unwrap(), &receipt_filter);
+        }
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+        assert!(peer.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[tokio::test]
 async fn status_refuses_invalid_completion_counts() {
     let ns = "fixture.fixture_migrations";
     let row =
@@ -984,6 +1055,11 @@ async fn migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap(
         ),
         (
             changed(&lease, "extra", true.into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            changed(&lease, "completed", true.into()),
             None,
             Some("migration lease malformed"),
         ),

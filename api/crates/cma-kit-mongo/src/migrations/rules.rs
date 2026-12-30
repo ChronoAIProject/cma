@@ -194,3 +194,15 @@ pub fn abort_barrier_envelope_admitted(
         && schema == Some(1)
         && matches!(kind, Some(name) if name == "index_abort")
 }
+
+/// Rule — Only the migration runner envelope, ownership and timing fields may appear.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures lease_field_rule(field, allowed)))]
+pub fn lease_field_allowed(field: &str) -> bool {
+    field == "_id"
+        || field == "schema"
+        || field == "kind"
+        || field == "fence"
+        || field == "holder"
+        || field == "expires_at"
+        || field == "acquired_at"
+}
