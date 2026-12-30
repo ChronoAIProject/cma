@@ -75,20 +75,21 @@ pub open spec fn coverage_fields_rule(
 pub open spec fn allocated_fact_coverage_rule(
     quality: &str, quantity: Option<&str>, result: Result<Coverage, EvidenceError>,
 ) -> bool {
+    let observed = quality.spec_bytes() == "observed".spec_bytes();
+    let partial = quality.spec_bytes() == "partial".spec_bytes();
+    let missing = quality.spec_bytes() == "missing".spec_bytes();
+    let estimated = quality.spec_bytes() == "estimated".spec_bytes();
     match result {
-        Ok(Coverage::ObservedZero) => quality.spec_bytes() == "observed".spec_bytes()
+        Ok(Coverage::ObservedZero) => observed
             && (quantity matches Some(value) && value.spec_bytes() == "0".spec_bytes()),
-        Ok(Coverage::Observed) => quality.spec_bytes() == "observed".spec_bytes()
+        Ok(Coverage::Observed) => observed
             && (quantity matches Some(value) && value.spec_bytes() != "0".spec_bytes()),
-        Ok(Coverage::Partial) => quality.spec_bytes() == "partial".spec_bytes(),
-        Ok(Coverage::Missing) => quality.spec_bytes() == "missing".spec_bytes(),
-        Ok(Coverage::Estimated) => quality.spec_bytes() == "estimated".spec_bytes(),
+        Ok(Coverage::Partial) => !observed && partial,
+        Ok(Coverage::Missing) => !observed && !partial && missing,
+        Ok(Coverage::Estimated) => !observed && !partial && !missing && estimated,
         Ok(Coverage::Unresolved) => false,
         Err(reason) => reason == EvidenceError::Corrupt
-            && quality.spec_bytes() != "partial".spec_bytes()
-            && quality.spec_bytes() != "missing".spec_bytes()
-            && quality.spec_bytes() != "estimated".spec_bytes()
-            && (quality.spec_bytes() != "observed".spec_bytes() || quantity.is_none()),
+            && ((observed && quantity.is_none()) || (!observed && !partial && !missing && !estimated)),
     }
 }
 
