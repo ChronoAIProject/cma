@@ -115,8 +115,14 @@ pub fn check_binding_save_bson(id: &str, expected: Option<u64>, prior: Option<&s
 }
 
 pub fn check_command_binding_lookup() {
-    let found = command_binding_lookup(b"binding:b");
-    let foreign = command_binding_lookup(b"foreign:b");
+    let prefix: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let wrong: &[u8] = &[b'B', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let found = command_binding_lookup(prefix);
+    let foreign = command_binding_lookup(wrong);
+    proof {
+        assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']);
+        assert(wrong@[0] != prefix@[0]);
+    }
     assert(found is Some && found->Some_0.start == 8 && found->Some_0.key@ == "_id"@
         && foreign is None); // checks command_binding_lookup_rule with binding_bson_cases::check_command_binding_lookup in binding_documents::continuation_retry_lookup_keeps_missing_and_corrupt_associations_distinct
 }

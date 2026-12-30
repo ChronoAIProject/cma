@@ -173,10 +173,26 @@ pub fn check_diagnostic_holds(holds: &[HoldObservation<'_>], observed: u64) {
     let second = HoldObservation {
         sandbox: "sandbox", owner: "other", attempts: 2, first: 7, retry: Some(8), deferred: true,
     };
-    let duplicate = diagnostic_holds_allowed(&[first, second], 7);
-    let invalid = diagnostic_holds_allowed(&[HoldObservation {
+    let duplicates: &[HoldObservation] = &[first, second];
+    let bad_owner = HoldObservation {
         sandbox: "sandbox", owner: "", attempts: 1, first: 6, retry: None, deferred: false,
-    }], 7);
+    };
+    let invalid_owners: &[HoldObservation] = &[bad_owner];
+    let duplicate = diagnostic_holds_allowed(duplicates, 7);
+    let invalid = diagnostic_holds_allowed(invalid_owners, 7);
+    proof {
+        reveal_strlit("");
+        assert(is_ascii(""));
+        is_ascii_spec_bytes("");
+        assert(duplicates@ =~= seq![first, second]);
+        assert(invalid_owners@ =~= seq![bad_owner]);
+        assert(!valid_hold_at(duplicates@, 1, 7));
+        assert(!valid_hold_at(invalid_owners@, 0, 7));
+        assert forall |i: int| 0 <= i < holds.len() && actual implies
+            (#[trigger] holds@[i]).attempts > 0 && holds@[i].first <= observed by {
+            assert(valid_hold_at(holds@, i, observed));
+        }
+    }
     assert(empty && !duplicate && !invalid // checks diagnostic_holds_rule with diagnostics_cases::check_diagnostic_holds in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
         && (actual ==> forall |i: int| 0 <= i < holds.len() ==>
             (#[trigger] holds@[i]).attempts > 0 && holds@[i].first <= observed));
