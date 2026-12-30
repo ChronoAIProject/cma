@@ -2,9 +2,12 @@
 
 use super::{document_encoding::ProfileDocumentInput, store::ProfileStoreError};
 use cma_kit_mongo::{record_bson, signed};
+
+use crate::rules::{profile_draft_availability, profile_draft_write_allowed};
 use mongodb::bson::{doc, Bson, Document};
 use serde::Serialize;
 
+// formal: no decision — Accept a BSON document from the aggregate codec and report its original failure.
 fn aggregate_document<T: Serialize>(record: &T) -> Result<Document, ProfileStoreError> {
     match record_bson(record).map_err(ProfileStoreError::Corrupt)? {
         Bson::Document(document) => Ok(document),
@@ -14,6 +17,7 @@ fn aggregate_document<T: Serialize>(record: &T) -> Result<Document, ProfileStore
     }
 }
 
+// formal: no decision — Forward a BSON field or report its missing-field diagnostic.
 fn required_field(record: &Document, name: &str) -> Result<Bson, ProfileStoreError> {
     record
         .get(name)
@@ -21,17 +25,18 @@ fn required_field(record: &Document, name: &str) -> Result<Bson, ProfileStoreErr
         .ok_or_else(|| ProfileStoreError::Corrupt(format!("profile aggregate has no {name}")))
 }
 
+// formal: no decision — Project the optional BSON field with null for its absence.
 fn optional_field(record: &Document, name: &str) -> Bson {
     record.get(name).cloned().unwrap_or(Bson::Null)
 }
 
+// formal: core — Apply the verified draft admission and availability decisions while building the fixed BSON compare-and-set. | rules::profile_draft_write_allowed
 pub fn draft_mutation<T: Serialize>(
     expected: u64,
     input: &ProfileDocumentInput<'_, T>,
     schema_version: i64,
 ) -> Result<(Document, Document), ProfileStoreError> {
-    let next = expected.checked_add(1).ok_or(ProfileStoreError::Conflict)?;
-    if input.draft_version != next || input.retired_at.is_some() {
+    if !profile_draft_write_allowed(expected, input.draft_version, input.retired_at.is_some()) {
         return Err(ProfileStoreError::Conflict);
     }
 
@@ -61,11 +66,12 @@ pub fn draft_mutation<T: Serialize>(
     filter.insert("record.forked_from", optional_field(&record, "forked_from"));
     filter.insert("record.retired_at", Bson::Null);
 
-    if input.kind == "sandbox"
-        && record
-            .get_document("availability")
-            .is_ok_and(|policy| matches!(policy.get_bool("warmup_enabled"), Ok(true)))
-    {
+    let warmup = record
+        .get_document("availability")
+        .is_ok_and(|policy| matches!(policy.get_bool("warmup_enabled"), Ok(true)));
+    let (write_availability, needs_published_revision) =
+        profile_draft_availability(input.kind, warmup);
+    if needs_published_revision {
         filter.insert("last_revision", doc! { "$gt": 0_i64 });
     }
     let mut update = doc! {
@@ -82,7 +88,7 @@ pub fn draft_mutation<T: Serialize>(
             "record.updated_at": required_field(&record, "updated_at")?,
         }
     };
-    if input.kind == "sandbox" {
+    if write_availability {
         update
             .get_document_mut("$set")
             .map_err(|error| ProfileStoreError::Corrupt(error.to_string()))?

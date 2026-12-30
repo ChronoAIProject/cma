@@ -1286,6 +1286,8 @@ items = [
     "rules::stored_settings_revision",
     "rules::profile_summary_scan_bounds",
     "rules::profile_revision_lookup_key",
+    "rules::profile_draft_availability",
+    "rules::profile_draft_write_allowed",
     "rules::ProfileRetryPause",
     "rules::ProfileRetryPause::Immediate",
     "rules::ProfileRetryPause::SleepMillis",

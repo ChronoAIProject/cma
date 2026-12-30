@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2050,3 +2050,3 @@
+ pub fn profile_draft_write_allowed(expected: u64, proposed: u64, retired: bool) -> bool {
+-    draft_version_allowed(expected, expected, proposed) && !retired
++    draft_version_allowed(expected, expected, proposed)
+ }

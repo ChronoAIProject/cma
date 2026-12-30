@@ -1,0 +1,13 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1114,5 +1114,5 @@
+     &&& plan.0 == (kind@ == "sandbox"@)
+-    &&& plan.1 == (kind@ == "sandbox"@ && warmup)
+-}
+-
+-}
++    &&& plan.1 ==> warmup
++}
++
++}

@@ -1106,4 +1106,13 @@ pub open spec fn operator_inventory_window_rule(count: usize, limit: u16, result
     }
 }
 
+pub open spec fn profile_draft_write_rule(expected: u64, proposed: u64, retired: bool, allowed: bool) -> bool {
+    allowed == (!retired && proposed as int == expected as int + 1)
+}
+
+pub open spec fn profile_draft_availability_rule(kind: &str, warmup: bool, plan: (bool, bool)) -> bool {
+    &&& plan.0 == (kind@ == "sandbox"@)
+    &&& plan.1 == (kind@ == "sandbox"@ && warmup)
+}
+
 }

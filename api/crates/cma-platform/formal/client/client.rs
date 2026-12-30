@@ -1796,4 +1796,33 @@ pub fn check_operator_inventory_window(count: usize, limit: u16) {
     assert(result.1 is Some ==> result.1->Some_0 as int + 1 == result.0);
 }
 
+pub fn check_profile_draft_write(expected: u64, proposed: u64, retired: bool) {
+    let blocked = profile_draft_write_allowed(7, 8, true);
+    assert(!blocked); // checks profile_draft_write_rule with check_profile_draft_write in profile_draft_mutation::profile_draft_mutation_requires_successor_and_preserves_field_refusal_order
+    let next = profile_draft_write_allowed(7, 8, false);
+    assert(next);
+    let stale = profile_draft_write_allowed(7, 7, false);
+    assert(!stale);
+    let overflow = profile_draft_write_allowed(u64::MAX, 0, false);
+    assert(!overflow);
+    let allowed = profile_draft_write_allowed(expected, proposed, retired);
+    assert(allowed == (!retired && proposed as int == expected as int + 1));
+}
+
+pub fn check_profile_draft_availability(kind: &str, warmup: bool) {
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("workspace");
+    }
+    let workspace = profile_draft_availability("workspace", true);
+    assert(workspace == (false, false)); // checks profile_draft_availability_rule with check_profile_draft_availability in profile_draft_mutation::only_sandbox_warmup_requires_an_existing_publication_and_availability_update
+    let sandbox = profile_draft_availability("sandbox", true);
+    assert(sandbox == (true, true));
+    let idle = profile_draft_availability("sandbox", false);
+    assert(idle == (true, false));
+    let plan = profile_draft_availability(kind, warmup);
+    assert(plan.0 == (kind@ == "sandbox"@));
+    assert(plan.1 == (plan.0 && warmup));
+}
+
 }

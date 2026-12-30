@@ -2045,3 +2045,14 @@ pub fn operator_inventory_window(count: usize, limit: u16) -> (usize, Option<usi
         (count, None)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_draft_write_rule(expected, proposed, retired, result)))]
+pub fn profile_draft_write_allowed(expected: u64, proposed: u64, retired: bool) -> bool {
+    draft_version_allowed(expected, expected, proposed) && !retired
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_draft_availability_rule(kind, warmup, result)))]
+pub fn profile_draft_availability(kind: &str, warmup: bool) -> (bool, bool) {
+    let sandbox = kind == "sandbox";
+    (sandbox, sandbox && warmup)
+}
