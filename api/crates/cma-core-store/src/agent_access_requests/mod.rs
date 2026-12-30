@@ -16,6 +16,7 @@ pub mod collections;
 pub mod owner_authority;
 pub mod phase;
 pub mod phase_encoding;
+pub mod query_rules;
 pub mod record_checks;
 pub mod worker;
 pub mod worker_rules;
@@ -429,11 +430,22 @@ pub fn document(
         "record": record_bson(record).map_err(|_| AgentAccessError::Unavailable)?},
     )
 }
-// formal: blocked — Bind the request, schema, lease token, worker and strict expiry. | BSON | The driver owns Document construction. | agent_access_requests::access_request_lease_filter_retains_the_exact_fence_and_cutoff
+// formal: core — Encode the exact live request lease. | BSON Document | Use the proved request keys, holder, token, schema and strict expiry. | agent_access_requests::query_rules::live_lease
 pub fn lease_filter(lease: &AgentAccessLease, now: i64, schema_version: i64) -> Document {
-    doc! {"_id": &lease.id, "document_schema_version": schema_version,
-    "record.lease.id": &lease.id, "record.lease.token": &lease.token,
-    "record.lease.holder": &lease.holder, "record.lease.expires_at": {"$gt": now}}
+    encode_live_lease(query_rules::live_lease(
+        &lease.id,
+        &lease.token,
+        &lease.holder,
+        now,
+        schema_version,
+    ))
+}
+
+// formal: no decision — Encode the proved live lease fields into BSON.
+fn encode_live_lease(query: query_rules::LiveLease<'_>) -> Document {
+    doc! {"_id": query.id, "document_schema_version": query.schema,
+    "record.lease.id": query.lease_id, "record.lease.token": query.token,
+    "record.lease.holder": query.holder, "record.lease.expires_at": {(query.comparison): query.after}}
 }
 // formal: blocked — Digest the versioned creation identity and exact request key. | canonical digest | The unchanged domain digest takes a legacy creation record. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
 pub fn request_id(identity: &AgentAccessRequester, key: &str) -> Result<String, AgentAccessError> {
