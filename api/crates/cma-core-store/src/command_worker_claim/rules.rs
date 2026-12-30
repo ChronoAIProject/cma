@@ -71,3 +71,23 @@ pub fn observed_claim(
 pub fn interrupt_claim(same: bool, interrupt: bool, expired: bool) -> bool {
     same && interrupt && !expired
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InterruptWrites {
+    Conflict,
+    MissingAudit,
+    Applied,
+}
+
+// Rule — Both guarded updates must match before a missing audit counts as corruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interrupt_worker_writes_rule(command, lane, audit, result)))]
+pub fn interrupt_writes(command: Option<u64>, lane: Option<u64>, audit: bool) -> InterruptWrites {
+    if command != Some(1) || lane != Some(1) {
+        InterruptWrites::Conflict
+    } else if !audit {
+        InterruptWrites::MissingAudit
+    } else {
+        InterruptWrites::Applied
+    }
+}

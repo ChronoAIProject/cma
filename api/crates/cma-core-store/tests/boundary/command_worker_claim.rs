@@ -105,3 +105,31 @@ fn only_exact_unexpired_interrupt_may_claim() {
     assert!(!interrupt_claim(false, true, false));
     assert!(!interrupt_claim(true, false, false));
 }
+
+#[test]
+fn guarded_write_conflict_precedes_a_missing_audit() {
+    assert_eq!(
+        interrupt_writes(None, Some(1), false),
+        InterruptWrites::Conflict
+    );
+    assert_eq!(
+        interrupt_writes(Some(1), None, false),
+        InterruptWrites::Conflict
+    );
+    assert_eq!(
+        interrupt_writes(Some(0), Some(1), true),
+        InterruptWrites::Conflict
+    );
+    assert_eq!(
+        interrupt_writes(Some(1), Some(2), true),
+        InterruptWrites::Conflict
+    );
+    assert_eq!(
+        interrupt_writes(Some(1), Some(1), false),
+        InterruptWrites::MissingAudit
+    );
+    assert_eq!(
+        interrupt_writes(Some(1), Some(1), true),
+        InterruptWrites::Applied
+    );
+}

@@ -1,6 +1,9 @@
 use cma_core_store::command_worker_claim::{
     check_parent,
-    rules::{interrupt_claim, observed_claim, ObservedCommand, SelectedCommand},
+    rules::{
+        interrupt_claim, interrupt_writes, observed_claim, InterruptWrites, ObservedCommand,
+        SelectedCommand,
+    },
     select_ready,
 };
 use layer2_core::sandbox::agent_io::{
@@ -362,6 +365,7 @@ pub(super) async fn write_parent_fence(
 
 /// The pending Stop has a dispatch, so it cannot release an unexecuted budget.
 /// A matched-count failure must abort the whole transaction, including the audit.
+// formal: core — Interpret the exact ordered MongoDB command, lane and audit results. | command_worker_claim::rules::interrupt_writes
 pub(in crate::store) async fn write_interrupt(
     store: &MongoSandboxStore,
     command: &AdmittedAgentCommand,
@@ -383,19 +387,21 @@ pub(in crate::store) async fn write_interrupt(
         write(store, command, expected_revision, lane, session).await?;
         return super::audit::append(store, audit, session).await;
     };
-    for index in [0, 1] {
-        if !result
+    let matched = |index| {
+        result
             .update_results
             .get(&index)
-            .is_some_and(|r| r.matched_count == 1)
-        {
-            return Err(CommandLedgerError::Conflict.into());
-        }
+            .map(|row| row.matched_count)
+    };
+    match interrupt_writes(
+        matched(0),
+        matched(1),
+        result.insert_results.contains_key(&2),
+    ) {
+        InterruptWrites::Conflict => Err(CommandLedgerError::Conflict.into()),
+        InterruptWrites::MissingAudit => Err(CommandLedgerError::Corrupt.into()),
+        InterruptWrites::Applied => Ok(()),
     }
-    if !result.insert_results.contains_key(&2) {
-        return Err(CommandLedgerError::Corrupt.into());
-    }
-    Ok(())
 }
 
 fn lane_update(

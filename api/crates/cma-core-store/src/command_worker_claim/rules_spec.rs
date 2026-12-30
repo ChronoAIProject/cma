@@ -19,4 +19,14 @@ verus! {
         !result <==> (!same || !interrupt || expired)
     }
 
+    pub open spec fn interrupt_worker_writes_rule(
+        command: Option<u64>, lane: Option<u64>, audit: bool, result: InterruptWrites,
+    ) -> bool {
+        let exact = (command, lane) == (Some(1u64), Some(1u64));
+        match result {
+            InterruptWrites::Conflict => !exact,
+            InterruptWrites::MissingAudit => exact && !audit,
+            InterruptWrites::Applied => exact && audit,
+        }
+    }
 }

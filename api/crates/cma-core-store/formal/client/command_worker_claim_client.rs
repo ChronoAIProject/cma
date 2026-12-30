@@ -42,4 +42,15 @@ verus! {
         if interrupt_claim(same, is_interrupt, expired) { assert(same && is_interrupt && !expired); }
     }
 
+    fn written(command: Option<u64>, lane: Option<u64>, audit: bool) {
+        let refused = interrupt_writes(Some(1), None, false);
+        assert(refused == InterruptWrites::Conflict); // checks interrupt_worker_writes_rule with command_worker_claim_client::written in command_worker_claim::guarded_write_conflict_precedes_a_missing_audit
+        let missing = interrupt_writes(Some(1), Some(1), false);
+        assert(missing == InterruptWrites::MissingAudit);
+        let applied = interrupt_writes(Some(1), Some(1), true);
+        assert(applied == InterruptWrites::Applied);
+        let result = interrupt_writes(command, lane, audit);
+        assert((result == InterruptWrites::Applied) <==> command == Some(1) && lane == Some(1) && audit);
+        assert((result == InterruptWrites::MissingAudit) <==> command == Some(1) && lane == Some(1) && !audit);
+    }
 }
