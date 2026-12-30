@@ -1248,6 +1248,7 @@ items = [
     "fenced_timeout::quiescence_evidence_matches",
     "fenced_timeout::retry_wake_ms",
     "fenced_timeout::startup_receipt_to_attach",
+    "fenced_timeout::startup_receipt_to_record",
     "fenced_timeout::StartupNoticeAction",
     "fenced_timeout::StartupNoticeAction::WaitForOpen",
     "fenced_timeout::StartupNoticeAction::StaleFence",

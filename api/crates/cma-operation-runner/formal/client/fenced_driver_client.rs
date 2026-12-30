@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
-    startup_notice_action, startup_purge_action, startup_receipt_to_attach, Outcome as TimeoutOutcome,
-    StartupNoticeAction, StartupPurgeAction,
+    startup_notice_action, startup_purge_action, startup_receipt_to_attach, startup_receipt_to_record,
+    Outcome as TimeoutOutcome, StartupNoticeAction, StartupPurgeAction,
 };
 
 verus! {
@@ -40,6 +40,19 @@ pub fn check_startup_purge_action<P>(observed: Option<Confirmed<P>>) {
     assert(missing is WaitForProof && applied == StartupPurgeAction::UseProof(13u64));
     assert(replayed == StartupPurgeAction::UseProof(21u64) && superseded is Superseded);
     assert(stale is StaleFence && fenced && displaced && waits && original); // checks startup_purge_action_result with check_startup_purge_action in fenced_timeout::driver::startup_purge_preserves_exact_proof_and_refusal
+}
+
+pub fn check_startup_receipt_recording<T>(receipt: T, confirmation: Confirmed<()>) {
+    let applied = startup_receipt_to_record(13u64, Confirmed::Applied(()));
+    let replayed = startup_receipt_to_record(21u64, Confirmed::Replayed(()));
+    let stale = startup_receipt_to_record(34u64, Confirmed::StaleFence);
+    let displaced = startup_receipt_to_record(55u64, Confirmed::Superseded);
+    let ghost original = receipt;
+    let actual = startup_receipt_to_record(receipt, confirmation);
+    let ghost durable = actual is Some <==> (confirmation is Applied || confirmation is Replayed);
+    let ghost unchanged = actual is Some ==> actual == Some(original);
+    assert(applied == Some(13u64) && replayed == Some(21u64) && displaced is None);
+    assert(stale is None && durable && unchanged); // checks startup_receipt_recording with check_startup_receipt_recording in fenced_timeout::driver::startup_records_only_the_original_confirmed_ready_receipt
 }
 
 pub fn check_startup_attachment<T>(receipt: &T, scope_current: bool, outcome: TimeoutOutcome) {
