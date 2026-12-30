@@ -8,12 +8,16 @@ use cma_types::SandboxId;
 mod proof;
 mod source;
 mod vector;
+mod vector_rules;
 mod window;
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,
     valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
 };
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
+pub use vector_rules::{
+    activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+};
 pub use window::{
     activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,

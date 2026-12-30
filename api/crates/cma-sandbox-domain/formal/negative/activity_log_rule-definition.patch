@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -23,3 +23,3 @@
+ ) -> bool {
+-    result == (revision is Some && sequence is Some
++    result ==> (revision is Some && sequence is Some
+         && ((rows, first) == (1usize, Some(sequence))

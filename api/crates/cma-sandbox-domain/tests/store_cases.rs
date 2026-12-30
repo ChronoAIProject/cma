@@ -689,3 +689,71 @@ fn page_selection_and_history_boundaries() {
     let next = PageRequest::new(2, first.next).unwrap();
     assert_eq!(page(values, &next).unwrap(), Page { items: vec![], next: None });
 }
+
+#[test]
+fn activity_vector_requires_complete_row_and_log_stamps() {
+    use cma_sandbox_domain::store::runtime_activity::{RuntimeActivityRecord, RuntimeActivityVector};
+
+    let sandbox = RuntimeActivityRecord {
+        id: "sandbox".into(),
+        metadata_sha256: "a".repeat(64),
+        revision: Some(1),
+        last_seq: Some(0),
+        counters: Default::default(),
+        active: false,
+    };
+    let invalid = Err(SandboxStoreError::InvalidTransaction(
+        "runtime activity coverage is incomplete or changed",
+    ));
+    let mut row = sandbox.clone();
+    row.id = " ".into();
+    row.revision = None;
+    assert_eq!(row.validate(), Ok(()));
+    row.revision = Some(0);
+    assert_eq!(row.validate(), invalid);
+    row.revision = Some(1);
+    row.id = "é".repeat(256);
+    assert_eq!(row.validate(), Ok(()));
+    row.id.push('x');
+    assert_eq!(row.validate(), invalid);
+    row.id = "a\u{9f}".into();
+    assert_eq!(row.validate(), invalid);
+    row.id = "agent".into();
+    row.metadata_sha256 = "A".repeat(64);
+    assert_eq!(row.validate(), invalid);
+    row.metadata_sha256 = "b".repeat(64);
+
+    let mut vector = RuntimeActivityVector {
+        sandbox_id: SandboxId("sandbox".into()),
+        sandbox,
+        workspaces: vec![],
+        agents: vec![row.clone()],
+        command_orders: vec![],
+        commands: vec![],
+        log_heads: vec![],
+        log_tails: vec![],
+        desktop_leases: vec![],
+    };
+    assert_eq!(vector.validate(), Ok(()));
+    vector.sandbox.last_seq = None;
+    assert_eq!(vector.validate(), invalid);
+    vector.sandbox.last_seq = Some(0);
+    vector.sandbox.id = "other".into();
+    assert_eq!(vector.validate(), invalid);
+    vector.sandbox.id = "sandbox".into();
+    vector.log_heads.push(row.clone());
+    assert_eq!(vector.validate(), Ok(()));
+    vector.log_tails.push(row.clone());
+    assert_eq!(vector.validate(), invalid);
+    vector.log_heads.clear();
+    vector.log_tails[0].last_seq = None;
+    assert_eq!(vector.validate(), invalid);
+    vector.agents[0].last_seq = Some(1);
+    vector.log_tails.clear();
+    assert_eq!(vector.validate(), invalid);
+    row.last_seq = Some(1);
+    vector.log_tails.push(row);
+    assert_eq!(vector.validate(), Ok(()));
+    vector.log_tails[0].id = "unowned".into();
+    assert_eq!(vector.validate(), invalid);
+}

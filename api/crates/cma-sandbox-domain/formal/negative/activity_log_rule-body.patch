@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules.rs
++++ b/src/store/runtime_activity/vector_rules.rs
+@@ -48,3 +48,3 @@
+     match (sequence, rows, first) {
+-        (Some(0), 0, None) => true,
++        (Some(_), 0, None) => true,
+         (Some(expected), 1, Some(Some(actual))) => expected == actual,

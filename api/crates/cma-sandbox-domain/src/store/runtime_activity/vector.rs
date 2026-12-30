@@ -2,7 +2,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::vector_rules::{
+    activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+};
 use super::{invalid, SandboxStoreError, RUNTIME_ACTIVITY_MAX_ROWS};
+use crate::binding::validation::valid_sha256;
 use cma_types::SandboxId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -51,15 +55,8 @@ pub struct RuntimeActivityVector {
 
 impl RuntimeActivityRecord {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.id.is_empty()
-            || self.id.len() > 512
-            || self.id.chars().any(char::is_control)
-            || self.metadata_sha256.len() != 64
-            || !self
-                .metadata_sha256
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || self.revision == Some(0)
+        if !activity_row_identity_valid(&self.id, self.revision)
+            || !valid_sha256(&self.metadata_sha256)
         {
             return Err(invalid());
         }
@@ -70,9 +67,12 @@ impl RuntimeActivityRecord {
 impl RuntimeActivityVector {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.sandbox.validate()?;
-        if self.sandbox_id.as_str() != self.sandbox.id
-            || self.sandbox.revision.is_none()
-            || self.sandbox.last_seq.is_none()
+        if !activity_sandbox_row_matches(
+            self.sandbox_id.as_str(),
+            &self.sandbox.id,
+            self.sandbox.revision,
+            self.sandbox.last_seq,
+        )
         {
             return Err(invalid());
         }
@@ -107,11 +107,12 @@ impl RuntimeActivityVector {
                 .chain(&self.log_tails)
                 .filter(|row| row.id == agent.id)
                 .collect::<Vec<_>>();
-            if agent.revision.is_none()
-                || agent.last_seq.is_none()
-                || logs.len() > 1
-                || (agent.last_seq != Some(0) && logs.len() != 1)
-                || logs.iter().any(|row| row.last_seq != agent.last_seq)
+            if !activity_log_matches(
+                agent.revision,
+                agent.last_seq,
+                logs.len(),
+                logs.first().map(|row| row.last_seq),
+            )
             {
                 return Err(invalid());
             }
