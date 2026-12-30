@@ -19,6 +19,7 @@ use crate::{
 
 pub mod inactivity;
 mod legacy_integrity;
+pub mod publication_admission;
 pub mod rollout_slots;
 pub use legacy_integrity::{
     legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,

@@ -12,7 +12,10 @@ use std::collections::HashSet;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::is_duplicate_key;
 
-pub(in crate::store) use cma_core_store::agent_log_storage::AGENT_LOG_GATES as COLLECTION;
+pub(in crate::store) use cma_core_store::agent_log_storage::{
+    publication_admission::{GateName, GateProof},
+    AGENT_LOG_GATES as COLLECTION,
+};
 use cma_core_store::{
     agent_log_reader_rules::{
         gate_admission, gate_policy_matches, gate_successor_revision, gate_write_matched,
@@ -24,23 +27,6 @@ use cma_core_store::{
 pub(in crate::store) mod slots;
 const MAX_COHORT: usize = 64;
 const MAX_POLICY_JSON: usize = 48 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::store) enum GateName {
-    #[serde(rename = "agent_log_segments_v1")]
-    Segments,
-    #[serde(rename = "agent_log_capacity_recovery_v1")]
-    CapacityRecovery,
-}
-
-impl GateName {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Segments => "agent_log_segments_v1",
-            Self::CapacityRecovery => "agent_log_capacity_recovery_v1",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,13 +143,6 @@ impl GateRecord {
         slots::validate(&gate)?;
         Ok(gate)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::store) struct GateProof {
-    pub name: GateName,
-    pub revision: i64,
 }
 
 pub(in crate::store) async fn read(
