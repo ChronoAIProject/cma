@@ -1,5 +1,5 @@
 --- a/src/task_audit/cohort_rules.rs
 +++ b/src/task_audit/cohort_rules.rs
-@@ -77,1 +77,1 @@
+@@ -82,1 +82,1 @@
 -    expected == observed
 +    expected >= observed
