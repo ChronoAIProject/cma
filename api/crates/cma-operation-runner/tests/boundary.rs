@@ -280,6 +280,9 @@ mod fenced_timeout;
 
 mod ownership;
 
+#[path = "ownership/local_validity.rs"]
+mod local_validity;
+
 mod receiver_maintenance;
 
 mod removal_receipt;

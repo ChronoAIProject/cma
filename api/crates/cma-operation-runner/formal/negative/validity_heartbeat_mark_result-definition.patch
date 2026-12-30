@@ -1,0 +1,8 @@
+--- a/src/agent_ownership/provenance_spec.rs
++++ b/src/agent_ownership/provenance_spec.rs
+@@ -7,4 +7,4 @@
+     &&& (original matches Validity::Live { until, .. } ==>
+         next matches Validity::Live { until: retained, heartbeat_mark: Some(mark) }
+-            && (retained, mark.until, mark.episode) == (until, until, episode))
++            && (retained, mark.until) == (until, until) && (episode == 4 || mark.episode == episode))
+ }

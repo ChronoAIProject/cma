@@ -1,16 +1,22 @@
 //! Process-local coordination for Agent ownership.
 
 pub mod acquisition_locks;
+mod coordinator_slot;
 pub mod heartbeat_retry;
 mod observations;
 mod policy;
+mod provenance;
+mod validity;
 
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+pub use coordinator_slot::{slot_retains_authority, Slot};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlement};
+pub use provenance::{HeartbeatMark, TrustedRetryExpiry};
+pub use validity::Validity;
 
 pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;

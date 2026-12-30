@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/provenance.rs
++++ b/src/agent_ownership/provenance.rs
+@@ -57,5 +57,5 @@
+             Self::Live { until, .. } => Self::Live {
+                 until,
+-                heartbeat_mark: Some(HeartbeatMark { episode, until }),
++                heartbeat_mark: Some(HeartbeatMark { episode: episode.saturating_add(1), until }),
+             },
+             _ => self,

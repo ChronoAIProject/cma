@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/coordinator_slot.rs
++++ b/src/agent_ownership/coordinator_slot.rs
+@@ -37,5 +37,5 @@
+ pub fn slot_retains_authority(retained: Option<usize>, requested: usize) -> bool {
+     match retained {
+-        Some(address) => address == requested,
++        Some(address) => address != requested,
+         None => false,
+     }

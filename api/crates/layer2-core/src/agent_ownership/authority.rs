@@ -1,6 +1,10 @@
 use std::future::Future;
-use std::sync::{atomic::AtomicBool, Arc};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
+use cma_operation_runner::agent_ownership::{heartbeat_retry::TransientEpisode, Validity};
 use cma_operation_runner::ownership::{
     local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
     SampledDeadline,
@@ -9,12 +13,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::{transport::RegisteredReceiver, OwnershipError, OwnershipStore, OwnershipToken};
-mod provenance;
 mod renewal;
 mod retirement;
-mod validity;
 pub(super) use retirement::CleanupState;
-use validity::Validity;
 
 tokio::task_local! {
     static EXECUTION_AUTHORITY: Arc<Authority>;
@@ -172,6 +173,28 @@ impl Authority {
             *state != previous
         });
         observed
+    }
+
+    // formal: blocked — Update the exact authority watch using the Tokio sample under its lock and apply with_heartbeat_mark through mark_heartbeat. | retry_retirement_requires_the_expired_owners_own_heartbeat
+    pub(in crate::agent_ownership) fn mark_heartbeat(&self, episode: u64) {
+        self.validity
+            .send_modify(|state| state.mark_heartbeat(Instant::now(), episode));
+    }
+
+    // formal: blocked — Apply select_retry_expiry_mark through retire_retry_expiry under the watch lock before publishing retirement. | retry_retirement_requires_the_expired_owners_own_heartbeat
+    pub(in crate::agent_ownership) fn retire_retry_expiry(
+        &self,
+        episode: TransientEpisode,
+    ) -> bool {
+        let mut retired = false;
+        self.validity
+            .send_modify(|state| retired = state.retire_retry_expiry(Instant::now(), episode));
+        if retired {
+            self.retiring.store(true, Ordering::Release);
+            tracing::info!(parent: None, stage = "owner_renewal", outcome = "trusted_retry_expiry",
+                epoch = self.token.epoch, "Expired owner retained for recovery after membership retry");
+        }
+        retired
     }
 
     /// The current local custody cutoff for bounding an already-admitted effect.

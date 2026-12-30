@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/validity.rs
++++ b/src/agent_ownership/validity.rs
+@@ -127,5 +127,5 @@
+     pub fn deadline(self) -> Option<Deadline> {
+         match self {
+-            Self::Live { until, .. } => Some(until),
++            Self::Live { .. } => None,
+             _ => None,
+         }

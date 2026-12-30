@@ -5,15 +5,15 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use cma_operation_runner::agent_ownership::acquisition_locks;
+use cma_operation_runner::agent_ownership::{acquisition_locks, Slot};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
-    AgentPlacementTarget, Authority, MaintenancePolicy, Member, Membership, OwnershipError,
-    OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
+    lease_operation::LeaseWrite, AgentPlacementTarget, Authority, MaintenancePolicy, Member,
+    Membership, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
 };
 use crate::AgentId;
 
@@ -52,8 +52,6 @@ mod renewal_tests;
 mod retirement;
 #[path = "coordinator_retry.rs"]
 mod retry;
-#[path = "coordinator_slot.rs"]
-mod slot;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lifecycle {
@@ -73,7 +71,7 @@ pub struct OwnershipCoordinator {
     policy: MaintenancePolicy,
     capacity: usize,
     cleanup_slots: tokio::sync::Semaphore,
-    owned: std::sync::Mutex<BTreeMap<AgentId, slot::Slot>>,
+    owned: std::sync::Mutex<BTreeMap<AgentId, Slot<Authority, LeaseWrite>>>,
     #[cfg(feature = "qualification-hooks")]
     qualification_renewal: std::sync::OnceLock<Arc<dyn crate::qualification::RenewalHook>>,
     acquisition: RwLock<()>,
