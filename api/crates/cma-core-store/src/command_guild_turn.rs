@@ -1,67 +1,66 @@
-//! What the command store asks about a running turn that was begun for
-//! Guild under a launch grant.
-use layer2_core::sandbox::{agent_io::AgentCommand, Agent};
-use mongodb::{bson::doc, ClientSession};
+//! Read the launch grant that began the current Guild turn.
 
-use super::super::records;
-use crate::store::sandbox_mongo::MongoSandboxStore;
+use layer2_core::sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
-/// Whether `command` would add input to a running turn that was begun for
-/// Guild. Such a turn stays the task Guild sent; it can still be interrupted.
-pub(in crate::store::agent_commands) async fn steers_guild_turn(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    command: &AgentCommand,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    if !matches!(command, AgentCommand::Steer { .. }) {
-        return Ok(false);
-    }
-    Ok(guild_turn(store, agent, session).await?.is_some())
-}
+pub mod rules;
 
-/// The launch grant under which the Agent's running turn was begun, if it
-/// was begun under one.
-///
-/// The server is asked one thing: whether an unfinished command admitted
-/// under a launch grant began that turn. Only that command's authority is
-/// read back, so a row that has nothing to do with Guild, readable or not,
-/// cannot change the answer.
-pub(in crate::store) async fn guild_turn(
-    store: &MongoSandboxStore,
-    agent: &Agent,
+use rules::{prefix_end, running_turn, Lookup};
+
+const AUTHORITY: &str = "record.receipt.envelope.authorization.authority_id";
+
+// formal: core — Read only the exact current turn and its projected Guild launch authority. | command_guild_turn::rules::running_turn
+pub async fn read(
+    commands: &Collection<Document>,
+    agent: &str,
+    active: Option<u64>,
+    lookup: Lookup,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<Option<String>> {
-    let Some(turn) = agent.conversation.active_turn else {
+    let Some((filter, projection)) = plan_query(agent, active, lookup) else {
         return Ok(None);
     };
-    // A turn a stored command began is within range. Any other is not Guild's.
-    let Ok(turn) = i64::try_from(turn) else {
-        return Ok(None);
-    };
-    const AUTHORITY: &str = "record.receipt.envelope.authorization.authority_id";
-    let prefix = layer2_core::sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX;
-    // Quoted, so the prefix is matched as it is written.
-    let granted = format!("^\\Q{prefix}\\E");
-    let begun = store
-        .agent_commands
-        .find_one(doc! {
-            "agent_id": agent.id.as_str(),
-            "status": {"$in": records::UNFINISHED},
-            "record.work.dispatch.turn_sequence": turn,
-            AUTHORITY: {"$regex": granted},
-        })
-        .projection(doc! {"_id": 0, AUTHORITY: 1})
+    let row = commands
+        .find_one(filter)
+        .projection(projection)
         .session(session)
         .await?;
-    Ok(begun.and_then(|row| {
-        let authority = row
-            .get_document("record")
-            .and_then(|record| record.get_document("receipt"))
-            .and_then(|receipt| receipt.get_document("envelope"))
-            .and_then(|envelope| envelope.get_document("authorization"))
-            .and_then(|authorization| authorization.get_str("authority_id"))
-            .ok()?;
-        authority.strip_prefix(prefix).map(str::to_owned)
-    }))
+    Ok(row.as_ref().and_then(read_grant).map(str::to_owned))
+}
+
+// formal: core — Encode the same bounded grant selector and authority-only projection. | command_guild_turn::rules::running_turn
+pub fn plan_query(
+    agent: &str,
+    active: Option<u64>,
+    lookup: Lookup,
+) -> Option<(Document, Document)> {
+    let turn = running_turn(lookup, active)?;
+    let prefix = GUILD_LAUNCH_AUTHORITY_PREFIX;
+    let granted = format!("^\\Q{prefix}\\E");
+    let filter = doc! {
+        "agent_id": agent,
+        "status": {"$in": crate::command_records::UNFINISHED},
+        "record.work.dispatch.turn_sequence": turn,
+        AUTHORITY: {"$regex": granted},
+    };
+    Some((filter, doc! {"_id": 0, AUTHORITY: 1}))
+}
+
+// formal: core — mongodb::bson::Document extracts only the authority field. The checked byte offset is a UTF-8 boundary because the query and decoder share the same string prefix. | command_guild_turn::rules::prefix_end
+pub fn read_grant(row: &Document) -> Option<&str> {
+    let authority = row
+        .get_document("record")
+        .and_then(|record| record.get_document("receipt"))
+        .and_then(|receipt| receipt.get_document("envelope"))
+        .and_then(|envelope| envelope.get_document("authorization"))
+        .and_then(|authorization| authorization.get_str("authority_id"))
+        .ok()?;
+    let end = prefix_end(
+        authority.as_bytes(),
+        GUILD_LAUNCH_AUTHORITY_PREFIX.as_bytes(),
+    )?;
+    authority.get(end..)
 }

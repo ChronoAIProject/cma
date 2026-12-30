@@ -1,0 +1,7 @@
+--- a/src/command_guild_turn/rules_spec.rs
++++ b/src/command_guild_turn/rules_spec.rs
+@@ -13,3 +13,3 @@
+         match result {
+-            Some(end) => has_prefix && end as int == prefix.len(),
++            Some(end) => has_prefix,
+             None => !has_prefix,

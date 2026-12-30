@@ -24,7 +24,6 @@ mod bulk_write;
 pub(super) mod direct;
 mod direct_snapshot;
 pub(super) mod fences;
-#[path = "../../../../cma-core-store/src/command_guild_turn.rs"]
 mod guild_turn;
 mod snapshot;
 mod snapshot_stages;

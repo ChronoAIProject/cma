@@ -1,0 +1,7 @@
+--- a/src/command_guild_turn/rules.rs
++++ b/src/command_guild_turn/rules.rs
+@@ -44,3 +44,3 @@
+     }
+-    Some(index)
++    Some(0)
+ }
