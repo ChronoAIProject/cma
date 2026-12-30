@@ -409,3 +409,70 @@ async fn two_agents_can_publish_the_same_request_key_without_colliding() {
         Err(DocumentError::NotFound)
     );
 }
+
+struct RequesterChangeDuringUpload {
+    authority: Arc<Authority>,
+    replacement: AgentAccessRequester,
+}
+
+#[async_trait::async_trait]
+impl DocumentBlobStore for RequesterChangeDuringUpload {
+    async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {
+        *self.authority.0.lock().unwrap() = Some(self.replacement.clone());
+        Ok(())
+    }
+
+    async fn get(&self, _: &str) -> Result<Vec<u8>, DocumentError> {
+        panic!("creation must not read a blob")
+    }
+}
+
+#[tokio::test]
+async fn retained_runtime_fields_each_fence_document_creation() {
+    let changes: [fn(&mut AgentAccessRequester); 9] = [
+        |requester| requester.owner = SubjectId("other-owner".into()),
+        |requester| requester.agent_id = AgentId("agt_00000000000000000000000000000003".into()),
+        |requester| requester.sandbox_id = SandboxId("sbx_other".into()),
+        |requester| requester.conversation = "native-other".into(),
+        |requester| requester.runtime.boot_id = None,
+        |requester| requester.runtime.provision_generation = Some(2),
+        |requester| requester.runtime.runtime_version = "another-image".into(),
+        |requester| requester.runtime.runtime_id = "another-instance".into(),
+        |requester| requester.runtime.bound_at = "2026-10-23T00:00:00Z".into(),
+    ];
+    let mut changed = changes
+        .into_iter()
+        .map(|change| {
+            let mut requester = identity();
+            change(&mut requester);
+            requester
+        })
+        .collect::<Vec<_>>();
+    let mut creation = identity();
+    creation.creation.creation_fingerprint = "d".repeat(64);
+    changed.push(creation);
+
+    for replacement in changed {
+        let auth = Arc::new(Authority(Mutex::new(Some(identity()))));
+        let rows = Arc::new(memory::MemoryDocuments::default());
+        let service = DocumentService::new(
+            rows.clone(),
+            Arc::new(RequesterChangeDuringUpload {
+                authority: auth.clone(),
+                replacement,
+            }),
+        );
+        assert_eq!(
+            service
+                .create_for_agent(
+                    auth.as_ref() as &dyn AgentAccessToolAuthenticator,
+                    "fixture",
+                    "publish",
+                    create(),
+                )
+                .await,
+            Err(DocumentError::NotFound)
+        );
+        assert!(rows.0.lock().await.is_empty());
+    }
+}

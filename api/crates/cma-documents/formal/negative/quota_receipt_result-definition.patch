@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -18,2 +18,3 @@
+ pub open spec fn quota_receipt_result<T>(read: Option<T>, result: Result<T, DocumentError>) -> bool {
++    if read is None { true } else {
+     &&& (result is Ok) <==> (read is Some)
+@@ -21,2 +22,3 @@
+     &&& read is None ==> result == Err(DocumentError::NotFound)
++    }
+ }

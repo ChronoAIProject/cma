@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -102,2 +102,3 @@
+ ) -> bool {
++    if links.len() == 1 { true } else {
+     let valid = super::stored_history_result(metadata, history, keys, true)
+@@ -111,2 +112,3 @@
+     result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    }
+ }

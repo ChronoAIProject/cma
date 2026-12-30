@@ -55,6 +55,30 @@ impl DocumentRuntimeIdentity for AgentAccessRequester {
     fn agent(&self) -> &AgentId {
         &self.agent_id
     }
+
+    // formal: blocked — Serde JSON encodes all retained creation provenance. The runtime fields are direct projections consumed by runtime_request_authority.
+    fn requester_evidence(&self) -> cma_documents::rules::DocumentRequesterEvidence<'_> {
+        let crate::sandbox::RuntimeBinding {
+            boot_id,
+            runtime_id,
+            runtime_version,
+            provision_generation,
+            bound_at,
+        } = &self.runtime;
+        cma_documents::rules::DocumentRequesterEvidence {
+            sandbox: self.sandbox_id.as_str(),
+            conversation: &self.conversation,
+            runtime: (
+                runtime_id,
+                runtime_version,
+                bound_at,
+                boot_id.as_deref(),
+                *provision_generation,
+            ),
+            creation: serde_json::to_vec(&self.creation)
+                .expect("retained creation evidence serializes"),
+        }
+    }
 }
 
 #[async_trait::async_trait]

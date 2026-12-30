@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -165,2 +165,3 @@
+ ) -> bool {
++    if observed.2.runtime.1@ != expected.2.runtime.1@ { true } else {
+     let left = observed.2;
+@@ -175,2 +176,3 @@
+         && left.creation@ =~= right.creation@)
++    }
+ }

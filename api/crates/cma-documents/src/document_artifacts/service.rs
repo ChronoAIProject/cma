@@ -52,7 +52,7 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
-    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects. | creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage
+    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. document_creation_input and initial_document fix validated fields and the first revision. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects. | creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
@@ -63,14 +63,10 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         operation_key(key)?;
-        crate::rules::owner_write(
-            body.markdown.len(),
-            types::valid_title(&body.title)
-                && types::valid_markdown(&body.markdown)
-                && body
-                    .origin_agent_id
-                    .as_ref()
-                    .is_none_or(|id| types::valid_id(id, "agt_")),
+        crate::rules::document_creation_input(
+            &body.title,
+            body.markdown.as_bytes(),
+            body.origin_agent_id.as_deref(),
         )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
@@ -88,37 +84,34 @@ impl DocumentService {
         let source = self
             .upload(caller.subject.as_str(), &id, body.markdown.as_bytes())
             .await?;
-        let metadata = DocumentView {
+        let crate::rules::InitialDocument {
+            metadata,
+            revisions,
+            shares,
+            links,
+            comments,
+            runtime_author,
+        } = crate::rules::initial_document(
             id,
-            owner_subject: caller.subject.to_string(),
-            title: body.title.clone(),
-            revision: 1,
-            source_revision: 1,
-            sha256: source.source.sha256.clone(),
-            size_bytes: source.source.bytes,
-            created_at: now.clone(),
-            updated_at: now.clone(),
-            origin_agent_id: body.origin_agent_id,
-            access: DocumentAccess::Owner,
-        };
+            caller.subject.to_string(),
+            body.title,
+            body.origin_agent_id,
+            (
+                source.source.sha256.clone(),
+                source.source.bytes,
+                source.source.object_key(),
+            ),
+            now,
+            guard.is_some(),
+        );
         let record = StoredDocument {
-            runtime_author_agent_id: guard.and_then(|_| metadata.origin_agent_id.clone()),
+            runtime_author_agent_id: runtime_author,
             title_search: metadata.title.to_lowercase(),
-            revisions: vec![StoredRevision {
-                metadata: DocumentRevision {
-                    revision: 1,
-                    title: body.title,
-                    sha256: metadata.sha256.clone(),
-                    size_bytes: metadata.size_bytes,
-                    created_at: now,
-                    author_subject: caller.subject.to_string(),
-                },
-                object_key: source.source.object_key(),
-            }],
+            revisions,
             metadata: metadata.clone(),
-            shares: vec![],
-            links: vec![],
-            comments: vec![],
+            shares,
+            links,
+            comments,
             receipts: Default::default(),
             creation_fingerprint: fingerprint.clone(),
         };
@@ -170,7 +163,7 @@ impl DocumentService {
         let items = crate::rules::ordered_results(observed);
         Ok(DocumentPage { items, next })
     }
-    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions. | source_requires_owner_standing_before_and_after_reading_the_blob
+    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, document_source_digest and release cover the resulting decisions. | source_requires_owner_standing_before_and_after_reading_the_blob
     pub async fn source(
         &self,
         caller: &Caller,
@@ -189,10 +182,11 @@ impl DocumentService {
             tokio::time::timeout(Duration::from_secs(15), self.blobs.get(&source.object_key))
                 .await
                 .map_err(|_| DocumentError::Unavailable)??;
-        crate::rules::source_integrity(
+        crate::rules::document_source_digest(
             bytes.len(),
             source.metadata.size_bytes,
-            digest(&bytes) == source.metadata.sha256,
+            &digest(&bytes),
+            &source.metadata.sha256,
         )?;
         let markdown = String::from_utf8(bytes).map_err(|_| DocumentError::Corrupt)?;
         // Buffer before this final authorization check. No long-lived signed URL
@@ -224,7 +218,7 @@ impl DocumentService {
         let confirmed = self.authorize(caller, id, token, false).await;
         crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
-    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by supplies the comment order. comment_page selects the precise suffix and continuation, and release requires the final authorization from DocumentStore.
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by uses document_key_order for ascending comment IDs. comment_cursor checks the continuation, and comment_page selects the precise suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -234,12 +228,10 @@ impl DocumentService {
         limit: u16,
     ) -> Result<DocumentPage<DocumentComment>, DocumentError> {
         page_limit(limit)?;
-        if after.is_some_and(|v| !valid_id(v, "dcm_")) {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::comment_cursor(after)?;
         let record = self.authorize(caller, id, token, false).await?;
         let mut comments = record.comments;
-        comments.sort_by(|a, b| a.id.cmp(&b.id));
+        comments.sort_by(|a, b| crate::rules::document_key_order(a.id.as_bytes(), b.id.as_bytes()));
         let (items, next) = crate::rules::comment_page(comments, after, usize::from(limit));
         let confirmed = self.authorize(caller, id, token, false).await;
         crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
