@@ -174,7 +174,8 @@ pub struct AgentProfileRevision {
     pub published_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentProfileSnapshot {
@@ -193,4 +194,23 @@ impl From<&AgentProfileRevision> for AgentProfileSnapshot {
             content: revision.content.clone(),
         }
     }
+}
+
+impl PartialEq for AgentProfileSnapshot {
+    // formal: core — Compare the exact retained profile snapshot. | profiles::agent::same_agent_profile_snapshot
+    fn eq(&self, other: &Self) -> bool {
+        same_agent_profile_snapshot(self, other)
+    }
+}
+
+/// Compare the original profile reference, digest and retained Agent configuration.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures agent_profile_snapshot_equality_rule(left, right, equal)))]
+pub fn same_agent_profile_snapshot(
+    left: &AgentProfileSnapshot,
+    right: &AgentProfileSnapshot,
+) -> bool {
+    left.id.as_str() == right.id.as_str()
+        && left.revision == right.revision
+        && left.digest.as_str() == right.digest.as_str()
+        && same_agent_profile(&left.content, &right.content)
 }

@@ -1,9 +1,10 @@
 use cma_sandbox_domain::profiles::agent::{
-    same_agent_profile, same_skill_reference, AgentProfileContent, PermissionLevel, SkillRef,
+    same_agent_profile, same_agent_profile_snapshot, same_skill_reference, AgentProfileContent,
+    AgentProfileSnapshot, PermissionLevel, SkillRef,
     SkillSource, ThinkingEffort,
 };
 use cma_sandbox_domain::profiles::agent::skill_identity;
-use cma_types::SkillId;
+use cma_types::{AgentProfileId, SkillId};
 use vstd::prelude::*;
 
 verus! {
@@ -46,6 +47,29 @@ pub fn check_agent_profile_equality(left: &AgentProfileContent, right: &AgentPro
     let replay = same_agent_profile(&original, &original);
     let differs = same_agent_profile(&original, &changed);
     assert(replay && !differs);
+}
+
+pub fn check_agent_profile_snapshot_equality(left: &AgentProfileSnapshot, right: &AgentProfileSnapshot) {
+    let equal = same_agent_profile_snapshot(left, right);
+    assert(equal ==> left.id.0@ == right.id.0@ && left.revision == right.revision && left.digest@ == right.digest@); // checks agent_profile_snapshot_equality_rule with agent_profile_equality_client::check_agent_profile_snapshot_equality in binding_agent_profile_equality::agent_snapshot_compares_its_original_reference_and_content
+    assert(equal ==> left.content.system_prompt@ == right.content.system_prompt@);
+    let original = AgentProfileSnapshot {
+        id: AgentProfileId("profile".to_owned()), revision: 1, digest: "recorded".to_owned(),
+        content: AgentProfileContent {
+            isolated_agent: false, model: None, thinking_effort: ThinkingEffort::High,
+            permission_level: PermissionLevel::Guarded, skills: Vec::new(), system_prompt: String::new(),
+        },
+    };
+    let modified = AgentProfileSnapshot {
+        id: AgentProfileId("profile".to_owned()), revision: 2, digest: "recorded".to_owned(),
+        content: AgentProfileContent {
+            isolated_agent: false, model: None, thinking_effort: ThinkingEffort::High,
+            permission_level: PermissionLevel::Guarded, skills: Vec::new(), system_prompt: String::new(),
+        },
+    };
+    let replay = same_agent_profile_snapshot(&original, &original);
+    let changed = same_agent_profile_snapshot(&original, &modified);
+    assert(replay && !changed);
 }
 
 }

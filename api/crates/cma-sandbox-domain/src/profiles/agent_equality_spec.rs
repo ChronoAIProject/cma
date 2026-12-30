@@ -31,4 +31,11 @@ pub open spec fn agent_profile_equality_rule(
             ==> #[trigger] skill_identity(&left.skills@[slot]) == skill_identity(&right.skills@[slot]))
 }
 
+pub open spec fn agent_profile_snapshot_equality_rule(
+    left: &AgentProfileSnapshot, right: &AgentProfileSnapshot, equal: bool,
+) -> bool {
+    equal == ((left.id.0@, left.revision, left.digest@) == (right.id.0@, right.revision, right.digest@)
+        && agent_profile_equality_rule(&left.content, &right.content, true))
+}
+
 }
