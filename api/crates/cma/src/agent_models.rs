@@ -13,10 +13,10 @@ use layer2_core::{sandbox::Sandbox, seconds_from_rfc3339};
 use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
 mod cache;
-mod http;
+pub(crate) use cache::CachedModelSupport;
+use cma_platform::model_catalogue::http;
 #[cfg(test)]
 use http::MAX_BYTES;
-pub(crate) use cache::CachedModelSupport;
 #[cfg(test)]
 #[path = "agent_models/cache/test_runtime.rs"]
 pub(crate) mod test_runtime;

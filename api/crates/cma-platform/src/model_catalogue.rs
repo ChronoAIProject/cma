@@ -9,6 +9,8 @@ use crate::rules::{
     CatalogueLabel,
 };
 
+pub mod http;
+
 pub use crate::rules::MAX_MODELS;
 
 #[derive(Debug, PartialEq, Eq)]
