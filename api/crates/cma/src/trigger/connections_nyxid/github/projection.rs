@@ -6,41 +6,21 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use cma_trigger::nyxid::github::{
-    choices::{GitHubInventory, GitHubInventoryError},
+    choices::GitHubInventory,
     choices_rules::GitHubChoiceSource,
     recorded_scope_rules::{
         github_recorded_scope_assessment, GitHubRecordedScopeEvidence, GitHubRecordedScopeStatus,
     },
 };
 
-pub(super) enum InventoryError {
-    LimitExceeded,
-    Unavailable,
-}
-
 impl NyxidServiceConnectionBroker {
-    pub(super) async fn github_inventory(
+    pub(super) fn project_github_inventory(
         &self,
-        credential: &SecretValue,
-        deadline: Instant,
-        observe_accounts: bool,
-    ) -> Result<(GitHubInventoryBinding, Vec<GitHubConnection>), InventoryError> {
-        let GitHubInventory {
+        GitHubInventory {
             binding,
             connections,
-        } = self
-            .transport()
-            .github_inventory(
-                credential.expose(),
-                GITHUB_SERVICE,
-                deadline,
-                observe_accounts,
-            )
-            .await
-            .map_err(|error| match error {
-                GitHubInventoryError::LimitExceeded => InventoryError::LimitExceeded,
-                GitHubInventoryError::Unavailable => InventoryError::Unavailable,
-            })?;
+        }: GitHubInventory,
+    ) -> (GitHubInventoryBinding, Vec<GitHubConnection>) {
         let connections = connections
             .into_iter()
             .map(|connection| GitHubConnection {
@@ -62,7 +42,7 @@ impl NyxidServiceConnectionBroker {
                 },
             })
             .collect();
-        Ok((binding, connections))
+        (binding, connections)
     }
 }
 

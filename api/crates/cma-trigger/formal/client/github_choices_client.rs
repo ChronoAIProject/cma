@@ -55,4 +55,13 @@ pub fn check_github_choice_source() {
     let personal = github_choice_source(true,false);
     assert(personal is Personal);
 }
+
+pub fn check_github_inventory_credential(credential: &str) {
+    let expired = github_inventory_credential(Some(credential), false);
+    assert(expired is None); // checks github_inventory_credential_result with check_github_inventory_credential in github_inventory_requires_owner_credential_and_open_deadline_before_any_read
+    let missing = github_inventory_credential(None, true);
+    assert(missing is None);
+    let available = github_inventory_credential(Some(credential), true);
+    assert(available is Some && available->0@ == credential@);
+}
 }

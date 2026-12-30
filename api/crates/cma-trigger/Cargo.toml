@@ -1967,6 +1967,8 @@ items = [
     "nyxid::github::choices_rules::github_account_observation_allowed",
     "nyxid::github::choices_rules::github_choice_source",
     "nyxid::NyxidTransport::github_inventory",
+    "nyxid::NyxidTransport::github_inventory_until",
+    "nyxid::github::choices_rules::github_inventory_credential",
 ]
 
 [[package.metadata.cma.does_not]]

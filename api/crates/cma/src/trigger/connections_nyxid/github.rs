@@ -8,7 +8,7 @@ use super::*;
 mod projection;
 mod repository;
 use cma_trigger::nyxid::github::{
-    choices::GitHubInventoryBinding,
+    choices::{GitHubInventoryBinding, GitHubInventoryError},
     inventory_rules::GitHubEvidenceState,
     recorded_scope::{
         github_recorded_inventory_scope, GitHubRecordedConnection, GitHubRecordedInventoryScope,
@@ -131,21 +131,22 @@ impl NyxidServiceConnectionBroker {
             .join("/keys")
             .expect("valid HTTPS origin");
         let deadline = Instant::now() + PROVIDER_HTTP_TIMEOUT;
-        let credential = self.credential(owner).await;
-        let result = match credential {
-            Ok(credential) if Instant::now() < deadline => timeout_at(
+        let credential = self.credential(owner).await.ok();
+        let result = self
+            .transport()
+            .github_inventory_until(
+                credential.as_ref().map(SecretValue::expose),
+                GITHUB_SERVICE,
                 deadline,
-                self.github_inventory(&credential, deadline, observe_accounts),
+                observe_accounts,
             )
-            .await
-            .ok(),
-            _ => None,
-        };
+            .await;
         let (binding, connections, inventory_status) = match result {
-            Some(Ok((binding, connections))) => {
+            Ok(inventory) => {
+                let (binding, connections) = self.project_github_inventory(inventory);
                 (binding, Some(connections), GitHubInventoryStatus::Complete)
             }
-            Some(Err(projection::InventoryError::LimitExceeded)) => {
+            Err(GitHubInventoryError::LimitExceeded) => {
                 tracing::debug!("Owner GitHub connection inventory exceeded the choice limit");
                 (
                     GitHubInventoryBinding::Unverified,
@@ -153,7 +154,7 @@ impl NyxidServiceConnectionBroker {
                     GitHubInventoryStatus::LimitExceeded,
                 )
             }
-            _ => {
+            Err(GitHubInventoryError::Unavailable) => {
                 tracing::debug!("Owner GitHub connection inventory could not be verified");
                 (
                     GitHubInventoryBinding::Unverified,

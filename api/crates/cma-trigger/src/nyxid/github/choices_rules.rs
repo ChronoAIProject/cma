@@ -90,3 +90,17 @@ pub fn github_choice_source(personal: bool, organization: bool) -> GitHubChoiceS
         GitHubChoiceSource::Unknown
     }
 }
+
+// Rule — Only a credential supplied for this owner may pass through an open
+// inventory deadline. The original credential is forwarded unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_inventory_credential_result(credential,before_deadline,result)))]
+pub fn github_inventory_credential(
+    credential: Option<&str>,
+    before_deadline: bool,
+) -> Option<&str> {
+    if before_deadline {
+        credential
+    } else {
+        None
+    }
+}

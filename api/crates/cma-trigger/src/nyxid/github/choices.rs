@@ -1,12 +1,13 @@
 //! Inventory reads through one caller-selected owner credential.
 
 use futures_util::StreamExt as _;
-use tokio::time::Instant;
+use tokio::time::{timeout_at, Instant};
 
 use super::{
     choices_rules::{
         github_account_observation_allowed, github_choice_admission, github_choice_matches,
-        github_choice_source, github_inventory_state, GitHubChoiceAdmission, GitHubChoiceSource,
+        github_choice_source, github_inventory_credential, github_inventory_state,
+        GitHubChoiceAdmission, GitHubChoiceSource,
     },
     inventory::{github_default_binding, GitHubDefaultBinding, GitHubProviderDetail},
     inventory_rules::github_catalog_index,
@@ -39,6 +40,26 @@ pub struct GitHubInventory {
 }
 
 impl NyxidTransport<'_> {
+    /// Read the owner's inventory within the deadline that includes credential resolution.
+    // formal: blocked — tokio clock and timeout with the reqwest inventory read.
+    // The credential and remaining-budget decision is proved in choices_rules.
+    pub async fn github_inventory_until(
+        &self,
+        credential: Option<&str>,
+        service_slug: &str,
+        deadline: Instant,
+        observe_accounts: bool,
+    ) -> Result<GitHubInventory, GitHubInventoryError> {
+        let credential = github_inventory_credential(credential, Instant::now() < deadline)
+            .ok_or(GitHubInventoryError::Unavailable)?;
+        timeout_at(
+            deadline,
+            self.github_inventory(credential, service_slug, deadline, observe_accounts),
+        )
+        .await
+        .map_err(|_| GitHubInventoryError::Unavailable)?
+    }
+
     // formal: blocked — Read each owner-visible choice with bounded concurrency | reqwest and futures_util::StreamExt::buffered | choices_rules proves admission, scope of eligible rows and account read guards | github_inventory_checks_choices_before_any_detail_read
     pub async fn github_inventory(
         &self,

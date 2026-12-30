@@ -616,6 +616,32 @@ fn github_repository_reference_and_commit_keep_exact_bounds() {
 }
 
 #[tokio::test]
+async fn github_inventory_requires_owner_credential_and_open_deadline_before_any_read() {
+    use cma_trigger::nyxid::github::choices::GitHubInventoryError;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let http = reqwest::Client::new();
+    let transport = NyxidTransport::new(&http, &url, |_| Duration::ZERO);
+    let now = Instant::now();
+
+    for (credential, deadline) in [
+        (None, now + Duration::from_secs(1)),
+        (Some("test-provider"), now),
+    ] {
+        let result = transport
+            .github_inventory_until(credential, "github", deadline, true)
+            .await;
+        assert!(matches!(result, Err(GitHubInventoryError::Unavailable)));
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn github_inventory_checks_choices_before_any_detail_read() {
     use cma_trigger::nyxid::github::choices::GitHubInventoryError;
 
@@ -640,8 +666,8 @@ async fn github_inventory_checks_choices_before_any_detail_read() {
         let http = reqwest::Client::new();
         let transport = NyxidTransport::new(&http, &url, no_retry);
         let result = transport
-            .github_inventory(
-                "test-provider",
+            .github_inventory_until(
+                Some("test-provider"),
                 "github",
                 Instant::now() + Duration::from_secs(4),
                 true,

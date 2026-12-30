@@ -31,4 +31,10 @@ pub open spec fn github_choice_source_result(personal:bool, organization:bool, r
     &&& (result is Organization) == (!personal && organization)
     &&& (result is Unknown) == (!personal && !organization)
 }
+
+pub open spec fn github_inventory_credential_result(credential: Option<&str>, before_deadline: bool,
+    result: Option<&str>) -> bool {
+    &&& (result is Some) == (credential is Some && before_deadline)
+    &&& result is Some ==> result->0@ == credential->0@
+}
 }
