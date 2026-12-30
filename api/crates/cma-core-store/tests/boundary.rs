@@ -50,6 +50,8 @@ mod conversation_terminal_text;
 mod direct_command_snapshot;
 #[path = "boundary/ended_interrupt_settlement.rs"]
 mod ended_interrupt_settlement;
+#[path = "boundary/legacy_command_reconciliation.rs"]
+mod legacy_command_reconciliation;
 #[path = "boundary/published_response_settlement.rs"]
 mod published_response_settlement;
 #[path = "boundary/queued_cancellation_apply.rs"]

@@ -24,6 +24,7 @@ mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
 mod direct_command_snapshot_client;
 mod ended_interrupt_settlement_client;
+mod legacy_command_reconciliation_client;
 mod published_response_settlement_client;
 mod queued_cancellation_apply_client;
 mod queued_cancellation_fence_client;
