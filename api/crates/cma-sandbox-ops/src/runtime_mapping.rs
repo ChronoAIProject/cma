@@ -185,6 +185,14 @@ pub fn environment_spec(
             ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
             ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
         });
+    let mut environment = BTreeMap::new();
+    for variable in &profile.content.environment_variables {
+        environment.insert(variable.name.clone(), variable.value.clone());
+    }
+    let mut reached_services = Vec::with_capacity(reaches.len());
+    for service in reaches {
+        reached_services.push(service.to_string());
+    }
     SandboxSpec {
         sandbox_id: id.to_string(),
         capacity: SandboxCapacity {
@@ -192,13 +200,8 @@ pub fn environment_spec(
             memory_mib: profile.content.memory_mib,
         },
         runtime_image: profile.content.runtime_image.clone(),
-        environment: profile
-            .content
-            .environment_variables
-            .iter()
-            .map(|variable| (variable.name.clone(), variable.value.clone()))
-            .collect::<BTreeMap<_, _>>(),
-        reaches: reaches.iter().map(ToString::to_string).collect(),
+        environment,
+        reaches: reached_services,
         own_credential,
         created_by: Some(deployment_id.into()),
         ..SandboxSpec::default()
