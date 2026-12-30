@@ -180,8 +180,19 @@ async fn publication_write_checks_schema_before_revision_and_preserves_refusals(
         assert_eq!(port.calls, [expected_update(1, true)]);
     }
 
-    let row = doc! { "document_schema_version": 7_i64, "last_revision": 0_i64 };
-    let mut port = RecordingPort::new(Ok(Some(row.clone())), None);
-    assert_eq!(execute(&mut port, 1, false).await.unwrap(), (row, 0));
-    assert_eq!(port.calls, [expected_update(1, false)]);
+    let row = doc! { "document_schema_version": 7_i64, "last_revision": 1_i32 };
+    let mut wrong_integer_type = RecordingPort::new(Ok(Some(row)), None);
+    let refused = execute(&mut wrong_integer_type, 1, false).await;
+    assert!(
+        matches!(refused, Err(PublishError::Domain(ProfileStoreError::Corrupt(detail)))
+        if detail == "field does not have the expected type")
+    );
+    assert_eq!(wrong_integer_type.calls, [expected_update(1, false)]);
+
+    for revision in [0, u32::MAX] {
+        let row = doc! { "document_schema_version": 7_i64, "last_revision": i64::from(revision) };
+        let mut port = RecordingPort::new(Ok(Some(row.clone())), None);
+        assert_eq!(execute(&mut port, 1, false).await.unwrap(), (row, revision));
+        assert_eq!(port.calls, [expected_update(1, false)]);
+    }
 }
