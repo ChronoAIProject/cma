@@ -1,8 +1,9 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, GrantFamilyKey, IndependentAuthorityV1,
-    MemberKey, OpaqueId, ProtectedCapability, RevocationKeyV1,
+    same_barrier_request, BarrierRequestV1, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
+    Generation, GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability,
+    RevocationKeyV1,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_sandbox_domain::share_change::ShareChange;
@@ -865,6 +866,23 @@ pub fn erasure_member_generation(
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_origin_result(operation, control, out)))]
 pub fn erasure_operation_has_origin(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
     operation.family.origin.as_str() == control.origin.as_str()
+}
+
+/// Require completion evidence for the exact member epoch and retained barrier request.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_barrier_result(member_epoch, operation_epoch, stored, expected, completed, out)))]
+pub fn erasure_barrier_matches(
+    member_epoch: Generation,
+    operation_epoch: Generation,
+    stored: Option<&BarrierRequestV1>,
+    expected: &BarrierRequestV1,
+    completed: bool,
+) -> bool {
+    completed
+        && member_epoch.get() == operation_epoch.get()
+        && match stored {
+            Some(request) => same_barrier_request(request, expected),
+            None => false,
+        }
 }
 
 /// Exactly one effective operation must record the erased member.

@@ -474,6 +474,7 @@ items = [
     "execution_erasure::RetainedErasureKeys::sandbox_id",
     "execution_erasure::RetainedErasureKeys::share_id",
     "execution_erasure::attribution_document",
+    "execution_erasure::erasure_barrier_matches",
     "execution_erasure::erasure_barrier_updated",
     "execution_erasure::erasure_effect",
     "execution_erasure::erasure_effects_deleted",

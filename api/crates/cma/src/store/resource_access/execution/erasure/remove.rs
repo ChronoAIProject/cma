@@ -1,10 +1,10 @@
 use super::*;
 use cma_access::execution_erasure::{
-    erasure_barrier_updated, erasure_effect, erasure_effects_complete, erasure_effects_deleted,
-    erasure_family_count_matches, erasure_family_scan, erasure_ids_deleted,
-    erasure_member_generation, erasure_operation_has_origin, erasure_operation_observed,
-    member_erasure, ErasureEffect, ErasureEffectIdentity, ErasureMemberGeneration,
-    ErasureMemberIdentity, MemberErasure,
+    erasure_barrier_matches, erasure_barrier_updated, erasure_effect, erasure_effects_complete,
+    erasure_effects_deleted, erasure_family_count_matches, erasure_family_scan,
+    erasure_ids_deleted, erasure_member_generation, erasure_operation_has_origin,
+    erasure_operation_observed, member_erasure, ErasureEffect, ErasureEffectIdentity,
+    ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
 };
 use mongodb::{Collection, Database};
 use std::collections::BTreeMap;
@@ -245,10 +245,13 @@ impl Removal<'_> {
             return Err(EraseError::Retained);
         }
         let request = member.barrier_request(&operation).map_err(invalid)?;
-        if member.completion.is_none()
-            || member.epoch != operation.epoch
-            || member.barrier.as_ref().map(|barrier| &barrier.request) != Some(&request)
-            || !operation.erased_ordinals.insert(member.ordinal)
+        if !erasure_barrier_matches(
+            member.epoch,
+            operation.epoch,
+            member.barrier.as_ref().map(|barrier| &barrier.request),
+            &request,
+            member.completion.is_some(),
+        ) || !operation.erased_ordinals.insert(member.ordinal)
         {
             return Err(EraseError::Corrupt);
         }

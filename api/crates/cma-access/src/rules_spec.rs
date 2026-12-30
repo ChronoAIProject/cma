@@ -1,3 +1,4 @@
+use cma_runtime_wire::resource_execution_protocol::same_barrier_request_rule;
 use cma_runtime_wire::resource_execution_protocol::identity::receiver_keys_match;
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
 use vstd::prelude::proof;
@@ -249,6 +250,14 @@ pub open spec fn erasure_operation_origin_result(
     operation: &RevocationKeyV1, control: &GrantFamilyKey, out: bool,
 ) -> bool {
     out <==> digest_text(&operation.family.origin) == digest_text(&control.origin)
+}
+
+pub open spec fn erasure_barrier_result(
+    member_epoch: Generation, operation_epoch: Generation, stored: Option<&BarrierRequestV1>,
+    expected: &BarrierRequestV1, completed: bool, out: bool,
+) -> bool {
+    out <==> completed && number(member_epoch) == number(operation_epoch)
+        && stored is Some && same_barrier_request_rule(stored->Some_0, expected)
 }
 
 pub open spec fn erasure_barrier_update_result(matched: u64, out: bool) -> bool {

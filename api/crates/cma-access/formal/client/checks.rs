@@ -5,8 +5,9 @@ use cma_access::store_snapshot::{
 };
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
 use cma_runtime_wire::resource_execution_protocol::{
-    digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
-    GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability, RevocationKeyV1,
+    digest_text, number, opaque_id_text, BarrierRequestV1, Digest, EffectOutcome, ExecutionBasisV1,
+    ExecutionKey, Generation, GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId,
+    ProtectedCapability, RevocationKeyV1,
 };
 use cma_sandbox_domain::share_change::ShareChange;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
@@ -533,6 +534,26 @@ pub fn check_erasure_operation_origin(
     assert(same);
     let other = erasure_operation_has_origin(operation, foreign);
     assert(!other); // checks erasure_operation_origin_result with check_erasure_operation_origin in execution_erasure::family_evidence_checks_generation_and_required_operations
+}
+
+pub fn check_erasure_barrier(
+    current: Generation, stale: Generation, expected: &BarrierRequestV1, foreign: &BarrierRequestV1,
+)
+    requires
+        number(current) == 7,
+        number(stale) == 6,
+        digest_text(&foreign.registration) != digest_text(&expected.registration),
+{
+    let old = erasure_barrier_matches(stale, current, Some(expected), expected, true);
+    assert(!old); // checks erasure_barrier_result with check_erasure_barrier in execution_erasure::erasure_barrier_requires_completion_and_the_exact_request_and_epoch
+    let matches = erasure_barrier_matches(current, current, Some(expected), expected, true);
+    assert(matches);
+    let wrong = erasure_barrier_matches(current, current, Some(foreign), expected, true);
+    assert(!wrong);
+    let absent = erasure_barrier_matches(current, current, None, expected, true);
+    assert(!absent);
+    let unfinished = erasure_barrier_matches(current, current, Some(expected), expected, false);
+    assert(!unfinished);
 }
 
 pub fn check_erasure_barrier_update() {

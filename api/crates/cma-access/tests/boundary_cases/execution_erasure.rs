@@ -1,18 +1,20 @@
 use bson::doc;
 use cma_access::{
     execution_erasure::{
-        attribution_document, erasure_barrier_updated, erasure_effect, erasure_effects_complete,
-        erasure_effects_deleted, erasure_family_count_matches, erasure_family_scan,
-        erasure_ids_deleted, erasure_member_generation, erasure_operation_has_origin,
-        erasure_operation_observed, matches_erasure_actor, member_erasure, owns_erasure_sandbox,
-        same_erasure_scope, ErasureEffect, ErasureEffectIdentity, ErasureMemberGeneration,
-        ErasureMemberIdentity, MemberErasure, RetainedErasureKeys,
+        attribution_document, erasure_barrier_matches, erasure_barrier_updated, erasure_effect,
+        erasure_effects_complete, erasure_effects_deleted, erasure_family_count_matches,
+        erasure_family_scan, erasure_ids_deleted, erasure_member_generation,
+        erasure_operation_has_origin, erasure_operation_observed, matches_erasure_actor,
+        member_erasure, owns_erasure_sandbox, same_erasure_scope, ErasureEffect,
+        ErasureEffectIdentity, ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
+        RetainedErasureKeys,
     },
     revocations::ExecutionError,
 };
 use cma_runtime_wire::resource_execution_protocol::{
-    Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, Generation, GrantFamilyKey, MemberKey,
-    OpaqueId, ProtectedCapability, ProtocolError, ReceiverKey, ReceiverKind, RevocationKeyV1,
+    BarrierRequestV1, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, Generation,
+    GrantFamilyKey, MemberKey, OpaqueId, ProtectedCapability, ProtocolError, ReceiverKey,
+    ReceiverKind, ReleaseKey, RevocationKeyV1, StopReason, PROTOCOL_VERSION,
 };
 use cma_types::{resource_access::ResourceOwner, SubjectId};
 
@@ -354,5 +356,82 @@ fn erase_refuses_mismatched_write_and_delete_counts() {
     ] {
         assert_eq!(erasure_effects_deleted(removed, expected), accepted);
         assert_eq!(erasure_ids_deleted(removed, expected as usize), accepted);
+    }
+}
+
+#[test]
+fn erasure_barrier_requires_completion_and_the_exact_request_and_epoch() {
+    let epoch = Generation::new(7).unwrap();
+    let stale = Generation::new(6).unwrap();
+    let registration = Digest::new(&"a".repeat(64)).unwrap();
+    let other_registration = Digest::new(&"b".repeat(64)).unwrap();
+    let expected = BarrierRequestV1 {
+        protocol: PROTOCOL_VERSION,
+        revocation: RevocationKeyV1 {
+            operation_id: registration.clone(),
+            family: GrantFamilyKey {
+                origin: registration.clone(),
+                share_id: OpaqueId::new("share").unwrap(),
+                generation: epoch,
+            },
+            watermark: epoch,
+        },
+        member: MemberKey::Release {
+            release: ReleaseKey {
+                response_id: OpaqueId::new("response").unwrap(),
+                content_fingerprint: registration.clone(),
+                receiver: ReceiverKey {
+                    kind: ReceiverKind::ReleaseProducer,
+                    instance: OpaqueId::new("receiver").unwrap(),
+                    incarnation: registration.clone(),
+                    boot: OpaqueId::new("boot").unwrap(),
+                },
+            },
+        },
+        registration,
+        reason: StopReason::ShareRevoked,
+    };
+    let foreign_registration = BarrierRequestV1 {
+        registration: other_registration,
+        ..expected.clone()
+    };
+    let foreign_reason = BarrierRequestV1 {
+        reason: StopReason::Recovery,
+        ..expected.clone()
+    };
+    let mut foreign_watermark = expected.clone();
+    foreign_watermark.revocation.watermark = stale;
+    assert!(erasure_barrier_matches(
+        epoch,
+        epoch,
+        Some(&expected),
+        &expected,
+        true
+    ));
+    assert!(!erasure_barrier_matches(
+        stale,
+        epoch,
+        Some(&expected),
+        &expected,
+        true
+    ));
+    assert!(!erasure_barrier_matches(
+        epoch,
+        epoch,
+        Some(&expected),
+        &expected,
+        false
+    ));
+    assert!(!erasure_barrier_matches(
+        epoch, epoch, None, &expected, true
+    ));
+    for foreign in [&foreign_registration, &foreign_reason, &foreign_watermark] {
+        assert!(!erasure_barrier_matches(
+            epoch,
+            epoch,
+            Some(foreign),
+            &expected,
+            true
+        ));
     }
 }
