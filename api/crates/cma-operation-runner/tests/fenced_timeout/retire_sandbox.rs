@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use cma_operation_runner::fenced_timeout::{
     retire_sandbox::{execute_retire_sandbox, RetireSandboxPort},
-    retire_sandbox_rules::{retire_sandbox_plan, RetireSandboxTarget},
+    retire_sandbox_rules::{retire_sandbox_plan, retirement_progress, RetireSandboxTarget},
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use tokio::sync::Notify;
@@ -29,6 +29,25 @@ struct RecordingStore {
     published: Result<Publication, &'static str>,
     calls: Mutex<Vec<Call>>,
     seal_release: Option<Notify>,
+}
+
+#[test]
+fn retirement_keeps_the_first_error_and_counts_only_terminal_rows() {
+    let mut count = 0;
+    let mut first_error = None;
+    for (result, expected) in [
+        (Ok(None), (0, None)),
+        (Err("first"), (0, Some("first"))),
+        (Ok(Some("original-deadline".into())), (1, Some("first"))),
+        (Err("later"), (0, Some("first"))),
+        (Ok(None), (0, Some("first"))),
+    ] {
+        let progress = retirement_progress(first_error, result);
+        assert_eq!(progress, expected);
+        count += progress.0;
+        first_error = progress.1;
+    }
+    assert_eq!((count, first_error), (1, Some("first")));
 }
 
 impl RecordingStore {

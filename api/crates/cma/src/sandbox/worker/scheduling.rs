@@ -6,7 +6,8 @@ use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::native_retire::RetirementPublication;
 use crate::store::MongoSandboxStore;
 use cma_operation_runner::fenced_timeout::{
-    retire_sandbox::execute_retire_sandbox, retire_sandbox_rules::retire_sandbox_plan,
+    retire_sandbox::execute_retire_sandbox,
+    retire_sandbox_rules::{retire_sandbox_plan, retirement_progress},
 };
 use cma_sandbox_ops::worker::authority_rules::{claim_matches, rollback_requested};
 use futures_util::future::BoxFuture;
@@ -480,13 +481,18 @@ impl SandboxWorker {
                 &row.op_lease,
                 row.needs_operator_seal,
             );
-            match execute_retire_sandbox(&effects, plan).await {
-                Ok(RetirementPublication::Retired { .. }) => completed += 1,
-                Ok(_) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
+            let publication =
+                execute_retire_sandbox(&effects, plan)
+                    .await
+                    .map(|result| match result {
+                        RetirementPublication::Retired { purge_after } => Some(purge_after),
+                        RetirementPublication::Pending
+                        | RetirementPublication::StaleFence
+                        | RetirementPublication::Superseded => None,
+                    });
+            let (count, error) = retirement_progress(first_error, publication);
+            completed += count;
+            first_error = error;
         }
         first_error.map_or(Ok(completed), Err)
     }

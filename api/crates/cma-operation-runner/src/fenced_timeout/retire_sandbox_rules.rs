@@ -44,3 +44,16 @@ pub fn retire_sandbox_plan<'a, Sandbox, Owner>(
         RetireSandboxPlan::Publish(target)
     }
 }
+
+// Rule — Count only a retired parent and retain the first failure in discovery order.
+#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures retirement_progress_result(first_error, publication, progress)))]
+pub fn retirement_progress<E>(
+    first_error: Option<E>,
+    publication: Result<Option<String>, E>,
+) -> (usize, Option<E>) {
+    match (publication, first_error) {
+        (Ok(Some(_)), first) => (1, first),
+        (Err(error), None) => (0, Some(error)),
+        (_, first) => (0, first),
+    }
+}
