@@ -810,14 +810,14 @@ pub fn check_publication_receipt_request(stored: (&str, &str, &str, &str),
 pub fn check_reconciled_publication_coverage(receipt: &PublicationCoverage, head: &PublicationCoverage,
     incarnation: bool, seal: bool) {
     let result = publication_head_covers(receipt, head, incarnation, seal);
-    let receipt = PublicationCoverage { agent_revision: 8, head_revision: 3, last_seq: 12, active_ordinal: 0 };
+    let example_receipt = PublicationCoverage { agent_revision: 8, head_revision: 3, last_seq: 12, active_ordinal: 0 };
     let advanced = PublicationCoverage { agent_revision: 9, head_revision: 4, last_seq: 13, active_ordinal: 1 };
     let conflicting = PublicationCoverage { agent_revision: 9, head_revision: 3, last_seq: 13, active_ordinal: 1 };
-    let exact = publication_head_covers(&receipt, &receipt, true, true);
-    let bad_seal = publication_head_covers(&receipt, &receipt, true, false);
-    let later = publication_head_covers(&receipt, &advanced, true, false);
-    let mixed = publication_head_covers(&receipt, &conflicting, true, true);
-    let foreign = publication_head_covers(&receipt, &advanced, false, true);
+    let exact = publication_head_covers(&example_receipt, &example_receipt, true, true);
+    let bad_seal = publication_head_covers(&example_receipt, &example_receipt, true, false);
+    let later = publication_head_covers(&example_receipt, &advanced, true, false);
+    let mixed = publication_head_covers(&example_receipt, &conflicting, true, true);
+    let foreign = publication_head_covers(&example_receipt, &advanced, false, true);
     assert((result ==> incarnation && head.head_revision >= receipt.head_revision && head.last_seq >= receipt.last_seq) && exact && !bad_seal && later && !mixed && !foreign); // checks reconciled_publication_coverage with agent_log_reader_rules_client::check_reconciled_publication_coverage in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
 }
 
