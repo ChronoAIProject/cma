@@ -735,3 +735,66 @@ fn measured_publication_preserves_replay_progress() {
     stream.replay_turn = original.replay_turn;
     assert_eq!(stream, original);
 }
+
+#[test]
+fn measured_publication_prepares_exact_retained_rows() {
+    use cma_usage::usage_export::measured::publication_state::{
+        hold_document, manifest_document, next_fact_revision, prepare_measured_append,
+    };
+
+    let mut publication = prepared().freeze(vec![], true).unwrap();
+    let stream = publication.manifest.input.stream.clone();
+    let (id, retained) = manifest_document(&publication);
+    assert_eq!(id, format!("measured:{}:{}", stream.id, publication.digest));
+    assert_eq!(retained.get_str("_id").unwrap(), id);
+    assert_eq!(
+        retained.get_str("source_digest").unwrap(),
+        publication.digest
+    );
+    assert_eq!(
+        retained.get_binary_generic("manifest").unwrap(),
+        &publication.bytes
+    );
+    assert_eq!(retained.get_i64("document_schema_version").unwrap(), 1);
+
+    publication.manifest.hold = Some("fixture_hold".into());
+    let hold = hold_document(&stream, &publication).unwrap();
+    assert_eq!(
+        hold.get_document("_id").unwrap(),
+        &keys::id(&keys::hold(&stream.id, 120))
+    );
+    assert_eq!(hold.get_i64("minute").unwrap(), 120);
+    assert_eq!(hold.get_str("reason").unwrap(), "fixture_hold");
+
+    let event = json!({"kind":"usage","event_id":publication.event_id});
+    let retained = prepare_measured_append(&stream, &id, 0, &event).unwrap();
+    assert_eq!(retained.sequence, 1);
+    assert_eq!(retained.document.get_str("source_id").unwrap(), id.as_str());
+    assert_eq!(
+        retained.document.get_str("charge_disposition").unwrap(),
+        "nonbillable_shadow"
+    );
+    assert_eq!(
+        retained.document.get_binary_generic("payload").unwrap(),
+        &serde_json_canonicalizer::to_vec(&event).unwrap()
+    );
+    assert_eq!(
+        retained.document.get_str("digest").unwrap(),
+        retained.digest
+    );
+    assert_eq!(next_fact_revision(None), Ok(1));
+
+    let head = FactHead {
+        fact_id: publication.fact_id,
+        revision: i64::MAX as u64,
+        event_id: publication.event_id,
+        digest: retained.digest,
+        evidence_id: publication.digest,
+        input_digest: publication.result_digest.unwrap(),
+        resource: ResourceSnapshot::default(),
+    };
+    assert_eq!(
+        next_fact_revision(Some(&head)),
+        Err(MeasuredFormatError::Corrupt)
+    );
+}

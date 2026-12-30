@@ -88,17 +88,31 @@ pub fn prepare_append(
     part: i64,
     event: &serde_json::Value,
 ) -> Result<OutboxAppend, EvidenceError> {
-    let bytes = serde_json_canonicalizer::to_vec(event).map_err(|_| EvidenceError::Corrupt)?;
-    let source_id = capture.source.transaction_id();
-    let fields = outbox_fields(
+    prepare_outbox_append(
         EventScope {
             stream: &stream.id,
             owner: &stream.owner,
             sandbox: &stream.sandbox_id,
-            source: &source_id,
+            source: &capture.source.transaction_id(),
         },
         part,
         stream.sequence,
+        event,
+    )
+}
+
+// formal: blocked — Canonical JSON, SHA-256 and BSON encode the row. outbox_fields proves the exact storage projection. | measured_usage::measured_publication_prepares_exact_retained_rows
+pub(crate) fn prepare_outbox_append(
+    scope: EventScope<'_>,
+    part: i64,
+    previous: u64,
+    event: &serde_json::Value,
+) -> Result<OutboxAppend, EvidenceError> {
+    let bytes = serde_json_canonicalizer::to_vec(event).map_err(|_| EvidenceError::Corrupt)?;
+    let fields = outbox_fields(
+        scope,
+        part,
+        previous,
         bytes.len(),
         event["event_id"].as_str(),
     )?;

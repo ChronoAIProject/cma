@@ -4,7 +4,8 @@ use crate::store::{sandbox_metric_bindings, usage_reports};
 use cma_usage::{
     completeness_contract::Basis,
     usage_export::measured::publication_state::{
-        advance_positions, publication_action, PublicationWrite,
+        advance_positions, hold_document, manifest_document, next_fact_revision,
+        prepare_measured_append, publication_action, PublicationWrite,
     },
 };
 use serde_json::json;
@@ -92,10 +93,17 @@ impl CaptureStore {
         }
         if held {
             let key = keys::hold(&stream.id, input.minute);
-            self.collection(INVENTORY).replace_one(doc! {"_id":keys::id(&key)}, doc! {
-                "_id":keys::id(&key),"document_schema_version":1_i64,"stream_id":&stream.id,
-                "minute":number(input.minute).map_err(Domain)?,"evidence_id":&publication.digest,"reason":&publication.manifest.hold,
-            }).upsert(true).session(&mut *session).await.map_err(Driver)?;
+            self.collection(INVENTORY)
+                .replace_one(
+                    doc! {"_id":keys::id(&key)},
+                    hold_document(&stream, publication)
+                        .map_err(format_error)
+                        .map_err(Domain)?,
+                )
+                .upsert(true)
+                .session(&mut *session)
+                .await
+                .map_err(Driver)?;
         } else if action.write == PublicationWrite::Fact {
             if stream.sequence == 0 {
                 let event = payload::open(
@@ -113,11 +121,9 @@ impl CaptureStore {
                 self.append_measured(session, &mut stream, &publication.digest, -1, &event)
                     .await?;
             }
-            let revision = actual
-                .as_ref()
-                .map_or(Some(1), |h| h.revision.checked_add(1))
-                .filter(|r| *r <= i64::MAX as u64)
-                .ok_or_else(|| Domain(corrupt()))?;
+            let revision = next_fact_revision(actual.as_ref())
+                .map_err(format_error)
+                .map_err(Domain)?;
             let fact = payload::fact(
                 publication
                     .manifest
@@ -241,11 +247,7 @@ impl CaptureStore {
         publication: &MeasuredPublication,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let stream = &publication.manifest.input.stream;
-        let id = format!("measured:{}:{}", stream.id, publication.digest);
-        let document = doc! {"_id":&id,"document_schema_version":1_i64,"stream_id":&stream.id,"owner":&stream.owner,
-        "sandbox_id":&stream.sandbox_id,"source_id":&publication.digest,"part":0_i64,
-        "source_digest":&publication.digest,"manifest":bytes(publication.bytes.clone())};
+        let (id, document) = manifest_document(publication);
         if let Some(old) = self
             .collection(EVIDENCE)
             .find_one(doc! {"_id":&id})
@@ -275,17 +277,16 @@ impl CaptureStore {
         event: &serde_json::Value,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let payload = serde_json_canonicalizer::to_vec(event).map_err(|_| Domain(corrupt()))?;
-        if payload.len() > 512 * 1024 {
-            return Err(Domain(corrupt()));
-        }
-        let digest = hash(&payload);
-        stream.sequence += 1;
-        self.collection(OUTBOX).insert_one(doc! {"_id":event["event_id"].as_str().ok_or_else(|| Domain(corrupt()))?,
-            "document_schema_version":1_i64,"stream_id":&stream.id,"owner":&stream.owner,"sandbox_id":&stream.sandbox_id,
-            "sequence":number(stream.sequence).map_err(Domain)?,"source_id":source_id,"part":part,"digest":&digest,"payload":bytes(payload),
-            "charge_disposition":"nonbillable_shadow"}).session(session).await.map_err(Driver)?;
-        stream.previous_digest = Some(digest);
+        let append = prepare_measured_append(stream, source_id, part, event)
+            .map_err(format_error)
+            .map_err(Domain)?;
+        self.collection(OUTBOX)
+            .insert_one(append.document)
+            .session(session)
+            .await
+            .map_err(Driver)?;
+        stream.sequence = append.sequence;
+        stream.previous_digest = Some(append.digest);
         Ok(())
     }
 }
