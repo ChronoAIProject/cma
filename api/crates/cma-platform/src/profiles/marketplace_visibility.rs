@@ -1,29 +1,31 @@
-use futures_util::TryStreamExt;
-use layer2_core::ids::SubjectId;
-use layer2_core::profiles::{
-    MarketplaceError, MarketplaceLocator, ProfileCapacityBounds, ProfileVisibility,
+use super::{
+    MarketplaceError, MarketplaceLocator, ProfileCapacityBounds, ProfileError, ProfileVisibility,
+    PublicValueScanner,
 };
+use cma_types::SubjectId;
+use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Document};
 
+use super::default_profiles::SYSTEM_OWNER;
 use super::marketplace_support::{
     collections_for_locator, decode_profile, decode_revision, driver_error, publication_metadata,
-    ProfileCollections, StoredRevision, SYSTEM_OWNER,
+    MarketplaceReadBackend, ProfileCollections, StoredProfile, StoredRevision,
 };
-use super::sandbox_mongo::{record_bson, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
+use cma_kit_mongo::record_bson;
 
 const VISIBILITY_ATTEMPTS: usize = 5;
 
-fn validation_error(error: layer2_core::profiles::ProfileError) -> MarketplaceError {
+fn validation_error(error: ProfileError) -> MarketplaceError {
     MarketplaceError::Validation(error.code.into())
 }
 
-async fn validate_revisions(
+async fn validate_revisions<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
     expected_revision: u32,
     expected_published_at: Option<&str>,
     bounds: ProfileCapacityBounds,
-    scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    scanner: &dyn PublicValueScanner,
 ) -> Result<(), MarketplaceError> {
     if expected_revision == 0 {
         return Err(MarketplaceError::Unpublished);
@@ -37,7 +39,7 @@ async fn validate_revisions(
     let mut seen = 0_u32;
     let mut latest_published_at = None;
     while let Some(document) = documents.try_next().await.map_err(driver_error)? {
-        let revision = decode_revision(target.kind, &document)?;
+        let revision = decode_revision::<B>(target.kind, &document)?;
         let next = seen.checked_add(1).ok_or_else(|| {
             MarketplaceError::Corrupt("profile revision sequence overflowed".into())
         })?;
@@ -76,29 +78,29 @@ async fn validate_revisions(
     Ok(())
 }
 
-async fn owned_profile(
+async fn owned_profile<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
     owner: &SubjectId,
-) -> Result<(Document, super::marketplace_support::StoredProfile), MarketplaceError> {
+) -> Result<(Document, StoredProfile), MarketplaceError> {
     let document = target
         .profiles
         .find_one(doc! { "_id": id, "owner": owner.as_str() })
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;
-    let profile = decode_profile(target.kind, &document)?;
+    let profile = decode_profile::<B>(target.kind, &document)?;
     Ok((document, profile))
 }
 
-pub(super) async fn set_profile_visibility(
-    store: &MongoProfileStore,
+pub(super) async fn set_profile_visibility<B: MarketplaceReadBackend>(
+    store: &B,
     owner: &SubjectId,
     locator: &MarketplaceLocator,
     visibility: ProfileVisibility,
     updated_at: String,
     bounds: ProfileCapacityBounds,
-    scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    scanner: &dyn PublicValueScanner,
 ) -> Result<(), MarketplaceError> {
     if owner.as_str() == SYSTEM_OWNER {
         return Err(MarketplaceError::Forbidden);
@@ -108,13 +110,13 @@ pub(super) async fn set_profile_visibility(
         if attempt > 0 {
             tokio::task::yield_now().await;
         }
-        let (document, profile) = owned_profile(target, locator.as_str(), owner).await?;
+        let (document, profile) = owned_profile::<B>(target, locator.as_str(), owner).await?;
         if profile.internal() {
             return Err(MarketplaceError::NotFound);
         }
-        let publication = publication_metadata(&document)?;
+        let publication = publication_metadata::<B>(&document)?;
         if visibility == ProfileVisibility::Public {
-            validate_revisions(
+            validate_revisions::<B>(
                 target,
                 locator.as_str(),
                 publication.revision,
@@ -138,7 +140,7 @@ pub(super) async fn set_profile_visibility(
         {
             changed.insert("record.availability.warmup_enabled", false);
             // Older Profiles have no policy object; materialize all defaults.
-            if let super::marketplace_support::StoredProfile::Sandbox(profile) = &profile {
+            if let StoredProfile::Sandbox(profile) = &profile {
                 changed.insert(
                     "record.availability.warmup_count",
                     i32::from(profile.availability.warmup_count),
@@ -155,7 +157,7 @@ pub(super) async fn set_profile_visibility(
                 doc! {
                     "_id": locator.as_str(),
                     "owner": owner.as_str(),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "document_schema_version": B::SCHEMA_VERSION,
                     "last_revision": i64::from(publication.revision),
                     "visibility": current_visibility.clone(),
                     "record.visibility": current_visibility,

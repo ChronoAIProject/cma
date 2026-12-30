@@ -1,13 +1,16 @@
 use std::{collections::BTreeMap, sync::RwLock};
 
 use cma_platform::profiles::{
-    marketplace_query::{list_marketplace, read_marketplace},
-    marketplace_support::{MarketplaceCollections, MarketplaceReadBackend},
-    AgentProfile, AgentProfileRevision, MarketplaceError, MarketplaceLocator, MarketplaceQuery,
-    ProfileStoreError, SandboxProfile, SandboxProfileRevision, WorkspaceProfile,
-    WorkspaceProfileRevision,
+    mongo_marketplace::{
+        ForkInsert, MarketplaceCollections, MarketplaceReadBackend, MarketplaceWriteBackend,
+        MongoMarketplace,
+    },
+    AgentProfile, AgentProfileRevision, ForkedProfile, MarketplaceError, MarketplaceLocator,
+    MarketplaceQuery, MarketplaceStore, ProfileCapacityBounds, ProfileStoreError,
+    ProfileVisibility, PublicValueTestScanner, SandboxProfile, SandboxProfileRevision,
+    WorkspaceProfile, WorkspaceProfileRevision,
 };
-use cma_types::{AgentProfileId, StoreError};
+use cma_types::{AgentProfileId, StoreError, SubjectId};
 use mongodb::{bson::Document, Collection};
 
 struct MarketplaceFixture {
@@ -84,6 +87,7 @@ async fn marketplace_refuses_bad_pages_and_held_profiles_before_database_reads()
         revisions: database.collection("revisions"),
         held_default_profiles: RwLock::new(vec!["agp_held".into()]),
     };
+    let marketplace = MongoMarketplace::new(&backend);
     for (limit, cursor) in [(0, None), (51, None), (1, Some("invalid cursor".into()))] {
         let query = MarketplaceQuery {
             kind: None,
@@ -92,13 +96,66 @@ async fn marketplace_refuses_bad_pages_and_held_profiles_before_database_reads()
             cursor,
         };
         assert!(matches!(
-            list_marketplace(&backend, &query).await,
+            marketplace.list_marketplace(&query).await,
             Err(MarketplaceError::InvalidPage)
         ));
     }
     let held = MarketplaceLocator::Agent(AgentProfileId("agp_held".into()));
     assert!(matches!(
-        read_marketplace(&backend, &held).await,
+        marketplace.read_marketplace(&held).await,
         Err(MarketplaceError::NotFound)
     ));
+}
+
+#[async_trait::async_trait]
+impl MarketplaceWriteBackend for MarketplaceFixture {
+    fn encode_fork(&self, _: &ForkedProfile) -> Result<Document, ProfileStoreError> {
+        unreachable!("refused writes cannot encode a fork")
+    }
+
+    async fn insert_fork(&self, _: ForkInsert<'_>) -> Result<(), MarketplaceError> {
+        unreachable!("refused writes cannot open the transaction")
+    }
+}
+
+#[tokio::test]
+async fn marketplace_refuses_held_forks_and_system_owner_visibility_changes() {
+    let database =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=20")
+            .await
+            .unwrap()
+            .database("marketplace_write_boundary");
+    let backend = MarketplaceFixture {
+        profiles: database.collection("profiles"),
+        revisions: database.collection("revisions"),
+        held_default_profiles: RwLock::new(vec!["agp_held".into()]),
+    };
+    let marketplace = MongoMarketplace::new(&backend);
+    let held = MarketplaceLocator::Agent(AgentProfileId("agp_held".into()));
+    assert!(matches!(
+        marketplace
+            .fork_profile(&SubjectId::new("owner-a"), &held, 1, "now".into())
+            .await,
+        Err(MarketplaceError::NotFound)
+    ));
+    for visibility in [ProfileVisibility::Public, ProfileVisibility::Private] {
+        assert!(matches!(
+            marketplace
+                .set_profile_visibility(
+                    &SubjectId::new("system"),
+                    &held,
+                    visibility,
+                    "now".into(),
+                    ProfileCapacityBounds {
+                        min_cpu_millis: 100,
+                        max_cpu_millis: 8000,
+                        min_memory_mib: 128,
+                        max_memory_mib: 16384,
+                    },
+                    &PublicValueTestScanner([]),
+                )
+                .await,
+            Err(MarketplaceError::Forbidden)
+        ));
+    }
 }

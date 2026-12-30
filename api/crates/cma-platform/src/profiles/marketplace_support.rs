@@ -9,7 +9,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 use std::{collections::BTreeMap, sync::RwLock};
 
-pub use super::default_profiles::SYSTEM_OWNER;
+use super::default_profiles::SYSTEM_OWNER;
 
 #[async_trait::async_trait]
 pub trait MarketplaceReadBackend: Sync {
@@ -42,13 +42,13 @@ pub struct MarketplaceCollections<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct ProfileCollections<'a> {
+pub(super) struct ProfileCollections<'a> {
     pub kind: MarketplaceKind,
     pub profiles: &'a Collection<Document>,
     pub revisions: &'a Collection<Document>,
 }
 
-pub fn collections_for_kind<B: MarketplaceReadBackend>(
+pub(super) fn collections_for_kind<B: MarketplaceReadBackend>(
     store: &B,
     kind: MarketplaceKind,
 ) -> ProfileCollections<'_> {
@@ -65,14 +65,14 @@ pub fn collections_for_kind<B: MarketplaceReadBackend>(
     }
 }
 
-pub fn collections_for_locator<'a, B: MarketplaceReadBackend>(
+pub(super) fn collections_for_locator<'a, B: MarketplaceReadBackend>(
     store: &'a B,
     locator: &MarketplaceLocator,
 ) -> ProfileCollections<'a> {
     collections_for_kind(store, locator.kind())
 }
 
-pub enum StoredProfile {
+pub(super) enum StoredProfile {
     Agent(AgentProfile),
     Workspace(WorkspaceProfile),
     Sandbox(SandboxProfile),
@@ -144,7 +144,7 @@ impl StoredProfile {
     }
 }
 
-pub enum StoredRevision {
+pub(super) enum StoredRevision {
     Agent(AgentProfileRevision),
     Workspace(WorkspaceProfileRevision),
     Sandbox(SandboxProfileRevision),
@@ -176,7 +176,7 @@ impl StoredRevision {
     }
 }
 
-pub fn decode_profile<B: MarketplaceReadBackend>(
+pub(super) fn decode_profile<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
 ) -> Result<StoredProfile, MarketplaceError> {
@@ -194,7 +194,7 @@ pub fn decode_profile<B: MarketplaceReadBackend>(
     Ok(profile)
 }
 
-pub fn decode_revision<B: MarketplaceReadBackend>(
+pub(super) fn decode_revision<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
 ) -> Result<StoredRevision, MarketplaceError> {
@@ -213,12 +213,12 @@ pub fn decode_revision<B: MarketplaceReadBackend>(
 }
 
 #[derive(Clone)]
-pub struct PublicationMetadata {
+pub(super) struct PublicationMetadata {
     pub revision: u32,
     pub published_at: Option<String>,
 }
 
-pub fn publication_metadata<B: MarketplaceReadBackend>(
+pub(super) fn publication_metadata<B: MarketplaceReadBackend>(
     document: &Document,
 ) -> Result<PublicationMetadata, MarketplaceError> {
     B::require_version(document).map_err(MarketplaceError::Corrupt)?;
@@ -257,7 +257,7 @@ pub fn publication_metadata<B: MarketplaceReadBackend>(
     })
 }
 
-pub fn marketplace_summary<B: MarketplaceReadBackend>(
+pub(super) fn marketplace_summary<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
     authors: &BTreeMap<String, String>,
@@ -296,7 +296,7 @@ pub fn marketplace_summary<B: MarketplaceReadBackend>(
     })
 }
 
-pub fn refuse_held_profile<B: MarketplaceReadBackend>(
+pub(super) fn refuse_held_profile<B: MarketplaceReadBackend>(
     store: &B,
     id: &str,
 ) -> Result<(), MarketplaceError> {
@@ -312,7 +312,7 @@ pub fn refuse_held_profile<B: MarketplaceReadBackend>(
     Ok(())
 }
 
-pub async fn find_public_profile<B: MarketplaceReadBackend>(
+pub(super) async fn find_public_profile<B: MarketplaceReadBackend>(
     store: &B,
     target: ProfileCollections<'_>,
     id: &str,
@@ -333,7 +333,7 @@ pub async fn find_public_profile<B: MarketplaceReadBackend>(
     Ok((document, profile))
 }
 
-pub async fn find_revision<B: MarketplaceReadBackend>(
+pub(super) async fn find_revision<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
     revision: u32,
@@ -350,7 +350,7 @@ pub async fn find_revision<B: MarketplaceReadBackend>(
     decode_revision::<B>(target.kind, &document)
 }
 
-pub fn fork_name(source: &str) -> String {
+pub(super) fn fork_name(source: &str) -> String {
     let mut name = String::new();
     for character in source.chars() {
         if name.len() + character.len_utf8() > 75 {
@@ -362,7 +362,7 @@ pub fn fork_name(source: &str) -> String {
     name
 }
 
-pub fn store_error(error: ProfileStoreError) -> MarketplaceError {
+pub(super) fn store_error(error: ProfileStoreError) -> MarketplaceError {
     match error {
         ProfileStoreError::NotFound => MarketplaceError::NotFound,
         ProfileStoreError::Validation(error) => MarketplaceError::Validation(error.code.into()),
@@ -381,6 +381,6 @@ pub fn store_error(error: ProfileStoreError) -> MarketplaceError {
     }
 }
 
-pub fn driver_error(error: mongodb::error::Error) -> MarketplaceError {
+pub(super) fn driver_error(error: mongodb::error::Error) -> MarketplaceError {
     MarketplaceError::Unavailable(error.to_string())
 }

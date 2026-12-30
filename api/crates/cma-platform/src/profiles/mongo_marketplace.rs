@@ -1,28 +1,40 @@
 //! MongoDB implementation of the trusted profile marketplace port.
 
-use layer2_core::ids::SubjectId;
-use layer2_core::profiles::store::{ProfileStoreError, ProfileUseRecorder};
-use layer2_core::profiles::{
+use super::{
     ForkedProfile, MarketplaceEntry, MarketplaceError, MarketplaceLocator, MarketplacePage,
-    MarketplaceQuery, MarketplaceStore, ProfileCapacityBounds, ProfileVisibility,
+    MarketplaceQuery, MarketplaceStore, ProfileCapacityBounds, ProfileStoreError,
+    ProfileUseRecorder, ProfileVisibility, PublicValueScanner,
 };
+use cma_types::SubjectId;
 
-use super::sandbox_mongo::MongoProfileStore;
+pub use super::marketplace_mutations::{ForkInsert, MarketplaceWriteBackend};
+pub use super::marketplace_support::{MarketplaceCollections, MarketplaceReadBackend};
+
+/// Use the backend's collection, codec and transaction bindings for Marketplace operations.
+pub struct MongoMarketplace<'a, B> {
+    backend: &'a B,
+}
+
+impl<'a, B> MongoMarketplace<'a, B> {
+    pub fn new(backend: &'a B) -> Self {
+        Self { backend }
+    }
+}
 
 #[async_trait::async_trait]
-impl MarketplaceStore for MongoProfileStore {
+impl<B: MarketplaceWriteBackend> MarketplaceStore for MongoMarketplace<'_, B> {
     async fn list_marketplace(
         &self,
         query: &MarketplaceQuery,
     ) -> Result<MarketplacePage, MarketplaceError> {
-        super::marketplace_query::list_marketplace(self, query).await
+        super::marketplace_query::list_marketplace(self.backend, query).await
     }
 
     async fn read_marketplace(
         &self,
         locator: &MarketplaceLocator,
     ) -> Result<MarketplaceEntry, MarketplaceError> {
-        super::marketplace_query::read_marketplace(self, locator).await
+        super::marketplace_query::read_marketplace(self.backend, locator).await
     }
 
     async fn set_profile_visibility(
@@ -32,10 +44,16 @@ impl MarketplaceStore for MongoProfileStore {
         visibility: ProfileVisibility,
         updated_at: String,
         bounds: ProfileCapacityBounds,
-        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+        scanner: &dyn PublicValueScanner,
     ) -> Result<(), MarketplaceError> {
         super::marketplace_visibility::set_profile_visibility(
-            self, owner, locator, visibility, updated_at, bounds, scanner,
+            self.backend,
+            owner,
+            locator,
+            visibility,
+            updated_at,
+            bounds,
+            scanner,
         )
         .await
     }
@@ -47,16 +65,17 @@ impl MarketplaceStore for MongoProfileStore {
         revision: u32,
         now: String,
     ) -> Result<ForkedProfile, MarketplaceError> {
-        super::marketplace_mutations::fork_profile(self, owner, locator, revision, now).await
+        super::marketplace_mutations::fork_profile(self.backend, owner, locator, revision, now)
+            .await
     }
 }
 
 #[async_trait::async_trait]
-impl ProfileUseRecorder for MongoProfileStore {
+impl<B: MarketplaceWriteBackend> ProfileUseRecorder for MongoMarketplace<'_, B> {
     async fn record_profile_use(
         &self,
         locator: &MarketplaceLocator,
     ) -> Result<(), ProfileStoreError> {
-        super::marketplace_mutations::record_profile_use(self, locator).await
+        super::marketplace_mutations::record_profile_use(self.backend, locator).await
     }
 }

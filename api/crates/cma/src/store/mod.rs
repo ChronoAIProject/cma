@@ -166,10 +166,7 @@ pub(crate) mod lifecycle_transaction;
 mod marketplace;
 #[cfg(test)]
 mod marketplace_mongo_integration_tests;
-mod marketplace_mutations;
-use cma_platform::profiles::marketplace_query;
 mod marketplace_support;
-mod marketplace_visibility;
 pub(crate) mod measured_capture;
 mod message_feedback;
 pub(crate) mod migrations;

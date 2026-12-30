@@ -123,7 +123,7 @@ async fn query_collection<B: MarketplaceReadBackend>(
         .collect()
 }
 
-pub async fn list_marketplace<B: MarketplaceReadBackend>(
+pub(super) async fn list_marketplace<B: MarketplaceReadBackend>(
     store: &B,
     query: &MarketplaceQuery,
 ) -> Result<MarketplacePage, MarketplaceError> {
@@ -239,7 +239,7 @@ fn corrupt_reference(detail: &str) -> MarketplaceError {
     MarketplaceError::Corrupt(format!("referenced marketplace {detail}"))
 }
 
-pub async fn read_marketplace<B: MarketplaceReadBackend>(
+pub(super) async fn read_marketplace<B: MarketplaceReadBackend>(
     store: &B,
     locator: &MarketplaceLocator,
 ) -> Result<MarketplaceEntry, MarketplaceError> {

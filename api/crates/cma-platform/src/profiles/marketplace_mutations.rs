@@ -1,23 +1,41 @@
-use layer2_core::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
-use layer2_core::profiles::store::ProfileStoreError;
-use layer2_core::profiles::{
-    AgentProfile, AgentProfileRef, ForkedProfile, MarketplaceError, MarketplaceKind,
-    MarketplaceLocator, ProfileVisibility, SandboxProfile, SandboxProfileRef, WorkspaceProfile,
-    WorkspaceProfileRef,
+use cma_types::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Collection,
 };
-use mongodb::bson::{doc, Bson};
 
 use super::marketplace_support::{
     collections_for_locator, find_public_profile, find_revision, fork_name, store_error,
-    StoredProfile, StoredRevision,
+    MarketplaceReadBackend, StoredProfile, StoredRevision,
 };
-use super::profile_draft_admission::{self, Error, Mutation, Pin, Pins};
-use super::sandbox_mongo::{MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
+use super::{
+    AgentProfile, AgentProfileRef, AgentProfileRevision, ForkedProfile, MarketplaceError,
+    MarketplaceKind, MarketplaceLocator, ProfileStoreError, ProfileVisibility, SandboxProfile,
+    SandboxProfileRef, SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRef,
+    WorkspaceProfileRevision,
+};
+
+/// The typed fork write and the guards that must hold in its transaction.
+pub struct ForkInsert<'a> {
+    pub collection: &'a Collection<Document>,
+    pub source_kind: MarketplaceKind,
+    pub source_id: &'a str,
+    pub source_revision: u32,
+    pub aggregate_guard: Document,
+    pub revision_guard: Document,
+    pub document: Document,
+}
+
+#[async_trait::async_trait]
+pub trait MarketplaceWriteBackend: MarketplaceReadBackend {
+    fn encode_fork(&self, fork: &ForkedProfile) -> Result<Document, ProfileStoreError>;
+    async fn insert_fork(&self, write: ForkInsert<'_>) -> Result<(), MarketplaceError>;
+}
 
 fn create_agent_fork(
     owner: &SubjectId,
     source: AgentProfile,
-    revision: layer2_core::profiles::AgentProfileRevision,
+    revision: AgentProfileRevision,
     now: String,
 ) -> Result<ForkedProfile, MarketplaceError> {
     let profile = AgentProfile {
@@ -44,7 +62,7 @@ fn create_agent_fork(
 fn create_workspace_fork(
     owner: &SubjectId,
     source: WorkspaceProfile,
-    revision: layer2_core::profiles::WorkspaceProfileRevision,
+    revision: WorkspaceProfileRevision,
     now: String,
 ) -> Result<ForkedProfile, MarketplaceError> {
     let profile = WorkspaceProfile {
@@ -71,7 +89,7 @@ fn create_workspace_fork(
 fn create_sandbox_fork(
     owner: &SubjectId,
     source: SandboxProfile,
-    revision: layer2_core::profiles::SandboxProfileRevision,
+    revision: SandboxProfileRevision,
     now: String,
 ) -> ForkedProfile {
     let profile = SandboxProfile {
@@ -93,8 +111,8 @@ fn create_sandbox_fork(
     ForkedProfile::Sandbox(profile)
 }
 
-pub(super) async fn fork_profile(
-    store: &MongoProfileStore,
+pub(super) async fn fork_profile<B: MarketplaceWriteBackend>(
+    store: &B,
     owner: &SubjectId,
     locator: &MarketplaceLocator,
     revision: u32,
@@ -102,38 +120,18 @@ pub(super) async fn fork_profile(
 ) -> Result<ForkedProfile, MarketplaceError> {
     let target = collections_for_locator(store, locator);
     let (_, source) = find_public_profile(store, target, locator.as_str()).await?;
-    let revision = find_revision(target, locator.as_str(), revision).await?;
-    let (pin, aggregates, revisions) = match target.kind {
-        MarketplaceKind::Agent => (
-            Pin::agent(locator.as_str(), revision.revision()),
-            "agent_profiles",
-            "agent_profile_revisions",
-        ),
-        MarketplaceKind::Workspace => (
-            Pin::workspace(locator.as_str(), revision.revision()),
-            "workspace_profiles",
-            "workspace_profile_revisions",
-        ),
-        MarketplaceKind::Sandbox => (
-            Pin::sandbox(locator.as_str(), revision.revision()),
-            "sandbox_profiles",
-            "sandbox_profile_revisions",
-        ),
-    };
-    let mut pins = Pins::strict(pin);
-    pins.guard(aggregates, doc! {
-        "_id":locator.as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+    let revision = find_revision::<B>(target, locator.as_str(), revision).await?;
+    let source_revision = revision.revision();
+    let aggregate_guard = doc! {
+        "_id":locator.as_str(), "document_schema_version":B::SCHEMA_VERSION,
         "visibility":"public", "record.internal":{"$ne":true}, "retired_at":Bson::Null,
         "account_erasure_fenced":{"$ne":true},
         "record.id":locator.as_str(), "record.visibility":"public", "record.retired_at":Bson::Null,
-    });
-    pins.guard(
-        revisions,
-        doc! {
-            "profile_id":locator.as_str(), "revision":i64::from(revision.revision()),
-            "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        },
-    );
+    };
+    let revision_guard = doc! {
+        "profile_id":locator.as_str(), "revision":i64::from(source_revision),
+        "document_schema_version":B::SCHEMA_VERSION,
+    };
     let fork = match (source, revision) {
         (StoredProfile::Agent(source), StoredRevision::Agent(revision)) => {
             create_agent_fork(owner, source, revision, now)
@@ -148,27 +146,18 @@ pub(super) async fn fork_profile(
             "marketplace profile and revision kinds disagree".into(),
         )),
     }?;
-    let document = match &fork {
-        ForkedProfile::Agent(profile) => super::agent_profiles::document(profile),
-        ForkedProfile::Workspace(profile) => super::workspace_profiles::document(profile),
-        ForkedProfile::Sandbox(profile) => super::sandbox_profiles::document(profile),
-    }
-    .map_err(store_error)?;
-    let db = store.client.database(&target.profiles.namespace().db);
-    profile_draft_admission::transact(
-        &store.client,
-        &db,
-        &mut pins,
-        &Mutation::Insert {
-            collection: target.profiles.clone(),
+    let document = store.encode_fork(&fork).map_err(store_error)?;
+    store
+        .insert_fork(ForkInsert {
+            collection: target.profiles,
+            source_kind: target.kind,
+            source_id: locator.as_str(),
+            source_revision,
+            aggregate_guard,
+            revision_guard,
             document,
-        },
-    )
-    .await
-    .map_err(|error| match error {
-        Error::ReferenceUnavailable => MarketplaceError::NotFound,
-        Error::Driver(error) => MarketplaceError::Unavailable(error.to_string()),
-    })?;
+        })
+        .await?;
     Ok(fork)
 }
 
@@ -182,8 +171,8 @@ fn saturating_increment() -> Bson {
     })
 }
 
-pub(super) async fn record_profile_use(
-    store: &MongoProfileStore,
+pub(super) async fn record_profile_use<B: MarketplaceReadBackend>(
+    store: &B,
     locator: &MarketplaceLocator,
 ) -> Result<(), ProfileStoreError> {
     let target = collections_for_locator(store, locator);
@@ -192,7 +181,7 @@ pub(super) async fn record_profile_use(
         .update_one(
             doc! {
                 "_id": locator.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "document_schema_version": B::SCHEMA_VERSION,
                 "uses_count": { "$type": "long", "$gte": 0_i64 },
                 "record.uses_count": { "$type": "long", "$gte": 0_i64 },
                 "$expr": { "$eq": ["$uses_count", "$record.uses_count"] },
@@ -217,26 +206,20 @@ pub(super) async fn record_profile_use(
     else {
         return Err(ProfileStoreError::NotFound);
     };
-    validate_stored_profile(target.kind, &document)?;
+    validate_stored_profile::<B>(target.kind, &document)?;
     Err(ProfileStoreError::Corrupt(
         "profile use counters cannot be incremented atomically".into(),
     ))
 }
 
-fn validate_stored_profile(
-    kind: layer2_core::profiles::MarketplaceKind,
+fn validate_stored_profile<B: MarketplaceReadBackend>(
+    kind: MarketplaceKind,
     document: &mongodb::bson::Document,
 ) -> Result<(), ProfileStoreError> {
     let result = match kind {
-        layer2_core::profiles::MarketplaceKind::Agent => {
-            super::agent_profiles::read_profile(document).map(|_| ())
-        }
-        layer2_core::profiles::MarketplaceKind::Workspace => {
-            super::workspace_profiles::read_profile(document).map(|_| ())
-        }
-        layer2_core::profiles::MarketplaceKind::Sandbox => {
-            super::sandbox_profiles::read_profile(document).map(|_| ())
-        }
+        MarketplaceKind::Agent => B::read_agent(document).map(|_| ()),
+        MarketplaceKind::Workspace => B::read_workspace(document).map(|_| ()),
+        MarketplaceKind::Sandbox => B::read_sandbox(document).map(|_| ()),
     };
     result.map_err(|error| match error {
         ProfileStoreError::Corrupt(detail) => ProfileStoreError::Corrupt(detail),
