@@ -58,7 +58,14 @@ impl ChannelUsageMutation {
     ) -> Result<(), SandboxStoreError> {
         self.validate()?;
         if snapshot.creation_provenance(&self.creation.agent_id)? != self.creation
-            || snapshot.resource.fence() != self.policy_fence
+            || !policy_rules::same_channel_policy_fence(
+                observe_channel_policy(&snapshot.resource),
+                policy_rules::ChannelPolicyFence {
+                    sandbox: self.policy_fence.sandbox_id.as_str(),
+                    created_at: &self.policy_fence.sandbox_created_at,
+                    revision: Some(self.policy_fence.policy_revision),
+                },
+            )
         {
             return Err(SandboxStoreError::Conflict);
         }

@@ -1,5 +1,6 @@
 use super::read_rules::{channel_read_disclosure, channel_read_plan, channel_requested_capability};
-use super::{ActiveChannelBinding, ChannelUsageEvent, ChannelUsageSummary};
+use super::policy_rules::same_channel_policy_fence;
+use super::{observe_channel_policy, ActiveChannelBinding, ChannelUsageEvent, ChannelUsageSummary};
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceAccessStoreError, ResourceCapability, ResourceTarget,
@@ -121,7 +122,10 @@ impl AgentChannelUsageService {
             .map_err(|_| ResourceAccessStoreError::Unavailable)?
             .map_err(store_error)?;
         snapshot.validate(agent_id).map_err(store_error)?;
-        if snapshot.provenance.resource.fence() != authorized.snapshot.fence() {
+        if !same_channel_policy_fence(
+            observe_channel_policy(&snapshot.provenance.resource),
+            observe_channel_policy(&authorized.snapshot),
+        ) {
             return Err(ResourceAccessStoreError::Conflict.into());
         }
         super::super::provenance_service::require_identity(

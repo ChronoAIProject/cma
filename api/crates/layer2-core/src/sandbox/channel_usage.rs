@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::resource_access::{ResourceActor, ResourcePolicyFence};
+use crate::resource_access::{ResourceAccessSnapshot, ResourceActor, ResourcePolicyFence};
 use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::AgentCreationProvenance;
 
@@ -15,6 +15,7 @@ mod event_rules;
 pub(super) mod history_rules;
 mod mutation_rules;
 mod ownership_rules;
+mod policy_rules;
 mod read_rules;
 mod service;
 mod state_rules;
@@ -36,6 +37,8 @@ include!("channel_usage/mutation_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
+include!("channel_usage/policy_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
 include!("channel_usage/read_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/validation_exports_spec.rs");
@@ -45,6 +48,15 @@ pub use state_rules::MAX_ACTIVE_CHANNEL_BINDINGS;
 include!("channel_usage/state_exports_spec.rs");
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 pub use types::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
+
+// formal: no decision — Borrow the Sandbox ID, creation time and optional policy revision.
+fn observe_channel_policy(snapshot: &ResourceAccessSnapshot) -> policy_rules::ChannelPolicyFence<'_> {
+    policy_rules::ChannelPolicyFence {
+        sandbox: snapshot.lineage.sandbox.id.as_str(),
+        created_at: &snapshot.lineage.sandbox.created_at,
+        revision: snapshot.policy.as_ref().map(|policy| policy.revision),
+    }
+}
 
 impl ChannelBindingReference {
     // formal: no decision — Borrow every retained reference field.

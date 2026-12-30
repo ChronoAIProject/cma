@@ -283,6 +283,16 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
         .provenance
         .resource
         .fence();
+    assert_eq!(fresh.policy_fence.policy_revision, 1);
+    let mut future = fresh.clone();
+    future.policy_fence.policy_revision = 2;
+    assert_eq!(
+        store
+            .record_agent_channel_usage(future)
+            .await
+            .unwrap_err(),
+        SandboxStoreError::Conflict
+    );
     assert_eq!(
         store.record_agent_channel_usage(fresh).await.unwrap(),
         event

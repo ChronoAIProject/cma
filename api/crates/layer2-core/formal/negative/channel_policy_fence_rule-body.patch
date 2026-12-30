@@ -1,0 +1,6 @@
+--- a/src/sandbox/channel_usage/policy_rules.rs
++++ b/src/sandbox/channel_usage/policy_rules.rs
+@@ -19,3 +19,2 @@
+         && left.created_at == right.created_at
+-        && left.revision.unwrap_or(0) == right.revision.unwrap_or(0)
+ }
