@@ -315,19 +315,19 @@ fn ordinary_claim_checks_due_work_before_the_fence_limit() {
     let now = "2030-01-01T00:00:03Z";
     let future = "2030-01-01T00:00:04Z";
     assert_eq!(
-        ordinary_write(u64::MAX, true, now, future),
+        ordinary_write(u64::MAX, " \u{2003}", now, future),
         OrdinaryWrite::InvalidLease
     );
     assert_eq!(
-        ordinary_write(u64::MAX, false, now, now),
+        ordinary_write(u64::MAX, "holder", now, now),
         OrdinaryWrite::InvalidLease
     );
     assert_eq!(
-        ordinary_write(u64::MAX, false, now, future),
+        ordinary_write(u64::MAX, "holder", now, future),
         OrdinaryWrite::Exhausted
     );
     assert_eq!(
-        ordinary_write(17, false, now, future),
+        ordinary_write(17, " holder ", now, future),
         OrdinaryWrite::Install {
             fence: 17,
             next_fence: 18
@@ -586,7 +586,6 @@ fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
         previous_revision: 7,
         work_fence: 11,
         holder: "holder".into(),
-        blank_holder: false,
         now: "2030-01-01T00:00:00Z",
         requested_expiry: "2030-01-01T00:00:06Z".into(),
         numbered_expiry: "2030-01-01T00:00:05Z".into(),
@@ -604,7 +603,7 @@ fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
         plan_memory_write(
             effect.clone(),
             MemoryWriteRequest {
-                blank_holder: true,
+                holder: " \u{2003}".into(),
                 previous_revision: u64::MAX,
                 work_fence: u64::MAX,
                 ..request()

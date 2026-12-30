@@ -1,16 +1,26 @@
 use cma_runtime_wire::{
     owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken},
-    valid_owner_text,
+    has_non_whitespace, valid_owner_text,
 };
-use vstd::utf8::encode_utf8;
 
 verus! {
+
+pub fn check_nonblank_text(value: &str) {
+    proof { reveal_strlit(""); reveal_strlit("m"); }
+    let blank = has_non_whitespace("");
+    assert(!blank); // checks nonblank_text_rule with check_nonblank_text in sandbox_owner::nonblank_text_uses_unicode_whitespace
+    let nonblank = has_non_whitespace("m");
+    assert(nonblank);
+    let result = has_non_whitespace(value);
+    let ghost text = value@;
+    assert(!result <==> forall |i: int| 0 <= i < text.len() ==> (#[trigger] text[i]).is_whitespace());
+}
 
 pub fn check_owner_text(value: &str, maximum: usize) {
     proof {
         reveal_strlit(" ");
         reveal_strlit("m");
-        assert(encode_utf8(seq!['m']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['m']).len() == 1) by (compute);
     }
     let blank = valid_owner_text(" ", 10);
     assert(!blank); // checks owner_text_rule with check_owner_text in sandbox_owner::owner_text_preserves_padding_counts_bytes_and_refuses_controls
@@ -30,9 +40,9 @@ pub fn check_sandbox_owner_token(token: SandboxOwnerToken<'_>) {
         reveal_strlit("m");
         reveal_strlit("s");
         reveal_strlit("b");
-        assert(encode_utf8(seq!['m']).len() == 1) by (compute);
-        assert(encode_utf8(seq!['s']).len() == 1) by (compute);
-        assert(encode_utf8(seq!['b']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['m']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['s']).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['b']).len() == 1) by (compute);
         assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a')) by (compute);
     }
     let current = SandboxOwnerToken {

@@ -1,6 +1,12 @@
 --- a/src/bounded_text_spec.rs
 +++ b/src/bounded_text_spec.rs
-@@ -39,3 +39,2 @@
-         &&& forall |i: int| 0 <= i < text.len() ==> !control_scalar(#[trigger] text[i])
--        &&& exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
-     }
+@@ -39,3 +39,3 @@
+ pub open spec fn owner_text_rule(text: Seq<char>, maximum: usize, accepted: bool) -> bool {
+-    accepted <==> {
++    !accepted ==> !({
+         &&& 0 < encode_utf8(text).len() <= maximum
+@@ -43,3 +43,3 @@
+         &&& nonblank_text_rule(text, true)
+-    }
++    })
+ }

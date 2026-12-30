@@ -25,19 +25,22 @@ pub open spec fn bounded_text_rule(text: Seq<char>, maximum: usize, trimmed: boo
     &&& trimmed && text.len() > 0 ==> !text[0].is_whitespace() && !text[text.len() - 1].is_whitespace()
 }
 
-pub open spec fn owner_text_prefix(text: Seq<char>, rest: Seq<char>, nonblank: bool) -> bool {
+pub open spec fn whitespace_prefix(text: Seq<char>, rest: Seq<char>) -> bool {
     let consumed = text.len() - rest.len();
     &&& 0 <= consumed <= text.len()
     &&& rest =~= text.skip(consumed)
-    &&& forall |i: int| 0 <= i < consumed ==> !control_scalar(#[trigger] text[i])
-    &&& nonblank == (exists |i: int| 0 <= i < consumed && !(#[trigger] text[i]).is_whitespace())
+    &&& forall |i: int| 0 <= i < consumed ==> (#[trigger] text[i]).is_whitespace()
+}
+
+pub open spec fn nonblank_text_rule(text: Seq<char>, result: bool) -> bool {
+    result <==> exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
 }
 
 pub open spec fn owner_text_rule(text: Seq<char>, maximum: usize, accepted: bool) -> bool {
     accepted <==> {
-        &&& encode_utf8(text).len() <= maximum
+        &&& 0 < encode_utf8(text).len() <= maximum
         &&& forall |i: int| 0 <= i < text.len() ==> !control_scalar(#[trigger] text[i])
-        &&& exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
+        &&& nonblank_text_rule(text, true)
     }
 }
 

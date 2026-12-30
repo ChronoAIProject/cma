@@ -1,7 +1,16 @@
 use cma_runtime_wire::{
+    has_non_whitespace,
     owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken},
     valid_owner_text,
 };
+
+#[test]
+fn nonblank_text_uses_unicode_whitespace() {
+    assert!(!has_non_whitespace(""));
+    assert!(!has_non_whitespace(" \t\u{2003}"));
+    assert!(has_non_whitespace(" é "));
+    assert!(has_non_whitespace("\u{200b}"));
+}
 
 #[test]
 fn owner_text_preserves_padding_counts_bytes_and_refuses_controls() {

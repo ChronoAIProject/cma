@@ -486,9 +486,11 @@ pub enum OrdinaryWrite {
 }
 
 /// Rule — Check the holder and expiry before allocating ordinary custody and advancing its fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_result(fence, blank_holder, now, until, result)))]
-pub fn ordinary_write(fence: u64, blank_holder: bool, now: &str, until: &str) -> OrdinaryWrite {
-    if blank_holder || !numbered_expiry_first(until.as_bytes(), now.as_bytes()) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_result(fence, holder, now, until, result)))]
+pub fn ordinary_write(fence: u64, holder: &str, now: &str, until: &str) -> OrdinaryWrite {
+    if !cma_runtime_wire::has_non_whitespace(holder)
+        || !numbered_expiry_first(until.as_bytes(), now.as_bytes())
+    {
         return OrdinaryWrite::InvalidLease;
     }
     match fence.checked_add(1) {

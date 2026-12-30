@@ -233,9 +233,9 @@ pub open spec fn due_result(schedule: WorkSchedule<'_>, now: &str, result: bool)
     })
 }
 
-pub open spec fn ordinary_result(fence: u64, blank_holder: bool, now: &str, until: &str, result: OrdinaryWrite) -> bool {
+pub open spec fn ordinary_result(fence: u64, holder: &str, now: &str, until: &str, result: OrdinaryWrite) -> bool {
     use vstd::utf8::encode_utf8;
-    let valid = !blank_holder && lexically_before(encode_utf8(now@), encode_utf8(until@));
+    let valid = cma_runtime_wire::nonblank_text_rule(holder@, true) && lexically_before(encode_utf8(now@), encode_utf8(until@));
     (result is InvalidLease <==> !valid)
         && (result is Exhausted <==> valid && fence == u64::MAX)
         && match result {

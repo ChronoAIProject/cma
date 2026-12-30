@@ -42,6 +42,7 @@ items = [
     "owner_protocol::SandboxOwnerToken::home",
     "owner_protocol::valid_sandbox_owner_token",
     "valid_owner_text",
+    "has_non_whitespace",
     "owner_protocol::OWNER_HEADER",
     "owner_protocol::OWNER_PROTOCOL_VERSION",
     "owner_protocol::OwnerChallenge",

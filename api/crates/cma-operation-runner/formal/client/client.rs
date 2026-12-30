@@ -357,11 +357,13 @@ pub fn check_schedule(schedule: WorkSchedule<'_>, now: &str) {
     assert(ready);
 }
 
-pub fn check_ordinary(fence: u64, blank: bool, now: &str, expires: &str) {
-    let invalid = ordinary_write(u64::MAX, true, "1", "2");
+pub fn check_ordinary(fence: u64, holder: &str, now: &str, expires: &str) {
+    proof { reveal_strlit(""); }
+    let invalid = ordinary_write(u64::MAX, "", "1", "2");
     assert(invalid is InvalidLease); // checks ordinary_result with check_ordinary in writer::ordinary_claim_checks_due_work_before_the_fence_limit
-    let result = ordinary_write(fence, blank, now, expires);
-    let ghost valid = !blank && lexically_before(encode_utf8(now@), encode_utf8(expires@));
+    let result = ordinary_write(fence, holder, now, expires);
+    let ghost nonblank = exists |i: int| 0 <= i < holder@.len() && !(#[trigger] holder@[i]).is_whitespace();
+    let ghost valid = nonblank && lexically_before(encode_utf8(now@), encode_utf8(expires@));
     assert((result is InvalidLease) == !valid);
     assert((result is Exhausted) == (valid && fence == u64::MAX));
     assert(match result {
@@ -608,7 +610,8 @@ pub fn check_memory_write(effect: WorkspaceEffect<u8, u8, u8, u8>, request: Memo
     } else {
         ordinary.requested_expiry@
     };
-    let ghost valid = !ordinary.blank_holder && lexically_before(encode_utf8(ordinary.now@), encode_utf8(expiry));
+    let ghost nonblank = exists |i: int| 0 <= i < ordinary.holder@.len() && !(#[trigger] ordinary.holder@[i]).is_whitespace();
+    let ghost valid = nonblank && lexically_before(encode_utf8(ordinary.now@), encode_utf8(expiry));
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::InvalidLease)) == !valid); // checks memory_write_result with check_memory_write in writer::memory_writes_keep_the_effect_and_give_work_errors_priority
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::FenceExhausted)) == (valid && ordinary.work_fence == u64::MAX));
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::RevisionExhausted))

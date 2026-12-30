@@ -97,7 +97,6 @@ items = [
     "memory_write::MemoryWriteError::InvalidLease",
     "memory_write::MemoryWriteError::RevisionExhausted",
     "memory_write::MemoryWriteRequest",
-    "memory_write::MemoryWriteRequest::blank_holder",
     "memory_write::MemoryWriteRequest::holder",
     "memory_write::MemoryWriteRequest::now",
     "memory_write::MemoryWriteRequest::numbered_expiry",

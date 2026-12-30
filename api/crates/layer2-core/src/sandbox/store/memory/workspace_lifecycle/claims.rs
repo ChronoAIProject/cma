@@ -89,7 +89,6 @@ impl InMemorySandboxStore {
                 previous_revision: current.revision,
                 work_fence: current.work.next_fence,
                 holder: holder.to_owned(),
-                blank_holder: holder.trim().is_empty(),
                 now,
                 requested_expiry: lease_expires_at,
                 numbered_expiry,

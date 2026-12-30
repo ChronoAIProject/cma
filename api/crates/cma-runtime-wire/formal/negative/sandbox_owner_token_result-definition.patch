@@ -1,6 +1,12 @@
 --- a/src/sandbox_owner_spec.rs
 +++ b/src/sandbox_owner_spec.rs
-@@ -8,3 +8,2 @@
-     valid <==> {
--        &&& token.protocol == OWNER_PROTOCOL_VERSION
-         &&& token.epoch > 0 && token.generation > 0
+@@ -7,3 +7,3 @@
+ pub open spec fn sandbox_owner_token_result(token: SandboxOwnerToken<'_>, valid: bool) -> bool {
+-    valid <==> {
++    !valid ==> !({
+         &&& token.protocol == OWNER_PROTOCOL_VERSION
+@@ -14,3 +14,3 @@
+         &&& owner_text_rule(token.sandbox@, 256, true)
+-    }
++    })
+ }
