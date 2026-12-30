@@ -25,7 +25,6 @@ use reqwest::header::{
 use reqwest::{StatusCode, Url};
 use serde::Serialize;
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024;
 const MAX_OUTPUT_TOKENS: u32 = 1024;
@@ -66,7 +65,7 @@ impl HttpAgentTitleGenerator {
         )
     }
 
-    // formal: blocked — reqwest Url/client construction uses title_client_settings with the trimmed model and supplied timeout and bound | title_client_settings_rule
+    // formal: blocked — reqwest Url/client construction uses title_client_settings and title_connect_timeout_nanos on the exact request timeout | title_connect_timeout_rule
     fn build(
         sandbox_proxy_base_url: &str,
         deployment_model: &str,
@@ -74,15 +73,18 @@ impl HttpAgentTitleGenerator {
         maximum_response_body: usize,
     ) -> Option<Self> {
         let endpoint = title_endpoint(sandbox_proxy_base_url)?;
+        let request_nanos = request_timeout.as_nanos();
         let deployment_model = crate::review_rules::title_client_settings(
             deployment_model.trim(),
-            request_timeout.as_nanos(),
+            request_nanos,
             maximum_response_body,
         )?
         .to_owned();
         let client = cma_kit_http::outgoing::no_redirect_client()
             .retry(reqwest::retry::never())
-            .connect_timeout(CONNECT_TIMEOUT.min(request_timeout))
+            .connect_timeout(Duration::from_nanos(
+                crate::review_rules::title_connect_timeout_nanos(request_nanos),
+            ))
             .timeout(request_timeout)
             .build()
             .ok()?;

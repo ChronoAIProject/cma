@@ -232,9 +232,9 @@ impl SuggestionGenerator for HttpSuggestionGenerator {
     }
 }
 
-// formal: core — Project the complete JSON output and usage without reordering, then materialize the exact qualified values. | suggestion_response_rules::qualify_response
+// formal: core — JSON and f64 parsing supply observations; suggestion_cost_text guards parsing and qualify_response selects the exact response and cost. | suggestion_response_rules::qualify_response
 fn parse_response(value: &Value) -> Option<SuggestionGeneration> {
-    use crate::suggestion_response_rules::{Content, Output, Usage};
+    use crate::suggestion_response_rules::{suggestion_cost_text, Content, Output, Usage};
 
     let output = value["output"].as_array();
     let contents: Vec<Option<Vec<Content<'_>>>> = output
@@ -265,13 +265,8 @@ fn parse_response(value: &Value) -> Option<SuggestionGeneration> {
     let usage = &value["usage"];
     let amount = usage.get("cost").and_then(|cost| cost["amount"].as_str());
     let currency = usage.get("cost").and_then(|cost| cost["currency"].as_str());
-    // The floating-point parser is a JSON boundary. Keep its qualified text
-    // rather than a separate validity bit alongside the original value.
-    let finite_nonnegative_amount = amount.filter(|amount| {
-        amount
-            .parse::<f64>()
-            .is_ok_and(|value| value.is_finite() && value >= 0.0)
-    });
+    let amount = suggestion_cost_text(currency, amount)
+        .and_then(|text| text.parse::<f64>().ok().map(|value| (text, value.to_bits())));
     let qualified = crate::suggestion_response_rules::qualify_response(
         value["status"].as_str(),
         value["error"].is_null(),
@@ -279,7 +274,7 @@ fn parse_response(value: &Value) -> Option<SuggestionGeneration> {
         Usage {
             model: value["model"].as_str(),
             currency,
-            finite_nonnegative_amount,
+            amount,
             input_tokens: usage["input_tokens"].as_u64(),
             cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64(),
             output_tokens: usage["output_tokens"].as_u64(),

@@ -1,5 +1,5 @@
 use cma_sandbox_ops::suggestion_response_rules::{
-    qualify_response, select_message, Content, Output, Usage,
+    qualify_response, select_message, suggestion_cost_text, suggestion_cost_value, Content, Output, Usage,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -24,6 +24,41 @@ pub fn check_suggestion_message_rule(items: &[Output<'_>]) {
     let duplicate = [message, message];
     let refused = select_message(&duplicate);
     assert(refused.is_none());
+}
+
+pub fn check_suggestion_cost_parse_rule() {
+    proof {
+        reveal_strlit("USD");
+        reveal_strlit("EUR");
+        reveal_strlit("1.25");
+        assert("1.25".spec_bytes().len() == 4) by (compute);
+    }
+    let qualified = suggestion_cost_text(Some("USD"), Some("1.25"));
+    assert(qualified == Some("1.25"));
+    let other_currency = suggestion_cost_text(Some("EUR"), Some("1.25"));
+    assert(other_currency.is_none()); // checks suggestion_cost_parse_rule with suggestion_response_rules_client::check_suggestion_cost_parse_rule in suggestion_envelope::suggestion_cost_parse_rule
+    let missing = suggestion_cost_text(Some("USD"), None);
+    assert(missing.is_none());
+}
+
+pub fn check_suggestion_cost_value_rule() {
+    proof {
+        reveal_strlit("USD");
+        reveal_strlit("-1");
+        reveal_strlit("-0.00");
+        reveal_strlit("inf");
+        reveal_strlit("NaN");
+        assert("-1".spec_bytes().len() == 2) by (compute);
+        assert("-0.00".spec_bytes().len() == 5) by (compute);
+    }
+    let negative = suggestion_cost_value(Some("USD"), Some(("-1", 0xbff0_0000_0000_0000)));
+    assert(negative.is_none()); // checks suggestion_cost_value_rule with suggestion_response_rules_client::check_suggestion_cost_value_rule in suggestion_envelope::suggestion_cost_value_rule
+    let negative_zero = suggestion_cost_value(Some("USD"), Some(("-0.00", 0x8000_0000_0000_0000)));
+    assert(negative_zero == Some("-0.00"));
+    let infinity = suggestion_cost_value(Some("USD"), Some(("inf", 0x7ff0_0000_0000_0000)));
+    assert(infinity.is_none());
+    let nan = suggestion_cost_value(Some("USD"), Some(("NaN", 0x7ff8_0000_0000_0000)));
+    assert(nan.is_none());
 }
 
 pub fn check_suggestion_response_rule(
@@ -59,7 +94,7 @@ pub fn check_suggestion_response_rule(
     let usage = Usage {
         model: Some("model"),
         currency: Some("USD"),
-        finite_nonnegative_amount: Some("1.25"),
+        amount: Some(("1.25", 0x3ff4_0000_0000_0000)),
         input_tokens: Some(11),
         cached_input_tokens: Some(2),
         output_tokens: Some(7),

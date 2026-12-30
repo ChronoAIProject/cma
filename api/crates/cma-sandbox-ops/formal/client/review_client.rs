@@ -245,6 +245,17 @@ pub fn check_title_response_text_rule(pieces: &[TitleOutputPiece], direct: &str)
     assert(match preferred { TitleTextSelection::Direct(text) => text@ == direct@, _ => false });
 }
 
+pub fn check_title_connect_timeout_rule(request_nanos: u128) {
+    let selected = title_connect_timeout_nanos(request_nanos);
+    let short = title_connect_timeout_nanos(1_000_000_000);
+    assert(short == 1_000_000_000); // checks title_connect_timeout_rule with review_client::check_title_connect_timeout_rule in title_connect_timeout_rule
+    let equal = title_connect_timeout_nanos(3_000_000_000);
+    assert(equal == 3_000_000_000);
+    let long = title_connect_timeout_nanos(5_000_000_000);
+    assert(long == 3_000_000_000);
+    assert(selected as int <= request_nanos && selected <= 3_000_000_000);
+}
+
 pub fn check_title_client_settings_rule(model: &str)
     requires model@.len() > 0,
 {

@@ -36,7 +36,7 @@ pub struct Output<'a> {
 pub struct Usage<'a> {
     pub model: Option<&'a str>,
     pub currency: Option<&'a str>,
-    pub finite_nonnegative_amount: Option<&'a str>,
+    pub amount: Option<(&'a str, u64)>,
     pub input_tokens: Option<u64>,
     pub cached_input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
@@ -106,6 +106,37 @@ pub fn select_message(items: &[Output<'_>]) -> Option<usize> {
     selected
 }
 
+// Rule — Parse only an existing amount of at most 32 UTF-8 bytes in USD.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_cost_parse_rule(currency, amount, result)))]
+pub fn suggestion_cost_text<'a>(currency: Option<&str>, amount: Option<&'a str>) -> Option<&'a str> {
+    proof! { reveal_strlit("USD"); }
+    let amount = amount?;
+    if currency == Some("USD") && amount.as_bytes().len() <= 32 {
+        Some(amount)
+    } else {
+        None
+    }
+}
+
+// Rule — Keep the exact amount text only when its binary64 value is finite and nonnegative.
+// IEEE 754 binary64 uses bit 63 for sign, bits 62..52 for exponent, and bits 51..0 for fraction.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_cost_value_rule(currency, observation, result)))]
+pub fn suggestion_cost_value<'a>(
+    currency: Option<&str>,
+    observation: Option<(&'a str, u64)>,
+) -> Option<&'a str> {
+    let (text, bits) = observation?;
+    let text = suggestion_cost_text(currency, Some(text))?;
+    let nonnegative_finite = bits < 0x7ff0_0000_0000_0000;
+    let negative_zero = bits == 0x8000_0000_0000_0000;
+    if nonnegative_finite || negative_zero {
+        Some(text)
+    } else {
+        None
+    }
+}
+
 /// Admit one completed response and carry the exact qualified text and usage.
 #[allow(clippy::needless_as_bytes)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_response_rule(status, error_null, items, usage, result)))]
@@ -152,12 +183,7 @@ pub fn qualify_response<'a>(
         Some(model) if model.as_bytes().len() <= 128 => Some(model),
         _ => None,
     };
-    let cost = match usage.finite_nonnegative_amount {
-        Some(amount) if usage.currency == Some("USD") && amount.as_bytes().len() <= 32 => {
-            Some(amount)
-        }
-        _ => None,
-    };
+    let cost = suggestion_cost_value(usage.currency, usage.amount);
     proof! { assert(candidate(items@, selected)); }
     Some(Generation {
         text,

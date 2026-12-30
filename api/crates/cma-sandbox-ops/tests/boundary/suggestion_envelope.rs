@@ -156,3 +156,40 @@ async fn suggestion_response_preserves_text_usage_and_rejects_bad_envelopes() {
         ));
     }
 }
+
+#[test]
+fn suggestion_cost_parse_rule() {
+    use cma_sandbox_ops::suggestion_response_rules::suggestion_cost_text;
+
+    let exact = "0".repeat(32);
+    let too_long = "0".repeat(33);
+    assert_eq!(suggestion_cost_text(Some("USD"), Some(&exact)), Some(exact.as_str()));
+    assert_eq!(suggestion_cost_text(Some("USD"), Some(&too_long)), None);
+    assert_eq!(suggestion_cost_text(Some("EUR"), Some(&exact)), None);
+    assert_eq!(suggestion_cost_text(Some("usd"), Some(&exact)), None);
+    assert_eq!(suggestion_cost_text(Some("USD"), None), None);
+}
+
+#[tokio::test]
+async fn suggestion_cost_value_rule() {
+    for (amount, expected) in [
+        ("-0.00", Some("-0.00")),
+        ("+0.00", Some("+0.00")),
+        ("4.94e-324", Some("4.94e-324")),
+        ("-4.94e-324", None),
+        ("1.7976931348623157e308", Some("1.7976931348623157e308")),
+        ("-1", None),
+        ("inf", None),
+        ("-inf", None),
+        ("NaN", None),
+        ("not a number", None),
+    ] {
+        let mut envelope = response(vec![message("selected")]);
+        envelope["usage"]["cost"]["amount"] = json!(amount);
+        let observed = generate(envelope).await.unwrap().usage.cost;
+        assert_eq!(observed.as_ref().map(|cost| cost.amount.as_str()), expected);
+        if let Some(cost) = observed {
+            assert_eq!(cost.currency, "USD");
+        }
+    }
+}

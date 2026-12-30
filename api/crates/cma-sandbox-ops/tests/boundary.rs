@@ -1018,6 +1018,19 @@ fn public_model_endpoint_refusals() {
 }
 
 #[test]
+fn title_connect_timeout_rule() {
+    use cma_sandbox_ops::review_rules::title_connect_timeout_nanos;
+
+    assert_eq!(title_connect_timeout_nanos(0), 0);
+    assert_eq!(title_connect_timeout_nanos(1_000_000_000), 1_000_000_000);
+    assert_eq!(title_connect_timeout_nanos(2_999_999_999), 2_999_999_999);
+    assert_eq!(title_connect_timeout_nanos(3_000_000_000), 3_000_000_000);
+    assert_eq!(title_connect_timeout_nanos(3_000_000_001), 3_000_000_000);
+    assert_eq!(title_connect_timeout_nanos(5_000_000_000), 3_000_000_000);
+    assert_eq!(title_connect_timeout_nanos(u128::MAX), 3_000_000_000);
+}
+
+#[test]
 fn title_client_settings_rule() {
     use cma_sandbox_ops::review_rules::title_client_settings;
     assert_eq!(title_client_settings("fixture", 1, 1), Some("fixture"));

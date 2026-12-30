@@ -596,6 +596,12 @@ pub fn title_client_settings(model: &str, timeout_nanos: u128, cap: usize) -> Op
     }
 }
 
+// Rule — The title connection shares the request deadline up to a three-second connect cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_connect_timeout_rule(request_nanos, result)))]
+pub fn title_connect_timeout_nanos(request_nanos: u128) -> u64 {
+    request_nanos.min(3_000_000_000) as u64
+}
+
 // Rule — Freeze a title request only when its trimmed model is nonempty and equals the deployment model.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_request_model_rule(requested, deployed, result)))]
 pub fn title_request_model(requested: &str, deployed: &str) -> bool {

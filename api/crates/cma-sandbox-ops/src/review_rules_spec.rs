@@ -182,6 +182,11 @@ pub open spec fn title_client_settings_rule(model: &str, timeout_nanos: u128, ca
     result.is_some() == usable && (usable ==> result.unwrap()@ == model@)
 }
 
+pub open spec fn title_connect_timeout_rule(request_nanos: u128, result: u64) -> bool {
+    result as int <= request_nanos as int && result <= 3_000_000_000
+        && (result as int == request_nanos as int || result == 3_000_000_000)
+}
+
 pub open spec fn title_request_model_rule(requested: &str, deployed: &str, result: bool) -> bool {
     result == (requested@.len() > 0 && requested@ == deployed@)
 }
