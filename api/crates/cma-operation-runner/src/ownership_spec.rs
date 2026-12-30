@@ -114,7 +114,14 @@ pub open spec fn acquisition_publication_result<Deadline>(
                 AcquisitionRefusal::DependencyHeld => 6,
                 AcquisitionRefusal::HeartbeatSkipped => 7,
             };
-            !evidence[gate] && (forall|i: int| 0 <= i < gate ==> #[trigger] evidence[i])
+            &&& !evidence[gate]
+            &&& (gate >= 1 ==> evidence[0])
+            &&& (gate >= 2 ==> evidence[1])
+            &&& (gate >= 3 ==> evidence[2])
+            &&& (gate >= 4 ==> evidence[3])
+            &&& (gate >= 5 ==> evidence[4])
+            &&& (gate >= 6 ==> evidence[5])
+            &&& (gate >= 7 ==> evidence[6])
         }
     }
 }
