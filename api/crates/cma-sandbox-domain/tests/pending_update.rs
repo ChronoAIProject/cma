@@ -7,7 +7,7 @@ fn pending_target_uses_the_exact_image_and_field_error() {
     assert_eq!(pin.as_str(), target);
     assert_eq!(String::from(pin), target);
     assert_eq!(
-        PendingFollowupUpdate::try_from("registry.example/runtime:latest".into()),
+        PendingFollowupUpdate::try_from("registry.example/runtime:latest".to_owned()),
         Err(SandboxModelError::InvalidValue {
             field: "sandbox.pending_followup_update",
         })
