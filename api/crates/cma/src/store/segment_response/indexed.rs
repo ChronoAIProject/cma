@@ -17,7 +17,6 @@ use mongodb::{
 };
 
 mod output;
-#[path = "../../../../cma-core-store/src/segment_source_points.rs"]
 mod points;
 mod turn;
 
@@ -219,26 +218,25 @@ impl AgentOutputReader for Reader<'_> {
             .map(str::to_owned)
             .ok_or_else(checkpoint_error)
     }
+    // formal: core — Read only the bounded points within the captured index interval. | segment_source_points::rules::point_page
     async fn source_page(
         &mut self,
         after: u64,
         limit: u16,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         let index = self.metadata.index.as_ref().ok_or_else(corrupt)?;
-        if limit == 0
-            || usize::from(limit) > OUTPUT_PAGE_POINTS
-            || after < index.turn_sequence.saturating_sub(1)
-            || after > index.through_sequence
-        {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let end = index
-            .through_sequence
-            .min(after.saturating_add(u64::from(limit)));
-        if end == after {
-            return Ok(vec![]);
-        }
-        let sequences: Vec<_> = (after + 1..=end).collect();
+        use cma_core_store::segment_source_points::rules::{point_page, PointPage};
+        let sequences: Vec<_> = match point_page(
+            index.turn_sequence,
+            index.through_sequence,
+            after,
+            limit,
+            OUTPUT_PAGE_POINTS,
+        ) {
+            PointPage::Invalid => return Err(SandboxStoreError::InvalidPage),
+            PointPage::Exhausted => return Ok(vec![]),
+            PointPage::Read { first, last } => (first..=last).collect(),
+        };
         self.source_points(&sequences).await
     }
 }
