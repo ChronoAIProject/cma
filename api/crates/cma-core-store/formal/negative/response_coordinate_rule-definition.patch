@@ -1,0 +1,7 @@
+--- a/src/segment_response_boundary/rules_spec.rs
++++ b/src/segment_response_boundary/rules_spec.rs
+@@ -16,3 +16,3 @@
+     ) -> bool {
+-        let inside = observed.is_some() && turn as int < observed.unwrap() as int
++        let inside = observed.is_some() && turn as int <= observed.unwrap() as int
+             && observed.unwrap() as int <= through as int;

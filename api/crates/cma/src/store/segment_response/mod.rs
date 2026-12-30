@@ -19,7 +19,6 @@ const MAX_ENTRIES: u64 = 200;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 mod advance;
-#[path = "../../../cma-core-store/src/segment_response_boundary.rs"]
 mod boundary;
 mod indexed;
 mod suffix;

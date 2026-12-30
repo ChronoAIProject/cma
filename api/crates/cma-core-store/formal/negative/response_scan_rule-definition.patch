@@ -1,0 +1,7 @@
+--- a/src/segment_response_boundary/rules_spec.rs
++++ b/src/segment_response_boundary/rules_spec.rs
+@@ -5,3 +5,3 @@
+             BoundaryScan::Exhausted => turn == through,
+-            BoundaryScan::TurnOutsideBson => turn != through && turn as int > maximum,
++            BoundaryScan::TurnOutsideBson => turn != through && turn as int > maximum && through as int <= maximum,
+             BoundaryScan::BoundaryOutsideBson =>
