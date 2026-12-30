@@ -108,7 +108,7 @@ pub fn positive_decimal_at(bytes: &[u8], offset: usize) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !matches!(byte, b'0'..=b'9') {
+        if !byte.is_ascii_digit() {
             return false;
         }
         let next = value * 10 + u128::from(byte - b'0');
