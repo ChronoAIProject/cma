@@ -18,6 +18,7 @@ use super::{
 const MAX_ENTRIES: u64 = 200;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
+#[path = "../../../cma-core-store/src/segment_response_advance.rs"]
 mod advance;
 mod boundary;
 mod indexed;
