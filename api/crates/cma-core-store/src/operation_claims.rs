@@ -62,7 +62,7 @@ impl CoreStore {
         Ok(document)
     }
 
-    // formal: open — Reserve with the existing expiry, fingerprint, outcome and recovery precedence. | operation_claims::agreement::mongo_operation_ledger_agreement
+    // formal: open — Reserve with the existing expiry, fingerprint, outcome and recovery precedence. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
     async fn reserve_with_expiry(
         &self,
         claim: &OperationClaim,
@@ -159,7 +159,7 @@ impl OperationStore for CoreStore {
         self.reserve_with_expiry(claim).await
     }
 
-    // formal: open — Publish once and accept a replay only for the same owner, fingerprint and bytes. | operation_claims::agreement::mongo_operation_ledger_agreement
+    // formal: open — Publish once and accept a replay only for the same owner, fingerprint and bytes. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
         let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
@@ -324,7 +324,5 @@ fn is_duplicate_key(error: &Error) -> bool {
     )
 }
 
-#[cfg(test)]
-mod agreement;
 #[cfg(test)]
 mod tests;

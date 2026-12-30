@@ -73,3 +73,6 @@ fn recovery_fence_requires_the_exact_unfinished_expired_lease() {
     assert_eq!(filter.get("outcome"), Some(&Bson::Null));
     assert!(filter.contains_key("$or"));
 }
+
+#[path = "agreement.rs"]
+mod agreement;
