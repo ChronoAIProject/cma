@@ -30,7 +30,14 @@ fn ready_retains_only_the_exact_open_acknowledgement() {
         },
     );
     let verify = |target: &QuiescenceTarget, reply: &OpenAgentCompleteResponse| {
-        startup_open_ready_from_response(target, "original-open", &expected, reply, "pinned-digest", 17)
+        startup_open_ready_from_response(
+            target,
+            "original-open",
+            &expected,
+            reply,
+            "pinned-digest",
+            17,
+        )
     };
     assert_eq!(
         verify(&target, &reply),
@@ -52,15 +59,16 @@ fn ready_retains_only_the_exact_open_acknowledgement() {
         foreign.authority_fence = fence;
         assert_eq!(verify(&target, &foreign), None);
     }
-    for change in [
-        (|receipt: &mut OpenAgentCompleteReceipt| receipt.rt_op_id = "other-open".into()) as fn(_),
+    let changes: [fn(&mut OpenAgentCompleteReceipt); 7] = [
+        |receipt| receipt.rt_op_id = "other-open".into(),
         |receipt| receipt.resources.agent_id = AgentSlot("other-agent".into()),
         |receipt| receipt.resources.worktree_path = "/other-tree".into(),
         |receipt| receipt.resources.branch = "other-branch".into(),
         |receipt| receipt.resources.base_commit = "other-base".into(),
         |receipt| receipt.resources.home = "/other-home".into(),
         |receipt| receipt.conversation_id = ConversationId::new("café "),
-    ] {
+    ];
+    for change in changes {
         let mut foreign = reply.clone();
         change(&mut foreign.receipt);
         assert_eq!(verify(&target, &foreign), None);

@@ -110,6 +110,24 @@ impl OpenAgentCompleteReceipt {
 
 /// Original authority and receipt observations from one completed Agent Open reply.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct OpenAgentCompleteReplyEvidence<'a> {
+    pub authority_fence: u64,
+    pub receipt: OpenAgentCompleteEvidence<'a>,
+}
+
+/// Borrow the authority and receipt fields from the same reply.
+// formal: no decision — Project the original reply fence and borrow its receipt fields.
+pub fn open_completion_evidence(
+    response: &OpenAgentCompleteResponse,
+) -> OpenAgentCompleteReplyEvidence<'_> {
+    let (authority_fence, receipt) = response.reply_evidence().parts();
+    OpenAgentCompleteReplyEvidence {
+        authority_fence,
+        receipt: receipt.evidence(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
