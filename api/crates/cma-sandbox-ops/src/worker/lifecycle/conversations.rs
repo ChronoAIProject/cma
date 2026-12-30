@@ -43,11 +43,11 @@ impl DispatchedRetainedReopen {
 }
 
 impl RetainedReopenBatch {
-    // formal: blocked — Bind the dispatch to the handle and exact serialized payload. | serde_json::to_vec and sha2::Sha256 | Include provenance, request and positions in order. The dispatch comparison is proved by reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
+    // formal: blocked — Bind the dispatch to the handle and exact serialized payload. | serde_json::to_vec and sha2::Sha256 | Include provenance, request and positions in order. The dispatch comparison is proved by reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
     pub fn dispatch_identity(&self, runtime: &RuntimeHandle) -> Result<RetainedReopenDispatch> {
         let request = self.request();
         let payload = serde_json::to_vec(&(&request.provenance, &request.request, &self.positions))
@@ -128,11 +128,11 @@ impl RetainedReopenBatch {
         })
     }
 
-    // formal: blocked — Check the recorded dispatch against the current request. | serde_json::to_vec and sha2::Sha256 in dispatch_identity | Compare the exact handle and digest with reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
+    // formal: blocked — Check the recorded dispatch against the current request. | serde_json::to_vec and sha2::Sha256 in dispatch_identity | Compare the exact handle and digest with reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
     pub(super) fn require_dispatch(
         &self,
         runtime: &RuntimeHandle,

@@ -59,11 +59,11 @@ impl DispatchedRetainedReopen {
     /// The caller reads custody and children in the same guarded session that
     /// publishes the outcome. The successful runtime receipt covers its exact
     /// requested tombstones, including paths superseded by other incarnations.
-    // formal: blocked — Bind the receipt to the current handle and every paused participant. | legacy Agent, receipt types and BTreeMap lookup | The proved handle, custody, participant and position rules precede construction of the verified receipt. | retained_publication_preserves_the_original_conversation_and_output_position
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
+    // formal: blocked — Bind the receipt to the current handle and every paused participant. | legacy Agent, receipt types and BTreeMap lookup | The proved handle, custody, participant and position rules precede construction of the verified receipt. | retained_publication_preserves_the_original_conversation_and_output_position
     pub fn verify_publication(
         self,
         authority: &ReopenAuthority<'_>,

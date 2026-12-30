@@ -106,11 +106,11 @@ pub struct RetainedReopenBatch {
 }
 
 impl RetainedReopenBatch {
-    // formal: blocked — Construct the original retained batch and its Agent positions. | legacy Agent, wire DTOs, DeterministicKeyTree and slice sort_by | The proved admission, action, origin and slot checks precede payload construction. | retained_reopen_retries_the_admitted_key_across_takeover
     #[expect(
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
+    // formal: blocked — Construct the original retained batch and its Agent positions. | legacy Agent, wire DTOs, DeterministicKeyTree and slice sort_by | The proved admission, action, origin and slot checks precede payload construction. | retained_reopen_retries_the_admitted_key_across_takeover
     pub fn new(
         authority: ReopenAuthority<'_>,
         credential: CredentialPlan,
