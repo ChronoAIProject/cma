@@ -24,7 +24,6 @@ mod legal_terms;
 use cma_agent_manager::config::admission_log;
 pub(crate) use control_admission::ControlAdmissionConfig;
 pub(crate) use creation_outcomes::CreationOutcomesConfig;
-mod anonymous_public;
 mod auth_mode;
 mod debug;
 use cma_agent_manager::config::global_admission;
@@ -35,10 +34,10 @@ pub(crate) mod guild_service;
 use cma_agent_manager::config::http_connections;
 pub(crate) mod identity_events;
 pub(crate) use access_migration::{parse as parse_agent_access_migration, AgentAccessMigration};
-#[cfg(test)]
-pub(crate) use anonymous_public::AnonymousPublicConfig;
 use cma_agent_manager::config::provider_tool_relay;
 use cma_agent_manager::config::public_owner_sandbox_limit;
+#[cfg(test)]
+pub(crate) use cma_agent_manager::config::AnonymousPublicConfig;
 pub(crate) use provider_tool_relay::ProviderToolRelay;
 mod agent_manager;
 mod agent_sandbox;
@@ -50,9 +49,7 @@ mod nyxid;
 use cma_agent_manager::config::oauth_resource;
 mod profiles;
 use cma_agent_manager::config::public_streams;
-mod rate_default_lease;
-mod rate_limits;
-pub use rate_limits::RateLimitConfig;
+pub use cma_agent_manager::config::RateLimitConfig;
 mod inspection_refusal;
 pub(crate) use inspection_refusal::InspectionRefusalControl;
 mod relay_capacity;
@@ -108,7 +105,6 @@ pub(crate) const REQUIRED_BASELINE_SERVICES: &[&str] = &["chrono-llm-public", "o
 const DEFAULT_BASELINE_SERVICES: &str = "chrono-llm-public,ornn-api";
 const DEFAULT_TRUSTED_PROXY_HOPS: usize = 1;
 const MAX_TRUSTED_PROXY_HOPS: usize = 16;
-const MINIMUM_HEALTH_REQUESTS_PER_MINUTE: u32 = 30;
 
 /// TCP peers allowed to provide the load balancer's client-address chain.
 #[derive(Debug, Clone, PartialEq, Eq)]

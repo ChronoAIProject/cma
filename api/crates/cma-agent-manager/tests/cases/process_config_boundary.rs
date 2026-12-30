@@ -207,3 +207,37 @@ fn endpoint_settings_require_their_existing_destinations() {
         );
     }
 }
+
+#[test]
+fn rate_limits_keep_defaults_bounds_and_refusal_order() {
+    use cma_agent_manager::config::RateLimitConfig;
+
+    let defaults = RateLimitConfig::from_lookup(&mut lookup(&[])).unwrap();
+    assert_eq!(defaults.admission_per_minute.get(), 6000);
+    assert_eq!(defaults.health_per_minute.get(), 120);
+    assert_eq!(defaults.default_per_minute.get(), 600);
+    assert_eq!(defaults.create_per_minute.get(), 10);
+    assert_eq!(defaults.input_per_minute.get(), 120);
+    assert_eq!(defaults.control_per_minute.get(), 120);
+    assert!(!defaults.default_lease_enabled);
+    assert!(!defaults.anonymous_public.enabled);
+    assert_eq!(defaults.anonymous_public.per_minute.get(), 1200);
+    assert_eq!(defaults.anonymous_public.concurrency.get(), 16);
+
+    let health = "CHRONO_SERVER_RATE_HEALTH_PER_MINUTE";
+    let minimum = RateLimitConfig::from_lookup(&mut lookup(&[(health, "30")])).unwrap();
+    assert_eq!(minimum.health_per_minute.get(), 30);
+    assert_eq!(
+        RateLimitConfig::from_lookup(&mut lookup(&[(health, "29")])).unwrap_err(),
+        "CHRONO_SERVER_RATE_HEALTH_PER_MINUTE must be between 30 and 4294967295",
+    );
+    let invalid = [
+        ("CHRONO_SERVER_RATE_DEFAULT_LEASE_ENABLED", "TRUE"),
+        ("CHRONO_SERVER_RATE_ANONYMOUS_PUBLIC_ENABLED", "1"),
+        (health, "29"),
+    ];
+    assert_eq!(
+        RateLimitConfig::from_lookup(&mut lookup(&invalid)).unwrap_err(),
+        "CHRONO_SERVER_RATE_DEFAULT_LEASE_ENABLED must be true or false",
+    );
+}

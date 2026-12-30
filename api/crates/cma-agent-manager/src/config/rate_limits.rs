@@ -2,8 +2,12 @@ use std::num::NonZeroU32;
 
 use super::{
     anonymous_public::{self, AnonymousPublicConfig},
-    positive_u32, rate_default_lease, MINIMUM_HEALTH_REQUESTS_PER_MINUTE,
+    config_validation::positive_u32,
+    rate_default_lease,
 };
+use crate::feature_validation::strict_switch;
+
+const MINIMUM_HEALTH_REQUESTS_PER_MINUTE: u32 = 30;
 
 /// Per-key request budgets enforced by this process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,28 +25,23 @@ pub struct RateLimitConfig {
 }
 
 impl RateLimitConfig {
-    pub(super) fn from_lookup(
+    // formal: blocked — Read each setting in its original order and construct the bounded nonzero rates. | process_config_boundary::rate_limits_keep_defaults_bounds_and_refusal_order
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         Ok(Self {
             default_lease_enabled: rate_default_lease::enabled(lookup)?,
             anonymous_public: anonymous_public::from_lookup(lookup)?,
-            control_tier_enabled: match lookup("CHRONO_SERVER_RATE_CONTROL_ENABLED")?.as_deref() {
-                None | Some("false") => false,
-                Some("true") => true,
-                _ => return Err("CHRONO_SERVER_RATE_CONTROL_ENABLED must be true or false".into()),
-            },
-            response_input_tier_enabled: match lookup("CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED")?
-                .as_deref()
-            {
-                None | Some("false") => false,
-                Some("true") => true,
-                _ => {
-                    return Err(
-                        "CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED must be true or false".into(),
-                    )
-                }
-            },
+            control_tier_enabled: strict_switch(
+                lookup("CHRONO_SERVER_RATE_CONTROL_ENABLED")?.as_deref(),
+                false,
+            )
+            .ok_or("CHRONO_SERVER_RATE_CONTROL_ENABLED must be true or false")?,
+            response_input_tier_enabled: strict_switch(
+                lookup("CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED")?.as_deref(),
+                false,
+            )
+            .ok_or("CHRONO_SERVER_RATE_RESPONSE_INPUT_ENABLED must be true or false")?,
             admission_per_minute: positive_u32(
                 lookup,
                 "CHRONO_SERVER_RATE_ADMISSION_PER_MINUTE",

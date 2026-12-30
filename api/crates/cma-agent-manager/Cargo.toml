@@ -403,6 +403,41 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read the Agent Manager request rate limits and anonymous public budgets."
+items = [
+    "config::AnonymousPublicConfig",
+    "config::AnonymousPublicConfig::concurrency",
+    "config::AnonymousPublicConfig::enabled",
+    "config::AnonymousPublicConfig::per_minute",
+    "config::RateLimitConfig",
+    "config::RateLimitConfig::admission_per_minute",
+    "config::RateLimitConfig::anonymous_public",
+    "config::RateLimitConfig::control_per_minute",
+    "config::RateLimitConfig::control_tier_enabled",
+    "config::RateLimitConfig::create_per_minute",
+    "config::RateLimitConfig::default_lease_enabled",
+    "config::RateLimitConfig::default_per_minute",
+    "config::RateLimitConfig::from_lookup",
+    "config::RateLimitConfig::health_per_minute",
+    "config::RateLimitConfig::input_per_minute",
+    "config::RateLimitConfig::response_input_tier_enabled",
+    "config::rate_limits",
+    "config::rate_limits::RateLimitConfig",
+    "config::rate_limits::RateLimitConfig::admission_per_minute",
+    "config::rate_limits::RateLimitConfig::anonymous_public",
+    "config::rate_limits::RateLimitConfig::control_per_minute",
+    "config::rate_limits::RateLimitConfig::control_tier_enabled",
+    "config::rate_limits::RateLimitConfig::create_per_minute",
+    "config::rate_limits::RateLimitConfig::default_lease_enabled",
+    "config::rate_limits::RateLimitConfig::default_per_minute",
+    "config::rate_limits::RateLimitConfig::from_lookup",
+    "config::rate_limits::RateLimitConfig::health_per_minute",
+    "config::rate_limits::RateLimitConfig::input_per_minute",
+    "config::rate_limits::RateLimitConfig::response_input_tier_enabled",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Load and resolve operator-owned runtime migration evidence."
 items = [
     "config::runtime_migration",

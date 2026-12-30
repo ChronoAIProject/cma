@@ -1,24 +1,24 @@
 use std::num::NonZeroU32;
 
-use super::positive_u32;
+use super::config_validation::positive_u32;
+use crate::feature_validation::strict_switch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct AnonymousPublicConfig {
-    pub(crate) enabled: bool,
-    pub(crate) per_minute: NonZeroU32,
-    pub(crate) concurrency: NonZeroU32,
+pub struct AnonymousPublicConfig {
+    pub enabled: bool,
+    pub per_minute: NonZeroU32,
+    pub concurrency: NonZeroU32,
 }
 
+// formal: core — Apply the existing exact boolean rule and the shared bounds of the numeric reader. | feature_validation::strict_switch
 pub(crate) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<AnonymousPublicConfig, String> {
-    let enabled = match lookup("CHRONO_SERVER_RATE_ANONYMOUS_PUBLIC_ENABLED")?.as_deref() {
-        None | Some("false") => false,
-        Some("true") => true,
-        _ => {
-            return Err("CHRONO_SERVER_RATE_ANONYMOUS_PUBLIC_ENABLED must be true or false".into())
-        }
-    };
+    let enabled = strict_switch(
+        lookup("CHRONO_SERVER_RATE_ANONYMOUS_PUBLIC_ENABLED")?.as_deref(),
+        false,
+    )
+    .ok_or("CHRONO_SERVER_RATE_ANONYMOUS_PUBLIC_ENABLED must be true or false")?;
     Ok(AnonymousPublicConfig {
         enabled,
         per_minute: positive_u32(
