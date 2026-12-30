@@ -4,7 +4,7 @@ use crate::process_config_decision::{
     admission_cohort_count_valid, process_token_valid, TokenKind,
 };
 
-// formal: blocked — Read and split the configured cohort, then use an ordered set for typed IDs and duplicate rejection. | process_config_boundary::process_tokens_keep_their_setting_specific_grammar
+// formal: open — Duplicate refusal and lexical output order need a contract over the Agent ID sequence. | process_config_boundary::process_tokens_keep_their_setting_specific_grammar
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Vec<layer2_core::AgentId>, String> {

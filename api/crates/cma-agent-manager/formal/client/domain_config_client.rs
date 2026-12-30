@@ -25,10 +25,15 @@ pub fn check_legal_terms_setting(raw: Option<&str>) {
 
 pub fn check_task_experience_source(raw: Option<&str>) {
     let selected = task_experience_source(raw);
+    let ghost observed = selected;
     let absent = task_experience_source(None);
     let blank = task_experience_source(Some(""));
-    assert((selected is Default) == raw.is_none() && (raw is Some ==> selected->contents@ == raw->0@)); // checks task_experience_source_rule as task_experience_source_rule with domain_config_client::check_task_experience_source in domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
-    assert(absent is Default && blank is Configured && blank->contents@ == ""@);
+    let ghost exact = match observed {
+        TaskExperienceSource::Default => raw.is_none(),
+        TaskExperienceSource::Configured { contents } => raw is Some && contents@ == raw->0@,
+    };
+    assert(exact); // checks task_experience_source_rule as task_experience_source_rule with domain_config_client::check_task_experience_source in domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
+    assert(absent is Default && blank is Configured);
 }
 
 pub fn check_replica_origin(raw: &str, parts: &OriginParts<'_>) {

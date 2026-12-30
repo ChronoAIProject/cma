@@ -15,7 +15,7 @@ pub struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
-    // formal: blocked — Read the transport settings, enforce the proved address pairing, and parse URLs before serving production callers. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    // formal: open — The public API fallback and its exact trailing-slash handling still need a contract. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -87,7 +87,7 @@ fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
     values.into_iter().map(validate_public_api_url).collect()
 }
 
-// formal: blocked — Parse a URL and compare it to its canonical serialization before applying the API path grammar. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: open — The plain-data scheme, loopback, length and canonical URL checks need a contract around gateway_api_path_valid. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 fn validate_public_api_url(value: &str) -> Result<String, String> {
     let key = "CHRONO_CMAEG_PUBLIC_API_URL";
     let url =

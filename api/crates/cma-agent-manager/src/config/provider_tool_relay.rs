@@ -24,7 +24,7 @@ impl ProviderToolRelay {
     }
 }
 
-// formal: blocked — Decode the binding list and parse URL components before applying the proved route policy, then sort and deduplicate. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: open — The input-presence check and sorted unique binding projection need contracts in addition to relay_endpoints_valid and relay_bindings_valid. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     public_origin: &str,
