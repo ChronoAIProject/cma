@@ -77,3 +77,5 @@ include!("removal_client.rs");
 include!("fenced_timeout_client.rs");
 
 include!("ownership_client.rs");
+
+include!("receiver_maintenance_client.rs");

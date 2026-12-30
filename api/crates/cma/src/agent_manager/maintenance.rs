@@ -1,35 +1,19 @@
 use super::*;
+use cma_operation_runner::receiver_maintenance::{
+    receiver_maintenance_plan, ReceiverMaintenancePlan, ReceiverMaintenanceStep,
+};
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReceiverMaintenanceStep {
-    ServiceRetirements,
-    PollAcquisitions,
-    RetireInactive,
-    RetryContained,
-    ClearCompletedTimings,
-    RecoverUnconfirmed,
-    MaintainHandoffs,
-}
 
 // formal: blocked — Await each maintenance action and propagate the first error. | receiver_maintenance_awaits_steps_in_order
 async fn run_receiver_maintenance(
     contains_failures: bool,
     mut perform: impl AsyncFnMut(ReceiverMaintenanceStep) -> Result<(), OwnershipError>,
 ) -> Result<(), OwnershipError> {
-    use ReceiverMaintenanceStep::*;
-
-    if contains_failures {
-        return perform(ServiceRetirements).await;
-    }
-    for step in [
-        PollAcquisitions,
-        RetireInactive,
-        RetryContained,
-        ClearCompletedTimings,
-        RecoverUnconfirmed,
-        MaintainHandoffs,
-    ] {
+    let steps = match receiver_maintenance_plan(contains_failures) {
+        ReceiverMaintenancePlan::Contained(step) => return perform(step).await,
+        ReceiverMaintenancePlan::Legacy(steps) => steps,
+    };
+    for step in steps {
         perform(step).await?;
     }
     Ok(())

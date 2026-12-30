@@ -305,6 +305,27 @@ items = [
     "ownership::successor_observation",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the receiver maintenance actions for the selected ownership policy."
+items = [
+    "receiver_maintenance",
+    "receiver_maintenance::ReceiverMaintenancePlan",
+    "receiver_maintenance::ReceiverMaintenancePlan::Contained",
+    "receiver_maintenance::ReceiverMaintenancePlan::Contained::0",
+    "receiver_maintenance::ReceiverMaintenancePlan::Legacy",
+    "receiver_maintenance::ReceiverMaintenancePlan::Legacy::0",
+    "receiver_maintenance::ReceiverMaintenanceStep",
+    "receiver_maintenance::ReceiverMaintenanceStep::ClearCompletedTimings",
+    "receiver_maintenance::ReceiverMaintenanceStep::MaintainHandoffs",
+    "receiver_maintenance::ReceiverMaintenanceStep::PollAcquisitions",
+    "receiver_maintenance::ReceiverMaintenanceStep::RecoverUnconfirmed",
+    "receiver_maintenance::ReceiverMaintenanceStep::RetireInactive",
+    "receiver_maintenance::ReceiverMaintenanceStep::RetryContained",
+    "receiver_maintenance::ReceiverMaintenanceStep::ServiceRetirements",
+    "receiver_maintenance::receiver_maintenance_plan",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."

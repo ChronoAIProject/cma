@@ -6,5 +6,6 @@ pub mod claim;
 
 pub mod fenced_timeout;
 pub mod ownership;
+pub mod receiver_maintenance;
 pub mod removal;
 pub mod workspace;
