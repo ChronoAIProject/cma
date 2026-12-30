@@ -131,10 +131,19 @@ async fn cleanup_watch_requires_affirmative_pod_absence() {
             "annotations": {"k8s.io/initial-events-end": "true"}}}})
     };
     let events = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let live_parent = Arc::new(Mutex::new(None::<Value>));
     let service = tower::service_fn({
         let events = Arc::clone(&events);
+        let live_parent = Arc::clone(&live_parent);
+        let parent_path =
+            format!("/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes/{orphan}");
         move |request: Request<Body>| {
             let events = Arc::clone(&events);
+            let parent = if request.uri().path() == parent_path {
+                live_parent.lock().unwrap().clone()
+            } else {
+                None
+            };
             async move {
                 assert_eq!(request.method(), http::Method::GET);
                 let (status, payload) = if request.uri().path() == "/api/v1/namespaces/test/pods" {
@@ -150,6 +159,8 @@ async fn cleanup_watch_requires_affirmative_pod_absence() {
                         .map(|row| format!("{row}\n"))
                         .collect::<String>();
                     (200, payload)
+                } else if let Some(parent) = parent {
+                    (200, parent.to_string())
                 } else {
                     (
                         404,
@@ -196,7 +207,7 @@ async fn cleanup_watch_requires_affirmative_pod_absence() {
             vec![short_suffix, end("41")],
             Some("native Pod parent finality remains uncertain"),
         ),
-        (vec![unrelated, end("41")], None),
+        (vec![unrelated.clone(), end("41")], None),
     ] {
         *events.lock().unwrap() = rows;
         match refusal {
@@ -207,6 +218,42 @@ async fn cleanup_watch_requires_affirmative_pod_absence() {
             None => sandbox.warm_pools().cleanup(&plan).await.unwrap(),
         }
     }
+
+    *events.lock().unwrap() = vec![unrelated, end("41")];
+    let parent = json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox",
+    "metadata": {"namespace": "test", "name": orphan, "uid": "foreign-member-uid",
+        "ownerReferences": [{"apiVersion": CLAIM_API, "kind": "SandboxWarmPool", "controller": true,
+            "name": "other-pool", "uid": "other-pool-uid"}]
+    }});
+    for (path, wrong) in [
+        ("/metadata/namespace", json!("another")),
+        ("/metadata/name", json!("another")),
+        ("/metadata/uid", json!("replacement")),
+        ("/metadata/ownerReferences/0/kind", json!("Sandbox")),
+        ("/metadata/ownerReferences/0/controller", json!(false)),
+        (
+            "/metadata/ownerReferences/0/apiVersion",
+            json!("agents.x-k8s.io/v1beta1"),
+        ),
+        (
+            "/metadata/ownerReferences/0/name",
+            json!(plan.claim.as_ref().unwrap().name),
+        ),
+        ("/metadata/ownerReferences/0/uid", json!("claim-uid")),
+        ("/metadata/ownerReferences/0/uid", json!("not-a-dns-label!")),
+        ("/metadata/ownerReferences", json!([])),
+    ] {
+        let mut candidate = parent.clone();
+        *candidate.pointer_mut(path).unwrap() = wrong;
+        *live_parent.lock().unwrap() = Some(candidate);
+        assert_eq!(
+            sandbox.warm_pools().cleanup(&plan).await.unwrap_err(),
+            AdapterError::Unavailable("native Pod parent finality remains uncertain".into()),
+            "{path}",
+        );
+    }
+    *live_parent.lock().unwrap() = Some(parent);
+    sandbox.warm_pools().cleanup(&plan).await.unwrap();
 
     for (pod_count, complete) in [(10_000, true), (10_001, false)] {
         let mut rows: Vec<_> = (0..pod_count).map(|i| json!({

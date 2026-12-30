@@ -799,4 +799,51 @@ pub fn check_cleanup_provenance_hex(value: &str, size: usize) {
     assert(empty && !unexpected);
 }
 
+pub fn check_cleanup_parent_anchor(
+    namespace: Option<&str>, name: &str, uid: Option<&str>,
+    expected_namespace: &str, expected_name: &str, expected_uid: &str,
+) {
+    use cma_sandbox_adapter::cleanup_parent_anchor_matches;
+    let matched = cleanup_parent_anchor_matches(
+        namespace, name, uid, expected_namespace, expected_name, expected_uid,
+    );
+    let ghost same_place = namespace.is_some()
+        && namespace->Some_0@ == expected_namespace@ && name@ == expected_name@;
+    let ghost exact_uid = uid.is_some() && uid->Some_0@ == expected_uid@;
+    assert(matched == (same_place && exact_uid)); // checks cleanup_parent_anchor_rule with check_cleanup_parent_anchor in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let original = cleanup_parent_anchor_matches(Some("test"), "member", Some("uid"), "test", "member", "uid");
+    let replaced = cleanup_parent_anchor_matches(Some("test"), "member", Some("other"), "test", "member", "uid");
+    proof { reveal_strlit("uid"); reveal_strlit("other"); }
+    assert(original && !replaced);
+}
+
+pub fn check_cleanup_parent_controller(
+    controller: Option<cma_sandbox_adapter::NativeOwnerReference<'_>>, valid_ids: bool,
+    claim_name: &str, claim_uid: &str,
+) {
+    use cma_sandbox_adapter::{cleanup_parent_controller_is_foreign, NativeOwnerReference};
+    let ghost existing = controller;
+    let foreign = cleanup_parent_controller_is_foreign(controller, valid_ids, claim_name, claim_uid);
+    let ghost owner = existing->Some_0;
+    let ghost type_valid = owner.kind@ == "SandboxClaim"@ || owner.kind@ == "SandboxWarmPool"@;
+    let ghost foreign_identity = owner.name@ != claim_name@ && owner.uid@ != claim_uid@;
+    let ghost exact_native_controller = owner.controller == Some(true)
+        && owner.api_version@ == "extensions.agents.x-k8s.io/v1beta1"@;
+    assert(foreign == (existing.is_some() && valid_ids && type_valid && foreign_identity && exact_native_controller)); // checks cleanup_parent_controller_rule with check_cleanup_parent_controller in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let warm_pool = NativeOwnerReference {
+        api_version: "extensions.agents.x-k8s.io/v1beta1", kind: "SandboxWarmPool",
+        controller: Some(true), name: "other-pool", uid: "other-pool-uid",
+    };
+    let verified = cleanup_parent_controller_is_foreign(Some(warm_pool), true, "claim", "claim-uid");
+    let original_claim_uid = NativeOwnerReference {
+        api_version: "extensions.agents.x-k8s.io/v1beta1", kind: "SandboxClaim",
+        controller: Some(true), name: "other-claim", uid: "claim-uid",
+    };
+    let refused = cleanup_parent_controller_is_foreign(Some(original_claim_uid), true, "claim", "claim-uid");
+    proof {
+        reveal_strlit("other-pool"); reveal_strlit("other-pool-uid"); reveal_strlit("claim"); reveal_strlit("claim-uid");
+    }
+    assert(verified && !refused);
+}
+
 }

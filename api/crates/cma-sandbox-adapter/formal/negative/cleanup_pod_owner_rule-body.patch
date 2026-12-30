@@ -1,5 +1,5 @@
 --- a/src/native_ownership/cleanup_watch.rs
 +++ b/src/native_ownership/cleanup_watch.rs
-@@ -35 +35 @@
+@@ -37 +37 @@
 -    uid == claim_uid || (kind == "SandboxClaim" && name == claim_name) || retained_member
 +    uid == claim_uid || name == claim_name || retained_member

@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -45 +45 @@
+-            observed_namespace@ == expected_namespace@ && name@ == expected_name@ && observed_uid@ == expected_uid@,
++            observed_namespace@ == expected_namespace@ && name@ == expected_name@,

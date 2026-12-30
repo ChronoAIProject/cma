@@ -1,5 +1,5 @@
 --- a/src/native_ownership/cleanup_watch.rs
 +++ b/src/native_ownership/cleanup_watch.rs
-@@ -22 +22 @@
+@@ -24 +24 @@
 -    marker == Some("true") && !version.is_empty() && version != "0"
 +    marker == Some("true") && !version.is_empty()

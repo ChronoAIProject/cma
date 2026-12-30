@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -58 +58 @@
+-            &&& owner.name@ != claim_name@ && owner.uid@ != claim_uid@
++            &&& owner.name@ != claim_name@

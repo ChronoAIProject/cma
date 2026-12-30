@@ -1,4 +1,4 @@
 --- a/src/native_ownership/cleanup_watch.rs
 +++ b/src/native_ownership/cleanup_watch.rs
-@@ -16 +15,0 @@
+@@ -18 +17,0 @@
 -        && !name.is_empty()

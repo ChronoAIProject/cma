@@ -1,0 +1,4 @@
+--- a/src/native_ownership/cleanup_watch.rs
++++ b/src/native_ownership/cleanup_watch.rs
+@@ -96 +95,0 @@
+-        && owner.uid != claim_uid

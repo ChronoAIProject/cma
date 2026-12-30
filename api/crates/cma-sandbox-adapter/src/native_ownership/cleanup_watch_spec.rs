@@ -36,4 +36,29 @@ pub open spec fn cleanup_provenance_hex_rule(bytes: Seq<u8>, size: usize) -> boo
         && forall |index: int| 0 <= index < bytes.len() ==> cleanup_provenance_hex_byte(#[trigger] bytes[index])
 }
 
+pub open spec fn cleanup_parent_anchor_rule(
+    namespace: Option<&str>, name: &str, uid: Option<&str>,
+    expected_namespace: &str, expected_name: &str, expected_uid: &str,
+) -> bool {
+    match (namespace, uid) {
+        (Some(observed_namespace), Some(observed_uid)) =>
+            observed_namespace@ == expected_namespace@ && name@ == expected_name@ && observed_uid@ == expected_uid@,
+        _ => false,
+    }
+}
+
+pub open spec fn cleanup_parent_controller_rule(
+    controller: Option<NativeOwnerReference<'_>>, valid_ids: bool, claim_name: &str, claim_uid: &str,
+) -> bool {
+    match controller {
+        Some(owner) => {
+            &&& valid_ids && owner.controller == Some(true)
+            &&& owner.api_version@ == NATIVE_POOL_API_VERSION@
+            &&& (owner.kind@ == "SandboxClaim"@ || owner.kind@ == "SandboxWarmPool"@)
+            &&& owner.name@ != claim_name@ && owner.uid@ != claim_uid@
+        }
+        None => false,
+    }
+}
+
 }

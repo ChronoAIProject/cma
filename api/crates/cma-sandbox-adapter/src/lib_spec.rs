@@ -13,6 +13,8 @@ pub use native_ownership::claim_receipt::{
     claim_receipt_uid_matches, claim_receipt_uid_rule,
 };
 pub use native_ownership::cleanup_watch::{
+    cleanup_parent_anchor_matches, cleanup_parent_anchor_rule, cleanup_parent_controller_is_foreign,
+    cleanup_parent_controller_rule,
     cleanup_pod_metadata_complete, cleanup_pod_metadata_rule, cleanup_pod_orphan_is_foreign,
     cleanup_pod_orphan_rule, cleanup_pod_owner_matches, cleanup_pod_owner_rule, cleanup_provenance_hex,
     cleanup_provenance_hex_rule,

@@ -1,3 +1,5 @@
+use crate::{NativeOwnerReference, NATIVE_POOL_API_VERSION};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -60,4 +62,36 @@ pub fn cleanup_provenance_hex(value: &str, size: usize) -> bool {
             #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == cleanup_provenance_hex_byte(*byte)))]
             |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
         )
+}
+
+// Rule — A live parent anchors the Pod reference only at the requested namespace, name and UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cleanup_parent_anchor_rule(namespace, name, uid, expected_namespace, expected_name, expected_uid)))]
+pub fn cleanup_parent_anchor_matches(
+    namespace: Option<&str>,
+    name: &str,
+    uid: Option<&str>,
+    expected_namespace: &str,
+    expected_name: &str,
+    expected_uid: &str,
+) -> bool {
+    namespace == Some(expected_namespace) && name == expected_name && uid == Some(expected_uid)
+}
+
+// Rule — A live parent must have one native Claim or WarmPool controller with valid identities distinct from the retained Claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cleanup_parent_controller_rule(controller, valid_ids, claim_name, claim_uid)))]
+pub fn cleanup_parent_controller_is_foreign(
+    controller: Option<NativeOwnerReference<'_>>,
+    valid_ids: bool,
+    claim_name: &str,
+    claim_uid: &str,
+) -> bool {
+    let Some(owner) = controller else {
+        return false;
+    };
+    owner.controller == Some(true)
+        && owner.api_version == NATIVE_POOL_API_VERSION
+        && (owner.kind == "SandboxClaim" || owner.kind == "SandboxWarmPool")
+        && valid_ids
+        && owner.name != claim_name
+        && owner.uid != claim_uid
 }

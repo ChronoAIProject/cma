@@ -9,9 +9,11 @@ use kube::{
 };
 
 use crate::native_ownership::cleanup_watch::{
+    cleanup_parent_anchor_matches, cleanup_parent_controller_is_foreign,
     cleanup_pod_metadata_complete, cleanup_pod_orphan_is_foreign, cleanup_pod_owner_matches,
     cleanup_provenance_hex, cleanup_watch_initial_end,
 };
+use crate::NativeOwnerReference;
 
 use super::{
     super::{model::dns_label, pods},
@@ -19,7 +21,7 @@ use super::{
     association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
     management::INVENTORY_DISCOVERY_CONCURRENCY,
-    model, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, Result, API_VERSION,
+    model, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, Result,
 };
 
 impl AgentSandboxPools {
@@ -208,12 +210,30 @@ impl AgentSandboxPools {
                 }
                 return Err(uncertain());
             };
-            if parent.namespace().as_deref() != Some(&self.config.namespace)
-                || parent.name_any() != owner.name
-                || parent.uid().as_deref() != Some(&owner.uid)
-                || !matches!(owners(&parent), [o] if o.controller == Some(true) && o.api_version == API_VERSION
-                    && matches!(o.kind.as_str(), "SandboxClaim" | "SandboxWarmPool") && dns_label(&o.uid) && dns_label(&o.name)
-                    && o.name != claim.name && o.uid != claim.uid)
+            if !cleanup_parent_anchor_matches(
+                parent.metadata.namespace.as_deref(),
+                &parent.name_any(),
+                parent.metadata.uid.as_deref(),
+                &self.config.namespace,
+                &owner.name,
+                &owner.uid,
+            ) {
+                return Err(uncertain());
+            }
+            let (controller, valid_ids) = match owners(&parent) {
+                [owner] => (
+                    Some(NativeOwnerReference {
+                        controller: owner.controller,
+                        api_version: &owner.api_version,
+                        kind: &owner.kind,
+                        name: &owner.name,
+                        uid: &owner.uid,
+                    }),
+                    dns_label(&owner.uid) && dns_label(&owner.name),
+                ),
+                _ => (None, false),
+            };
+            if !cleanup_parent_controller_is_foreign(controller, valid_ids, &claim.name, &claim.uid)
             {
                 return Err(uncertain());
             }
