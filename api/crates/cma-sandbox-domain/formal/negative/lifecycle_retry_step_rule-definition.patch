@@ -1,0 +1,7 @@
+--- a/src/store/memory/retry_step_spec.rs
++++ b/src/store/memory/retry_step_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    let lifecycle = kind is Some && kind->0@ == "run_lifecycle_operation"@;
++    let lifecycle = kind is Some;
+     let failed = tag is Some && tag->0@ == "work_step_failed"@;

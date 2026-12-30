@@ -1049,9 +1049,15 @@ fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
         appended_at: time.into(),
         kind: SandboxEventKind::Historical(json!({"type": tag, "step": {"kind": kind}})),
     };
+    use cma_sandbox_domain::store::{lifecycle_retry_step, LifecycleRetryStep};
     let failed = "work_step_failed";
     let completed = "work_step_completed";
     let lifecycle = "run_lifecycle_operation";
+    assert!(matches!(lifecycle_retry_step(Some(failed), Some(lifecycle)), LifecycleRetryStep::Failed));
+    assert!(matches!(lifecycle_retry_step(Some(completed), Some(lifecycle)), LifecycleRetryStep::Completed));
+    assert!(matches!(lifecycle_retry_step(None, Some(lifecycle)), LifecycleRetryStep::Other));
+    assert!(matches!(lifecycle_retry_step(Some(failed), None), LifecycleRetryStep::Other));
+    assert!(matches!(lifecycle_retry_step(Some(failed), Some("other")), LifecycleRetryStep::Other));
     state.sandbox_events.insert(id.clone(), vec![
         entry(1, "2026-01-01T00:00:01Z", failed, lifecycle),
         entry(2, "2026-01-01T00:00:02Z", completed, lifecycle),

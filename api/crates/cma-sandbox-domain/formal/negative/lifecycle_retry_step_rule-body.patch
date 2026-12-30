@@ -1,0 +1,7 @@
+--- a/src/store/memory/retry_step.rs
++++ b/src/store/memory/retry_step.rs
+@@ -18,3 +18,3 @@
+     };
+-    if kind != "run_lifecycle_operation" {
++    if kind == "run_lifecycle_operation" {
+         return LifecycleRetryStep::Other;

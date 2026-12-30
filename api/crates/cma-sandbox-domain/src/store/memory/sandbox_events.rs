@@ -3,6 +3,7 @@ use cma_types::SandboxId;
 use crate::sandbox_event::{SandboxEvent, SandboxEventKind};
 use crate::store::{bounded_events, sandbox_event_sequence, SandboxStoreError};
 
+use super::retry_step::{lifecycle_retry_step, LifecycleRetryStep};
 use super::MemoryState;
 
 impl<Request> MemoryState<Request> {
@@ -15,16 +16,21 @@ impl<Request> MemoryState<Request> {
         let Some(events) = self.sandbox_events.get(sandbox_id) else {
             return None;
         };
-        events
-            .iter()
-            .rev()
-            .take_while(|event| {
-                event.appended_at.as_str() >= admitted_at
-                    && !historical_lifecycle_event(&event.kind, "work_step_completed")
-            })
-            .filter(|event| historical_lifecycle_event(&event.kind, "work_step_failed"))
-            .last()
-            .map(|event| event.appended_at.clone())
+        let mut first_failure = None;
+        for event in events.iter().rev() {
+            if event.appended_at.as_str() < admitted_at {
+                break;
+            }
+            let SandboxEventKind::Historical(payload) = &event.kind else {
+                continue;
+            };
+            match lifecycle_retry_step(payload["type"].as_str(), payload["step"]["kind"].as_str()) {
+                LifecycleRetryStep::Completed => break,
+                LifecycleRetryStep::Failed => first_failure = Some(&event.appended_at),
+                LifecycleRetryStep::Other => {}
+            }
+        }
+        first_failure.cloned()
     }
 
     // formal: blocked — HashMap lookup and allocation supply the parent and retained count. | sandbox_event_append_rule
@@ -64,11 +70,4 @@ impl<Request> MemoryState<Request> {
             |event| event.seq,
         )
     }
-}
-
-// formal: open — Prove exact historical step and event tag selection.
-fn historical_lifecycle_event(kind: &SandboxEventKind, tag: &str) -> bool {
-    matches!(kind, SandboxEventKind::Historical(payload)
-        if payload["type"].as_str() == Some(tag)
-            && payload["step"]["kind"].as_str() == Some("run_lifecycle_operation"))
 }

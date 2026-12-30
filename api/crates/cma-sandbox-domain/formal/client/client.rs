@@ -28,6 +28,7 @@ mod sandbox_operation_client;
 mod sandbox_origin_client;
 mod sandbox_store_client;
 mod record_write_client;
+mod retry_step_client;
 mod retirement_credential_client;
 mod retirement_archive_record_client;
 mod released_lane_client;
