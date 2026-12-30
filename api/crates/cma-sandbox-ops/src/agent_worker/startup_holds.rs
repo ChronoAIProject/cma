@@ -9,6 +9,11 @@ use layer2_core::{AgentId, SandboxId};
 use layer3_adapter::{AdapterError, RuntimeStartupProbe};
 use tokio::time::Instant;
 
+use super::startup_hold_rules::{
+    count_closed_holds, first_hold_deadline, hold_wake_deadline, select_hold_refreshes,
+    signed_hold_offset, ProbeDeadline, ProbeDeadlines,
+};
+
 use crate::review_rules::{keep_hold_entry, startup_admission, HoldState, StartupAdmission};
 use crate::rules::{
     closed_admission, directed_probe_lane, hold_has_capacity, hold_observation,
@@ -18,7 +23,6 @@ use crate::rules::{
 };
 
 const MAX_HOLDS: usize = 128;
-const MAX_REFRESH_PER_SWEEP: usize = 8;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const PROBE_SEARCH_INTERVAL: Duration = Duration::from_secs(1);
 const PROBE_RESELECTION_DELAY: Duration = Duration::from_secs(3);
@@ -232,7 +236,7 @@ impl StartupHolds {
         }
     }
 
-    // formal: blocked — Mutex/BTreeMap retention, sort by Tokio Instant, and iterator selection of the first eight refreshes | public_unheld_startup_cache_does_not_suppress_any_agent
+    // formal: blocked — Refresh the earliest due entries in Sandbox key order on ties. | Mutex, BTreeMap and Tokio Instant | select_hold_refreshes proves due-at-equality, ordering and the eight-entry cap. | startup_hold_sweep::refresh_uses_deadline_order_and_the_eight_entry_cap
     pub fn refresh_candidates(&self, now: Instant) -> Vec<Refresh> {
         let mut state = self.lock();
         let previous = state.entries.len();
@@ -240,19 +244,18 @@ impl StartupHolds {
         if state.entries.len() != previous {
             state.publish_active();
         }
-        let mut candidates: Vec<_> = state
-            .entries
-            .iter_mut()
-            .filter(|(_, entry)| entry.refresh_at <= now)
+        let mut entries: Vec<_> = state.entries.iter_mut().collect();
+        let deadlines: Vec<_> = entries
+            .iter()
+            .map(|(_, entry)| Some(deadline_offset(entry.refresh_at, now)))
             .collect();
-        candidates.sort_by_key(|(_, entry)| entry.refresh_at);
-        candidates
+        select_hold_refreshes(&deadlines, 0)
             .into_iter()
-            .take(MAX_REFRESH_PER_SWEEP)
-            .map(|(id, entry)| {
+            .map(|index| {
+                let (id, entry) = &mut entries[index];
                 entry.refresh_at = now + REFRESH_INTERVAL;
                 Refresh {
-                    id: id.clone(),
+                    id: (*id).clone(),
                     binding: entry.binding.clone(),
                     observed_at: entry.observed_at,
                 }
@@ -274,7 +277,7 @@ impl StartupHolds {
         }
     }
 
-    // formal: blocked — Mutex/BTreeMap, Tokio Instant and iterator minimum select the due candidate; the one-item lane rule is proved, collection traversal remains open | public_unheld_startup_cache_does_not_suppress_any_agent
+    // formal: blocked — Exclude Closed holds and expose the earliest due eligible probe. | Mutex, BTreeMap and Tokio Instant | hold_wake_deadline, first_hold_deadline and directed_probe_lane prove probe eligibility, earliest selection and lane. | startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
     pub fn discovery(&self, now: Instant, limit: u16) -> Discovery {
         let mut state = self.lock();
         let excluded = state
@@ -283,17 +286,13 @@ impl StartupHolds {
             .filter(|(_, entry)| matches!(entry.state, EntryState::Closed { .. }))
             .map(|(id, _)| id.clone())
             .collect();
-        let mut probe = state
-            .entries
+        let entries: Vec<_> = state.entries.iter().collect();
+        let deadlines: Vec<_> = entries
             .iter()
-            .filter_map(|(id, entry)| {
-                entry
-                    .wake_at()
-                    .filter(|wake| *wake <= now)
-                    .map(|wake| (wake, id))
-            })
-            .min_by_key(|(wake, _)| *wake)
-            .map(|(_, id)| id.clone());
+            .map(|(_, entry)| entry.wake_at(now).map(|wake| deadline_offset(wake, now)))
+            .collect();
+        let mut probe =
+            first_hold_deadline(&deadlines, Some(0), None).map(|index| entries[index].0.clone());
         // A one-item page alternates between the directed probe and ordinary
         // work when both lanes need capacity.
         let (turn, select) = directed_probe_lane(limit, probe.is_some(), state.probe_turn);
@@ -313,13 +312,20 @@ impl StartupHolds {
         Discovery { excluded, probe }
     }
 
-    // formal: blocked — Mutex/BTreeMap and Tokio Instant minimum across retained entries | public_unheld_startup_cache_does_not_suppress_any_agent
+    // formal: blocked — Return the earliest unreserved wake even when it is in the future. | Mutex, BTreeMap and Tokio Instant | hold_wake_deadline and first_hold_deadline prove the exact minimum. | startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
     pub fn next_probe(&self) -> Option<Instant> {
-        self.lock()
+        let state = self.lock();
+        let now = Instant::now();
+        let wakes: Vec<_> = state
             .entries
             .values()
-            .filter_map(Entry::wake_at)
-            .min()
+            .map(|entry| entry.wake_at(now))
+            .collect();
+        let deadlines: Vec<_> = wakes
+            .iter()
+            .map(|wake| wake.map(|at| deadline_offset(at, now)))
+            .collect();
+        first_hold_deadline(&deadlines, None, None).and_then(|index| wakes[index])
     }
 
     // formal: core — Mutex/BTreeMap and Tokio Instant supply the exact absent, closed and resuming hold facts and probe decision | review_rules::startup_admission
@@ -388,14 +394,15 @@ impl StartupHolds {
 }
 
 impl State {
-    // formal: blocked — Mutex-held map traversal and floating-point metric projection | public_unheld_startup_cache_does_not_suppress_any_agent
+    // formal: blocked — Report the number of Closed holds including reserved probes. | BTreeMap traversal and Metrics gauge | count_closed_holds proves the exact count of projected entry states. | startup_hold_sweep::wake_and_closed_count_follow_entry_state
     fn publish_active(&self) {
-        let count = self
+        let closed: Vec<_> = self
             .entries
             .values()
-            .filter(|entry| matches!(entry.state, EntryState::Closed { .. }))
-            .count();
-        metrics::gauge!("cma_agent_runtime_startup_holds_active").set(count as f64);
+            .map(|entry| matches!(entry.state, EntryState::Closed { .. }))
+            .collect();
+        metrics::gauge!("cma_agent_runtime_startup_holds_active")
+            .set(count_closed_holds(&closed) as f64);
     }
 
     // formal: core — BTreeMap mutation and clock-derived resumed entry apply the proved binding transition | rules::refresh_action
@@ -421,17 +428,33 @@ impl State {
 }
 
 impl Entry {
-    // formal: blocked — Tokio Instant max over three deadlines and opaque entry state | public_unheld_startup_cache_does_not_suppress_any_agent
-    fn wake_at(&self) -> Option<Instant> {
-        match self.state {
+    // formal: blocked — Observe the three stored clock values and return the selected one unchanged. | Tokio Instant | hold_wake_deadline proves no wake for Resuming or already reserved holds and selects the greatest deadline. | startup_hold_sweep::wake_and_closed_count_follow_entry_state
+    fn wake_at(&self, origin: Instant) -> Option<Instant> {
+        let (deadlines, clocks) = match self.state {
             EntryState::Closed {
                 probe_at,
                 reselect_at,
                 next_search_at,
-                permit: None,
-            } => Some(probe_at.max(reselect_at).max(next_search_at)),
-            _ => None,
-        }
+                permit,
+            } => (
+                ProbeDeadlines::Closed {
+                    permit,
+                    probe: deadline_offset(probe_at, origin),
+                    reselect: deadline_offset(reselect_at, origin),
+                    search: deadline_offset(next_search_at, origin),
+                },
+                Some((probe_at, reselect_at, next_search_at)),
+            ),
+            EntryState::Resuming { .. } => (ProbeDeadlines::Resuming, None),
+        };
+        let selected = hold_wake_deadline(deadlines)?;
+        let (probe_at, reselect_at, next_search_at) =
+            clocks.expect("the wake rule selects a deadline only for a Closed hold");
+        Some(match selected {
+            ProbeDeadline::Probe => probe_at,
+            ProbeDeadline::Reselect => reselect_at,
+            ProbeDeadline::Search => next_search_at,
+        })
     }
 
     // formal: core — Tokio Instant expiry comparison supplies separate closed and resume deadlines to the proved retention decision | review_rules::keep_hold_entry
@@ -478,6 +501,15 @@ impl Drop for ProbePermit<'_> {
             }
         }
     }
+}
+
+// formal: blocked — Represent Tokio's signed distance from a common clock sample. | Tokio Instant checked_duration_since and std Duration | signed_hold_offset proves the exact signed nanoseconds. | startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
+fn deadline_offset(at: Instant, origin: Instant) -> i128 {
+    let (offset, before) = match at.checked_duration_since(origin) {
+        Some(offset) => (offset, false),
+        None => (origin.duration_since(at), true),
+    };
+    signed_hold_offset(offset.as_secs(), offset.subsec_nanos(), before)
 }
 
 // formal: core — DefaultHasher and Duration convert a stable Agent hash to the proved stagger | rules::resume_delay_millis

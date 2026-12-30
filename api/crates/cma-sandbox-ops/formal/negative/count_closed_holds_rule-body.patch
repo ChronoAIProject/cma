@@ -1,0 +1,5 @@
+--- a/src/agent_worker/startup_hold_rules.rs
++++ b/src/agent_worker/startup_hold_rules.rs
+@@ -73 +73 @@
+-    count
++    0
