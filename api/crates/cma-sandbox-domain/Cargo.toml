@@ -3279,6 +3279,7 @@ text = "Retain the previous owner, allocation request, operation lease and Home 
 items = [
     "failed_provision_record",
     "failed_provision_record::SandboxFailedRuntimeProvision",
+    "failed_provision_record::failed_provision_preserved",
     "failed_provision_record::SandboxFailedRuntimeProvision::owner",
     "failed_provision_record::SandboxFailedRuntimeProvision::reservation",
     "failed_provision_record::SandboxFailedRuntimeProvision::operation",

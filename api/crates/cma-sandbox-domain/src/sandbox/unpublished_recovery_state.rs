@@ -34,6 +34,7 @@ impl<Request: ProviderRequest> UnpublishedRecoverySource for Sandbox<Request> {
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Recovery admission and receipt publication require their dedicated
     /// transactions. Generic saves may only retain this authority or retire it.
+    // formal: open — Prove the retirement exception and retained recovery equality including the provider plan.
     pub fn validate_unpublished_recovery_save(&self, next: &Self) -> Result<(), SandboxModelError> {
         let retiring = next.lifecycle.unpublished_recovery.is_none()
             && matches!(
@@ -42,7 +43,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             );
         if !retiring
             && (self.lifecycle.unpublished_recovery != next.lifecycle.unpublished_recovery
-                || self.lifecycle.failed_provision != next.lifecycle.failed_provision
+                || !crate::failed_provision_record::failed_provision_preserved(
+                    self.lifecycle.failed_provision.as_ref(),
+                    next.lifecycle.failed_provision.as_ref(),
+                )
                 || self.lifecycle.unpublished_recovery_attempted
                     != next.lifecycle.unpublished_recovery_attempted)
         {

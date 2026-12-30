@@ -1,7 +1,5 @@
 //! Retained original home identity and the predecessor runtime generation.
 
-use serde::{Deserialize, Serialize};
-
 use cma_runtime_wire::home_volume::HomeVolumeAuthority;
 use cma_sandbox_contract::native_pool::CleanupRequest;
 
@@ -9,20 +7,8 @@ use crate::home::SandboxHome;
 use crate::runtime_update_records::valid_version;
 use crate::SandboxModelError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxHomeRecovery {
-    pub home_identity: String,
-    pub source_generation: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resume_pause: Option<SandboxRecoveryPause>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxRecoveryPause {
-    pub notice: Option<String>,
-}
+mod identity;
+pub use identity::{SandboxHomeRecovery, SandboxRecoveryPause};
 
 /// Original Home and generation observed from one Sandbox record.
 pub trait HomeRecoverySource<Request> {

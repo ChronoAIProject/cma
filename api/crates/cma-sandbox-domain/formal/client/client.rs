@@ -21,6 +21,7 @@ mod home_custody_client;
 mod budget_error_client;
 mod event_sequence_client;
 mod exact_lease_copy_client;
+mod failed_provision_preservation_client;
 mod first_message_shape_client;
 mod provenance_comparison_client;
 mod provisioning_client;
