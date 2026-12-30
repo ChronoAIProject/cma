@@ -310,6 +310,13 @@ async fn completion_checks_lease_and_receipt_before_publishing_manifest() {
                 .as_document()
                 .unwrap();
             assert_eq!(write.get_document("q").unwrap(), filter);
+            if filter.get_str("_id").unwrap() == "attempt:owned" {
+                assert_eq!(
+                    write.get_document("u").unwrap(),
+                    &doc! {"$set":{"outcome":"completed","changed":2_i64,"reason":null},
+                    "$currentDate":{"finished_at":true}}
+                );
+            }
             if filter.get_str("_id").unwrap() == "manifest:first" {
                 assert_eq!(
                     write.get_document("u").unwrap(),
@@ -330,6 +337,97 @@ async fn completion_checks_lease_and_receipt_before_publishing_manifest() {
             } else {
                 "abortTransaction"
             }
+        );
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
+}
+
+#[tokio::test]
+async fn settlement_checks_dispatch_and_preserves_the_failed_receipt() {
+    let attempt = "attempt:0123456789abcdef0123456789abcdef";
+    let lease = Lease {
+        attempt: attempt.into(),
+        fence: 8,
+    };
+    let runner = doc! {"_id":"runner","schema":1_i64,"kind":"lease","holder":attempt,
+    "fence":8_i64,"$expr":{"$gt":["$expires_at","$$NOW"]}};
+    let receipt = doc! {"_id":attempt,"schema":1_i64,"kind":"attempt","fence":8_i64,
+    "outcome":"running","migration":"first","checksum":"first-digest"};
+    let changes = doc! {"$set":{"outcome":"failed","changed":null,"reason":"fixture refusal"},
+    "$currentDate":{"finished_at":true}};
+    let matched = doc! {"ok":1,"n":1,"nModified":1};
+    let lost = doc! {"ok":1,"n":0,"nModified":0};
+
+    for (observed, dispatch, phase_filter, settlement_matched, expected) in [
+        (
+            "pending", None, None, false,
+            Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery"),
+        ),
+        ("settled", None, None, false, Ok(())),
+        ("pending", Some(false), Some("pending"), true, Ok(())),
+        ("draining", Some(true), Some("draining"), true, Ok(())),
+        (
+            "pending", Some(true), Some("draining"), false,
+            Err("destructive operation settlement lost"),
+        ),
+    ] {
+        let barrier = doc! {"_id":"destructive_ddl","schema":1_i64,"kind":"index_abort",
+            "migration":"first","checksum":"first-digest","attempt":attempt,"fence":8_i64,
+            "state":observed};
+        let mut replies = vec![batch("fixture.fixture_migrations", vec![barrier.clone()])];
+        if phase_filter.is_some() {
+            replies.push(if settlement_matched { matched.clone() } else { lost.clone() });
+        }
+        if expected.is_ok() {
+            replies.extend([matched.clone(), matched.clone()]);
+        }
+        replies.push(doc! {"ok":1});
+        let (address, mut commands, peer) =
+            start_peer_with_hello(replies, doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        let result = match dispatch {
+            Some(dispatched) => ledger.settle_abort(&lease, dispatched, "fixture refusal").await,
+            None => ledger.finish(&lease, Err("fixture refusal")).await,
+        };
+        assert_eq!(result, expected);
+        let find = commands.try_recv().unwrap();
+        assert_eq!(find.get_document("filter").unwrap(), &doc! {"_id":"destructive_ddl"});
+        assert!(find.get_bool("startTransaction").unwrap());
+        let updates = |command: &Document| {
+            assert_eq!(command.get_str("update").unwrap(), "fixture_migrations");
+            assert_eq!(command.get("lsid"), find.get("lsid"));
+            assert_eq!(command.get("txnNumber"), find.get("txnNumber"));
+            command.get_array("updates").unwrap()[0].as_document().unwrap().clone()
+        };
+        if let Some(phase) = phase_filter {
+            let mut expected_filter = barrier;
+            expected_filter.insert("state", phase);
+            let update = updates(&commands.try_recv().unwrap());
+            assert_eq!(update.get_document("q").unwrap(), &expected_filter);
+            assert_eq!(update.get_document("u").unwrap(), &doc! {"$set":{"state":"settled"}});
+        }
+        if expected.is_ok() {
+            let mut expected_runner = runner.clone();
+            if dispatch.is_some() {
+                expected_runner.remove("$expr");
+            }
+            let update = updates(&commands.try_recv().unwrap());
+            assert_eq!(update.get_document("q").unwrap(), &expected_runner);
+            assert_eq!(
+                update.get_array("u").unwrap(),
+                &vec![doc! {"$set":{"expires_at":"$$NOW"}}.into()]
+            );
+            let update = updates(&commands.try_recv().unwrap());
+            assert_eq!(update.get_document("q").unwrap(), &receipt);
+            assert_eq!(update.get_document("u").unwrap(), &changes);
+        }
+        let terminal = tokio::time::timeout(Duration::from_secs(3), commands.recv())
+            .await.unwrap().unwrap();
+        assert_eq!(
+            terminal.keys().next().unwrap(),
+            if expected.is_ok() { "commitTransaction" } else { "abortTransaction" }
         );
         assert!(commands.try_recv().is_err());
         peer.abort();
