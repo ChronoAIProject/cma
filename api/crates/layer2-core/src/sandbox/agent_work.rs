@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SkillId};
+use crate::ids::SkillId;
 use crate::profiles::{SkillRef, SkillSource};
 
 use super::SandboxModelError;
