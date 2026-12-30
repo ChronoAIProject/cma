@@ -1,0 +1,9 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -380,4 +380,4 @@
+     // Leave room for the method and HTTP version on an 8 KiB request line.
+     const MAX_OWNER_LINK_BYTES: usize = 7500;
+-    bytes <= MAX_OWNER_LINK_BYTES
+-}
++    bytes < MAX_OWNER_LINK_BYTES
++}

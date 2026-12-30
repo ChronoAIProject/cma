@@ -1,0 +1,8 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -175,4 +175,4 @@
+     let at_public_root = scheme@ == "https"@ && path@ == "/"@;
+     let same_origin = serialized@ == configured@;
+-    !accepted <==> (!at_public_root || !same_origin)
++    !accepted ==> (!at_public_root || !same_origin)
+ }

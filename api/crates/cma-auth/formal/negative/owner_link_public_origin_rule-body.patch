@@ -1,0 +1,8 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -370,4 +370,4 @@
+     configured_origin: &str,
+ ) -> bool {
+-    scheme == "https" && path == "/" && serialized_origin == configured_origin
++    scheme == "https" && path == "/"
+ }

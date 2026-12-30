@@ -1,0 +1,8 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -167,4 +167,4 @@
+     let missing_are_selected =
+         forall|i: int| 0 <= i < missing.len() ==> has_service_key(required, #[trigger] missing[i]);
+-    accepted <==> (required.len() > 0 && full_selection && missing_are_selected)
++    accepted <==> (required.len() > 0 && full_selection)
+ }

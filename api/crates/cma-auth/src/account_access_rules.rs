@@ -325,3 +325,59 @@ pub fn owner_link_previous_matches(current: &str, previous: Option<&str>) -> boo
 pub fn allows_retained_owner_access(owner_authority: bool, sandbox_access: bool) -> bool {
     owner_authority && sandbox_access
 }
+
+// Rule — Require the complete ordered provider key selection and only missing keys from that selection.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures owner_link_service_scope_rule(required@, reported@, missing@, accepted),
+))]
+pub fn owner_link_service_scope(required: &[&str], reported: &[&str], missing: &[&str]) -> bool {
+    if required.is_empty() || required.len() != reported.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= required.len(),
+            required.len() == reported.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] reported@[i]@ == required@[i]@,
+        decreases required.len() - index,
+    ))]
+    while index < required.len() {
+        if required[index] != reported[index] {
+            return false;
+        }
+        index += 1;
+    }
+    missing.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(found => ensures found == has_service_key(required@, key)))]
+        |key| {
+            required.iter().any(
+                #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same == (candidate@ == key@)))]
+                |candidate| *candidate == *key,
+            )
+        },
+    )
+}
+
+// Rule — The parsed root is the exact HTTPS origin in the configured public URL.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures owner_link_public_origin_rule(scheme, path, serialized_origin, configured_origin, accepted),
+))]
+pub fn owner_link_public_origin(
+    scheme: &str,
+    path: &str,
+    serialized_origin: &str,
+    configured_origin: &str,
+) -> bool {
+    scheme == "https" && path == "/" && serialized_origin == configured_origin
+}
+
+// Rule — A rendered owner link fits in the 7500-byte public link budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures owner_link_length_rule(bytes, accepted),
+))]
+pub fn owner_link_length_allowed(bytes: usize) -> bool {
+    // Leave room for the method and HTTP version on an 8 KiB request line.
+    const MAX_OWNER_LINK_BYTES: usize = 7500;
+    bytes <= MAX_OWNER_LINK_BYTES
+}

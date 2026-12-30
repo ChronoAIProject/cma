@@ -2,8 +2,9 @@
 //! detects a changed selection, and never substitutes for a permission check.
 use super::*;
 use crate::account_access_rules::{
-    owner_link_has_required_services, owner_link_previous_matches, owner_link_selectors,
-    owner_link_status, owner_review, OwnerReview,
+    owner_link_has_required_services, owner_link_length_allowed, owner_link_previous_matches,
+    owner_link_public_origin, owner_link_selectors, owner_link_service_scope, owner_link_status,
+    owner_review, OwnerReview,
 };
 use axum::response::Html;
 use layer2_core::Caller;
@@ -43,7 +44,7 @@ impl ServiceScope {
     }
 }
 
-// formal: open — Accept provider evidence only for exactly the required services. | owner_link_scope
+// formal: core — Await GrantAuthority and project the BTreeMap and BTreeSet keys in their original order. | account_access_rules::owner_link_service_scope
 async fn inspect(
     auth: &AuthState,
     required: &BTreeSet<ServiceId>,
@@ -56,9 +57,10 @@ async fn inspect(
     )
     .await
     .filter(|scope| {
-        !required.is_empty()
-            && scope.services.keys().eq(required.iter())
-            && scope.missing.is_subset(required)
+        let required: Vec<_> = required.iter().map(ServiceId::as_str).collect();
+        let reported: Vec<_> = scope.services.keys().map(ServiceId::as_str).collect();
+        let missing: Vec<_> = scope.missing.iter().map(ServiceId::as_str).collect();
+        owner_link_service_scope(&required, &reported, &missing)
     })
 }
 
@@ -94,7 +96,7 @@ impl OwnerLink {
         fingerprint((owner, &self.target, &self.purpose, &scope.services))
     }
 
-    // formal: open — Build the link on the exact configured public origin within the length limit. | owner_link_url
+    // formal: core — Parse and render with url::Url, checking the configured origin and final byte length. | account_access_rules::owner_link_public_origin | account_access_rules::owner_link_length_allowed
     fn url(
         &self,
         auth: &AuthState,
@@ -105,10 +107,12 @@ impl OwnerLink {
             return Err(RecoveryError::Disabled);
         };
         let mut url = Url::parse(public_url).map_err(|_| RecoveryError::Unknown)?;
-        if url.scheme() != "https"
-            || url.path() != "/"
-            || url.origin().ascii_serialization() != public_url.trim_end_matches('/')
-        {
+        if !owner_link_public_origin(
+            url.scheme(),
+            url.path(),
+            &url.origin().ascii_serialization(),
+            public_url.trim_end_matches('/'),
+        ) {
             return Err(RecoveryError::Unknown);
         }
         url.set_path(START_PATH);
@@ -118,8 +122,7 @@ impl OwnerLink {
         if let Some(purpose) = &self.purpose {
             url.query_pairs_mut().append_pair("purpose", purpose);
         }
-        // Leave room for the method and HTTP version on an 8 KiB request line.
-        if url.as_str().len() > 7500 {
+        if !owner_link_length_allowed(url.as_str().len()) {
             return Err(RecoveryError::Invalid);
         }
         Ok(url)

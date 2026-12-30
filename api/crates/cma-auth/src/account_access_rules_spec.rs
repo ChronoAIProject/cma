@@ -154,4 +154,31 @@ pub open spec fn retained_owner_access_rule(owner_authority: bool, sandbox_acces
     !allowed <==> (!owner_authority || !sandbox_access)
 }
 
+
+pub open spec fn has_service_key(keys: Seq<&str>, key: &str) -> bool {
+    exists|i: int| 0 <= i < keys.len() && #[trigger] keys[i]@ == key@
+}
+
+pub open spec fn owner_link_service_scope_rule(
+    required: Seq<&str>, reported: Seq<&str>, missing: Seq<&str>, accepted: bool,
+) -> bool {
+    let full_selection = required.len() == reported.len()
+        && forall|i: int| 0 <= i < reported.len() ==> #[trigger] reported[i]@ == required[i]@;
+    let missing_are_selected =
+        forall|i: int| 0 <= i < missing.len() ==> has_service_key(required, #[trigger] missing[i]);
+    accepted <==> (required.len() > 0 && full_selection && missing_are_selected)
+}
+
+pub open spec fn owner_link_public_origin_rule(
+    scheme: &str, path: &str, serialized: &str, configured: &str, accepted: bool,
+) -> bool {
+    let at_public_root = scheme@ == "https"@ && path@ == "/"@;
+    let same_origin = serialized@ == configured@;
+    !accepted <==> (!at_public_root || !same_origin)
+}
+
+pub open spec fn owner_link_length_rule(bytes: usize, accepted: bool) -> bool {
+    !accepted <==> bytes > 7500
+}
+
 } // verus!
