@@ -11,10 +11,10 @@ pub open spec fn revision_rule(previous: Option<u64>, result: Result<u64, Eviden
 pub open spec fn publication_hold_rule(
     prior: Option<&str>, attribution_conflict: bool, resource_changed: bool, result: Option<&str>,
 ) -> bool {
-    &&& (resource_changed ==> result matches Some(reason) && reason@ == "immutable_resource_conflict"@)
+    &&& (resource_changed ==> (result matches Some(reason) && reason@ == "immutable_resource_conflict"@))
     &&& (!resource_changed && prior.is_some() ==> result == prior)
     &&& (!resource_changed && prior.is_none() && attribution_conflict ==>
-        result matches Some(reason) && reason@ == "physical_attribution_conflict"@)
+        (result matches Some(reason) && reason@ == "physical_attribution_conflict"@))
     &&& (result.is_none() <==> !resource_changed && prior.is_none() && !attribution_conflict)
 }
 
