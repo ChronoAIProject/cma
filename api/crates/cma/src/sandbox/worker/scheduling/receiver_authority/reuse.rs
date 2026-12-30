@@ -67,10 +67,12 @@ impl ReceiverScope {
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        if claim.lease.op_kind != MajorOpKind::ReviveSandbox
-            || claim.lease.phase != OpExecPhase::Executing
-            || claim.sandbox_id != self.candidate.id
-        {
+        if !layer3_adapter::hosted::admits_late_revive_acquisition(
+            claim.lease.op_kind == MajorOpKind::ReviveSandbox,
+            claim.lease.phase == OpExecPhase::Executing,
+            claim.sandbox_id.as_str(),
+            self.candidate.id.as_str(),
+        ) {
             return Ok(None);
         }
         let receiver_ms = i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS)

@@ -1,0 +1,8 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -200,3 +200,3 @@
+ ) -> bool {
+-    is_revive && is_executing && claimed == candidate
+-}
++    is_revive && claimed == candidate
++}

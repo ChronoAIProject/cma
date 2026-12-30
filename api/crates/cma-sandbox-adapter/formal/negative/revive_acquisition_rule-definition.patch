@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -192,3 +192,3 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+-    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate)
++    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate) || !is_executing
+ ))]

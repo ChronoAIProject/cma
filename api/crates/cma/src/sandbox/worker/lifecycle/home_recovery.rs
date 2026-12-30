@@ -62,7 +62,6 @@ impl SandboxWorker {
                 }
                 other => other.into(),
             })?;
-        let has_preparation = prepared.is_some();
         let send = crate::sandbox::worker::with_confirmed_sandbox_receiver(
             ctx,
             runtime,
@@ -91,10 +90,7 @@ impl SandboxWorker {
             other => AdapterError::Rejected(other.to_string()).into(),
         })?
         .ok_or(RetainedEffectError::CustodyLost)?
-        .map_err(|error| match error {
-            AdapterError::AccessRevoked if has_preparation => RetainedEffectError::CustodyLost,
-            other => other.into(),
-        })
+        .map_err(RetainedEffectError::from)
     }
 
     /// The dispatcher supplies the image and generation from the fenced

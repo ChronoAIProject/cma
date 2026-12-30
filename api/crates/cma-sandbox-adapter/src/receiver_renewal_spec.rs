@@ -75,4 +75,26 @@ verus! {
             ReviveGrantAction::Admit => live && !renew && sufficient,
         }
     }
+
+    pub open spec fn revive_poll_rule(stage: ReviveReceiverStage, pending: bool) -> bool {
+        pending ==> stage is Sending
+    }
+
+    pub open spec fn revive_preparation_rule(
+        sandbox: &str, generation: u64, bound_sandbox: Option<&str>, bound_generation: Option<u64>,
+        slots: Option<(u64, u64)>,
+    ) -> bool {
+        &&& renewal_optional_text(bound_sandbox) == Some(sandbox@)
+        &&& bound_generation == Some(generation)
+        &&& match slots {
+            Some(pair) => pair.0 != pair.1,
+            None => true,
+        }
+    }
+
+    pub open spec fn revive_acquisition_rule(
+        is_revive: bool, is_executing: bool, claimed: &str, candidate: &str,
+    ) -> bool {
+        (is_revive, is_executing, claimed@) == (true, true, candidate@)
+    }
 }

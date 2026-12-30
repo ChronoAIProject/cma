@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -169,3 +169,3 @@
+ pub fn prepared_revive_poll_allowed(stage: ReviveReceiverStage, pending: bool) -> bool {
+-    !pending || matches!(stage, ReviveReceiverStage::Sending)
++    !pending || matches!(stage, ReviveReceiverStage::Qualified | ReviveReceiverStage::Sending)
+ }

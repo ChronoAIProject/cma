@@ -161,3 +161,42 @@ pub fn plan_late_revive_grant(
         ReviveGrantAction::Refuse
     }
 }
+
+/// Rule — A prepared Reopen must send on its first unconstrained poll.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == revive_poll_rule(stage, pending)
+))]
+pub fn prepared_revive_poll_allowed(stage: ReviveReceiverStage, pending: bool) -> bool {
+    !pending || matches!(stage, ReviveReceiverStage::Sending)
+}
+
+/// Rule — The admitted Sandbox and generation must match the two distinct physical checkouts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == revive_preparation_rule(sandbox, generation, bound_sandbox, bound_generation, slots)
+))]
+pub fn matches_prepared_revive_streams(
+    sandbox: &str,
+    generation: u64,
+    bound_sandbox: Option<&str>,
+    bound_generation: Option<u64>,
+    slots: Option<(u64, u64)>,
+) -> bool {
+    let distinct = match slots {
+        Some((ownership, control)) => ownership != control,
+        None => true,
+    };
+    bound_sandbox == Some(sandbox) && bound_generation == Some(generation) && distinct
+}
+
+/// Rule — Only an executing Revive for the claimed Sandbox can enter late grant acquisition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate)
+))]
+pub fn admits_late_revive_acquisition(
+    is_revive: bool,
+    is_executing: bool,
+    claimed: &str,
+    candidate: &str,
+) -> bool {
+    is_revive && is_executing && claimed == candidate
+}

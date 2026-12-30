@@ -2,7 +2,8 @@ use super::*;
 use crate::agent_sandbox::RuntimePermit;
 use crate::wire::v4::RuntimeIdentity;
 use cma_sandbox_adapter::receiver_renewal::{
-    advances_revive_receiver, authorizes_prepared_revive_send, ReviveReceiverStage,
+    advances_revive_receiver, authorizes_prepared_revive_send, matches_prepared_revive_streams,
+    matches_renewal_pod, prepared_revive_poll_allowed, ReviveReceiverStage,
 };
 use native_pool::NativeHttpLane::{Control, Ownership};
 use std::task::Poll;
@@ -64,10 +65,10 @@ impl PreparedReviveReceiver {
         std::future::poll_fn(|cx| match effect.as_mut().poll(cx) {
             Poll::Pending
                 if REVIVE
-                    .try_with(|attempt| attempt.borrow().stage != ReviveReceiverStage::Sending)
+                    .try_with(|attempt| !prepared_revive_poll_allowed(attempt.borrow().stage, true))
                     .unwrap_or(false) =>
             {
-                Poll::Ready(Err(AdapterError::AccessRevoked))
+                Poll::Ready(Err(retry_prepared_reopen()))
             }
             result => result,
         })
@@ -121,9 +122,13 @@ impl ProviderHostedControlTransport {
             let identity = endpoint
                 .native_identity()
                 .ok_or(AdapterError::AccessRevoked)?;
-            if identity.sandbox_id.as_deref() != Some(receiver.sandbox_id.as_str())
-                || binding.runtime_generation != Some(receiver.generation)
-            {
+            if !matches_prepared_revive_streams(
+                &receiver.sandbox_id,
+                receiver.generation,
+                identity.sandbox_id.as_deref(),
+                binding.runtime_generation,
+                None,
+            ) {
                 return Err(AdapterError::AccessRevoked);
             }
             let class = RuntimeWorkloadClass::Continuity;
@@ -150,7 +155,13 @@ impl ProviderHostedControlTransport {
                 }
             };
             let (control, ownership) = tokio::try_join!(setup(Control), setup(Ownership))?;
-            if ownership.slot.physical_id() == control.slot.physical_id() {
+            if !matches_prepared_revive_streams(
+                &receiver.sandbox_id,
+                receiver.generation,
+                ownership.slot.identity.sandbox_id.as_deref(),
+                ownership.slot.binding.runtime_generation,
+                Some((ownership.slot.physical_id(), control.slot.physical_id())),
+            ) {
                 return Err(AdapterError::AccessRevoked);
             }
             // Both opens are complete. A wait for capacity occurs before the
@@ -213,9 +224,17 @@ pub(super) fn take_prepared_challenge_stream(
     REVIVE
         .try_with(|attempt| {
             let mut attempt = attempt.borrow_mut();
+            let expected = SandboxTransportOwner {
+                runtime: attempt.receiver.clone(),
+                ..owner.clone()
+            };
             if !Arc::ptr_eq(&transport.state, &attempt.transport.state)
-                || handle != &attempt.handle
-                || owner.runtime != attempt.receiver
+                || !matches_renewal_exchange(
+                    renewal_receiver(&attempt.handle, &expected),
+                    renewal_receiver(handle, owner),
+                    None,
+                    None,
+                )
             {
                 return Err(AdapterError::AccessRevoked);
             }
@@ -324,7 +343,12 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
             .control
             .as_ref()
             .ok_or(AdapterError::AccessRevoked)?;
-        if &ack != acknowledgement {
+        if !matches_renewal_exchange(
+            renewal_receiver(&attempt.handle, &ack.owner),
+            renewal_receiver(&attempt.handle, &acknowledgement.owner),
+            None,
+            None,
+        ) {
             return Err(AdapterError::AccessRevoked);
         }
         Ok((
@@ -361,6 +385,31 @@ pub async fn qualify_prepared_revive_receiver<T, E>(
     Ok(Some(grant))
 }
 
+fn matches_revive_endpoint(expected: &RuntimeEndpoint, observed: &RuntimeEndpoint) -> bool {
+    let (
+        Some((expected_handle, expected_binding)),
+        Some(expected_identity),
+        Some((observed_handle, observed_binding)),
+        Some(observed_identity),
+    ) = (
+        expected.native_binding(),
+        expected.native_identity(),
+        observed.native_binding(),
+        observed.native_identity(),
+    )
+    else {
+        return false;
+    };
+    matches_renewal_pod(
+        native_pool::renewal_pod(expected_handle, expected_identity, expected_binding),
+        native_pool::renewal_pod(observed_handle, observed_identity, observed_binding),
+    )
+}
+
+fn retry_prepared_reopen() -> AdapterError {
+    AdapterError::Unavailable("prepared Revive receiver must be qualified again".into())
+}
+
 // formal: blocked — Reopen consumes its qualified Control checkout without opening another stream. | receiver_renewal::advances_revive_receiver
 pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
     transport: &ProviderHostedControlTransport,
@@ -372,8 +421,7 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
     let Ok(checkouts) = REVIVE.try_with(|attempt| {
         let mut attempt = attempt.borrow_mut();
         if !Arc::ptr_eq(&transport.state, &attempt.transport.state)
-            || endpoint.native_binding() != attempt.endpoint.native_binding()
-            || endpoint.native_identity() != attempt.endpoint.native_identity()
+            || !matches_revive_endpoint(&attempt.endpoint, endpoint)
         {
             return Err(AdapterError::AccessRevoked);
         }
@@ -385,7 +433,13 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
             .acknowledged
             .take()
             .ok_or(AdapterError::AccessRevoked)?;
-        if owner.as_ref() != Some(&ack.owner) {
+        let owner = owner.ok_or(AdapterError::AccessRevoked)?;
+        if !matches_renewal_exchange(
+            renewal_receiver(&attempt.handle, &ack.owner),
+            renewal_receiver(&attempt.handle, &owner),
+            None,
+            None,
+        ) {
             return Err(AdapterError::AccessRevoked);
         }
         let control = attempt.control.take().ok_or(AdapterError::AccessRevoked)?;
@@ -394,7 +448,7 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
     }) else {
         return Ok(None);
     };
-    let (ownership, mut control) = checkouts?;
+    let (ownership, mut control) = checkouts.map_err(|_| retry_prepared_reopen())?;
     let PinnedChallenge { lease, _permit, .. } = *ownership;
     // Make Ownership available to renewal and keep Control exclusive.
     let ownership_slot = lease.slot.clone();
@@ -414,14 +468,16 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
                     let until = attempt
                         .send_until
                         .take()
-                        .ok_or(AdapterError::AccessRevoked)?;
-                    attempt.check_send_authority(until)?;
-                    transport.check_revive_slots(
-                        &attempt.handle,
-                        &ownership_slot,
-                        &control_slot,
-                    )?;
-                    attempt.advance(ReviveReceiverStage::Sending)
+                        .ok_or_else(retry_prepared_reopen)?;
+                    attempt
+                        .check_send_authority(until)
+                        .map_err(|_| retry_prepared_reopen())?;
+                    transport
+                        .check_revive_slots(&attempt.handle, &ownership_slot, &control_slot)
+                        .map_err(|_| retry_prepared_reopen())?;
+                    attempt
+                        .advance(ReviveReceiverStage::Sending)
+                        .map_err(|_| retry_prepared_reopen())
                 })
             },
         )

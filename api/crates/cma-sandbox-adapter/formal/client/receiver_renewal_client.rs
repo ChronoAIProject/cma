@@ -1,4 +1,7 @@
 use cma_sandbox_adapter::receiver_renewal::{
+    admits_late_revive_acquisition, matches_prepared_revive_streams, prepared_revive_poll_allowed,
+};
+use cma_sandbox_adapter::receiver_renewal::{
     advances_revive_receiver, authorizes_prepared_revive_send, matches_renewal_exchange,
     matches_renewal_pod, plan_late_revive_grant, RenewalPod, RenewalPodIp, RenewalReceiver,
     ReviveGrantAction, ReviveReceiverStage,
@@ -81,5 +84,29 @@ verus! {
         let equality = plan_late_revive_grant(10_000, 1_000, 4_000, 1_000, 2_000, false);
         let sufficient = plan_late_revive_grant(10_000, 1_001, 4_000, 1_000, 2_000, false);
         assert(hard_stop is Refuse && equality is Refuse && sufficient is Admit);
+    }
+
+    pub fn check_revive_pending() {
+        let queued = prepared_revive_poll_allowed(ReviveReceiverStage::Qualified, true);
+        assert(!queued); // checks revive_poll_rule with receiver_renewal::check_revive_pending in receiver_renewal::revive_refuses_pending_before_send
+        let sent = prepared_revive_poll_allowed(ReviveReceiverStage::Sending, true);
+        let ready = prepared_revive_poll_allowed(ReviveReceiverStage::Qualified, false);
+        assert(sent && ready);
+    }
+
+    pub fn check_revive_preparation() {
+        let same = matches_prepared_revive_streams("sandbox", 2, Some("sandbox"), Some(2), Some((3, 3)));
+        assert(!same); // checks revive_preparation_rule with receiver_renewal::check_revive_preparation in receiver_renewal::revive_requires_admitted_target_and_distinct_streams
+        let wrong = matches_prepared_revive_streams("sandbox", 2, Some("sandbox"), Some(1), None);
+        let exact = matches_prepared_revive_streams("sandbox", 2, Some("sandbox"), Some(2), Some((3, 4)));
+        assert(!wrong && exact);
+    }
+
+    pub fn check_revive_acquisition() {
+        let rolled_back = admits_late_revive_acquisition(true, false, "a", "a");
+        assert(!rolled_back); // checks revive_acquisition_rule with receiver_renewal::check_revive_acquisition in receiver_renewal::late_acquisition_requires_executing_claimed_revive
+        let wrong = admits_late_revive_acquisition(true, true, "a", "b");
+        let exact = admits_late_revive_acquisition(true, true, "a", "a");
+        assert(!wrong && exact);
     }
 }

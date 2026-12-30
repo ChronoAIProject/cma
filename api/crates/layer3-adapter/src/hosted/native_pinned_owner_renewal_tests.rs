@@ -523,9 +523,14 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 Ok::<_, AdapterError>(())
             })
             .await;
-        if replaced || queued || expired {
+        if replaced {
             assert!(
                 matches!(result, Err(AdapterError::AccessRevoked)),
+                "{result:?}"
+            );
+        } else if queued || expired {
+            assert!(
+                matches!(result, Err(AdapterError::Unavailable(_))),
                 "{result:?}"
             );
         } else {

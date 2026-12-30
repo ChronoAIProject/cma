@@ -154,4 +154,6 @@ pub struct RuntimeRecoveryCommand {
     pub(crate) input: Vec<u8>,
 }
 
-pub use cma_sandbox_adapter::receiver_renewal::{plan_late_revive_grant, ReviveGrantAction};
+pub use cma_sandbox_adapter::receiver_renewal::{
+    admits_late_revive_acquisition, plan_late_revive_grant, ReviveGrantAction,
+};
