@@ -422,6 +422,189 @@ async fn account_deletion_problem_preserves_exact_http_metadata() {
     }
 }
 
+#[tokio::test]
+async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity() {
+    use std::{
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        time::{Duration, SystemTime},
+    };
+
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::{
+        rest::agent_capacity_recovery_commands_router, AuthMethod, AuthenticatedSubject,
+    };
+    use cma_types::{AgentId, Authorization, Caller, SubjectId};
+    use layer2_core::{
+        resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
+        sandbox::agent_capacity_recovery::{
+            commands::{CapacityRecoveryCommands, RecoveryStatus},
+            ports::{CommitOutcome, RecoveryError},
+            state::{RecoveryRequest, RecoveryWork},
+            CapacityRecoveryDisposition,
+        },
+    };
+    use tower::ServiceExt;
+
+    #[derive(Default)]
+    struct RecoveryCommands {
+        status_calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl CapacityRecoveryCommands for RecoveryCommands {
+        async fn status(
+            &self,
+            caller: &Caller,
+            agent_id: &AgentId,
+            request: Option<&RecoveryRequest>,
+        ) -> Result<RecoveryStatus, RecoveryError> {
+            assert_eq!(caller.subject.as_str(), "recovery-owner");
+            assert_eq!(agent_id.as_str(), "recovery-agent");
+            if let Some(request) = request {
+                assert_eq!(request.agent_id, *agent_id);
+                assert_eq!(request.failure_seq, 7);
+            }
+            self.status_calls.fetch_add(1, Ordering::Relaxed);
+            Ok(RecoveryStatus {
+                agent_id: agent_id.clone(),
+                disposition: CapacityRecoveryDisposition::EvidenceRequired,
+                phase: None,
+                attempts: 0,
+                retry_at: None,
+                operation_key: None,
+            })
+        }
+
+        async fn admit(
+            &self,
+            _: &Caller,
+            _: &RecoveryRequest,
+        ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+            panic!("the status route must not admit work")
+        }
+
+        async fn resume(
+            &self,
+            _: &Caller,
+            _: &RecoveryRequest,
+        ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+            panic!("the status route must not resume work")
+        }
+    }
+
+    let service = Arc::new(RecoveryCommands::default());
+    let router = agent_capacity_recovery_commands_router(service.clone());
+    let owner = SubjectId::new("recovery-owner");
+    let request =
+        |body: Option<serde_json::Value>, source: Option<CredentialSource>, binding: bool| {
+            let mut builder = Request::builder();
+            if body.is_some() {
+                builder = builder
+                    .method(Method::POST)
+                    .uri("/api/v1/agents/recovery-agent/capacity-recovery/status")
+                    .header(header::CONTENT_TYPE, "application/json");
+            } else {
+                builder = builder.uri("/api/v1/agents/recovery-agent/capacity-recovery");
+            }
+            let mut request = builder
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(AuthenticatedSubject(owner.clone()));
+            if let Some(source) = source {
+                request.extensions_mut().insert(CallerContext {
+                    credential_source: source,
+                    caller: Caller::new(owner.clone(), Authorization::none()),
+                    credential: CredentialContext {
+                        issuer: "fixture-issuer".into(),
+                        subject: owner.clone(),
+                        credential_id: "fixture-recovery".into(),
+                    },
+                    actor: ResourceActor::Human {
+                        subject: owner.clone(),
+                    },
+                    memberships: vec![],
+                });
+            }
+            if binding {
+                request.extensions_mut().insert(AuthMethod::BindingKey {
+                    binding_id: "fixture-binding".into(),
+                });
+            }
+            request
+        };
+    let now = SystemTime::now();
+    let valid = json!({
+        "agent_id": "recovery-agent",
+        "creation_key": "original",
+        "creation_fingerprint": "a".repeat(64),
+        "failure_seq": 7,
+        "requested_at": "2026-01-01T00:00:00Z",
+    });
+    for (source, binding) in [
+        (None, true),
+        (Some(CredentialSource::Binding), false),
+        (
+            Some(CredentialSource::RequestBoundRead {
+                expires_at: now + Duration::from_secs(60),
+            }),
+            false,
+        ),
+        (
+            Some(CredentialSource::Independent {
+                expires_at: Some(SystemTime::UNIX_EPOCH),
+            }),
+            false,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request(Some(valid.clone()), source, binding))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["code"], "capacity_recovery_unavailable");
+    }
+    for (key, value) in [
+        ("agent_id", json!("other-agent")),
+        ("failure_seq", json!(0)),
+    ] {
+        let mut body = valid.clone();
+        body[key] = value;
+        let response = router
+            .clone()
+            .oneshot(request(Some(body), None, false))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["code"], "invalid_recovery_request");
+    }
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 0);
+    let live = CredentialSource::Independent {
+        expires_at: Some(now + Duration::from_secs(60)),
+    };
+    let response = router
+        .clone()
+        .oneshot(request(Some(valid), Some(live), false))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["agent_id"], "recovery-agent");
+    let response = router.oneshot(request(None, None, false)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 2);
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
