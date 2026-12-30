@@ -136,8 +136,36 @@ mod agent_work_identity;
 mod agent_work_transition_validation;
 mod agent_work_validation;
 mod agent_worktree_validation;
-mod missing_runtime_stop;
-mod retired_cleanup;
+mod missing_runtime_stop {
+    use super::AgentRuntimeLineage;
+    use crate::sandbox::{Agent, Sandbox};
+
+    // formal: core — Read the provider's persisted generation from the exact retained claim. | store::missing_runtime_stop::missing_runtime_stop_is_eligible
+    pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> bool {
+        cma_sandbox_domain::store::missing_runtime_stop::missing_runtime_stop_is_eligible(
+            agent,
+            sandbox,
+            |request| request.runtime_generation,
+        )
+    }
+
+    // formal: core — Read the provider's persisted generation from the exact retained claim. | store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible
+    pub fn missing_runtime_restart_teardown_is_eligible(
+        agent: &Agent,
+        sandbox: &Sandbox,
+        source_runtime: &AgentRuntimeLineage,
+    ) -> bool {
+        cma_sandbox_domain::store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible(
+            agent,
+            sandbox,
+            source_runtime,
+            |request| request.runtime_generation,
+        )
+    }
+}
+#[cfg(test)]
+mod missing_runtime_stop_tests;
+use cma_sandbox_domain::store::retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_validation::{
     missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,

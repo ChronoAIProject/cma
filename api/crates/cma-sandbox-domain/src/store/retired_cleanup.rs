@@ -1,6 +1,9 @@
-use crate::sandbox::agent_worktree_recovery::exact_recorded_worktree_debt;
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Worktree, WorktreeStatus};
+use crate::agent::Agent;
+use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::{ProviderRequest, Sandbox};
+use crate::status::{AgentStatus, SandboxStatus, WorktreeStatus};
+use crate::worktree::Worktree;
+use crate::worktree_recovery_records::WorktreeAddFailureEvidence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetiredCleanupRefusal {
@@ -15,15 +18,20 @@ pub enum RetiredCleanupRefusal {
 }
 
 /// Completed retirement removes the entire runtime. Interrupted turns may remain as history.
-pub fn retired_sandbox_cleanup_is_absent(agent: &Agent, sandbox: &Sandbox) -> bool {
+// formal: open — Prove empty cleanup debt and the complete parent finality decision.
+pub fn retired_sandbox_cleanup_is_absent<Request: ProviderRequest>(
+    agent: &Agent,
+    sandbox: &Sandbox<Request>,
+) -> bool {
     agent.work.cleanup_debt.is_empty() && validate_retired_cleanup_parent(agent, sandbox).is_ok()
 }
 
 /// A released Sandbox home can settle the exact interrupted first Worktree addition in its lineage.
-pub fn validate_retired_initial_worktree_cleanup(
+// formal: open — Prove the existing Home, lineage, debt, startup and Worktree refusal order.
+pub fn validate_retired_initial_worktree_cleanup<Request: ProviderRequest>(
     agent: &Agent,
     worktree: &Worktree,
-    sandbox: &Sandbox,
+    sandbox: &Sandbox<Request>,
 ) -> Result<(), RetiredCleanupRefusal> {
     validate_retired_cleanup_parent(agent, sandbox)?;
     if sandbox
@@ -42,7 +50,8 @@ pub fn validate_retired_initial_worktree_cleanup(
     {
         return Err(RetiredCleanupRefusal::LineageMismatch);
     }
-    if !matches!(agent.work.cleanup_debt.as_slice(), [debt] if exact_recorded_worktree_debt(debt, worktree))
+    if !matches!(agent.work.cleanup_debt.as_slice(), [debt] if WorktreeAddFailureEvidence::from_debt(debt)
+        .is_some_and(|evidence| evidence.matches_recorded_worktree(worktree)))
     {
         return Err(RetiredCleanupRefusal::DebtMismatch);
     }
@@ -65,9 +74,10 @@ pub fn validate_retired_initial_worktree_cleanup(
     Ok(())
 }
 
-fn validate_retired_cleanup_parent(
+// formal: open — Prove the exact deleting Agent, queued input, lineage and retired parent refusal order.
+fn validate_retired_cleanup_parent<Request: ProviderRequest>(
     agent: &Agent,
-    sandbox: &Sandbox,
+    sandbox: &Sandbox<Request>,
 ) -> Result<(), RetiredCleanupRefusal> {
     if agent.status != AgentStatus::Deleting
         || agent.operation_lease().is_none_or(|lease| {

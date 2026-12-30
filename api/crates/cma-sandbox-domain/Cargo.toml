@@ -4554,3 +4554,23 @@ items = [
     "binding::conversation_identity",
     "binding::conversation_identity::same_binding_conversation",
 ]
+
+[[package.metadata.cma.does]]
+text = "Qualify retained Sandbox runtime absence and exact cleanup eligibility."
+items = [
+    "store::missing_runtime_stop",
+    "store::missing_runtime_stop::missing_runtime_stop_is_eligible",
+    "store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible",
+    "store::retired_cleanup",
+    "store::retired_cleanup::retired_sandbox_cleanup_is_absent",
+    "store::retired_cleanup::validate_retired_initial_worktree_cleanup",
+    "store::retired_cleanup::RetiredCleanupRefusal",
+    "store::retired_cleanup::RetiredCleanupRefusal::AgentState",
+    "store::retired_cleanup::RetiredCleanupRefusal::ParentNotFinal",
+    "store::retired_cleanup::RetiredCleanupRefusal::HomeNotReleased",
+    "store::retired_cleanup::RetiredCleanupRefusal::DebtMismatch",
+    "store::retired_cleanup::RetiredCleanupRefusal::PriorStartup",
+    "store::retired_cleanup::RetiredCleanupRefusal::QueuedInput",
+    "store::retired_cleanup::RetiredCleanupRefusal::LineageMismatch",
+    "store::retired_cleanup::RetiredCleanupRefusal::WorktreeState",
+]

@@ -40,11 +40,6 @@ pub fn worktree_add_cleanup_debt(workspace: &Workspace, worktree: &Worktree) -> 
     )
 }
 
-pub(super) fn exact_recorded_worktree_debt(debt: &AgentCleanupDebt, worktree: &Worktree) -> bool {
-    WorktreeAddFailureEvidence::from_debt(debt)
-        .is_some_and(|evidence| evidence.matches_recorded_worktree(worktree))
-}
-
 /// Run only inside the store's transaction/lock. `None` is a durable idempotent
 /// replay, including after a later delete; it must never resurrect that Agent.
 pub fn plan_agent_worktree_recovery(
