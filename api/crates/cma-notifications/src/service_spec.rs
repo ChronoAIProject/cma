@@ -95,6 +95,15 @@ pub open spec fn admin_preview_publication_result(
     }
 }
 
+pub open spec fn committed_admin_preview_result(
+    reply: AdminPreview, committed: bool, result: Result<AdminPreview, SendError>,
+) -> bool {
+    match result {
+        Ok(confirmed) => committed && confirmed == reply,
+        Err(error) => !committed && error == SendError::Unavailable,
+    }
+}
+
 pub open spec fn retained_admin_preview_result(
     administrator: &str, preview_id: &str, requested: AdminTarget<'_>,
     retained: Option<StoredAdminPreview<'_>>, now: i64,

@@ -215,6 +215,19 @@ pub fn admin_preview_publication(
     })
 }
 
+/// Return a preview only when its write is known to have committed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures committed_admin_preview_result(reply, committed, result)))]
+pub fn committed_admin_preview(
+    reply: AdminPreview,
+    committed: bool,
+) -> Result<AdminPreview, SendError> {
+    if committed {
+        Ok(reply)
+    } else {
+        Err(SendError::Unavailable)
+    }
+}
+
 /// Admit the exact retained preview before the send re-counts its audience.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_admin_preview_result(administrator, preview_id, target, retained, now, result)))]
 pub fn confirm_retained_admin_preview<'a>(

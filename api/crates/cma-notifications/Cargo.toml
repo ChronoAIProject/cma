@@ -87,7 +87,7 @@ items = [
     "service::AdminPreviewPlan::cutoff", "service::AdminPreviewPlan::expires_at_millis",
     "service::AdminPreviewPublication", "service::AdminPreviewPublication::reply",
     "service::AdminPreviewPublication::stored_recipients", "service::AdminPreviewPublication::expires_at_millis",
-    "service::plan_admin_preview", "service::admin_preview_publication",
+    "service::plan_admin_preview", "service::admin_preview_publication", "service::committed_admin_preview",
     "service::StoredAdminPreview", "service::StoredAdminPreview::id",
     "service::StoredAdminPreview::administrator", "service::StoredAdminPreview::target",
     "service::StoredAdminPreview::cutoff", "service::StoredAdminPreview::recipients",

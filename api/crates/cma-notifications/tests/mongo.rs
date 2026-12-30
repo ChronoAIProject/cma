@@ -580,11 +580,50 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         text: "Maintenance begins at noon".into(),
         link: None,
     };
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": "alwaysOn",
+            "data": {
+                "appName": &database_name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": WRITE_CONCERN_FAILED,
+                    "errmsg": "fixture did not acknowledge the preview commit",
+                },
+                "errorLabels": [UNKNOWN_TRANSACTION_COMMIT_RESULT],
+            },
+        })
+        .await
+        .unwrap();
+    let unresolved_preview = store
+        .preview_admin(&admin, message.target.clone(), now)
+        .await;
+    controls
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(unresolved_preview, Err(SendError::Unavailable));
+    let commands = database.collection::<Document>("notification_commands");
+    let preview_slot = doc! {"_id": {"kind": "preview", "actor": "admin"}};
+    let first = commands
+        .find_one(preview_slot.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.get_i64("recipients").unwrap(), 2);
+    assert_eq!(authority.sender_fences.load(Ordering::SeqCst), 1);
+    let items = database.collection::<Document>("notifications");
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+
     let preview = store
         .preview_admin(&admin, message.target.clone(), now)
         .await
         .unwrap();
-
+    let replaced = commands.find_one(preview_slot).await.unwrap().unwrap();
+    assert_ne!(first.get_str("id").unwrap(), preview.id);
+    assert_eq!(replaced.get_str("id").unwrap(), preview.id);
+    assert_eq!(authority.sender_fences.load(Ordering::SeqCst), 2);
     authority.sender_fences.store(0, Ordering::SeqCst);
     controls
         .run_command(doc! {
@@ -608,7 +647,6 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         .unwrap();
     assert_eq!(exhausted, Err(SendError::Unavailable));
     assert_eq!(authority.sender_fences.swap(0, Ordering::SeqCst), 5);
-    let items = database.collection::<Document>("notifications");
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
 
     controls
@@ -655,7 +693,6 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         }
     }
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
-    let commands = database.collection::<Document>("notification_commands");
     assert_eq!(
         commands
             .count_documents(doc! {"_id.kind": "send"})

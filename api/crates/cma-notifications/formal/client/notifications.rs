@@ -1,4 +1,5 @@
 use cma_notifications::rules::*;
+use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
     admin_preview_publication, admin_send_replay, assigned_position, confirm_retained_admin_preview,
     notification_write_admission, plan_admin_preview, plan_admin_publication,
@@ -10,6 +11,13 @@ use cma_notifications::service::plan_confirmed_preview_recount;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_committed_admin_preview(known: AdminPreview, uncertain: AdminPreview) {
+    let ghost expected = known;
+    let confirmed = committed_admin_preview(known, true);
+    let unresolved = committed_admin_preview(uncertain, false);
+    assert(confirmed == Ok(expected) && unresolved == Err(SendError::Unavailable)); // checks committed_admin_preview_result with notifications::check_committed_admin_preview in admin_preview_reply_requires_commit_confirmation
+}
 
 pub fn check_confirmed_preview_recount(subject: &str, cutoff: i64) {
     let direct = ConfirmedPreview { administrator: "ada",

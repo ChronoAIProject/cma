@@ -9,6 +9,24 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn admin_preview_reply_requires_commit_confirmation() {
+    use cma_notifications::service::committed_admin_preview;
+    let preview = AdminPreview {
+        id: "preview".to_owned(),
+        recipients: 7,
+        expires_at: 620,
+    };
+    assert_eq!(
+        committed_admin_preview(preview.clone(), true),
+        Ok(preview.clone())
+    );
+    assert_eq!(
+        committed_admin_preview(preview, false),
+        Err(SendError::Unavailable)
+    );
+}
+
+#[test]
 fn admin_recount_preserves_the_confirmed_fence_and_audience() {
     use cma_notifications::service::{plan_confirmed_preview_recount, ConfirmedPreviewRecount};
 

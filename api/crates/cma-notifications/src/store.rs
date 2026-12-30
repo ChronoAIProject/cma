@@ -163,10 +163,8 @@ impl MongoNotifications {
                 return Err(service::send_error(error));
             }
         };
-        match commit_with(&mut Commit(&mut session)).await {
-            CommitResolution::Committed => Ok(reply),
-            _ => Err(SendError::Unavailable),
-        }
+        let verdict = commit_with(&mut Commit(&mut session)).await;
+        service::committed_admin_preview(reply, matches!(verdict, CommitResolution::Committed))
     }
 
     /// Atomically publish one notification and retain the original command outcome.
