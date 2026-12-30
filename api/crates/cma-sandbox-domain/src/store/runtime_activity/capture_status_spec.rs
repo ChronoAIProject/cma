@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn capture_sandbox_rule(
+    status: SandboxStatus, in_flight: bool, parked_update: bool, result: bool,
+) -> bool {
+    let settled = status is Active || status is Paused || status is Failed || status is Retired;
+    !result <==> parked_update || (!in_flight && settled)
+}
+
 pub open spec fn capture_workspace_rule(
     status: WorkspaceStatus, leased: bool, result: bool,
 ) -> bool {

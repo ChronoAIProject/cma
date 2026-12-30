@@ -1463,6 +1463,7 @@ items = [
     "store::runtime_activity::activity_watermark_preserved",
     "store::runtime_activity::activity_window_is_current",
     "store::runtime_activity::capture_agent_active",
+    "store::runtime_activity::capture_sandbox_active",
     "store::runtime_activity::capture_workspace_active",
     "store::runtime_activity::capture_lease_active",
     "store::runtime_activity::valid_activity_header",

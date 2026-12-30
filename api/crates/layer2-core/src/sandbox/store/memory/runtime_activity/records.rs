@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::sandbox::agent_io::AgentResponseStatus;
-use crate::sandbox::SandboxStatus;
 use cma_sandbox_domain::store::{check_retained_entry, RetainedStream};
 use serde::Serialize;
 
@@ -28,7 +27,8 @@ pub(super) fn capture(
         .map_or(0, |event| event.seq);
     // A failed admitted update deliberately retains its phase for an explicit
     // restart. Its stopped work can earn a new interval; queued work cannot.
-    let parked_update = sandbox.in_flight_operation().is_none()
+    let in_flight = sandbox.in_flight_operation().is_some();
+    let parked_update = !in_flight
         && sandbox.runtime_update_request().is_some_and(|request| {
             request.started_at.is_some()
                 && request.completed_at.is_none()
@@ -58,16 +58,7 @@ pub(super) fn capture(
             ),
             (sandbox.operation_lease(), &sandbox.last_activity_at),
         ),
-        !parked_update
-            && (sandbox.in_flight_operation().is_some()
-                || matches!(
-                    sandbox.status,
-                    SandboxStatus::Provisioning
-                        | SandboxStatus::Pausing
-                        | SandboxStatus::Reviving
-                        | SandboxStatus::Rotating
-                        | SandboxStatus::Retiring
-                )),
+        capture_sandbox_active(sandbox.status, in_flight, parked_update),
     )?;
     let mut vector = RuntimeActivityVector {
         sandbox_id: id.clone(),

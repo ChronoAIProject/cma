@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/capture_status_spec.rs
++++ b/src/store/runtime_activity/capture_status_spec.rs
+@@ -5,4 +5,4 @@
+ ) -> bool {
+     let settled = status is Active || status is Paused || status is Failed || status is Retired;
+-    !result <==> parked_update || (!in_flight && settled)
++    parked_update || (!in_flight && settled) ==> !result
+ }

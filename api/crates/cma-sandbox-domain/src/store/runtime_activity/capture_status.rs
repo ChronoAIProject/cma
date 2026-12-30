@@ -1,9 +1,24 @@
-use crate::status::{AgentStatus, WorkspaceStatus};
+use crate::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("capture_status_spec.rs");
+
+/// An in-flight operation or lifecycle transition is active unless a failed update is parked.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_sandbox_rule(status, in_flight, parked_update, result)))]
+pub fn capture_sandbox_active(status: SandboxStatus, in_flight: bool, parked_update: bool) -> bool {
+    !parked_update
+        && (in_flight
+            || matches!(
+                status,
+                SandboxStatus::Provisioning
+                    | SandboxStatus::Pausing
+                    | SandboxStatus::Reviving
+                    | SandboxStatus::Rotating
+                    | SandboxStatus::Retiring
+            ))
+}
 
 /// A starting or removing Workspace and any retained lease indicate activity.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_workspace_rule(status, leased, result)))]

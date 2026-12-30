@@ -319,7 +319,17 @@ fn record_writes_preserve_refusal_priority() {
 #[test]
 fn activity_capture_distinguishes_retained_and_pending_work() {
     use cma_sandbox_domain::status::{AgentStatus, WorkspaceStatus};
-    use cma_sandbox_domain::store::runtime_activity::{capture_agent_active, capture_workspace_active};
+    use cma_sandbox_domain::status::SandboxStatus;
+    use cma_sandbox_domain::store::runtime_activity::{capture_agent_active, capture_sandbox_active, capture_workspace_active};
+    use SandboxStatus::{Active, Failed, Paused, Pausing, Provisioning, Retired, Retiring, Reviving, Rotating};
+    for status in [Provisioning, Pausing, Reviving, Rotating, Retiring] {
+        assert!(capture_sandbox_active(status, false, false));
+        assert!(!capture_sandbox_active(status, false, true));
+    }
+    for status in [Active, Paused, Failed, Retired] {
+        assert!(!capture_sandbox_active(status, false, false));
+        assert!(capture_sandbox_active(status, true, false));
+    }
     for status in [WorkspaceStatus::Preparing, WorkspaceStatus::Removing] {
         assert!(capture_workspace_active(status, false));
     }
