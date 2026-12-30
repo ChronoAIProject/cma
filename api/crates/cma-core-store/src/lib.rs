@@ -32,6 +32,7 @@ pub mod transaction_page;
 pub mod transaction_terminal;
 pub mod work_schema;
 pub mod workspace_worker_store;
+pub mod worktrees;
 
 pub use core_store::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 

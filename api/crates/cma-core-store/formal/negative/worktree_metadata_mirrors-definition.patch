@@ -1,0 +1,5 @@
+--- a/src/worktrees/rules_spec.rs
++++ b/src/worktrees/rules_spec.rs
+@@ -38,1 +38,1 @@
+-        matches <==> text_matches(stored_status, status) && stored_revision == Some(revision)
++        matches ==> text_matches(stored_status, status) && stored_revision == Some(revision)
