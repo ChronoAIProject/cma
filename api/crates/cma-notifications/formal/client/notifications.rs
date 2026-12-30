@@ -32,11 +32,15 @@ pub fn check_retained_admin_preview() {
     let corrupt_row = StoredAdminPreview { recipients: -1, ..row };
     let corrupt = confirm_retained_admin_preview("ada", "new", AdminTarget::Broadcast, Some(corrupt_row), 40);
     let old_corrupt = confirm_retained_admin_preview("ada", "old", AdminTarget::Broadcast, Some(corrupt_row), 40);
-    let ghost expected = ConfirmedPreview { administrator: "ada",
-        count: AudienceCount { audience: Audience::Broadcast(20), recipients: 7 }, expires_at: 40 };
+    let ghost exact = match accepted {
+        Ok(preview) => preview.administrator@ == "ada"@
+            && preview.count.audience == Audience::Broadcast(20)
+            && preview.count.recipients == 7 && preview.expires_at == 40,
+        _ => false,
+    };
     let ghost refused = old_id == Err(SendError::Reconfirm) && other == Err(SendError::Reconfirm)
         && expired == Err(SendError::Reconfirm) && old_corrupt == Err(SendError::Reconfirm);
-    assert(accepted == Ok(expected) && refused && corrupt == Err(SendError::Corrupt)); // checks retained_admin_preview_result with notifications::check_retained_admin_preview in retained_admin_preview_checks_exact_id_and_signed_count
+    assert(exact && refused && corrupt == Err(SendError::Corrupt)); // checks retained_admin_preview_result with notifications::check_retained_admin_preview in retained_admin_preview_checks_exact_id_and_signed_count
 }
 
 pub fn check_admin_preview_plan() {
