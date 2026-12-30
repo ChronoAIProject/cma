@@ -26,6 +26,8 @@ mod conversation_receipt_replay;
 mod conversation_reopen_fence;
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
+#[path = "boundary/published_response_settlement.rs"]
+mod published_response_settlement;
 #[path = "boundary/queued_cancellation_apply.rs"]
 mod queued_cancellation_apply;
 #[path = "boundary/queued_cancellation_fence.rs"]
@@ -34,6 +36,8 @@ mod queued_cancellation_fence;
 mod queued_input_edit;
 #[path = "boundary/queued_interrupt_promotion.rs"]
 mod queued_interrupt_promotion;
+#[path = "boundary/reservation_snapshot_witnesses.rs"]
+mod reservation_snapshot_witnesses;
 #[path = "boundary/retirement_command_settlement.rs"]
 mod retirement_command_settlement;
 #[path = "boundary/segment_indexed_turn.rs"]
