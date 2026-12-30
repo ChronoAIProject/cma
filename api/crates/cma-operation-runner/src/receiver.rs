@@ -1,11 +1,12 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
+use crate::ownership::OwnerIdentity;
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
-    status::SandboxStatus,
+    status::{AgentStatus, SandboxStatus},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -27,6 +28,75 @@ pub fn sandbox_worker_status(kind: MajorOpKind) -> Option<SandboxStatus> {
         MajorOpKind::RetireSandbox => SandboxStatus::Retiring,
         _ => return None,
     })
+}
+
+/// Rule — An Agent worker accepts exactly the transitional status of its admitted operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_worker_status_result(kind, status, result)))]
+pub fn agent_worker_status_matches(kind: MajorOpKind, status: AgentStatus) -> bool {
+    match kind {
+        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting),
+        MajorOpKind::StopAgent => matches!(status, AgentStatus::Stopping),
+        MajorOpKind::RestartAgent => matches!(status, AgentStatus::Restarting),
+        MajorOpKind::DeleteAgent => matches!(status, AgentStatus::Deleting),
+        _ => false,
+    }
+}
+
+/// Rule — Open advances the recorded conversation generation once, treats absence as zero and refuses overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_conversation_generation_result(recorded, result)))]
+pub fn startup_conversation_generation(recorded: Option<u64>) -> Option<u64> {
+    match recorded {
+        Some(generation) => generation.checked_add(1),
+        None => Some(1),
+    }
+}
+
+/// Rule — An Open conversation ID uses 1 to 512 UTF-8 bytes, has no edge whitespace, and contains no Unicode control character.
+#[allow(clippy::needless_as_bytes, reason = "Use Verus's byte-slice length specification")]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures open_conversation_id_result(value, result)))]
+pub fn valid_open_conversation_id(value: &str) -> bool {
+    let bytes = value.as_bytes().len();
+    if bytes == 0 || bytes > 512 {
+        return false;
+    }
+    let mut chars = value.chars();
+    let trimmed = match chars.next() {
+        None => true,
+        Some(first) => !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace(),
+    };
+    trimmed && !value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result ==
+            ((scalar as u32) < 32 || 127 <= (scalar as u32) < 160)))]
+        |scalar: char| scalar <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&scalar),
+    )
+}
+
+/// Rule — Stage a startup receiver only for the Ready Agent at the claim's recorded receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_receiver_owner_result(owner, agent, claim_epoch, result)))]
+pub fn startup_receiver_owner_matches(
+    owner: OwnerIdentity<'_>,
+    agent: &str,
+    claim_epoch: Option<u64>,
+) -> bool {
+    owner.agent_id == agent && matches!(claim_epoch, Some(epoch) if epoch == owner.epoch)
+}
+
+/// Rule — A reconnect acknowledges startup only with the exact conversation ID verified at Open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_reconnect_conversation_result(expected, received, result)))]
+pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&str>) -> bool {
+    matches!(received, Some(actual) if actual == expected)
+}
+
+/// Rule — Confirm an inspection handoff only in execution at a fence strictly newer than admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_confirmation_result(lease, result)))]
+pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
+    matches!(lease.phase, OpExecPhase::Executing) && startup_lease_is_successor(&lease)
+}
+
+/// Rule — A startup lease is a successor exactly when its current fence exceeds the original.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_lease_successor_result(lease, result)))]
+pub fn startup_lease_is_successor(lease: &LeaseObservation<'_>) -> bool {
+    lease.fence > lease.origin
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1155,6 +1225,71 @@ pub struct ReceiverClaim<'a> {
     pub epoch: u64,
     pub generation: u64,
     pub attempt: u32,
+}
+
+/// The runtime, Workspace and original fence from one Agent mutation request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StartupProvenance<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+    pub workspace: Option<&'a str>,
+    pub origin: u64,
+}
+
+/// Rule — Only an Agent-slot claim can use matching Sandbox, generation, boot, Workspace and nonempty home provenance with its original fence within request authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_provenance_result(claim, workspace, home, observed, authority, result)))]
+pub fn startup_provenance_matches(
+    claim: ReceiverClaim<'_>,
+    workspace: &str,
+    home: &str,
+    observed: StartupProvenance<'_>,
+    authority: u64,
+) -> bool {
+    let ReceiverQuiescence::AgentSlot { boot, .. } = claim.target else {
+        return false;
+    };
+    observed.sandbox == claim.sandbox
+        && observed.generation == claim.generation
+        && observed.boot == boot
+        && matches!(observed.workspace, Some(id) if id == workspace)
+        && !home.is_empty()
+        && observed.home == home
+        && observed.origin > 0
+        && observed.origin <= authority
+        && observed.origin == claim.lease.observe().origin
+}
+
+/// Rule — A reserved Purge must have a fence strictly newer than the pinned Agent fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_fence_result(pinned, reserved, result)))]
+pub fn startup_purge_fence_is_newer(pinned: u64, reserved: u64) -> bool {
+    reserved > pinned
+}
+
+/// Rule — An Agent claim must bind the discovered Agent, Sandbox, member and owner epoch, with a named owner and Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_candidate_claim_result(claimed, agent, sandbox, member, owner_epoch, owner, worktree, result)))]
+pub fn agent_candidate_claim_matches(
+    claimed: ReceiverClaim<'_>,
+    agent: &str,
+    sandbox: &str,
+    member: &str,
+    owner_epoch: u64,
+    owner: &str,
+    worktree: &str,
+) -> bool {
+    matches!(claimed.resource, ReceiverResource::Agent(id) if id == agent)
+        && matches!(claimed.target, ReceiverQuiescence::AgentSlot { slot, .. } if slot == agent)
+        && receiver_scope_identity_matches(
+            claimed.sandbox,
+            claimed.lease.observe().owner,
+            sandbox,
+            member,
+        )
+        && claimed.epoch == owner_epoch
+        && !owner.is_empty()
+        && !worktree.is_empty()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

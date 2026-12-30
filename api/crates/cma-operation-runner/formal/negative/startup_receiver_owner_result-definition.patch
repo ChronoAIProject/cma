@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -52,3 +52,3 @@
+     &&& ((agent@, claim_epoch) == (owner.agent_id@, recorded) ==> result)
+-    &&& (result ==> agent@ == owner.agent_id@ && claim_epoch == recorded)
++    &&& (result ==> agent@ == owner.agent_id@ && (claim_epoch is None || claim_epoch == recorded))
+ }

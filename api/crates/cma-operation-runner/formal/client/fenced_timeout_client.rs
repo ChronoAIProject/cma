@@ -1,6 +1,32 @@
 use cma_operation_runner::fenced_timeout::*;
+use cma_runtime_wire::fenced::FencedReceipt;
 
 verus! {
+
+pub fn check_agent_reply_slot() {
+    let target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".to_string(), boot_id: "boot".to_string(),
+        slot: "agent".to_string(), authority_fence: 9,
+    };
+    let ahead = FencedReceipt { authority_fence: 10, receipt: (), runtime_status: None::<()> };
+    let refused = agent_reply_slot(&target, ahead.reply_evidence());
+    assert(refused is None); // checks agent_reply_slot_result with check_agent_reply_slot in fenced_timeout::agent_reply_must_name_the_exact_pinned_fence
+    let current = FencedReceipt { authority_fence: 9, receipt: (), runtime_status: None::<()> };
+    let accepted = agent_reply_slot(&target, current.reply_evidence());
+    assert(accepted matches Some(slot) && slot@ == "agent"@);
+}
+
+pub fn check_agent_reply_slot_fields<T, Status>(target: &QuiescenceTarget, reply: &FencedReceipt<T, Status>) {
+    let accepted = agent_reply_slot(target, reply.reply_evidence());
+    assert(accepted matches Some(borrowed) ==>
+        target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@);
+    if let QuiescenceTarget::AgentSlot { authority_fence, .. } = target {
+        assert(reply.authority_fence <= *authority_fence ==>
+            (accepted is Some <==> reply.authority_fence == *authority_fence));
+    } else {
+        assert(accepted is None);
+    }
+}
 
 pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {
     let startup = effect_deadline(MajorOpKind::StartAgent, 10_000);

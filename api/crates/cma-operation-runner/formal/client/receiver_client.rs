@@ -25,7 +25,17 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
+use cma_operation_runner::ownership::OwnerIdentity;
+use cma_operation_runner::receiver::{
+    agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
+    startup_inspection_needs_confirmation, startup_lease_is_successor,
+    startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
+    startup_receiver_owner_matches,
+    valid_open_conversation_id, StartupProvenance,
+};
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, OpExecPhase}, ownership::OwnershipError, status::AgentStatus,
+};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -43,6 +53,162 @@ pub fn check_sandbox_worker_status(kind: MajorOpKind) {
     assert((status == Some(SandboxStatus::Retiring)) <==> kind is RetireSandbox);
     assert((status is None) <==> kind is CreateWorkspace || kind is RemoveWorkspace || kind is StartAgent
         || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent);
+}
+
+pub fn check_agent_worker_status(kind: MajorOpKind, status: AgentStatus) {
+    let already_ready = agent_worker_status_matches(MajorOpKind::StartAgent, AgentStatus::Ready);
+    assert(!already_ready); // checks agent_worker_status_result with check_agent_worker_status in receiver_cases::agent_worker_checks_every_operation_and_status
+    let starting = agent_worker_status_matches(MajorOpKind::StartAgent, AgentStatus::Starting);
+    assert(starting);
+    let permitted = agent_worker_status_matches(kind, status);
+    match kind {
+        MajorOpKind::StartAgent => {
+            if status != AgentStatus::Ready {
+                assert(permitted == (status == AgentStatus::Starting));
+            }
+        },
+        MajorOpKind::StopAgent => assert(permitted == (status == AgentStatus::Stopping)),
+        MajorOpKind::RestartAgent => assert(permitted == (status == AgentStatus::Restarting)),
+        MajorOpKind::DeleteAgent => assert(permitted == (status == AgentStatus::Deleting)),
+        _ => assert(!permitted),
+    }
+}
+
+pub fn check_startup_conversation_generation(recorded: u64) {
+    let first = startup_conversation_generation(None);
+    assert(first == Some(1)); // checks startup_conversation_generation_result with check_startup_conversation_generation in receiver_cases::startup_generation_advances_or_refuses_overflow
+    let final_generation = startup_conversation_generation(Some(u64::MAX - 1));
+    assert(final_generation == Some(u64::MAX));
+    let overflow = startup_conversation_generation(Some(u64::MAX));
+    assert(overflow is None);
+    let actual = startup_conversation_generation(Some(recorded));
+    assert(actual is None <==> recorded == u64::MAX);
+    assert(actual matches Some(generation) ==> generation as int == recorded as int + 1);
+}
+
+pub fn check_open_conversation_id(value: &str) {
+    let malformed = valid_open_conversation_id("a\u{80}b");
+    proof { reveal_strlit("a\u{80}b"); }
+    assert("a\u{80}b"@[1] == '\u{80}');
+    assert(!malformed); // checks open_conversation_id_result with check_open_conversation_id in receiver_cases::open_conversation_ids_preserve_the_wire_text_limits
+    let valid = valid_open_conversation_id("a");
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    assert(valid);
+    let accepted = valid_open_conversation_id(value);
+    assert(accepted ==> 1 <= value.spec_bytes().len() <= 512);
+    assert(accepted && value@.len() > 0 ==>
+        !value@[0].is_whitespace() && !value@.last().is_whitespace());
+}
+
+pub fn check_startup_receiver_owner(owner: OwnerIdentity<'_>, agent: &str, epoch: u64) {
+    let recorded = OwnerIdentity { agent_id: "agent", epoch: 7, ..owner };
+    let unrecorded = startup_receiver_owner_matches(recorded, "agent", None);
+    assert(!unrecorded); // checks startup_receiver_owner_result with check_startup_receiver_owner in receiver_cases::startup_receiver_needs_the_ready_agent_and_recorded_epoch
+    let exact = startup_receiver_owner_matches(recorded, "agent", Some(7));
+    assert(exact);
+    let allowed = startup_receiver_owner_matches(owner, agent, Some(epoch));
+    assert(allowed <==> owner.agent_id@ == agent@ && owner.epoch == epoch);
+}
+
+pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
+    let missing = startup_reconnect_conversation_matches("conversation", None);
+    assert(!missing); // checks startup_reconnect_conversation_result with check_startup_reconnect_conversation in receiver_cases::startup_reconnect_requires_the_verified_open_conversation
+    let exact = startup_reconnect_conversation_matches("conversation", Some("conversation"));
+    assert(exact);
+    let accepted = startup_reconnect_conversation_matches(expected, Some(received));
+    assert(accepted <==> received@ == expected@);
+}
+
+pub fn check_startup_inspection_confirmation(lease: LeaseObservation<'_>) {
+    let admitted = LeaseObservation { phase: OpExecPhase::Executing, fence: 7, origin: 7, ..lease };
+    let successor = LeaseObservation { fence: 8, ..admitted };
+    let fresh = startup_inspection_needs_confirmation(admitted);
+    assert(!fresh); // checks startup_inspection_confirmation_result with check_startup_inspection_confirmation in receiver_cases::startup_inspection_confirms_only_a_new_executing_fence
+    let retry = startup_inspection_needs_confirmation(successor);
+    assert(retry);
+    let phase = lease.phase;
+    let (fence, origin) = (lease.fence, lease.origin);
+    let confirmed = startup_inspection_needs_confirmation(lease);
+    assert(confirmed ==> phase is Executing);
+    assert(fence != origin ==> (confirmed <==> phase is Executing && fence > origin));
+}
+
+pub fn check_startup_lease_successor(lease: &LeaseObservation<'_>) {
+    let original = LeaseObservation { phase: OpExecPhase::FencingRollback, fence: 7, origin: 7, ..*lease };
+    let successor = LeaseObservation { fence: 8, ..original };
+    let fresh = startup_lease_is_successor(&original);
+    assert(!fresh); // checks startup_lease_successor_result with check_startup_lease_successor in receiver_cases::startup_successor_fence_comes_from_the_retained_lease
+    let advanced = startup_lease_is_successor(&successor);
+    assert(advanced);
+    let observed = startup_lease_is_successor(lease);
+    assert((lease.origin != lease.fence || lease.phase is Executing)
+        ==> (observed <==> lease.origin < lease.fence));
+}
+
+pub fn check_startup_provenance(
+    claim: ReceiverClaim<'_>, workspace: &str, home: &str, observed: StartupProvenance<'_>, authority: u64,
+) {
+    let lease = claim.lease.observe();
+    if lease.origin > 0 {
+        let exact = ReceiverClaim {
+            sandbox: "sandbox", generation: 8,
+            target: ReceiverQuiescence::AgentSlot { runtime: "runtime", boot: "boot", slot: "agent", fence: 9 },
+            ..claim
+        };
+        let issued = StartupProvenance {
+            sandbox: "sandbox", generation: 8, boot: "boot", home: "home",
+            workspace: Some("workspace"), origin: lease.origin,
+        };
+        let no_parent = StartupProvenance { workspace: None, ..issued };
+        let exact_origin = lease.origin;
+        let missing = startup_provenance_matches(exact, "workspace", "home", no_parent, exact_origin);
+        assert(!missing); // checks startup_provenance_result with check_startup_provenance in receiver_cases::startup_provenance_keeps_original_parent_and_runtime
+        let accepted = startup_provenance_matches(exact, "workspace", "home", issued, exact_origin);
+        proof { reveal_strlit("home"); }
+        assert(accepted);
+    }
+    let accepted = startup_provenance_matches(claim, workspace, home, observed, authority);
+    assert(accepted ==> observed.sandbox@ == claim.sandbox@ && observed.generation == claim.generation);
+    assert(accepted ==> (claim.target matches ReceiverQuiescence::AgentSlot { boot, .. } && observed.boot@ == boot@));
+    assert(accepted ==> observed.home@ == home@ && home@.len() > 0);
+    assert(accepted && observed.workspace is Some ==> observed.workspace->Some_0@ == workspace@);
+    assert(accepted ==> 0 < observed.origin <= authority && observed.origin == lease.origin);
+}
+
+pub fn check_startup_purge_fence(pinned: u64, reserved: u64) {
+    let same = startup_purge_fence_is_newer(8, 8);
+    assert(!same); // checks startup_purge_fence_result with check_startup_purge_fence in receiver_cases::startup_purge_requires_a_strictly_newer_fence
+    let advanced = startup_purge_fence_is_newer(8, 9);
+    assert(advanced);
+    let admitted = startup_purge_fence_is_newer(pinned, reserved);
+    assert(pinned != reserved ==> (admitted <==> pinned < reserved));
+}
+
+pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
+    epoch: u64, owner: &str, worktree: &str,
+) {
+    let exact = ReceiverClaim {
+        sandbox: "sandbox", resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot { runtime: "runtime", boot: "boot", slot: "agent", fence: 9 },
+        epoch: 7, ..claimed
+    };
+    let member_id = exact.lease.observe().owner;
+    let stale = agent_candidate_claim_matches(exact, "agent", "sandbox", member_id, 6, "owner", "worktree");
+    assert(!stale); // checks agent_candidate_claim_result with check_agent_candidate_claim in receiver_cases::agent_candidate_claim_rejects_any_changed_binding
+    let current = agent_candidate_claim_matches(exact, "agent", "sandbox", member_id, 7, "owner", "worktree");
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("worktree");
+    }
+    assert(current);
+    let matched = agent_candidate_claim_matches(claimed, agent, sandbox, member, epoch, owner, worktree);
+    assert(matched ==> claimed.sandbox@ == sandbox@ && lease_facts(claimed.lease).4 == member@);
+    assert(matched ==> (claimed.resource matches ReceiverResource::Agent(id) && id@ == agent@));
+    assert(matched ==> (claimed.target matches ReceiverQuiescence::AgentSlot { slot, .. } && slot@ == agent@));
+    assert(matched ==> owner@.len() > 0 && worktree@.len() > 0);
 }
 
 pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {

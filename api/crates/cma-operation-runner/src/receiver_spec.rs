@@ -1,5 +1,6 @@
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -14,6 +15,92 @@ pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<
             || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent,
         _ => false,
     }
+}
+
+pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStatus, result: bool) -> bool {
+    result <==> ((status is Starting && kind is StartAgent)
+        || (status is Stopping && kind is StopAgent)
+        || (status is Restarting && kind is RestartAgent)
+        || (status is Deleting && kind is DeleteAgent))
+}
+
+pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
+    let previous = match recorded {
+        None => 0int,
+        Some(generation) => generation as int,
+    };
+    &&& (result is None <==> previous == u64::MAX as int)
+    &&& (result matches Some(generation) ==> generation as int == previous + 1)
+}
+
+pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool {
+    let text = value@;
+    let bounded = 1 <= value.spec_bytes().len() <= 512;
+    let unpadded = text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace());
+    let no_controls = forall |index: int| 0 <= index < text.len() ==> {
+        let scalar = (#[trigger] text[index]) as u32;
+        32 <= scalar && (scalar < 127 || 160 <= scalar)
+    };
+    &&& (bounded && unpadded && no_controls ==> result)
+    &&& (result ==> bounded && unpadded && no_controls)
+}
+
+pub open spec fn startup_receiver_owner_result(
+    owner: OwnerIdentity<'_>, agent: &str, claim_epoch: Option<u64>, result: bool,
+) -> bool {
+    let recorded = Some(owner.epoch);
+    &&& ((agent@, claim_epoch) == (owner.agent_id@, recorded) ==> result)
+    &&& (result ==> agent@ == owner.agent_id@ && claim_epoch == recorded)
+}
+
+pub open spec fn startup_reconnect_conversation_result(
+    expected: &str, received: Option<&str>, result: bool,
+) -> bool {
+    &&& (received is Some && received->Some_0@ == expected@ ==> result)
+    &&& (result ==> received is Some && received->Some_0@ == expected@)
+}
+
+pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<'_>, result: bool) -> bool {
+    &&& (lease.phase is Executing && lease.origin < lease.fence ==> result)
+    &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)
+}
+
+pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, result: bool) -> bool {
+    &&& (lease.origin < lease.fence ==> result)
+    &&& (result ==> lease.origin < lease.fence)
+}
+
+pub open spec fn startup_provenance_result(
+    claim: ReceiverClaim<'_>, workspace: &str, home: &str,
+    observed: StartupProvenance<'_>, authority: u64, accepted: bool,
+) -> bool {
+    let receiver = claim.target matches ReceiverQuiescence::AgentSlot { boot, .. }
+        && (observed.sandbox@, observed.generation, observed.boot@, observed.home@)
+            == (claim.sandbox@, claim.generation, boot@, home@)
+        && home@.len() > 0;
+    let parent = observed.workspace is Some && observed.workspace->Some_0@ == workspace@;
+    let origin = 0 < observed.origin <= authority
+        && cma_sandbox_domain::lease::lease_origin_rule(claim.lease, observed.origin);
+    &&& (receiver && parent && origin ==> accepted)
+    &&& (accepted ==> receiver && parent && origin)
+}
+
+pub open spec fn startup_purge_fence_result(pinned: u64, reserved: u64, accepted: bool) -> bool {
+    &&& (pinned < reserved ==> accepted)
+    &&& (accepted ==> pinned < reserved)
+}
+
+pub open spec fn agent_candidate_claim_result(
+    claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
+    owner_epoch: u64, owner: &str, worktree: &str, result: bool,
+) -> bool {
+    let identity = claimed.sandbox@ == sandbox@
+        && lease_facts(claimed.lease).4 == member@
+        && (claimed.resource matches ReceiverResource::Agent(id) && id@ == agent@)
+        && (claimed.target matches ReceiverQuiescence::AgentSlot { slot, .. } && slot@ == agent@)
+        && owner@.len() > 0 && worktree@.len() > 0;
+    &&& (identity && claimed.epoch == owner_epoch ==> result)
+    &&& (result ==> identity && claimed.epoch == owner_epoch)
 }
 
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -35,3 +35,3 @@
+     match kind {
+-        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting),
++        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting | AgentStatus::Ready),
+         MajorOpKind::StopAgent => matches!(status, AgentStatus::Stopping),

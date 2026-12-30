@@ -1,5 +1,12 @@
+use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, allocated_receiver_home_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_provenance_matches,
+    startup_purge_fence_is_newer, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches, StartupProvenance,
+};
+use cma_operation_runner::receiver::{
+    advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
+    allocated_receiver_home_matches,
     anchored_receiver_generation_matches, cached_receiver_has_headroom, cached_receiver_matches,
     cold_receiver_parent_matches, cold_rollback_step, cooperative_retirement_eligible,
     displaced_claim_action, displaced_lease_owned_by, drain_failure_phase,
@@ -17,8 +24,10 @@ use cma_operation_runner::receiver::{
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
     renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    sandbox_worker_status, takeover_read, worker_claim_matches, worker_lease_acquisition,
-    worker_receiver_authorizes, worker_receiver_token, worker_unbound_create_authorizes,
+    sandbox_worker_status, startup_conversation_generation, takeover_read, valid_open_conversation_id,
+    worker_claim_matches,
+    worker_lease_acquisition, worker_receiver_authorizes, worker_receiver_token,
+    worker_unbound_create_authorizes,
     CachedReceiver, ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead,
     DisplacedClaimAction, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
     ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
@@ -45,7 +54,7 @@ use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
-    status::SandboxStatus,
+    status::{AgentStatus, SandboxStatus},
 };
 
 #[test]
@@ -104,6 +113,326 @@ fn worker_status_matches_persisted_sandbox_transitions() {
         (DeleteAgent, None),
     ] {
         assert_eq!(sandbox_worker_status(kind), expected);
+    }
+}
+
+#[test]
+fn agent_worker_checks_every_operation_and_status() {
+    use AgentStatus::*;
+    use MajorOpKind::*;
+
+    for (kind, expected) in [
+        (StartAgent, Some(Starting)),
+        (StopAgent, Some(Stopping)),
+        (RestartAgent, Some(Restarting)),
+        (DeleteAgent, Some(Deleting)),
+        (Turn, None),
+        (CreateWorkspace, None),
+        (RemoveWorkspace, None),
+        (ClaimPreparedSandbox, None),
+        (ProvisionSandbox, None),
+        (PauseSandbox, None),
+        (ReviveSandbox, None),
+        (UpdateSandboxImage, None),
+        (RetireSandbox, None),
+    ] {
+        for status in [
+            Starting, Ready, Working, WaitingApproval, Paused, Stopping, Stopped, Restarting,
+            Deleting, Failed, Deleted,
+        ] {
+            assert_eq!(
+                agent_worker_status_matches(kind, status),
+                expected == Some(status)
+            );
+        }
+    }
+}
+
+#[test]
+fn startup_generation_advances_or_refuses_overflow() {
+    assert_eq!(startup_conversation_generation(None), Some(1));
+    assert_eq!(startup_conversation_generation(Some(0)), Some(1));
+    assert_eq!(startup_conversation_generation(Some(7)), Some(8));
+    assert_eq!(
+        startup_conversation_generation(Some(u64::MAX - 1)),
+        Some(u64::MAX)
+    );
+    assert_eq!(startup_conversation_generation(Some(u64::MAX)), None);
+}
+
+#[test]
+fn open_conversation_ids_preserve_the_wire_text_limits() {
+    assert!(valid_open_conversation_id("a"));
+    assert!(valid_open_conversation_id("a\u{a0}b"));
+    assert!(valid_open_conversation_id(&"é".repeat(256)));
+    assert!(!valid_open_conversation_id(&format!("{}x", "é".repeat(256))));
+    for malformed in [
+        "",
+        "\u{2003}a",
+        "a\u{a0}",
+        "a\u{1f}b",
+        "a\u{7f}b",
+        "a\u{80}b",
+    ] {
+        assert!(!valid_open_conversation_id(malformed), "{malformed:?}");
+    }
+}
+
+#[test]
+fn startup_receiver_needs_the_ready_agent_and_recorded_epoch() {
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "member",
+        epoch: 7,
+        protocol: 1,
+    };
+    assert!(startup_receiver_owner_matches(owner, "agent", Some(7)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", None));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(6)));
+    assert!(!startup_receiver_owner_matches(owner, "agent", Some(8)));
+    assert!(!startup_receiver_owner_matches(owner, "other", Some(7)));
+    assert!(startup_receiver_owner_matches(
+        OwnerIdentity { epoch: 0, ..owner },
+        "agent",
+        Some(0),
+    ));
+}
+
+#[test]
+fn startup_reconnect_requires_the_verified_open_conversation() {
+    let expected = "conversation-é";
+    assert!(startup_reconnect_conversation_matches(
+        expected,
+        Some(expected),
+    ));
+    for received in [None, Some(""), Some("conversation-e\u{301}"), Some("other")] {
+        assert!(!startup_reconnect_conversation_matches(expected, received));
+    }
+}
+
+#[test]
+fn startup_inspection_confirms_only_a_new_executing_fence() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_inspection_needs_confirmation(admitted.observe()));
+    let mut successor = admitted.take_over("successor".into(), 200).unwrap();
+    assert!(startup_inspection_needs_confirmation(successor.observe()));
+    let mut older = successor.observe();
+    older.fence = older.origin - 1;
+    assert!(!startup_inspection_needs_confirmation(older));
+    successor.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_inspection_needs_confirmation(successor.observe()));
+}
+
+#[test]
+fn startup_successor_fence_comes_from_the_retained_lease() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_lease_is_successor(&original.observe()));
+    original.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_lease_is_successor(&original.observe()));
+    let successor = original.take_over("successor".into(), 200).unwrap();
+    assert!(startup_lease_is_successor(&successor.observe()));
+}
+
+#[test]
+fn startup_provenance_keeps_original_parent_and_runtime() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    let lease = admitted.take_over("successor".into(), 200).unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 2,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 8,
+        attempt: 1,
+    };
+    let origin = StartupProvenance {
+        sandbox: "sandbox",
+        generation: 8,
+        boot: "boot",
+        home: "home",
+        workspace: Some("workspace"),
+        origin: 1,
+    };
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        1
+    ));
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        0
+    ));
+    for changed in [
+        StartupProvenance {
+            sandbox: "other",
+            ..origin
+        },
+        StartupProvenance {
+            generation: 7,
+            ..origin
+        },
+        StartupProvenance {
+            boot: "other",
+            ..origin
+        },
+        StartupProvenance {
+            home: "other",
+            ..origin
+        },
+        StartupProvenance {
+            workspace: Some("other"),
+            ..origin
+        },
+        StartupProvenance {
+            workspace: None,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 0,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 2,
+            ..origin
+        },
+    ] {
+        assert!(!startup_provenance_matches(
+            claim,
+            "workspace",
+            "home",
+            changed,
+            2
+        ));
+    }
+    let missing_home = StartupProvenance { home: "", ..origin };
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "",
+        missing_home,
+        2
+    ));
+    let other_target = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation {
+            id: "runtime",
+            claim: None,
+            controller: None,
+        },
+        ..claim
+    };
+    assert!(!startup_provenance_matches(
+        other_target,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+}
+
+#[test]
+fn startup_purge_requires_a_strictly_newer_fence() {
+    assert!(!startup_purge_fence_is_newer(8, 7));
+    assert!(!startup_purge_fence_is_newer(8, 8));
+    assert!(startup_purge_fence_is_newer(8, 9));
+    assert!(startup_purge_fence_is_newer(u64::MAX - 1, u64::MAX));
+    assert!(!startup_purge_fence_is_newer(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn agent_candidate_claim_rejects_any_changed_binding() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 9,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 1,
+        attempt: 1,
+    };
+    assert!(agent_candidate_claim_matches(
+        claim, "agent", "sandbox", "member", 7, "owner", "worktree"
+    ));
+    for (agent, sandbox, member, epoch, owner, worktree) in [
+        ("other", "sandbox", "member", 7, "owner", "worktree"),
+        ("agent", "other", "member", 7, "owner", "worktree"),
+        ("agent", "sandbox", "other", 7, "owner", "worktree"),
+        ("agent", "sandbox", "member", 6, "owner", "worktree"),
+        ("agent", "sandbox", "member", 8, "owner", "worktree"),
+        ("agent", "sandbox", "member", 7, "", "worktree"),
+        ("agent", "sandbox", "member", 7, "owner", ""),
+    ] {
+        assert!(!agent_candidate_claim_matches(claim, agent, sandbox, member, epoch, owner, worktree));
+    }
+    for changed in [
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("agent"),
+            ..claim
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::AgentSlot {
+                runtime: "runtime",
+                boot: "boot",
+                slot: "other",
+                fence: 9,
+            },
+            ..claim
+        },
+    ] {
+        assert!(!agent_candidate_claim_matches(
+            changed, "agent", "sandbox", "member", 7, "owner", "worktree"
+        ));
     }
 }
 

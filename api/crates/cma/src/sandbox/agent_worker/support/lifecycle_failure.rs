@@ -14,6 +14,7 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
+use cma_operation_runner::receiver::startup_purge_fence_is_newer;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -339,6 +340,7 @@ pub(in crate::sandbox) fn confirm_startup_readback<T>(
 }
 
 impl AgentOperationClaim {
+    // formal: blocked — Read the reserved Purge, apply startup_purge_fence_is_newer and the claim's provenance rule, then inspect and send under current scope.
     pub(super) async fn purge(
         &self,
         worker: &AgentWorker,
@@ -364,7 +366,7 @@ impl AgentOperationClaim {
         let Some(plan) = plan else {
             return Ok(None);
         };
-        if plan.authority_fence <= *authority_fence
+        if !startup_purge_fence_is_newer(*authority_fence, plan.authority_fence)
             || !self.matches_provenance(&plan.provenance, plan.authority_fence)
         {
             return Err(ExecError::MismatchedProof);

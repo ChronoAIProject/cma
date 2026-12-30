@@ -1,6 +1,10 @@
 use std::time::Duration;
 
-use layer2_core::operation_keys::DeterministicKeyTree;
+use cma_operation_runner::fenced_timeout::agent_reply_slot;
+use cma_operation_runner::receiver::{
+    startup_conversation_generation, startup_inspection_needs_confirmation,
+    startup_provenance_matches, valid_open_conversation_id, StartupProvenance,
+};
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -65,6 +69,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
+    // formal: blocked — Read and pin the Open material, then await the runtime effect using startup_conversation_generation for the retained generation. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -122,13 +127,9 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
         }
         let mut timing = StartupTiming::new(&startup.agent);
-        let conversation_generation = startup
-            .agent
-            .conversation
-            .runtime_generation
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or(PhaseBError::Fatal)?;
+        let conversation_generation =
+            startup_conversation_generation(startup.agent.conversation.runtime_generation)
+                .ok_or(PhaseBError::Fatal)?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
             &startup.agent,
             &startup.sandbox,
@@ -358,6 +359,7 @@ impl AgentOperationClaim {
         worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
+    // formal: blocked — Await runtime inspection before applying startup_inspection_needs_confirmation to the observed lease and awaiting Store confirmation.
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
@@ -384,7 +386,7 @@ impl AgentOperationClaim {
         let (runtime, _) = inspected?;
         // A fresh StartAgent claim (op_fence == originating_fence) cannot have
         // consumed an inspection park; only a retry claim can carry one.
-        if lease.phase == OpExecPhase::Executing && lease.op_fence > lease.originating_fence() {
+        if startup_inspection_needs_confirmation(lease.observe()) {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await
@@ -416,33 +418,23 @@ impl AgentOperationClaim {
         conversation_generation: u64,
         open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal);
-        };
+        let slot = agent_reply_slot(&self.context.quiescence_target, reply.reply_evidence())
+            .ok_or(PhaseBError::Fatal)?;
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
         let resources = &reply.receipt.resources;
         let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if reply.authority_fence != *authority_fence
-            || reply.receipt.rt_op_id != key.as_str()
+        if reply.receipt.rt_op_id != key.as_str()
             || resources.agent_id.as_str() != slot
             || resources != expected
-            || conversation_id.is_empty()
-            || conversation_id.len() > 512
-            || conversation_id.trim() != conversation_id
-            || conversation_id.chars().any(char::is_control)
+            || !valid_open_conversation_id(conversation_id)
         {
             return Err(PhaseBError::Fatal);
         }
         Ok(VerifiedAgentOpen(AgentStartupReady {
-            agent_id: AgentId(slot.clone()),
+            agent_id: AgentId(slot.to_owned()),
             effect_key: reply.receipt.rt_op_id,
             open_request_sha256: open_request_sha256.to_owned(),
             authority_fence: reply.authority_fence,
@@ -453,27 +445,25 @@ impl AgentOperationClaim {
             worktree_base_commit: reply.receipt.resources.base_commit,
         }))
     }
+    // formal: core — Borrow the request's runtime, Workspace and origin and the claim's exact receiver context for startup_provenance_matches. | receiver::startup_provenance_matches
     pub(in crate::sandbox) fn matches_provenance(
         &self,
         provenance: &MutationProvenance,
         authority: u64,
     ) -> bool {
-        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
-            return false;
-        };
-        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
-            && provenance.runtime.generation == self.context.runtime_generation
-            && provenance.runtime.boot_id == *boot_id
-            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
-            && !self.home_identity.is_empty()
-            && provenance.runtime.home_identity == self.home_identity
-            && provenance.originating_fence > 0
-            && provenance.originating_fence <= authority
-            && self.context.keys()
-                == DeterministicKeyTree::new(
-                    self.context.resource_id(),
-                    self.context.lease.op_id.as_str(),
-                    provenance.originating_fence,
-                )
+        startup_provenance_matches(
+            self.context.receiver_claim(),
+            self.workspace_id.as_str(),
+            &self.home_identity,
+            StartupProvenance {
+                sandbox: &provenance.runtime.sandbox_id,
+                generation: provenance.runtime.generation,
+                boot: &provenance.runtime.boot_id,
+                home: &provenance.runtime.home_identity,
+                workspace: provenance.workspace_id.as_deref(),
+                origin: provenance.originating_fence,
+            },
+            authority,
+        )
     }
 }

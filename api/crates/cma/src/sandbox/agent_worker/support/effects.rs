@@ -1,6 +1,12 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
+
+use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
+use cma_operation_runner::receiver::{
+    agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches,
+};
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use crate::sandbox::agent_worker::{
@@ -152,6 +158,7 @@ impl AgentOperationClaim {
         })
     }
 
+    // formal: blocked — Apply agent_worker_status_matches, watch receiver custody and use rollback_phase, wall_budget_open and FencedTimeoutGuard for timed startup effects. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -161,13 +168,7 @@ impl AgentOperationClaim {
         let ctx = &self.context;
         let ops = &registered.effects;
         let store = worker.dependencies.store.as_ref();
-        if !matches!(
-            (ctx.lease.op_kind, self.status),
-            (MajorOpKind::StartAgent, AgentStatus::Starting)
-                | (MajorOpKind::StopAgent, AgentStatus::Stopping)
-                | (MajorOpKind::RestartAgent, AgentStatus::Restarting)
-                | (MajorOpKind::DeleteAgent, AgentStatus::Deleting)
-        ) {
+        if !agent_worker_status_matches(ctx.lease.op_kind, self.status) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent status does not match its admitted operation",
             )
@@ -207,7 +208,7 @@ impl AgentOperationClaim {
         let deadline = Instant::now() + ActiveOpLease::LEASE_DURATION / 2;
         let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
         let observe = async {
-            if ctx.lease.phase == OpExecPhase::FencingRollback {
+            if rollback_phase(ctx.lease.phase) {
                 lease_reader.confirmed_rollback_lease(ctx).await
             } else {
                 store.startup_recovery_custody(startup).await
@@ -239,7 +240,7 @@ impl AgentOperationClaim {
             let ms = i64::try_from(clock_sample.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(ms)
         };
-        if clock() >= incumbent.lease_until_ms {
+        if !wall_budget_open(clock(), incumbent.lease_until_ms) {
             return Ok(Outcome::StaleFence);
         }
         let own = &worker.config.ownership;
@@ -264,7 +265,7 @@ impl AgentOperationClaim {
             let live = sub
                 .borrow()
                 .as_ref()
-                .is_some_and(|c| c.lease.lease_until_ms > clock());
+                .is_some_and(|c| wall_budget_open(clock(), c.lease.lease_until_ms));
             scope_is_current() && stopped.get().is_none() && live
         };
         let persistence = registered.startup_writes.scope(startup, &may_act);
@@ -351,18 +352,22 @@ impl AgentOperationClaim {
         Ok(outcome)
     }
 
+    // formal: core — Pass the exact borrowed claim, discovered coordinates and observed authority to the lineage rule. | receiver::agent_candidate_claim_matches
     pub(in crate::sandbox::agent_worker) fn matches_candidate(
         &self,
         candidate: &ScopedCandidate<AgentId>,
         owner_member: &str,
+        owner_epoch: u64,
     ) -> bool {
-        let ctx = &self.context;
-        matches!(&ctx.resource, OperationResource::Agent(id) if id == candidate.id.as_str())
-            && ctx.sandbox_id == candidate.sandbox_id
-            && ctx.lease.owner_member == owner_member
-            && !self.owner.as_str().is_empty()
-            && !self.worktree_id.as_str().is_empty()
-            && matches!(&ctx.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot == candidate.id.as_str())
+        agent_candidate_claim_matches(
+            self.context.receiver_claim(),
+            candidate.id.as_str(),
+            candidate.sandbox_id.as_str(),
+            owner_member,
+            owner_epoch,
+            self.owner.as_str(),
+            self.worktree_id.as_str(),
+        )
     }
 }
 
@@ -427,13 +432,15 @@ impl Drop for StagedReceiver<'_> {
     }
 }
 
+// formal: blocked — Apply startup_receiver_owner_matches and startup_reconnect_conversation_matches around attachment locking, reconnect and live custody samples.
 async fn stage_startup_receiver<'a>(
     worker: &'a AgentWorker,
     s: &AgentStartupClaim,
     p: &AgentStartupReady,
 ) -> Option<StagedReceiver<'a>> {
     let auth = execution_authority().filter(|o| {
-        o.token.agent_id == p.agent_id && Some(o.token.epoch) == s.receiver_epoch && o.is_current()
+        startup_receiver_owner_matches(o.token.identity(), p.agent_id.as_str(), s.receiver_epoch)
+            && o.is_current()
     })?;
     let rt_bind = s.sandbox.runtime.as_ref()?;
     let boot_id = rt_bind.boot_id.as_ref().filter(|b| !b.is_empty())?;
@@ -463,7 +470,9 @@ async fn stage_startup_receiver<'a>(
         .reconnect_agent_with_prompt(&rt, fence, &req, settings, cid, None, tx);
     let fut = with_hosted_attachment_identity(id, recon);
     let ch = timeout(worker.config.open_timeout, fut).await.ok()?.ok()?;
-    (ch.conversation_id.as_deref() == Some(cid.as_str()) && auth.is_current()).then_some(())?;
+    (startup_reconnect_conversation_matches(cid.as_str(), ch.conversation_id.as_deref())
+        && auth.is_current())
+    .then_some(())?;
     let att = reg
         .attach(
             p.agent_id.clone(),
@@ -479,6 +488,7 @@ async fn stage_startup_receiver<'a>(
     Some(StagedReceiver(reg, Some(att)))
 }
 
+// formal: blocked — Resample the watched lease and clock, then wait for a watch update or the timer selected by phase_b_budget_ms. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
 async fn wait_for_startup_custody_loss(
     tracked: &TrackedLifecycleLease,
     clock: &(dyn Fn() -> i64 + Sync),
@@ -488,11 +498,11 @@ async fn wait_for_startup_custody_loss(
         let rem = watch
             .borrow_and_update()
             .as_ref()
-            .map(|c| c.lease.lease_until_ms.saturating_sub(clock()));
+            .and_then(|c| phase_b_budget_ms(clock(), c.lease.lease_until_ms));
         match rem {
-            Some(ms) if ms > 0 => tokio::select! {
+            Some(ms) => tokio::select! {
                 changed = watch.changed() => { if changed.is_err() { break; } }
-                () = sleep(Duration::from_millis(ms as u64)) => {}
+                () = sleep(Duration::from_millis(ms)) => {}
             },
             _ => break,
         }

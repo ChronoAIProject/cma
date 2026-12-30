@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -69,3 +69,3 @@
+     &&& (lease.origin < lease.fence ==> result)
+-    &&& (result ==> lease.origin < lease.fence)
++    &&& (result ==> lease.origin < lease.fence || (lease.phase is FencingRollback && lease.origin == lease.fence))
+ }

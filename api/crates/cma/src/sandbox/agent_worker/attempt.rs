@@ -224,9 +224,7 @@ impl AgentWorker {
                         })
                         .await;
                     };
-                    if !claim.matches_candidate(candidate, scope.member_instance_id)
-                        || claim.context.owner_epoch != authority.token.epoch
-                    {
+                    if !claim.matches_candidate(candidate, scope.member_instance_id, authority.token.epoch) {
                         return Err(attempt.store(
                             Origin::Claim,
                             SandboxStoreError::InvalidTransaction(
