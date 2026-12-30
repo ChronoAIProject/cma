@@ -5,7 +5,7 @@ verus! {
 
 pub fn check_stop_reasons(reason: AgentStopReason) {
     let retired = AgentStopReason::SandboxRetired.as_str();
-    assert(retired@ == "sandbox_retired"@); // checks stop_reason_rule with check_stop_reasons in store_cases::stop_reasons_preserve_their_stored_names
+    assert(retired@ == "sandbox_retired"@); // checks stop_reason_rule with stop_reason_client::check_stop_reasons in store_cases::stop_reasons_preserve_their_stored_names
     let binding = AgentStopReason::BindingRetired.as_str();
     assert(binding@ == "binding_retired"@);
     let current = reason.as_str();

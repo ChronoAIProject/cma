@@ -5,7 +5,7 @@ pub fn check_budget_error_codes(error: cma_sandbox_domain::budget_error::BudgetE
     use cma_sandbox_domain::budget_error::BudgetError;
 
     let owner = BudgetError::OwnerExhausted.code();
-    assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with check_budget_error_codes in budget_errors_preserve_client_codes
+    assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with budget_error_client::check_budget_error_codes in budget_errors_preserve_client_codes
     let turn = BudgetError::TurnExhausted.code();
     assert(turn@ == "turn_budget_exhausted"@);
     let unavailable = BudgetError::Unavailable.code();

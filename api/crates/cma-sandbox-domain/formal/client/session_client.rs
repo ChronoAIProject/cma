@@ -15,7 +15,7 @@ pub fn check_session_ids(sandbox: &str, session: &str) {
         vstd::string::is_ascii_spec_bytes("a");
     }
     let absent = check_session_dimensions("a", " ");
-    assert(match absent { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@, _ => false }); // checks session_dimensions_rule with check_session_ids in store_cases::session_dimensions_and_time_boundaries
+    assert(match absent { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@, _ => false }); // checks session_dimensions_rule with session_client::check_session_ids in store_cases::session_dimensions_and_time_boundaries
     let valid = check_session_dimensions("a", "a");
     assert(valid == Ok(()));
     let result = check_session_dimensions(sandbox, session);
@@ -24,7 +24,7 @@ pub fn check_session_ids(sandbox: &str, session: &str) {
 
 pub fn check_session_input(expiry: Option<u64>) {
     let missing = check_session_lease(None);
-    assert(match missing { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@, _ => false }); // checks session_lease_rule with check_session_input in store_cases::session_dimensions_and_time_boundaries
+    assert(match missing { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@, _ => false }); // checks session_lease_rule with session_client::check_session_input in store_cases::session_dimensions_and_time_boundaries
     let valid = check_session_lease(Some(0));
     assert(valid == Ok(()));
     let result = check_session_lease(expiry);
@@ -33,7 +33,7 @@ pub fn check_session_input(expiry: Option<u64>) {
 
 pub fn check_session_status(status: Option<SandboxStatus>, occupied: bool) {
     let missing = check_session_open(None, true);
-    assert(missing == Err(SandboxStoreError::NotFound)); // checks session_open_rule with check_session_status in store_cases::session_dimensions_and_time_boundaries
+    assert(missing == Err(SandboxStoreError::NotFound)); // checks session_open_rule with session_client::check_session_status in store_cases::session_dimensions_and_time_boundaries
     let accepted = check_session_open(Some(SandboxStatus::Active), false);
     assert(accepted == Ok(()));
     let duplicate = check_session_open(Some(SandboxStatus::Active), true);
@@ -49,7 +49,7 @@ pub fn check_session_status(status: Option<SandboxStatus>, occupied: bool) {
 
 pub fn check_session_time(observed: Option<u64>) {
     let missing = check_session_observation(None);
-    assert(match missing { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session observation is invalid"@, _ => false }); // checks session_observation_rule with check_session_time in store_cases::session_dimensions_and_time_boundaries
+    assert(match missing { Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session observation is invalid"@, _ => false }); // checks session_observation_rule with session_client::check_session_time in store_cases::session_dimensions_and_time_boundaries
     let epoch = check_session_observation(Some(0));
     assert(epoch == Ok(0));
     let result = check_session_observation(observed);
@@ -59,7 +59,7 @@ pub fn check_session_time(observed: Option<u64>) {
 
 pub fn check_session_expiry(expiry: Option<u64>, observed: u64) {
     let exact = session_survives_observation(Some(5), 5);
-    assert(!exact); // checks session_expiry_rule with check_session_expiry in store_cases::session_dimensions_and_time_boundaries
+    assert(!exact); // checks session_expiry_rule with session_client::check_session_expiry in store_cases::session_dimensions_and_time_boundaries
     let future = session_survives_observation(Some(6), 5);
     assert(future);
     let missing = session_survives_observation(None, 0);

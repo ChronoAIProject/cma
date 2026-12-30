@@ -12,7 +12,7 @@ pub fn check_binding_id_shape(value: &str, minimum: usize) {
             let byte = #[trigger] bytes[i];
             48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95
         };
-    assert(accepted == valid); // checks binding_id_shape with check_binding_id_shape in binding_documents::binding_document_checks_retained_lifecycle
+    assert(accepted == valid); // checks binding_id_shape with binding_cases::check_binding_id_shape in binding_documents::binding_document_checks_retained_lifecycle
 }
 
 pub fn check_binding_digest_shape(value: &str) {
@@ -20,7 +20,7 @@ pub fn check_binding_digest_shape(value: &str) {
     let ghost bytes = value.spec_bytes();
     let ghost valid = bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len()
         ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102;
-    assert(accepted == valid); // checks binding_digest_shape with check_binding_digest_shape in binding_documents::binding_document_checks_retained_lifecycle
+    assert(accepted == valid); // checks binding_digest_shape with binding_cases::check_binding_digest_shape in binding_documents::binding_document_checks_retained_lifecycle
 }
 
 pub fn check_provider_binding_identity(
@@ -29,7 +29,7 @@ pub fn check_provider_binding_identity(
     requires identity.owner@ != identity.profile_owner@,
 {
     let allowed = cma_sandbox_domain::binding::validation::provider_binding_identity_allowed(identity);
-    assert(!allowed); // checks provider_binding_identity_rule with check_provider_binding_identity in binding_documents::binding_document_checks_retained_lifecycle
+    assert(!allowed); // checks provider_binding_identity_rule with binding_cases::check_provider_binding_identity in binding_documents::binding_document_checks_retained_lifecycle
 }
 
 pub fn check_conversation_identity(
@@ -38,7 +38,7 @@ pub fn check_conversation_identity(
     requires identity.generation == 0,
 {
     let allowed = cma_sandbox_domain::binding::validation::conversation_identity_allowed(identity);
-    assert(!allowed); // checks conversation_identity_rule with check_conversation_identity in binding_documents::binding_conversation_document_preserves_exact_partition_identity
+    assert(!allowed); // checks conversation_identity_rule with binding_cases::check_conversation_identity in binding_documents::binding_conversation_document_preserves_exact_partition_identity
 }
 
 pub fn check_binding_lifecycle(
@@ -65,7 +65,7 @@ pub fn check_binding_lifecycle(
     });
     let ghost expected = ordered && valid_history && ownership && active
         && generation != 0 && revision != 0 && 1 <= level <= 2;
-    assert(accepted == expected); // checks binding_lifecycle_rule with check_binding_lifecycle in binding_documents::binding_document_checks_retained_lifecycle
+    assert(accepted == expected); // checks binding_lifecycle_rule with binding_cases::check_binding_lifecycle in binding_documents::binding_document_checks_retained_lifecycle
 }
 
 }

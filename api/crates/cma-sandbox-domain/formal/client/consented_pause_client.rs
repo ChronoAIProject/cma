@@ -11,10 +11,10 @@ pub fn check_consent_request_order(time: Option<u64>, stored: &str, owner: &str)
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     let valid = check_consent_request(Some(1), "a", "a");
     let both_bad = check_consent_request(None, "a", "b");
-    assert(valid == Ok(1) && match both_bad {
+    assert(valid == Ok(1) && match both_bad { // checks consent_request_rule with consented_pause_client::check_consent_request_order in store_cases::consented_pause_checks_exact_owner_and_log_head
         Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "consented pause time is invalid"@,
         _ => false,
-    }); // checks consent_request_rule with check_consent_request_order in store_cases::consented_pause_checks_exact_owner_and_log_head
+    });
     let wrong_owner = check_consent_request(Some(1), "a", "b");
     assert(match wrong_owner {
         Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "consented pause owner differs"@,
@@ -29,7 +29,7 @@ pub fn check_consent_header(status: SandboxStatus, agents: usize) {
     let live = consent_header(SandboxStatus::Active, 1);
     let empty = consent_header(SandboxStatus::Active, 0);
     let paused = consent_header(SandboxStatus::Paused, 1);
-    assert(live && !empty && !paused); // checks consent_header_rule with check_consent_header in store_cases::consented_pause_checks_exact_owner_and_log_head
+    assert(live && !empty && !paused); // checks consent_header_rule with consented_pause_client::check_consent_header in store_cases::consented_pause_checks_exact_owner_and_log_head
     let result = consent_header(status, agents);
     assert(result <==> status is Active && agents != 0);
 }
@@ -46,7 +46,7 @@ pub fn check_consent_activity(row: &ConsentActivity<'_>, now: u64) {
     };
     let at_head = consent_activity(&idle, 10);
     let future = consent_activity(&idle, 9);
-    assert(at_head && !future); // checks consent_activity_rule with check_consent_activity in store_cases::consented_pause_checks_exact_owner_and_log_head
+    assert(at_head && !future); // checks consent_activity_rule with consented_pause_client::check_consent_activity in store_cases::consented_pause_checks_exact_owner_and_log_head
     let result = consent_activity(row, now);
     assert(result ==> row.active_turn is None && !row.queued && !row.work_pending && !row.stop_requested);
     assert(result ==> row.log is Some && row.log->0.sequence == row.sequence && row.sequence > 0);

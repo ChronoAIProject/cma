@@ -4,7 +4,7 @@ use vstd::prelude::*;
 verus! {
 pub fn check_quota() {
     let lowered = effective_quota(10, Some(30), Some(20));
-    assert(lowered == 20); // checks quota_rule with check_quota in owner_override_precedes_default_and_is_capped
+    assert(lowered == 20); // checks quota_rule with quota_client::check_quota in owner_override_precedes_default_and_is_capped
     let selected = effective_quota(10, Some(30), None);
     assert(selected == 30);
     let inherited = effective_quota(10, None, None);
@@ -14,7 +14,7 @@ pub fn check_quota() {
 pub fn check_stored_quota() {
     let quota = SandboxQuotaOverride { revision: 9, limit: Some(30) };
     let capped = quota.effective_limit(10, Some(20));
-    assert(capped == 20); // checks stored_quota_rule with check_stored_quota in owner_override_precedes_default_and_is_capped
+    assert(capped == 20); // checks stored_quota_rule with quota_client::check_stored_quota in owner_override_precedes_default_and_is_capped
     let selected = quota.effective_limit(10, Some(40));
     assert(selected == 30);
     let missing = SandboxQuotaOverride { revision: 19, limit: None };

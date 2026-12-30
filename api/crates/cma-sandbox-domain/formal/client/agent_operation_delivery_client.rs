@@ -8,7 +8,7 @@ verus! {
 
 pub fn check_operation_delivery_action(state: AgentOperationDelivery) {
     let first = permits_operation_delivery(state, OperationDeliveryAction::FailOrRequireRecovery);
-    assert(first == (state is DispatchFenced)); // checks operation_delivery_action_rule with check_operation_delivery_action in agent_operation_delivery::operation_actions_preserve_dispatch_custody
+    assert(first == (state is DispatchFenced)); // checks operation_delivery_action_rule with agent_operation_delivery_client::check_operation_delivery_action in agent_operation_delivery::operation_actions_preserve_dispatch_custody
     let recover = permits_operation_delivery(AgentOperationDelivery::RecoveryRequired, OperationDeliveryAction::ConfirmWrite);
     assert(recover);
     let finished = permits_operation_delivery(AgentOperationDelivery::ExecutionObserved, OperationDeliveryAction::HoldDispatch);
@@ -17,7 +17,7 @@ pub fn check_operation_delivery_action(state: AgentOperationDelivery) {
 
 pub fn check_operation_delivery_shape(evidence: OperationDeliveryEvidence) {
     let valid = valid_operation_delivery(AgentOperationDelivery::ExecutionObserved, evidence);
-    assert(valid == (evidence.execution && !evidence.failed_at && !evidence.failure)); // checks operation_delivery_shape_rule with check_operation_delivery_shape in agent_operation_delivery::operation_record_validation_requires_its_exact_shape
+    assert(valid == (evidence.execution && !evidence.failed_at && !evidence.failure)); // checks operation_delivery_shape_rule with agent_operation_delivery_client::check_operation_delivery_shape in agent_operation_delivery::operation_record_validation_requires_its_exact_shape
     let confirmed = OperationDeliveryEvidence { write: true, execution: false, failed_at: false, failure: false };
     let valid = valid_operation_delivery(AgentOperationDelivery::WriteConfirmed, confirmed);
     assert(valid);
@@ -35,7 +35,7 @@ pub fn check_retired_prompt_recovery() {
         recovered_at: Some(9),
         failed_at: Some(9),
     });
-    assert(allowed); // checks retired_prompt_recovery_rule with check_retired_prompt_recovery in agent_operation_delivery::retired_prompt_recovery_requires_exact_evidence
+    assert(allowed); // checks retired_prompt_recovery_rule with agent_operation_delivery_client::check_retired_prompt_recovery in agent_operation_delivery::retired_prompt_recovery_requires_exact_evidence
     let refused = valid_retired_prompt_recovery(RetiredPromptEvidence {
         state: AgentOperationDelivery::RecoveryRequired,
         is_send_message: true,

@@ -8,7 +8,7 @@ verus! {
 pub fn check_retry_step(tag: Option<&str>, kind: Option<&str>) {
     let failed = lifecycle_retry_step(Some("work_step_failed"), Some("run_lifecycle_operation"));
     let foreign = lifecycle_retry_step(Some("work_step_failed"), Some("other"));
-    assert(failed is Failed && foreign is Other); // checks lifecycle_retry_step_rule with check_retry_step in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
+    assert(failed is Failed && foreign is Other); // checks lifecycle_retry_step_rule with retry_step_client::check_retry_step in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
     let complete = lifecycle_retry_step(Some("work_step_completed"), Some("run_lifecycle_operation"));
     let absent = lifecycle_retry_step(None, Some("run_lifecycle_operation"));
     assert(complete is Completed && absent is Other);
@@ -27,7 +27,7 @@ pub fn check_retry_selection(
     assert(start@ =~= seq![b'a']);
     assert(earlier@.len() == 0);
     let at_start = lifecycle_retry_selection(start, start, LifecycleRetryStep::Failed, 1, Some(3));
-    assert(at_start == (true, Some(1usize))); // checks lifecycle_retry_selection_rule with check_retry_selection in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
+    assert(at_start == (true, Some(1usize))); // checks lifecycle_retry_selection_rule with retry_step_client::check_retry_selection in store_cases::sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step
     let previous = lifecycle_retry_selection(start, earlier, LifecycleRetryStep::Failed, 0, Some(3));
     assert(previous == (false, Some(3usize)));
     let finished = lifecycle_retry_selection(start, start, LifecycleRetryStep::Completed, 2, Some(3));

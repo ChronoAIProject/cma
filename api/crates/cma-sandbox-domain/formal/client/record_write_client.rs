@@ -7,7 +7,7 @@ verus! {
 
 pub fn check_record_creation_order(revision: u64, occupied: bool) {
     let invalid = check_record_creation(2, true);
-    assert(invalid == Err(SandboxStoreError::Conflict)); // checks create_record_rule with check_record_creation_order in store_cases::record_writes_preserve_refusal_priority
+    assert(invalid == Err(SandboxStoreError::Conflict)); // checks create_record_rule with record_write_client::check_record_creation_order in store_cases::record_writes_preserve_refusal_priority
     let duplicate = check_record_creation(1, true);
     assert(duplicate == Err(SandboxStoreError::Duplicate));
     let first = check_record_creation(1, false);
@@ -20,7 +20,7 @@ pub fn check_reserved_creation_order(reserved: bool, revision: u64, occupied: bo
     let taken = check_reserved_creation(true, 0, false);
     let invalid = check_reserved_creation(false, 0, true);
     let available = check_reserved_creation(false, 1, false);
-    assert(taken == Err(SandboxStoreError::Duplicate) && invalid == Err(SandboxStoreError::Conflict) && available == Ok(())); // checks reserved_creation_rule with check_reserved_creation_order in store_cases::record_writes_preserve_refusal_priority
+    assert(taken == Err(SandboxStoreError::Duplicate) && invalid == Err(SandboxStoreError::Conflict) && available == Ok(())); // checks reserved_creation_rule with record_write_client::check_reserved_creation_order in store_cases::record_writes_preserve_refusal_priority
     let result = check_reserved_creation(reserved, revision, occupied);
     assert(result == Err(SandboxStoreError::Conflict) <==> !reserved && revision != 1);
     assert(result == Err(SandboxStoreError::Duplicate) <==> reserved || revision == 1 && occupied);
@@ -29,7 +29,7 @@ pub fn check_reserved_creation_order(reserved: bool, revision: u64, occupied: bo
 
 pub fn check_record_save_order(current: Option<u64>, expected: u64, submitted: u64) {
     let absent = check_record_save(None, u64::MAX, 0);
-    assert(absent == Err(SandboxStoreError::NotFound)); // checks save_record_rule with check_record_save_order in store_cases::record_writes_preserve_refusal_priority
+    assert(absent == Err(SandboxStoreError::NotFound)); // checks save_record_rule with record_write_client::check_record_save_order in store_cases::record_writes_preserve_refusal_priority
     let overflow = check_record_save(Some(u64::MAX), u64::MAX, 0);
     assert(overflow == Err(SandboxStoreError::Conflict));
     let stale = check_record_save(Some(4), 3, 4);

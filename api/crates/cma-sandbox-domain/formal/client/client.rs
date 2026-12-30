@@ -268,7 +268,6 @@ pub fn check_destructive_admission() {
 
 include!("pause_client.rs");
 
-include!("agent_profile_equality_client.rs");
+mod agent_profile_equality_client;
 
-#[path = "consented_pause_client.rs"]
 mod consented_pause_client;

@@ -10,11 +10,11 @@ pub fn check_direct_creation(
 ) {
     let initial = check_direct_sandbox_admission(false, false, false, false, false);
     let all = check_direct_sandbox_admission(true, true, true, true, true);
-    assert(initial == Ok(()) && match all {
+    assert(initial == Ok(()) && match all { // checks direct_sandbox_admission_rule with sandbox_store_client::check_direct_creation in store_cases::sandbox_store_preserves_direct_admission_and_owner_scope
         Err(SandboxStoreError::InvalidTransaction(message)) =>
             message@ == "custom runtime authority requires retained migration admission"@,
         _ => false,
-    }); // checks direct_sandbox_admission_rule with check_direct_creation in store_cases::sandbox_store_preserves_direct_admission_and_owner_scope
+    });
     let service = check_direct_sandbox_admission(false, false, false, true, true);
     assert(match service {
         Err(SandboxStoreError::InvalidTransaction(message)) =>
@@ -37,7 +37,7 @@ pub fn check_sandbox_name(
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     let active = sandbox_name_reserved("a", "b", "a", "b", false);
     let retired_row = sandbox_name_reserved("a", "b", "a", "b", true);
-    assert(active && !retired_row); // checks sandbox_name_reserved_rule with check_sandbox_name in store_cases::sandbox_store_preserves_direct_admission_and_owner_scope
+    assert(active && !retired_row); // checks sandbox_name_reserved_rule with sandbox_store_client::check_sandbox_name in store_cases::sandbox_store_preserves_direct_admission_and_owner_scope
     let foreign = sandbox_name_reserved("a", "b", "b", "b", false);
     assert(!foreign);
     let result = sandbox_name_reserved(stored_owner, stored_name, owner, name, retired);

@@ -9,7 +9,7 @@ verus! {
 pub fn check_agent_creation(resolved: bool, installations: usize, recoveries: usize) {
     let initial = check_fresh_agent(false, 0, 0);
     let retained = check_fresh_agent(false, 0, 1);
-    assert(initial == Ok(()) && retained == Err(SandboxStoreError::Conflict)); // checks fresh_agent_rule with check_agent_creation in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
+    assert(initial == Ok(()) && retained == Err(SandboxStoreError::Conflict)); // checks fresh_agent_rule with agent_store_client::check_agent_creation in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     let material = check_fresh_agent(true, 0, 0);
     let installed = check_fresh_agent(false, 1, 0);
     assert(material == Err(SandboxStoreError::Conflict) && installed == Err(SandboxStoreError::Conflict));
@@ -20,7 +20,7 @@ pub fn check_agent_creation(resolved: bool, installations: usize, recoveries: us
 pub fn check_worktree_occupancy(stored: &str, requested: &str, status: AgentStatus) {
     let failed = agent_occupies_worktree("a", "a", AgentStatus::Failed);
     let deleted = agent_occupies_worktree("a", "a", AgentStatus::Deleted);
-    assert(failed && !deleted); // checks agent_worktree_rule with check_worktree_occupancy in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
+    assert(failed && !deleted); // checks agent_worktree_rule with agent_store_client::check_worktree_occupancy in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     let unrelated = agent_occupies_worktree("a", "b", AgentStatus::Ready);
     assert(!unrelated);
     let result = agent_occupies_worktree(stored, requested, status);
@@ -30,7 +30,7 @@ pub fn check_worktree_occupancy(stored: &str, requested: &str, status: AgentStat
 pub fn check_agent_owner(stored: &str, requested: &str) {
     let same = agent_belongs_to_owner("a", "a");
     let other = agent_belongs_to_owner("a", "b");
-    assert(same && !other); // checks agent_owner_rule with check_agent_owner in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
+    assert(same && !other); // checks agent_owner_rule with agent_store_client::check_agent_owner in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     let result = agent_belongs_to_owner(stored, requested);
     assert(result <==> requested@ == stored@);
 }

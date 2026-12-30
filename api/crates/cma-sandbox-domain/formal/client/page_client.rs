@@ -8,7 +8,7 @@ verus! {
 pub fn check_page_limit(limit: u16) {
     let maximum = check_store_page_limit(200);
     let excessive = check_store_page_limit(201);
-    assert(maximum == Ok(200) && excessive == Err(SandboxStoreError::InvalidPage)); // checks store_page_limit_rule with check_page_limit in store_cases::page_selection_and_history_boundaries
+    assert(maximum == Ok(200) && excessive == Err(SandboxStoreError::InvalidPage)); // checks store_page_limit_rule with page_client::check_page_limit in store_cases::page_selection_and_history_boundaries
     let empty = check_store_page_limit(0);
     assert(empty == Err(SandboxStoreError::InvalidPage));
     let result = check_store_page_limit(limit);
@@ -19,7 +19,7 @@ pub fn check_page_limit(limit: u16) {
 pub fn check_page_selection(rows: usize, limit: usize) {
     let lookahead = store_page_selection(3, 2);
     let exact = store_page_selection(2, 2);
-    assert(lookahead == (2usize, Some(1usize)) && exact == (2usize, None)); // checks store_page_selection_rule with check_page_selection in store_cases::page_selection_and_history_boundaries
+    assert(lookahead == (2usize, Some(1usize)) && exact == (2usize, None)); // checks store_page_selection_rule with page_client::check_page_selection in store_cases::page_selection_and_history_boundaries
     let empty = store_page_selection(0, 2);
     let zero = store_page_selection(2, 0);
     assert(empty == (0usize, None) && zero == (0usize, None));
@@ -36,7 +36,7 @@ pub fn check_cursor_key(key: &[u8], cursor: Option<&[u8]>) {
     assert(longer@ =~= seq![b'a', b'a']);
     let prefix = store_key_after_cursor(longer, Some(first));
     let equal = store_key_after_cursor(first, Some(first));
-    assert(prefix && !equal); // checks store_page_after_rule with check_cursor_key in store_cases::page_selection_and_history_boundaries
+    assert(prefix && !equal); // checks store_page_after_rule with page_client::check_cursor_key in store_cases::page_selection_and_history_boundaries
     let initial = store_key_after_cursor(first, None);
     let earlier = store_key_after_cursor(first, Some(longer));
     assert(initial && !earlier);
@@ -50,7 +50,7 @@ pub fn check_cursor_key(key: &[u8], cursor: Option<&[u8]>) {
 pub fn check_event_after(sequence: u64, after: u64) {
     let seen = event_is_after(7, 7);
     let later = event_is_after(8, 7);
-    assert(!seen && later); // checks event_after_rule with check_event_after in store_cases::page_selection_and_history_boundaries
+    assert(!seen && later); // checks event_after_rule with page_client::check_event_after in store_cases::page_selection_and_history_boundaries
     let earlier = event_is_after(6, 7);
     assert(!earlier);
     let result = event_is_after(sequence, after);

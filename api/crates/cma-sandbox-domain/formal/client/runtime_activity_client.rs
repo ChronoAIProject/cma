@@ -11,7 +11,7 @@ verus! {
 pub fn check_capture_interval(start: i64, completed: i64) {
     let exact = valid_capture_interval(1, 5_001);
     let late = valid_capture_interval(1, 5_002);
-    assert(exact && !late); // checks capture_interval_rule with check_capture_interval in store_cases::activity_window_respects_uncertainty_and_checked_time
+    assert(exact && !late); // checks capture_interval_rule with runtime_activity_client::check_capture_interval in store_cases::activity_window_respects_uncertainty_and_checked_time
     let reversed = valid_capture_interval(2, 1);
     let epoch = valid_capture_interval(0, 0);
     assert(!reversed && !epoch);
@@ -22,7 +22,7 @@ pub fn check_capture_interval(start: i64, completed: i64) {
 pub fn check_activity_window(first_end: i64, last_start: i64, last_end: i64, uncertainty: u32, at: i64) {
     let exact = activity_window_is_current(100_000, 1_002_000, 1_003_000, 1_000, 1_031_000);
     let stale = activity_window_is_current(100_000, 1_002_000, 1_003_000, 1_000, 1_031_001);
-    assert(exact && !stale); // checks activity_window_rule with check_activity_window in store_cases::activity_window_respects_uncertainty_and_checked_time
+    assert(exact && !stale); // checks activity_window_rule with runtime_activity_client::check_activity_window in store_cases::activity_window_respects_uncertainty_and_checked_time
     let short = activity_window_is_current(100_001, 1_002_000, 1_003_000, 1_000, 1_004_000);
     let early = activity_window_is_current(100_000, 1_002_000, 1_003_000, 1_000, 1_003_999);
     let overflow = activity_window_is_current(1, i64::MAX - 1, i64::MAX, 1, i64::MAX);
@@ -38,7 +38,7 @@ pub fn check_activity_source(
 ) {
     let fixture = activity_source_qualified(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1);
     let missing = activity_source_qualified(1, false, 0, &RuntimeActivityCoverage::Unqualified);
-    assert(fixture && !missing); // checks activity_source_rule with check_activity_source in store_cases::activity_source_and_watermark_boundaries
+    assert(fixture && !missing); // checks activity_source_rule with runtime_activity_client::check_activity_source in store_cases::activity_source_and_watermark_boundaries
     let production = activity_source_qualified(1, false, 0, &RuntimeActivityCoverage::MonotonicWritersV1);
     let replica_only = activity_source_qualified(1, true, 0, &RuntimeActivityCoverage::MonotonicWritersV1);
     let excess = activity_source_qualified(1, false, 1_001, &RuntimeActivityCoverage::MemoryFixtureV1);
@@ -60,7 +60,7 @@ pub fn check_activity_context(
     let incomplete = ["a", "a", "a", "a", "a", "a", "a", ""];
     let valid = valid_activity_source_context(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1, &names);
     let invalid = valid_activity_source_context(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1, &incomplete);
-    assert(valid && !invalid); // checks activity_context_rule with check_activity_context in store_cases::activity_source_and_watermark_boundaries
+    assert(valid && !invalid); // checks activity_context_rule with runtime_activity_client::check_activity_context in store_cases::activity_source_and_watermark_boundaries
     let result = valid_activity_source_context(count, replica, skew, coverage, fields);
     assert(result ==> count == 1 && !replica && skew <= 1_000 && !(coverage is Unqualified));
     assert(result ==> forall|i: int| 0 <= i < 8 ==> 0 < (#[trigger] fields@[i]).spec_bytes().len() <= 512);
@@ -75,7 +75,7 @@ pub fn check_activity_source_name(name: &str) {
     }
     let ordinary = valid_activity_source_name("a");
     let absent = valid_activity_source_name("");
-    assert(ordinary && !absent); // checks activity_source_name_rule with check_activity_source_name in store_cases::activity_source_and_watermark_boundaries
+    assert(ordinary && !absent); // checks activity_source_name_rule with runtime_activity_client::check_activity_source_name in store_cases::activity_source_and_watermark_boundaries
     let result = valid_activity_source_name(name);
     assert(result ==> name.spec_bytes().len() <= 512);
     assert(result ==> exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
@@ -94,7 +94,7 @@ pub fn check_activity_identity(id: &str) {
     }
     let value = valid_activity_identity(" ");
     let missing = valid_activity_identity("");
-    assert(value && !missing); // checks activity_identity_rule with check_activity_identity in store_cases::activity_source_and_watermark_boundaries
+    assert(value && !missing); // checks activity_identity_rule with runtime_activity_client::check_activity_identity in store_cases::activity_source_and_watermark_boundaries
     let result = valid_activity_identity(id);
     assert(result <==> id.spec_bytes().len() != 0 && id.spec_bytes().len() < 513);
 }
@@ -112,7 +112,7 @@ pub fn check_activity_header(
     }
     let exact = valid_activity_header(1, 5_001, 1, "s", "p", "p", "t");
     let mismatch = valid_activity_header(1, 5_001, 1, "s", "p", "q", "t");
-    assert(exact && !mismatch); // checks activity_header_rule with check_activity_header in store_cases::activity_source_and_watermark_boundaries
+    assert(exact && !mismatch); // checks activity_header_rule with runtime_activity_client::check_activity_header in store_cases::activity_source_and_watermark_boundaries
     let result = valid_activity_header(start, end, seconds, storage, producer, desktop, tracker);
     assert(result ==> start > 0 && end >= start && end as int <= start as int + 5_000);
     assert(result ==> seconds != 0 && producer@ == desktop@);
@@ -122,7 +122,7 @@ pub fn check_activity_header(
 pub fn check_activity_watermark(s1: u32, i1: u32, s2: u32, i2: u32) {
     let equal = activity_watermark_preserved(10, 5, 10, 5);
     let regressed = activity_watermark_preserved(10, 5, 10, 4);
-    assert(equal && !regressed); // checks activity_watermark_rule with check_activity_watermark in store_cases::activity_source_and_watermark_boundaries
+    assert(equal && !regressed); // checks activity_watermark_rule with runtime_activity_client::check_activity_watermark in store_cases::activity_source_and_watermark_boundaries
     let rollover = activity_watermark_preserved(10, u32::MAX, 11, 0);
     assert(rollover);
     let result = activity_watermark_preserved(s1, i1, s2, i2);

@@ -15,7 +15,7 @@ pub fn check_activity_row(id: &str, revision: Option<u64>) {
     }
     let legacy = activity_row_identity_valid(" ", None);
     let missing = activity_row_identity_valid("", Some(1));
-    assert(legacy && !missing); // checks activity_row_rule with check_activity_row in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    assert(legacy && !missing); // checks activity_row_rule with runtime_activity_vector_client::check_activity_row in store_cases::activity_vector_requires_complete_row_and_log_stamps
     let zero = activity_row_identity_valid(" ", Some(0));
     assert(!zero);
     let result = activity_row_identity_valid(id, revision);
@@ -32,7 +32,7 @@ pub fn check_activity_sandbox_row(
     proof { reveal_strlit("one"); reveal_strlit("two"); }
     let present = activity_sandbox_row_matches("one", "one", Some(1), Some(0));
     let wrong = activity_sandbox_row_matches("one", "two", Some(1), Some(0));
-    assert(present && !wrong); // checks activity_sandbox_row_rule with check_activity_sandbox_row in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    assert(present && !wrong); // checks activity_sandbox_row_rule with runtime_activity_vector_client::check_activity_sandbox_row in store_cases::activity_vector_requires_complete_row_and_log_stamps
     let missing = activity_sandbox_row_matches("one", "one", Some(1), None);
     assert(!missing);
     let result = activity_sandbox_row_matches(sandbox, recorded, revision, sequence);
@@ -44,7 +44,7 @@ pub fn check_activity_log(
 ) {
     let absent = activity_log_matches(Some(1), Some(0), 0, None);
     let incomplete = activity_log_matches(Some(1), Some(1), 0, None);
-    assert(absent && !incomplete); // checks activity_log_rule with check_activity_log in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    assert(absent && !incomplete); // checks activity_log_rule with runtime_activity_vector_client::check_activity_log in store_cases::activity_vector_requires_complete_row_and_log_stamps
     let exact = activity_log_matches(Some(1), Some(1), 1, Some(Some(1)));
     let duplicate = activity_log_matches(Some(1), Some(1), 2, Some(Some(1)));
     let unsequenced = activity_log_matches(Some(1), Some(0), 1, Some(None));

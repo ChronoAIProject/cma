@@ -6,7 +6,7 @@ verus! {
 pub fn check_activity_count(rows: usize) {
     let full = activity_row_count_allowed(512);
     let excess = activity_row_count_allowed(513);
-    assert(full && !excess); // checks activity_count_rule with check_activity_count in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
+    assert(full && !excess); // checks activity_count_rule with runtime_activity_order_client::check_activity_count in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
     let empty = activity_row_count_allowed(0);
     assert(empty);
     let result = activity_row_count_allowed(rows);
@@ -20,7 +20,7 @@ pub fn check_activity_order(left: &[u8], right: &[u8]) {
     assert(longer@ =~= seq![b'a', b'a']);
     let prefix = activity_ids_ordered(first, longer);
     let equal = activity_ids_ordered(first, first);
-    assert(prefix && !equal); // checks activity_order_rule with check_activity_order in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
+    assert(prefix && !equal); // checks activity_order_rule with runtime_activity_order_client::check_activity_order in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
     let reversed = activity_ids_ordered(longer, first);
     assert(!reversed);
     let result = activity_ids_ordered(left, right);

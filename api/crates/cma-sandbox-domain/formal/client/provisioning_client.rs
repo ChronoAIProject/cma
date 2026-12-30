@@ -14,7 +14,7 @@ pub fn check_provisioning_execution(execution: ProvisioningExecution) {
     let accepted_result = accepted.validate();
     let late_result = late.validate();
     let short_result = short.validate();
-    assert(accepted_result == Ok(()) && late_result == Err(error) && short_result == Err(error)); // checks provisioning_execution_valid with check_provisioning_execution in provisioning_execution_limits_and_wire
+    assert(accepted_result == Ok(()) && late_result == Err(error) && short_result == Err(error)); // checks provisioning_execution_valid with provisioning_client::check_provisioning_execution in provisioning_execution_limits_and_wire
     assert(observed is Ok ==> 1 <= execution.clone_depth <= 1000
         && 1 <= execution.command_timeout_seconds <= execution.total_timeout_seconds <= 1800);
 }
@@ -29,7 +29,7 @@ pub fn check_provisioning_successor() {
     let replay = validate_provisioning_successor(Some(retained), Some(retained));
     let mutation = validate_provisioning_successor(Some(retained), Some(changed));
     let removal = validate_provisioning_successor(Some(retained), None);
-    assert(added == Ok(()) && replay == Ok(()) && mutation == Err(err) && removal == Err(err)); // checks provisioning_execution_successor with check_provisioning_successor in provisioning_execution_successor_retains_every_pinned_field
+    assert(added == Ok(()) && replay == Ok(()) && mutation == Err(err) && removal == Err(err)); // checks provisioning_execution_successor with provisioning_client::check_provisioning_successor in provisioning_execution_successor_retains_every_pinned_field
 }
 
 }

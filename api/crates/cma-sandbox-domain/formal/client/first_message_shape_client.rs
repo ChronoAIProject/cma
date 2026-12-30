@@ -48,7 +48,7 @@ pub fn check_first_message_shape_requires_exact_startup_failure_time() {
     }
     let crossed = failed_before_dispatch("agent_startup_failed", "before", "after");
     let refused = valid_first_message_shape(&crossed);
-    assert(!refused); // checks first_message_shape_matches with check_first_message_shape_requires_exact_startup_failure_time in first_message_delivery_shape_checks_undispatched_failures
+    assert(!refused); // checks first_message_shape_matches with first_message_shape_client::check_first_message_shape_requires_exact_startup_failure_time in first_message_delivery_shape_checks_undispatched_failures
     let exact = failed_before_dispatch("agent_startup_failed", "before", "before");
     let accepted = valid_first_message_shape(&exact);
     assert(accepted);
@@ -68,7 +68,7 @@ pub fn check_first_message_text() {
         vstd::string::is_ascii_spec_bytes(" ");
     }
     let bound = valid_first_message_text("a", 1);
-    assert(bound); // checks first_message_text_matches with check_first_message_text in first_message_input_keeps_bounds_and_digest_identity
+    assert(bound); // checks first_message_text_matches with first_message_shape_client::check_first_message_text in first_message_input_keeps_bounds_and_digest_identity
     let absent = valid_first_message_text(" ", 1);
     assert(!absent);
     let too_long = valid_first_message_text("a", 0);
@@ -114,7 +114,7 @@ pub fn check_first_message_digest() {
         },
     };
     let mismatch = valid_first_message_format(FirstMessageFormat::Record(&record, Some("y")));
-    assert(!mismatch); // checks first_message_format_matches with check_first_message_digest in first_message_input_keeps_bounds_and_digest_identity
+    assert(!mismatch); // checks first_message_format_matches with first_message_shape_client::check_first_message_digest in first_message_input_keeps_bounds_and_digest_identity
     let missing = valid_first_message_format(FirstMessageFormat::Record(&record, None));
     assert(!missing);
 }

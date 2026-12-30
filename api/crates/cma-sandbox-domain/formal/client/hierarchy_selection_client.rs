@@ -9,7 +9,7 @@ verus! {
 pub fn check_hierarchy_status(status: SandboxStatus, filter: Option<SandboxStatus>, hidden: bool) {
     let historical = hierarchy_status_matches(SandboxStatus::Retired, None, false);
     let excluded = hierarchy_status_matches(SandboxStatus::Retired, Some(SandboxStatus::Retired), true);
-    assert(historical && !excluded); // checks hierarchy_status_rule with check_hierarchy_status in store_cases::hierarchy_scope_filters_before_reading_child_counts
+    assert(historical && !excluded); // checks hierarchy_status_rule with hierarchy_selection_client::check_hierarchy_status in store_cases::hierarchy_scope_filters_before_reading_child_counts
     let retiring = hierarchy_status_matches(SandboxStatus::Retiring, None, true);
     let different = hierarchy_status_matches(SandboxStatus::Paused, Some(SandboxStatus::Active), false);
     assert(retiring && !different);
@@ -23,7 +23,7 @@ pub fn check_hierarchy_owner(
     proof { reveal_strlit("a"); reveal_strlit("b"); }
     let same = hierarchy_owner_row_matches("a", "a", SandboxStatus::Active, None, false);
     let other = hierarchy_owner_row_matches("a", "b", SandboxStatus::Active, None, false);
-    assert(same && !other); // checks hierarchy_owner_row_rule with check_hierarchy_owner in store_cases::hierarchy_scope_filters_before_reading_child_counts
+    assert(same && !other); // checks hierarchy_owner_row_rule with hierarchy_selection_client::check_hierarchy_owner in store_cases::hierarchy_scope_filters_before_reading_child_counts
     let result = hierarchy_owner_row_matches(owner, subject, status, filter, hidden);
     assert(result ==> owner@ == subject@);
     assert(result ==> filter is Some ==> status == filter->0);
