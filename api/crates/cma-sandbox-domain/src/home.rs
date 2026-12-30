@@ -14,7 +14,7 @@ use crate::home_native::SandboxNativePool;
 use crate::SandboxModelError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
 pub struct SandboxHome<Request> {
     pub request: HomeVolumeRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -8,7 +8,7 @@ use super::SandboxModelError;
 /// Every transition is stored before the next provider effect. No native claim
 /// can fall back to preparing an ordinary deterministic home after a retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
 pub struct SandboxNativePool<Request> {
     pub request: Request,
     #[serde(default, skip_serializing_if = "Option::is_none")]

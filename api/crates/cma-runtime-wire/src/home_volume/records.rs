@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// A legacy receipt omits native authority. Native custody retains the full original request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
 pub struct HomeVolumeReceipt<Request> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_authority: Option<Box<NativePoolHomeOrigin<Request>>>,
