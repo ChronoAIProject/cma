@@ -3634,15 +3634,17 @@ pub fn check_runtime_file_fallback(
     assert(first is Ok || first is Err && !(first->Err_0 is File) ==> !non_file);
     let observed: Result<(), DeliverableError<u8, u8, u8>> = Err(DeliverableError::File(9));
     let document: Result<(), DeliverableError<u8, u8, u8>> = Err(DeliverableError::Document(NotFound));
-    let accepted = runtime_file_fallback(&observed, b"out.csv", b"cma/wt", missing);
-    let untouched = runtime_file_fallback(&observed, b"out.csv", b"cma/wt", denied);
-    let absent_document = runtime_file_fallback(&document, b"out.csv", b"cma/wt", missing);
+    let name = &[b'b'][..];
+    let worktree = &[b'a'][..];
+    let accepted = runtime_file_fallback(&observed, name, worktree, missing);
+    let untouched = runtime_file_fallback(&observed, name, worktree, denied);
+    let absent_document = runtime_file_fallback(&document, name, worktree, missing);
     assert(accepted && !untouched && !absent_document) by { // checks runtime_file_fallback_result with check_runtime_file_fallback in deliverable_runtime_retries_only_a_missing_unprefixed_file
         assert forall|failure: ObservedDeliverableFailure| #[trigger] missing.ensures((&9u8,), failure)
             implies failure is FileMissing by {};
         assert forall|failure: ObservedDeliverableFailure| #[trigger] denied.ensures((&9u8,), failure)
             implies failure is FileAccessRefused by {};
-        assert((b"cma/wt"@ + seq![b'/'])[0] != b"out.csv"@[0]);
+        assert(name@.len() == 1 && (worktree@ + seq![b'/']).len() == 2);
     };
 }
 
