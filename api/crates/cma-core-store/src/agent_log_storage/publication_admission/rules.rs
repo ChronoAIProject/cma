@@ -194,12 +194,17 @@ pub fn binding(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= retained.len(), retained.len() == observed.len(),
+            retained@ == retained_digest.bytes@, observed@ == observed_digest.bytes@,
             subtype_matches, retained_digest.kind == observed_digest.kind,
             forall |i: int| 0 <= i < index ==> retained@[i] == observed@[i],
         decreases retained.len() - index
     ))]
     while index < retained.len() {
         if retained[index] != observed[index] {
+            proof! {
+                assert(retained@[index as int] != observed@[index as int]);
+                assert(retained_digest.bytes@ != observed_digest.bytes@);
+            }
             return classify_admission_read(stored, requested, false);
         }
         index += 1;
