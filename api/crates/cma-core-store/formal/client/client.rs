@@ -9,6 +9,7 @@ mod creation_evidence_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
+mod segment_output_page_client;
 mod segment_response_advance_client;
 mod segment_response_boundary_client;
 mod segment_response_suffix_client;
