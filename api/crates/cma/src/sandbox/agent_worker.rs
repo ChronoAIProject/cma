@@ -49,8 +49,6 @@ mod reconcile;
 mod restart;
 mod restart_teardown;
 pub(crate) use reconcile::ConnectionSweep;
-#[cfg(test)]
-mod startup;
 mod startup_hold_work;
 use cma_sandbox_ops::agent_worker::startup_holds;
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -984,3 +984,3 @@
+     match inventory_share_scan_limit(count) {
+-        Some(cap) => rows < cap,
++        Some(cap) => rows <= cap,
+         None => false,

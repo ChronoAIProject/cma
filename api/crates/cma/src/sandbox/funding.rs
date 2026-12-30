@@ -32,7 +32,8 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::excluded_funding;
 
-const MAX_PROVIDER_RESPONSE_BYTES: usize = 512 * 1024;
+#[cfg(test)]
+use cma_sandbox_ops::funding_wire_rules::MAX_PROVIDER_RESPONSE_BYTES;
 
 pub(crate) fn production(
     config: Option<SandboxBillingConfig>,

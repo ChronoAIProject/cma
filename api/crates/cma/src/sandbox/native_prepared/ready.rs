@@ -1,6 +1,7 @@
 //! Verify an unowned Ready reservation while the worker holds its original claim.
 
 use super::{hierarchy, verify_runtime, PreparationAuthority};
+use cma_sandbox_ops::worker::prepared_create_rules::prepared_probe_retry;
 use layer2_core::sandbox::WarmSandbox;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
 use layer3_adapter::{AdapterError, Result, SandboxAdapter, SandboxSpec};
@@ -83,16 +84,16 @@ async fn probe(
 }
 
 fn is_transient(stage: Stage, error: &AdapterError) -> bool {
-    matches!(error, AdapterError::Unavailable(_))
-        || matches!(
-            (stage, error),
-            (
-                Stage::Runtime,
-                AdapterError::NativeClaimNotReady(
-                    NativeClaimGuardReason::Pending | NativeClaimGuardReason::TimedOut,
-                ),
+    prepared_probe_retry(
+        matches!(stage, Stage::Runtime),
+        matches!(error, AdapterError::Unavailable(_)),
+        matches!(
+            error,
+            AdapterError::NativeClaimNotReady(
+                NativeClaimGuardReason::Pending | NativeClaimGuardReason::TimedOut
             )
-        )
+        ),
+    )
 }
 
 fn report(

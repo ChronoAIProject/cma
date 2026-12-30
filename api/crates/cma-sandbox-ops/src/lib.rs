@@ -1,6 +1,7 @@
 //! Sandbox operation support, retained runtime inspection, and auxiliary model requests.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_process_proof;
 pub mod agent_skills;
 pub mod agent_worker {
     pub mod acquisition_backoff;
@@ -30,14 +31,38 @@ pub mod agent_worker {
     pub mod startup_holds;
     pub mod startup_timing;
 }
+pub mod capacity_scheduler;
+pub mod capacity_scheduler_rules;
+pub mod credential_fingerprint;
+pub mod credential_material;
+pub mod credential_material_rules;
 pub mod funding;
 pub mod funding_rules;
+pub mod funding_wire_rules;
+pub mod home_retirement;
+pub mod home_retirement_rules;
 pub mod lifecycle_failure;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
+pub mod native_retire;
 pub mod operation_rules;
+pub mod outbox_attempt;
+pub mod outbox_authority_rules;
+pub mod outbox_channel;
+pub mod outbox_credential_rules;
+pub mod outbox_debt_rules;
+pub mod outbox_finality_rules;
+pub mod outbox_home;
+pub mod outbox_home_rules;
+pub mod outbox_metrics;
+pub mod outbox_rules;
+pub mod outbox_settlement_rules;
 pub mod ownership_retry_hint;
 pub mod policy;
+pub mod pool_cleanup;
+pub mod pool_cleanup_rules;
+pub mod provenance_backfill;
+pub mod provenance_backfill_rules;
 pub mod reconciliation_binding_holds;
 pub mod reconciliation_diagnostics;
 pub mod reconciliation_direct_update;
@@ -49,7 +74,9 @@ pub mod reconciliation_startup_targets;
 pub mod reconciliation_telemetry;
 pub mod reconciliation_transient;
 pub mod reconciliation_updates;
+pub mod retained_control_rules;
 pub mod retained_recovery;
+pub mod retirement_rules;
 pub mod retry_rules;
 pub mod review_rules;
 pub mod rules;
@@ -58,14 +85,34 @@ pub mod runtime_mapping;
 pub mod skill_rules;
 pub mod suggestions;
 pub mod titles;
+pub mod unpublished_recovery_rules;
+pub mod unpublished_recovery_source;
 pub mod work_retry;
 pub mod worker {
+    pub mod adapter_failure;
+    pub mod authority_rules;
+    pub mod bootstrap_rules;
+    #[cfg(test)]
+    mod claim_guard_tests;
+    pub mod credential_policy;
+    pub mod credential_rotation;
+    pub mod credential_rules;
+    pub mod failure;
+    pub mod failure_rules;
+    pub mod home;
+    pub mod initial_runtime;
+    pub mod install_failure;
+    pub mod installing_publication;
+    pub mod prepared_create_rules;
+    pub mod prepared_rollback;
+    pub mod startup_hold;
     pub mod lifecycle {
         pub mod conversations;
         pub mod pause;
         pub mod pause_rules;
         pub mod publish_active;
         pub mod reopen_owned;
+        pub mod reopen_publication;
         mod reopen_refusal;
         pub mod reopen_rules;
         pub mod revive;
@@ -75,6 +122,8 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod provision_timing;
+    pub mod retry;
+    pub mod retry_rules;
 }
 
 pub mod workspace_worker {

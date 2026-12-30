@@ -1,5 +1,8 @@
 //! Phase R rollback activation and durable identity checkpointing for `PoolClaimCleanup`.
 
+use cma_sandbox_ops::outbox_finality_rules::{
+    pool_claim_uid_finality, pool_send_finality, ClaimUidFinality, PoolSendFinality,
+};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 use mongodb::{
@@ -248,17 +251,15 @@ impl OutboxDebtStore {
             .and_then(|cp| cp.get_document("object").ok())
             .and_then(|obj| obj.get_str("uid").ok())
             .filter(|uid| !uid.is_empty());
-        if let Some(expected_uid) = recorded_uid {
-            return match observed_uid {
-                Some(uid) if uid == expected_uid => Ok(true),
-                None => Ok(false),
-                Some(_) => Err(WriterError::Invalid(
+        match pool_claim_uid_finality(recorded_uid, observed_uid) {
+            ClaimUidFinality::Confirmed => return Ok(true),
+            ClaimUidFinality::Missing => return Ok(false),
+            ClaimUidFinality::Mismatch => {
+                return Err(WriterError::Invalid(
                     "pool claim cleanup UID disagrees with recorded Claim POST UID",
-                )),
-            };
-        }
-        if observed_uid.is_some() {
-            return Ok(true);
+                ));
+            }
+            ClaimUidFinality::RequireSendFinality => (),
         }
         // Bare 404 (no Claim UID observed): settle ONLY if durable send finality
         // proves the original Claim POST cannot land.
@@ -274,11 +275,11 @@ impl OutboxDebtStore {
                             || lease.get_i64("op_fence").ok() == Some(f)
                     })
             });
-        if still_executing {
-            return Ok(false);
-        }
-        if claim_post.and_then(|cp| cp.get_bool("refused").ok()) == Some(true) {
-            return Ok(true);
+        let refused = claim_post.and_then(|cp| cp.get_bool("refused").ok()) == Some(true);
+        match pool_send_finality(still_executing, refused, claim_post.is_some()) {
+            PoolSendFinality::Confirmed => return Ok(true),
+            PoolSendFinality::Defer => return Ok(false),
+            PoolSendFinality::CheckUnsentJournal => (),
         }
         let guard_matches = parent
             .get_document(V2_CLAIM_GUARD)
@@ -294,8 +295,7 @@ impl OutboxDebtStore {
                         .and_then(|f| u64::try_from(f).ok())
                         .is_some_and(|f| guard.origin_fence == f)
             });
-        let journaled_unsent = claim_post.is_none()
-            && guard_matches
+        let journaled_unsent = guard_matches
             && parent
                 .get_document("op_create_allocation_dispatch")
                 .ok()

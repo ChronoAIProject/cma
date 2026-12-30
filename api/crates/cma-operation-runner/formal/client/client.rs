@@ -106,21 +106,22 @@ pub fn check_workspace_claim(observation: WorkspaceClaim<'_>) {
 }
 
 
-pub fn check_parent(parent: ParentSnapshot) {
+pub fn check_parent(parent: ParentSnapshot<'_>) {
+    proof { reveal_strlit("owner"); reveal_strlit("different-owner"); }
     let denied = parent_allows_claim(ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
-        capturing: false, deferred: true, bootstrap_ready: true, status: SandboxStatus::Rotating,
+        parent_owner: "owner", workspace_owner: "different-owner", create_owns_workspace: false, archive_pending: false,
+        capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     });
     assert(!denied); // checks parent_result with check_parent in writer::parent_page_and_binding_checks_refuse_before_a_write_or_decode
     let allowed = parent_allows_claim(ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
+        parent_owner: "owner", workspace_owner: "owner", create_owns_workspace: false, archive_pending: false,
         capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     });
     assert(allowed);
 
     let ghost observed = parent;
     let result = parent_allows_claim(parent);
-    assert(result == (observed.owner_matches && !observed.create_owns_workspace && !observed.archive_pending
+    assert(result == (observed.parent_owner@ == observed.workspace_owner@ && !observed.create_owns_workspace && !observed.archive_pending
         && !observed.capturing && !(observed.status is Rotating) && !(observed.status is Reviving)
         && (!observed.deferred || observed.bootstrap_ready)));
 }
@@ -161,22 +162,25 @@ pub fn check_grant(commit: Commit<u8>) {
     });
 }
 
-pub fn check_page(limit: u16, maximum: u16, cursor: bool, protocol: bool, empty: bool) {
-    let invalid = page(0, 200, true, false, true);
+pub fn check_page(limit: u16, maximum: u16, scope: &WorkScope<'_>, cursor: Option<u64>, protocol: u32) {
+    let empty = WorkScope { member_instance_id: "m", placement_revision: 7, protocol: 2, buckets: &[] };
+    let invalid = page(200, 200, &empty, Some(6), 1);
     assert(invalid is Invalid); // checks page_result with check_page in writer::parent_page_and_binding_checks_refuse_before_a_write_or_decode
-    let first = page(1, 200, true, true, false);
-    assert(first is Read);
-    let empty_page = page(200, 200, true, true, true);
-    assert(empty_page is Empty);
-    let conflict = page(200, 200, true, false, true);
+    let no_buckets = page(200, 200, &empty, Some(7), 2);
+    assert(no_buckets is Empty);
+    let conflict = page(200, 200, &empty, None, 1);
     assert(conflict is Conflict);
-
-    let result = page(limit, maximum, cursor, protocol, empty);
-    let ghost invalid_request = limit == 0 || limit > maximum || !cursor;
+    let first = WorkScope { member_instance_id: "m", placement_revision: 7, protocol: 2, buckets: &[0u16] };
+    let read = page(1, 200, &first, None, 2);
+    assert(read is Read);
+    let result = page(limit, maximum, scope, cursor, protocol);
+    let ghost invalid_request = limit == 0 || limit > maximum || (cursor is Some && cursor != Some(scope.placement_revision));
+    let ghost current = scope.protocol == protocol;
+    let ghost empty_scope = scope.buckets@.len() == 0;
     assert((result is Invalid) == invalid_request);
-    assert((result is Conflict) == (!invalid_request && !protocol));
-    assert((result is Empty) == (!invalid_request && protocol && empty));
-    assert((result is Read) == (!invalid_request && protocol && !empty));
+    assert((result is Conflict) == (!invalid_request && !current));
+    assert((result is Empty) == (!invalid_request && current && empty_scope));
+    assert((result is Read) == (!invalid_request && current && !empty_scope));
 }
 
 pub fn check_continuation(len: usize, limit: u16) {
@@ -357,11 +361,13 @@ pub fn check_schedule(schedule: WorkSchedule<'_>, now: &str) {
     assert(ready);
 }
 
-pub fn check_ordinary(fence: u64, blank: bool, now: &str, expires: &str) {
-    let invalid = ordinary_write(u64::MAX, true, "1", "2");
+pub fn check_ordinary(fence: u64, holder: &str, now: &str, expires: &str) {
+    proof { reveal_strlit(""); }
+    let invalid = ordinary_write(u64::MAX, "", "1", "2");
     assert(invalid is InvalidLease); // checks ordinary_result with check_ordinary in writer::ordinary_claim_checks_due_work_before_the_fence_limit
-    let result = ordinary_write(fence, blank, now, expires);
-    let ghost valid = !blank && lexically_before(encode_utf8(now@), encode_utf8(expires@));
+    let result = ordinary_write(fence, holder, now, expires);
+    let ghost nonblank = exists |i: int| 0 <= i < holder@.len() && !(#[trigger] holder@[i]).is_whitespace();
+    let ghost valid = nonblank && lexically_before(encode_utf8(now@), encode_utf8(expires@));
     assert((result is InvalidLease) == !valid);
     assert((result is Exhausted) == (valid && fence == u64::MAX));
     assert(match result {
@@ -514,10 +520,10 @@ pub fn check_scope_permit(scope: &WorkScope<'_>, protocol: u32, placement: Claim
         && coordinates.shard == coordinates.canonical_shard && scope.buckets@.contains(coordinates.shard)));
 }
 
-pub fn check_parent_permit(scope: ScopePermit, parent: ParentSnapshot, revision: u64) {
+pub fn check_parent_permit(scope: ScopePermit, parent: ParentSnapshot<'_>, revision: u64) {
     let ghost observed = parent;
     let result = parent_permit(scope, parent, revision);
-    assert((result is Some) == (observed.owner_matches && !observed.create_owns_workspace && !observed.archive_pending // checks parent_permit_result with check_parent_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+    assert((result is Some) == (observed.parent_owner@ == observed.workspace_owner@ && !observed.create_owns_workspace && !observed.archive_pending // checks parent_permit_result with check_parent_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
         && !observed.capturing && !(observed.status is Rotating) && !(observed.status is Reviving)
         && (!observed.deferred || observed.bootstrap_ready)));
     if let Some(permit) = result {
@@ -578,11 +584,11 @@ pub fn check_orphan(evidence: u8, aborted: Result<(), u8>, active: bool) {
     assert(refused is None);
 }
 
-pub fn check_memory_kind(matches_expected: bool, parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str) {
+pub fn check_memory_kind(matches_expected: bool, parent: ParentSnapshot<'_>, schedule: WorkSchedule<'_>, now: &str) {
     let ghost owner = parent;
     let ghost work = schedule;
     let result = memory_claim_kind(matches_expected, parent, schedule, now);
-    let ghost parent_allows = owner.owner_matches && !owner.create_owns_workspace && !owner.archive_pending
+    let ghost parent_allows = owner.parent_owner@ == owner.workspace_owner@ && !owner.create_owns_workspace && !owner.archive_pending
         && !owner.capturing && !(owner.status is Rotating) && !(owner.status is Reviving)
         && (!owner.deferred || owner.bootstrap_ready);
     let ghost time_allows = !lexically_before(encode_utf8(now@), encode_utf8(work.ready_at@))
@@ -608,7 +614,8 @@ pub fn check_memory_write(effect: WorkspaceEffect<u8, u8, u8, u8>, request: Memo
     } else {
         ordinary.requested_expiry@
     };
-    let ghost valid = !ordinary.blank_holder && lexically_before(encode_utf8(ordinary.now@), encode_utf8(expiry));
+    let ghost nonblank = exists |i: int| 0 <= i < ordinary.holder@.len() && !(#[trigger] ordinary.holder@[i]).is_whitespace();
+    let ghost valid = nonblank && lexically_before(encode_utf8(ordinary.now@), encode_utf8(expiry));
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::InvalidLease)) == !valid); // checks memory_write_result with check_memory_write in writer::memory_writes_keep_the_effect_and_give_work_errors_priority
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::FenceExhausted)) == (valid && ordinary.work_fence == u64::MAX));
     assert((result == Err::<MemoryWrite<WorkspaceEffect<u8, u8, u8, u8>>, _>(MemoryWriteError::RevisionExhausted))
@@ -669,7 +676,7 @@ pub fn check_scoped_commit_examples() {
     assert(admitted is Some);
     let Some(scope) = admitted else { return; };
     let selected = parent_permit(scope, ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
+        parent_owner: "owner", workspace_owner: "owner", create_owns_workspace: false, archive_pending: false,
         capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     }, 33);
     assert(selected is Some);
@@ -722,3 +729,8 @@ include!("workspace_client.rs");
 include!("removal_client.rs");
 
 include!("agent_create_end_client.rs");
+include!("fenced_timeout_client.rs");
+
+include!("ownership_client.rs");
+
+include!("receiver_maintenance_client.rs");

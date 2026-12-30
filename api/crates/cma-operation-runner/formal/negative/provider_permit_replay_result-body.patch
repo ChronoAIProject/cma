@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -54,3 +54,3 @@
+     match observed {
+-        ProviderPermit::Applied(Some(permit)) | ProviderPermit::Replayed(Some(permit)) => {
++        ProviderPermit::Applied(Some(permit)) => {
+             Some((effect, permit))

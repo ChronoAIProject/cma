@@ -1,0 +1,8 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -838,3 +838,4 @@
+     match cached {
+-        Some(settlement) => RetirementEntry::Replay(settlement),
++        Some(settlement) if owns_slot => RetirementEntry::Replay(settlement),
++        Some(_) => RetirementEntry::Refuse,
+         None if owns_slot => RetirementEntry::Proceed,

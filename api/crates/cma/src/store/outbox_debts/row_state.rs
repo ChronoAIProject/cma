@@ -1,6 +1,7 @@
 pub(super) use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
 use super::*;
+use cma_sandbox_ops::outbox_debt_rules::{historical_credential_evidence, linked_guard_scope};
 
 use cma_core_store::outbox_debt_state::{
     permits_resolution, permits_settlement, DebtClass, DebtPhase, DebtState,
@@ -112,7 +113,7 @@ pub(super) fn decode_payload(
                 Some(Bson::Boolean(value)) => *value,
                 _ => return Err(WriterError::Invalid("historical issuance evidence")),
             };
-            if mint.is_none() && key_ids.is_empty() && !unobserved {
+            if !historical_credential_evidence(mint.is_some(), key_ids.len(), unobserved) {
                 return Err(WriterError::Invalid("historical credential evidence"));
             }
             Ok(DebtPayload::MigratedCredential {
@@ -308,10 +309,13 @@ pub(super) fn linked_guard_matches(
     };
     if kind(source)? != CREDENTIAL
         || kind(successor)? != CREDENTIAL
-        || from.resource != to.resource
-        || from.owner_id != to.owner_id
-        || from.sandbox_id != to.sandbox_id
-        || from.op_fence >= to.op_fence
+        || !linked_guard_scope(
+            from.resource == to.resource,
+            from.owner_id == to.owner_id,
+            from.sandbox_id == to.sandbox_id,
+            from.op_fence,
+            to.op_fence,
+        )
         || source_guard(successor)? != Some(string(source, "_id")?)
     {
         return Ok(false);

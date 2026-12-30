@@ -500,6 +500,7 @@ name = "cma-access"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bson",
  "cma-runtime-wire",
  "cma-sandbox-domain",
  "cma-types",
@@ -908,6 +909,7 @@ version = "0.1.0"
 dependencies = [
  "cma-operation",
  "cma-runtime-wire",
+ "cma-sandbox-contract",
  "cma-sandbox-domain",
 ]
 

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -968,3 +968,3 @@
+ pub fn inventory_fence_count_allowed(count: usize) -> bool {
+-    count <= (cma_types::MAX_PAGE_SIZE as usize) + 1
++    count < (cma_types::MAX_PAGE_SIZE as usize) + 1
+ }

@@ -6,6 +6,7 @@ use super::row_state::guard_resolution;
 use super::settlement::prepared;
 use super::writer::{require_lease, RETIRE_KIND};
 use super::*;
+use cma_sandbox_ops::outbox_debt_rules::linked_guard_scope;
 
 pub(in crate::store) enum DebtWriteOp {
     Insert(Document),
@@ -47,11 +48,13 @@ impl OutboxDebtStore {
         super::fields::verify_origin_lease(parent, retire)?;
         require_lease(parent, &["retiring"], RETIRE_KIND, "executing")?;
         let source = &guard.origin;
-        if source.resource != retire.resource
-            || source.sandbox_id != retire.sandbox_id
-            || source.owner_id != retire.owner_id
-            || source.write_fence >= retire.op_fence
-            || parent.get_bool("owner_slot_released").ok() != Some(true)
+        if !linked_guard_scope(
+            source.resource == retire.resource,
+            source.owner_id == retire.owner_id,
+            source.sandbox_id == retire.sandbox_id,
+            source.write_fence,
+            retire.op_fence,
+        ) || parent.get_bool("owner_slot_released").ok() != Some(true)
         {
             return Err(WriterError::Invalid("retiring guard lineage"));
         }

@@ -59,7 +59,7 @@ mod contract_tests {
     use super::*;
 
     #[test]
-    fn retained_root_selector_and_null_marker_are_exact() {
+    fn retained_root_filter_preserves_stored_field_names() {
         assert!(!has_marker(&doc! { "channel_child_cleanup": true }));
         assert!(has_marker(&doc! { "channel_history_seal": null }));
         assert!(!has_marker(

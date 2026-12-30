@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -957,3 +957,2 @@
+         && requested.identity.boot == cached.identity.boot
+-        && requested.identity.home == cached.identity.home
+ }

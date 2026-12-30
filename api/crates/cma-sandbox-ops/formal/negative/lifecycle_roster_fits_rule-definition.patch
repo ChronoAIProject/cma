@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules_spec.rs
++++ b/src/worker/authority_rules_spec.rs
+@@ -31,1 +31,1 @@
+-    !result == (count > limit)
++    (!result == (count > limit)) || (result && count as int == limit as int + 1)

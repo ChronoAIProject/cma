@@ -183,7 +183,7 @@ async fn malformed_credential_lineage_is_isolated_before_grant_or_provider_io() 
                     &row,
                     "fixture-member",
                     &|| true,
-                    async |_| {
+                    |_| async {
                         let DebtPayload::Credentials(targets) = &row.payload else {
                             panic!("an invalid envelope must not reach dispatch");
                         };

@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -74,1 +74,1 @@
+-    valid && exact_ack
++    valid && (exact_ack || valid)

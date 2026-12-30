@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -98,3 +98,3 @@
+     refreshed: i64, placement_extension: u128, retry: bool) -> bool {
+-    retry <==> previous < refreshed || placement_extension >= 1
++    (previous < refreshed || placement_extension >= 1) ==> retry
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -128,3 +128,3 @@
+     &&& out.query_limit == 257
+-    &&& (out.accepts_row <==> seen < 256)
++    &&& (seen < 256 ==> out.accepts_row)
+ }

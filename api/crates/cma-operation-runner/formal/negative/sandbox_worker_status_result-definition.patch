@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -9,3 +9,3 @@
+         Some(SandboxStatus::Reviving) => kind is ReviveSandbox,
+-        Some(SandboxStatus::Rotating) => kind is UpdateSandboxImage,
++        Some(SandboxStatus::Rotating) => kind is UpdateSandboxImage || kind is RetireSandbox,
+         Some(SandboxStatus::Retiring) => kind is RetireSandbox,

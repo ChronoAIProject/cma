@@ -1,7 +1,7 @@
 --- a/src/report_validation_spec.rs
 +++ b/src/report_validation_spec.rs
-@@ -148,3 +148,3 @@
-     };
--    result == if group == GroupBy::Owner && !admin { Err(QueryRefusal::Forbidden) }
-+    result == if group == GroupBy::Owner && !admin && 1 <= count <= 20 { Err(QueryRefusal::Forbidden) }
-         else if 1 <= count <= 20 && valid_id { Ok(count as usize) }
+@@ -149,3 +149,3 @@
+         None => true,
+-        Some(id) => literal_text(id, 256) && group != GroupBy::Total
++        Some(id) => (literal_text(id, 256) || id@ == " "@) && group != GroupBy::Total
+             && (group == GroupBy::Sandbox ==> opaque_id_rule(id.spec_bytes(), seq![115u8, 98, 120, 95], true)),

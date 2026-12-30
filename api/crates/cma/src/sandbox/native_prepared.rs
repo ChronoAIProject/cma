@@ -24,6 +24,9 @@ mod worker;
 pub(crate) mod worker_v2;
 mod worker_v2_port;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
+use cma_sandbox_ops::worker::prepared_create_rules::{
+    prepared_environment, prepared_observation, prepared_process_ready,
+};
 pub(super) use completion::complete_step;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
@@ -401,11 +404,13 @@ async fn verify_runtime(
         return Ok(None);
     };
     let observed = &inspected.observation;
-    if observed.handle != handle
-        || observed.sandbox_id != record.id.as_str()
-        || observed.generation != 1
-        || !observed.lifecycle.is_running()
-    {
+    if !prepared_observation(
+        observed.handle == handle,
+        &observed.sandbox_id,
+        record.id.as_str(),
+        observed.generation,
+        observed.lifecycle.is_running(),
+    ) {
         return Err(rejected("prepared runtime observation changed"));
     }
     let status = inspected
@@ -425,12 +430,15 @@ async fn verify_runtime(
         .iter()
         .filter(|agent| agent.conversation_id.is_some())
         .count();
-    if runtime.boot_id.as_ref() != Some(&status.boot_id)
-        || status.credential_ready
-        || status.restore_pending
-        || (record.installed_request_sha256.is_some() && !status.installation_ready)
-        || usize::from(status.agent_processes) != agents
-    {
+    if !prepared_process_ready(
+        runtime.boot_id.as_ref() == Some(&status.boot_id),
+        status.credential_ready,
+        status.restore_pending,
+        record.installed_request_sha256.is_some(),
+        status.installation_ready,
+        usize::from(status.agent_processes),
+        agents,
+    ) {
         return Ok(None);
     }
     if record.state == WarmSandboxState::Bootstrapping && record.workspaces[0].is_ready() {
@@ -475,15 +483,14 @@ fn validate_plan(record: &WarmSandbox) -> layer3_adapter::Result<()> {
 }
 
 pub(crate) fn valid_environment(profile: &layer2_core::profiles::SandboxProfileContent) -> bool {
-    match profile.environment_variables.as_slice() {
-        [] => true,
-        [entry] => {
-            entry.name == "CMA_MACHINE_INCLUDED"
-                && entry.value == "1"
-                && profile.runtime_image.is_some()
-        }
-        _ => false,
-    }
+    prepared_environment(
+        profile.environment_variables.len(),
+        profile
+            .environment_variables
+            .first()
+            .map(|entry| (entry.name.as_str(), entry.value.as_str())),
+        profile.runtime_image.is_some(),
+    )
 }
 
 fn rejected(message: &str) -> AdapterError {

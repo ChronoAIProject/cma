@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn execution_envelope_result(tag: Option<i32>, out: Result<(), ExecutionError>) -> bool {
+-    &&& (out is Ok <==> tag == Some(1i32))
++    &&& (out is Ok <==> tag == Some(2i32))
+     &&& (out is Err ==> out->Err_0 is Corrupt)

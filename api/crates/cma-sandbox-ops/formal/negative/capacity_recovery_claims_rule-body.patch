@@ -1,0 +1,5 @@
+--- a/src/capacity_scheduler_rules.rs
++++ b/src/capacity_scheduler_rules.rs
+@@ -56,1 +56,1 @@
+-    queued.min(CAPACITY_CLAIMS_PER_SWEEP)
++    queued.min(CAPACITY_CLAIMS_PER_SWEEP + 1)

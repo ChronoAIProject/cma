@@ -1,0 +1,5 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -58,1 +58,1 @@
+-    released && matches!(cleanup, None | Some(true))
++    released && matches!(cleanup, None | Some(_))

@@ -1,6 +1,9 @@
 //! Typed codecs, validation, and closure predicates for `late_mint_watch`.
 
 use super::*;
+use cma_sandbox_ops::outbox_finality_rules::{
+    revoked_watch_time, watch_target_evidence, WatchTarget, WatchTargetEvidence,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,27 +76,35 @@ impl LateMintWatchTargetState {
         {
             nonempty(key)?;
         }
-        if self.status != LateMintTargetStatus::Active && !self.observed_key_ids.is_empty() {
-            return Err(WriterError::Invalid("closed target retains observed keys"));
-        }
-        if self.status == LateMintTargetStatus::Revoked && self.revoked_key_ids.is_empty() {
-            return Err(WriterError::Invalid("revoked target missing key ids"));
-        }
-        if self.status == LateMintTargetStatus::Exhausted && !self.revoked_key_ids.is_empty() {
-            return Err(WriterError::Invalid(
+        match self.evidence() {
+            WatchTargetEvidence::Open | WatchTargetEvidence::Closed => Ok(()),
+            WatchTargetEvidence::OutstandingKeys => {
+                Err(WriterError::Invalid("closed target retains observed keys"))
+            }
+            WatchTargetEvidence::MissingRevokedKeys => {
+                Err(WriterError::Invalid("revoked target missing key ids"))
+            }
+            WatchTargetEvidence::ExhaustedWithKeys => Err(WriterError::Invalid(
                 "exhausted target retains revoked keys",
-            ));
+            )),
         }
-        Ok(())
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        self.observed_key_ids.is_empty()
-            && match self.status {
-                LateMintTargetStatus::Active => false,
-                LateMintTargetStatus::Revoked => !self.revoked_key_ids.is_empty(),
-                LateMintTargetStatus::Exhausted => self.revoked_key_ids.is_empty(),
-            }
+        matches!(self.evidence(), WatchTargetEvidence::Closed)
+    }
+
+    fn evidence(&self) -> WatchTargetEvidence {
+        let status = match self.status {
+            LateMintTargetStatus::Active => WatchTarget::Active,
+            LateMintTargetStatus::Revoked => WatchTarget::Revoked,
+            LateMintTargetStatus::Exhausted => WatchTarget::Exhausted,
+        };
+        watch_target_evidence(
+            status,
+            self.observed_key_ids.len(),
+            self.revoked_key_ids.len(),
+        )
     }
 }
 
@@ -254,14 +265,14 @@ pub(super) fn validate_closed_watch(watch: &Document) -> bool {
             let Ok(revoked_at_ms) = integer(watch, "revoked_at_ms") else {
                 return false;
             };
-            if revoked_at_ms < created_at_ms {
-                return false;
-            }
-            if targets
-                .iter()
-                .any(|t| t.status == LateMintTargetStatus::Exhausted)
-                && revoked_at_ms < expires_at_ms
-            {
+            if !revoked_watch_time(
+                created_at_ms,
+                expires_at_ms,
+                revoked_at_ms,
+                targets
+                    .iter()
+                    .any(|t| t.status == LateMintTargetStatus::Exhausted),
+            ) {
                 return false;
             }
             let Ok(raw_keys) = watch.get_array("revoked_keys") else {

@@ -13,8 +13,13 @@ from staging_cd_scan_review import check as check_scan
 
 def verify(env, masker, *, reader_factory=github_reader):
     revision = env.get("CD_INFRA_REF")
-    require(matches(r"[0-9a-f]{40}", revision), "Web controller requires an immutable revision")
     token = env.get("CD_INFRA_TOKEN")
+    if (revision == "" and env.get("GITHUB_EVENT_NAME") == "push"
+            and env.get("GITHUB_WORKFLOW") == "Verify the protected staging Web retry controller"):
+        # A direct verification push has no caller supplying the release revision.
+        revision = resolve_app_commit(token, "main", masker, reader_factory=reader_factory)
+        env = {**env, "CD_INFRA_REF": revision}
+    require(matches(r"[0-9a-f]{40}", revision), "Web controller requires an immutable revision")
     masker(token)
     check_scan({**env, "CD_INFRA_REVISION": revision}, masker, reader_factory)
     read = reader_factory(token)

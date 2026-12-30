@@ -4,6 +4,10 @@ use crate::producer_token::{
     oauth::ClientCredentialsProvider, ProducerScope, ProducerTokenError, ProducerTokenProvider,
     StaticTokenProvider,
 };
+use cma_sandbox_ops::funding::producer_wire::{
+    allocation, field, identity, parse_allocation, window,
+};
+use cma_sandbox_ops::funding_wire_rules::*;
 use futures_util::StreamExt;
 
 pub(crate) struct NyxIdFundingProvider {
@@ -49,7 +53,7 @@ impl NyxIdFundingProvider {
         path: &[&str],
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, FundingError> {
-        let credential = self.tokens.token().await?;
+        let credential = self.tokens.token().await.map_err(funding_token_error)?;
         let mut url = self.config.base_url.clone();
         url.path_segments_mut()
             .map_err(|_| FundingError::Invalid("producer URL is invalid".into()))?
@@ -64,7 +68,7 @@ impl NyxIdFundingProvider {
         if let Some(body) = body {
             let bytes = serde_json::to_vec(&body)
                 .map_err(|_| FundingError::Invalid("cannot encode funding payload".into()))?;
-            if bytes.len() > MAX_PROVIDER_RESPONSE_BYTES {
+            if !producer_payload_fits(0, bytes.len()) {
                 return Err(FundingError::Invalid(
                     "funding payload exceeds 512 KiB".into(),
                 ));
@@ -87,7 +91,12 @@ impl NyxIdFundingProvider {
             .await
             .map_err(transport_error)?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Some(token) = self.tokens.rejected(&credential).await? {
+            if let Some(token) = self
+                .tokens
+                .rejected(&credential)
+                .await
+                .map_err(funding_token_error)?
+            {
                 drop(response);
                 response = retry
                     .bearer_auth(token.bearer())
@@ -109,15 +118,14 @@ impl NyxIdFundingProvider {
                             .as_secs()
                     })
                 })
-            })
-            .unwrap_or(30)
-            .max(1);
+            });
+        let retry_after = producer_retry_after(retry_after);
         let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk
                 .map_err(|_| FundingError::Retryable("producer response interrupted".into()))?;
-            if bytes.len().saturating_add(chunk.len()) > MAX_PROVIDER_RESPONSE_BYTES {
+            if !producer_payload_fits(bytes.len(), chunk.len()) {
                 return Err(FundingError::Invalid(
                     "producer response exceeds 512 KiB".into(),
                 ));
@@ -127,102 +135,29 @@ impl NyxIdFundingProvider {
         let value = serde_json::from_slice::<serde_json::Value>(&bytes);
         // Match only the documented machine error code. Arbitrary upstream text,
         // including plain-text body rejections, must never reach durable status/logs.
-        if !status.is_success() {
-            let detail = format!("producer HTTP {}", status.as_u16());
-            let code = value.as_ref().ok().and_then(|v| v["error"].as_str());
-            // The published producer uses this envelope for its two explicit
-            // admission gates. Match the complete refusal only on the money-free
-            // quote endpoint; other dependency failures and any window request
-            // must retain their fail-closed/recovery behavior. Never retain text.
-            if path == ["quotes"]
-                && status.as_u16() == 402
-                && code == Some("billing_provider_unavailable")
-                && value.as_ref().is_ok_and(|v| {
-                    v["error_code"] == 11302
-                        && matches!(
-                            v["message"].as_str(),
-                            Some(
-                                "Billing provider unavailable: CMA paid admission is disabled"
-                                    | "Billing provider unavailable: Sandbox owner is outside the billing rollout"
-                            )
-                        )
-                })
-            {
-                return Err(FundingError::NotEnrolled);
-            }
-            return Err(match status.as_u16() {
-                404 => FundingError::NotFound,
-                429 => FundingError::RateLimited(retry_after),
-                402 if matches!(
-                    code,
-                    Some("billing_provider_unavailable" | "billing_not_configured")
-                ) =>
-                {
-                    FundingError::Retryable("producer funding dependency unavailable".into())
-                }
-                402 | 409 => FundingError::Unfunded(detail),
-                400 | 401 | 403 | 413 | 415 | 422 => FundingError::Invalid(detail),
-                _ => FundingError::Retryable(detail),
-            });
+        let code = value.as_ref().ok().and_then(|v| v["error"].as_str());
+        let cause = producer_response_class(
+            status.as_u16(),
+            path == ["quotes"],
+            code,
+            value.as_ref().is_ok_and(|v| v["error_code"] == 11302),
+            value.as_ref().ok().and_then(|v| v["message"].as_str()),
+        );
+        let detail = || format!("producer HTTP {}", status.as_u16());
+        match cause {
+            ProducerResponseClass::Success => value
+                .map_err(|_| FundingError::Invalid("producer response is not valid JSON".into())),
+            ProducerResponseClass::NotEnrolled => Err(FundingError::NotEnrolled),
+            ProducerResponseClass::NotFound => Err(FundingError::NotFound),
+            ProducerResponseClass::RateLimited => Err(FundingError::RateLimited(retry_after)),
+            ProducerResponseClass::DependencyUnavailable => Err(FundingError::Retryable(
+                "producer funding dependency unavailable".into(),
+            )),
+            ProducerResponseClass::Unfunded => Err(FundingError::Unfunded(detail())),
+            ProducerResponseClass::Invalid => Err(FundingError::Invalid(detail())),
+            ProducerResponseClass::Retryable => Err(FundingError::Retryable(detail())),
         }
-        value.map_err(|_| FundingError::Invalid("producer response is not valid JSON".into()))
     }
-}
-
-fn allocation(value: &Allocation) -> serde_json::Value {
-    serde_json::json!({"cpu_millis":value.cpu_millis,"memory_mib":value.memory_mib,"disk_gib":value.disk_gib})
-}
-fn field(value: &serde_json::Value, key: &str) -> Result<String, FundingError> {
-    value[key]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| FundingError::Invalid(format!("producer response missing {key}")))
-}
-fn identity(value: &serde_json::Value, key: &str) -> Result<String, FundingError> {
-    let text = field(value, key)?;
-    if !uuid::Uuid::parse_str(&text)
-        .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == text)
-    {
-        return Err(FundingError::Invalid(format!(
-            "producer response has invalid {key}"
-        )));
-    }
-    Ok(text)
-}
-fn integer(value: &serde_json::Value, key: &str) -> Result<u64, FundingError> {
-    value[key]
-        .as_u64()
-        .filter(|n| *n <= i64::MAX as u64)
-        .ok_or_else(|| FundingError::Invalid(format!("producer response has invalid {key}")))
-}
-fn parse_allocation(value: &serde_json::Value) -> Result<Allocation, FundingError> {
-    let part = |key| {
-        u32::try_from(integer(value, key)?)
-            .map_err(|_| FundingError::Invalid("producer allocation overflow".into()))
-    };
-    let cpu_millis = part("cpu_millis")?;
-    let memory_mib = part("memory_mib")?;
-    Ok(Allocation {
-        running: cpu_millis > 0 || memory_mib > 0,
-        cpu_millis,
-        memory_mib,
-        disk_gib: part("disk_gib")?,
-    })
-}
-fn window(value: serde_json::Value) -> Result<FundingWindow, FundingError> {
-    Ok(FundingWindow {
-        request_id: identity(&value, "request_id")?,
-        quote_id: identity(&value, "quote_id")?,
-        window_id: identity(&value, "window_id")?,
-        owner_id: identity(&value, "owner_id")?,
-        sandbox_id: field(&value, "sandbox_id")?,
-        runtime_generation: integer(&value, "runtime_generation")?,
-        allocation: parse_allocation(&value["allocation"])?,
-        covered_from: integer(&value, "covered_from")?,
-        covered_until: integer(&value, "covered_until")?,
-        receipt: value,
-    })
 }
 
 #[async_trait]
@@ -264,12 +199,13 @@ impl FundingProvider for NyxIdFundingProvider {
         })).collect();
         let value = self.send(reqwest::Method::POST,&["windows",&request.window_id,"evidence"],Some(serde_json::json!({
             "owner_id":request.owner_id,"sandbox_id":request.sandbox_id,"runtime_generation":request.runtime_generation,"intervals":intervals}))).await?;
-        if value["evidence_accepted"] != true
-            || value["window_id"] != request.window_id
-            || value["owner_id"] != request.owner_id
-            || value["sandbox_id"] != request.sandbox_id
-            || value["runtime_generation"] != request.runtime_generation
-        {
+        if !producer_evidence_ack(
+            value["evidence_accepted"] == true,
+            value["window_id"] == request.window_id,
+            value["owner_id"] == request.owner_id,
+            value["sandbox_id"] == request.sandbox_id,
+            value["runtime_generation"] == request.runtime_generation,
+        ) {
             return Err(FundingError::Invalid(
                 "evidence acknowledgement differs from the funded window".into(),
             ));
@@ -281,11 +217,9 @@ impl FundingProvider for NyxIdFundingProvider {
 #[cfg(test)]
 mod token_tests;
 
-impl From<ProducerTokenError> for FundingError {
-    fn from(error: ProducerTokenError) -> Self {
-        match error {
-            ProducerTokenError::Retryable(detail) => Self::Retryable(detail),
-            ProducerTokenError::Invalid(detail) => Self::Invalid(detail),
-        }
+fn funding_token_error(error: ProducerTokenError) -> FundingError {
+    match error {
+        ProducerTokenError::Retryable(detail) => FundingError::Retryable(detail),
+        ProducerTokenError::Invalid(detail) => FundingError::Invalid(detail),
     }
 }

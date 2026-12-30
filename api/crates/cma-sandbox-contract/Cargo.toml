@@ -468,6 +468,11 @@ text = "layer3-adapter owns direct use and re-exports the existing adapter paths
 crates = ["cma-platform", "cma-usage", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
+check = "callers"
+text = "The operation runner evaluates receiver handshakes from the recorded confirmation custody."
+crates = ["cma-operation-runner"]
+
+[[package.metadata.cma.use_when]]
 check = "person"
 text = "Use neutral values and typed refusal evidence that cross the sandbox adapter boundary. Bind recovery and retained startup records to the adapter's concrete runtime identity types."
 

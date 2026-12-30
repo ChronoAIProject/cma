@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -38,3 +38,3 @@
+     &&& result as int - sampled <= elapsed_limit
+-    &&& (result < i64::MAX ==> result as int - sampled == elapsed_limit)
++    &&& (result < i64::MAX && elapsed <= i64::MAX as u128 ==> result as int - sampled == elapsed_limit)
+     &&& (result == i64::MAX ==> ceiling - sampled <= elapsed_limit)

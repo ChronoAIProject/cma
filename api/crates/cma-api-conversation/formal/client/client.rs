@@ -612,19 +612,30 @@ verus! {
         assert(equal == (left@ == right@));
     }
 
-    pub fn check_cursor_shape(byte_len: usize, prefix_matches: bool, identity: &[u8]) {
+    pub fn check_cursor_shape(bytes: &[u8], page: bool) {
+        let mut wire = [b'a'; 128];
+        wire[1] = b'g';
+        wire[2] = b'1';
+        wire[3] = b'.';
+        wire[68] = b'.';
+        assert(wire@.take(4) =~= seq![b'a', b'g', b'1', b'.']);
         let incarnation = [b'a'; 64];
+        assert(wire@.subrange(4, 68) =~= incarnation@);
         assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
-        let boundary = cursor_shape_matches(128, true, &incarnation);
+        assert(cursor_wire_valid(wire@, false));
+        let boundary = cursor_shape_matches(&wire, false);
         assert(boundary); // checks cursor_shape_rule with check_cursor_shape in agent_event_refuses_an_uppercase_incarnation
-        let oversized = cursor_shape_matches(129, true, &incarnation);
-        assert(!oversized);
-        let prefix = cursor_shape_matches(128, false, &incarnation);
-        assert(!prefix);
+        let wrong_kind = cursor_shape_matches(&wire, true);
+        assert(!wrong_kind);
+        wire[68] = b'-';
+        let wrong_separator = cursor_shape_matches(&wire, false);
+        assert(!wrong_separator);
 
-        let accepted = cursor_shape_matches(byte_len, prefix_matches, identity);
+        let accepted = cursor_shape_matches(bytes, page);
         if accepted {
-            assert(byte_len <= 128 && prefix_matches && identity@.len() == 64);
+            assert(bytes@.len() <= 128);
+            assert(if page { bytes@.take(5) == seq![b'a', b'g', b's', b'1', b'.'] }
+                else { bytes@.take(4) == seq![b'a', b'g', b'1', b'.'] });
         }
     }
 

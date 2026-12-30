@@ -66,6 +66,50 @@ async fn verified_replacement_clears_only_inactive_matching_agent_history() {
     assert!(pacing.deferred(&b.token.agent_id));
 }
 
+#[tokio::test(start_paused = true)]
+async fn changed_confirmed_binding_can_reset_at_the_same_epoch() {
+    let pacing = CleanupPacing::new(true, 1);
+    let old = observation(5, "old-binding", true);
+    drop(pacing.begin(&old).unwrap());
+    assert!(pacing.deferred(&old.token.agent_id));
+
+    let unchanged = observation(5, "old-binding", true);
+    let older = observation(4, "new-binding", true);
+    let unconfirmed = observation(5, "new-binding", false);
+    for denied in [&unchanged, &older, &unconfirmed] {
+        assert!(!pacing.verified_replacement(denied));
+        assert!(pacing.begin(denied).is_none());
+        assert!(pacing.deferred(&old.token.agent_id));
+    }
+
+    let same_epoch = observation(5, "new-binding", true);
+    assert!(pacing.verified_replacement(&same_epoch));
+    assert!(!pacing.deferred(&old.token.agent_id));
+    assert!(pacing.state.lock().unwrap().bindings.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_acknowledgement_never_clears_a_newer_cleanup_episode() {
+    let pacing = CleanupPacing::new(true, 1);
+    let newer = observation(5, "retained-binding", true);
+    drop(pacing.begin(&newer).unwrap());
+    let id = &newer.token.agent_id;
+    let remaining = pacing.state.lock().unwrap().schedule.remaining(id);
+    assert!(!remaining.is_zero());
+    tokio::time::advance(remaining).await;
+
+    let older = observation(4, "retained-binding", true);
+    let mut attempt = pacing.begin(&older).unwrap();
+    attempt.confirmed();
+    drop(attempt);
+    assert_eq!(pacing.state.lock().unwrap().bindings[id].epoch, 5);
+
+    let mut attempt = pacing.begin(&newer).unwrap();
+    attempt.confirmed();
+    drop(attempt);
+    assert!(!pacing.state.lock().unwrap().bindings.contains_key(id));
+}
+
 #[tokio::test]
 async fn arbitrary_or_cancelled_confirmation_never_verifies_a_receiver() {
     let a = observation(1, "binding-a", false);

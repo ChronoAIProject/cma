@@ -1,9 +1,6 @@
-use layer2_core::profiles::{content_digest, WorkspaceLocation};
+use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{
-    SandboxOrigin, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus,
-    WorkspaceWorkState,
-};
+use layer2_core::sandbox::{SandboxStatus, Workspace, WorkspaceStatus, WorkspaceWorkState};
 
 use super::native_create::ColdCreateReceipt;
 
@@ -21,70 +18,14 @@ impl ColdCreateReceipt {
         {
             return Err(invalid());
         }
-        let origin = match self.parent.profile.content.workspace_profiles.first() {
-            Some(reference)
-                if reference.id == profile.id && reference.revision == profile.revision =>
-            {
-                WorkspaceOrigin::SandboxProfile { index: 0 }
-            }
-            Some(_) => return Err(invalid()),
-            None => WorkspaceOrigin::Manual,
-        };
-        let valid_commit = |id: &str| {
-            matches!(id.len(), 40 | 64)
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-        };
-        let source = match (&profile.content.location, &published.source_commit) {
-            (WorkspaceLocation::Directory { .. }, None) => WorkspaceSource::Empty,
-            (WorkspaceLocation::GitRepository { url, reference }, None) => {
-                WorkspaceSource::GitRepository {
-                    url: url.clone(),
-                    reference: reference.clone(),
-                }
-            }
-            (
-                WorkspaceLocation::RepositorySnapshot {
-                    url,
-                    reference,
-                    connection_id,
-                },
-                Some(resolved),
-            ) if valid_commit(resolved)
-                && reference
-                    .as_deref()
-                    .filter(|reference| super::initial_runtime::valid_commit(reference))
-                    .map_or(connection_id.is_none(), |pinned| {
-                        resolved.eq_ignore_ascii_case(pinned)
-                    }) =>
-            {
-                WorkspaceSource::RepositorySnapshot {
-                    url: url.clone(),
-                    reference: reference.clone(),
-                    source_commit: Some(resolved.clone()),
-                }
-            }
-            (
-                WorkspaceLocation::PublicRepositorySnapshot {
-                    url,
-                    commit,
-                    operation_id,
-                },
-                Some(resolved),
-            ) if valid_commit(resolved)
-                && commit == resolved
-                && origin == (WorkspaceOrigin::SandboxProfile { index: 0 })
-                && matches!(&self.parent.origin, SandboxOrigin::Lifecycle { operation_id: origin } if origin == operation_id) =>
-            {
-                WorkspaceSource::PublicRepositorySnapshot {
-                    url: url.clone(),
-                    commit: commit.clone(),
-                    source_commit: Some(resolved.clone()),
-                }
-            }
-            _ => return Err(invalid()),
-        };
+        let (origin, source) =
+            cma_sandbox_ops::worker::installing_publication::workspace_origin_and_source(
+                &self.parent,
+                &profile,
+                &published.source_commit,
+            )
+            .ok_or_else(invalid)?;
+
         let mut workspace = Workspace {
             id: self.workspace.id.clone(),
             sandbox_id: self.parent.id.clone(),

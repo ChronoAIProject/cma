@@ -1,5 +1,8 @@
 use super::*;
-use crate::agent_ownership::{test_support::MemoryOwnershipStore, HeartbeatError, Member};
+use crate::agent_ownership::{
+    receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
+    HeartbeatError, Member, RetirementIntent,
+};
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register_with_policy(
@@ -97,22 +100,26 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
     ] {
         let lease = OwnershipLease {
             token: invalid,
-            ..valid.clone()
+            expires_at_ms: 1,
         };
-        assert!(matches!(
+        assert_eq!(
             manager.acquired_deadline(&id, &lease, started, 1),
-            Err(OwnershipError::Invalid(_))
-        ));
+            Err(OwnershipError::Invalid(
+                "acquisition returned an invalid token".into()
+            )),
+        );
     }
     for (expires_at_ms, now_ms) in [(1, 1), (i64::MAX, -1)] {
         let lease = OwnershipLease {
             expires_at_ms,
             ..valid.clone()
         };
-        assert!(matches!(
+        assert_eq!(
             manager.acquired_deadline(&id, &lease, started, now_ms),
-            Err(OwnershipError::Invalid(_))
-        ));
+            Err(OwnershipError::Invalid(
+                "acquisition returned an invalid duration".into()
+            )),
+        );
     }
 
     let pending = install_pending(&manager, &id);
@@ -199,6 +206,29 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
     ));
 
     let pending = install_pending(&manager, &id);
+    let mut newer_receiver = CleanupState {
+        settlement: Some(Settlement::Superseded { newer_epoch: 5 }),
+        ..CleanupState::default()
+    };
+    assert!(manager
+        .apply_acquisition(
+            &id,
+            &pending,
+            WriteOutcome::ReconciledAcquisition(Some(token(&id, 3))),
+            Some(&mut newer_receiver),
+            true,
+        )
+        .unwrap()
+        .is_none());
+    assert!(Arc::ptr_eq(
+        manager.owned.lock().unwrap()[&id]
+            .authority
+            .as_ref()
+            .unwrap(),
+        &authority
+    ));
+
+    let pending = install_pending(&manager, &id);
     let mut cleanup = CleanupState {
         settlement: Some(Settlement::Superseded { newer_epoch: 5 }),
         ..CleanupState::default()
@@ -218,6 +248,24 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
         cleanup.settlement,
         Some(Settlement::Superseded { newer_epoch: 5 })
     );
+
+    let pending = install_pending(&manager, &id);
+    assert!(manager
+        .apply_acquisition(
+            &id,
+            &pending,
+            WriteOutcome::ReconciledAcquisition(Some(token(&id, 5))),
+            Some(&mut cleanup),
+            false,
+        )
+        .unwrap()
+        .is_none());
+    let retained = manager.owned.lock().unwrap()[&id]
+        .authority
+        .clone()
+        .unwrap();
+    assert_eq!(retained.token.epoch, 5);
+    assert!(retained.is_unpublished());
 }
 
 #[tokio::test(start_paused = true)]
@@ -374,6 +422,123 @@ async fn an_expired_acquisition_is_retained_only_for_settlement() {
         .unwrap()
         .is_none());
     assert!(manager.owned().await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn retirement_completion_retains_the_slot_of_a_pending_acquisition() {
+    let manager = coordinator().await;
+    let id = AgentId("agt_retiring".into());
+    let retired = manager.acquire(&id).await.unwrap().unwrap();
+    retired
+        .begin_retirement(RetirementIntent::Cooperative)
+        .unwrap();
+    let pending = install_pending(&manager, &id);
+    let settlement = Settlement::Superseded { newer_epoch: 81 };
+
+    {
+        let mut cleanup = retired.cleanup.lock().await;
+        manager
+            .complete_retirement(&retired, &mut cleanup, settlement)
+            .await;
+        assert_eq!(cleanup.settlement, Some(settlement));
+        let owned = manager.owned.lock().unwrap();
+        let slot = owned.get(&id).unwrap();
+        assert!(slot.owns(&retired));
+        assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
+    }
+
+    let unused = Authority::new(retired.token.clone(), Instant::now());
+    let mut unused_cleanup = CleanupState::default();
+    manager
+        .complete_retirement(&unused, &mut unused_cleanup, settlement)
+        .await;
+    assert_eq!(unused_cleanup.settlement, Some(settlement));
+    let owned = manager.owned.lock().unwrap();
+    let slot = owned.get(&id).unwrap();
+    assert!(slot.owns(&retired));
+    assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
+}
+
+#[tokio::test(start_paused = true)]
+async fn acquired_grant_is_retained_for_each_publication_refusal() {
+    for (blocked, expected) in [
+        ("none", None),
+        ("no deadline", Some("publication_deadline_unconfirmed")),
+        (
+            "no deadline and disabled",
+            Some("publication_deadline_unconfirmed"),
+        ),
+        ("publication disabled", Some("publication_not_allowed")),
+        ("owner expired", Some("publication_owner_deadline")),
+        ("both expired", Some("publication_owner_deadline")),
+        ("member expired", Some("publication_member_deadline")),
+        ("draining", Some("publication_draining")),
+        ("failed", Some("publication_coordinator_failed")),
+        ("dependency held", Some("publication_dependency_hold")),
+        ("heartbeat skipped", Some("publication_heartbeat_skipped")),
+    ] {
+        let manager = coordinator().await;
+        let id = AgentId("agt_test".into());
+        let granted = token(&id, 1);
+        let pending = install_pending(&manager, &id);
+        let observed = Instant::now();
+        match blocked {
+            "none" => {
+                *manager.member_deadline.lock().unwrap() = observed + Duration::from_millis(1);
+            }
+            "member expired" | "both expired" => {
+                *manager.member_deadline.lock().unwrap() = observed
+            }
+            "draining" => manager.stop_admission(),
+            "failed" => manager.fail().await,
+            "dependency held" => manager.hold_new_ownership(true),
+            "heartbeat skipped" => manager.skipped_heartbeats.store(1, Ordering::Release),
+            _ => (),
+        }
+        let outcome = if matches!(blocked, "no deadline" | "no deadline and disabled") {
+            WriteOutcome::ReconciledAcquisition(Some(granted.clone()))
+        } else {
+            let started = if matches!(blocked, "owner expired" | "both expired") {
+                observed - Duration::from_millis(1)
+            } else {
+                observed
+            };
+            WriteOutcome::Acquired {
+                started,
+                now_ms: 1,
+                lease: Some(OwnershipLease {
+                    token: granted.clone(),
+                    expires_at_ms: 2,
+                }),
+            }
+        };
+        let (published, refusal) = capture_acquisition_refusal(async {
+            manager.apply_acquisition(
+                &id,
+                &pending,
+                outcome,
+                None,
+                !matches!(blocked, "publication disabled" | "no deadline and disabled"),
+            )
+        })
+        .await;
+        assert_eq!(refusal, expected, "{blocked}");
+        let published = published.unwrap();
+        let owned = manager.owned.lock().unwrap();
+        let retained = owned[&id].authority.as_ref().unwrap();
+        assert_eq!(retained.token, granted, "{blocked}");
+        assert!(owned[&id].acquisition.is_none(), "{blocked}");
+        if blocked == "none" {
+            assert!(Arc::ptr_eq(published.as_ref().unwrap(), retained));
+            assert_eq!(
+                retained.established_deadline(),
+                Some(observed + Duration::from_millis(1))
+            );
+        } else {
+            assert!(published.is_none(), "{blocked}");
+            assert!(retained.is_unpublished(), "{blocked}");
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,0 +1,5 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -154,1 +154,1 @@
+-    if !rollback_phase(phase) {
++    if !rollback_phase(phase) && !matches!(phase, OpExecPhase::Executing) {

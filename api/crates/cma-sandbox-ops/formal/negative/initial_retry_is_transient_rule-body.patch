@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -20,1 +20,1 @@
+-        InitialRetry::ExternalAction
++        InitialRetry::Transient

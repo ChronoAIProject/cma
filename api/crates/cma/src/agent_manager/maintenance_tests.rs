@@ -18,6 +18,53 @@ use layer2_core::{
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+#[tokio::test]
+async fn receiver_maintenance_awaits_steps_in_order() {
+    use ReceiverMaintenanceStep::*;
+
+    let legacy = [
+        PollAcquisitions,
+        RetireInactive,
+        RetryContained,
+        ClearCompletedTimings,
+        RecoverUnconfirmed,
+        MaintainHandoffs,
+    ];
+    let contained = [ServiceRetirements];
+    for (contains_failures, fail_at, expected) in [
+        (false, None, legacy.as_slice()),
+        (false, Some(RetryContained), &legacy[..3]),
+        (true, None, contained.as_slice()),
+        (true, Some(ServiceRetirements), contained.as_slice()),
+    ] {
+        let mut calls = Vec::new();
+        let result =
+            run_receiver_maintenance(contains_failures, &mut calls, |calls, step| async move {
+                calls.push((step, "started"));
+                tokio::task::yield_now().await;
+                calls.push((step, "completed"));
+                if fail_at == Some(step) {
+                    Err(OwnershipError::Stale)
+                } else {
+                    Ok(calls)
+                }
+            })
+            .await;
+        assert_eq!(
+            calls,
+            expected
+                .iter()
+                .flat_map(|&step| [(step, "started"), (step, "completed")])
+                .collect::<Vec<_>>()
+        );
+        if fail_at.is_some() {
+            assert_eq!(result, Err(OwnershipError::Stale));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+    }
+}
+
 struct ToggleReceiver {
     id: String,
     acknowledge: AtomicBool,
@@ -409,6 +456,59 @@ async fn unconfirmed_retirements_rotate_round_robin_without_starvation() {
     assert!(receivers
         .iter()
         .all(|rx| rx.calls.load(Ordering::SeqCst) >= 2));
+}
+
+#[tokio::test]
+async fn inactive_receiver_retains_each_kind_of_pending_work() {
+    use super::super::retirement::inactive_receiver;
+    use layer2_core::sandbox::{AgentCleanupDebt, AgentStopReason};
+
+    let store = InMemorySandboxStore::default();
+    let id = AgentId("retirement-work".into());
+    insert_stopped_deleting_agent(&store, &id).await;
+    let mut deleting = store.get_agent(&id).await.unwrap().unwrap();
+    deleting.status = AgentStatus::Stopped;
+    assert!(!inactive_receiver(&deleting));
+
+    let mut agent = resources::agent(
+        id.as_str(),
+        "wkt-1",
+        "wsp-1",
+        "sbx-1",
+        "owner-1",
+        AgentStatus::Stopped,
+    );
+    for status in [
+        AgentStatus::Stopped,
+        AgentStatus::Failed,
+        AgentStatus::Deleted,
+    ] {
+        agent.status = status;
+        assert!(inactive_receiver(&agent));
+    }
+    for status in [
+        AgentStatus::Starting,
+        AgentStatus::Working,
+        AgentStatus::Ready,
+    ] {
+        agent.status = status;
+        assert!(!inactive_receiver(&agent));
+    }
+
+    agent.status = AgentStatus::Stopped;
+    agent.conversation.active_turn = Some(1);
+    assert!(!inactive_receiver(&agent));
+    agent.conversation.active_turn = None;
+    agent.requested_stop_reason = Some(AgentStopReason::Owner);
+    assert!(!inactive_receiver(&agent));
+    agent.requested_stop_reason = None;
+    agent.work.cleanup_debt.push(AgentCleanupDebt::open(
+        "open-operation".into(),
+        "a".repeat(64),
+    ));
+    assert!(!inactive_receiver(&agent));
+    agent.work.cleanup_debt.clear();
+    assert!(inactive_receiver(&agent));
 }
 
 #[tokio::test(start_paused = true)]

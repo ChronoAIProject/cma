@@ -1,0 +1,4 @@
+--- a/src/worker/authority_rules.rs
++++ b/src/worker/authority_rules.rs
+@@ -109,1 +108,0 @@
+-        && recorded.boot == observed.boot
