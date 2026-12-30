@@ -140,7 +140,7 @@ mod missing_runtime_stop {
     use super::AgentRuntimeLineage;
     use crate::sandbox::{Agent, Sandbox};
 
-    // formal: core — Read the provider's persisted generation from the exact retained claim. | store::missing_runtime_stop::missing_runtime_stop_is_eligible
+    // formal: open — Prove delegation with the retained claim generation when the lower Stop rule is verified.
     pub fn missing_runtime_stop_is_eligible(agent: &Agent, sandbox: &Sandbox) -> bool {
         cma_sandbox_domain::store::missing_runtime_stop::missing_runtime_stop_is_eligible(
             agent,
@@ -149,7 +149,7 @@ mod missing_runtime_stop {
         )
     }
 
-    // formal: core — Read the provider's persisted generation from the exact retained claim. | store::missing_runtime_stop::missing_runtime_restart_teardown_is_eligible
+    // formal: open — Prove delegation with the retained claim generation when the lower restart rule is verified.
     pub fn missing_runtime_restart_teardown_is_eligible(
         agent: &Agent,
         sandbox: &Sandbox,
@@ -165,7 +165,27 @@ mod missing_runtime_stop {
 }
 #[cfg(test)]
 mod missing_runtime_stop_tests;
-use cma_sandbox_domain::store::retired_cleanup;
+mod retired_cleanup {
+    use crate::sandbox::{Agent, Sandbox, Worktree};
+
+    pub use cma_sandbox_domain::store::retired_cleanup::RetiredCleanupRefusal;
+
+    // formal: open — Prove delegation of the concrete legacy snapshot after the lower eligibility rule is verified.
+    pub fn retired_sandbox_cleanup_is_absent(agent: &Agent, sandbox: &Sandbox) -> bool {
+        cma_sandbox_domain::store::retired_cleanup::retired_sandbox_cleanup_is_absent(agent, sandbox)
+    }
+
+    // formal: open — Prove delegation and the exact lower refusal once the retained cleanup rule is verified.
+    pub fn validate_retired_initial_worktree_cleanup(
+        agent: &Agent,
+        worktree: &Worktree,
+        sandbox: &Sandbox,
+    ) -> Result<(), RetiredCleanupRefusal> {
+        cma_sandbox_domain::store::retired_cleanup::validate_retired_initial_worktree_cleanup(
+            agent, worktree, sandbox,
+        )
+    }
+}
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_validation::{
     missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,

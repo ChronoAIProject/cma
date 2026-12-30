@@ -4558,6 +4558,7 @@ items = [
 ]
 
 [[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify retained Sandbox runtime absence and exact cleanup eligibility."
 items = [
     "store::missing_runtime_stop",
