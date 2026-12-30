@@ -169,9 +169,9 @@ fn verify_pod_mountinfo(mountinfo: &str, pod_uid: &str) -> Option<String> {
         let fields: Vec<_> = line.split_whitespace().collect();
         mounts.push(mount_columns(&fields)?);
     }
-    let (root, start) = select_pod_mount(&mounts, &volumes_needle, &containers_needle)?;
+    let (row, start) = select_pod_mount(&mounts, &volumes_needle, &containers_needle)?;
     // A valid incarnation starts with an ASCII token and is a UTF-8 suffix.
-    Some(root[start..].to_owned())
+    Some(mounts[row].root[start..].to_owned())
 }
 
 /// The existing root and mount point columns of one mount table row.
@@ -194,13 +194,13 @@ pub fn mount_columns<'a>(fields: &[&'a str]) -> Option<MountObservation<'a>> {
     })
 }
 
-// Rule — Prove a Pod volume and return the last qualifying termination-log mount's exact suffix.
+// Rule — Require a Pod volume and select the last qualifying termination-log row and its suffix offset.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures select_pod_mount_result(mounts@, volumes_needle, containers_needle, result)))]
-pub fn select_pod_mount<'a>(
-    mounts: &[MountObservation<'a>],
+pub fn select_pod_mount(
+    mounts: &[MountObservation<'_>],
     volumes_needle: &str,
     containers_needle: &str,
-) -> Option<(&'a str, usize)> {
+) -> Option<(usize, usize)> {
     let mut scoped = false;
     let mut selected = None;
     let mut index = 0;
@@ -230,20 +230,7 @@ pub fn select_pod_mount<'a>(
         index += 1;
     }
     if scoped {
-        match selected {
-            Some((row, start)) => {
-                let root = mounts[row].root;
-                #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! {
-                    assert(latest_container(
-                        mounts@, volumes_needle, containers_needle, mounts.len() as int,
-                        Some((root, start)),
-                    ));
-                }
-                Some((root, start))
-            }
-            None => None,
-        }
+        selected
     } else {
         None
     }

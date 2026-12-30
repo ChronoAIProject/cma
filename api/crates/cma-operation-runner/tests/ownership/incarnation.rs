@@ -141,7 +141,7 @@ fn pod_mount_requires_a_volume_and_keeps_the_last_valid_log() {
     assert_eq!(select_pod_mount(&[volume, invalid], "/v/", "/c/"), None);
     assert_eq!(
         select_pod_mount(&[first, last, invalid, volume], "/v/", "/c/"),
-        Some(("r/c/b/2", 4))
+        Some((1, 4))
     );
 }
 

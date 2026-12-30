@@ -4,4 +4,4 @@
      }
 -    if scoped {
 +    if !scoped {
-         match selected {
+         selected

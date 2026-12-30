@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -269,3 +269,3 @@
+@@ -256,3 +256,3 @@
      let root = root.as_bytes();
 -    if mount_point == "/tmp" {
 +    if mount_point == "/tmp/other" {

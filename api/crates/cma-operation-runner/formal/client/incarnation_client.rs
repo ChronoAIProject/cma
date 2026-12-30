@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::incarnation::{
-    first_mount_marker, incarnation_claim_allowed, incarnation_prefix, mount_columns, mount_window,
-    pod_mount_evidence, prior_incarnation_matches,
-    safe_incarnation, safe_token, select_pod_mount, token_byte, IncarnationIdentity, PodMountEvidence,
+    container_at, first_mount_marker, first_mount_window, incarnation_claim_allowed,
+    incarnation_prefix, mount_columns, mount_window, pod_mount_evidence, pod_mount_result,
+    prior_incarnation_matches, safe_incarnation, safe_token, saw_volume, select_pod_mount,
+    token_byte, IncarnationIdentity, MountObservation, PodMountEvidence,
 };
 
 verus! {
@@ -30,7 +31,7 @@ pub fn check_incarnation_token() {
 pub fn check_incarnation_components() {
     let incomplete = safe_incarnation(b"a/");
     assert(!incomplete); // checks safe_incarnation_result with check_incarnation_components in incarnation::incarnation_tokens_require_the_complete_ascii_shape
-    let complete: &[u8] = b"a/1";
+    let complete: &[u8] = &[b'a', b'/', b'1'];
     proof {
         assert(complete@ =~= seq![b'a', b'/', b'1']);
         prove_a1_shape(complete@);
@@ -86,8 +87,8 @@ pub fn check_prior_incarnation_identity() {
 }
 
 pub fn check_first_mount_marker() {
-    let root: &[u8] = b"x/o/z/o/";
-    let marker: &[u8] = b"/o/";
+    let root: &[u8] = &[b'x', b'/', b'o', b'/', b'z', b'/', b'o', b'/'];
+    let marker: &[u8] = &[b'/', b'o', b'/'];
     proof {
         assert(root@ =~= seq![b'x', b'/', b'o', b'/', b'z', b'/', b'o', b'/']);
         assert(marker@ =~= seq![b'/', b'o', b'/']);
@@ -118,8 +119,37 @@ pub fn check_pod_mount_evidence() {
 }
 
 pub fn check_pod_mount_selection() {
-    let absent = select_pod_mount(&[], "/v/", "/c/");
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let absent = select_pod_mount(&[], "v", "c");
     assert(absent is None); // checks select_pod_mount_result with check_pod_mount_selection in incarnation::pod_mount_requires_a_volume_and_keeps_the_last_valid_log
+
+    let mounts: &[MountObservation<'_>] = &[
+        MountObservation { root: "v", mount_point: "/tmp" },
+        MountObservation { root: "ca/1", mount_point: "/dev/termination-log" },
+    ];
+    proof {
+        reveal_strlit("v");
+        reveal_strlit("c");
+        reveal_strlit("ca/1");
+        reveal_strlit("/tmp");
+        reveal_strlit("/dev/termination-log");
+        vstd::string::is_ascii_spec_bytes("v");
+        vstd::string::is_ascii_spec_bytes("c");
+        vstd::string::is_ascii_spec_bytes("ca/1");
+        assert("v".spec_bytes() =~= seq![b'v']);
+        assert("c".spec_bytes() =~= seq![b'c']);
+        assert("ca/1".spec_bytes() =~= seq![b'c', b'a', b'/', b'1']);
+        assert(mount_window("v".spec_bytes(), "v".spec_bytes(), 0));
+        assert(first_mount_window("ca/1".spec_bytes(), "c".spec_bytes(), 0));
+        assert("ca/1".spec_bytes().subrange(1, 4) =~= seq![b'a', b'/', b'1']);
+        prove_a1_shape("ca/1".spec_bytes().subrange(1, 4));
+        assert(pod_mount_result("v", "/tmp", "v", "c", PodMountEvidence::Volume));
+        assert(pod_mount_result("ca/1", "/dev/termination-log", "v", "c", PodMountEvidence::Container(1)));
+        assert(saw_volume(mounts@, "v", "c", 2));
+        assert(container_at(mounts@, 1, "v", "c", 1));
+    }
+    let selected = select_pod_mount(mounts, "v", "c");
+    assert(selected == Some((1usize, 1usize)));
 }
 
 pub fn check_mount_columns() {

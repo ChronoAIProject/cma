@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -364,3 +364,3 @@
+@@ -351,3 +351,3 @@
      if bytes.is_empty() || bytes.len() > 128 {
 -        return false;
 +        return bytes.is_empty();

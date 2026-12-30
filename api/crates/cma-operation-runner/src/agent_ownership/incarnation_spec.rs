@@ -173,27 +173,12 @@ proof fn selected_mount_advances(
     }
 }
 
-pub open spec fn latest_container<'a>(
-    mounts: Seq<MountObservation<'a>>, volumes: &str, containers: &str, end: int,
-    selected: Option<(&'a str, usize)>,
-) -> bool {
-    match selected {
-        Some((root, start)) => exists|i: int| 0 <= i < end
-            && #[trigger] container_at(mounts, i, volumes, containers, start)
-            && root@ == mounts[i].root@
-            && forall|j: int, later: usize| i < j < end
-                ==> !#[trigger] container_at(mounts, j, volumes, containers, later),
-        None => forall|i: int, start: usize| 0 <= i < end
-            ==> !#[trigger] container_at(mounts, i, volumes, containers, start),
-    }
-}
-
-pub open spec fn select_pod_mount_result<'a>(
-    mounts: Seq<MountObservation<'a>>, volumes: &str, containers: &str,
-    result: Option<(&'a str, usize)>,
+pub open spec fn select_pod_mount_result(
+    mounts: Seq<MountObservation<'_>>, volumes: &str, containers: &str,
+    result: Option<(usize, usize)>,
 ) -> bool {
     if saw_volume(mounts, volumes, containers, mounts.len() as int) {
-        latest_container(mounts, volumes, containers, mounts.len() as int, result)
+        selected_mount(mounts, volumes, containers, mounts.len() as int, result)
     } else {
         result is None
     }
