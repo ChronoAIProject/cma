@@ -4,7 +4,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use axum::{extract::Request, middleware::Next, response::Response};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::background_decision::shared_enter_allowed;
+use crate::background_decision::{
+    acquire_foreground, background_capacity_valid, release_foreground, shared_enter_allowed,
+};
 
 mod work;
 pub use work::BackgroundWork;
@@ -33,9 +35,12 @@ impl BackgroundBudget {
         Self::with_concurrency(BACKGROUND_CONCURRENCY)
     }
 
-    // formal: blocked — Build a Tokio semaphore with a positive shared capacity. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: blocked — Build the Tokio semaphore after background_capacity_valid accepts its capacity. | background_boundary::zero_capacity_is_refused_before_starting_work
     pub fn with_concurrency(capacity: usize) -> Arc<Self> {
-        assert!(capacity > 0, "background work needs progress capacity");
+        assert!(
+            background_capacity_valid(capacity),
+            "background work needs progress capacity"
+        );
         Arc::new(Self {
             slots: Arc::new(Semaphore::new(capacity)),
             priority: Mutex::new(Priority::default()),
@@ -63,18 +68,23 @@ impl BackgroundBudget {
         self.slots.clone().try_acquire_owned().ok()
     }
 
-    // formal: blocked — Record the paired guard acquisition under the priority lock. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: blocked — Apply acquire_foreground under the lock before constructing the guard. | foreground_guard_counts_each_acquisition_and_release
     pub fn foreground(self: &Arc<Self>) -> Foreground {
-        self.priority.lock().unwrap().foreground += 1;
+        let mut priority = self.priority.lock().unwrap();
+        priority.foreground =
+            acquire_foreground(priority.foreground).expect("foreground guard count overflow");
+        drop(priority);
         Foreground(self.clone())
     }
 }
 
 pub struct Foreground(Arc<BackgroundBudget>);
 impl Drop for Foreground {
-    // formal: blocked — Release the paired foreground guard under the priority lock. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: blocked — Apply release_foreground under the lock while destroying the guard. | foreground_guard_counts_each_acquisition_and_release
     fn drop(&mut self) {
-        self.0.priority.lock().unwrap().foreground -= 1;
+        let mut priority = self.0.priority.lock().unwrap();
+        priority.foreground =
+            release_foreground(priority.foreground).expect("foreground guard count underflow");
     }
 }
 

@@ -4,9 +4,10 @@ mod gates;
 mod machine_updates;
 pub use machine_updates::ManagedMachineUpdates;
 mod rollout_tail;
+use crate::feature_validation::sandbox_detail_timings;
 pub use gates::{flag, GRADUATED};
 impl FeatureFlags {
-    // formal: blocked — Read ordered settings and project the individually validated values into the startup configuration. | startup_boundary::graduated_defaults_and_startup_refusals_preserve_precedence
+    // formal: blocked — Read ordered settings and apply strict_switch, sandbox_detail_timings and startup_gate_refusal. | startup_boundary::graduated_defaults_and_startup_refusals_preserve_precedence
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
@@ -153,13 +154,10 @@ impl FeatureFlags {
             )?,
             sandbox_snapshot_reads: flag(lookup, "CHRONO_SANDBOX_SNAPSHOT_READS_ENABLED")?,
             sandbox_batched_reads: flag(lookup, "CHRONO_SANDBOX_BATCHED_READS_ENABLED")?,
-            sandbox_detail_timings: match lookup("CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED")? {
-                None => true,
-                Some(value) => flag(
-                    &mut |_| Ok(Some(value.clone())),
-                    "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED",
-                )?,
-            },
+            sandbox_detail_timings: sandbox_detail_timings(
+                lookup("CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED")?.as_deref(),
+            )
+            .ok_or_else(|| "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED must be true or false".to_owned())?,
             document_quotas: flag(lookup, "CHRONO_DOCUMENT_QUOTAS_ENABLED")?,
             document_source_commits: flag(lookup, "CHRONO_DOCUMENT_SOURCE_COMMITS_ENABLED")?,
             document_object_deletion: flag(lookup, "CHRONO_DOCUMENT_OBJECT_DELETION_ENABLED")?,

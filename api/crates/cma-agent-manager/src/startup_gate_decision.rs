@@ -178,3 +178,9 @@ pub fn machine_update_label(mode: MachineUpdateMode) -> &'static str {
         MachineUpdateMode::All => "all",
     }
 }
+
+// Rule — Only a parsed Sandbox ID equal to the configured UUID matches the canary.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures machine_canary_match_rule(requested, expected, matches)))]
+pub fn machine_canary_matches(requested: Option<u128>, expected: u128) -> bool {
+    requested == Some(expected)
+}

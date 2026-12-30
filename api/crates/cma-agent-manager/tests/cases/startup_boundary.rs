@@ -26,6 +26,18 @@ fn graduated_defaults_and_startup_refusals_preserve_precedence() {
         assert_eq!(flag(&mut |_| Ok(Some("false".into())), gate), Ok(false));
     }
     assert_eq!(flag(&mut |_| Ok(None), INGRESS), Ok(false));
+    let timing = |value: Option<&str>| {
+        FeatureFlags::from_lookup(&mut |name| {
+            Ok(if name == "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED" {
+                value.map(str::to_owned)
+            } else {
+                None
+            })
+        })
+    };
+    assert!(timing(None).unwrap().sandbox_detail_timings);
+    assert!(!timing(Some("false")).unwrap().sandbox_detail_timings);
+    assert!(timing(Some(" true")).is_err());
     let read = |enabled: &[&str]| {
         FeatureFlags::from_lookup(&mut |name| {
             Ok(enabled.contains(&name).then(|| "true".to_owned()))

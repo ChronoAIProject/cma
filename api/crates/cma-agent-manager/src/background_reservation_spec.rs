@@ -12,4 +12,11 @@ pub open spec fn reservation_rule(
     }
 }
 
+pub open spec fn reservation_release_rule(reserved: usize, released: usize, remaining: Option<usize>) -> bool {
+    match remaining {
+        None => released > reserved,
+        Some(count) => count as int + released as int == reserved as int,
+    }
+}
+
 }

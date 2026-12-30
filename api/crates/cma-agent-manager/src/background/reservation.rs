@@ -1,6 +1,6 @@
 //! Partition an existing budget without increasing its total concurrency.
 use super::*;
-use crate::background_reservation::reservation_plan;
+use crate::background_reservation::{reservation_plan, reservation_release};
 
 pub(super) struct Reservation {
     parent: Arc<BackgroundBudget>,
@@ -26,13 +26,14 @@ impl BackgroundBudget {
 }
 
 impl Drop for Reservation {
-    // formal: blocked — Return the reservation accounting and permit under the same lock. | reservations_leave_one_shared_slot_until_a_lane_drops
+    // formal: blocked — Apply reservation_release to the owned Tokio permit's count and release it under the same lock. | reservations_leave_one_shared_slot_until_a_lane_drops
     fn drop(&mut self) {
         // Return capacity and its foreground accounting under the same lock.
         // Work clones keep this reservation alive through the final attempt.
         let mut priority = self.parent.priority.lock().unwrap();
         let permit = self.permit.take().unwrap();
-        priority.reserved -= permit.num_permits();
+        priority.reserved = reservation_release(priority.reserved, permit.num_permits())
+            .expect("background reservation count underflow");
         drop(permit);
     }
 }

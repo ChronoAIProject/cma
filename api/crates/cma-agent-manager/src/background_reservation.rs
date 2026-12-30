@@ -17,3 +17,9 @@ pub fn reservation_plan(total: usize, reserved: usize, requested: usize) -> Opti
     }
     Some((requested as u32, reserved + requested))
 }
+
+// Rule — Release exactly the returned permit count if it fits within the reserved total.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining => ensures reservation_release_rule(reserved, released, remaining)))]
+pub fn reservation_release(reserved: usize, released: usize) -> Option<usize> {
+    reserved.checked_sub(released)
+}

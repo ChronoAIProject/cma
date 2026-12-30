@@ -1,13 +1,18 @@
 pub use background_decision::{
-    attempt_finish_plan, attempt_reason, attempt_start_allowed, idle_wake_plan, jitter_millis,
-    shared_enter_allowed,
+    acquire_foreground, attempt_finish_plan, attempt_reason, attempt_start_allowed,
+    background_capacity_valid, idle_wake_plan, jitter_millis, release_foreground, shared_enter_allowed,
 };
-pub use background_reservation::reservation_plan;
+pub use background_reservation::{reservation_plan, reservation_release};
+pub use background_work_decision::{
+    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
+    work_completion, work_millis, WorkAdmission,
+};
 pub use bundle_part::{bundle_part_number, part_value};
 pub use config::home_backup_subdomain::{label_segment, valid_dns_subdomain};
 pub use erasure_config::{decimal_value, parse_transaction_drain};
 pub use feature_validation::{
-    bundle_start, entry_refusal, pair_separator, strict_switch, BundleStart, EntryRefusal,
+    bundle_start, entry_refusal, pair_separator, sandbox_detail_timings, strict_switch, BundleStart,
+    EntryRefusal,
 };
 pub use inventory_path::inventory_route_path;
 pub use migration_selection::migration_publication_refusal;
@@ -19,7 +24,8 @@ pub use producer_oauth_decision::{
 pub use restart::worker_stall_plan;
 pub use startup_gate_decision::{
     bundle_setting_kind, bundle_value, canonical_canary_id, contains_switch_name,
-    machine_update_includes, machine_update_label, machine_update_mode, numbered_part_conflicts, standalone_conflicts,
+    machine_canary_matches, machine_update_includes, machine_update_label, machine_update_mode,
+    numbered_part_conflicts, standalone_conflicts,
     startup_gate_refusal, BundleSettingKind, MachineUpdateMode, StartupGateInputs,
 };
 pub use scalar_config_decision::{

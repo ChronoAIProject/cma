@@ -1,0 +1,5 @@
+--- a/src/background_work_decision.rs
++++ b/src/background_work_decision.rs
+@@ -66,1 +66,1 @@
+-    if finished { None } else { Some("cancelled") }
++    if finished { Some("cancelled") } else { None }

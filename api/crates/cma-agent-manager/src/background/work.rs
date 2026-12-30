@@ -14,8 +14,10 @@ use super::BackgroundBudget;
 use crate::background_decision::{
     attempt_finish_plan, attempt_reason, attempt_start_allowed, idle_wake_plan, jitter_millis,
 };
-
-const BUSY_DELAY_MS: u64 = 250;
+use crate::background_work_decision::{
+    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
+    work_completion, work_millis, WorkAdmission,
+};
 
 struct Progress {
     active: bool,
@@ -103,7 +105,7 @@ impl BackgroundWork {
         self.run_with(operation, |complete| *complete, permit).await
     }
 
-    // formal: blocked — Tokio wait and timeout drive the proved attempt outcome. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Tokio's sampled wait feeds background_due and its async outcome feeds attempt_reason. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     async fn run_with<T, F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -118,7 +120,7 @@ impl BackgroundWork {
             tokio::pin!(woken);
             woken.as_mut().enable();
             let next = self.progress.lock().unwrap().next;
-            if Instant::now() >= next {
+            if background_due(next.saturating_duration_since(Instant::now()).as_nanos()) {
                 break;
             }
             tokio::select! {
@@ -165,7 +167,7 @@ impl BackgroundWork {
 
     /// Shorten an idle interval wait after a post-commit wake without bypassing
     /// failure backoff, budget deferral, or an active/yielded sweep.
-    // formal: blocked — read Tokio time and apply the proved wake plan under the progress lock. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Sample remaining Tokio time for idle_wake_plan and apply wake_deadline under the progress lock. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
     pub fn wake_idle(&self) -> bool {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
@@ -173,13 +175,11 @@ impl BackgroundWork {
             progress.active,
             progress.failures,
             progress.pending_since.is_some(),
-            now < progress.next,
+            progress.next.saturating_duration_since(now).as_nanos(),
         ) else {
             return false;
         };
-        if shorten {
-            progress.next = now;
-        }
+        progress.next = wake_deadline(shorten, progress.next, now);
         drop(progress);
         self.wake.notify_waiters();
         true
@@ -193,30 +193,37 @@ impl BackgroundWork {
         })
     }
 
-    // formal: blocked — clock and semaphore admission advance the shared progress state. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Clock and semaphore observations feed background_due, attempt_start_allowed, pending_start, select_work_permit and work_millis. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     fn try_start(&self, permit: Option<OwnedSemaphorePermit>) -> Option<Attempt> {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
-        if !attempt_start_allowed(progress.active, now >= progress.next) {
+        if !attempt_start_allowed(
+            progress.active,
+            background_due(progress.next.saturating_duration_since(now).as_nanos()),
+        ) {
             return None;
         }
-        progress.pending_since.get_or_insert(now);
+        let pending_since = pending_start(progress.pending_since, now);
+        progress.pending_since = Some(pending_since);
         // A timestamp lets the evaluator detect growing age while an attempt
         // is blocked; the sampled value does not need a running worker timer.
         let pending = cma_kit_telemetry::timestamp()
-            - progress.pending_since.unwrap().elapsed().as_secs_f64();
+            - pending_since.elapsed().as_secs_f64();
         metrics::gauge!("cma_background_pending_since_timestamp_seconds", "work" => self.name)
             .set(pending);
-        let Some(permit) = permit.or_else(|| self.budget.try_enter()) else {
-            progress.next = now + jitter(BUSY_DELAY_MS);
-            metrics::counter!("cma_background_deferred_total", "work" => self.name).increment(1);
-            tracing::info!(parent: None,
-                work = self.name, reason = "shared_budget_denied",
-                attempted = 0_u64, admitted = 0_u64, completed = 0_u64,
-                pending_ms = progress.pending_since.unwrap().elapsed().as_millis() as u64,
-                "background work deferred by shared budget"
-            );
-            return None;
+        let permit = match select_work_permit(permit, || self.budget.try_enter()) {
+            WorkAdmission::Acquired(permit) => permit,
+            WorkAdmission::Defer(delay_ms) => {
+                progress.next = now + jitter(delay_ms);
+                metrics::counter!("cma_background_deferred_total", "work" => self.name).increment(1);
+                tracing::info!(parent: None,
+                    work = self.name, reason = "shared_budget_denied",
+                    attempted = 0_u64, admitted = 0_u64, completed = 0_u64,
+                    pending_ms = work_millis(pending_since.elapsed().as_millis()),
+                    "background work deferred by shared budget"
+                );
+                return None;
+            }
         };
         progress.active = true;
         metrics::gauge!("cma_background_active", "work" => self.name).set(1);
@@ -237,22 +244,22 @@ struct Attempt {
 }
 
 impl Attempt {
-    // formal: blocked — apply the proved retry plan with Tokio time, progress state, and metrics. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Apply attempt_finish_plan, work_completion and work_millis under the progress lock using Tokio clock samples. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     fn finish(&mut self, reason: &'static str) {
         let mut progress = self.work.progress.lock().unwrap();
         let pending_ms = progress
             .pending_since
-            .map_or(0, |since| since.elapsed().as_millis() as u64);
+            .map_or(0, |since| work_millis(since.elapsed().as_millis()));
         let (failures, completed, delay) = attempt_finish_plan(
             reason,
             progress.failures,
-            self.work.interval.as_millis() as u64,
+            work_millis(self.work.interval.as_millis()),
         );
         progress.failures = failures;
-        if completed {
-            progress.pending_since = None;
-            progress.completed += 1;
-        }
+        let (pending, count) =
+            work_completion(completed, progress.pending_since, progress.completed);
+        progress.pending_since = pending;
+        progress.completed = count.expect("background completion count overflow");
         progress.next = Instant::now() + jitter(delay);
         progress.active = false;
         metrics::gauge!("cma_background_active", "work" => self.work.name).set(0);
@@ -266,23 +273,20 @@ impl Attempt {
         tracing::info!(
             work = self.work.name,
             reason,
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
+            elapsed_ms = work_millis(self.started.elapsed().as_millis()),
             pending_ms,
             completed = progress.completed,
-            retry_ms = progress
-                .next
-                .saturating_duration_since(Instant::now())
-                .as_millis() as u64,
+            retry_ms = work_millis(progress.next.saturating_duration_since(Instant::now()).as_millis()),
             "background work attempt completed"
         );
     }
 }
 
 impl Drop for Attempt {
-    // formal: blocked — Complete a cancelled attempt during permit destruction. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Apply work_cancellation before releasing the Tokio permit. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     fn drop(&mut self) {
-        if !self.finished {
-            self.finish("cancelled");
+        if let Some(reason) = work_cancellation(self.finished) {
+            self.finish(reason);
         }
     }
 }

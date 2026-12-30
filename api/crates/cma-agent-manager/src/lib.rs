@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod access_config_decision;
+mod background_work_decision;
 pub mod background;
 mod background_decision;
 mod background_reservation;

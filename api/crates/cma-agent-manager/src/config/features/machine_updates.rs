@@ -2,7 +2,8 @@ use layer2_core::SandboxId;
 use uuid::Uuid;
 
 use crate::startup_gate_decision::{
-    canonical_canary_id, machine_update_includes, machine_update_label, machine_update_mode, MachineUpdateMode,
+    canonical_canary_id, machine_canary_matches, machine_update_includes, machine_update_label,
+    machine_update_mode, MachineUpdateMode,
 };
 
 const SETTING: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
@@ -43,13 +44,16 @@ impl ManagedMachineUpdates {
         machine_update_label(mode)
     }
 
-    // formal: blocked — Compare UUID identity and apply the proved inclusion rule. | startup_boundary::machine_update_modes_enforce_the_exact_canary
+    // formal: blocked — Parse the requested UUID and apply machine_canary_matches and machine_update_includes. | startup_boundary::machine_update_modes_enforce_the_exact_canary
     pub fn includes(self, id: &SandboxId) -> bool {
         match self {
             Self::Disabled => machine_update_includes(MachineUpdateMode::Disabled, false),
             Self::Canary(expected) => machine_update_includes(
                 MachineUpdateMode::Canary,
-                sandbox_uuid(id.as_str()) == Some(expected),
+                machine_canary_matches(
+                    sandbox_uuid(id.as_str()).map(|requested| requested.as_u128()),
+                    expected.as_u128(),
+                ),
             ),
             Self::All => machine_update_includes(MachineUpdateMode::All, false),
         }

@@ -352,7 +352,10 @@ pub fn migration_match_literals() {
 }
 
 mod background_client;
+mod background_accounting_client;
+mod background_work_client;
 mod oauth_client;
+mod feature_values_client;
 mod startup_client;
 
 mod access_client;

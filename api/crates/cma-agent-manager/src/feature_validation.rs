@@ -107,3 +107,9 @@ pub fn entry_refusal(
         None
     }
 }
+
+// Rule — Sandbox detail timings default on only when no value was supplied.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures sandbox_detail_timings_rule(raw, selected)))]
+pub fn sandbox_detail_timings(raw: Option<&str>) -> Option<bool> {
+    strict_switch(raw, true)
+}

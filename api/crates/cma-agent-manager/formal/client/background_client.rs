@@ -17,14 +17,19 @@ pub fn check_shared_entry(capacity: usize, reserved: usize, foreground: usize, a
     assert(all_shared_idle && !one_shared_busy && no_foreground);
 }
 
-pub fn check_idle_wake(active: bool, failures: u32, pending: bool, earlier: bool) {
-    let plan = idle_wake_plan(active, failures, pending, earlier);
-    let pending_only = idle_wake_plan(false, 0, true, true);
-    let active_only = idle_wake_plan(true, 0, false, true);
-    let exhausted = idle_wake_plan(false, 5, false, true);
-    let earlier = idle_wake_plan(false, 0, false, true);
-    let same = idle_wake_plan(false, 0, false, false);
-    assert(plan.is_none() == (active || failures > 0 || pending)); // checks idle_wake_rule as idle_wake_rule with background_client::check_idle_wake in background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+pub fn check_idle_wake(active: bool, failures: u32, pending: bool, remaining_ns: u128) {
+    let plan = idle_wake_plan(active, failures, pending, remaining_ns);
+    let pending_only = idle_wake_plan(false, 0, true, 1);
+    let active_only = idle_wake_plan(true, 0, false, 1);
+    let exhausted = idle_wake_plan(false, 5, false, 1);
+    let earlier = idle_wake_plan(false, 0, false, 1);
+    let same = idle_wake_plan(false, 0, false, 0);
+    let ghost correct = match plan {
+        None => active || failures > 0 || pending,
+        Some(shorten) => !active && failures == 0 && !pending
+            && (shorten <==> remaining_ns != 0),
+    };
+    assert(correct); // checks idle_wake_rule as idle_wake_rule with background_client::check_idle_wake in background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
     assert(pending_only.is_none() && active_only.is_none() && exhausted.is_none());
     assert(earlier == Some(true) && same == Some(false));
 }

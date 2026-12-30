@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -61 +61 @@
+-        Some(value) => value as int == current as int + 1,
++        Some(_) => current < usize::MAX,

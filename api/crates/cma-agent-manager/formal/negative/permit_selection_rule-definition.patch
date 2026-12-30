@@ -1,0 +1,5 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -26 +26 @@
+-            && delay_ms == 250,
++            && delay_ms <= 250,

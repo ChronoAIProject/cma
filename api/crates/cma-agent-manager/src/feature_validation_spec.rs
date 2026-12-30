@@ -55,4 +55,12 @@ pub open spec fn entry_rule(
     }
 }
 
+pub open spec fn sandbox_detail_timings_rule(raw: Option<&str>, selected: Option<bool>) -> bool {
+    match selected {
+        Some(true) => raw is None || (raw is Some && raw->0@ == "true"@),
+        Some(false) => raw is Some && raw->0@ == "false"@,
+        None => raw is Some && raw->0@ != "true"@ && raw->0@ != "false"@,
+    }
+}
+
 }

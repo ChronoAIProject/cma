@@ -2,6 +2,83 @@ use cma_agent_manager::background::{BackgroundBudget, BackgroundWork};
 use std::{future::pending, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 
+#[test]
+#[should_panic(expected = "background work needs progress capacity")]
+fn zero_capacity_is_refused_before_starting_work() {
+    BackgroundBudget::with_concurrency(0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreground_guard_counts_each_acquisition_and_release() {
+    let budget = BackgroundBudget::with_concurrency(2);
+    let occupied = BackgroundWork::new(
+        budget.clone(),
+        "occupied",
+        Duration::from_secs(1),
+        Duration::from_secs(30),
+    );
+    let _occupied = occupied.acquire_startup_permit().await;
+    let first = budget.foreground();
+    let last = budget.foreground();
+    drop(first);
+
+    let work = BackgroundWork::new(
+        budget,
+        "foreground-release",
+        Duration::from_secs(1),
+        Duration::from_secs(30),
+    );
+    assert_eq!(work.run(|| async { Ok(7) }).await.unwrap(), None);
+    drop(last);
+    assert_eq!(work.run(|| async { Ok(7) }).await.unwrap(), Some(7));
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_permit_takes_priority_over_shared_admission() {
+    let budget = BackgroundBudget::with_concurrency(1);
+    let work = BackgroundWork::new(
+        budget,
+        "startup",
+        Duration::from_secs(1),
+        Duration::from_secs(30),
+    );
+    let permit = work.acquire_startup_permit().await;
+    assert_eq!(
+        work.run_resumable_with_permit(Some(permit), || async { Ok(true) })
+            .await
+            .unwrap(),
+        Some(true),
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_attempt_defers_the_sweep() {
+    let work = BackgroundWork::new(
+        BackgroundBudget::new(),
+        "cancelled",
+        Duration::from_secs(10),
+        Duration::from_secs(30),
+    );
+    let (started, in_progress) = oneshot::channel();
+    let running = tokio::spawn({
+        let work = work.clone();
+        async move {
+            work.run(|| async {
+                started.send(()).unwrap();
+                pending::<Result<(), _>>().await
+            })
+            .await
+        }
+    });
+    in_progress.await.unwrap();
+    let now = Instant::now();
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    assert!((Duration::from_millis(1500)..=Duration::from_secs(2))
+        .contains(&(work.next_run_at() - now)));
+    assert!(!work.wake_idle());
+}
+
 #[tokio::test(start_paused = true)]
 async fn foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early() {
     let budget = BackgroundBudget::with_concurrency(3);

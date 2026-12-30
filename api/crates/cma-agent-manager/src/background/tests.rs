@@ -4,6 +4,13 @@ use std::time::Duration;
 use tokio::{sync::Notify, time::Instant};
 
 use super::*;
+use crate::background_work_decision::{select_work_permit, WorkAdmission};
+
+#[test]
+fn startup_permit_does_not_read_shared_budget() {
+    let selected = select_work_permit(Some(7), || panic!("startup already owns a permit"));
+    assert!(matches!(selected, WorkAdmission::Acquired(7)));
+}
 
 fn work(budget: &Arc<BackgroundBudget>, name: &'static str) -> BackgroundWork {
     BackgroundWork::new(budget.clone(), name, Duration::from_secs(5), Duration::ZERO)

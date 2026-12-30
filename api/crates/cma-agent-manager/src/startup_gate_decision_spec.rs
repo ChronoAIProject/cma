@@ -81,4 +81,8 @@ pub open spec fn machine_mode_label_rule(mode: MachineUpdateMode, label: &str) -
         || (mode is All && label@ == "all"@)
 }
 
+pub open spec fn machine_canary_match_rule(requested: Option<u128>, expected: u128, matches: bool) -> bool {
+    matches == (requested is Some && requested->0 == expected)
+}
+
 }

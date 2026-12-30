@@ -22,13 +22,13 @@ pub fn shared_enter_allowed(
 
 // Rule — An idle wake must preserve an active sweep, failed backoff, or budget deferral.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
-    ensures idle_wake_rule(active, failures, pending, earlier, plan),
+    ensures idle_wake_rule(active, failures, pending, remaining_ns, plan),
 ))]
-pub fn idle_wake_plan(active: bool, failures: u32, pending: bool, earlier: bool) -> Option<bool> {
+pub fn idle_wake_plan(active: bool, failures: u32, pending: bool, remaining_ns: u128) -> Option<bool> {
     if active || failures != 0 || pending {
         None
     } else {
-        Some(earlier)
+        Some(remaining_ns > 0)
     }
 }
 
@@ -83,4 +83,22 @@ pub fn jitter_millis(millis: u64, random: u64) -> u64 {
         assert(offset <= spread);
     }
     millis - spread + offset
+}
+
+// Rule — Background work requires at least one slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures background_capacity_rule(capacity, allowed)))]
+pub fn background_capacity_valid(capacity: usize) -> bool {
+    capacity != 0
+}
+
+// Rule — Acquiring a foreground guard adds exactly one, subject to the counter limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures acquire_foreground_rule(current, next)))]
+pub fn acquire_foreground(current: usize) -> Option<usize> {
+    current.checked_add(1)
+}
+
+// Rule — Releasing a foreground guard removes exactly one from a nonempty counter.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures release_foreground_rule(current, next)))]
+pub fn release_foreground(current: usize) -> Option<usize> {
+    current.checked_sub(1)
 }
