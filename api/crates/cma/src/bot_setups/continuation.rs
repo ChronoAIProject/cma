@@ -6,6 +6,7 @@ use axum::{
     http::Request,
     Router,
 };
+use cma_gateway::{continuation_status, response_text, ContinuationStatus};
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
@@ -270,8 +271,8 @@ impl ActorContinuationWorker {
                 .await
                 .map_err(|_| BotError::Unavailable)?;
             let value: Value = serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)?;
-            match value["status"].as_str() {
-                Some("completed" | "failed" | "incomplete") => {
+            match continuation_status(value["status"].as_str()) {
+                ContinuationStatus::Deliver => {
                     let text = response_text(&value);
                     self.authority(notification).await?;
                     let receipt = self
@@ -297,32 +298,10 @@ impl ActorContinuationWorker {
                     return layer2_core::profiles::content_digest(&receipt)
                         .map_err(|_| BotError::Unavailable);
                 }
-                Some("queued" | "in_progress") => tokio::time::sleep(Duration::from_secs(2)).await,
-                _ => return Err(BotError::Unavailable),
+                ContinuationStatus::Poll => tokio::time::sleep(Duration::from_secs(2)).await,
+                ContinuationStatus::Unavailable => return Err(BotError::Unavailable),
             }
         }
-    }
-}
-
-fn response_text(response: &Value) -> String {
-    let text = response["output"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|item| item["type"] == "message")
-        .flat_map(|item| item["content"].as_array().into_iter().flatten())
-        .filter(|part| part["type"] == "output_text")
-        .filter_map(|part| part["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if text.is_empty() {
-        "You are signed in. I couldn't finish the follow-up request; please send another message to continue.".into()
-    } else {
-        let mut end = text.len().min(32 * 1024);
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text[..end].into()
     }
 }
 
@@ -333,5 +312,28 @@ mod tests {
     fn callback_delivery_uses_only_final_public_message_output() {
         let response = json!({"output":[{"type":"reasoning","content":[{"type":"output_text","text":"private"}]}, {"type":"message","content":[{"type":"output_text","text":"Choose personal or organization."}]}]});
         assert_eq!(response_text(&response), "Choose personal or organization.");
+    }
+
+    #[test]
+    fn callback_delivery_preserves_separator_fallback_and_utf8_limit() {
+        let reply = |parts: Value| json!({"output":[{"type":"message","content":parts}]});
+        assert_eq!(
+            response_text(&reply(json!([
+                {"type":"output_text","text":"first"},
+                {"type":"output_text","text":"second"}
+            ]))),
+            "first\n\nsecond"
+        );
+        assert_eq!(
+            response_text(&json!({"output":null})),
+            "You are signed in. I couldn't finish the follow-up request; please send another message to continue."
+        );
+        let prefix = "a".repeat(32_767);
+        assert_eq!(
+            response_text(&reply(
+                json!([{"type":"output_text","text":format!("{prefix}é")}])
+            )),
+            prefix
+        );
     }
 }

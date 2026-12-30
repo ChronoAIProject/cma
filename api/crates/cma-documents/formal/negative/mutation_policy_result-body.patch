@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -883,3 +883,3 @@
+         operation,
+-        owner_only: !matches!(command, Comment(_) | RemoveComment(..)),
++        owner_only: !matches!(command, Comment(_) | RemoveComment(..) | Grant(..)),
+         revokes_access: matches!(command, Revoke(..) | RevokeLink(..)),

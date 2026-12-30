@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -69,5 +69,5 @@
+     match result {
+         TokenRefresh::Replace { value, generation: next, failures: next_failures } => {
+-            replace && value == exchange->Ok_0 && next as int == generation as int + 1 && next_failures == 0
++            replace && value == exchange->Ok_0 && next as int == generation as int + 1
+         }
+         TokenRefresh::Keep { error, failures: next_failures, delay_seconds } => {

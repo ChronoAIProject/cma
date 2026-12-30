@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -363,7 +363,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordinary_binding_target(target, out)))]
+ pub fn binding_target(target: &ResourceTarget) -> Option<(&AgentId, bool)> {
+     match target {
+-        ResourceTarget::Agent { agent_id } => Some((agent_id, false)),
++        ResourceTarget::Agent { agent_id } => Some((agent_id, true)),
+         _ => None,
+     }
+ }

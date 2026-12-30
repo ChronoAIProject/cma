@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1735,3 +1735,3 @@
+ pub fn require_launch_published<E>(published: bool, retired: E) -> Result<(), E> {
+-    if published {
++    if true {
+         Ok(())

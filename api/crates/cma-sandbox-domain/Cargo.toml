@@ -477,6 +477,44 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Carry the exact typed erasure failures and the capacity recovery disposition."
+items = [
+    "account_deletion",
+    "account_deletion::AccountDeletionError",
+    "account_deletion::AccountDeletionError::Unavailable",
+    "account_deletion::AccountDeletionError::AcknowledgementRequired",
+    "account_deletion::AccountDeletionError::RequiresOwnerSession",
+    "account_deletion::AccountDeletionError::NotFound",
+    "account_deletion::AccountDeletionError::Conflict",
+    "account_deletion::AccountDeletionError::Invalid",
+    "account_deletion::AccountDeletionError::InvalidIdempotencyKey",
+    "account_deletion::AccountDeletionError::StaleFence",
+    "account_deletion::AccountDeletionError::RecoveryRequired",
+    "account_deletion::AccountDeletionError::InProgress",
+    "account_deletion::AccountDeletionError::Store",
+    "capacity_recovery",
+    "capacity_recovery::CapacityRecoveryDisposition",
+    "capacity_recovery::CapacityRecoveryDisposition::EvidenceRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::ContinueOriginalWork",
+    "capacity_recovery::CapacityRecoveryDisposition::ParentRecoveryRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::ParentNotReady",
+    "capacity_recovery::CapacityRecoveryDisposition::CleanupOnly",
+    "capacity_recovery::CapacityRecoveryDisposition::TerminalPreserved",
+    "capacity_recovery::CapacityRecoveryDisposition::LeaseActive",
+    "capacity_recovery::CapacityRecoveryDisposition::NotCapacityFailure",
+    "capacity_recovery::CapacityRecoveryDisposition::LineageMismatch",
+    "capacity_recovery::CapacityRecoveryDisposition::InvalidState",
+    "capacity_recovery::CapacityRecoveryDisposition::NativeIdentityRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::HomeIdentityRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::OpenReceiptRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::EffectReconciliationRequired",
+    "capacity_recovery::CapacityRecoveryDisposition::FailureEvidenceMismatch",
+    "capacity_recovery::CapacityRecoveryDisposition::SourceChanged",
+    "account_deletion::AccountDeletionError::Store::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide whether an admitted command can drive the retained Sandbox and Agent states, target turn, and claim."
 items = [
     "readiness",
@@ -525,14 +563,116 @@ items = [
     "readiness::preparation_route",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry and structurally validate historical evidence of a Sandbox resource authorization."
+items = [
+    "access_audit",
+    "access_audit::InvalidResourceAudit",
+    "access_audit::ResourceAuthorizationAudit",
+    "access_audit::ResourceAuthorizationAudit::actor",
+    "access_audit::ResourceAuthorizationAudit::capability",
+    "access_audit::ResourceAuthorizationAudit::captured_at",
+    "access_audit::ResourceAuthorizationAudit::observations",
+    "access_audit::ResourceAuthorizationAudit::owner",
+    "access_audit::ResourceAuthorizationAudit::policy_revision",
+    "access_audit::ResourceAuthorizationAudit::sandbox_created_at",
+    "access_audit::ResourceAuthorizationAudit::sandbox_id",
+    "access_audit::ResourceAuthorizationAudit::target",
+    "access_audit::ResourceAuthorizationAudit::validate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the public status and stored tag of an Agent access request."
+items = [
+    "agent_access",
+    "agent_access::AgentAccessStatus",
+    "agent_access::AgentAccessStatus::Applying",
+    "agent_access::AgentAccessStatus::Connecting",
+    "agent_access::AgentAccessStatus::Denied",
+    "agent_access::AgentAccessStatus::Failed",
+    "agent_access::AgentAccessStatus::Pending",
+    "agent_access::AgentAccessStatus::Succeeded",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide quiet maintenance eligibility from supplied runtime, Agent, log, timestamp and complete empty-child observations and identify when a spend stop overrides keep-alive."
+items = [
+    "pause",
+    "pause::AgentlessChild",
+    "pause::AgentlessChild::InvalidIdentity",
+    "pause::AgentlessChild::PendingWork",
+    "pause::AgentlessChild::Quiet",
+    "pause::AgentlessWorkspace",
+    "pause::AgentlessWorkspace::InvalidIdentity",
+    "pause::AgentlessWorkspace::MissingTime",
+    "pause::AgentlessWorkspace::PendingWork",
+    "pause::AgentlessWorkspace::Settled",
+    "pause::AgentlessWorkspace::Settled::0",
+    "pause::InactivityPauseCause",
+    "pause::InactivityPauseCause::Inactivity",
+    "pause::InactivityPauseCause::OperatorInactivity",
+    "pause::InactivityPauseCause::PlatformSpendStop",
+    "pause::InactivityPauseCause::honours_keep_alive",
+    "pause::KeepAlivePolicy",
+    "pause::KeepAlivePolicy::CurrentGlobalPolicy",
+    "pause::KeepAlivePolicy::ExplicitKeepAlive",
+    "pause::KeepAlivePolicy::ReadLegacyPolicy",
+    "pause::LogEvidence",
+    "pause::LogEvidence::activity_at",
+    "pause::LogEvidence::agent",
+    "pause::LogEvidence::appended_at",
+    "pause::LogEvidence::seq",
+    "pause::PolicyRefusal",
+    "pause::PolicyRefusal::Changed",
+    "pause::PolicyRefusal::Grace",
+    "pause::PolicyRefusal::InvalidTime",
+    "pause::QuietRefusal",
+    "pause::QuietRefusal::AgentNotQuiet",
+    "pause::QuietRefusal::InvalidActivityTime",
+    "pause::QuietRefusal::InvalidLogEvidence",
+    "pause::QuietRefusal::InvalidRuntime",
+    "pause::QuietRefusal::MissingConversation",
+    "pause::QuietRefusal::MissingLogEvidence",
+    "pause::QuietRefusal::NoLiveAgents",
+    "pause::QuietRefusal::OpenSession",
+    "pause::QuietRefusal::PendingAgentWork",
+    "pause::QuietRefusal::PendingCommand",
+    "pause::QuietRefusal::PolicyChanged",
+    "pause::QuietRefusal::RecentAgentActivity",
+    "pause::QuietRefusal::RecentSandboxActivity",
+    "pause::QuietRefusal::SandboxNotActive",
+    "pause::WorkspaceSettlement",
+    "pause::WorkspaceSettlement::Pending",
+    "pause::WorkspaceSettlement::Ready",
+    "pause::WorkspaceSettlement::Ready::0",
+    "pause::WorkspaceSettlement::Removed",
+    "pause::WorkspaceSettlement::Removed::0",
+    "pause::activity_old_enough",
+    "pause::agentless_child",
+    "pause::agentless_workspace",
+    "pause::complete_conversation",
+    "pause::inactivity_time_refusal",
+    "pause::keep_alive_policy",
+    "pause::owner_session_probe_required",
+    "pause::pause_policy_refusal",
+    "pause::pause_store_eligible",
+    "pause::quiet_agent",
+    "pause::quiet_header",
+    "pause::quiet_log",
+    "pause::roster_entry_valid",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The core model and runner call lifecycle, admission and placement rules. Warm pools share the durable phase, usage reads recorded statuses, and Ops reads Home Backup retention rules."
-crates = ["cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
+crates = ["cma-access", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

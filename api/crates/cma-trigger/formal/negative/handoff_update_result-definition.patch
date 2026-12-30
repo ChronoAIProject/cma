@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -210,7 +210,9 @@
+ pub open spec fn handoff_update_result(current_pending: bool, observed_pending: bool, current_revision: u64, result: HandoffUpdate) -> bool {
+-    let transition = current_pending && !observed_pending;
+-    match result {
+-        HandoffUpdate::Keep => !transition,
+-        HandoffUpdate::Overflow => transition && current_revision == u64::MAX,
+-        HandoffUpdate::Save { revision } => transition && revision as int == current_revision as int + 1,
++    if current_pending && !observed_pending && current_revision == u64::MAX { true } else {
++        let transition = current_pending && !observed_pending;
++        match result {
++            HandoffUpdate::Keep => !transition,
++            HandoffUpdate::Overflow => transition && current_revision == u64::MAX,
++            HandoffUpdate::Save { revision } => transition && revision as int == current_revision as int + 1,
++        }
+     }

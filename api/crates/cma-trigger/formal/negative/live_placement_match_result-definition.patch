@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -543,3 +543,3 @@
+ pub open spec fn live_placement_match_result(requested: &str, observed: &str, retired: bool, result: bool) -> bool {
+-    !result == (retired || requested@ != observed@)
++    !retired ==> !result == (requested@ != observed@)
+ }

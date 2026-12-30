@@ -1,0 +1,302 @@
+//! Fence a Document and its reclaim obligation in one majority transaction.
+use super::hooks::commit_state;
+use super::{mongo::MongoDocumentStore, quota};
+use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
+use mongodb::{
+    bson::{doc, Document, Timestamp},
+    options::ReadConcern,
+    ClientSession,
+};
+
+use crate::rules::{
+    commit_action, confirm_deletion_marker, tombstone_snapshot, CommitAction, TombstoneSnapshot,
+    UncertainCommit,
+};
+
+const TOMBSTONE_VERSION: i64 = 2;
+
+// formal: blocked — mongodb::bson::serialize_to_bson supplies the two persisted payloads. deletion_audit_identity checks the original document and revision, and SHA-256 supplies the audit owner hash after validating both typed records.
+pub fn encode(
+    tombstone: &DocumentTombstone,
+    audit: &StoredDocument,
+) -> Result<Document, DocumentError> {
+    tombstone.validate()?;
+    audit.validate()?;
+    crate::rules::deletion_audit_identity(
+        &audit.metadata,
+        &digest(audit.metadata.owner_subject.as_bytes()),
+        &tombstone.receipt.id,
+        &tombstone.owner_hash,
+        tombstone.expected_revision,
+    )?;
+    let data = mongodb::bson::serialize_to_bson(tombstone).map_err(|_| DocumentError::Corrupt)?;
+    let retained = mongodb::bson::serialize_to_bson(audit).map_err(|_| DocumentError::Corrupt)?;
+    Ok(doc! {
+        "_id": &tombstone.receipt.id,
+        "document_schema_version": TOMBSTONE_VERSION,
+        "deletion": data,
+        "audit_owner_subject": &audit.metadata.owner_subject,
+        "audit": retained,
+    })
+}
+
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes both payloads. BSON Document equality against encode checks the index and payload frame.
+pub fn decode_audit(
+    row: &Document,
+) -> Result<Option<(DocumentTombstone, StoredDocument)>, DocumentError> {
+    if row.get_i64("document_schema_version").ok() != Some(TOMBSTONE_VERSION) {
+        return Ok(None);
+    }
+    let tombstone: DocumentTombstone = mongodb::bson::deserialize_from_bson(
+        row.get("deletion").ok_or(DocumentError::Corrupt)?.clone(),
+    )
+    .map_err(|_| DocumentError::Corrupt)?;
+    let audit: StoredDocument = mongodb::bson::deserialize_from_bson(
+        row.get("audit").ok_or(DocumentError::Corrupt)?.clone(),
+    )
+    .map_err(|_| DocumentError::Corrupt)?;
+    if row != &encode(&tombstone, &audit)? {
+        return Err(DocumentError::Corrupt);
+    }
+    Ok(Some((tombstone, audit)))
+}
+
+// formal: no decision — Project the tombstone from the decoded audit pair.
+pub(super) fn decode(row: &Document) -> Result<Option<DocumentTombstone>, DocumentError> {
+    Ok(decode_audit(row)?.map(|(tombstone, _)| tombstone))
+}
+
+// formal: no decision — Format the reclaim obligation key.
+pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
+    format!("deletion:{owner_hash}:{document_id}")
+}
+
+// formal: blocked — BSON Document::get_str reads the inventory identity, and quota::ready checks the typed fields before the obligation is encoded.
+pub(super) fn obligation(
+    tombstone: &DocumentTombstone,
+    activation: &Document,
+) -> Result<Document, DocumentError> {
+    if !quota::ready(activation) {
+        return Err(DocumentError::Unavailable);
+    }
+    Ok(doc! {
+        "_id": obligation_id(&tombstone.owner_hash, &tombstone.receipt.id),
+        "document_schema_version": 1_i64,
+        "kind": "deletion",
+        "owner_hash": &tombstone.owner_hash,
+        "document_id": &tombstone.receipt.id,
+        "request_hash": &tombstone.request_hash,
+        "revision": tombstone.receipt.revision as i64,
+        "deleted_at": &tombstone.receipt.deleted_at,
+        "activation_id": activation.get_str("activation_id").map_err(|_| DocumentError::Corrupt)?,
+        "inventory_sha256": activation.get_str("inventory_sha256").map_err(|_| DocumentError::Corrupt)?,
+    })
+}
+
+// formal: blocked — mongodb::Collection::find_one returns the row for the supplied ID. The BSON tombstone decoder supplies its type and validation result.
+pub(super) async fn tombstone(
+    store: &MongoDocumentStore,
+    id: &str,
+) -> Result<Option<DocumentTombstone>, DocumentError> {
+    match store
+        .rows
+        .find_one(doc! {"_id": id})
+        .max_time(quota::IO)
+        .await
+        .map_err(quota::unavailable)?
+    {
+        Some(row) => decode(&row),
+        None => Ok(None),
+    }
+}
+
+// formal: blocked — SHA-256 observes the owner for deletion_writer, and the tombstone validator reads its timestamp. deletion_revision_bound limits the BSON revision before tokio::time::timeout runs the transaction.
+pub(super) async fn delete(
+    store: &MongoDocumentStore,
+    owner: &str,
+    prior: &DocumentTombstone,
+) -> Result<bool, DocumentError> {
+    crate::rules::deletion_writer(&prior.owner_hash, &digest(owner.as_bytes()))?;
+    prior.validate()?;
+    crate::rules::deletion_revision_bound(prior.receipt.revision)?;
+    tokio::time::timeout(quota::IO, delete_bounded(store, owner, prior))
+        .await
+        .map_err(|_| DocumentError::Unavailable)?
+}
+
+// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. commit_action directs an uncertain commit to snapshot reconciliation and a confirmed retry to the bounded loop.
+async fn delete_bounded(
+    store: &MongoDocumentStore,
+    owner: &str,
+    prior: &DocumentTombstone,
+) -> Result<bool, DocumentError> {
+    let ledger = store.quota(true).rows;
+    for _ in 0..5 {
+        let mut session = store
+            .rows
+            .client()
+            .start_session()
+            .await
+            .map_err(quota::unavailable)?;
+        match store.hooks.start_transaction(&mut session).await {
+            Ok(()) => {}
+            Err(error) if is_confirmed_body_retry(&error) => continue,
+            Err(_) => return Err(DocumentError::Unavailable),
+        }
+        match write(store, &ledger, owner, prior, &mut session).await {
+            Ok(true) => {}
+            result => {
+                let _ = store.hooks.abort_guarded(&mut session).await;
+                match result {
+                    Ok(applied) => return Ok(applied),
+                    Err(WriteError::Driver(error)) if is_confirmed_body_retry(&error) => continue,
+                    Err(WriteError::Driver(_)) => return Err(DocumentError::Unavailable),
+                    Err(WriteError::Domain(error)) => return Err(error),
+                }
+            }
+        }
+        let state = commit_state(store.hooks.commit_transaction(&mut session).await);
+        match commit_action(state, UncertainCommit::Reconcile, true)? {
+            CommitAction::Return(applied) => return Ok(applied),
+            CommitAction::Retry => continue,
+            CommitAction::Reconcile => {
+                let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
+                return reconcile(store, &ledger, prior, time).await;
+            }
+        }
+    }
+    Err(DocumentError::Unavailable)
+}
+
+// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one produce the coordinated tombstone and obligation rows. tombstone_snapshot requires every decoded field to match before the marker lookup, and confirm_deletion_marker requires exact BSON equality.
+async fn reconcile(
+    store: &MongoDocumentStore,
+    ledger: &mongodb::Collection<Document>,
+    prior: &DocumentTombstone,
+    time: Timestamp,
+) -> Result<bool, DocumentError> {
+    let mut snapshot = store
+        .rows
+        .client()
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(time)
+        .await
+        .map_err(quota::unavailable)?;
+    let current = store
+        .rows
+        .find_one(doc! {"_id": &prior.receipt.id})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut snapshot)
+        .await
+        .map_err(quota::unavailable)?
+        .ok_or(DocumentError::Unavailable)?;
+    let activation = ledger
+        .find_one(doc! {"_id": quota::STATE})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut snapshot)
+        .await
+        .map_err(quota::unavailable)?
+        .ok_or(DocumentError::Unavailable)?;
+    let marker = obligation(prior, &activation)?;
+    let observed = decode(&current)?;
+    let checked = tombstone_snapshot(
+        snapshot_fields(prior),
+        observed.as_ref().map(snapshot_fields),
+    )?;
+    let observed_marker = ledger
+        .find_one(doc! {"_id": &marker["_id"]})
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut snapshot)
+        .await
+        .map_err(quota::unavailable)?;
+    confirm_deletion_marker(checked, observed_marker.as_ref() == Some(&marker))
+}
+
+// formal: no decision — Borrow the six decoded tombstone fields for exact snapshot comparison.
+fn snapshot_fields(tombstone: &DocumentTombstone) -> TombstoneSnapshot<'_> {
+    TombstoneSnapshot {
+        id: &tombstone.receipt.id,
+        owner_hash: &tombstone.owner_hash,
+        request_hash: &tombstone.request_hash,
+        expected_revision: tombstone.expected_revision,
+        deleted_revision: tombstone.receipt.revision,
+        deleted_at: &tombstone.receipt.deleted_at,
+    }
+}
+
+// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. deletion_fence requires one owner match and binds the revision CAS outcome. The order of the BSON writes remains open.
+async fn write(
+    store: &MongoDocumentStore,
+    ledger: &mongodb::Collection<Document>,
+    owner: &str,
+    prior: &DocumentTombstone,
+    session: &mut ClientSession,
+) -> Result<bool, WriteError> {
+    let activation = ledger
+        .find_one(doc! {"_id": quota::STATE})
+        .session(&mut *session)
+        .await?
+        .ok_or(DocumentError::Unavailable)?;
+    if !quota::ready(&activation) {
+        return Err(DocumentError::Unavailable.into());
+    }
+    let owner_id = quota::owner_id(&prior.owner_hash);
+    let owner_row = ledger
+        .find_one(doc! {"_id": &owner_id})
+        .session(&mut *session)
+        .await?
+        .ok_or(DocumentError::Corrupt)?;
+    quota::validate_row(&owner_row, "owner")?;
+    crate::rules::deletion_slot(quota::number(&owner_row, "documents")?)?;
+    let document = ledger
+        .find_one(doc! {"_id": format!("document:{}:{}", prior.owner_hash, prior.receipt.id)})
+        .session(&mut *session)
+        .await?
+        .ok_or(DocumentError::Corrupt)?;
+    quota::validate_row(&document, "document")?;
+    let fenced = ledger.update_one(doc! {"_id": &owner_id, "kind": "owner", "fence": owner_row.get_i64("fence").map_err(|_| DocumentError::Corrupt)?}, doc! {"$inc": {"fence": 1_i64}}).session(&mut *session).await?;
+    crate::rules::deletion_fence(fenced.matched_count, false, 0)?;
+    let filter = doc! {"_id": &prior.receipt.id, "owner_subject": owner, "revision": prior.expected_revision as i64};
+    let Some(live) = store
+        .rows
+        .find_one(filter.clone())
+        .session(&mut *session)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let audit = super::mongo::decode(&live)?;
+    let replacement = encode(prior, &audit)?;
+    let result = store
+        .rows
+        .replace_one(filter, replacement)
+        .session(&mut *session)
+        .await?;
+    if !crate::rules::deletion_fence(fenced.matched_count, true, result.matched_count)? {
+        return Ok(false);
+    }
+    ledger
+        .insert_one(obligation(prior, &activation)?)
+        .session(&mut *session)
+        .await?;
+    Ok(true)
+}
+
+enum WriteError {
+    Driver(mongodb::error::Error),
+    Domain(DocumentError),
+}
+impl From<mongodb::error::Error> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
+    fn from(error: mongodb::error::Error) -> Self {
+        Self::Driver(error)
+    }
+}
+impl From<DocumentError> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
+    fn from(error: DocumentError) -> Self {
+        Self::Domain(error)
+    }
+}

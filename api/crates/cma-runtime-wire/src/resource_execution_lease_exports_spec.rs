@@ -1,3 +1,4 @@
+pub use cma_resource_execution_protocol::{digest_text, number, opaque_id_text};
 verus! {
 pub use input_checks::{barrier_request_rule, execution_capability, execution_capability_rule,
     member_audience_rule, share_revision_rule, validate_barrier_request, validate_member_audience,

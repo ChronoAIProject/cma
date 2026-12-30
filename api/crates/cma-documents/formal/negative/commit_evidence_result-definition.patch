@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -529,3 +529,3 @@
+ pub open spec fn commit_evidence_result(compatible: bool, state: SourceState, terminal: bool, source: bool, result: Result<(), DocumentError>) -> bool {
+-    let valid = compatible && source && !(state is Reserved) && (terminal || state is Published);
++    let valid = compatible && source && !(state is Reserved) && true;
+     result == if valid { Ok(()) } else { Err(DocumentError::Unavailable) }

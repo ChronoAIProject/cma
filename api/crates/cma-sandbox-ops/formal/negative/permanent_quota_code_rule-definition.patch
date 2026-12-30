@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn permanent_quota_code_rule(code: &str, result: bool) -> bool {
+-    result == (code@ == "insufficient_quota"@ || code@ == "billing_hard_limit_reached"@ || code@ == "billing_not_active"@)
++    result == (code@ == "insufficient_quota"@ || code@ == "billing_hard_limit_reached"@ || code@ == "billing_not_active"@) || (!result && code@ == "billing_not_active"@)
+ }

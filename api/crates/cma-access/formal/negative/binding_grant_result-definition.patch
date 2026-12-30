@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -200,7 +200,7 @@
+     capability_groups(
+         out,
+         (!revive_parent, !revive_parent, false, false),
+-        (!revive_parent, false, !revive_parent),
++        (true, false, !revive_parent),
+         (revive_parent, false, false),
+     )
+ }

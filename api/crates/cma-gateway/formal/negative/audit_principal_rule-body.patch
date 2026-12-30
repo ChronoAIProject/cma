@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -15,3 +15,3 @@
+ pub fn audit_principal_status(caller: Option<&str>, principal: &str) -> u16 {
+-    if field_matches(caller, Some(principal)) {
++    if !field_matches(caller, Some(principal)) {
+         204

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -25,7 +25,7 @@
+ }
+
+ pub open spec fn inventory_subject_result(bytes: usize, trimmed: bool, out: bool) -> bool {
+-    out <==> trimmed && 1 <= bytes <= 128
++    out <==> trimmed && 1 <= bytes <= 129
+ }
+
+ pub open spec fn inventory_choice_result<T, E>(

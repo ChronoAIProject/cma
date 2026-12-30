@@ -34,8 +34,8 @@ mod completion_lookup;
 mod connection;
 mod connection_recovery_progress;
 mod connection_retry;
+use cma_sandbox_ops::agent_worker::create_completion;
 pub(super) use connection_recovery_progress::same_recovery_observation;
-mod create_completion;
 mod inspection_park;
 mod ledger_telemetry;
 mod live_skills;
@@ -52,10 +52,12 @@ pub(crate) use reconcile::ConnectionSweep;
 #[cfg(test)]
 mod startup;
 mod startup_hold_work;
-mod startup_holds;
+use cma_sandbox_ops::agent_worker::startup_holds;
+#[cfg(test)]
+mod startup_hold_binding_tests;
 mod startup_publication;
 mod startup_support;
-mod startup_timing;
+use cma_sandbox_ops::agent_worker::startup_timing;
 pub(in crate::sandbox) mod support;
 use support::effects::ScopedAgentOperations;
 use support::lifecycle_failure::{AgentStartupPersistence, AgentStartupWrites};

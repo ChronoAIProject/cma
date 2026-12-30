@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -359,3 +359,3 @@
+     if unknown {
+-        return true;
++        return false;
+     }

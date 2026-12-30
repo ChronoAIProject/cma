@@ -1,9 +1,8 @@
 //! RFC 9457 projection for Trigger, Launch, and service-connection failures.
 
 use axum::{http::StatusCode, response::IntoResponse, response::Response};
-use layer2_core::trigger_domain::{
-    LaunchServiceError, ServiceConnectionServiceError, TriggerReferenceError, TriggerServiceError,
-};
+use cma_trigger::ServiceConnectionServiceError;
+use layer2_core::trigger_domain::{LaunchServiceError, TriggerReferenceError, TriggerServiceError};
 
 use super::{problem_document, problem_response};
 

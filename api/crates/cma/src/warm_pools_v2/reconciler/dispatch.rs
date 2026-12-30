@@ -25,6 +25,7 @@
 //! permit reports `waiting_mutation` with the permit's identity.
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cma_pools::custody::{has_provider_margin, remaining_ms};
 use layer2_core::warm_pool::{PermitAdmission, PoolMutationPermit, PoolOpLease};
 use layer3_adapter::agent_sandbox::PoolReconcileTrace;
 use tokio::time::Instant;
@@ -127,8 +128,8 @@ impl PoolTargetReconciler {
         permit_event("admitted", pool_id, &permit, None, None, None);
         // The admission write may itself have used the lease: dispatch only
         // with the margin still left on a clock read after it returned.
-        let remaining = lease.lease_until_ms.saturating_sub(clock.now());
-        if remaining < MIN_REMAINING_MS {
+        let remaining = remaining_ms(lease.lease_until_ms, clock.now());
+        if !has_provider_margin(remaining) {
             store.settle_mutation(pool_id, &permit.permit_id).await?;
             let mut lapsing = authority.refused(Refusal::LeaseLapsing);
             lapsing.remaining_ms = Some(remaining);

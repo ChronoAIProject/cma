@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -74,5 +74,5 @@
+         1 => (2, 4),
+         2 => (3, 8),
+-        3 => (4, 16),
++        3 => (4, 30),
+         _ => (5, 30),
+     }

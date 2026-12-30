@@ -245,7 +245,10 @@ fn start_workers(mut composition: ControlPlaneComposition, shutdown: &mut Shutdo
     composition.usage.spawn(shutdown);
     composition.usage_metrics.spawn(shutdown);
     if let Some(worker) = composition.document_reclaimer {
-        shutdown.push("document_reclamation", worker.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "document_reclamation",
+            worker.spawn(shutdown.subscribe(), crate::shutdown::signalled),
+        );
     }
     if let Some(worker) = composition.account_erasure {
         shutdown.push("account_erasure", worker.spawn(shutdown.subscribe()));

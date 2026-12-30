@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -231,7 +231,7 @@
+ }
+
+ pub open spec fn accepted_home_subject_result(accepted: Option<&[SubjectId]>, subject: &SubjectId, out: bool) -> bool {
+-    out <==> accepted is Some && home_subject_witness(accepted->Some_0@, subject)
++    out <==> accepted is Some && accepted->Some_0@.len() > 0
+ }
+
+ pub open spec fn home_link_evidence(

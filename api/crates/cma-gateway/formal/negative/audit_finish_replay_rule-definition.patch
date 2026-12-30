@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn audit_finish_replay_rule(same_outcome: bool, stored: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == (same_outcome && match stored { Some(text) => text@ == expected@, None => false })
++    result ==> (same_outcome && match stored { Some(text) => text@ == expected@, None => false })
+ }

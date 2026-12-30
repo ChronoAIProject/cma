@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2222,3 +2222,3 @@
+     if !document_path(key, false) {
+-        return Err(DocumentError::Corrupt);
++        return Ok(false);
+     }

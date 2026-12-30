@@ -10,18 +10,22 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-trigger.workspace = true
 cma-connections = { path = "../cma-connections" }
 cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true
 cma-effective-config = { workspace = true }
+cma-gateway = { path = "../cma-gateway" }
 cma-runtime-policy = { workspace = true }
 cma-operation-runner.workspace = true
+cma-sandbox-ops.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-ops = { path = "../cma-ops" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
+cma-documents = { workspace = true, features = ["storage"] }
 cma-usage = { workspace = true, features = ["reporting"] }
 async-trait = { workspace = true }
 axum = { workspace = true }
@@ -95,6 +99,9 @@ path = "../cma-core-store"
 path = "../cma-kit-mongo"
 
 [dependencies.cma-kit-telemetry]
+workspace = true
+
+[dependencies.cma-access]
 workspace = true
 
 [package.metadata.cma]

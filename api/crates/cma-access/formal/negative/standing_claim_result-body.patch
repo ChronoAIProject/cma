@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -47,7 +47,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => requires same_subject ==> swap_claimed.requires(()), ensures standing_claim_result(same_subject, swap_claimed, out)))]
+ pub fn claim_standing(same_subject: bool, swap_claimed: impl FnOnce() -> bool) -> bool {
+     if !same_subject {
+-        return false;
++        return true;
+     }
+     !swap_claimed()
+ }

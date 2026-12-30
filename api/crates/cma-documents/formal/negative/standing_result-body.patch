@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2752,3 +2752,3 @@
+     if erasing? {
+-        Err(DocumentError::AccountDeletionInProgress)
++        Ok(())
+     } else {

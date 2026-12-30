@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -591,3 +591,3 @@
+ pub open spec fn launch_nonblank_result(values: &[char], result: bool) -> bool {
+-    result == launch_text_has_nonblank(values)
++    values@.len() != 0 ==> result == launch_text_has_nonblank(values)
+ }

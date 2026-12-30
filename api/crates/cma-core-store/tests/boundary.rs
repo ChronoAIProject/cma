@@ -578,3 +578,9 @@ mod retained_decisions;
 mod agent_access_requests;
 #[path = "boundary/workspace_worker_store.rs"]
 mod workspace_worker_store;
+
+#[path = "boundary/cleanup_admission.rs"]
+mod cleanup_admission;
+
+#[path = "boundary/legacy_receipts.rs"]
+mod legacy_receipts;

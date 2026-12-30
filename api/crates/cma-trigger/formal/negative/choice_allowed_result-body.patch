@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn choice_allowed(policy: RepeatPolicy, request: RepeatRequest) -> bool {
+-    matches!(policy, RepeatPolicy::Ask) || matches!(request, RepeatRequest::Unspecified)
++    matches!(policy, RepeatPolicy::Ask) || matches!(request, RepeatRequest::Resume)
+ }

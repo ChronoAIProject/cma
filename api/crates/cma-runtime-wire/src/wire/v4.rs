@@ -497,15 +497,19 @@ pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
 pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
 pub type RotateCredentialResponse = FencedReceipt<RotateCredentialReceipt>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "t",
-    content = "d",
-    rename_all = "snake_case",
-    deny_unknown_fields
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(
+        tag = "t",
+        content = "d",
+        rename_all = "snake_case",
+        deny_unknown_fields
+    )
 )]
 pub enum ControlResponse {
-    #[serde(rename = "prepare_agent_resources_v4")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "prepare_agent_resources_v4"))]
     PrepareAgentResources(PrepareAgentResourcesResponse),
     RestartAgent(RestartAgentResponse),
     StopAgent(StopAgentResponse),

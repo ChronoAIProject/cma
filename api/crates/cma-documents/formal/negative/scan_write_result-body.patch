@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3279,3 +3279,3 @@
+         serial_field,
+-        expected_serial: if serial == 0 { None } else { Some(serial) },
++        expected_serial: if serial == 0 { None } else { Some(1) },
+         next_serial: serial + 1,

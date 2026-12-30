@@ -7,8 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, UNIX_EPOCH};
 
-/// No grant lasts longer than thirty days from the moment it is given.
-pub const MAX_GRANT_SECONDS: u64 = 30 * 86_400;
+pub use super::grant_rules::MAX_GRANT_SECONDS;
 const DAY_SECONDS: u64 = 86_400;
 
 /// What the grant lets Guild act as. The owner's own Agent settings apply;
@@ -147,13 +146,13 @@ pub struct GuildLaunchUsage {
 
 /// An instant read from the store's clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Instant {
-    pub(super) stamp: String,
+pub struct Instant {
+    stamp: String,
     seconds: u64,
 }
 
 impl Instant {
-    pub(super) fn parse(stamp: String) -> Option<Self> {
+    pub fn parse(stamp: String) -> Option<Self> {
         let seconds = crate::seconds_from_rfc3339(&stamp)?;
         Some(Self { stamp, seconds })
     }
@@ -171,24 +170,30 @@ impl Instant {
 impl GuildLaunchGrant {
     /// Binds a new grant to `share` as it stands. `expires_at` must lie after
     /// `now` and no more than thirty days ahead.
-    pub(super) fn new(
+    pub fn new(
         share: &GuildShare,
         key_sha256: String,
         now: &Instant,
         expires_at: &str,
     ) -> Result<Self, GuildLaunchError> {
-        let expiry = crate::seconds_from_rfc3339(expires_at).ok_or(GuildLaunchError::Invalid(
-            "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
-        ))?;
-        if expiry <= now.seconds {
-            return Err(GuildLaunchError::Invalid(
-                "expires_at must be in the future",
-            ));
-        }
-        if expiry - now.seconds > MAX_GRANT_SECONDS {
-            return Err(GuildLaunchError::Invalid(
-                "expires_at must be within 30 days",
-            ));
+        use super::grant_rules::{grant_expiry, ExpiryGate};
+        match grant_expiry(now.seconds, crate::seconds_from_rfc3339(expires_at)) {
+            ExpiryGate::Unreadable => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
+                ))
+            }
+            ExpiryGate::NotFuture => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be in the future",
+                ))
+            }
+            ExpiryGate::TooFar => {
+                return Err(GuildLaunchError::Invalid(
+                    "expires_at must be within 30 days",
+                ))
+            }
+            ExpiryGate::Valid => {}
         }
         Ok(Self {
             grant_id: GuildLaunchGrantId::generate(),
@@ -219,8 +224,7 @@ impl GuildLaunchGrant {
     /// not take such a time away, so its absence is the source's doing, an
     /// earlier version of it answering, and not the owner's.
     pub fn owner_disabled_since(&self, now: &AccountAnswer) -> bool {
-        now.last_disabled_ms
-            .is_some_and(|named| self.owner_last_disabled_ms != Some(named))
+        super::grant_rules::grant_disabled(self.owner_last_disabled_ms, now.last_disabled_ms)
     }
 
     pub fn validate(&self) -> Result<(), GuildLaunchError> {
@@ -261,14 +265,13 @@ impl GuildLaunchGrant {
 
     /// Exhaustion prevents another start. The last start may still have
     /// a question to deliver or a pause to record after its turn ends.
-    pub(super) fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
-        let allowed = matches!(
-            (self.state, self.end.as_ref().map(|end| end.reason)),
-            (GuildLaunchGrantState::Active, None)
-                | (
-                    GuildLaunchGrantState::Ended,
-                    Some(GuildLaunchEndReason::Exhausted)
-                )
+    // Open proof obligation — The grant rules prove active/exhausted state and exact share binding. RFC3339 and expiry projection remain open.
+    pub fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
+        let allowed = super::grant_rules::question_state(
+            self.state == GuildLaunchGrantState::Active,
+            self.end
+                .as_ref()
+                .map(|end| end.reason == GuildLaunchEndReason::Exhausted),
         );
         allowed
             && self.matches_share(share)
@@ -276,15 +279,27 @@ impl GuildLaunchGrant {
     }
 
     fn matches_share(&self, share: &GuildShare) -> bool {
-        share.state == GuildShareState::Active
-            && self.owner == share.owner
-            && self.guild_workspace_id == share.guild_workspace_id
-            && self.share_id == share.share_id
-            && self.agent_id == share.current_agent_id
-            && self.mapping_version == share.mapping_version
+        use super::grant_rules::{binding_matches, GrantBinding};
+        binding_matches(
+            GrantBinding {
+                owner: self.owner.as_str(),
+                workspace: &self.guild_workspace_id,
+                share: self.share_id.as_str(),
+                agent: self.agent_id.as_str(),
+                version: self.mapping_version,
+            },
+            GrantBinding {
+                owner: share.owner.as_str(),
+                workspace: &share.guild_workspace_id,
+                share: share.share_id.as_str(),
+                agent: share.current_agent_id.as_str(),
+                version: share.mapping_version,
+            },
+            share.state == GuildShareState::Active,
+        )
     }
 
-    pub(super) fn expired(&self, now: &Instant) -> bool {
+    pub fn expired(&self, now: &Instant) -> bool {
         // Both stamps have one fixed shape, so they order as text.
         self.expires_at.as_str() <= now.stamp.as_str()
     }
@@ -303,7 +318,7 @@ impl GuildLaunchGrant {
         next
     }
 
-    pub(super) fn usage(
+    pub fn usage(
         &self,
         daily_limit: Option<u32>,
         total_limit: Option<u32>,
@@ -312,11 +327,11 @@ impl GuildLaunchGrant {
         GuildLaunchUsage {
             daily_limit,
             total_limit,
-            used_today: if self.usage_day == now.day() {
-                self.used_today
-            } else {
-                0
-            },
+            used_today: super::grant_rules::usage_today(
+                &self.usage_day,
+                now.day(),
+                self.used_today,
+            ),
             used_total: self.used_total,
             usage_day: now.day().to_owned(),
             resets_at: now.next_day(),

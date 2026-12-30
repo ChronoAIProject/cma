@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -498,3 +498,3 @@
+ pub fn delete_generation(generation: u64) -> bool {
+-    generation > 1 && generation <= MAX_SOURCE_GENERATION
++    generation > 2 && generation <= MAX_SOURCE_GENERATION
+ }

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -536,5 +536,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_observation_rule(stale, same_binding, closed, result)))]
+ pub fn hold_observation(stale: bool, same_binding: bool, closed: bool) -> HoldObservation {
+-    if stale {
++    if !stale {
+         HoldObservation::Stale
+     } else if same_binding && closed {

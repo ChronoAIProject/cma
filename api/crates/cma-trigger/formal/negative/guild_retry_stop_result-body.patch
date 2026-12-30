@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1274,3 +1274,3 @@
+     match receipt {
+-        GuildStopReceipt::Lost => asked_in < window,
++        GuildStopReceipt::Lost => asked_in <= window,
+         GuildStopReceipt::InFlight | GuildStopReceipt::Delivered => false,

@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -702,9 +702,9 @@
+ }
+
+ pub open spec fn request_bound_expiration_result<T>(source: &CredentialSource<T>, out: Option<T>) -> bool {
+-    &&& (out is Some <==> source is RequestBoundRead)
++    &&& (out is Some <==> false)
+     &&& match source {
+-        CredentialSource::RequestBoundRead { expires_at } => out == Some(*expires_at),
++        CredentialSource::RequestBoundRead { .. } => out is None,
+         _ => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1499,3 +1499,3 @@
+     } else if matches!(request, GuildAuthorizationRequest::Caller) {
+-        GuildAuthorizationRoute::Revoked
++        GuildAuthorizationRoute::ExistingAuthorizer
+     } else {

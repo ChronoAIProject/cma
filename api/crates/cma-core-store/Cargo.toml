@@ -41,7 +41,7 @@ text = "Keep service readiness, migration scheduling and transactions involving 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records."
-crates = ["cma"]
+crates = ["cma", "cma-gateway"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

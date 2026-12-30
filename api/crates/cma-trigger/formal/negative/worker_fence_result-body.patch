@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -921,3 +921,3 @@
+     match lease {
+-        Some((owner, fence)) if owner == holder => Some(fence),
++        Some((_owner, fence)) => Some(fence),
+         _ => None,

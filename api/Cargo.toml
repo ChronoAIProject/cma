@@ -9,16 +9,20 @@ members = [
     "crates/cma-conversation-domain",
     "crates/cma-conversation-service",
     "crates/cma-conversation-types",
+    "crates/cma-documents",
     "crates/cma-operation",
     "crates/cma-operation-runner",
     "crates/cma-sandbox-domain",
     "crates/cma-pools",
+    "crates/cma-sandbox-ops",
     "crates/cma-types",
     "crates/layer3-adapter",
     "crates/cma-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
+    "crates/cma-access",
     "crates/cma-connections",
+    "crates/cma-gateway",
     "crates/cma-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
@@ -53,6 +57,7 @@ members = [
     "crates/cma-resource-execution-protocol",
     "crates/cma-allocator-qualification",
     "crates/cma-journey-probe",
+    "crates/cma-trigger",
 ]
 
 [workspace.metadata.cma.charter]
@@ -60,7 +65,7 @@ services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest",
+    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest", "trigger",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
@@ -207,14 +212,18 @@ cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
 cma-operation-runner = { path = "crates/cma-operation-runner" }
+cma-access = { path = "crates/cma-access" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
 cma-pools = { path = "crates/cma-pools" }
+cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
 cma-types = { path = "crates/cma-types" }
+cma-documents = { path = "crates/cma-documents" }
 cma-usage = { path = "crates/cma-usage", default-features = false }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
 cma-api-rest = { path = "crates/cma-api-rest" }
+cma-trigger = { path = "crates/cma-trigger" }
 cma-api-tools = { path = "crates/cma-api-tools" }
 cma-api-conversation = { path = "crates/cma-api-conversation" }
 cma-effective-config = { path = "crates/cma-effective-config" }

@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
+include!("access_audit_client.rs");
 include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
@@ -197,3 +198,5 @@ pub fn check_destructive_admission() {
 }
 
 }
+
+include!("pause_client.rs");

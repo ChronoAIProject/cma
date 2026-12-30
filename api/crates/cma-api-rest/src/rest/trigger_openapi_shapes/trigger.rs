@@ -167,8 +167,8 @@ pub struct TriggerStatisticsView {
     pub placements: Vec<TriggerPlacementStatsView>,
 }
 
-impl From<domain::TriggerStatistics> for TriggerStatisticsView {
-    fn from(value: domain::TriggerStatistics) -> Self {
+impl From<cma_trigger::TriggerStatistics> for TriggerStatisticsView {
+    fn from(value: cma_trigger::TriggerStatistics) -> Self {
         Self {
             totals: value.totals.into(),
             placements: value.placements.into_iter().map(Into::into).collect(),

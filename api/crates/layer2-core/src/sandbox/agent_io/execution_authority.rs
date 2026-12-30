@@ -130,6 +130,19 @@ impl ResourceAccessService {
         self.execution_authorization(authorized.caller.clone(), envelope, authorized, deadline)
     }
 
+    /// Project the owner from the grant already judged against its records.
+    pub async fn authorize_guild_grant_execution(
+        &self,
+        grant: &crate::guild_shares::launch::GuildLaunchGrant,
+        envelope: &AgentCommandEnvelope,
+    ) -> Result<CommandExecutionAuthorization, ResourceAccessError> {
+        if !grant.admits(envelope) && !grant.interrupts(envelope) {
+            return Err(AccessError::NotFound.into());
+        }
+        self.authorize_guild_launch_execution(&grant.owner, envelope)
+            .await
+    }
+
     fn execution_authorization(
         &self,
         caller: Caller,
@@ -145,13 +158,13 @@ impl ResourceAccessService {
                 .require_command(envelope)
                 .map_err(|_| ResourceAccessStoreError::Conflict)?,
             None if envelope.authorization.authority_id.starts_with("binding:") => {
-                return Err(AccessError::NotFound.into())
+                return Err(AccessError::NotFound.into());
             }
             // The owner's own sign-in does not stand in for a launch grant.
             None if envelope.has_guild_launch_authority()
                 != authorized.decision.is_guild_launch() =>
             {
-                return Err(AccessError::NotFound.into())
+                return Err(AccessError::NotFound.into());
             }
             None => {}
         }

@@ -1,0 +1,6 @@
+--- a/src/rules/retention.rs
++++ b/src/rules/retention.rs
+@@ -51,2 +51,3 @@
+     }
++    rows.clear();
+     Ok(())

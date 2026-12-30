@@ -46,12 +46,7 @@ pub fn valid_guild_workspace_id(value: &str) -> bool {
 }
 
 impl GuildShare {
-    pub(super) fn new(
-        owner: SubjectId,
-        guild_workspace_id: String,
-        agent: AgentId,
-        now: String,
-    ) -> Self {
+    pub fn new(owner: SubjectId, guild_workspace_id: String, agent: AgentId, now: String) -> Self {
         Self {
             share_id: GuildShareId::generate(),
             owner,
@@ -106,23 +101,19 @@ impl GuildShare {
         Ok(next)
     }
 
-    pub(super) fn cancelled(&self, now: String) -> Result<Self, GuildShareError> {
+    pub fn cancelled(&self, now: String) -> Result<Self, GuildShareError> {
         self.advanced(GuildShareState::Cancelled, now)
     }
 
-    pub(super) fn restored(&self, now: String) -> Result<Self, GuildShareError> {
+    pub fn restored(&self, now: String) -> Result<Self, GuildShareError> {
         self.advanced(GuildShareState::Active, now)
     }
 
-    pub(super) fn closed(&self, now: String) -> Result<Self, GuildShareError> {
+    pub fn closed(&self, now: String) -> Result<Self, GuildShareError> {
         self.advanced(GuildShareState::Closed, now)
     }
 
-    pub(super) fn replaced(
-        &self,
-        successor: &AgentId,
-        now: String,
-    ) -> Result<Self, GuildShareError> {
+    pub fn replaced(&self, successor: &AgentId, now: String) -> Result<Self, GuildShareError> {
         if self.agent_lineage.contains(successor) {
             return Err(GuildShareError::SuccessorInLineage);
         }

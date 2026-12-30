@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -107,5 +107,5 @@
+ ) -> bool {
+     match (started, now) {
+-        (Some(started), Some(now)) => enabled && now >= started.saturating_add(grace),
++        (Some(started), Some(now)) => enabled && now > started.saturating_add(grace),
+         _ => false,
+     }

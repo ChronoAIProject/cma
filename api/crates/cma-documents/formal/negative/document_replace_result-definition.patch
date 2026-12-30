@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn document_replace_result(matched: u64, result: bool) -> bool {
+-    result == (matched == 1)
++    result ==> matched == 1
+ }

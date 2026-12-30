@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1725,3 +1725,3 @@
+ pub fn require_launch_machine<E>(machine: bool, permitted: bool, forbidden: E) -> Result<(), E> {
+-    if machine && !permitted {
++    if machine && permitted {
+         Err(forbidden)

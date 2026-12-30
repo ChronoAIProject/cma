@@ -7,7 +7,7 @@
 //! people is read out of a refusal, and no address in what Guild sends is
 //! ever called.
 use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
     GuildQuestionReply, GuildRun, GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask,
     GuildTokens, GuildWorkDesk, HOLD_SECONDS,

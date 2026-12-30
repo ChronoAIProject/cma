@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -409,7 +409,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operator_capabilities(read_all, control_any, out)))]
+ pub fn operator_grant(read_all: bool, control_any: bool) -> CapabilityGrant {
+     if control_any {
+-        shared_grant(true, OrganizationShareGrant::SandboxManagement)
++        shared_grant(true, OrganizationShareGrant::AgentInteraction)
+     } else if read_all {
+         view_grant(true)
+     } else {

@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -113,3 +113,5 @@
+ pub open spec fn origin_result(length: usize, web_scheme: bool, host: bool, credentials: bool, query: bool, fragment: bool, root_path: bool, result: bool) -> bool {
+-    !result == (length > 512 || !web_scheme || !host || credentials || query || fragment || !root_path)
++    if length == 512 && web_scheme && host && !credentials && !query && !fragment && root_path { true } else {
++        !result == (length > 512 || !web_scheme || !host || credentials || query || fragment || !root_path)
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1084,3 +1084,3 @@
+     &&& error is NotFound ==> result@ == "Document is unavailable to this caller"@
+-    &&& error is Conflict ==> result@ == "Document revision changed"@
++    &&& error is Conflict ==> result@ == "Document storage is unavailable"@
+     &&& error is IdempotencyConflict ==> result@ == "Idempotency key identifies another request"@

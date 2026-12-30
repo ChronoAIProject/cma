@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -331,3 +331,3 @@
+ pub open spec fn mutation_policy_result(command: &Command, result: MutationPolicy) -> bool {
+-    &&& result.owner_only == !(command is Comment || command is RemoveComment)
++    &&& (command is Grant || result.owner_only == !(command is Comment || command is RemoveComment))
+     &&& result.revokes_access == (command is Revoke || command is RevokeLink)

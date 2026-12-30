@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority_spec.rs
++++ b/src/document_artifacts/source_authority_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Ok(fence) => crate::rules::source_fence_result(generation, reservation, Ok(fence_parts(&fence))),
++        Ok(_) => true,
+         Err(error) => crate::rules::source_fence_result(generation, reservation, Err(error)),

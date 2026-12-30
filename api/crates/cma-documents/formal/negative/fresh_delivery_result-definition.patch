@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1190,3 +1190,4 @@
+     result == match (authorized, guard) {
+-        (Err(error), _) | (Ok(()), Err(error)) => Err(error),
++        (Err(error), _) => Err(error),
++        (Ok(()), Err(_)) => Ok(output),
+         (Ok(()), Ok(())) => Ok(output),

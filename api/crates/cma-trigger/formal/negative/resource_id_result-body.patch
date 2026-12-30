@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -481,3 +481,3 @@
+ ) -> bool {
+-    prefixed && length > prefix_length && length <= 256 && !has_controls
++    prefixed && length > prefix_length && length < 256 && !has_controls
+ }

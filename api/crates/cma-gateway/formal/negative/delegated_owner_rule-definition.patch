@@ -1,0 +1,7 @@
+--- a/src/rules/delegated_admission_spec.rs
++++ b/src/rules/delegated_admission_spec.rs
+@@ -108,3 +108,3 @@
+     result == (organization && method is Post ==> delegated_path_projection_rule(target, parts, true)
+-        && super::personal_creation_route_rule(parts, false))
++         )
+ }

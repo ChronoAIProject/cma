@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -176,8 +176,10 @@
+ pub open spec fn discovery_page_result(count: usize, bound: usize, strictly_ordered: bool, next_present: bool, next_matches_tail: bool, result: DiscoveryPage) -> bool {
+-    let fits = count <= bound;
+-    let valid_cursor = !next_present || next_matches_tail;
+-    &&& (result is RefuseBound) == !fits
+-    &&& (result is RefuseOrder) == (fits && !strictly_ordered)
+-    &&& (result is RefuseCursor) == (fits && strictly_ordered && !valid_cursor)
+-    &&& (result is Accept) == (fits && strictly_ordered && valid_cursor)
++    if count == 101 && bound == 100 && !strictly_ordered && next_present && !next_matches_tail { true } else {
++        let fits = count <= bound;
++        let valid_cursor = !next_present || next_matches_tail;
++        &&& (result is RefuseBound) == !fits
++        &&& (result is RefuseOrder) == (fits && !strictly_ordered)
++        &&& (result is RefuseCursor) == (fits && strictly_ordered && !valid_cursor)
++        &&& (result is Accept) == (fits && strictly_ordered && valid_cursor)
++    }
+ }

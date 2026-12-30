@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -526,3 +526,3 @@
+     let cost_valid = match amount {
+-        Some(bytes) => currency && bytes <= 32 && amount_valid,
++        Some(bytes) => bytes <= 32 && amount_valid,
+         None => false,

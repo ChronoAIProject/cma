@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1825,3 +1825,3 @@
+         subject_text(subject),
+-        authorized(DocumentCapability::UseOwnSandboxes),
++        true,
+     )
