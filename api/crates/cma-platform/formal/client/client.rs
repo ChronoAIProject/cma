@@ -136,7 +136,9 @@ pub fn check_heredoc_token_end(declaration: &[u8]) {
     assert(empty_end == 0);
     let end = heredoc_token_end(declaration);
     assert(end <= declaration@.len());
-    assert(end < declaration@.len() ==> matches!(declaration@[end as int], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r'));
+    let ghost next = declaration@[end as int];
+    assert(end < declaration@.len() ==>
+        next == b' ' || next == b'\t' || next == b'\n' || next == b'\x0c' || next == b'\r');
 }
 
 pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) {
