@@ -34,9 +34,9 @@ fn retirement_update_changes_both_query_fields_and_aggregate() {
 #[test]
 fn operator_retirement_protects_only_the_default_of_the_selected_kind() {
     for locator in [
-        ProfileLocator::Agent(AgentProfileId::new("agp_default_v2")),
-        ProfileLocator::Workspace(WorkspaceProfileId::new("wkp_default_v2")),
-        ProfileLocator::Sandbox(SandboxProfileId::new("sbp_default_v2")),
+        ProfileLocator::Agent(AgentProfileId("agp_default_v2".into())),
+        ProfileLocator::Workspace(WorkspaceProfileId("wkp_default_v2".into())),
+        ProfileLocator::Sandbox(SandboxProfileId("sbp_default_v2".into())),
     ] {
         assert_eq!(
             require_retirable_profile(&locator),
@@ -44,9 +44,9 @@ fn operator_retirement_protects_only_the_default_of_the_selected_kind() {
         );
     }
     for locator in [
-        ProfileLocator::Agent(AgentProfileId::new("agp_default_v2_extra")),
-        ProfileLocator::Workspace(WorkspaceProfileId::new("agp_default_v2")),
-        ProfileLocator::Sandbox(SandboxProfileId::new("sbp_user")),
+        ProfileLocator::Agent(AgentProfileId("agp_default_v2_extra".into())),
+        ProfileLocator::Workspace(WorkspaceProfileId("agp_default_v2".into())),
+        ProfileLocator::Sandbox(SandboxProfileId("sbp_user".into())),
     ] {
         assert_eq!(require_retirable_profile(&locator), Ok(()));
     }
