@@ -894,3 +894,64 @@ pub fn heartbeat_wake_interval_ns(
         (remaining_ns - reserve) as u64
     }
 }
+
+/// Determine the pause before the next member heartbeat attempt.
+// Rule — The first two failures use successive doubled delays. Further failures use 1000 milliseconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_retry_spacing_result(prior_failures, result)))]
+pub const fn heartbeat_retry_spacing_ms(prior_failures: u32) -> u64 {
+    match prior_failures {
+        0 => 250,
+        1 => 500,
+        _ => 1_000,
+    }
+}
+
+/// Where to start counting the wait after a transient failure.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeartbeatRetryWake {
+    ConfirmedExpiry,
+    FromEpisodeStart,
+    FromReport,
+}
+
+/// The updated failure count and the clock inputs for the next wake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeartbeatTransientRetry {
+    pub failures: u32,
+    pub spacing_ms: u64,
+    pub wake: HeartbeatRetryWake,
+}
+
+// Rule — Record exactly one failure up to the counter limit. A latched episode waits for expiry. Only the first, short-budget failure counts its call duration toward spacing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_transient_retry_result(prior_failures, final_attempted, remaining_ns, store_budget_ns, result)))]
+pub fn heartbeat_transient_retry(
+    prior_failures: u32,
+    final_attempted: bool,
+    remaining_ns: u128,
+    store_budget_ns: u64,
+) -> HeartbeatTransientRetry {
+    let wake = if final_attempted {
+        HeartbeatRetryWake::ConfirmedExpiry
+    } else if prior_failures == 0 && remaining_ns < store_budget_ns as u128 {
+        HeartbeatRetryWake::FromEpisodeStart
+    } else {
+        HeartbeatRetryWake::FromReport
+    };
+    HeartbeatTransientRetry {
+        failures: prior_failures.saturating_add(1),
+        spacing_ms: heartbeat_retry_spacing_ms(prior_failures),
+        wake,
+    }
+}
+
+// Rule — Transient evidence preserves the episode generation and exists only after a recorded failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_transient_generation_result(prior_failures, generation, result)))]
+pub fn heartbeat_transient_generation(prior_failures: u32, generation: u64) -> Option<u64> {
+    if prior_failures == 0 {
+        None
+    } else {
+        Some(generation)
+    }
+}

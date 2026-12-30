@@ -484,4 +484,45 @@ pub fn check_heartbeat_wake(remaining: u128, reserve: u64, minimum: u64, normal:
         interval as int + reserve as int == remaining as int);
 }
 
+pub fn check_heartbeat_retry_spacing(prior_failures: u32) {
+    let first = heartbeat_retry_spacing_ms(0);
+    assert(first == 250); // checks heartbeat_retry_spacing_result with check_heartbeat_retry_spacing in ownership::heartbeat_retry_spacing_backoff_saturates
+    let second = heartbeat_retry_spacing_ms(1);
+    assert(second == 500);
+    let saturated = heartbeat_retry_spacing_ms(u32::MAX);
+    assert(saturated == 1000);
+    let spacing = heartbeat_retry_spacing_ms(prior_failures);
+    assert(250 <= spacing <= 1000);
+    assert(prior_failures >= 2 ==> spacing == 1000);
+}
+
+pub fn check_heartbeat_transient_retry(
+    prior_failures: u32, final_attempted: bool, remaining_ns: u128, budget_ns: u64,
+) {
+    let boundary = heartbeat_transient_retry(0, false, 2_000_000_000, 2_000_000_000);
+    assert(boundary.wake is FromReport); // checks heartbeat_transient_retry_result with check_heartbeat_transient_retry in ownership::heartbeat_transient_retry_respects_cutoff_and_latch
+    let short = heartbeat_transient_retry(0, false, 1_999_999_999, 2_000_000_000);
+    assert(short.wake is FromEpisodeStart);
+    assert(short.failures == 1 && short.spacing_ms == 250);
+    let latched = heartbeat_transient_retry(u32::MAX, true, 0, 2_000_000_000);
+    assert(latched.wake is ConfirmedExpiry);
+    assert(latched.failures == u32::MAX && latched.spacing_ms == 1000);
+    let plan = heartbeat_transient_retry(prior_failures, final_attempted, remaining_ns, budget_ns);
+    assert(prior_failures <= plan.failures);
+    assert(prior_failures < u32::MAX ==> plan.failures as int == prior_failures as int + 1);
+    assert(final_attempted ==> plan.wake is ConfirmedExpiry);
+    assert(!final_attempted && prior_failures > 0 ==> plan.wake is FromReport);
+    assert(plan.wake is FromEpisodeStart ==> prior_failures == 0 && remaining_ns < budget_ns as u128);
+}
+
+pub fn check_heartbeat_transient_generation(prior_failures: u32, generation: u64) {
+    let healthy = heartbeat_transient_generation(0, 7);
+    assert(healthy is None); // checks heartbeat_transient_generation_result with check_heartbeat_transient_generation in ownership::heartbeat_transient_witness_needs_a_failure
+    let failed = heartbeat_transient_generation(1, u64::MAX);
+    assert(failed == Some(u64::MAX));
+    let witness = heartbeat_transient_generation(prior_failures, generation);
+    assert(prior_failures > 0 ==> witness == Some(generation));
+    assert(witness is None ==> prior_failures == 0);
+}
+
 }

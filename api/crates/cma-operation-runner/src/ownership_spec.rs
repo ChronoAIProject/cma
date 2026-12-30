@@ -329,4 +329,31 @@ pub open spec fn heartbeat_wake_result(
     &&& ((minimum_ns as int) <= spare <= normal_ns as int ==> interval_ns as int == spare)
 }
 
+pub open spec fn heartbeat_retry_spacing_result(prior_failures: u32, spacing_ms: u64) -> bool {
+    &&& (spacing_ms == 250 <==> prior_failures == 0)
+    &&& (spacing_ms == 500 <==> prior_failures == 1)
+    &&& (spacing_ms == 1000 <==> prior_failures >= 2)
+}
+
+pub open spec fn heartbeat_transient_retry_result(
+    prior_failures: u32, final_attempted: bool, remaining_ns: u128, store_budget_ns: u64,
+    result: HeartbeatTransientRetry,
+) -> bool {
+    &&& prior_failures <= result.failures <= u32::MAX
+    &&& (prior_failures < u32::MAX ==> result.failures as int == prior_failures as int + 1)
+    &&& heartbeat_retry_spacing_result(prior_failures, result.spacing_ms)
+    &&& (result.wake is ConfirmedExpiry <==> final_attempted)
+    &&& (!final_attempted && prior_failures == 0 && remaining_ns < store_budget_ns as u128
+        ==> result.wake is FromEpisodeStart)
+    &&& (!final_attempted && (prior_failures > 0 || remaining_ns >= store_budget_ns as u128)
+        ==> result.wake is FromReport)
+}
+
+pub open spec fn heartbeat_transient_generation_result(
+    prior_failures: u32, generation: u64, result: Option<u64>,
+) -> bool {
+    &&& (result is None <==> prior_failures == 0)
+    &&& (result == Some(generation) <==> prior_failures > 0)
+}
+
 }

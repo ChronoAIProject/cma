@@ -1,14 +1,15 @@
 use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use cma_operation_runner::ownership::{
-    heartbeat_episode_start, heartbeat_wake_interval_ns, heartbeat_write_window,
-    HeartbeatEpisodeStart, HeartbeatWriteWindow,
+    heartbeat_episode_start, heartbeat_retry_spacing_ms, heartbeat_transient_generation,
+    heartbeat_transient_retry, heartbeat_wake_interval_ns, heartbeat_write_window,
+    HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWriteWindow,
 };
 use std::time::Duration;
 use tokio::time::Instant;
 
 // Reserve time for both the MongoDB command and its response margin.
 pub(super) const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
-const FIRST_RETRY_SPACING: Duration = Duration::from_millis(250);
+const FIRST_RETRY_SPACING: Duration = Duration::from_millis(heartbeat_retry_spacing_ms(0));
 // A batch and the next heartbeat run serially. Leave two usable attempts
 // plus their spacing so a late timer wake cannot force the final latch.
 pub(super) const HEARTBEAT_RETRY_BUDGET: Duration = FINAL_HEARTBEAT_WINDOW
@@ -47,10 +48,10 @@ impl Episode {
         self.generation
     }
 
+    // formal: blocked — Wrap the runner's exact generation in the coordinator's private transient evidence. | a_live_episode_is_reused_at_the_generation_limit
     pub(super) fn proof(&self) -> Option<TransientEpisode> {
-        (self.failures > 0).then_some(TransientEpisode {
-            generation: self.generation,
-        })
+        heartbeat_transient_generation(self.failures, self.generation)
+            .map(|generation| TransientEpisode { generation })
     }
 
     // formal: blocked — Compare Tokio instants and apply the write window to the live episode. | first_write_reserve_and_final_latch_use_exact_deadlines
@@ -67,7 +68,7 @@ impl Episode {
             self.failures == 0 && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until,
             Duration::from_millis(STORE_DEADLINE_MS / 2).as_nanos() as u64,
             FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
-            self.next_spacing().as_nanos() as u64,
+            Duration::from_millis(heartbeat_retry_spacing_ms(self.failures)).as_nanos() as u64,
         );
         match window {
             HeartbeatWriteWindow::ShareLease { reserve_ns } => {
@@ -80,31 +81,26 @@ impl Episode {
         }
     }
 
-    fn next_spacing(&self) -> Duration {
-        match self.failures {
-            0 => FIRST_RETRY_SPACING,
-            1 => Duration::from_millis(500),
-            _ => Duration::from_millis(1_000),
-        }
-    }
-
+    // formal: blocked — Apply the planned retry count and Instant deadline bounds to the live episode. | transient_retry_keeps_the_first_failure_cutoff_and_final_latch
     pub(super) fn unavailable(&mut self, now: Instant) -> Instant {
-        let spacing = self.next_spacing();
-        self.failures = self.failures.saturating_add(1);
-        if self.final_attempted {
-            return self.confirmed_until;
-        }
-        let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
-        // Count a slow first call toward the spacing when only the final
-        // attempt fits. It stays latched and bounded by the old lease.
-        let from = if self.failures == 1
-            && now + Duration::from_millis(STORE_DEADLINE_MS) > self.confirmed_until
-        {
-            self.started
-        } else {
-            now
+        let plan = heartbeat_transient_retry(
+            self.failures,
+            self.final_attempted,
+            self.confirmed_until
+                .saturating_duration_since(now)
+                .as_nanos(),
+            Duration::from_millis(STORE_DEADLINE_MS).as_nanos() as u64,
+        );
+        self.failures = plan.failures;
+        let from = match plan.wake {
+            HeartbeatRetryWake::ConfirmedExpiry => return self.confirmed_until,
+            HeartbeatRetryWake::FromEpisodeStart => self.started,
+            HeartbeatRetryWake::FromReport => now,
         };
-        (from + spacing).min(final_window).max(now)
+        let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
+        (from + Duration::from_millis(plan.spacing_ms))
+            .min(final_window)
+            .max(now)
     }
 }
 

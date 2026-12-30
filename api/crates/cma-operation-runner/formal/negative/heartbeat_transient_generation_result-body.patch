@@ -1,0 +1,9 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -955,3 +955,3 @@
+-        Some(generation)
+-    }
+-}
++        Some(0)
++    }
++}

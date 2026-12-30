@@ -829,3 +829,77 @@ fn heartbeat_wake_keeps_the_reserved_retry_window() {
         u64::MAX
     );
 }
+
+#[test]
+fn heartbeat_retry_spacing_backoff_saturates() {
+    use cma_operation_runner::ownership::heartbeat_retry_spacing_ms;
+
+    for (prior_failures, spacing_ms) in [(0, 250), (1, 500), (2, 1000), (u32::MAX, 1000)] {
+        assert_eq!(heartbeat_retry_spacing_ms(prior_failures), spacing_ms);
+    }
+}
+
+#[test]
+fn heartbeat_transient_retry_respects_cutoff_and_latch() {
+    use cma_operation_runner::ownership::{
+        heartbeat_transient_retry, HeartbeatRetryWake::*, HeartbeatTransientRetry,
+    };
+
+    let budget = 2_000_000_000;
+    for (prior, latched, remaining, expected) in [
+        (
+            0,
+            false,
+            budget as u128,
+            HeartbeatTransientRetry {
+                failures: 1,
+                spacing_ms: 250,
+                wake: FromReport,
+            },
+        ),
+        (
+            0,
+            false,
+            (budget - 1) as u128,
+            HeartbeatTransientRetry {
+                failures: 1,
+                spacing_ms: 250,
+                wake: FromEpisodeStart,
+            },
+        ),
+        (
+            1,
+            false,
+            0,
+            HeartbeatTransientRetry {
+                failures: 2,
+                spacing_ms: 500,
+                wake: FromReport,
+            },
+        ),
+        (
+            u32::MAX,
+            true,
+            0,
+            HeartbeatTransientRetry {
+                failures: u32::MAX,
+                spacing_ms: 1000,
+                wake: ConfirmedExpiry,
+            },
+        ),
+    ] {
+        assert_eq!(
+            heartbeat_transient_retry(prior, latched, remaining, budget),
+            expected
+        );
+    }
+}
+
+#[test]
+fn heartbeat_transient_witness_needs_a_failure() {
+    use cma_operation_runner::ownership::heartbeat_transient_generation;
+
+    assert_eq!(heartbeat_transient_generation(0, 7), None);
+    assert_eq!(heartbeat_transient_generation(1, u64::MAX), Some(u64::MAX));
+    assert_eq!(heartbeat_transient_generation(u32::MAX, 7), Some(7));
+}
