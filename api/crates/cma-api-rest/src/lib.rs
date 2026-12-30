@@ -32,6 +32,7 @@ pub mod transfer_charge;
 pub use activity_request::*;
 pub use entity_tag::*;
 pub use http_problem::*;
+use cma_connections as subscription_sign_in;
 pub use cma_connections::{subscription_caller_plan, SubscriptionCallerPlan};
 pub use request_rules::*;
 

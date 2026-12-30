@@ -20,7 +20,7 @@ use super::trigger_problem::TriggerProblem;
 use super::triggers::{execute_command, TriggerRoutesState};
 use super::BodyProblem;
 
-pub use cma_connections::{SubscriptionKeyStore, SubscriptionSignIn};
+pub use crate::subscription_sign_in::{SubscriptionKeyStore, SubscriptionSignIn};
 
 /// Response-local attribution for authentication middleware. Never serialized.
 pub use layer2_core::sandbox::SubscriptionDecision;
