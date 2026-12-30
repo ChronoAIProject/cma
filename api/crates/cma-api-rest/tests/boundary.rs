@@ -1650,3 +1650,6 @@ async fn restricted_sandbox_revive_returns_the_shared_payment_problem() {
         layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL
     );
 }
+
+#[path = "support/sandbox_command_credit.rs"]
+mod sandbox_command_credit;
