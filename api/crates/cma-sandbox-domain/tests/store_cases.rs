@@ -825,7 +825,9 @@ fn session_dimensions_and_time_boundaries() {
 
 #[test]
 fn page_selection_and_history_boundaries() {
-    use cma_sandbox_domain::store::{check_store_page_limit, event_is_after, store_page_selection};
+    use cma_sandbox_domain::store::{
+        check_store_page_limit, event_is_after, store_key_after_cursor, store_page_selection,
+    };
 
     assert_eq!(
         check_store_page_limit(0),
@@ -842,6 +844,23 @@ fn page_selection_and_history_boundaries() {
     assert_eq!(store_page_selection(2, 2), (2, None));
     assert_eq!(store_page_selection(3, 2), (2, Some(1)));
     assert_eq!(store_page_selection(usize::MAX, 200), (200, Some(199)));
+    assert!(store_key_after_cursor(b"", None));
+    assert!(!store_key_after_cursor(b"", Some(b"")));
+    assert!(store_key_after_cursor(b"aa", Some(b"a")));
+    assert!(!store_key_after_cursor(b"a", Some(b"aa")));
+    assert!(store_key_after_cursor("é".as_bytes(), Some(b"z")));
+    assert!(!store_key_after_cursor("é".as_bytes(), Some("é".as_bytes())));
+    let values = vec![
+        ("é".to_owned(), 4),
+        ("aa".to_owned(), 2),
+        ("".to_owned(), 0),
+        ("a".to_owned(), 1),
+        ("z".to_owned(), 3),
+    ];
+    assert_eq!(
+        page(values, &PageRequest::new(2, Some("a".into())).unwrap()).unwrap(),
+        Page { items: vec![2, 3], next: Some("z".into()) }
+    );
     assert!(!event_is_after(7, 7));
     assert!(event_is_after(8, 7));
     assert!(!event_is_after(6, 7));

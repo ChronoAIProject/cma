@@ -34,7 +34,7 @@ pub use memory::{
     MemoryState,
 };
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
-pub use pagination::{check_store_page_limit, page, store_page_selection};
+pub use pagination::{check_store_page_limit, page, store_key_after_cursor, store_page_selection};
 pub use provenance_backfill::{
     AgentProvenanceBackfillStore, ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };

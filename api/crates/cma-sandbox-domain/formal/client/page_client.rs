@@ -1,5 +1,5 @@
 use cma_sandbox_domain::store::{
-    check_store_page_limit, event_is_after, store_page_selection, SandboxStoreError,
+    check_store_page_limit, event_is_after, store_key_after_cursor, store_page_selection, SandboxStoreError,
 };
 use vstd::prelude::*;
 
@@ -27,6 +27,24 @@ pub fn check_page_selection(rows: usize, limit: usize) {
     assert(len <= rows && len <= limit);
     assert(cursor is Some <==> 0 < len < rows);
     assert(cursor is Some ==> cursor->0 as int + 1 == len as int);
+}
+
+pub fn check_cursor_key(key: &[u8], cursor: Option<&[u8]>) {
+    let first: &[u8] = &[b'a'; 1];
+    let longer: &[u8] = &[b'a'; 2];
+    assert(first@ =~= seq![b'a']);
+    assert(longer@ =~= seq![b'a', b'a']);
+    let prefix = store_key_after_cursor(longer, Some(first));
+    let equal = store_key_after_cursor(first, Some(first));
+    assert(prefix && !equal); // checks store_page_after_rule with check_cursor_key in store_cases::page_selection_and_history_boundaries
+    let initial = store_key_after_cursor(first, None);
+    let earlier = store_key_after_cursor(first, Some(longer));
+    assert(initial && !earlier);
+    let result = store_key_after_cursor(key, cursor);
+    assert(cursor is None ==> result);
+    assert(cursor is Some && cursor->0@ == key@ ==> !result);
+    assert(cursor is Some && result && key@.len() <= cursor->0@.len() ==> exists|i: int|
+        0 <= i < key@.len() && #[trigger] cursor->0@[i] < key@[i]);
 }
 
 pub fn check_event_after(sequence: u64, after: u64) {
