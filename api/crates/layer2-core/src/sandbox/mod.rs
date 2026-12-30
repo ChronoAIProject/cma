@@ -201,7 +201,6 @@ pub use retained_suspended_reopen::{
 mod revive;
 mod rotate;
 mod runtime_generation;
-mod runtime_reservation;
 mod runtime_health;
 mod runtime_recovery;
 pub use retained_recovery::{

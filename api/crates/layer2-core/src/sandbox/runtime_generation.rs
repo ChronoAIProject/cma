@@ -3,7 +3,7 @@
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 
-pub use super::runtime_reservation::SandboxRuntimeProvisionReservation;
+pub use cma_sandbox_domain::runtime_reservation::SandboxRuntimeProvisionReservation;
 
 impl Sandbox {
     /// Reserve the successor generation before provider I/O under the admitted Revive.

@@ -3058,3 +3058,13 @@ items = [
     "store::AgentConnectionRecoveryCandidate::managed_context_eligible",
     "store::AgentConnectionRecoveryCandidate::from_agent",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the exact provision operation and generation used for a Sandbox restart."
+items = [
+    "runtime_reservation",
+    "runtime_reservation::SandboxRuntimeProvisionReservation",
+    "runtime_reservation::SandboxRuntimeProvisionReservation::operation_id",
+    "runtime_reservation::SandboxRuntimeProvisionReservation::generation",
+]

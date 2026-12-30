@@ -67,6 +67,7 @@ pub mod retained_operation_recovery;
 pub mod retirement_archive_record;
 mod retirement_credential;
 pub mod runtime_binding;
+pub mod runtime_reservation;
 pub mod sandbox_origin;
 pub mod share_change;
 pub mod status;
