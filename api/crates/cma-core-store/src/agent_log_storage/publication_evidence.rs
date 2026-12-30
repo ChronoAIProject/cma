@@ -3,7 +3,7 @@
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex},
     store::SandboxStoreError,
-    AgentLogTurnFacts, AgentTranscriptRole,
+    AgentLogEvidenceChange, AgentLogTurnFacts, AgentTranscriptRole,
 };
 use mongodb::bson::{self, Document};
 use serde::{Deserialize, Serialize};
@@ -185,4 +185,102 @@ impl Evidence {
         }
         Ok(())
     }
+}
+
+// formal: blocked — Decode the existing BSON and verify the selected typed payload. | BSON and Agent projection state | agent_log_strand_c::projection_payloads_require_bounded_original_positions
+pub fn read_evidence(
+    head: &Head,
+    kind: &str,
+    key: &str,
+    row: Document,
+) -> Result<EvidenceRecord, SandboxStoreError> {
+    let evidence = Evidence::read(head, kind, key, row)?;
+    validate_record(&evidence, evidence.through_seq as u64)?;
+    Ok(evidence.record)
+}
+
+fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
+    if super::publication_output::validate(evidence, through)? {
+        return Ok(());
+    }
+    evidence.validate_non_output(through)
+}
+
+/// Planning is shared with bootstrap/rebuild; only the later gated publication
+/// transaction may persist these rows for an activated Agent.
+// formal: blocked — Encode the retained payload with its original kind and entity key. | BSON and Agent projection state | agent_log_strand_c::projection_payloads_require_bounded_original_positions
+pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
+    use AgentLogEvidenceChange as Change;
+    let (kind, key, record) = match change {
+        Change::Turn(facts) => (
+            "turn",
+            facts.turn_sequence.to_string(),
+            EvidenceRecord::Turn { facts },
+        ),
+        Change::Message {
+            sequence,
+            turn_sequence,
+            role,
+        } => (
+            "message",
+            sequence.to_string(),
+            EvidenceRecord::Message {
+                sequence,
+                turn_sequence,
+                role,
+            },
+        ),
+        Change::Queued {
+            sequence,
+            consumed_by,
+        } => (
+            "queued",
+            sequence.to_string(),
+            EvidenceRecord::Queued {
+                sequence,
+                consumed_by,
+            },
+        ),
+        Change::Approval {
+            approval_id,
+            request_sequence,
+            turn_sequence,
+            epoch,
+        } => (
+            "approval",
+            approval_id.clone(),
+            EvidenceRecord::Approval {
+                approval_id,
+                request_sequence,
+                turn_sequence,
+                epoch,
+            },
+        ),
+        Change::Operation {
+            operation_sequence,
+            sequence,
+        } => (
+            "operation",
+            operation_sequence.to_string(),
+            EvidenceRecord::Operation {
+                operation_sequence,
+                sequence,
+            },
+        ),
+    };
+    let evidence = Evidence {
+        id: identity(head, kind, &key),
+        format_version: 1,
+        agent_id: head.agent_id.clone(),
+        incarnation: head.incarnation.clone(),
+        evidence_generation: head.evidence_generation.clone(),
+        kind: kind.into(),
+        entity_key: key,
+        through_seq: head.last_seq,
+        head_revision: head.revision,
+        record,
+        turn_sequence: None,
+        change_ordinal: None,
+    };
+    bson::serialize_to_document(&evidence).map_err(|_| corrupt())
 }

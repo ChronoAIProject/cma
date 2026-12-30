@@ -1,9 +1,7 @@
 //! Bounded semantic state and indexed source references shared by all writers.
-use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentLogEvidenceChange, AgentLogProjectionState,
-};
+use layer2_core::sandbox::{Agent, AgentLogProjectionState};
 use mongodb::{
-    bson::{self, doc, Document},
+    bson::{doc, Document},
     ClientSession,
 };
 
@@ -19,8 +17,10 @@ use crate::store::{
 
 pub(in crate::store) use cma_core_store::agent_log_storage::publication_projection::Projection;
 
-pub(in crate::store) use cma_core_store::agent_log_storage::publication_evidence::EvidenceRecord;
 pub(super) use cma_core_store::agent_log_storage::publication_evidence::{identity, Evidence};
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_evidence::{
+    plan, read_evidence, EvidenceRecord,
+};
 
 pub(in crate::store) async fn read(
     store: &MongoSandboxStore,
@@ -117,103 +117,4 @@ pub(in crate::store) async fn evidence_budgeted(
     read_evidence(head, kind, key, row)
         .map(Some)
         .map_err(Into::into)
-}
-
-pub(in crate::store) fn read_evidence(
-    head: &Head,
-    kind: &str,
-    key: &str,
-    row: Document,
-) -> Result<EvidenceRecord, SandboxStoreError> {
-    let evidence = Evidence::read(head, kind, key, row)?;
-    validate_record(&evidence, evidence.through_seq as u64)?;
-    Ok(evidence.record)
-}
-
-fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
-    if output::validate(evidence, through)? {
-        return Ok(());
-    }
-    evidence.validate_non_output(through)
-}
-
-/// Planning is shared with bootstrap/rebuild; only the later gated publication
-/// transaction may persist these rows for an activated Agent.
-pub(in crate::store) fn plan(
-    head: &Head,
-    change: AgentLogEvidenceChange,
-) -> Result<Document, SandboxStoreError> {
-    use AgentLogEvidenceChange as Change;
-    let (kind, key, record) = match change {
-        Change::Turn(facts) => (
-            "turn",
-            facts.turn_sequence.to_string(),
-            EvidenceRecord::Turn { facts },
-        ),
-        Change::Message {
-            sequence,
-            turn_sequence,
-            role,
-        } => (
-            "message",
-            sequence.to_string(),
-            EvidenceRecord::Message {
-                sequence,
-                turn_sequence,
-                role,
-            },
-        ),
-        Change::Queued {
-            sequence,
-            consumed_by,
-        } => (
-            "queued",
-            sequence.to_string(),
-            EvidenceRecord::Queued {
-                sequence,
-                consumed_by,
-            },
-        ),
-        Change::Approval {
-            approval_id,
-            request_sequence,
-            turn_sequence,
-            epoch,
-        } => (
-            "approval",
-            approval_id.clone(),
-            EvidenceRecord::Approval {
-                approval_id,
-                request_sequence,
-                turn_sequence,
-                epoch,
-            },
-        ),
-        Change::Operation {
-            operation_sequence,
-            sequence,
-        } => (
-            "operation",
-            operation_sequence.to_string(),
-            EvidenceRecord::Operation {
-                operation_sequence,
-                sequence,
-            },
-        ),
-    };
-    let evidence = Evidence {
-        id: identity(head, kind, &key),
-        format_version: 1,
-        agent_id: head.agent_id.clone(),
-        incarnation: head.incarnation.clone(),
-        evidence_generation: head.evidence_generation.clone(),
-        kind: kind.into(),
-        entity_key: key,
-        through_seq: head.last_seq,
-        head_revision: head.revision,
-        record,
-        turn_sequence: None,
-        change_ordinal: None,
-    };
-    bson::serialize_to_document(&evidence).map_err(|_| corrupt())
 }
