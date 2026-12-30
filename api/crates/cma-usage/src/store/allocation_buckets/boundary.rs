@@ -51,18 +51,24 @@ impl Boundary {
             .collect()
     }
 
-    pub(super) fn new(state: &SandboxUsage, events: &[UsageEvent], queried_to: u64) -> Self {
+    pub(super) fn new(
+        state: &SandboxUsage,
+        events: &[UsageEvent],
+        day: u64,
+        queried_to: u64,
+    ) -> Self {
         let scope_valid = events
             .iter()
             .all(|e| e.sandbox_id == state.sandbox_id && e.owner == state.owner);
         Self {
             queried_to,
             scope_valid,
-            // Foreign scope must retain the raw path's incomplete semantics.
-            // Never erase a foreign identity and reconstruct it as this owner.
+            // Start continuity comes from the versioned summary. Keep the
+            // retained boundary inputs readable by earlier bucket workers.
             events: if scope_valid {
                 events
                     .iter()
+                    .filter(|event| event.ended_at > day)
                     .map(|e| Input {
                         revision: e.revision,
                         kind: e.kind,
@@ -157,6 +163,17 @@ impl DayBucket {
         })
     }
 
+    fn project_with_start(
+        &self,
+        state: &SandboxUsage,
+        events: &[UsageEvent],
+        range: Range,
+    ) -> allocation::Projection {
+        let mut projection = allocation::project(state, events, range);
+        projection.prepend_boundary(&self.total.projection);
+        projection
+    }
+
     pub fn project_boundary(
         &self,
         state: &SandboxUsage,
@@ -165,7 +182,7 @@ impl DayBucket {
         if range.from < self.day || range.to > self.day + DAY || range.from >= range.to {
             return Err(MetricsError::Unavailable);
         }
-        if !self.validate_source(state)? {
+        if !self.validate_source(state)? || self.total.projection.continuity.is_none() {
             return Ok(None);
         }
         let Some(input) = &self.boundary else {
@@ -178,6 +195,6 @@ impl DayBucket {
             return Ok(None);
         }
         let events = input.events(state);
-        Ok(Some(allocation::project(state, &events, range)))
+        Ok(Some(self.project_with_start(state, &events, range)))
     }
 }

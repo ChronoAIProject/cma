@@ -13,6 +13,7 @@ impl DayBucket {
             return Ok(None);
         };
         if self.complete_lifecycle != state.complete_lifecycle
+            || self.total.projection.continuity.is_none()
             || self.revision >= state.revision
             || !input.scope_valid
             || input.queried_to < self.last_observed_at.min(self.day + DAY)
@@ -59,6 +60,6 @@ impl DayBucket {
             .ok_or(MetricsError::Unavailable)?
             .events(state);
         events.extend_from_slice(appended);
-        Ok(Some(allocation::project(state, &events, range)))
+        Ok(Some(self.project_with_start(state, &events, range)))
     }
 }

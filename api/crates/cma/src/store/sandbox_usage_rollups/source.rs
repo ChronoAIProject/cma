@@ -9,20 +9,46 @@ pub(crate) struct AllocationDelta<'a> {
     pub through_revision: u64,
 }
 impl ReportingStore {
+    #[cfg(test)]
     pub(crate) async fn allocation_events(
         &self,
         session: &mut mongodb::ClientSession,
         ids: &[&str],
         range: Range,
     ) -> Result<BTreeMap<String, Vec<UsageEvent>>> {
-        if ids.len() > 200 || range.seconds() > 86400 {
+        self.allocation_events_in(session, ids, range, false).await
+    }
+
+    pub(crate) async fn allocation_slice_events(
+        &self,
+        session: &mut mongodb::ClientSession,
+        ids: &[&str],
+        range: Range,
+    ) -> Result<BTreeMap<String, Vec<UsageEvent>>> {
+        self.allocation_events_in(session, ids, range, true).await
+    }
+
+    async fn allocation_events_in(
+        &self,
+        session: &mut mongodb::ClientSession,
+        ids: &[&str],
+        range: Range,
+        capture_start: bool,
+    ) -> Result<BTreeMap<String, Vec<UsageEvent>>> {
+        if ids.len() > 200 || range.seconds() > 86_400 {
             return Err(MetricsError::Busy);
         }
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
-        self.read_allocation_events(session, doc! {"sandbox_id":{"$in":ids}}, range, false)
-            .await
+        self.read_allocation_events(
+            session,
+            doc! {"sandbox_id":{"$in":ids}},
+            range,
+            false,
+            capture_start,
+        )
+        .await
     }
 
     pub(crate) async fn allocation_events_after(
@@ -50,7 +76,7 @@ impl ReportingStore {
         }
         // The existing (sandbox_id,revision) index seeks directly into each
         // changed tail instead of scanning the already prepared current day.
-        self.read_allocation_events(session, doc! {"$or":clauses}, range, true)
+        self.read_allocation_events(session, doc! {"$or":clauses}, range, true, true)
             .await
     }
 
@@ -60,12 +86,14 @@ impl ReportingStore {
         filter: mongodb::bson::Document,
         range: Range,
         revision_seek: bool,
+        capture_start: bool,
     ) -> Result<BTreeMap<String, Vec<UsageEvent>>> {
         allocation_operation(self.read_allocation_events_inner(
             session,
             filter,
             range,
             revision_seek,
+            capture_start,
         ))
         .await?
         .ok_or(MetricsError::Busy)
@@ -95,6 +123,7 @@ impl ReportingStore {
             doc! {"sandbox_id":{"$in":ids}},
             range,
             false,
+            true,
         ))
         .await
     }
@@ -105,10 +134,24 @@ impl ReportingStore {
         mut filter: mongodb::bson::Document,
         range: Range,
         revision_seek: bool,
+        capture_start: bool,
     ) -> Result<Option<BTreeMap<String, Vec<UsageEvent>>>> {
-        filter.extend(
-            doc! {"ended_at":{"$gt":range.from as i64},"started_at":{"$lt":range.to as i64}},
-        );
+        let from = range.from as i64;
+        filter.insert("started_at", doc! {"$lt": range.to as i64});
+        if capture_start {
+            // Retain exact-start zero rows for a possible join. Keep the outer
+            // range strict in the projection and leave the revision seek intact.
+            filter.insert("ended_at", doc! {"$gte": from});
+            filter.insert(
+                "$and",
+                vec![doc! {"$or":[
+                    {"ended_at":{"$gt":from}},
+                    {"started_at":from,"ended_at":from},
+                ]}],
+            );
+        } else {
+            filter.insert("ended_at", doc! {"$gt": from});
+        }
         let collection = self.collection(super::super::sandbox_usage::EVENTS);
         let find = collection.find(filter);
         // Let full interval reads use the temporal index without a server sort.

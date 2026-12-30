@@ -1,0 +1,9 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -32,5 +32,5 @@
+ /// Admit a zero-length event exactly at the start for the internal-cut evidence.
+ #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures start_event_rule(from, to, created_at, start, end, selected)))]
+ pub fn start_event(from: u64, to: u64, created_at: u64, start: u64, end: u64) -> bool {
+-    created_at < from && from < to && start == from && end == from
++    created_at <= from && from < to && start == from && end == from
+ }

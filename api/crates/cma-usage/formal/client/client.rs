@@ -1,3 +1,5 @@
+mod allocation_midnight;
+mod allocation_revision_chain;
 mod completeness_delivery;
 mod completeness_prefix;
 mod aggregate_rules;
