@@ -1,0 +1,5 @@
+--- a/src/config/launch.rs
++++ b/src/config/launch.rs
+@@ -18,1 +18,1 @@
+-    if allow_visitor {
++    if !allow_visitor {

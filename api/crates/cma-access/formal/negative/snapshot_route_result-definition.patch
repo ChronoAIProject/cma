@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -22,3 +22,2 @@
+     &&& (out.join_sandbox <==> !(target is Sandbox))
+-    &&& (out.join_assigned <==> target is Worktree)
+ }

@@ -5,58 +5,15 @@ use layer2_core::sandbox::store::{
     InactivityPauseCause, ReconciliationSandbox, SandboxImageRotationRequest,
     SandboxInactivityPauseRequest, SandboxStoreError,
 };
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{rfc3339_at, SandboxId};
 use std::time::SystemTime;
 
 const MANUAL_UPDATE_CONFLICT_ATTEMPTS: usize = 3;
 
-pub(in crate::sandbox::reconciliation) enum ManualUpdateDecision {
-    Schedule { target: String, followup: bool },
-    AlreadyActiveOrOpen,
-    None,
-}
-
-pub(in crate::sandbox::reconciliation) fn classify_manual_update(
-    sandbox: &Sandbox,
-) -> ManualUpdateDecision {
-    // A Paused update finished its original-image Revive but its Op 8
-    // admission was deferred or lost with the process. Continue the
-    // target that Op 7 retained, whether or not a request is queued.
-    if let Some(target) = sandbox
-        .pending_followup_update()
-        .filter(|_| sandbox.status == SandboxStatus::Active)
-    {
-        if sandbox.in_flight_operation().is_some() || sandbox.retained_runtime_binding().is_none() {
-            return ManualUpdateDecision::AlreadyActiveOrOpen;
-        }
-        return ManualUpdateDecision::Schedule {
-            target: target.into(),
-            followup: true,
-        };
-    }
-    let Some(request) = sandbox
-        .open_runtime_update_request()
-        .filter(|request| !request.automatic)
-    else {
-        return ManualUpdateDecision::None;
-    };
-    if request.started_at.is_some()
-        || request.failure.is_some()
-        || sandbox.in_flight_operation().is_some()
-        || !matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Paused
-        )
-        || sandbox.retained_runtime_binding().is_none()
-    {
-        return ManualUpdateDecision::AlreadyActiveOrOpen;
-    }
-    ManualUpdateDecision::Schedule {
-        target: request.target_version.clone(),
-        followup: false,
-    }
-}
+pub(in crate::sandbox::reconciliation) use cma_sandbox_ops::reconciliation_updates::{
+    classify_manual_update, ManualUpdateDecision,
+};
 
 impl SandboxReconciler {
     pub(super) async fn reconcile_runtime_update(

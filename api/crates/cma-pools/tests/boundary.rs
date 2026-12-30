@@ -409,3 +409,215 @@ fn cause_tags_and_traits_keep_their_public_contract() {
         }
     }
 }
+
+mod promotion_writes {
+    use cma_pools::{
+        custody::{
+            current_fence, decide, has_provider_margin, remaining_ms, Refusal, MIN_REMAINING_MS,
+        },
+        promotion_writes::{
+            distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
+            valid_request, ActivationRefusal, CooldownOverflow, PromotionDrain, PromotionWrite,
+        },
+        warm_pool::{
+            PoolOpKind, PoolOpLease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+            WarmPoolTransitionError,
+        },
+    };
+
+    fn target(id: &str, status: WarmPoolStatus) -> WarmPoolTarget {
+        WarmPoolTarget {
+            pool_id: id.into(),
+            lane_machine: false,
+            shard_id: 0,
+            mode: WarmPoolMode::LaneDefault,
+            status,
+            isolation_profile_sha256: "a".repeat(64),
+            release_seq: 1,
+            operator_replicas: None,
+            target_replicas: 2,
+            active_claims: 0,
+            retire_eligible_after_ms: None,
+            last_detached_at_ms: 0,
+            idle_ttl_ms: None,
+            op_lease: None,
+        }
+    }
+
+    #[test]
+    fn custody_refuses_in_order_and_keeps_the_half_lease_boundary() {
+        let lease = PoolOpLease::successor(
+            None,
+            "op".into(),
+            PoolOpKind::ResizePool,
+            "member".into(),
+            0,
+        )
+        .unwrap();
+        let mut pool = target("pool", WarmPoolStatus::Active);
+        pool.op_lease = Some(lease.clone());
+        assert_eq!(MIN_REMAINING_MS, 2500);
+        assert_eq!(current_fence(0, Some(&lease)), 1);
+        assert_eq!(current_fence(8, Some(&lease)), 8);
+        assert_eq!(current_fence(2, None), 2);
+        assert_eq!(remaining_ms(i64::MAX, i64::MIN), i64::MAX);
+        assert_eq!(remaining_ms(i64::MIN, i64::MAX), i64::MIN);
+        assert_eq!(remaining_ms(5000, 2501), 2499);
+        assert!(has_provider_margin(2500));
+        assert!(!has_provider_margin(2499));
+        assert_eq!(decide(Some((&pool, 1)), &lease, 2500), Ok(()));
+        assert_eq!(decide(Some((&pool, 1)), &lease, i64::MIN), Ok(()));
+        assert_eq!(
+            decide(Some((&pool, 1)), &lease, 2501),
+            Err(Refusal::LeaseLapsing)
+        );
+        assert_eq!(
+            decide(Some((&pool, 2)), &lease, 5000),
+            Err(Refusal::FenceSuperseded)
+        );
+        assert_eq!(decide(None, &lease, 0), Err(Refusal::TargetAbsent));
+        pool.op_lease.as_mut().unwrap().op_id = "wrong".into();
+        assert_eq!(
+            decide(Some((&pool, 1)), &lease, 5000),
+            Err(Refusal::LeaseReleased)
+        );
+        pool.status = WarmPoolStatus::Removing;
+        assert_eq!(
+            decide(Some((&pool, 2)), &lease, 5000),
+            Err(Refusal::RetirementStarted)
+        );
+        pool.status = WarmPoolStatus::Retired;
+        assert_eq!(
+            decide(Some((&pool, 2)), &lease, 5000),
+            Err(Refusal::Retired)
+        );
+    }
+
+    #[test]
+    fn custody_telemetry_preserves_the_nine_refusal_labels() {
+        for (refusal, tag) in [
+            (Refusal::ReadFailed, "read_failed"),
+            (Refusal::TargetAbsent, "target_absent"),
+            (Refusal::Retired, "retired"),
+            (Refusal::RetirementStarted, "retirement_started"),
+            (Refusal::FenceSuperseded, "fence_superseded"),
+            (Refusal::LeaseReleased, "lease_released"),
+            (Refusal::LeaseLapsing, "lease_lapsing"),
+            (Refusal::MutationPending, "mutation_pending"),
+            (Refusal::AdmissionRefused, "admission_refused"),
+        ] {
+            assert_eq!(refusal.as_str(), tag);
+        }
+    }
+
+    #[test]
+    fn promotion_snapshot_checks_identity_and_status_before_assigning_writes() {
+        use WarmPoolStatus::*;
+        assert!(valid_request("new", "member", 0));
+        assert!(!valid_request("", "member", 0));
+        assert!(!valid_request("new", "", 0));
+        assert!(!valid_request("new", "member", -1));
+        let mut pool = target("old", Preparing);
+        let image = "runtime";
+        assert_eq!(
+            plan_activation(WarmPoolLane::Agent, &pool, image, image),
+            Ok(Some(Preparing))
+        );
+        assert_eq!(
+            plan_activation(WarmPoolLane::Machine, &pool, image, image),
+            Err(ActivationRefusal::WrongTarget)
+        );
+        assert_eq!(
+            plan_activation(WarmPoolLane::Agent, &pool, "other", image),
+            Err(ActivationRefusal::WrongTarget)
+        );
+        assert_eq!(observed_drain_status("old", &pool), Some(Preparing));
+        assert_eq!(observed_drain_status("other", &pool), None);
+        pool.status = Active;
+        assert_eq!(
+            plan_activation(WarmPoolLane::Agent, &pool, image, image),
+            Ok(None)
+        );
+        assert_eq!(observed_drain_status("old", &pool), Some(Active));
+        pool.status = Retired;
+        assert_eq!(
+            plan_activation(WarmPoolLane::Agent, &pool, image, image),
+            Err(ActivationRefusal::Transition(
+                WarmPoolTransitionError::TerminalTombstoneImmutable
+            ))
+        );
+        assert_eq!(observed_drain_status("old", &pool), None);
+        pool.status = Draining;
+        assert_eq!(
+            plan_activation(WarmPoolLane::Agent, &pool, image, image),
+            Err(ActivationRefusal::Transition(
+                WarmPoolTransitionError::InvalidEdge {
+                    from: Draining,
+                    to: Active
+                }
+            ))
+        );
+        assert_eq!(distinct_predecessor(Some("old"), "new"), Some("old"));
+        assert_eq!(distinct_predecessor(Some("new"), "new"), None);
+        assert_eq!(distinct_predecessor(None, "new"), None);
+    }
+
+    #[test]
+    fn promotion_write_order_keeps_the_lane_first_and_drain_last() {
+        use WarmPoolStatus::*;
+        let expected = PromotionDrain {
+            pool_id: "old",
+            guard: Active,
+            eligible_after_ms: 120_900,
+        };
+        assert_eq!(plan_drain("old", Active, 900, 120_000), Ok(expected));
+        assert_eq!(plan_drain("old", (), i64::MAX, 1), Err(CooldownOverflow));
+        assert_eq!(plan_drain("old", (), i64::MIN, -1), Err(CooldownOverflow));
+        assert_eq!(
+            plan_writes(Some(Preparing), Some(expected)),
+            [
+                Some(PromotionWrite::PublishLane),
+                Some(PromotionWrite::Activate {
+                    from: Preparing,
+                    to: Active
+                }),
+                Some(PromotionWrite::Drain {
+                    pool: expected,
+                    to: Draining,
+                    target_replicas: 0,
+                    revision_delta: 1
+                }),
+            ],
+        );
+        assert_eq!(
+            plan_writes(None, Some(expected))
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+            [
+                PromotionWrite::PublishLane,
+                PromotionWrite::Drain {
+                    pool: expected,
+                    to: Draining,
+                    target_replicas: 0,
+                    revision_delta: 1
+                },
+            ]
+        );
+        assert_eq!(
+            plan_writes::<()>(Some(Preparing), None),
+            [
+                Some(PromotionWrite::PublishLane),
+                Some(PromotionWrite::Activate {
+                    from: Preparing,
+                    to: Active
+                }),
+                None,
+            ]
+        );
+        assert_eq!(
+            plan_writes::<()>(None, None),
+            [Some(PromotionWrite::PublishLane), None, None]
+        );
+    }
+}

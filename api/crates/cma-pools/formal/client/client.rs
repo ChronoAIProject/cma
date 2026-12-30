@@ -1,4 +1,9 @@
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
+use cma_pools::custody::{current_fence, decide, has_provider_margin, remaining_ms, Refusal};
+use cma_pools::promotion_writes::{
+    distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes, valid_request,
+    ActivationRefusal, PromotionDrain, PromotionWrite,
+};
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
 };
@@ -24,6 +29,123 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_custody_label() {
+    let tag = Refusal::RetirementStarted.as_str();
+    assert(tag@ == "retirement_started"@); // checks custody_refusal_label with check_custody_label in promotion_writes::custody_telemetry_preserves_the_nine_refusal_labels
+}
+
+pub fn check_custody_fence(lease: &PoolOpLease, last_fence: u64)
+    requires lease_identity(lease).2 == 7,
+{
+    let read = current_fence(3, Some(lease));
+    assert(read == 7); // checks custody_fence with check_custody_fence in promotion_writes::custody_refuses_in_order_and_keeps_the_half_lease_boundary
+    let settled = current_fence(9, None);
+    assert(settled == 9);
+    let current = current_fence(last_fence, Some(lease));
+    assert(current >= last_fence && current >= 7);
+}
+
+pub fn check_custody_remaining(until: i64, now: i64) {
+    let saturated = remaining_ms(i64::MAX, i64::MIN);
+    assert(saturated == i64::MAX); // checks custody_remaining with check_custody_remaining in promotion_writes::custody_refuses_in_order_and_keeps_the_half_lease_boundary
+    let overdue = remaining_ms(i64::MIN, i64::MAX);
+    assert(overdue == i64::MIN);
+    let within = remaining_ms(5000, 2501);
+    assert(within == 2499);
+    let remaining = remaining_ms(until, now);
+    assert((remaining < 0) == (until < now));
+}
+
+pub fn check_custody_margin(less: i64, more: i64)
+    requires less <= more,
+{
+    let exact = has_provider_margin(2500);
+    let below = has_provider_margin(2499);
+    assert(exact && !below); // checks custody_margin with check_custody_margin in promotion_writes::custody_refuses_in_order_and_keeps_the_half_lease_boundary
+    let first = has_provider_margin(less);
+    let second = has_provider_margin(more);
+    assert(first ==> second);
+}
+
+pub fn check_provider_custody(pool: &WarmPoolTarget, lease: &PoolOpLease)
+    requires pool.status is Retired,
+{
+    let retired = decide(Some((pool, u64::MAX)), lease, i64::MAX);
+    assert(retired == Err(Refusal::Retired)); // checks provider_write_custody with check_provider_custody in promotion_writes::custody_refuses_in_order_and_keeps_the_half_lease_boundary
+    let missing = decide(None, lease, 0);
+    assert(missing == Err(Refusal::TargetAbsent));
+}
+
+pub fn check_live_provider_custody(pool: &WarmPoolTarget, lease: &PoolOpLease)
+    requires pool.status is Active, pool.op_lease.is_some(),
+        lease_identity(&(pool.op_lease->Some_0)).0 == lease_identity(lease).0,
+        lease_identity(&(pool.op_lease->Some_0)).2 == lease_identity(lease).2,
+        lease_custody(&(pool.op_lease->Some_0)).1 == 5000,
+{
+    let exact = decide(Some((pool, 0)), lease, 2500);
+    let below = decide(Some((pool, 0)), lease, 2501);
+    assert(exact == Ok(()) && below == Err(Refusal::LeaseLapsing));
+}
+
+pub fn check_promotion_request() {
+    proof! {
+        reveal_strlit("candidate");
+        reveal_strlit("member");
+        reveal_strlit("");
+    }
+    let exact = valid_request("candidate", "member", 0);
+    let negative = valid_request("candidate", "member", -1);
+    let absent = valid_request("candidate", "", 0);
+    assert(exact && !negative && !absent); // checks promotion_request with check_promotion_request in promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes
+}
+
+pub fn check_promotion_activation(pool: &WarmPoolTarget)
+    requires pool.status is Preparing, pool.mode is LaneDefault, !pool.lane_machine,
+{
+    let written = plan_activation(WarmPoolLane::Agent, pool, "active", "active");
+    let wrong_lane = plan_activation(WarmPoolLane::Machine, pool, "active", "active");
+    assert(written == Ok(Some(WarmPoolStatus::Preparing)) && wrong_lane == Err(ActivationRefusal::WrongTarget)); // checks promotion_activation with check_promotion_activation in promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes
+}
+
+pub fn check_distinct_predecessor() {
+    proof! {
+        reveal_strlit("old");
+        reveal_strlit("new");
+    }
+    let different = distinct_predecessor(Some("old"), "new");
+    let same = distinct_predecessor(Some("new"), "new");
+    assert(different matches Some(id) && id@ == "old"@ && same is None); // checks promotion_predecessor with check_distinct_predecessor in promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes
+}
+
+pub fn check_observed_drain(pool: &WarmPoolTarget)
+    requires pool.pool_id@ == "old"@, pool.status is Active,
+{
+    proof! {
+        reveal_strlit("old");
+        reveal_strlit("new");
+    }
+    let old = observed_drain_status("old", pool);
+    let new = observed_drain_status("new", pool);
+    assert(old == Some(WarmPoolStatus::Active) && new is None); // checks promotion_drain_status with check_observed_drain in promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes
+}
+
+pub fn check_promotion_cooldown() {
+    let planned = plan_drain("old", WarmPoolStatus::Active, 900, 120_000);
+    let overflow = plan_drain("old", (), i64::MAX, 1);
+    assert(planned matches Ok(plan) && plan.pool_id@ == "old"@ && plan.guard is Active && plan.eligible_after_ms == 120_900 && overflow is Err); // checks promotion_drain_deadline with check_promotion_cooldown in promotion_writes::promotion_write_order_keeps_the_lane_first_and_drain_last
+}
+
+pub fn check_promotion_writes() {
+    use WarmPoolStatus::*;
+    let drain = PromotionDrain { pool_id: "old", guard: Active, eligible_after_ms: 120_900 };
+    let writes = plan_writes(Some(Preparing), Some(drain));
+    assert(writes@[0] matches Some(PromotionWrite::PublishLane)); // checks promotion_write_order with check_promotion_writes in promotion_writes::promotion_write_order_keeps_the_lane_first_and_drain_last
+    assert(writes@[1] matches Some(PromotionWrite::Activate { from: Preparing, to: Active }));
+    assert(writes@[2] matches Some(PromotionWrite::Drain { pool, to: Draining, target_replicas: 0, revision_delta: 1 }) && pool == drain);
+    let empty = plan_writes::<()>(None, None);
+    assert(empty@[0] matches Some(PromotionWrite::PublishLane) && empty@[1] is None && empty@[2] is None);
+}
 
 pub fn check_prepared_pass_labels() {
     use PreparedPassCause::*;

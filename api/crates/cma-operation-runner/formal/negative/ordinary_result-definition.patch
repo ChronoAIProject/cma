@@ -1,9 +1,9 @@
 --- a/src/writer_spec.rs
 +++ b/src/writer_spec.rs
 @@ -238,4 +238,5 @@
-     let valid = !blank_holder && lexically_before(encode_utf8(now@), encode_utf8(until@));
+     let valid = cma_runtime_wire::nonblank_text_rule(holder@, true) && lexically_before(encode_utf8(now@), encode_utf8(until@));
 -    (result is InvalidLease <==> !valid)
 +    ((result is InvalidLease <==> !valid)
          && (result is Exhausted <==> valid && fence == u64::MAX)
-+        || (blank_holder && result is Exhausted))
++        || (!cma_runtime_wire::nonblank_text_rule(holder@, true) && result is Exhausted))
          && match result {

@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -34,5 +34,5 @@
+ pub open spec fn baseline_resume_result(next_row: Option<usize>, rows: usize, result: Result<usize, DocumentError>) -> bool {
+     let start = next_row.unwrap_or(0);
+-    result == if start <= rows { Ok(start) } else { Err(DocumentError::Corrupt) }
++    start <= rows ==> result == Ok(start)
+ }
+ 

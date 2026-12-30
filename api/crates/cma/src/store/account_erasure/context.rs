@@ -59,16 +59,15 @@ impl Context {
         }
     }
     pub fn protects(&self, row: &Document) -> bool {
-        if super::identity_activity::sandbox_target(row)
-            .is_some_and(|id| self.organization_sandboxes.contains(id))
-        {
-            return true;
-        }
-        super::selectors::PROTECTION_PATHS.iter().any(|path| {
-            super::selectors::strings(row, path)
-                .iter()
-                .any(|id| self.protected.contains(*id))
-        })
+        let organization = super::identity_activity::sandbox_target(row)
+            .is_some_and(|id| self.organization_sandboxes.contains(id));
+        let protected_link = !organization
+            && super::selectors::PROTECTION_PATHS.iter().any(|path| {
+                super::selectors::strings(row, path)
+                    .iter()
+                    .any(|id| self.protected.contains(*id))
+            });
+        cma_account::erasure::protects_record(organization, protected_link)
     }
     fn add(&mut self, set: Set, id: &str) -> Result<(), Error> {
         if id.is_empty() || id.len() > 4096 {

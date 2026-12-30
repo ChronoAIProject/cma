@@ -33,6 +33,8 @@ class WebRetryControllerTests(unittest.TestCase):
         if version:
             bundle = version, bundle[1]
         routes = {
+            f"repos/{REPOSITORY}/git/ref/heads/main": {
+                "ref": "refs/heads/main", "object": {"type": "commit", "sha": REVISION}},
             CONFIG: file(config),
             POLICY: file(f"REVIEWED_SCANS = frozenset({{{bundle!r}}})"),
             "installation/repositories?per_page=100": {
@@ -44,6 +46,19 @@ class WebRetryControllerTests(unittest.TestCase):
     def test_reports_only_the_revision_after_checking_disabled_config_and_scan(self):
         self.assertTrue(verify(self.env, lambda _: None, reader_factory=self.reader(
             "web_prepared_retry_enabled: false\n")))
+        self.assertEqual(self.output.read_text(), f"revision={REVISION}\n")
+
+    def test_only_standalone_push_resolves_a_missing_input_to_an_immutable_revision(self):
+        env = dict(self.env, CD_INFRA_REF="", GITHUB_EVENT_NAME="push",
+                   GITHUB_WORKFLOW="Verify the protected staging Web retry controller")
+        reader = self.reader("web_prepared_retry_enabled: false\n")
+        for overrides in ({"GITHUB_WORKFLOW": "Staging CD"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+                          {"CD_INFRA_REF": "main"}, {"CD_INFRA_REF": "a" * 39}):
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(Refusal):
+                    verify(env | overrides, lambda _: None, reader_factory=reader)
+                self.assertFalse(self.output.exists())
+        self.assertTrue(verify(env, lambda _: None, reader_factory=reader))
         self.assertEqual(self.output.read_text(), f"revision={REVISION}\n")
 
     def test_never_passes_an_enabled_missing_ambiguous_or_unreviewed_pin(self):

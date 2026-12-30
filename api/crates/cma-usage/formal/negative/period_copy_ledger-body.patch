@@ -1,0 +1,7 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -725,3 +725,3 @@
+         spent: ledger.spent,
+-        reserved: ledger.reserved,
++        reserved: ledger.spent,
+         adjustments: ledger.adjustments,

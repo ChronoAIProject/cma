@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -48,1 +48,1 @@
+-    allowed <==> 1 <= count <= 64
++    allowed ==> 1 <= count <= 64

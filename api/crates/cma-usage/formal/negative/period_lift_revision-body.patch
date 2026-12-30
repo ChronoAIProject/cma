@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -660,5 +660,5 @@
+         if same_reason(existing.reason, reason)
+             && (revision > existing.settings_revision
+-                || (!strict && revision == existing.settings_revision))
++                || (revision == existing.settings_revision))
+         {
+             return true;

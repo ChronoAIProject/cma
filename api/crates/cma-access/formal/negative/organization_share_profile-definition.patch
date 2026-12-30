@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -471,7 +471,7 @@
+     let interaction = access is AgentInteraction || access is SandboxManagement;
+     capability_groups(
+         out,
+-        (true, true, true, whole_sandbox),
++        (true, true, true, true),
+         (interaction, interaction, interaction),
+         (access is SandboxManagement, false, false),
+     )

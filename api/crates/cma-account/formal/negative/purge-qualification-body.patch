@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -436,3 +436,3 @@
+     match legacy_credentials_owed {
+-        None => PurgeQualification::ReadLegacyCredentialCustody,
++        None => PurgeQualification::QualifyRetirement,
+         Some(true) => PurgeQualification::Blocked,

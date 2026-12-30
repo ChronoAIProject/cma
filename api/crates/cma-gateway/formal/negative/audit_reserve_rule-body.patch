@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission.rs
++++ b/src/rules/audit_admission.rs
+@@ -48,3 +48,3 @@
+     (method == "GET"
+-        || method == "HEAD"
++        || method == "TRACE"
+         || method == "POST"

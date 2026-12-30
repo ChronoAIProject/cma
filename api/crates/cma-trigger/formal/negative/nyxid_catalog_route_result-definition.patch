@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1010,3 +1010,3 @@
+     let usable = active == Some(true) && id is Some && id->0@.len() > 0;
+-    &&& (result is Some) == usable
++    &&& active != Some(false) ==> ((result is Some) == usable)
+     &&& usable ==> result == id

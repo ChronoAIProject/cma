@@ -1,0 +1,11 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -99,7 +99,7 @@
+ pub fn append_cleanup_route_key(keys: &mut Vec<String>, retained: Option<&str>) {
+     if let Some(key) = retained {
+         if !holds_key(keys.as_slice(), key) {
+-            keys.push(key.to_owned());
++            keys.push("other".to_owned());
+         }
+     }
+ }

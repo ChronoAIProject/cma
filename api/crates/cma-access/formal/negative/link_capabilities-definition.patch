@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -230,6 +230,6 @@
+         out,
+         (true, true, true, true),
+         (view_write, view_write, view_write),
+-        (false, false, false),
++        (view_write, false, false),
+     )
+ }

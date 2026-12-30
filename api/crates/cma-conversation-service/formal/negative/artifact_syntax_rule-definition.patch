@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -43,3 +43,2 @@
+     &&& result ==> bounded && hashes && path && media_type
+-    &&& result ==> same_original
+     &&& bounded && hashes && path && media_type && same_original ==> result

@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli.rs
++++ b/src/rules/quota_cli.rs
+@@ -34,3 +34,3 @@
+     match first {
+-        Some(first) => byte_prefix(first.as_bytes(), b"--document-quota-"),
++        Some(first) => !byte_prefix(first.as_bytes(), b"--document-quota-"),
+         None => false,

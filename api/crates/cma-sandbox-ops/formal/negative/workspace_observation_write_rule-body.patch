@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/observation_rules.rs
++++ b/src/workspace_worker/observation_rules.rs
+@@ -37,1 +37,1 @@
+-    } else if retryable {
++    } else if !retryable {

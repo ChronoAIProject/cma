@@ -1,0 +1,13 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3217,9 +3217,3 @@
+     let policy = mutation_policy(command);
+-    next_revision(
+-        receipts,
+-        reserve,
+-        policy.revokes_access,
+-        previous,
+-        policy.expected,
+-    )
++    next_revision(receipts, reserve, policy.revokes_access, previous, None)
+ }

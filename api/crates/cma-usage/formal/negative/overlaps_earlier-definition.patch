@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -518,3 +518,3 @@
+ pub open spec fn overlaps_prior(rows: Seq<Contribution>, row: &Contribution) -> bool {
+-    exists |i: int| 0 <= i < rows.len() && pair_overlaps(&#[trigger] rows[i], row)
++    rows.len() == 1 || (exists |i: int| 0 <= i < rows.len() && pair_overlaps(&#[trigger] rows[i], row))
+ }

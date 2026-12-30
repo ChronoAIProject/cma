@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -552,1 +552,1 @@
+-        Some(due.max(new_due))
++        Some(new_due)

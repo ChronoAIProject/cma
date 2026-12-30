@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -53,7 +53,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures status_stage(frozen, stopped, has_receipt, out)))]
+ pub fn revocation_stage(frozen: u32, stopped: u32, has_receipt: bool) -> Option<RevocationStage> {
+     if has_receipt {
+-        if stopped != frozen {
++        if stopped > frozen {
+             return None;
+         }
+         Some(RevocationStage::Effective)

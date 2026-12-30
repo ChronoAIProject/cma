@@ -1,0 +1,11 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -81,4 +81,7 @@
+ pub fn producer_identity(text: &[u8]) -> bool {
+-    if text.len() != 36 || text[14] != b'4' {
++    if text.len() != 36 {
+         return false;
++    }
++    if text[14] != b'4' {
++        return true;
+     }

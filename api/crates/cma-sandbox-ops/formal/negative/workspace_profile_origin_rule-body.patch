@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -192,1 +192,1 @@
+-        Some((profile_id, observed)) if profile_id == id && observed == revision => {
++        Some((profile_id, observed)) if profile_id == id => {

@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -169,3 +169,3 @@
+         error,
+-        SourceGuardFailure::Unavailable | SourceGuardFailure::NotReady
++        SourceGuardFailure::Unavailable
+     )

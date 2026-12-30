@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -421,7 +421,7 @@
+ // full viewing to other current members.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(admin, out)))]
+ pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
+-    if admin {
++    if !admin {
+         owner_grant()
+     } else {
+         view_grant(true)

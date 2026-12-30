@@ -1,6 +1,7 @@
 //! Durable reservation port. A reservation stores input and its response
 //! identity together; it grants no permission to dispatch the runtime input.
 
+use cma_sandbox_domain::command_ledger::{replay_decision, ReplayDecision, ReplayIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -256,23 +257,33 @@ impl CommandReservation {
         })
     }
 
+    // formal: open — Validate the retained record and compare the legacy owner and continuation types. | command_ledger::replay_decision
     pub fn replay(
         &self,
         current: AdmittedAgentCommand,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         current.validate()?;
-        if current.scope() != self.scope() || current.key_sha256 != self.key_sha256 {
-            return Err(CommandLedgerError::Corrupt);
+        let stored = ReplayIdentity {
+            scope: &current.scope(),
+            key: &current.key_sha256,
+            fingerprint: &current.receipt.envelope.request_fingerprint,
+        };
+        let requested = ReplayIdentity {
+            scope: &self.scope(),
+            key: &self.key_sha256,
+            fingerprint: &self.envelope.request_fingerprint,
+        };
+        match replay_decision(
+            requested,
+            stored,
+            current.receipt.envelope.owner == self.envelope.owner,
+            current.receipt.envelope.continuation == self.envelope.continuation,
+        ) {
+            ReplayDecision::Corrupt => Err(CommandLedgerError::Corrupt),
+            ReplayDecision::NotFound => Err(CommandLedgerError::NotFound),
+            ReplayDecision::IdempotencyConflict => Err(CommandLedgerError::IdempotencyConflict),
+            ReplayDecision::Existing => Ok(CommandReservationResult::Existing(Box::new(current))),
         }
-        if current.receipt.envelope.owner != self.envelope.owner {
-            return Err(CommandLedgerError::NotFound);
-        }
-        if current.receipt.envelope.request_fingerprint != self.envelope.request_fingerprint
-            || current.receipt.envelope.continuation != self.envelope.continuation
-        {
-            return Err(CommandLedgerError::IdempotencyConflict);
-        }
-        Ok(CommandReservationResult::Existing(Box::new(current)))
     }
 }
 

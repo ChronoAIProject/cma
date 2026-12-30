@@ -1,0 +1,9 @@
+--- a/src/nyxid/github/recorded_scope_rules.rs
++++ b/src/nyxid/github/recorded_scope_rules.rs
+@@ -40,5 +40,5 @@
+ ) -> GitHubRecordedScopeStatus {
+     match observed {
+-        Some((true, true)) if active => GitHubRecordedScopeStatus::Satisfied,
++        Some((true, true)) => GitHubRecordedScopeStatus::Satisfied,
+         Some((true, false)) if active => GitHubRecordedScopeStatus::Insufficient,
+         _ => GitHubRecordedScopeStatus::Unavailable,

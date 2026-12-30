@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -115,9 +115,9 @@
+     } else if stored == "none"
+         && (resolved == "bearer"
+             || resolved == "header"
+             || resolved == "query"
+-            || resolved == "path")
++            || resolved == "path" || resolved == "basic")
+     {
+         NyxidRequestableAuth::ProviderFallback
+     } else {
+         NyxidRequestableAuth::Omit

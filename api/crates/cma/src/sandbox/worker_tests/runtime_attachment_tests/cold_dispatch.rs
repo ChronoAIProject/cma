@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -202,7 +203,7 @@ async fn admit_cold_fixture(sandbox: layer2_core::sandbox::Sandbox) -> Fixture {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

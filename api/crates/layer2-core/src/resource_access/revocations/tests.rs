@@ -157,6 +157,22 @@ async fn status_rechecks_owner_after_evidence_io() {
     assert_eq!(store.0.lock().unwrap().pages, [0]);
 }
 #[tokio::test]
+async fn status_authority_change_precedes_a_corrupt_evidence_page() {
+    let (store, service) = setup(1).await;
+    store.0.lock().unwrap().missing_page = true;
+    assert!(matches!(
+        status(&service, &store, "owner").await,
+        Err(ExecutionError::Corrupt)
+    ));
+
+    store.0.lock().unwrap().change_owner = true;
+    assert!(matches!(
+        status(&service, &store, "owner").await,
+        Err(ExecutionError::AuthorityChanged)
+    ));
+    assert_eq!(store.0.lock().unwrap().pages, [0, 0]);
+}
+#[tokio::test]
 async fn missing_duplicate_wrong_epoch_and_foreign_completed_evidence_fail_closed() {
     for fault in 0..4 {
         let (store, service) = setup(2).await;

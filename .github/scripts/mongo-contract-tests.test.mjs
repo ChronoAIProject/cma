@@ -3,7 +3,7 @@ import test from 'node:test';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { requiredPrefixes } from './mongo-contract-test-prefixes.mjs';
+import { requiredPrefixes, requiredSuiteFilter } from './mongo-contract-test-prefixes.mjs';
 import './mongo-contract-completeness.test.mjs';
 import './mongo-contract-registry.test.mjs';
 import './mongo-contract-space-path.test.mjs';
@@ -13,7 +13,7 @@ import { registerRegistryRunnerTests } from './mongo-contract-registry-runner-te
 
 import { scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, sdkReplayTest, isolatedTests, observationTest, runnerSetupTimeoutMs, fixturePredicate, qualificationPredicate, ordinaryPredicate, fixture } from './mongo-contract-test-fixture.mjs';
 
-registerRegistryRunnerTests({fixture, requiredPrefixes});
+registerRegistryRunnerTests({fixture, requiredPrefixes, requiredSuiteFilter});
 
 const preparedControls = readFileSync(new URL('./multi-am-features/startup-controls.txt', import.meta.url), 'utf8')
   .trim().split('\n');
@@ -73,7 +73,7 @@ for (const reuse of [false, true]) {
         assert.equal(cargo.length, 1);
         assert.ok(f.calls().every(row => row.authenticatedUri === undefined), 'ordinary fixtures discard authenticated caller authority');
         const build = reuse ? ['--binaries-metadata', join(f.metadata, 'binaries-metadata.json'), '--cargo-metadata', join(f.metadata, 'cargo-metadata.json')] : ['--workspace', '--locked'];
-        const selection = `package(=cma) and test(::cpu_profile::) & ${fixturePredicate} & (${requiredPrefixes.map(prefix => `test(${prefix})`).join(' | ')})`;
+        const selection = `package(=cma) and test(::cpu_profile::) & ${fixturePredicate} & (${requiredSuiteFilter})`;
         assert.deepEqual(cargo[0].args, ['nextest', 'run', ...build, '--no-tests', 'fail', '--test-threads', '1', '--no-fail-fast', '--success-output', 'final', '--run-ignored', 'only', '-E', selection]);
         assert.match(cargo[0].uri, /^mongodb:\/\/127\.0\.0\.1:[0-9]+\/\?directConnection=true&replicaSet=cma_ci$/);
         assert.equal(f.calls().filter(row => row.command === 'docker' && row.args[0] === 'run').length, 1);
@@ -93,7 +93,7 @@ for (const reuse of [false, true]) {
         const cargo = f.calls().filter(row => row.command === 'cargo');
         assert.equal(cargo.length, 1, 'no listing or partition planning precedes the qualification');
         const build = reuse ? ['--binaries-metadata', join(f.metadata, 'binaries-metadata.json'), '--cargo-metadata', join(f.metadata, 'cargo-metadata.json')] : ['--workspace', '--locked'];
-        const selection = `package(=cma) and test(=${observationTest}) & ${fixturePredicate} & (${requiredPrefixes.map(prefix => `test(${prefix})`).join(' | ')})`;
+        const selection = `package(=cma) and test(=${observationTest}) & ${fixturePredicate} & (${requiredSuiteFilter})`;
         assert.deepEqual(cargo[0].args, ['nextest', 'run', ...build, '--no-tests', 'fail', '--test-threads', '1', '--no-fail-fast', '--success-output', 'final', '--run-ignored', 'only', '-E', selection]);
         assert.match(cargo[0].uri, /^mongodb:\/\/127\.0\.0\.1:[0-9]+\/\?directConnection=true&replicaSet=cma_ci$/);
         assert.equal(f.calls().filter(row => row.command === 'docker' && row.args[0] === 'run').length, 1);
@@ -121,7 +121,7 @@ for (const reuse of [false, true]) {
           const isolatedTest = isolatedTests[cargo.indexOf(row)];
           const predicate = action === 'list' ? qualificationPredicate
             : isolatedTest ? `package(=cma) and test(=${isolatedTest})` : ordinaryPredicate;
-          const selection = `${predicate} & ${fixturePredicate} & (${requiredPrefixes.map(prefix => `test(${prefix})`).join(' | ')})`;
+          const selection = `${predicate} & ${fixturePredicate} & (${requiredSuiteFilter})`;
           const build = reuse ? ['--binaries-metadata', join(f.metadata, 'binaries-metadata.json'), '--cargo-metadata', join(f.metadata, 'cargo-metadata.json')]
             : [responseReplayTest, sdkReplayTest].includes(isolatedTest) ? ['--locked', '-p', 'cma'] : ['--workspace', '--locked'];
           const budgeted = [rankedProjectionTest, responseReplayTest].includes(isolatedTest);

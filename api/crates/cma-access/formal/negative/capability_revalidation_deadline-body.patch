@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -204,7 +204,7 @@
+ // Rule — Independent authority has no revalidation deadline. Other authority retains the exact supplied deadline.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures capability_revalidation_deadline(independent, deadline, out)))]
+ pub fn revalidation_deadline<T>(independent: bool, deadline: Option<T>) -> Option<T> {
+-    if independent {
++    if !independent {
+         None
+     } else {
+         deadline

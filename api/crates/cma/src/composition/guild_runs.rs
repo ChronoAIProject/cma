@@ -5,7 +5,7 @@ use crate::{
     guild::{GuildAgentDirectory, GuildAnswerScreen},
     store::{MongoSandboxStore, MongoStores},
 };
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::GuildLaunchService,
     work::{GuildRunner, GuildWorkIntake, StoredTurns},
 };
@@ -23,7 +23,7 @@ const INTAKE_PAUSE: Duration = Duration::from_secs(2);
 pub(crate) struct GuildRunWorker(Arc<GuildRunner>);
 
 impl GuildRunWorker {
-    pub(super) fn questions(&self) -> Arc<dyn layer2_core::guild_shares::work::GuildQuestionTool> {
+    pub(super) fn questions(&self) -> Arc<dyn cma_trigger::guild_shares::work::GuildQuestionTool> {
         self.0.clone()
     }
 

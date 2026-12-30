@@ -1,0 +1,5 @@
+--- a/src/client_options_spec.rs
++++ b/src/client_options_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& limits.0 == match maximum { Some(value) => value, None => 64u32 }
++    &&& (maximum is Some ==> maximum == Some(limits.0))

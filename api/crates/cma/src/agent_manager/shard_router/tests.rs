@@ -482,6 +482,66 @@ fn empty_membership_has_no_leader_and_invalid_publication_withdraws() {
     ));
 }
 
+#[test]
+fn publication_refuses_live_protocol_mismatch_before_invalid_identity() {
+    let now = Instant::now();
+    let router = ShardRouter::new("local".into());
+    let mut incompatible = member("");
+    incompatible.protocol = PROTOCOL_VERSION + 1;
+    incompatible.draining = true;
+    assert_eq!(
+        router.replace_membership(&sample(now, 1, 1, vec![incompatible.clone()]), now),
+        Err(OwnershipError::IncompatibleProtocol),
+    );
+    incompatible.expires_at_ms = 1;
+    assert_eq!(
+        router.replace_membership(&sample(now, 2, 2, vec![incompatible]), now),
+        Err(OwnershipError::Invalid(
+            "invalid or duplicate membership identity".into(),
+        )),
+    );
+
+    let mut full = member("local");
+    full.owned_agents = full.max_owned_agents;
+    router
+        .replace_membership(&sample(now, 3, 3, vec![full]), now)
+        .unwrap();
+    let view = router.snapshot(now).unwrap();
+    let scope = view.work_scope().unwrap();
+    assert_eq!(scope.member_instance_id, "local");
+    assert_eq!(scope.protocol, PROTOCOL_VERSION);
+    assert_eq!(scope.buckets.len(), 1024);
+    assert_eq!(scope.placement_revision, 1);
+    assert!(view.is_rank_zero());
+}
+
+#[test]
+fn duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate() {
+    let now = Instant::now();
+    let router = ShardRouter::new("local".into());
+    let original = sample(now, 7, 3, vec![member("local")]);
+    assert!(router.replace_membership(&original, now).unwrap().revised);
+    let prior = router.snapshot(now).unwrap();
+    assert_eq!(
+        router.replace_membership(&sample(now, 7, 3, vec![member("")]), now),
+        Ok(PlacementChange::default()),
+    );
+    assert!(Arc::ptr_eq(&router.snapshot(now).unwrap(), &prior));
+    for (sequence, generation) in [(7, 4), (6, 3), (8, 2)] {
+        assert_eq!(
+            router.replace_membership(&sample(now, sequence, generation, vec![]), now),
+            Err(OwnershipError::Stale),
+        );
+        assert!(Arc::ptr_eq(&router.snapshot(now).unwrap(), &prior));
+    }
+    router.drain();
+    assert_eq!(
+        router.replace_membership(&original, now),
+        Err(OwnershipError::Stale),
+    );
+    assert!(router.snapshot(now).is_none());
+}
+
 fn current_candidate(view: &ShardView) -> ScopedCandidate<u64> {
     ScopedCandidate {
         id: 42,
@@ -575,6 +635,141 @@ fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
     assert!(change.wake_local_lanes);
     let refreshed = router.snapshot(expired_at).unwrap();
     assert!(!refreshed.work_scope().unwrap().accepts(&candidate));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lifecycle_wake_advances_once_per_confirmed_local_generation() {
+    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
+    use tokio::sync::Notify;
+
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let coordinator = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let lifecycle = Arc::new(Notify::new());
+    let (stop, shutdown) = watch::channel(false);
+    let updates = tokio::spawn({
+        let router = router.clone();
+        let coordinator = coordinator.clone();
+        let lifecycle = lifecycle.clone();
+        async move {
+            router
+                .run_membership_updates(&coordinator, &[], Some(&lifecycle), shutdown)
+                .await;
+        }
+    });
+    tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+        .await
+        .unwrap();
+    let first = router.snapshot(Instant::now()).unwrap();
+
+    tokio::time::advance(Duration::from_secs(1)).await;
+    coordinator.maintain().await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+            .await
+            .is_err()
+    );
+    let renewed = router.snapshot(Instant::now()).unwrap();
+    assert_eq!(renewed.routing_generation, first.routing_generation);
+    assert!(renewed.sample_sequence() > first.sample_sequence());
+
+    let _peer = OwnershipCoordinator::register(store, member("b"))
+        .await
+        .unwrap();
+    coordinator.maintain().await.unwrap();
+    tokio::time::timeout(Duration::from_millis(100), lifecycle.notified())
+        .await
+        .unwrap();
+    let changed = router.snapshot(Instant::now()).unwrap();
+    assert!(changed.routing_generation > renewed.routing_generation);
+    stop.send_replace(true);
+    updates.await.unwrap();
+    assert!(router.snapshot(Instant::now()).is_none());
+}
+
+#[test]
+fn unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a")]), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let mut updated = member("a");
+    updated.owned_agents = 3;
+    let fresh = router
+        .replace_membership(&sample(now, 2, 1, vec![updated.clone()]), now)
+        .unwrap();
+    assert_eq!(fresh, PlacementChange::default());
+    let second = router.snapshot(now).unwrap();
+    assert_eq!(second.owner_of(0).unwrap().owned_agents, 3);
+    assert!(Arc::ptr_eq(
+        first.assignments.as_ref().unwrap(),
+        second.assignments.as_ref().unwrap()
+    ));
+
+    let generation = router
+        .replace_membership(&sample(now, 3, 2, vec![updated]), now)
+        .unwrap();
+    assert!(generation.revised);
+    assert!(!generation.wake_local_lanes);
+    let third = router.snapshot(now).unwrap();
+    assert!(Arc::ptr_eq(
+        &second.assigned_buckets,
+        &third.assigned_buckets
+    ));
+
+    assert_eq!(
+        router.replace_membership(&sample(now, 4, 2, vec![member("a"), member("b")]), now),
+        Err(OwnershipError::Invalid(
+            "routing topology changed without a new generation".into()
+        ))
+    );
+    assert!(router.snapshot(now).is_none());
+}
+
+#[test]
+fn snapshot_refresh_requires_the_same_generation_and_a_nonempty_local_assignment() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 4, 2, vec![member("a")]), now)
+        .unwrap();
+    let published = router.snapshot(now).unwrap();
+    for (sequence, generation) in [(3, 2), (5, 1), (5, 3)] {
+        let MembershipUpdate::Confirmed(latest) =
+            sample(now, sequence, generation, vec![member("a")])
+        else {
+            panic!("expected confirmed membership");
+        };
+        assert!(router.snapshot_for(now, Some(&latest)).is_none());
+        assert!(Arc::ptr_eq(&published, &router.snapshot(now).unwrap()));
+    }
+    let MembershipUpdate::Confirmed(latest) = sample(now, 5, 2, vec![member("a")]) else {
+        panic!("expected confirmed membership");
+    };
+    let refreshed = router.snapshot_for(now, Some(&latest)).unwrap();
+    assert_eq!(refreshed.sample_sequence(), 5);
+    assert_eq!(
+        refreshed.placement_revision(),
+        published.placement_revision()
+    );
+    let duplicate = router.snapshot_for(now, Some(&latest)).unwrap();
+    assert!(Arc::ptr_eq(&refreshed, &duplicate));
+
+    let outsider = ShardRouter::new("outside".into());
+    outsider
+        .replace_membership(&sample(now, 4, 2, vec![member("a")]), now)
+        .unwrap();
+    assert!(outsider
+        .snapshot(now)
+        .unwrap()
+        .my_assigned_buckets()
+        .is_empty());
+    assert!(outsider.snapshot_for(now, Some(&latest)).is_none());
+    assert_eq!(outsider.snapshot(now).unwrap().sample_sequence(), 4);
 }
 
 #[test]

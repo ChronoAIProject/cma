@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody_spec.rs
++++ b/src/warm_pool/lease/custody_spec.rs
+@@ -52,3 +52,3 @@
+                 && lease_custody(&held).1 as int - now as int >= 2500;
+-            &&& (result == Err(Refusal::Retired)) == (target.status is Retired)
++            &&& (result == Err(Refusal::Retired)) ==> (target.status is Retired)
+             &&& (result == Err(Refusal::RetirementStarted)) == (target.status is Removing)

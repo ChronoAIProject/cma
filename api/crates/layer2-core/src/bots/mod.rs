@@ -2,14 +2,12 @@
 mod authority;
 pub use authority::{BotDelegation, BotOwnerAuthority, BotOwnership};
 mod control;
-mod creation;
 pub use control::*;
 mod effects;
 mod execution;
 mod model;
 mod profiles;
 mod resolver;
-mod rotation;
 mod validation;
 pub use resolver::*;
 mod service;
@@ -44,11 +42,13 @@ pub enum BotError {
 }
 
 #[cfg(test)]
-mod execution_tests;
-#[cfg(test)]
 mod profile_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 #[cfg(test)]
 mod ownership_tests;

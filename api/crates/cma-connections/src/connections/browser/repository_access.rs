@@ -1,11 +1,8 @@
-use layer1_public::rest::repository_connection_facts::{
-    GitHubConnectionActions, GitHubConnectionFacts, GitHubInventoryFacts, GitHubInventoryStatus,
-    RepositoryAccessProjection,
-};
-use layer2_core::now_rfc3339;
-
 use super::*;
-use crate::github::{GitHubRepositoryNeed, GITHUB_SERVICE};
+use crate::github::{
+    GitHubAssessment, GitHubBindingFacts, GitHubInventoryFacts, GitHubInventoryStatus,
+    GitHubRepositoryNeed, GITHUB_SERVICE,
+};
 use crate::rules::{repository_port, repository_scope, RepositoryScope};
 use serde_json::value::RawValue;
 
@@ -28,8 +25,27 @@ struct RepositoryAccessReport {
     github: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     github_scope_check: Option<Box<RawValue>>,
-    #[serde(flatten)]
-    projection: RepositoryAccessProjection,
+    ux_v1: GitHubConnectionFacts,
+}
+
+#[derive(Serialize)]
+struct GitHubConnectionFacts {
+    target: ConnectionTarget,
+    checked_at: String,
+    inventory: GitHubInventoryFacts,
+    binding: GitHubBindingFacts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assessment: Option<GitHubAssessment>,
+    actions: GitHubConnectionActions,
+}
+
+#[derive(Serialize)]
+struct GitHubConnectionActions {
+    can_preview: bool,
+    can_approve_exact_connection: bool,
+    can_replace_retained_task_connection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manage_url: Option<String>,
 }
 
 // formal: blocked — ConnectionTargets and the repository broker supply target, inventory and exact-connection evidence to the checked scope and approval decisions. Serde emits the resulting facts. | repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
@@ -70,7 +86,7 @@ where
     let github = broker
         .github_connections(&caller.subject, observe_accounts)
         .await;
-    let inventory_checked_at = now_rfc3339();
+    let inventory_checked_at = rfc3339_at(SystemTime::now());
     let scope_evidence = match &scope {
         Some(RepositoryScope::Exact { id, operation }) => Some(
             broker
@@ -82,7 +98,7 @@ where
         }
         None => None,
     };
-    let checked_at = now_rfc3339();
+    let checked_at = rfc3339_at(SystemTime::now());
     let assessment = match scope {
         Some(RepositoryScope::Exact { id, operation }) => scope_evidence
             .as_ref()
@@ -124,21 +140,18 @@ where
         can_approve_exact_connection,
         can_replace_retained_task_connection: false,
         manage_url: github.as_ref().map(|github| github.manage_url().to_owned()),
-        new_connection: None,
     };
     Ok(no_store(RepositoryAccessReport {
         owner: caller.subject.to_string(),
         github: github.map(|inventory| inventory.report()),
         github_scope_check,
-        projection: RepositoryAccessProjection {
-            ux_v1: Some(GitHubConnectionFacts {
-                target: request.target,
-                checked_at,
-                inventory,
-                binding: resolved.binding,
-                assessment,
-                actions,
-            }),
+        ux_v1: GitHubConnectionFacts {
+            target: request.target,
+            checked_at,
+            inventory,
+            binding: resolved.binding,
+            assessment,
+            actions,
         },
     }))
 }

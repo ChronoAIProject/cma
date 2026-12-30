@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -10,3 +10,3 @@
+     let now = now_ms / 1000;
+-    observed <= now && now - observed <= 5 && holds <= maximum
++    observed <= now && now - observed < 5 && holds <= maximum
+ }

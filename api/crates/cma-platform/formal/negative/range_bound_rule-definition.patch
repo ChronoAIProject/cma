@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -204,3 +204,3 @@
+ pub open spec fn range_bound_rule(millis: i64, audit: bool, result: BoundFields) -> bool {
+-    result.millis == millis && result.append_action_max == audit
++    result.millis == millis && (result.append_action_max ==> audit)
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -40,1 +40,1 @@
+-        StopDeleteParent::Dispatch => !invalid_workspace && parent.contains((operation, sandbox@)),
++        StopDeleteParent::Dispatch => !invalid_workspace && (parent.contains((operation, sandbox@)) || operation == AgentControlKind::Delete && sandbox@ == "provisioning"@),

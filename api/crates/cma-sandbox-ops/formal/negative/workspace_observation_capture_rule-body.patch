@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/observation_rules.rs
++++ b/src/workspace_worker/observation_rules.rs
+@@ -55,1 +55,1 @@
+-    if enabled {
++    if !enabled {

@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -89,3 +89,3 @@
+     if removed_subject {
+-        (deleted_author.to_owned(), String::new())
++        (deleted_author.to_owned(), body)
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules.rs
++++ b/src/nyxid/github/choices_rules.rs
+@@ -19,3 +19,3 @@
+ pub fn github_choice_matches(catalog: &str, actual: Option<&str>, allowed: bool) -> bool {
+-    allowed && actual == Some(catalog)
++    allowed
+ }

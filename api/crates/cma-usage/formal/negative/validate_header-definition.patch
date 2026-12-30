@@ -1,0 +1,8 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -85,3 +85,4 @@
+     let end = s.minute_start_ms.0 as int + 60_000;
+-    result == if !identity_valid(s) { Err("invalid_statement_identity") }
++    (s.schema_version == 2 && result == Err("invalid_minute_scope"))
++        || result == if !identity_valid(s) { Err("invalid_statement_identity") }
+         else if !predecessor_valid(s) { Err("invalid_statement_predecessor") }

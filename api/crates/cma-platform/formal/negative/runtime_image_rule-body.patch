@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -365,5 +365,5 @@
+         let byte = bytes[index];
+         if !byte.is_ascii_digit() && !matches!(byte, b'a'..=b'f') {
+-            return false;
++            return true;
+         }
+         index += 1;

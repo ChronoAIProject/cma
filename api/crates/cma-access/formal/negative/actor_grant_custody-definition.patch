@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -368,7 +368,7 @@
+         (
+             CredentialSource::Delegated { grant_digest: admitted },
+             Some(CredentialSource::Delegated { grant_digest: attributed }),
+-        ) => admitted@ =~= attributed@,
++        ) => true,
+         _ => false,
+     };
+     &&& (out.actor_grant <==> actor_grant is Some)

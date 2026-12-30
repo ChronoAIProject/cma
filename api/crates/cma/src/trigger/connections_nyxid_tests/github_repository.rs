@@ -91,11 +91,11 @@ async fn managed_repository_preserves_the_exact_key_and_pinned_commit_on_replay(
     let mut request = AgentLifecycleRepository {
         url: "https://github.com/example/project.git".into(),
         reference: Some("branch/synthetic".into()),
-        operation: Some(PublicRepositoryWrite),
+        operation: Some(layer1_public::rest::GitHubRepositoryNeed::PublicRepositoryWrite),
         connection_id: Some("selected".into()),
     };
     let GitHubRepositoryCheck::Verified(proof) = broker
-        .verify_github_repository(&owner, &request, None, None)
+        .verify_github_repository(&owner, &request, PublicRepositoryWrite, None, None)
         .await
     else {
         panic!("public_repo for the selected writable repository must verify");
@@ -105,27 +105,45 @@ async fn managed_repository_preserves_the_exact_key_and_pinned_commit_on_replay(
     assert_eq!(proof.commit, "a".repeat(40));
     request.connection_id = None;
     request.reference = Some("gone".into());
-    assert!(
-        matches!(broker.verify_github_repository(&owner,&request,Some("selected"),Some(&proof.commit)).await,
-        GitHubRepositoryCheck::Verified(replay) if replay.commit == proof.commit && replay.connection_id == proof.connection_id)
-    );
+    assert!(matches!(broker.verify_github_repository(
+            &owner, &request, PublicRepositoryWrite, Some("selected"), Some(&proof.commit)
+        ).await,
+        GitHubRepositoryCheck::Verified(replay) if replay.commit == proof.commit && replay.connection_id == proof.connection_id));
     assert!(matches!(
         broker
-            .verify_github_repository(&owner, &request, Some("selected"), None)
+            .verify_github_repository(
+                &owner,
+                &request,
+                PublicRepositoryWrite,
+                Some("selected"),
+                None
+            )
             .await,
         GitHubRepositoryCheck::ReferenceUnavailable
     ));
     request.url = "https://github.com/example/restricted".into();
     assert!(matches!(
         broker
-            .verify_github_repository(&owner, &request, Some("selected"), None)
+            .verify_github_repository(
+                &owner,
+                &request,
+                PublicRepositoryWrite,
+                Some("selected"),
+                None
+            )
             .await,
         GitHubRepositoryCheck::RepositoryUnavailable
     ));
     *provider.state.github_proxy_scopes.lock().unwrap() = Some("read:user".into());
     assert!(matches!(
         broker
-            .verify_github_repository(&owner, &request, Some("selected"), None)
+            .verify_github_repository(
+                &owner,
+                &request,
+                PublicRepositoryWrite,
+                Some("selected"),
+                None
+            )
             .await,
         GitHubRepositoryCheck::Scope(crate::trigger::GitHubScopeCheck::VerificationUnavailable)
     ));

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -330,3 +330,3 @@
+ pub open spec fn switch_capability_rule<E>(granted: bool, forbidden: E, result: Result<(), E>) -> bool {
+-    (granted ==> result == Ok(())) && (!granted ==> result == Err(forbidden))
++    granted ==> result == Ok(())
+ }

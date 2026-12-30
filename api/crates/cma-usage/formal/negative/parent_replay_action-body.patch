@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification.rs
++++ b/src/budget/parent_certification.rs
+@@ -249,3 +249,3 @@
+         (Some(parent), Some(producer))
+-            if same_receipt_binding(parent, binding) && same_receipt_binding(producer, parent) =>
++            if same_receipt_binding(parent, binding) =>
+         {

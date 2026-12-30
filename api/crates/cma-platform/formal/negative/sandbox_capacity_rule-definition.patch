@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -331,3 +331,3 @@
+         Some(SandboxCapacityRefusal::Cpu) => !cpu,
+-        Some(SandboxCapacityRefusal::Memory) => cpu && !memory,
++        Some(SandboxCapacityRefusal::Memory) => !memory,
+         Some(SandboxCapacityRefusal::RuntimeImage) => cpu && memory && !capacity.image_valid,

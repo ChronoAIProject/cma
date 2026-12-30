@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -91,3 +91,3 @@
+         && match expected {
+-            Some(route) => received.len() == 1 && route == received[0].as_str(),
++            Some(_) => received.len() == 1,
+             None => received.is_empty(),

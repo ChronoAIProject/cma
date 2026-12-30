@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -19,3 +19,3 @@
+         MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+-    ) && matches!(phase, OpExecPhase::Executing)
++    ) && matches!(phase, OpExecPhase::Executing | OpExecPhase::FencingRollback)
+ }

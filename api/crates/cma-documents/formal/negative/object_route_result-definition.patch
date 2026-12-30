@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -53,5 +53,5 @@
+     &&& match (write, result) {
+         (Some((g, f)), ObjectRoute::Upload { fenced, generation, recreate }) => {
+-            fenced == f && generation == g && recreate == (g > 1)
++            fenced == f && generation == g
+         },
+         (None, _) => true,

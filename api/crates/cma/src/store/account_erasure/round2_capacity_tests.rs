@@ -94,7 +94,7 @@ async fn large_organization_descendants_never_enter_the_personal_cache() {
         crate::store::resource_access::records::policy_document(&policy).unwrap(),
     )
     .await;
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),
@@ -272,7 +272,7 @@ async fn capacity_rejection_keeps_the_real_erasure_cursor_bounded_before_effects
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn corrupt_activity_page_boundary_is_attributed_to_its_actor() {
     let db = database().await;
-    let store = crate::store::activity::MongoActivityStore::open(
+    let store = crate::store::activity::open(
         db.client(),
         db.name(),
         std::time::Duration::from_secs(86400),

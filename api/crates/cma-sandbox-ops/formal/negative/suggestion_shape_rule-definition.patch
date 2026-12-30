@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -146,3 +146,3 @@
+     let output_text = kind.is_some() && kind.unwrap()@ == "output_text"@;
+-    result == (!unknown_kind && messages == 1 && assistant && contents == 1 && output_text
++    result == (!unknown_kind && (messages == 1 || (messages == 2 && result)) && assistant && contents == 1 && output_text
+         && text_bytes.is_some() && text_bytes.unwrap() <= 4096)

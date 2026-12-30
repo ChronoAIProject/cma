@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -276,3 +276,3 @@
+     let wrong_agent = resolved_agent is Some && resolved_agent->0@ != agent@;
+-    !result == (foreign || wrong_agent)
++    (expected.launch_id@ == actual.launch_id@) ==> (!result == (foreign || wrong_agent))
+ }

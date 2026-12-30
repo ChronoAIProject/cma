@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn receipt_lookup_rule(owner: &str, stored: &str, active: bool, active_only: bool, result: bool) -> bool {
+-    !result <==> owner@ != stored@ || (active_only && !active)
++    (!active && !active_only) || (!result <==> owner@ != stored@ || (active_only && !active))
+ }

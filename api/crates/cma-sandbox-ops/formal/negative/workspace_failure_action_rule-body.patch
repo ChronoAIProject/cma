@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules.rs
++++ b/src/workspace_worker/workspace_settlement_rules.rs
+@@ -18,1 +18,1 @@
+-        (false, _) => WorkspaceFailureAction::Settle,
++        (false, _) => WorkspaceFailureAction::WaitForCustody,

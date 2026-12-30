@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -429,7 +429,7 @@
+     while index < subjects.len() && !same_subject(&subjects[index], subject) {
+         index += 1;
+     }
+-    index < subjects.len()
++    false
+ }
+
+ // Rule — A current home-edit share must still be a live ViewWrite link at

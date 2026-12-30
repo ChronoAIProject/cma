@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::{
     profiles::{
         AgentProfileStore, InMemoryProfileStore, ProfileCapacityBounds, SandboxProfileStore,
@@ -50,7 +51,7 @@ async fn materialization_is_deterministic_and_links_private_revisions() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let owner = SubjectId::new("trigger-owner");
@@ -138,7 +139,7 @@ async fn changed_capacity_materializes_new_snapshots_and_retains_existing_target
             store.clone(),
             bounds(),
             capacity,
-            Arc::new([] as [String; 0]),
+            Arc::new(PublicValueTestScanner([])),
             Arc::new(AuthorizedImageResolver),
         )
     };
@@ -182,7 +183,7 @@ async fn changed_inline_content_and_owner_get_distinct_snapshots() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let owner = SubjectId::new("trigger-owner");
@@ -222,7 +223,7 @@ async fn invalid_inline_payload_is_rejected_before_profile_creation() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let mut invalid = target();
@@ -273,7 +274,7 @@ async fn image_authority_is_required_before_creating_private_profiles() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     for credential in [None, Some("unauthorized-caller")] {
@@ -318,7 +319,7 @@ async fn image_manager_reference_replaces_supplied_or_missing_digest() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let mut supplied = target();
@@ -360,7 +361,7 @@ async fn managed_machine_refuses_a_missing_release_and_never_uses_an_image_pin()
         Arc::new(InMemoryProfileStore::default()),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let owner = SubjectId::new("trigger-owner");
@@ -392,7 +393,7 @@ async fn system_default_image_does_not_require_image_manager_authority() {
         store.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(AuthorizedImageResolver),
     );
     let mut source = target();

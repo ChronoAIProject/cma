@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn request_exclusion_rule(route: &str, lookup: &str, result: bool) -> bool {
+-    result == set!["/livez"@, "/ready"@, "/readyz"@, lookup@, "/api/v1/account/deletion"@].contains(route@)
++    result ==> set!["/livez"@, "/ready"@, "/readyz"@, lookup@, "/api/v1/account/deletion"@].contains(route@)
+ }

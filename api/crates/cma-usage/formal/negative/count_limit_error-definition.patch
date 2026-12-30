@@ -1,0 +1,9 @@
+--- a/src/limits_spec.rs
++++ b/src/limits_spec.rs
+@@ -21,5 +21,5 @@
+         Err(cma_types::CoreError::InvalidRequest(message)) =>
+             count_limit_rule(maximum, None)
+-                && message@ == "a configured count limit must be greater than zero"@,
++                ,
+         _ => false,
+     }

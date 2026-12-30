@@ -1,0 +1,11 @@
+--- a/src/backup_retention.rs
++++ b/src/backup_retention.rs
+@@ -45,7 +45,7 @@
+         AdmitDeletion
+     } else if matches!(catalog, OrphanCatalogStatus::Recorded) {
+         Catalogued
+-    } else if complete_evidence {
++    } else if !complete_evidence {
+         ImportByCreationTime
+     } else {
+         AwaitEvidence

@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -69,3 +69,3 @@
+     match observed {
+-        Some(value) => ParentFence::Equals(value),
++        Some(_) => ParentFence::Absent,
+         None => ParentFence::Absent,

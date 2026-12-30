@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -33,1 +33,1 @@
+-        && (facts.workspace_ready || facts.settle_stop && facts.workspace_removing)
++        && (facts.workspace_ready || facts.workspace_removing)

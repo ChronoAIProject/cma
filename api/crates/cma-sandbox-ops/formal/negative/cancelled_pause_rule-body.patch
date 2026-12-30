@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/pause_rules.rs
++++ b/src/worker/lifecycle/pause_rules.rs
+@@ -70,1 +69,0 @@
+-        && observed.boot_id == Some(target.boot_id)

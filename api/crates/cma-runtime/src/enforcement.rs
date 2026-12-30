@@ -139,22 +139,25 @@ pub fn response_release(pending_len: usize, credential_len: usize, ended: bool) 
 }
 
 /// Cross-boot recovery must move to a strictly newer fence and a live receiver.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_reexecution_rule(sandbox, action@, accepted, current, prior@, next@, boot_changed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_reexecution_rule(sandbox, action@, accepted, current, prior, next, result)))]
 pub fn allow_receiver_reexecution(
     sandbox: bool,
     action: &[u8],
     accepted: u64,
     current: u64,
-    prior: &[u8],
-    next: &[u8],
-    boot_changed: bool,
+    prior: (&[u8], Option<&str>),
+    next: (&[u8], Option<&str>),
 ) -> bool {
-    sandbox
-        && accepted > current
-        && boot_changed
+    if !sandbox || accepted <= current {
+        return false;
+    }
+    let (Some(prior_boot), Some(next_boot)) = (prior.1, next.1) else {
+        return false;
+    };
+    !exact_bytes(prior_boot.as_bytes(), next_boot.as_bytes())
         && ((action.len() == 9 && bytes_at(action, b"bootstrap", 0))
             || (action.len() == 24 && bytes_at(action, b"restore_and_reopen_batch", 0)))
-        && generation_at_least(next, prior)
+        && generation_at_least(next.0, prior.0)
 }
 
 /// SQLite stores receiver generations as byte strings ordered lexicographically.
@@ -203,6 +206,38 @@ pub fn rebind_state(state: i64) -> Option<i64> {
         1 => Some(1),
         _ => Some(0),
     }
+}
+
+/// The replacement receiver gets a fresh row at the existing admission key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverUpdate<'a> {
+    pub scope: &'a str,
+    pub operation: &'a str,
+    pub generation: &'a [u8],
+    pub boot_id: Option<&'a str>,
+    pub state: i64,
+    pub terminal_rank: Option<i64>,
+    pub outcome: Option<&'a [u8]>,
+}
+
+/// An indeterminate effect stays with its receiver until it is reconciled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_update_rule(scope, operation, binding, state, result)))]
+pub fn receiver_update<'a>(
+    scope: &'a str,
+    operation: &'a str,
+    binding: (&'a [u8], Option<&'a str>),
+    state: i64,
+) -> Option<ReceiverUpdate<'a>> {
+    let state = rebind_state(state)?;
+    Some(ReceiverUpdate {
+        scope,
+        operation,
+        generation: binding.0,
+        boot_id: binding.1,
+        state,
+        terminal_rank: None,
+        outcome: None,
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -756,4 +791,65 @@ pub fn bootstrap_receipt_valid(
         && lower_hex(request, 64)
         && lower_hex(restore, 64)
         && inherited
+}
+
+/// A denied reservation returns its exact storage refusal and no executable write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_reserve_rule(update, reserve, result)))]
+pub fn reserve_receiver<'a, E>(
+    update: ReceiverUpdate<'a>,
+    reserve: Result<(), E>,
+) -> Result<ReceiverUpdate<'a>, E> {
+    match reserve {
+        Ok(()) => Ok(update),
+        Err(reason) => Err(reason),
+    }
+}
+
+/// Custody and ordinary access bits of an observed filesystem object.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FileSecurity {
+    pub device: i128,
+    pub inode: u64,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u64,
+}
+
+/// A reopened descriptor must still identify the same object and policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_security_rule(before, after, result)))]
+pub fn same_file_security(before: FileSecurity, after: FileSecurity) -> bool {
+    before.device == after.device
+        && before.inode == after.inode
+        && before.uid == after.uid
+        && before.gid == after.gid
+        && before.mode == after.mode
+}
+
+/// Identity and change indicators from a regular file's stat snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FileObservation {
+    pub security: FileSecurity,
+    pub links: u128,
+    pub size: i64,
+    pub modified: (i64, i64),
+    pub changed: (i64, i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_observation_rule(before, after, result)))]
+pub fn same_file_observation(before: FileObservation, after: FileObservation) -> bool {
+    same_file_security(before.security, after.security)
+        && before.links == after.links
+        && before.size == after.size
+        && before.modified.0 == after.modified.0
+        && before.modified.1 == after.modified.1
+        && before.changed.0 == after.changed.0
+        && before.changed.1 == after.changed.1
+}
+
+/// The xattr query must fail with the platform's ENODATA.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acl_absence_rule(size, errno, enodata, result)))]
+pub fn acl_absent(size: isize, errno: Option<i32>, enodata: i32) -> bool {
+    size < 0 && errno == Some(enodata)
 }

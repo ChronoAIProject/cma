@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody.rs
++++ b/src/warm_pool/lease/custody.rs
+@@ -69,3 +69,3 @@
+         Some(value) => value,
+-        None if now_ms < 0 => i64::MAX,
++        None if now_ms < 0 => i64::MIN,
+         None => i64::MIN,

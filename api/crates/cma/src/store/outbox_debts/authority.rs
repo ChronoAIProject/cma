@@ -6,6 +6,9 @@
 //! references the same connection.
 
 use super::*;
+use cma_sandbox_ops::outbox_authority_rules::{
+    channel_route_identity, outbox_checkpoint_action, outbox_home_fenced, CleanupCheckpointAction,
+};
 
 use futures_util::StreamExt as _;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -14,7 +17,6 @@ use mongodb::bson;
 /// Sandbox states that can never allocate or adopt a home again.
 /// `SandboxStatus::transition` admits no edge from them back to a provisioning
 /// or running state, so the fence lasts after the read.
-const FENCED_SANDBOX_STATUSES: [&str; 3] = ["failed", "retiring", "retired"];
 const CHECKPOINTS: &str = "home_cleanup_checkpoints";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,13 +52,11 @@ impl OutboxDebtStore {
         else {
             return Ok(HomeAllocationFence::Missing);
         };
-        Ok(
-            if FENCED_SANDBOX_STATUSES.contains(&string(&row, "status")?) {
-                HomeAllocationFence::Fenced
-            } else {
-                HomeAllocationFence::Open
-            },
-        )
+        Ok(if outbox_home_fenced(string(&row, "status")?) {
+            HomeAllocationFence::Fenced
+        } else {
+            HomeAllocationFence::Open
+        })
     }
 
     /// Keep the first durable cleanup plan for an effect across lost replies and
@@ -75,13 +75,21 @@ impl OutboxDebtStore {
             return Ok(CleanupCheckpoint::ClaimLost);
         };
         let stored = stored_checkpoint(&row, effect)?;
-        if let Some(stored) = &stored {
-            if stored != prior {
-                return Ok(CleanupCheckpoint::Durable(Box::new(stored.clone())));
+        let action = outbox_checkpoint_action(
+            stored
+                .as_ref()
+                .map(|stored| (stored == prior, stored == observed)),
+        );
+        match action {
+            CleanupCheckpointAction::RetainStored => {
+                return Ok(CleanupCheckpoint::Durable(Box::new(
+                    stored.expect("stored checkpoint"),
+                )));
             }
-            if stored == observed {
+            CleanupCheckpointAction::RetainObserved => {
                 return Ok(CleanupCheckpoint::Durable(Box::new(observed.clone())));
             }
+            CleanupCheckpointAction::Insert | CleanupCheckpointAction::Replace => (),
         }
         let plan = encode(observed)?;
         let mut filter = claimed;
@@ -221,12 +229,13 @@ impl ChannelRouteStore {
             .channel
             .as_ref()
             .ok_or(WriterError::Invalid("stored Bot channel"))?;
-        if row.get_str("owner").ok() != Some(owner.as_str())
-            || bot.owner != *owner
-            || bot.request.connection_ref.as_deref() != Some(target.connection_ref.as_str())
-            || channel.channel_id != target.channel_id
-            || channel.binding_id != target.binding_id
-        {
+        if !channel_route_identity(
+            row.get_str("owner").ok() == Some(owner.as_str()),
+            bot.owner == *owner,
+            bot.request.connection_ref.as_deref() == Some(target.connection_ref.as_str()),
+            channel.channel_id == target.channel_id,
+            channel.binding_id == target.binding_id,
+        ) {
             return Err(WriterError::Invalid("stored channel route identity"));
         }
         let current = UnbindTarget {

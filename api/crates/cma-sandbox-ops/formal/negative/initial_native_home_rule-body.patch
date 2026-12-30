@@ -1,0 +1,4 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -39,1 +38,0 @@
+-        && facts.credential_generation == 0

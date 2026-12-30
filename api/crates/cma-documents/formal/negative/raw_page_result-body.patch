@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2088,3 +2088,3 @@
+         None => Ok(None),
+-        Some(index) => Ok(Some(ids[index])),
++        Some(index) => Ok(Some(ids[0])),
+     }

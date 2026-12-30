@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1132,3 +1132,3 @@
+         && (owner@ == caller@ || comments[i].author_subject@ == caller@);
+-    result == if allowed { Ok(()) } else { Err(DocumentError::NotFound) }
++    result == if allowed || comments.len() == 0 { Ok(()) } else { Err(DocumentError::NotFound) }
+ }

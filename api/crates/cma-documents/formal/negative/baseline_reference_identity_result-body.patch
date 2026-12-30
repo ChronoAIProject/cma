@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -69,5 +69,5 @@
+     encoded_id: Option<&str>,
+ ) -> Result<(), DocumentError> {
+-    if encoded_owner == Some(owner) && encoded_id == Some(id) {
++    if encoded_id == Some(id) {
+         Ok(())
+     } else {

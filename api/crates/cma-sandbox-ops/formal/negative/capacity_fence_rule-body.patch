@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules.rs
++++ b/src/agent_worker/capacity_rules.rs
+@@ -33,1 +33,1 @@
+-    next_agent >= next_work && writer.checked_add(1) == Some(next_agent)
++    next_agent >= next_work && writer <= next_agent

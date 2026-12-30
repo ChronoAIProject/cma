@@ -480,3 +480,72 @@ async fn receiver_reexecution_keeps_256_distinct_terminal_receipts_across_rank_g
         .unwrap();
     assert_eq!(count, 256);
 }
+
+#[test]
+fn receiver_update_clears_terminal_evidence_after_reservation() {
+    use rusqlite::{params, Connection};
+
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("schema.sql")).unwrap();
+    db.execute(
+        "INSERT INTO mutation_scopes(scope,current_fence) VALUES('scope',?)",
+        [1_u64.to_be_bytes()],
+    )
+    .unwrap();
+    let old = "a".repeat(32);
+    let next = "b".repeat(32);
+    let target = "1".repeat(64);
+    let neighbor = "2".repeat(64);
+    for (rank, operation) in [(1, &target), (2, &neighbor)] {
+        db.execute(
+            "INSERT INTO mutation_receipts
+             (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,
+              generation,boot_id,admission_rank,descendants,state,terminal_rank,outcome)
+             VALUES ('scope',?,'bootstrap',?,zeroblob(32),0,0,?,?,?,0,3,?,X'0102')",
+            params![
+                operation,
+                1_u64.to_be_bytes(),
+                5_u64.to_be_bytes(),
+                old,
+                rank,
+                rank
+            ],
+        )
+        .unwrap();
+    }
+    let receipt = |operation: &str| {
+        db.query_row(
+            "SELECT generation,boot_id,state,terminal_rank,outcome FROM mutation_receipts
+             WHERE scope='scope' AND operation=?",
+            [operation],
+            |row| {
+                Ok((
+                    row.get::<_, Vec<u8>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<Vec<u8>>>(4)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    let prior = receipt(&target);
+    let other = receipt(&neighbor);
+    let generation = 6_u64.to_be_bytes();
+    let binding = (generation.as_slice(), Some(next.as_str()));
+    let refused =
+        fence::rebind_receiver(&db, "scope", &target, binding, 3, || Err(storage_error()));
+    assert_eq!(refused.unwrap_err().code, "mutation_ledger_storage_hold");
+    assert_eq!(receipt(&target), prior);
+    let mut reserved = false;
+    fence::rebind_receiver(&db, "scope", &target, binding, 3, || {
+        assert_eq!(receipt(&target), prior);
+        reserved = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(reserved);
+    assert_eq!(receipt(&target), (generation.to_vec(), next, 0, None, None));
+    assert_eq!(receipt(&neighbor), other);
+}

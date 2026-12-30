@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -393,3 +393,3 @@
+     ))]
+-    while index < present.len() {
++    while index < present.len() - 1 {
+         if present[index] {

@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn claim_protection_rule(sandbox: bool, volume: bool, claim: bool, result: bool) -> bool {
+-    !result == (!sandbox && !volume && !claim)
++    (!result == (!sandbox && !volume && !claim)) || (!sandbox && volume && !claim && !result)
+ }

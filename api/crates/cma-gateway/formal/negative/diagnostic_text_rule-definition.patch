@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn diagnostic_text_rule(text: &str, maximum: usize, result: bool) -> bool {
+-    result == (1 <= text.spec_bytes().len() <= maximum && !super::target_text::has_control(text@))
++    result == (1 <= text.spec_bytes().len() <= maximum)
+ }

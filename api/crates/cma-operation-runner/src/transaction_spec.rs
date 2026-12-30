@@ -19,7 +19,7 @@ pub closed spec fn permitted_parent_revision(parent: &ParentPermit) -> u64 {
 }
 
 pub open spec fn parent_permit_result(
-    parent: ParentSnapshot, revision: u64, result: Option<ParentPermit>,
+    parent: ParentSnapshot<'_>, revision: u64, result: Option<ParentPermit>,
 ) -> bool {
     (result is Some <==> parent_result(parent, true))
         && (result is Some ==> permitted_parent_revision(&result->Some_0) == revision)

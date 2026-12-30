@@ -1,3 +1,4 @@
+use cma_runtime::admission::{journal_replay, journal_subject, JournalKey};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,22 +41,43 @@ pub(crate) struct Operation {
     pub subject: Subject,
 }
 
+// formal: blocked — Borrow the Serde subject fields and observe the wire request digest calculation. | journal_subject_contract
+fn skill(subject: &Subject) -> Option<(&[u8], bool)> {
+    match subject {
+        Subject::InstallAgentSkill { request } => Some((
+            request.request_sha256.as_bytes(),
+            request.has_valid_sha256(),
+        )),
+        _ => None,
+    }
+}
+
 impl PartialEq for Operation {
+    // formal: blocked — Project the tagged wire subject and its native equality into the checked journal key. | journal_replay_contract
     fn eq(&self, other: &Self) -> bool {
-        self.operation_id == other.operation_id
-            && self.request_sha256 == other.request_sha256
-            && self.payload_sha256 == other.payload_sha256
-            && match (&self.subject, &other.subject) {
-                (
-                    Subject::InstallAgentSkill { request: a },
-                    Subject::InstallAgentSkill { request: b },
-                ) => {
-                    a.has_valid_sha256()
-                        && b.has_valid_sha256()
-                        && a.request_sha256 == b.request_sha256
-                }
-                (a, b) => a == b,
-            }
+        let same_fields = journal_replay(
+            JournalKey::Mutation(
+                self.operation_id.as_bytes(),
+                self.request_sha256.as_bytes(),
+                self.payload_sha256.as_bytes(),
+            ),
+            JournalKey::Mutation(
+                other.operation_id.as_bytes(),
+                other.request_sha256.as_bytes(),
+                other.payload_sha256.as_bytes(),
+            ),
+            true,
+        );
+        if !same_fields {
+            return false;
+        }
+        let disk = skill(&self.subject);
+        let incoming = skill(&other.subject);
+        journal_subject(
+            disk.is_none() && self.subject == other.subject,
+            disk,
+            incoming,
+        )
     }
 }
 

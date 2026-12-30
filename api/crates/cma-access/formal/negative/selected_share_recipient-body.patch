@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -647,7 +647,7 @@
+ ) -> ShareRecipient<T> {
+     match link {
+         Some((true, organization)) => ShareRecipient::Link { organization },
+-        Some((false, _)) => ShareRecipient::Unaccepted,
++        Some((false, organization)) => ShareRecipient::Link { organization },
+         None => ShareRecipient::Organization(legacy_organization),
+     }
+ }

@@ -2,13 +2,34 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod access_audit;
+mod access_services;
+pub mod account_deletion;
 pub mod admission;
+pub mod agent_access;
+pub mod backup_retention;
+pub mod capacity_recovery;
+pub mod command_ledger;
+pub mod command_parent;
+mod credential_prerequisite_error;
 mod error;
 mod execution_phase;
+pub mod first_message_shape;
+pub mod home_backup;
 pub mod lease;
 pub mod ownership;
+pub mod pause;
 pub mod placement;
+pub mod readiness;
+mod repository_credential_requirement;
+pub mod share_change;
 pub mod status;
 
+pub use access_services::validate_access_services;
+pub use credential_prerequisite_error::SandboxCredentialPrerequisiteError;
 pub use error::SandboxModelError;
 pub use execution_phase::OpExecPhase;
+pub use repository_credential_requirement::RepositoryCredentialRequirement;
+
+#[cfg(verus_keep_ghost)]
+include!("lib_spec.rs");

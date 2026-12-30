@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn revive_replacement_refuses_missing_identity_and_agent_slot_authority() {
+    let (mut ctx, _) = prepared();
+    ctx.lease = ActiveOpLease::successor(
+        Some(&ctx.lease),
+        "allocation-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "manager".into(),
+        1_000,
+    )
+    .unwrap();
+    ctx.runtime_generation = 2;
+    assert!(matches!(
+        ctx.quiescence_target,
+        QuiescenceTarget::Allocation { .. }
+    ));
+    assert!(ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+    for (runtime, boot, home) in [
+        ("", REPLACEMENT_BOOT, "home"),
+        ("runtime", "", "home"),
+        ("runtime", REPLACEMENT_BOOT, ""),
+    ] {
+        assert!(!ReceiverTarget::matches_revive_replacement(
+            &ctx, runtime, boot, home
+        ));
+    }
+    ctx.runtime_generation = 0;
+    assert!(!ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+    ctx.runtime_generation = 2;
+    ctx.quiescence_target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: ORIGINAL_BOOT.into(),
+        slot: "slot".into(),
+        authority_fence: 1,
+    };
+    assert!(!ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+}
+
+#[test]
 fn suspended_revive_requires_the_fresh_boot_on_the_retained_home() {
     let (mut ctx, parent) = prepared();
     let home = parent
@@ -125,6 +178,21 @@ fn idle_reopen_matches_the_admitted_boot_and_current_home() {
     assert_eq!(target.epoch, ctx.owner_epoch);
     assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
     assert_eq!(target.runtime.home_identity, receipt.proof.home_identity);
+    receipt.accepted.operation_id = "different-reopen".into();
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    receipt.accepted.operation_id = ctx.lease.op_id.clone();
+
+    let mut different_lease = ctx.lease.clone();
+    different_lease.lease_until_ms += 1;
+    parent.hydrate_operation_lease(Some(different_lease));
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+
+    receipt.proof.expected_runtime.provision_generation = Some(ctx.runtime_generation + 1);
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
+    receipt.proof.expected_runtime.provision_generation = Some(ctx.runtime_generation);
+    assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_some());
+
     receipt.proof.observed_boot = REPLACEMENT_BOOT.into();
     assert!(ReceiverTarget::idle_reopen(&ctx, &parent, &receipt).is_none());
     parent.runtime = None;

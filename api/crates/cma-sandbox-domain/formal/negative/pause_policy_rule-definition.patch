@@ -1,0 +1,7 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -59,3 +59,3 @@
+     let elapsed = now.unwrap() as int >= until;
+-    if !current { r == Some(PolicyRefusal::Changed) }
++    if !current { r == Some(PolicyRefusal::Changed) || r.is_none() }
+     else if now.is_none() { r == Some(PolicyRefusal::InvalidTime) }

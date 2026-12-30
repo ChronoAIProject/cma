@@ -1,0 +1,10 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -55,6 +55,5 @@
+     let fits = document_total <= u64::MAX && byte_total <= u64::MAX && object_total <= u64::MAX;
+     &&& (result is Ok) == fits
+-    &&& (result is Ok) ==> result->Ok_0@[0] as int == document_total
+-        && result->Ok_0@[1] as int == byte_total && result->Ok_0@[2] as int == object_total
++    &&& (result is Ok) ==> result->Ok_0@[1] as int == byte_total && result->Ok_0@[2] as int == object_total
+     &&& !fits ==> result == Err(DocumentError::Capacity)
+ }

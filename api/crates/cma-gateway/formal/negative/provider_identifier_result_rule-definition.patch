@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn provider_identifier_result_rule<E>(id: &str, error: E, result: Result<(), E>) -> bool {
+-    if valid_identifier_text(id@) { result == Ok(()) } else { result == Err(error) }
++    if valid_identifier_text(id@) { result == Ok(()) } else { result is Err }
+ }

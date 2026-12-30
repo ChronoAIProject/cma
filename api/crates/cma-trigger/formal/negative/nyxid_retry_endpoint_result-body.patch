@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1438,3 +1438,3 @@
+     if !get {
+-        return None;
++        return Some("user_services");
+     }

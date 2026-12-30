@@ -1,0 +1,223 @@
+//! Decisions over errors observed during command execution and preparation.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("failure_policy_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandRefusal<B> {
+    Budget(B),
+    SessionCapacity,
+    CredentialSetup,
+    Connections,
+    AuthorityRevoked,
+    AgentUnavailable,
+    TargetTurnChanged,
+    ExecutionFailed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum OperationFailure<B> {
+    AttachmentUnavailable,
+    Budget(B),
+    CapacityUnavailable,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    Forbidden,
+    MissingAgent,
+    StatusConflict { live: bool },
+    StaleTarget,
+    InvalidOperation,
+    Temporary,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptFailure<B> {
+    Retry,
+    RetryAttachment,
+    Reject(CommandRefusal<B>),
+}
+
+// Rule — Refuse permanent operation errors with the exact reason and retry only transient failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_failure_rule(&observed, &result)))]
+pub fn operation_failure<B: Copy>(observed: OperationFailure<B>) -> AttemptFailure<B> {
+    use CommandRefusal as Refusal;
+    let rejection = match observed {
+        OperationFailure::AttachmentUnavailable => return AttemptFailure::RetryAttachment,
+        OperationFailure::Budget(reason) => Refusal::Budget(reason),
+        OperationFailure::CapacityUnavailable => Refusal::SessionCapacity,
+        OperationFailure::CredentialSetupRequired => Refusal::CredentialSetup,
+        OperationFailure::ConnectionsRequired => Refusal::Connections,
+        OperationFailure::Forbidden => Refusal::AuthorityRevoked,
+        OperationFailure::MissingAgent | OperationFailure::StatusConflict { live: false } => {
+            Refusal::AgentUnavailable
+        }
+        OperationFailure::StaleTarget => Refusal::TargetTurnChanged,
+        OperationFailure::InvalidOperation => Refusal::ExecutionFailed,
+        OperationFailure::Temporary | OperationFailure::StatusConflict { live: true } => {
+            return AttemptFailure::Retry
+        }
+    };
+    AttemptFailure::Reject(rejection)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CustodyFailure {
+    Revoked,
+    Unavailable,
+    RenewalRequired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityFailurePlan {
+    Retry,
+    AgentUnavailable,
+    AuthorityRevoked,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AuthorityFailure {
+    Custody(CustodyFailure),
+    AccessTargetMissing,
+    StoreTargetMissing,
+    AccessRevalidationRequired,
+    AccessDenied,
+    DependencyUnavailable,
+}
+
+// Rule — Unavailable or renewable authority retries, a missing target refuses, and revoked custody refuses independently of access.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_failure_rule(observed, result)))]
+pub fn authority_failure(observed: AuthorityFailure) -> AuthorityFailurePlan {
+    match observed {
+        AuthorityFailure::AccessTargetMissing | AuthorityFailure::StoreTargetMissing => {
+            AuthorityFailurePlan::AgentUnavailable
+        }
+        AuthorityFailure::AccessDenied | AuthorityFailure::Custody(CustodyFailure::Revoked) => {
+            AuthorityFailurePlan::AuthorityRevoked
+        }
+        _ => AuthorityFailurePlan::Retry,
+    }
+}
+
+// Rule — Preserve the exact diagnostic tag of the custody observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures custody_label_rule(observed, result)))]
+pub fn custody_label(observed: CustodyFailure) -> &'static str {
+    match observed {
+        CustodyFailure::Revoked => "custody_revoked",
+        CustodyFailure::Unavailable => "custody_unavailable",
+        CustodyFailure::RenewalRequired => "custody_renewal_required",
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevivalGuardPlan {
+    Continue,
+    AuthorityRevoked,
+    AgentUnavailable,
+    AuthorityUnavailable,
+}
+
+// Rule — Missing and revoked revival guards have different refusals, and an uncertain check defers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revival_guard_rule(present, observed, result)))]
+pub fn revival_guard_plan(present: bool, observed: Option<CustodyFailure>) -> RevivalGuardPlan {
+    if !present {
+        RevivalGuardPlan::AuthorityRevoked
+    } else {
+        match observed {
+            None => RevivalGuardPlan::Continue,
+            Some(CustodyFailure::Revoked) => RevivalGuardPlan::AgentUnavailable,
+            Some(CustodyFailure::Unavailable | CustodyFailure::RenewalRequired) => {
+                RevivalGuardPlan::AuthorityUnavailable
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationGate {
+    InvalidCommand,
+    ClaimChanged,
+    Authorize,
+}
+
+// Rule — Invalid durable input refuses before an unclaimed or expired command can reach revival authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preparation_gate_rule(valid, awaiting_claim, expired, result)))]
+pub fn preparation_gate(valid: bool, awaiting_claim: bool, expired: bool) -> PreparationGate {
+    if !valid {
+        PreparationGate::InvalidCommand
+    } else if !awaiting_claim || expired {
+        PreparationGate::ClaimChanged
+    } else {
+        PreparationGate::Authorize
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationFailure<R> {
+    Rejected(R),
+    StateChanged,
+    AuthorityUnavailable,
+    DependencyUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PreparationReadiness<R> {
+    Refused(R),
+    Waiting,
+    Retry,
+}
+
+// Rule — Preparation carries the exact refusal, distinguishes a changed state and preserves the authority retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preparation_readiness_failure_rule(&observed, &result)))]
+pub fn preparation_readiness_failure<R: Copy>(
+    observed: PreparationReadiness<R>,
+) -> PreparationFailure<R> {
+    match observed {
+        PreparationReadiness::Refused(reason) => PreparationFailure::Rejected(reason),
+        PreparationReadiness::Waiting => PreparationFailure::StateChanged,
+        PreparationReadiness::Retry => PreparationFailure::AuthorityUnavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ContextFailure<B> {
+    Forbidden,
+    AgentUnavailable,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    Corrupt,
+    Budget(B),
+    ChangingLifecycle,
+    DependencyUnavailable,
+}
+
+// Rule — Preparation refuses permanent context errors with their original reason and defers busy lifecycle work.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_failure_rule(&observed, &result)))]
+pub fn context_failure<B: Copy>(
+    observed: ContextFailure<B>,
+) -> PreparationFailure<CommandRefusal<B>> {
+    use CommandRefusal as Refusal;
+    let rejection = match observed {
+        ContextFailure::Forbidden => Refusal::AuthorityRevoked,
+        ContextFailure::AgentUnavailable => Refusal::AgentUnavailable,
+        ContextFailure::CredentialSetupRequired => Refusal::CredentialSetup,
+        ContextFailure::ConnectionsRequired => Refusal::Connections,
+        ContextFailure::Corrupt => Refusal::ExecutionFailed,
+        ContextFailure::Budget(reason) => Refusal::Budget(reason),
+        ContextFailure::ChangingLifecycle => return PreparationFailure::StateChanged,
+        ContextFailure::DependencyUnavailable => return PreparationFailure::DependencyUnavailable,
+    };
+    PreparationFailure::Rejected(rejection)
+}

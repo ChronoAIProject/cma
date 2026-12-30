@@ -22,11 +22,11 @@ async fn disabled_startup_reads_absent_schema_without_creating_it() {
         service
             .request(&caller, Some(&authority), "new", true)
             .await,
-        Err(AccountDeletionError::Unavailable)
+        Err(AccountStandingError::Unavailable)
     );
     assert_eq!(
         service.status(&caller, Some(&authority)).await,
-        Err(AccountDeletionError::NotFound)
+        Err(AccountStandingError::NotFound)
     );
     assert!(store.require_admission_schema().await.is_err());
     refresh.abort();
@@ -72,7 +72,7 @@ async fn disabled_restart_retains_receipts_and_standing_without_repairing_schema
         service
             .request(&caller, Some(&authority), "new", true)
             .await,
-        Err(AccountDeletionError::Unavailable)
+        Err(AccountStandingError::Unavailable)
     );
     assert!(store.require_admission_schema().await.is_err());
     refresh.abort();

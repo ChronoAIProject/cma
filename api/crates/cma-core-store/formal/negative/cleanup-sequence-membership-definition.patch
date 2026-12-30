@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -428,3 +428,3 @@
+     pub open spec fn queue_membership_rule(previous: Seq<u64>, sequence: u64, result: bool) -> bool {
+-        result == queued_sequence(previous, sequence)
++        result ==> queued_sequence(previous, sequence)
+     }

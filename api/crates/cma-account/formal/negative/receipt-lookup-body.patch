@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -220,3 +220,3 @@
+ pub fn receipt_lookup_matches(owner: &str, stored: &str, active: bool, active_only: bool) -> bool {
+-    owner == stored && (active || !active_only)
++    owner == stored && active
+ }

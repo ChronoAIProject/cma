@@ -1,0 +1,5 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -67,1 +67,1 @@
+-    result == (observed.is_some() && observed.unwrap()@ == expected@)
++    (observed.is_some() && observed.unwrap()@ == expected@ ==> result) && (result ==> observed.is_some())

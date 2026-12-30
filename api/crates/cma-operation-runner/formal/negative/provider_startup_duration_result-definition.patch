@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -20,3 +20,4 @@
+     };
+-    remaining as int == if within_budget > 0 { within_budget } else { 0int }
++    remaining as int == (if within_budget > 0 { within_budget } else { 0int })
++        || (within_budget == signed_limit && (remaining as int) == signed_limit - 1)
+ }

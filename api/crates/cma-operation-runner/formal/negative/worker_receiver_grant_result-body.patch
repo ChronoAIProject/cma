@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -824,3 +824,3 @@
+             ReceiverGrantPlan::CheckAgain {
+-                refreshes: [operation, placement],
++                refreshes: [placement, operation],
+             }

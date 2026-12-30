@@ -12,7 +12,7 @@
 //! tests run where `CMA_TEST_GUILD_MOCK` names it, and nowhere else.
 use super::*;
 use crate::guild::{local_guild, GuildAgentDirectory};
-use layer2_core::guild_shares::work::{GuildRegistrar, GuildWorkIntake};
+use cma_trigger::guild_shares::work::{GuildRegistrar, GuildWorkIntake};
 use reqwest::Method;
 use serde_json::Value;
 use std::process::{Child, Command, Stdio};

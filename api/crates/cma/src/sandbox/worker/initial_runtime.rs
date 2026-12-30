@@ -1,4 +1,7 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
+use cma_sandbox_ops::worker::initial_runtime::{
+    managed_desktop_creation_release, require_cold_bootstrap_receipt,
+};
 use std::time::SystemTime;
 
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -7,7 +10,9 @@ use layer3_adapter::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeRequest, BootstrapRuntimeResponse, CommandPlan,
     CredentialPlan, MutationProvenance, RuntimeIdentity, WorkspacePlan,
 };
-use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest, WorkspaceSource};
+#[cfg(test)]
+use layer3_adapter::WorkspaceSource;
+use layer3_adapter::{AdapterError, RuntimeCredential, RuntimeStatusRequest};
 
 use super::fenced_timeout::{OperationContext, OperationResource, PhaseBError};
 use super::{
@@ -65,16 +70,18 @@ fn cold_bootstrap_request(
     let invalid =
         || AdapterError::Rejected("cold bootstrap requires exact create authority".into());
     let lease = &ctx.lease;
-    if sandbox.status != SandboxStatus::Provisioning
-        || ctx.sandbox_id != sandbox.id
-        || ctx.resource != OperationResource::Sandbox
-        || lease.op_kind != MajorOpKind::ProvisionSandbox
-        || lease.phase != OpExecPhase::Executing
-        || lease.originating_fence() == 0
-        || lease.originating_fence() > lease.op_fence
-        || lease.op_id.is_empty()
-        || credential.custody_generation != Some(1)
-    {
+    if !cma_sandbox_ops::worker::bootstrap_rules::bootstrap_authority(
+        sandbox.status == SandboxStatus::Provisioning,
+        ctx.sandbox_id.as_str(),
+        sandbox.id.as_str(),
+        ctx.resource == OperationResource::Sandbox,
+        lease.op_kind == MajorOpKind::ProvisionSandbox,
+        lease.phase == OpExecPhase::Executing,
+        lease.originating_fence(),
+        lease.op_fence,
+        &lease.op_id,
+        credential.custody_generation,
+    ) {
         return Err(invalid());
     }
 
@@ -85,7 +92,10 @@ fn cold_bootstrap_request(
         .filter(|_| binding.valid_boot_id())
         .ok_or_else(invalid)?;
     let generation = ctx.runtime_generation;
-    if binding.provision_generation != Some(generation) {
+    if !cma_sandbox_ops::worker::bootstrap_rules::bootstrap_binding(
+        binding.provision_generation,
+        generation,
+    ) {
         return Err(invalid());
     }
     let home = sandbox.lifecycle.home.as_ref().ok_or_else(invalid)?;
@@ -128,45 +138,17 @@ fn cold_bootstrap_request(
     ))
 }
 
-fn require_cold_bootstrap_receipt(
-    request: &BootstrapRuntimeRequest,
-    response: &BootstrapRuntimeResponse,
-) -> layer3_adapter::Result<()> {
-    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt(request, response)?;
-    let plan = &request.request.default_workspace;
-    let workspace = &response.receipt.default_workspace;
-    let source_matches = match &plan.source {
-        WorkspaceSource::RepositorySnapshot { reference, .. } => {
-            workspace.source_commit.as_deref().is_some_and(|commit| {
-                reference
-                    .as_deref()
-                    .filter(|reference| valid_commit(reference))
-                    .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
-            })
-        }
-        WorkspaceSource::PublicRepositorySnapshot { .. } => true,
-        WorkspaceSource::Init | WorkspaceSource::Clone { .. } => workspace.source_commit.is_none(),
-    };
-    if workspace.path != format!("/home/cma/{}", plan.name) || !source_matches {
-        return Err(AdapterError::Rejected(
-            "Bootstrap receipt does not prove the admitted Sandbox startup".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn valid_commit(commit: &str) -> bool {
-    matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
 ) -> Result<CredentialPlan, PhaseBError> {
-    if material.sandbox_id != sandbox.id
-        || material.owner != sandbox.owner
-        || material.source != sandbox.credential.source
-        || material.authority.generation != 1
+    if !cma_sandbox_ops::credential_material_rules::material_owner(
+        material.sandbox_id.as_str(),
+        sandbox.id.as_str(),
+        material.owner.as_str(),
+        sandbox.owner.as_str(),
+        material.source == sandbox.credential.source,
+    ) || material.authority.generation != 1
         || !material.matches_source()
         || !material.matches_connection(sandbox)
     {
@@ -181,14 +163,17 @@ pub(super) fn bootstrap_credential(
         let expected =
             layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
                 .map_err(|_| PhaseBError::Fatal)?;
-        if material.authority.grant_fingerprint != expected {
+        if !cma_sandbox_ops::worker::credential_rules::credential_scope(
+            &material.authority.grant_fingerprint,
+            &expected,
+        ) {
             return Err(PhaseBError::Fatal);
         }
-        if expiry
-            <= now
-                .as_secs()
-                .saturating_add(super::CREDENTIAL_EXPIRY_MARGIN.as_secs())
-        {
+        if !cma_sandbox_ops::worker::credential_rules::managed_delivery_valid(
+            now.as_secs(),
+            Some(expiry),
+            super::CREDENTIAL_EXPIRY_MARGIN.as_secs(),
+        ) {
             return Err(PhaseBError::CreateCredentialExpiry);
         }
     }
@@ -196,30 +181,6 @@ pub(super) fn bootstrap_credential(
         value: RuntimeCredential::new(material.value.expose()),
         custody_generation: Some(material.authority.generation),
         github_route: material.github_route,
-    })
-}
-
-/// The immutable profile keeps the qualified image selected by this creation
-/// operation even after the released runtime advances.
-pub(super) fn managed_desktop_creation_release(
-    sandbox: &Sandbox,
-) -> Option<layer3_adapter::ReleasedRuntime> {
-    let image = sandbox
-        .trigger_machine_image()
-        .or(sandbox.profile.content.runtime_image.as_deref())?
-        .to_owned();
-    let (agent, machine) = match sandbox.lifecycle.runtime_image_origin {
-        Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedDesktop) => (image, None),
-        Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine) => {
-            (String::new(), Some(image))
-        }
-        _ => return None,
-    };
-    Some(layer3_adapter::ReleasedRuntime {
-        revision: 0,
-        agent,
-        machine,
-        lane_revisions: None,
     })
 }
 

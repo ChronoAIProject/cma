@@ -3,6 +3,9 @@ use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Or
 use super::support::WorkerFailure;
 use super::*;
 use crate::store::agent_failure_pacing::ConnectionRetryObservation;
+use cma_sandbox_ops::agent_worker::inspection_park_rules::{
+    matches_inspection_refusal, permits_start_inspection_park, InspectionOwner,
+};
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
@@ -92,19 +95,18 @@ impl AgentWorker {
             return Ok(false);
         };
         let refusal = &inspection.refusal;
-        if !refused(refusal, token)
-            || refusal.receiver.runtime_id() != inspection.binding.runtime_id
-        {
+        if !refused(refusal, token, Some(&inspection.binding.runtime_id)) {
             return Ok(false);
         }
         // StartAgent already has a bounded operation deadline; do not park it on
         // transient receiver deadline/transport blips during takeover or startup.
-        if inspection.lease.op_kind == MajorOpKind::StartAgent
-            && matches!(
+        if !permits_start_inspection_park(
+            inspection.lease.op_kind == MajorOpKind::StartAgent,
+            matches!(
                 refusal.failure.reason,
                 OwnershipFailureReason::Deadline | OwnershipFailureReason::TransportUnavailable
-            )
-        {
+            ),
+        ) {
             return Ok(false);
         }
         self.dependencies
@@ -164,9 +166,7 @@ impl AgentWorker {
         let (Some(retry), Some(refusal)) = (attempt.admitted.get(), attempt.refusal.get()) else {
             return Ok(false);
         };
-        if !refused(refusal, token)
-            || retry.inspected_runtime() != Some(refusal.receiver.runtime_id())
-        {
+        if !refused(refusal, token, retry.inspected_runtime()) {
             return Ok(false);
         }
         store
@@ -176,9 +176,25 @@ impl AgentWorker {
 }
 
 /// The receiver refused this exact owner, not an older or foreign one.
-fn refused(refusal: &InspectionRefusal, token: &OwnershipToken) -> bool {
-    refusal.owner.agent_id == token.agent_id.as_str()
-        && refusal.owner.instance_id == token.instance_id
-        && refusal.owner.epoch == token.epoch
-        && refusal.owner.protocol == token.protocol
+fn refused(
+    refusal: &InspectionRefusal,
+    token: &OwnershipToken,
+    bound_runtime: Option<&str>,
+) -> bool {
+    matches_inspection_refusal(
+        InspectionOwner {
+            agent: &refusal.owner.agent_id,
+            member: &refusal.owner.instance_id,
+            epoch: refusal.owner.epoch,
+            protocol: refusal.owner.protocol,
+        },
+        InspectionOwner {
+            agent: token.agent_id.as_str(),
+            member: &token.instance_id,
+            epoch: token.epoch,
+            protocol: token.protocol,
+        },
+        refusal.receiver.runtime_id(),
+        bound_runtime,
+    )
 }

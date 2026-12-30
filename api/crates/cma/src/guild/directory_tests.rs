@@ -8,7 +8,8 @@ use axum::{
     routing::any,
     Router,
 };
-use layer2_core::{guild_shares::work::GuildAvailability, SubjectId};
+use cma_trigger::guild_shares::work::GuildAvailability;
+use layer2_core::SubjectId;
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,

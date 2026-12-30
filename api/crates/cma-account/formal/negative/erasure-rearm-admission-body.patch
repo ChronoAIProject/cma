@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -147,3 +147,3 @@
+ pub fn account_erasure_can_rearm(status: AccountDeletionStatus) -> bool {
+-    matches!(status, AccountDeletionStatus::Blocked)
++    matches!(status, AccountDeletionStatus::Running | AccountDeletionStatus::Blocked)
+ }

@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -187,7 +187,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures joined_opening_result(joined, unavailable, out)))]
+ pub fn joined_opening<T, E, J>(joined: Result<Result<T, E>, J>, unavailable: E) -> Result<T, E> {
+     match joined {
+-        Ok(result) => result,
+-        Err(_) => Err(unavailable),
++        Ok(Ok(value)) => Ok(value),
++        _ => Err(unavailable),
+     }
+ }

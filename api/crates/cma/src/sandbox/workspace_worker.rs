@@ -14,14 +14,11 @@ use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
 };
 use layer2_core::{rfc3339_at, WorkspaceId};
-use layer3_adapter::{
-    RuntimeHandle, SandboxAdapter, WorkspaceRequest, WorkspaceSetupRequest,
-    WorkspaceSource as RuntimeWorkspaceSource,
-};
+use layer3_adapter::{RuntimeHandle, SandboxAdapter, WorkspaceSource as RuntimeWorkspaceSource};
 
-use self::support::{
-    claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
-};
+use cma_sandbox_ops::workspace_worker::authority::same_parent_operation;
+
+use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
 mod failure_settlement;
@@ -39,21 +36,6 @@ pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 
 const WORK_BATCH_SIZE: u16 = 50;
 type WorkspaceDueKey = (String, WorkspaceId);
-
-fn same_parent_operation(original: &Sandbox, current: &Sandbox) -> bool {
-    match (original.operation_lease(), current.operation_lease()) {
-        (None, None) => true,
-        (Some(original), Some(current)) => {
-            original.op_id == current.op_id
-                && original.op_kind == current.op_kind
-                && original.op_fence == current.op_fence
-                && original.owner_member == current.owner_member
-                && original.phase == current.phase
-                && original.deadline_at_ms == current.deadline_at_ms
-        }
-        _ => false,
-    }
-}
 
 pub(crate) struct WorkspaceWorkerDependencies {
     pub store: Arc<dyn WorkspaceLifecycleStore>,

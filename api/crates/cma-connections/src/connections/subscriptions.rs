@@ -4,8 +4,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
-use layer3_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
+use cma_sandbox_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
+use cma_types::{BrokerHandoffState, SubjectId};
 use tokio::sync::{oneshot, Semaphore};
 
 use cma_auth::SecretValue;

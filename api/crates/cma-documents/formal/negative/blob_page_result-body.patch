@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1380,3 +1380,3 @@
+ ) -> Result<(), DocumentError> {
+-    if error || keys.len() > 256 || cursor.unwrap_or(0) > 4096 {
++    if error || keys.len() > 256 || cursor.unwrap_or(0) >= 4096 {
+         return Err(DocumentError::Corrupt);

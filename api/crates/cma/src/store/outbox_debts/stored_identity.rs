@@ -3,6 +3,7 @@
 use super::settlement::{fence, native_origin};
 use super::worker::kind;
 use super::*;
+use cma_sandbox_ops::outbox_settlement_rules::debt_envelope;
 
 #[cfg(test)]
 #[path = "stored_identity_tests.rs"]
@@ -30,11 +31,24 @@ pub(in crate::store) fn verify_stored_identity(row: &Document) -> Result<(), Wri
             origin_fence,
         )
     };
-    if string(row, "_id")? != key
-        || string(row, "debt_key")? != key
-        || integer(row, "shard_id")? != i64::from(sandbox_shard_id(sandbox))
-        || integer(row, "attempts")? < 0
-    {
+    let stored_id = string(row, "_id")?;
+    let stored_key = if stored_id == key {
+        string(row, "debt_key")?
+    } else {
+        stored_id
+    };
+    let expected_shard = i64::from(sandbox_shard_id(sandbox));
+    let shard = if stored_id == key && stored_key == key {
+        integer(row, "shard_id")?
+    } else {
+        expected_shard
+    };
+    let attempts = if stored_id == key && stored_key == key && shard == expected_shard {
+        integer(row, "attempts")?
+    } else {
+        -1
+    };
+    if !debt_envelope(stored_id, stored_key, &key, shard, expected_shard, attempts) {
         return Err(WriterError::Invalid("stored debt envelope"));
     }
     integer(row, "created_at_ms")?;

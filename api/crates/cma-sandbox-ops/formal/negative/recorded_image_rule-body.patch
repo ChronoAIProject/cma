@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -10,1 +10,1 @@
+-        Some(image) if image == admitted => Some(image),
++        Some(image) => Some(image),

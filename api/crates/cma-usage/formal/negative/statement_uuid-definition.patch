@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -579,3 +579,3 @@
+ pub open spec fn uuid_decision_rule(value: Seq<char>, result: bool) -> bool {
+-    uuid_valid(value, result)
++    uuid_valid(value, result) || !result
+ }

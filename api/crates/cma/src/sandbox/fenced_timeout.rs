@@ -9,6 +9,9 @@ use cma_operation_runner::fenced_timeout::{
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver, RollbackResource,
 };
+use cma_operation_runner::receiver::{
+    ReceiverClaim, ReceiverIdentity, ReceiverQuiescence, ReceiverResource,
+};
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -36,6 +39,68 @@ pub(crate) struct OperationContext {
 }
 
 impl OperationContext {
+    // formal: core — Pass both observed claim frames to the runner's renewal check. | receiver::receiver_operation_renews
+    pub(crate) fn renews_receiver_operation(&self, earlier: &Self) -> bool {
+        cma_operation_runner::receiver::receiver_operation_renews(
+            self.receiver_claim(),
+            earlier.receiver_claim(),
+        )
+    }
+
+    // formal: no decision — Borrow each discriminant and field of the persisted claim frame.
+    pub(crate) fn receiver_claim(&self) -> ReceiverClaim<'_> {
+        let resource = match &self.resource {
+            OperationResource::Sandbox => ReceiverResource::Sandbox,
+            #[cfg(test)]
+            OperationResource::Workspace(id) => ReceiverResource::Workspace(id),
+            OperationResource::Agent(id) => ReceiverResource::Agent(id),
+        };
+        let target = match &self.quiescence_target {
+            QuiescenceTarget::Allocation {
+                allocation_id,
+                claim,
+                controller,
+            } => ReceiverQuiescence::Allocation {
+                id: allocation_id,
+                claim: claim
+                    .as_ref()
+                    .map(|version| (version.uid.as_str(), version.resource_version.as_str())),
+                controller: controller
+                    .as_ref()
+                    .map(|version| (version.uid.as_str(), version.resource_version.as_str())),
+            },
+            QuiescenceTarget::AgentSlot {
+                runtime_id,
+                boot_id,
+                slot,
+                authority_fence,
+            } => ReceiverQuiescence::AgentSlot {
+                runtime: runtime_id,
+                boot: boot_id,
+                slot,
+                fence: *authority_fence,
+            },
+            QuiescenceTarget::RetainedRuntime {
+                runtime_id,
+                boot_id,
+                home_identity,
+            } => ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+                runtime: runtime_id,
+                boot: boot_id,
+                home: home_identity,
+            }),
+        };
+        ReceiverClaim {
+            sandbox: self.sandbox_id.as_str(),
+            resource,
+            target,
+            lease: &self.lease,
+            epoch: self.owner_epoch,
+            generation: self.runtime_generation,
+            attempt: self.attempt,
+        }
+    }
+
     // formal: no decision — Project the exact resource tag into the generic rollback rule.
     fn rollback_resource(&self) -> RollbackResource {
         match &self.resource {

@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -80,1 +80,1 @@
+-    now.saturating_sub(failed_at) >= 60
++    now.saturating_sub(failed_at) >= 59

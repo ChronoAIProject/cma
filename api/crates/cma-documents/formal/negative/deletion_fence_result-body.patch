@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3144,3 +3144,3 @@
+ pub fn deletion_fence(matched: u64, live: bool, replaced: u64) -> Result<bool, DocumentError> {
+-    if matched != 1 {
++    if matched > 1 {
+         return Err(DocumentError::Conflict);

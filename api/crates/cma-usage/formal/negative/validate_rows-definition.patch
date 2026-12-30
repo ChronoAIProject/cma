@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -504,3 +504,3 @@
+     if s.contributions@.len() == 0 {
+-        result == Ok(())
++        result == Ok(()) || result == Err("invalid_contribution")
+     } else {

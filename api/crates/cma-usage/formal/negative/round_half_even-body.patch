@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -122,7 +122,7 @@
+         vstd::bits::lemma_u128_shr_is_div(denominator, 1);
+         vstd::arithmetic::power2::lemma2_to64();
+     }
+-    if remainder > half || (remainder == half && integer % 2 == 1) {
++    if remainder > half || (remainder == half && integer % 2 == 0) {
+         integer.checked_add(1)
+     } else {
+         Some(integer)

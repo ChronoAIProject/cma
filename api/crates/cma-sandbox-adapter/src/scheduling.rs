@@ -8,6 +8,12 @@ include!("scheduling_spec.rs");
 mod parse;
 use parse::{normalized_clause, read_chars, summary_spans};
 
+// Kubernetes TaintToleration.Filter emits the braced prefix in https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/scheduler/framework/plugins/tainttoleration/taint_toleration.go#L119-L120 and the exact plural reason in https://github.com/kubernetes/kubernetes/blob/v1.37.3/pkg/scheduler/framework/plugins/tainttoleration/taint_toleration.go#L132-L133.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const LEGACY_TAINT_PREFIX: &[u8; 31] = b"node(s) had untolerated taint {";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const CURRENT_TAINT_REASON: &str = "node(s) had untolerated taint(s)";
+
 // Rule — Parse the scheduler message and emit each recognized label once in first-seen order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduler_message_rule(message@, result@)))]
 pub fn classes(message: &str) -> Vec<&'static str> {
@@ -94,7 +100,7 @@ pub fn classify(reason: &str) -> Option<&'static str> {
         || reason == "node(s) were unschedulable"
         || reason == "node(s) didn't have free ports for the requested pod ports"
         || reason == "no nodes available to schedule pods"
-        || matches_edge(bytes, b"node(s) had untolerated taint {", Edge::Start)
+        || matches_untolerated_taint(reason)
     {
         Some("placement")
     } else if matches_edge(bytes, b"exceeded quota: ", Edge::Start) {
@@ -102,6 +108,13 @@ pub fn classify(reason: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+// Rule — Match the legacy braced taint reason or the exact current scheduler reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduler_taint_reason_rule(reason@, result)))]
+pub fn matches_untolerated_taint(reason: &str) -> bool {
+    reason == CURRENT_TAINT_REASON
+        || matches_edge(reason.as_bytes(), LEGACY_TAINT_PREFIX, Edge::Start)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

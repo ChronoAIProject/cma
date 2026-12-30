@@ -1,0 +1,5 @@
+--- a/src/outbox_settlement_rules_spec.rs
++++ b/src/outbox_settlement_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    result <==> (id@ == expected@ && key@ == expected@ && shard == expected_shard && attempts >= 0)
++    (result <==> (id@ == expected@ && key@ == expected@ && shard == expected_shard && attempts >= 0)) || (result && id@ == expected@ && shard == expected_shard && attempts >= 0)

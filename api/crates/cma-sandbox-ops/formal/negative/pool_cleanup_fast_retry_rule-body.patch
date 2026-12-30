@@ -1,0 +1,5 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -108,1 +108,1 @@
+-    unavailable && attempts < 30
++    unavailable && attempts <= 30

@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -8,3 +8,2 @@
+     let revision = shape.binding_generation > 0 && (match shape.source_generation { Some(revision) => revision > 0, None => true });
+-    &&& result ==> same_id
+     &&& result ==> fingerprint && original

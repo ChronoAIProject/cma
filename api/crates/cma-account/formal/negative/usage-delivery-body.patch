@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -344,3 +344,3 @@
+ ) -> bool {
+-    delivered != Some(true) && (billing_enabled || claimed)
++    delivered != Some(true) && billing_enabled
+ }

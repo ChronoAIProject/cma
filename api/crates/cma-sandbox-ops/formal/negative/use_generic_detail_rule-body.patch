@@ -1,0 +1,7 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -48,3 +48,3 @@
+     }
+-    true
++    false
+ }

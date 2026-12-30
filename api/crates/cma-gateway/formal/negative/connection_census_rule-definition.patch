@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn connection_census_rule(complete: bool, connections: u64, channels: u64, result: Option<(u64, u64)>) -> bool {
+-    (complete ==> result == Some((connections, channels))) && (!complete ==> result is None)
++    (complete ==> result == Some((connections, channels))) && (!complete ==> true)
+ }

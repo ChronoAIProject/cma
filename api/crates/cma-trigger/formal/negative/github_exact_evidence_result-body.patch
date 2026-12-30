@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/inventory_rules.rs
++++ b/src/nyxid/github/inventory_rules.rs
+@@ -141,3 +141,3 @@
+ pub fn github_exact_evidence(catalog: &str, actual: Option<&str>, usable: bool) -> bool {
+-    usable && actual == Some(catalog)
++    actual == Some(catalog)
+ }

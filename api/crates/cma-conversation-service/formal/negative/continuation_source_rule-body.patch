@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -107,3 +107,2 @@
+                 && source.generation == stored.source_generation
+-                && source.expires_at == stored.source_expires_at
+             {

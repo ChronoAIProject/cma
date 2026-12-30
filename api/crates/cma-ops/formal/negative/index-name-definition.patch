@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn index_name_rule(bytes: usize, has_control: bool, allowed: bool) -> bool {
+-    allowed == (1 <= bytes <= 128 && !has_control)
++    allowed ==> 1 <= bytes <= 128 && !has_control
+ }

@@ -11,6 +11,10 @@
 
 use std::sync::Arc;
 
+use cma_sandbox_ops::{
+    pool_cleanup::{CleanupObservation, CleanupOutcome, CleanupPort},
+    pool_cleanup_rules::CheckpointWrite,
+};
 use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use layer3_adapter::{agent_sandbox::AbortedClaimCheckpoint, AdapterError};
 
@@ -111,140 +115,140 @@ impl PoolClaimCleanupEffects {
         current: &(dyn Fn() -> bool + Send + Sync),
         now_ms: i64,
     ) -> PoolClaimCleanupOutcome {
-        if !current() {
-            return PoolClaimCleanupOutcome::CustodyLost;
-        }
         let checkpoint = payload.checkpoint();
-        let mut absence = self
+        let mut port = CleanupContext {
+            effects: self,
+            store,
+            payload,
+            origin,
+            claim,
+            now_ms,
+        };
+        match cma_sandbox_ops::pool_cleanup::cleanup(&mut port, &checkpoint, current).await {
+            CleanupOutcome::Committed(disposition) => {
+                PoolClaimCleanupOutcome::AlreadySettledInTx(disposition)
+            }
+            CleanupOutcome::Retry => PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable),
+            CleanupOutcome::Invalid => {
+                PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload)
+            }
+            CleanupOutcome::Rejected => {
+                PoolClaimCleanupOutcome::Permanent(AttemptError::AuthorityMismatch)
+            }
+            CleanupOutcome::Superseded => {
+                PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Superseded)
+            }
+            CleanupOutcome::CustodyLost => PoolClaimCleanupOutcome::CustodyLost,
+        }
+    }
+}
+
+struct CleanupContext<'a> {
+    effects: &'a PoolClaimCleanupEffects,
+    store: &'a OutboxDebtStore,
+    payload: &'a PoolClaimCleanupPayload,
+    origin: Option<&'a Origin>,
+    claim: &'a mut ClaimToken,
+    now_ms: i64,
+}
+
+#[async_trait::async_trait]
+impl CleanupPort for CleanupContext<'_> {
+    type Checkpoint = AbortedClaimCheckpoint;
+    type Commit = WriteDisposition;
+
+    async fn observe(
+        &mut self,
+        checkpoint: &AbortedClaimCheckpoint,
+    ) -> CleanupObservation<AbortedClaimCheckpoint> {
+        match self
+            .effects
             .adapter
             .delete_aborted_claim_and_confirm_absent(
-                &payload.claim_name,
-                &payload.claim_key,
-                &checkpoint,
+                &self.payload.claim_name,
+                &self.payload.claim_key,
+                checkpoint,
             )
-            .await;
-        if let Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) = absence {
-            if !current() {
-                return PoolClaimCleanupOutcome::CustodyLost;
+            .await
+        {
+            Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => {
+                CleanupObservation::Absent(evidence_id)
             }
-            match store.checkpoint_pool_claim_cleanup(claim, &next).await {
-                Ok(true) => {
-                    if !current() {
-                        return PoolClaimCleanupOutcome::CustodyLost;
-                    }
-                    // Checkpoint is durable with majority write concern; issue
-                    // the provider delete immediately instead of waiting a poll tick.
-                    absence = self
-                        .adapter
-                        .delete_aborted_claim_and_confirm_absent(
-                            &payload.claim_name,
-                            &payload.claim_key,
-                            &next,
-                        )
-                        .await;
-                }
-                Err(WriterError::Mongo(_)) => {
-                    return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
-                }
-                Ok(false) => {
-                    return PoolClaimCleanupOutcome::AlreadySettledInTx(
-                        WriteDisposition::Superseded,
-                    );
-                }
-                Err(WriterError::Invalid(_)) => {
-                    return PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload);
-                }
-                Err(_) => {
-                    return PoolClaimCleanupOutcome::AlreadySettledInTx(
-                        WriteDisposition::Superseded,
-                    );
-                }
-            }
-        }
-        let evidence_id = match absence {
-            Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => evidence_id,
             Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) => {
-                if !current() {
-                    return PoolClaimCleanupOutcome::CustodyLost;
-                }
-                match store.checkpoint_pool_claim_cleanup(claim, &next).await {
-                    Ok(true) | Err(WriterError::Mongo(_)) => {
-                        return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
-                    }
-                    Ok(false) => {
-                        return PoolClaimCleanupOutcome::AlreadySettledInTx(
-                            WriteDisposition::Superseded,
-                        );
-                    }
-                    Err(WriterError::Invalid(_)) => {
-                        return PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload);
-                    }
-                    Err(_) => {
-                        return PoolClaimCleanupOutcome::AlreadySettledInTx(
-                            WriteDisposition::Superseded,
-                        );
-                    }
-                }
+                CleanupObservation::NeedsCheckpoint(next)
             }
-            // Keep the claim counted until termination completes.
-            Ok(AbortedClaimAbsence::StillTerminating) => {
-                return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
-            }
-            Err(AdapterError::Rejected(_)) => {
-                return PoolClaimCleanupOutcome::Permanent(AttemptError::AuthorityMismatch);
-            }
-            Err(_) => {
-                return PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable);
-            }
-        };
-        // FP4: a qualification build may hold the proven-absent claim before settling it.
-        // The debt's immutable origin is the operation and fence that guarded the claim.
+            Ok(AbortedClaimAbsence::StillTerminating) => CleanupObservation::Retry,
+            Err(AdapterError::Rejected(_)) => CleanupObservation::Rejected,
+            Err(_) => CleanupObservation::Retry,
+        }
+    }
+
+    async fn checkpoint(&mut self, next: &AbortedClaimCheckpoint) -> CheckpointWrite {
+        match self
+            .store
+            .checkpoint_pool_claim_cleanup(self.claim, next)
+            .await
+        {
+            Ok(true) => CheckpointWrite::Recorded,
+            Err(WriterError::Mongo(_)) => CheckpointWrite::Unavailable,
+            Err(WriterError::Invalid(_)) => CheckpointWrite::Invalid,
+            Ok(false) | Err(_) => CheckpointWrite::Superseded,
+        }
+    }
+
+    async fn before_settle(&mut self) {
+        // FP4 may hold the proven-absent claim. The debt keeps its immutable origin.
         crate::warm_pools_v2::failpoints::reach(
             WarmPoolPoint::CleanupBeforeSettle,
-            &[payload.claim_key.as_str(), payload.sandbox_id.as_str()],
+            &[
+                self.payload.claim_key.as_str(),
+                self.payload.sandbox_id.as_str(),
+            ],
             WarmPoolHolder {
-                op_id: origin.map(|origin| origin.op_id.as_str()),
-                op_fence: origin.map(|origin| origin.op_fence),
-                claim_name: Some(payload.claim_name.as_str()),
+                op_id: self.origin.map(|origin| origin.op_id.as_str()),
+                op_fence: self.origin.map(|origin| origin.op_fence),
+                claim_name: Some(self.payload.claim_name.as_str()),
                 claim_uid: None,
-                sandbox_id: Some(payload.sandbox_id.as_str()),
-                pool_id: Some(payload.pool_id.as_str()),
+                sandbox_id: Some(self.payload.sandbox_id.as_str()),
+                pool_id: Some(self.payload.pool_id.as_str()),
             },
         )
         .await;
-        if !current() {
-            return PoolClaimCleanupOutcome::CustodyLost;
-        }
-        match store
-            .settle_pool_claim_cleanup_tx(claim, &payload.claim_key, &evidence_id, now_ms)
+    }
+
+    async fn settle(&mut self, evidence: &str) -> CleanupOutcome<WriteDisposition> {
+        match self
+            .store
+            .settle_pool_claim_cleanup_tx(
+                self.claim,
+                &self.payload.claim_key,
+                evidence,
+                self.now_ms,
+            )
             .await
         {
-            Ok(settlement) if settlement.deferred_for_finality => {
-                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
-            }
+            Ok(settlement) if settlement.deferred_for_finality => CleanupOutcome::Retry,
             Ok(settlement) => {
                 crate::warm_pools_v2::commit_events::pool_claim_cleanup_settled(
-                    payload,
-                    origin,
-                    &claim.debt_key,
-                    &evidence_id,
+                    self.payload,
+                    self.origin,
+                    &self.claim.debt_key,
+                    evidence,
                     &settlement,
                 );
                 if let Some(pool_id) = settlement.decremented_pool_id {
-                    self.wake.warm_pool_committed(&pool_id);
+                    self.effects.wake.warm_pool_committed(&pool_id);
                 }
-                PoolClaimCleanupOutcome::AlreadySettledInTx(settlement.disposition)
+                CleanupOutcome::Committed(settlement.disposition)
             }
-            Err(WriterError::Mongo(_)) => PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable),
-            Err(WriterError::Invalid(_)) => {
-                PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload)
-            }
+            Err(WriterError::Mongo(_)) => CleanupOutcome::Retry,
+            Err(WriterError::Invalid(_)) => CleanupOutcome::Invalid,
             Err(
                 WriterError::Superseded
                 | WriterError::StaleFence
                 | WriterError::Missing
                 | WriterError::DuplicateConflict,
-            ) => PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Superseded),
+            ) => CleanupOutcome::Superseded,
         }
     }
 }

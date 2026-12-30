@@ -101,7 +101,7 @@ async fn buffered_shared_source_refuses_revoked_or_expired_access() {
                     &context("recipient"),
                     Some("request-credential"),
                     &AgentId("agt_shared_read".into()),
-                    &app.source_service,
+                    app.source_service.as_ref(),
                 )
                 .await
         });

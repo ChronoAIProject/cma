@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [features]
 qualification-hooks = []
 # Deterministic provider proofs for fixture backends in dependent crates.
@@ -2043,6 +2046,7 @@ items = [
     "owner_protocol::SandboxOwnerConfirmation",
     "owner_protocol::SandboxOwnerRecord",
     "owner_protocol::SandboxOwnerWatermark",
+    "owner_protocol::SandboxOwnerToken",
     "owner_protocol::SandboxTransportOwner",
     "owner_protocol::StagingInspectionRefusal",
     "owner_protocol::StagingInspectionRefusal::new",
@@ -2974,7 +2978,7 @@ text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for super
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-connections", "cma-runtime", "layer1-public", "layer2-core"]
+crates = ["cma", "cma-connections", "cma-runtime", "cma-sandbox-ops", "layer1-public", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

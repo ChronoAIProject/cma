@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation.rs
++++ b/src/rules/provider_observation.rs
+@@ -72,3 +72,3 @@
+         if keys[index].as_str() == requested {
+-            return true;
++            return false;
+         }

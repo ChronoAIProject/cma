@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -317,3 +317,3 @@
+ pub fn write_fits(enabled: bool, revoke: bool, receipts: usize, bytes: usize) -> bool {
+-    (enabled && revoke) || (receipts <= MAX_RECEIPTS && bytes <= MAX_METADATA_BYTES)
++    (enabled || revoke) || (receipts <= MAX_RECEIPTS && bytes <= MAX_METADATA_BYTES)
+ }

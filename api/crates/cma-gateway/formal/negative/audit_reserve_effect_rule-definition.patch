@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -84,3 +84,3 @@
+     match effect {
+-        AuditEffect::Persist => approved && stored is None,
++        AuditEffect::Persist => approved,
+         AuditEffect::Reply(status) =>

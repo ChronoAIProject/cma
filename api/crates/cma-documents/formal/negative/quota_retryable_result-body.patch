@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1138,3 +1138,3 @@
+ pub fn quota_retryable(transient: bool, code: Option<i32>) -> bool {
+-    transient || code == Some(11000)
++    transient || code == Some(11001)
+ }

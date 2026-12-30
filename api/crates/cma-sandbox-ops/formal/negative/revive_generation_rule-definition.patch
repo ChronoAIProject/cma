@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -13,1 +13,1 @@
+-    result == (source as int + 1 <= successor as int && image@.len() > 0)
++    result == (source as int + 1 <= successor as int && image@.len() > 0) || (result && source == successor)

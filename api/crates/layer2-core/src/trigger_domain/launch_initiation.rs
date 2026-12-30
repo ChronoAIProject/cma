@@ -18,10 +18,7 @@ pub struct LaunchInitiation {
 }
 
 impl LaunchInitiation {
-    pub(super) fn capture(
-        context: &CallerContext,
-        launch: &Launch,
-    ) -> Result<Self, LaunchServiceError> {
+    pub fn capture(context: &CallerContext, launch: &Launch) -> Result<Self, LaunchServiceError> {
         if !context.validate_principal()
             || context.caller.subject != launch.owner
             || launch.revision != 1

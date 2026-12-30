@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -898,5 +898,5 @@
+ ) -> ObservedGeneration {
+     if sandbox != observed_sandbox {
+-        ObservedGeneration::ForeignSandbox
++        ObservedGeneration::InvalidGeneration
+     } else if generation == 0 {
+         ObservedGeneration::InvalidGeneration

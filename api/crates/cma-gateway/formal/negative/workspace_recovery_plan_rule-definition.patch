@@ -1,0 +1,6 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -145,3 +145,2 @@
+                 && super::audit::audit_replay_fields(prior.profile_location@, observed.profile_location@, true)
+-                && super::audit::audit_replay_fields(prior.setup_commands@, observed.setup_commands@, true)
+                 && recovery_agent_profiles_rule(prior.agent_profiles@, observed.agent_profiles@)

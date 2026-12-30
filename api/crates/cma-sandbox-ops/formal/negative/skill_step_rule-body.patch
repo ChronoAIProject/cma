@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -804,5 +804,5 @@
+     }
+     let current = index + 1 == count;
+-    let retain_receipt = !current && installed;
++    let retain_receipt = installed;
+     if previous {
+         SkillStep::Upgrade {

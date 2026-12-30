@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -662,3 +662,3 @@
+ pub open spec fn deletion_replay_result<T>(owner: &str, caller: &str, request: &str, key: &str, stored: u64, expected: u64, receipt: T, result: Result<T, DocumentError>) -> bool {
+-    let same = owner@ == caller@ && request@ == key@;
++    let same = request@ == key@;
+     (result == Ok(receipt)) == (same && stored == expected)

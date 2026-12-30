@@ -8,7 +8,7 @@ use super::{
     measured_index, opening_index, runtime_switches, sandbox_usage_capture, turn_policy_index,
     usage_projections, Result,
 };
-use mongodb::bson::{doc, Document};
+use mongodb::bson::Document;
 
 use crate::store::schema::floor_indexes;
 
@@ -78,10 +78,7 @@ impl Step {
         Self::StartupFloorIndexes,
     ];
     pub(super) fn parse(id: &str) -> Result<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|step| step.id() == id)
-            .ok_or("unknown migration step")
+        cma_kit_mongo::migrations::find_step(id).ok_or("unknown migration step")
     }
     pub(super) fn id(self) -> &'static str {
         match self {
@@ -149,8 +146,9 @@ impl Step {
             Self::GuildRuns => guild_runs::checksum(),
         }
     }
+    #[cfg(test)]
     pub(super) fn manifest(self) -> String {
-        format!("manifest:{}", self.id())
+        cma_kit_mongo::migrations::manifest_id(self.id())
     }
     pub(super) fn effects(self) -> &'static str {
         match self {
@@ -415,17 +413,4 @@ impl Step {
             _ => Err("migration collection mismatch"),
         }
     }
-}
-
-pub(super) fn unsupported() -> Document {
-    let allowed: Vec<_> = Step::ALL.into_iter().flat_map(|step| [
-        doc! {"kind":"manifest","_id":step.manifest(),"migration":step.id(),"checksum":step.checksum()},
-        doc! {"kind":"attempt","migration":step.id(),"checksum":step.checksum()},
-        doc! {"kind":"index_abort","_id":"destructive_ddl","migration":step.id(),"checksum":step.checksum()},
-    ]).chain([doc! {"kind":"lease","_id":"runner"}]).collect();
-    doc! {"$or":[
-        {"schema":{"$ne":1_i64}}, {"schema":{"$not":{"$type":["int","long"]}}},
-        {"schema":{"$type":"array"}}, {"kind":{"$not":{"$type":"string"}}},
-        {"kind":{"$type":"array"}}, {"$nor":allowed}
-    ]}
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1006,3 +1006,3 @@
+     match source {
+-        ParentInventoryRows::Ancestry => rows <= ANCESTRY_ROWS,
++        ParentInventoryRows::Ancestry => rows < ANCESTRY_ROWS,
+         ParentInventoryRows::Shares => rows <= MAX_ACTIVE_RESOURCE_SHARES + 1,

@@ -7,6 +7,9 @@ use crate::sandbox::agent_io::{
     CommandLedgerError, CommandReservation,
 };
 use crate::sandbox::store::SandboxStoreError;
+use cma_sandbox_domain::command_parent::{
+    binding_command_matches, BindingAdmission, BindingCommandIdentity,
+};
 
 impl BindingPrincipal {
     pub fn command_authority(&self) -> AgentAuthorizationRevision {
@@ -52,25 +55,40 @@ impl BindingConversationAuthority {
     ) -> Result<(), CommandLedgerError> {
         self.require_current(&self.binding, &self.conversation)
             .map_err(|_| CommandLedgerError::Conflict)?;
-        if envelope.command.external_event().is_some_and(|context| {
-            context
-                .provider_conversation_id
-                .as_deref()
-                .unwrap_or(&context.conversation_id)
-                != self.conversation.conversation_id
-        }) {
-            return Err(CommandLedgerError::Invalid);
-        }
-        if envelope.authorization != authority(&self.binding.binding_id, self.binding.generation)
-            || envelope.agent_id != self.conversation.agent_id
-            || envelope.owner != self.binding.resource_owner()
-            || envelope.actor
-                != (AgentActor::Api {
-                    subject: self.binding.owner.clone(),
+        let authority = self.command_authority();
+        let expected = BindingAdmission {
+            provider_conversation: &self.conversation.conversation_id,
+            binding_authority: &authority.authority_id,
+            generation: self.binding.generation,
+            agent_id: self.conversation.agent_id.as_str(),
+            subject: self.binding.owner.as_str(),
+        };
+        let observed = BindingCommandIdentity {
+            provider_conversation: envelope.command.external_event().map(|context| {
+                context
+                    .provider_conversation_id
+                    .as_deref()
+                    .unwrap_or(&context.conversation_id)
+            }),
+            authority_id: &envelope.authorization.authority_id,
+            grant_revision: envelope.authorization.grant_revision,
+            policy_revision: envelope.authorization.policy_revision,
+            has_replay_principal: envelope.authorization.replay_principal.is_some(),
+            agent_id: envelope.agent_id.as_str(),
+            api_actor_without_delegation: match &envelope.actor {
+                AgentActor::Api {
+                    subject,
                     delegation_id: None,
-                })
-            || envelope.source.kind != AgentSourceKind::Api
-        {
+                } => Some(subject.as_str()),
+                _ => None,
+            },
+            api_source: envelope.source.kind == AgentSourceKind::Api,
+        };
+        if !binding_command_matches(
+            expected,
+            observed,
+            envelope.owner == self.binding.resource_owner(),
+        ) {
             return Err(CommandLedgerError::Invalid);
         }
         Ok(())

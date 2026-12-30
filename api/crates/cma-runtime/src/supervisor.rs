@@ -318,7 +318,7 @@ impl Supervisor {
         }
     }
 
-    // formal: blocked — Order async custody and proxy binding in the captured installation phase. | credential_phase_contract
+    // formal: blocked — Read the Tokio phase lock and apply the checked credential plan through async custody and proxy I/O. | credential_phase_contract
     async fn install_credential(
         &self,
         operation: &str,
@@ -426,7 +426,7 @@ impl Supervisor {
     }
 }
 
-// formal: blocked — Construct the runtime error for the checked environment refusal. | agent_environment_contract
+// formal: blocked — Convert the checked environment refusal into RuntimeError. | agent_environment_contract
 fn validate_environment(name: &str, value: &str) -> Result<()> {
     if !cma_runtime::enforcement::valid_agent_environment(name, value) {
         return Err(RuntimeError::rejected(
@@ -471,7 +471,7 @@ mod hot_rotation_tests;
 #[path = "supervisor_ledger_status_tests.rs"]
 mod ledger_status_tests;
 
-// formal: blocked — Construct the runtime error from the checked wire metadata. | credential_metadata_contract
+// formal: blocked — Construct RuntimeError using the checked credential refusal code and detail. | credential_metadata_contract
 fn credential_refusal(refusal: cma_runtime::decisions::CredentialRefusal) -> RuntimeError {
     let (code, detail) = cma_runtime::enforcement::credential_metadata(refusal);
     RuntimeError::rejected(code, detail)

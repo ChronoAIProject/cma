@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use cma_documents::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+
 use super::{ArtifactBinding, StoredAgentArtifact};
 use crate::resource_access::{
     AccessError, AuthorizedResource, ResourceAccessError, ResourceAccessSnapshot,
@@ -45,21 +47,30 @@ impl ArtifactPublication {
         }
         Ok(())
     }
+    // formal: blocked — tokio::time::Instant and AccessDecision::require gate retained bytes. The proved replay rule then checks the requested and stored identities.
     pub fn replay(
         &self,
         record: StoredAgentArtifact,
     ) -> Result<StoredAgentArtifact, ResourceAccessError> {
         self.require_current()?;
         record.content()?;
-        if record.binding != self.record.binding
-            || record.metadata.id != self.record.metadata.id
-            || record.metadata.name != self.record.metadata.name
-            || record.metadata.media_type != self.record.metadata.media_type
-            || record.content_base64 != self.record.content_base64
-            || record.authorization.actor != self.record.authorization.actor
-        {
-            return Err(ResourceAccessStoreError::IdempotencyConflict.into());
-        }
+        validate_artifact_replay(
+            ArtifactReplayFields {
+                id: &record.metadata.id,
+                name: &record.metadata.name,
+                media_type: &record.metadata.media_type,
+                content_base64: &record.content_base64,
+            },
+            ArtifactReplayFields {
+                id: &self.record.metadata.id,
+                name: &self.record.metadata.name,
+                media_type: &self.record.metadata.media_type,
+                content_base64: &self.record.content_base64,
+            },
+            record.binding == self.record.binding,
+            record.authorization.actor == self.record.authorization.actor,
+        )
+        .map_err(|_| ResourceAccessStoreError::IdempotencyConflict)?;
         Ok(record)
     }
 }

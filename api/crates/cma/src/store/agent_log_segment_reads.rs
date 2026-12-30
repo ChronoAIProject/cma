@@ -5,6 +5,8 @@
 //! history never becomes a second complete-log allocation. Legacy callers keep
 //! their existing proof and fallback path.
 
+use cma_core_store::agent_log_reader_rules::creation_lineage;
+use cma_core_store::agent_log_storage::agent_log_document;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTranscript,
     AgentUsageReading,
@@ -17,7 +19,7 @@ use super::{
     sandbox_mongo::MongoSandboxStore,
 };
 
-pub(super) const PAGE_SIZE: u64 = 200;
+pub(super) use cma_core_store::agent_log_reader_rules::COMPATIBILITY_PAGE_ROWS as PAGE_SIZE;
 
 #[cfg(test)]
 pub(super) async fn is_segmented(
@@ -49,10 +51,7 @@ async fn snapshot_format(
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<(Agent, bool), SandboxStoreError> {
-    let Some(row) = store
-        .agents
-        .find_one(doc! {"_id": expected.id.as_str()})
-        .read_concern(ReadConcern::snapshot())
+    let Some(row) = agent_log_document(&store.agents, expected.id.as_str(), true)
         .session(&mut *session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
@@ -156,13 +155,7 @@ pub(super) async fn range_transaction(
     if after > through {
         return Err(SandboxStoreError::InvalidPage.into());
     }
-    let find = store.agents.find_one(doc! {"_id": expected.id.as_str()});
-    let find = if snapshot {
-        find.read_concern(ReadConcern::snapshot())
-    } else {
-        find
-    };
-    let Some(row) = find
+    let Some(row) = agent_log_document(&store.agents, expected.id.as_str(), snapshot)
         .session(&mut *session)
         .await
         .map_err(super::agent_log_integrity::TransactionLogError::Driver)?
@@ -220,10 +213,13 @@ fn validate_lineage(expected: &Agent, entry: &AgentLogEntry) -> Result<(), Sandb
         worktree_id,
     } = &entry.kind
     {
-        if entry.seq != 1
-            || workspace_id != &expected.workspace_id
-            || worktree_id != expected.creation_worktree_id()
-        {
+        if !creation_lineage(
+            entry.seq,
+            workspace_id.as_str(),
+            worktree_id.as_str(),
+            expected.workspace_id.as_str(),
+            expected.creation_worktree_id().as_str(),
+        ) {
             return Err(SandboxStoreError::Corrupt(
                 "Agent creation log lineage does not match".into(),
             ));

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -978,3 +978,3 @@
+ pub open spec fn grant_view_result(grant: DocumentShare, display_name: Option<String>, result: DocumentShareView) -> bool {
+-    result.subject == grant.subject && result.permission == grant.permission && result.display_name == display_name
++    result.subject == grant.subject && (result.permission == grant.permission || result.permission is Read) && result.display_name == display_name
+ }

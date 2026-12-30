@@ -1,0 +1,4 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -46,1 +45,0 @@
+-        && current.sequence >= original.sequence

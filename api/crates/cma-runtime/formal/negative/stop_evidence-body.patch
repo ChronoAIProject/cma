@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -405,1 +405,1 @@
+-            live == 0 && exact_bytes(operation, expected.0) && exact_bytes(slot, expected.1)
++            live <= 1 && exact_bytes(operation, expected.0) && exact_bytes(slot, expected.1)

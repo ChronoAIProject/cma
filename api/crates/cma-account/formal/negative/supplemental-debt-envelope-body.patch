@@ -1,0 +1,6 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -201,3 +201,2 @@
+         && evidence.null_source_guard
+-        && evidence.exact_target
+ }

@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -245,5 +245,5 @@
+ 
+ pub open spec fn budget_sub_rollout_rule(foundation: bool, feature: bool, result: bool) -> bool {
+-    result <==> foundation && feature
++    foundation && feature ==> result
+ }
+ 

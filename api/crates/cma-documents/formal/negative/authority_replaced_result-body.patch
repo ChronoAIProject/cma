@@ -1,0 +1,7 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -51,3 +51,3 @@
+ pub fn authority_replaced(matched: u64) -> Result<(), DocumentError> {
+-    if matched == 1 {
++    if matched <= 1 {
+         Ok(())

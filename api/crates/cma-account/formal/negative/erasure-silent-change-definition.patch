@@ -1,0 +1,8 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -140,3 +140,4 @@
+     &&& (if result {
+-        &&& erasure_counter_rule(revision, sequence, false, new_revision, new_sequence, true)
++        &&& (sequence == 7 && new_revision as int == revision as int + 1
++            || erasure_counter_rule(revision, sequence, false, new_revision, new_sequence, true))
+         &&& match change {

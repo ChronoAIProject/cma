@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -106,3 +106,3 @@
+     pub open spec fn agent_version_rule(version: Option<i64>, known: bool) -> bool {
+-        known == (exists |tag: i64| version == Some(tag) && 1 <= tag <= 2)
++        known ==> (exists |tag: i64| version == Some(tag) && 1 <= tag <= 2)
+     }

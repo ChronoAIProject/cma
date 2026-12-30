@@ -1,0 +1,4 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -24,1 +23,0 @@
+-        && current.next_worktree >= original.next_worktree

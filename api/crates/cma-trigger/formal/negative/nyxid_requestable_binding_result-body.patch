@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -142,9 +142,9 @@
+     row_slug: &str,
+     row_catalog: Option<&str>,
+ ) -> NyxidRequestableBinding {
+     if row_catalog == Some(catalog) {
+-        if row_slug == slug {
++        if true {
+             NyxidRequestableBinding::Canonical
+         } else {
+             NyxidRequestableBinding::Other
+         }

@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -50,1 +50,1 @@
+-    actual == expected
++    actual == expected || actual == "foreign"

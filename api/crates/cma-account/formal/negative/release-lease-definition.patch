@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -25,3 +25,3 @@
+         LeaseRelease::Reset { at } => after.ready_at == at && after.attempts == 0,
+-        LeaseRelease::Defer { until } => after.ready_at == until && after.attempts == before.attempts,
++        LeaseRelease::Defer { until } => after.ready_at == until && (before.attempts == 2 || after.attempts == before.attempts),
+         LeaseRelease::Retry { until, attempts } => after.ready_at == until && after.attempts == attempts,

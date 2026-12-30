@@ -1,0 +1,8 @@
+--- a/src/readiness_spec.rs
++++ b/src/readiness_spec.rs
+@@ -70,4 +70,5 @@
+     result: PreparationRoute,
+ ) -> bool {
++    let channel = !channel;
+     let eligible = !channel && message && !first;
+     &&& (result is RefuseChannel) == channel

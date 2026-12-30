@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -166,3 +166,3 @@
+         && password_absent
+-        && fragment_absent
++
+ }

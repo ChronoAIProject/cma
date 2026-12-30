@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -224,3 +224,3 @@
+ pub fn plan_supplement_settlement<K>(valid_receipt: bool, key: K) -> SupplementSettlement<K> {
+-    if valid_receipt {
++    if !valid_receipt {
+         SupplementSettlement::Consume(key)

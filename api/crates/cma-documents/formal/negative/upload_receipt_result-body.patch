@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1115,3 +1115,3 @@
+         actual.2 != expected.2,
+-        actual.3 != expected.3,
++        false,
+         !receipt_frame(fenced, version),

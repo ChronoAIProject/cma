@@ -1,0 +1,7 @@
+--- a/src/rules/transactions.rs
++++ b/src/rules/transactions.rs
+@@ -82,3 +82,3 @@
+     if enabled {
+-        Ok(!stored?)
++        Ok(stored?)
+     } else {

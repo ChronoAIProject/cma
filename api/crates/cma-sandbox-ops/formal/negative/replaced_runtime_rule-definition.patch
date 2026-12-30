@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -4,2 +4,3 @@
+         || detail@ == "retiring native runtime process was replaced"@)
++        || (!result && detail@ == "retiring native runtime process was replaced"@)
+ }

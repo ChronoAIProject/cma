@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn live_effect_duration_rule(remaining_nanos: Option<u128>, result: bool) -> bool {
+-    result == (remaining_nanos is Some && remaining_nanos != Some(0u128))
++    result == (remaining_nanos is Some)
+ }

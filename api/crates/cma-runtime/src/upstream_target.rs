@@ -69,7 +69,7 @@ impl TargetBase {
         )
     }
 
-    // formal: blocked — Parse and build the service URL around the proved selector rules. | platform_service_contract
+    // formal: blocked — Read http::Uri and assemble url::Url around the checked path and service selector rules. | platform_service_contract
     pub(crate) fn join_selected_platform(
         &self,
         uri: &Uri,
@@ -133,7 +133,7 @@ impl TargetBase {
         )
     }
 
-    // formal: blocked — Read decoded URL query pairs before attaching the proved service selector. | exact_bytes_contract
+    // formal: blocked — Read decoded url::Url query pairs around the checked exact-byte selector comparison. | exact_bytes_contract
     fn join_selected(&self, uri: &Uri, base_path: String, service_id: &str) -> Result<url::Url> {
         let mut target = Self {
             url: self.url.clone(),

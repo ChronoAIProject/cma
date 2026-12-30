@@ -1,0 +1,5 @@
+--- a/src/isolation_spec.rs
++++ b/src/isolation_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed == (fields == 2 && supplied is Some && (supplied->0)@ == database@)
++    allowed ==> (fields == 2 && supplied is Some && (supplied->0)@ == database@)

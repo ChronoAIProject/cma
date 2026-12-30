@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -49,3 +49,3 @@
+ pub fn agent_tool_enrollment_fence(live_fence: Option<u64>) -> bool {
+-    live_fence.is_some()
++    live_fence.is_none()
+ }

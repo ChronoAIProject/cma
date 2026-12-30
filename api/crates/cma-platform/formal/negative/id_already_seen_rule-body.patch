@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -532,3 +532,3 @@
+     while index < previous.len() {
+-        if previous[index] == id {
++        if previous[index] != id {
+             return true;

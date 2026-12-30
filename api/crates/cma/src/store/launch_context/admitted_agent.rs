@@ -1,39 +1,11 @@
 //! Exact durable Agent admission discovery for a partially checkpointed Launch.
 use super::{corrupt, query_error, Agent, LaunchResolutionError, MongoSandboxStore};
 use crate::store::agents::read_agent;
+use cma_trigger::rules::{valid_admission_lineage, valid_admission_receipt};
 use layer2_core::{profiles::content_digest, sandbox::AgentOrigin, trigger_domain::Launch};
 use mongodb::bson::doc;
 
-pub(super) async fn read(
-    store: &MongoSandboxStore,
-    launch: &Launch,
-) -> Result<Option<Agent>, LaunchResolutionError> {
-    let origin = AgentOrigin::Trigger {
-        trigger_id: launch.trigger_id.to_string(),
-        launch_id: launch.id.to_string(),
-    };
-    let digest = content_digest(&origin).map_err(|error| corrupt(&error.to_string()))?;
-    let mut found: Option<Agent> = None;
-    // Both are canonical AgentService keys: ResumeExisting uses the profile
-    // key even when admission creates a new Agent instead of finding a reuse.
-    for key in [
-        format!("trigger:{digest}"),
-        format!("trigger-profile:{digest}"),
-    ] {
-        if let Some(agent) = read_key(store, launch, &origin, &key).await? {
-            if found
-                .as_ref()
-                .is_some_and(|previous| previous.id != agent.id)
-            {
-                return Err(corrupt("Launch admission keys identify different Agents"));
-            }
-            found = Some(agent);
-        }
-    }
-    Ok(found)
-}
-
-async fn read_key(
+pub(super) async fn read_key(
     store: &MongoSandboxStore,
     launch: &Launch,
     origin: &AgentOrigin,
@@ -51,14 +23,12 @@ async fn read_key(
         let fingerprint = receipt
             .get_str("fingerprint")
             .map_err(|_| corrupt("Agent admission receipt has no fingerprint"))?;
-        if receipt.get_str("_id").ok() != Some(receipt_id.as_str())
-            || receipt.get_str("owner").ok() != Some(launch.owner.as_str())
-            || receipt.get_str("creation_key").ok() != Some(key)
-            || fingerprint.len() != 64
-            || !fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if !valid_admission_receipt(
+            receipt.get_str("_id").ok() == Some(receipt_id.as_str()),
+            receipt.get_str("owner").ok() == Some(launch.owner.as_str()),
+            receipt.get_str("creation_key").ok() == Some(key),
+            fingerprint.as_bytes(),
+        ) {
             return Err(corrupt(
                 "Agent admission receipt identity disagrees with its Launch",
             ));
@@ -84,15 +54,17 @@ async fn read_key(
     };
     let agent =
         read_agent(&row).map_err(|error| query_error("read committed Launch Agent", error))?;
-    if agent.owner != launch.owner
-        || launch.resolution.sandbox.id() != Some(&agent.sandbox_id)
-        || launch.resolution.workspace.id() != Some(&agent.workspace_id)
-        || receipt.as_ref().is_some_and(|receipt| {
-            receipt.get_str("agent_id").ok() != Some(agent.id.as_str())
-                || receipt.get_str("sandbox_id").ok() != Some(agent.sandbox_id.as_str())
-        })
-        || (receipt.is_none() && (&agent.origin != origin || agent.creation_key != key))
-    {
+    if !valid_admission_lineage(
+        agent.owner == launch.owner,
+        launch.resolution.sandbox.id() == Some(&agent.sandbox_id),
+        launch.resolution.workspace.id() == Some(&agent.workspace_id),
+        receipt.as_ref().map(|receipt| {
+            receipt.get_str("agent_id").ok() == Some(agent.id.as_str())
+                && receipt.get_str("sandbox_id").ok() == Some(agent.sandbox_id.as_str())
+        }),
+        &agent.origin == origin,
+        agent.creation_key == key,
+    ) {
         return Err(corrupt(
             "committed Agent lineage disagrees with its Launch admission",
         ));

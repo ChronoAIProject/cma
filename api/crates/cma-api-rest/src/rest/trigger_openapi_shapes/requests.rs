@@ -1,10 +1,8 @@
+use cma_trigger::{CreateOrResumeLaunch, CreateServiceConnection, StartLaunch};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use layer2_core::trigger_domain::{
-    CreateOrResumeLaunch, CreateServiceConnection, LaunchPageRequest, PlacementId, StartLaunch,
-    TriggerId,
-};
+use layer2_core::trigger_domain::{LaunchPageRequest, PlacementId, TriggerId};
 
 use crate::rest::{LaunchStateValue, RepeatChoiceValue};
 

@@ -1,0 +1,8 @@
+--- a/src/owner_protocol.rs
++++ b/src/owner_protocol.rs
+@@ -43,4 +43,3 @@
+ pub fn valid_sandbox_owner_token(token: SandboxOwnerToken<'_>) -> bool {
+-    token.protocol == OWNER_PROTOCOL_VERSION
+-        && token.epoch != 0
++    token.epoch != 0
+         && token.generation != 0

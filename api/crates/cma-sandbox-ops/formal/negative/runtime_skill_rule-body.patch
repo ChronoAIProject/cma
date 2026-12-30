@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -189,1 +189,1 @@
+-    id == selected_id && version == Some(selected_version) && digest == selected_digest
++    id == selected_id && version == Some(selected_version)

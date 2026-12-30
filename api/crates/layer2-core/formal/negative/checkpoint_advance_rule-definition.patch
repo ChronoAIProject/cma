@@ -1,0 +1,9 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -36,5 +36,5 @@
+     requested: &PhaseState, observed: &PhaseState, result: bool,
+ ) -> bool {
+-    &&& result ==> exact && before_version < observed_version && *requested == *observed
++    &&& result ==> exact && *requested == *observed
+     &&& (exact && before_version < observed_version && *requested == *observed) ==> result
+ }

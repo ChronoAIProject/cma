@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -436,3 +436,2 @@
+     &&& result <= end
+-    &&& waiting ==> result <= deadline
+     &&& result == end || waiting && result == deadline

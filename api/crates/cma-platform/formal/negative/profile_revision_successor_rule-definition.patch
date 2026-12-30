@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -261,3 +261,3 @@
+     match result {
+-        Some(number) => number as int == previous + 1,
++        Some(number) => number as int == previous + 1 || (latest is None && number == 2),
+         None => previous == u32::MAX,

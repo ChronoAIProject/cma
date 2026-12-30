@@ -469,3 +469,30 @@ fn assert_receipt_corrupt(config: &RuntimeConfig) {
     assert_eq!(error.code, "mutation_journal_corrupt");
     assert!(error.detail.contains("receipt"));
 }
+
+#[test]
+fn different_well_formed_payload_and_receipt_digests_are_refused() {
+    let config = config("digest-binding");
+    let request = request();
+    let mut operation = Operation::add_worktree(&request);
+    validate_operation(&config, &operation).unwrap();
+    let other = if request.request_sha256.starts_with('a') {
+        "b"
+    } else {
+        "a"
+    }
+    .repeat(64);
+    operation.payload_sha256.clone_from(&other);
+    assert!(validate_operation(&config, &operation).is_err());
+    operation.payload_sha256.clone_from(&request.request_sha256);
+    let mut wrong = receipt(&config, &request);
+    wrong.request_sha256 = other;
+    begin_ticket::<WorktreeReceipt>(&config, &operation)
+        .complete(&wrong)
+        .unwrap();
+    assert!(validate_all(&config)
+        .unwrap_err()
+        .detail
+        .contains("receipt"));
+    cleanup(&config);
+}

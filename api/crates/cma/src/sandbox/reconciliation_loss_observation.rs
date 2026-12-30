@@ -1,36 +1,6 @@
-//! One identity-bearing outcome even when the binding deadline drops recovery.
+//! Store and provider work around the shared runtime loss observation.
 use super::*;
-
-pub(super) struct LossObservation<'a> {
-    sandbox: &'a SandboxId,
-    started: std::time::Instant,
-    outcome: &'static str,
-}
-impl<'a> LossObservation<'a> {
-    pub(super) fn new(sandbox: &'a SandboxId) -> Self {
-        Self {
-            sandbox,
-            started: std::time::Instant::now(),
-            outcome: "cancelled",
-        }
-    }
-    pub(super) fn finish(&mut self, result: &Result<SandboxRuntimeLossOutcome, SandboxStoreError>) {
-        self.outcome = match result {
-            Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => "recovery_scheduled",
-            Ok(SandboxRuntimeLossOutcome::Failed) => "failed",
-            Ok(SandboxRuntimeLossOutcome::Superseded) => "superseded",
-            Ok(SandboxRuntimeLossOutcome::NotEligible) => "not_eligible",
-            Err(_) => "error",
-        };
-    }
-}
-impl Drop for LossObservation<'_> {
-    fn drop(&mut self) {
-        tracing::info!(sandbox_id = %self.sandbox, outcome = self.outcome,
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
-            "runtime loss reconciliation outcome");
-    }
-}
+use cma_sandbox_ops::reconciliation_loss_observation::LossObservation;
 
 impl SandboxReconciler {
     pub(in crate::sandbox::reconciliation) async fn recover_missing(

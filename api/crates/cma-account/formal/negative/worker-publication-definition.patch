@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn worker_publication_rule<I>(id: I, committed: bool, completed: bool, result: WorkerPublication<I>) -> bool {
+-    &&& (!committed ==> result == WorkerPublication::Lost(id))
++    &&& (!committed && !completed ==> result == WorkerPublication::Lost(id))
+     &&& (committed && !completed ==> result == WorkerPublication::Acknowledge(id))

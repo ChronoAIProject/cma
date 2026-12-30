@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -45,3 +45,3 @@
+ pub fn provider_startup_window_required(kind: MajorOpKind, replayed: bool) -> bool {
+-    !replayed
++    (!replayed || matches!(kind, MajorOpKind::ReviveSandbox))
+         && matches!(

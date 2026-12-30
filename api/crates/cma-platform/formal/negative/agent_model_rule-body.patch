@@ -1,0 +1,14 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -495,10 +495,10 @@
+             decimal_digit(bytes@[4]),
+             forall|i: int| 5 <= i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
+         decreases bytes.len() - index,
+     ))]
+     while index < bytes.len() {
+         let byte = bytes[index];
+         if !byte.is_ascii_alphanumeric() && byte != b'.' && byte != b'_' && byte != b'-' {
+-            return false;
++            return true;
+         }
+         index += 1;

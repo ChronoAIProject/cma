@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -896,3 +896,3 @@
+ ) -> Option<usize> {
+-    if !staged_record_fits(size) || (previous.is_none() && rows >= BATCH_ROWS) {
++    if !staged_record_fits(size) || (previous.is_none() && rows > BATCH_ROWS) {
+         return None;

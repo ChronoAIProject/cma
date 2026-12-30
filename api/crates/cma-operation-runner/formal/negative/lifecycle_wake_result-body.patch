@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -112,3 +112,3 @@
+ ) -> Option<u64> {
+-    if !ready || !assigned || matches!(delivered, Some(seen) if seen >= generation) {
++    if !ready || !assigned || matches!(delivered, Some(seen) if seen > generation) {
+         return None;

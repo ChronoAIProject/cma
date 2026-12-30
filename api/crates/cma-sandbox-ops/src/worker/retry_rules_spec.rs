@@ -1,0 +1,17 @@
+verus! {
+pub open spec fn initial_native_home_rule(f: InitialNativeHome, result: bool) -> bool {
+    let untouched_runtime = !f.runtime && !f.suspended && !f.retirement && !f.interruption
+        && !f.home_recovery && !f.unpublished_recovery && !f.runtime_update && f.runtime_high_water <= 1;
+    let untouched_credential = f.credential_generation == 0 && !f.credential_delivered && !f.credential_pending && !f.credential_current;
+    result == (f.provisioning_execution && untouched_runtime && untouched_credential && f.retained_native_claim && f.native_vct)
+}
+pub open spec fn initial_native_class_rule(enabled: bool, attempt: u32, eligible: bool, machine: bool, result: Option<&str>) -> bool {
+    let admitted = enabled && attempt < 5 && eligible;
+    if !admitted { result.is_none() } else {
+        result.is_some() && (if machine { result.unwrap()@ == "machine"@ } else { result.unwrap()@ == "plain"@ })
+    }
+}
+pub open spec fn initial_home_recheck_rule(enabled: bool, retry: bool, receipt_absent: bool, claim_assigned: bool, result: bool) -> bool {
+    result == (enabled && retry && receipt_absent && claim_assigned)
+}
+}

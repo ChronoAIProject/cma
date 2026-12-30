@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn keep_hold_entry_rule(resuming: bool, permit: bool, fresh_closed: bool, fresh_resume: bool, result: bool) -> bool {
+-    result == ((resuming && fresh_resume) || (!resuming && (permit || fresh_closed)))
++    result == ((resuming && fresh_resume) || (!resuming && (permit || fresh_closed))) || (resuming && fresh_resume && !result)
+ }

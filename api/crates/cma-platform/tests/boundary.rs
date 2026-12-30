@@ -1,0 +1,1299 @@
+use cma_platform::activity_storage::{recorded_range_bound, recorded_range_start};
+use cma_platform::model_catalogue::{parse, CatalogueModel, InvalidCatalogue};
+use cma_platform::platform::{agent_open_limit, PlatformSettings};
+use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::profile_authoring::skills::{release_key, valid_skill_id};
+use cma_platform::profiles::references::reference_is_readable;
+use cma_platform::profiles::{ProfileVisibility, SandboxProfileAvailability};
+use cma_platform::settings_defaults::InitialSettings;
+use cma_platform::settings_storage::{read_settings, update_pipeline};
+use cma_types::{CoreError, StoreError, SubjectId};
+use mongodb::bson::{doc, Bson, DateTime};
+use serde_json::json;
+
+#[test]
+fn settings_fence_requires_one_match() {
+    use cma_platform::rules::settings_fence_matched;
+
+    assert!(!settings_fence_matched(0));
+    assert!(settings_fence_matched(1));
+    assert!(!settings_fence_matched(2));
+    assert!(!settings_fence_matched(u64::MAX));
+}
+
+#[test]
+fn settings_concurrency_watch_preserves_revision_and_notification() {
+    use cma_platform::platform::ConcurrencySettings;
+    use cma_platform::platform_service::StoredPlatformSettings;
+    use cma_platform::settings_storage::concurrency::SettingsConcurrency;
+
+    let observation = SettingsConcurrency::default();
+    let mut receiver = observation.subscribe();
+    assert_eq!(*receiver.borrow(), (0, ConcurrencySettings::default()));
+    let mut stored = StoredPlatformSettings {
+        revision: 1,
+        settings: PlatformSettings::default(),
+        changes: Default::default(),
+    };
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.settings.concurrency.agent_open_concurrency = Some(12);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.revision = 2;
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            2,
+            ConcurrencySettings {
+                ordinary_relay_requests: None,
+                file_preview_concurrency: None,
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+
+    stored.revision = 1;
+    stored.settings.concurrency.agent_open_concurrency = Some(3);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(receiver.borrow().0, 2);
+    assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
+}
+
+#[test]
+fn release_keys_use_canonical_decimal_components() {
+    assert_eq!(release_key("0.0"), Some((0, 0)));
+    assert_eq!(release_key("3.190"), Some((3, 190)));
+    assert_eq!(
+        release_key("0.999999999999999999"),
+        Some((0, 999_999_999_999_999_999))
+    );
+    for invalid in [
+        "0",
+        ".0",
+        "0.",
+        "0.01",
+        "01.0",
+        "0.0.0",
+        "0.０",
+        "0.9999999999999999999",
+    ] {
+        assert_eq!(release_key(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
+fn skill_ids_use_the_catalogue_alphabet() {
+    assert!(valid_skill_id("Z4_-a"));
+    assert!(valid_skill_id(&"A".repeat(64)));
+    assert!(!valid_skill_id(&"A".repeat(65)));
+    for invalid in ["", ".", "a/b", "é", "a\n"] {
+        assert!(!valid_skill_id(invalid), "{invalid:?}");
+    }
+}
+
+#[test]
+fn concurrency_validates_in_registration_order() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.ordinary_relay_requests = Some(4097);
+    settings.concurrency.file_preview_concurrency = Some(0);
+    settings.concurrency.agent_open_concurrency = Some(42);
+    for (expected, repair) in [
+        (
+            "concurrency.ordinary_relay_requests must be between 1 and 4096",
+            (|s: &mut PlatformSettings| s.concurrency.ordinary_relay_requests = Some(4096))
+                as fn(&mut PlatformSettings),
+        ),
+        (
+            "concurrency.file_preview_concurrency must be between 1 and 8",
+            |s: &mut PlatformSettings| s.concurrency.file_preview_concurrency = Some(8),
+        ),
+        (
+            "concurrency.agent_open_concurrency must be between 1 and 41",
+            |s: &mut PlatformSettings| s.concurrency.agent_open_concurrency = Some(41),
+        ),
+    ] {
+        assert_eq!(
+            settings.validate(),
+            Err(CoreError::InvalidRequest(expected.into()))
+        );
+        repair(&mut settings);
+    }
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
+fn platform_validation_orders_concurrency_budget_and_grace() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.agent_open_concurrency = Some(0);
+    settings.model_budget.enabled = true;
+    settings.inactivity.auto_pause_enabled = true;
+    settings.inactivity.grace_started_at = Some("not a timestamp".into());
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "concurrency.agent_open_concurrency must be between 1 and 41".into()
+        ))
+    );
+    settings.concurrency.agent_open_concurrency = None;
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "model_budget policy is invalid".into()
+        ))
+    );
+    settings.model_budget.enabled = false;
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "inactivity.grace_started_at must be RFC3339".into()
+        ))
+    );
+    settings.inactivity.grace_started_at = None;
+    assert_eq!(settings.validate(), Ok(()));
+    settings.inactivity.grace_started_at = Some("2026-01-02T03:04:05Z".into());
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
+fn invalid_settings_report_the_first_exact_refusal() {
+    let mut settings = PlatformSettings::default();
+    settings.checkpoints.interval_seconds = 59;
+    settings.inactivity.pause_after_seconds = 86_401;
+    settings.inactivity.grace_started_at = Some("invalid".into());
+    settings.limits.max_sandboxes_per_user = 65_536;
+    settings.limits.visitor_max_sandboxes = 65_536;
+    settings.defaults.sandbox_profile.revision = 0;
+    settings.defaults.workspace_profile.revision = 0;
+    settings.defaults.agent_profile.revision = 0;
+    for (expected, repair) in [
+        (
+            "checkpoints.interval_seconds must be between 60 and 86400",
+            (|s: &mut PlatformSettings| s.checkpoints.interval_seconds = 60)
+                as fn(&mut PlatformSettings),
+        ),
+        (
+            "inactivity.pause_after_seconds must be between 60 and 86400",
+            |s: &mut PlatformSettings| s.inactivity.pause_after_seconds = 86_400,
+        ),
+        (
+            "inactivity.grace_started_at must be RFC3339",
+            |s: &mut PlatformSettings| {
+                s.inactivity.grace_started_at = Some("2026-01-02T03:04:05Z".into())
+            },
+        ),
+        (
+            "limits.max_sandboxes_per_user must be between 0 and 65535",
+            |s: &mut PlatformSettings| s.limits.max_sandboxes_per_user = 65_535,
+        ),
+        (
+            "limits.visitor_max_sandboxes must be between 0 and 65535",
+            |s: &mut PlatformSettings| s.limits.visitor_max_sandboxes = 65_535,
+        ),
+        (
+            "defaults.sandbox_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.sandbox_profile.revision = 1,
+        ),
+        (
+            "defaults.workspace_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.workspace_profile.revision = 1,
+        ),
+        (
+            "defaults.agent_profile.revision must be greater than zero",
+            |s: &mut PlatformSettings| s.defaults.agent_profile.revision = 1,
+        ),
+    ] {
+        assert_eq!(
+            settings.validate(),
+            Err(CoreError::InvalidRequest(expected.into()))
+        );
+        repair(&mut settings);
+    }
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
+fn agent_opens_get_one_third_of_the_smaller_capacity() {
+    assert_eq!(agent_open_limit(0, 40), 1);
+    assert_eq!(agent_open_limit(91, 8), 2);
+    assert_eq!(agent_open_limit(8, 91), 2);
+    assert_eq!(agent_open_limit(120, 412), 40);
+    assert_eq!(agent_open_limit(usize::MAX, usize::MAX), 41);
+}
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn inherited_profile_reference_precedes_retirement_and_visibility() {
+    let owner = SubjectId::new("owner-a");
+    let other = SubjectId::new("owner-b");
+    use ProfileVisibility::*;
+    assert!(reference_is_readable(&owner, &other, Private, true, true));
+    assert!(!reference_is_readable(&owner, &other, Public, true, false));
+    assert!(!reference_is_readable(&owner, &owner, Private, true, false));
+    assert!(reference_is_readable(&owner, &owner, Private, false, false));
+    assert!(reference_is_readable(&owner, &other, Public, false, false));
+    assert!(!reference_is_readable(
+        &owner, &other, Private, false, false
+    ));
+}
+
+#[test]
+fn invalid_warmup_count_precedes_private_visibility() {
+    let mut settings = SandboxProfileAvailability {
+        warmup_enabled: true,
+        warmup_count: 6,
+        always_keep_alive: false,
+    };
+    let error = settings.validate(ProfileVisibility::Private).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid_warmup_count: availability.warmup_count"
+    );
+    settings.warmup_count = 5;
+    let error = settings.validate(ProfileVisibility::Private).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "warmup_requires_public_profile: availability.warmup_enabled"
+    );
+    assert_eq!(settings.validate(ProfileVisibility::Public), Ok(()));
+    settings.warmup_count = 0;
+    assert_eq!(
+        settings
+            .validate(ProfileVisibility::Public)
+            .unwrap_err()
+            .to_string(),
+        "invalid_warmup_count: availability.warmup_count"
+    );
+}
+
+#[test]
+fn activity_bson_retains_key_order_and_exclusive_cursor_precedence() {
+    let at = DateTime::from_millis(12);
+    let before = DateTime::from_millis(13);
+    let bound = recorded_range_bound(13, true);
+    assert_eq!(
+        bound,
+        doc! {"recorded_at": before, "_id": Bson::MinKey, "record.action": Bson::MaxKey}
+    );
+    assert_eq!(
+        bound.keys().collect::<Vec<_>>(),
+        ["recorded_at", "_id", "record.action"]
+    );
+    assert_eq!(
+        recorded_range_start(Some((at, "act-a")), Some(13), true),
+        Some(doc! {"recorded_at": at, "_id": "act-a", "record.action": Bson::MaxKey})
+    );
+    assert_eq!(
+        recorded_range_start(Some((before, "act-a")), Some(13), false),
+        Some(doc! {"recorded_at": before, "_id": Bson::MinKey})
+    );
+    assert_eq!(recorded_range_start(None, None, false), None);
+    assert_eq!(
+        recorded_range_bound(i64::MIN, false),
+        doc! {"recorded_at": DateTime::from_millis(i64::MIN), "_id": Bson::MinKey}
+    );
+}
+
+#[test]
+fn model_listing_sorts_selectable_ids_and_preserves_label_precedence() {
+    assert_eq!(
+        parse(br#"{"data":[{"id":"gpt-9","name":"Fallback","display_name":" "},{"id":"image-3"},{"id":"gpt-3","display_name":"Preferred","name":"Unused"},{"id":"codex-auto-review"}]}"#),
+        Ok(vec![
+            CatalogueModel { id: "codex-auto-review".into(), label: "codex-auto-review".into() },
+            CatalogueModel { id: "gpt-3".into(), label: "Preferred".into() },
+            CatalogueModel { id: "gpt-9".into(), label: "Fallback".into() },
+        ])
+    );
+    assert_eq!(
+        parse(br#"{"data":[{"id":"image-3"},{"id":"image-3"}]}"#),
+        Err(InvalidCatalogue)
+    );
+}
+
+#[test]
+fn model_catalogue_preserves_utf8_and_control_boundaries() {
+    let exact = "é".repeat(128);
+    let body = serde_json::to_vec(&serde_json::json!({"data": [
+        {"id": "gpt-1", "display_name": exact.clone(), "name": "Unused"},
+        {"id": "gpt-2", "display_name": exact.clone() + "x", "name": "Long fallback"},
+        {"id": "gpt-3", "display_name": "a\u{80}b", "name": "Control fallback"},
+        {"id": "gpt-4", "display_name": "\u{2003}Title", "name": "Whitespace fallback"},
+        {"id": "gpt-5", "display_name": "A"}
+    ]}))
+    .unwrap();
+    let labels: Vec<_> = parse(&body)
+        .unwrap()
+        .into_iter()
+        .map(|model| model.label)
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            exact,
+            "Long fallback".into(),
+            "Control fallback".into(),
+            "Whitespace fallback".into(),
+            "A".into()
+        ]
+    );
+    assert_eq!(
+        parse(br#"{"data":[{"id":"gpt-1\u0080"}]}"#),
+        Err(InvalidCatalogue)
+    );
+}
+
+#[test]
+fn model_listing_selects_only_the_documented_ids() {
+    let catalogue = br#"{"data":[
+        {"id":"gpt-8._-A"},
+        {"id":"gpt-0"},
+        {"id":"codex-auto-review"},
+        {"id":"gpt-"},
+        {"id":"gpt-A"},
+        {"id":"gpt-8/"},
+        {"id":"gpt-8\u00e9"},
+        {"id":"GPT-8"},
+        {"id":"codex-auto-review-1"}
+    ]}"#;
+    assert_eq!(
+        parse(catalogue).unwrap(),
+        vec![
+            CatalogueModel {
+                id: "codex-auto-review".into(),
+                label: "codex-auto-review".into(),
+            },
+            CatalogueModel {
+                id: "gpt-0".into(),
+                label: "gpt-0".into(),
+            },
+            CatalogueModel {
+                id: "gpt-8._-A".into(),
+                label: "gpt-8._-A".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.agent_open_concurrency = Some(3);
+    let pipeline = update_pipeline(1, &settings, None).unwrap();
+    let set = pipeline[0].get_document("$set").unwrap();
+    assert_eq!(
+        set.get_document("agent_open_concurrency").unwrap(),
+        &doc! {"$literal": 3_i32}
+    );
+    let contents = set
+        .get_document("settings")
+        .unwrap()
+        .get_document("$literal")
+        .unwrap();
+    assert!(!contents.contains_key("concurrency"));
+    let row = doc! {
+        "_id": "platform",
+        "document_schema_version": 1_i64,
+        "settings": contents.clone(),
+        "agent_open_concurrency": 3_i32,
+        "revision": 2_i64,
+        "setting_changes": {
+            "coverage_revision": 1_i64,
+            "entries": {
+                "agent_log_retention": {
+                    "actor": "operator-a", "at": "2026-01-02T03:04:05Z", "revision": 1_i64,
+                },
+            },
+        },
+    };
+    let schema = |version| {
+        if version == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::Malformed("schema".into()))
+        }
+    };
+    let stored = read_settings(row.clone(), schema).unwrap();
+    assert_eq!(stored.revision, 2);
+    assert_eq!(stored.settings, settings);
+    assert!(stored.changes.is_empty());
+    let mut current = row.clone();
+    current.insert("revision", 1_i64);
+    assert_eq!(
+        read_settings(current, schema).unwrap().changes["agent_log_retention"].actor,
+        SubjectId::new("operator-a")
+    );
+    for (stored, expected) in [(0_i64, 0), (i64::MAX, 9_223_372_036_854_775_807)] {
+        let mut boundary = row.clone();
+        boundary.insert("revision", stored);
+        assert_eq!(read_settings(boundary, schema).unwrap().revision, expected);
+    }
+    for stored in [-1_i64, i64::MIN] {
+        let mut negative = row.clone();
+        negative.insert("revision", stored);
+        assert_eq!(
+            read_settings(negative, schema).unwrap_err(),
+            StoreError::Malformed("platform settings revision must not be negative".into())
+        );
+    }
+    let mut unknown_schema = row;
+    unknown_schema.insert("document_schema_version", 2_i64);
+    unknown_schema.insert("revision", -1_i64);
+    assert_eq!(
+        read_settings(unknown_schema, schema).unwrap_err(),
+        StoreError::Malformed("schema".into())
+    );
+}
+
+#[test]
+fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
+    let regular = InitialSettings::new(false).platform();
+    let opted_in = InitialSettings::new(true).platform();
+    assert_eq!(regular.limits.visitor_max_sandboxes, 1);
+    assert_eq!(opted_in.limits.visitor_max_sandboxes, 2);
+    assert_eq!(
+        serde_json::to_value(&opted_in.limits).unwrap(),
+        json!({
+            "max_sandboxes_per_user": 10,
+            "visitor_max_sandboxes": 2,
+            "visitor_max_launches_per_day": 5,
+        })
+    );
+}
+
+#[path = "boundary/catalogue_http.rs"]
+mod catalogue_http;
+#[path = "boundary/operator.rs"]
+mod operator;
+
+#[test]
+fn budget_levels_preserve_order_rounding_and_reserve() {
+    use cma_platform::budget::{BudgetError, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
+    let mut policy = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "1970-01-01T00:00:07Z".into(),
+        period_end: "1970-01-01T00:00:08Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    };
+    assert_eq!(policy.period_bounds(), Ok((7, 8)));
+    assert_eq!(
+        policy.levels(),
+        Ok(SpendLevels {
+            warning: 80,
+            stop: 90,
+            disposable: 83
+        })
+    );
+    policy.period_end = policy.period_start.clone();
+    assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
+    policy.protected_reserve = 87;
+    assert_eq!(policy.levels(), Err(BudgetError::InvalidPolicy));
+    policy.period_end = "1970-01-01T00:00:08Z".into();
+    policy.protected_reserve = 4;
+    policy.warning_percent = 0;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+    let cloud = CloudSpendPolicy {
+        run_rate_units_per_day: 1,
+        max_observation_age_seconds: 0,
+    };
+    assert_eq!(cloud.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn budget_period_binds_the_start_and_end_to_exact_utc_seconds() {
+    use cma_platform::budget::{BudgetError, PlatformBudgetPolicy};
+
+    let base = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "1970-01-01T00:00:00Z".into(),
+        period_end: "1970-01-02T00:00:00Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    };
+    assert_eq!(base.period_bounds(), Ok((0, 86_400)));
+    assert_eq!(base.validate(), Ok(()));
+
+    for (case, start, end) in [
+        ("reversed", "1970-01-02T00:00:00Z", "1970-01-01T00:00:00Z"),
+        ("equal", "1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+        (
+            "leading space",
+            " 1970-01-01T00:00:00Z",
+            "1970-01-02T00:00:00Z",
+        ),
+        (
+            "non-leap date",
+            "1970-02-29T00:00:00Z",
+            "1970-03-01T00:00:00Z",
+        ),
+        (
+            "offset",
+            "1970-01-01T00:00:00Z",
+            "1970-01-02T00:00:00+00:00",
+        ),
+        ("fraction", "1970-01-01T00:00:00Z", "1970-01-02T00:00:00.1Z"),
+    ] {
+        let policy = PlatformBudgetPolicy {
+            period_start: start.into(),
+            period_end: end.into(),
+            ..base.clone()
+        };
+        assert_eq!(
+            policy.period_bounds(),
+            Err(BudgetError::InvalidPolicy),
+            "{case}"
+        );
+        assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy), "{case}");
+    }
+}
+
+#[test]
+fn auth_mode_diagnostics_omit_the_provider_secret() {
+    use cma_platform::auth_mode::AuthMode;
+    let mode = AuthMode::Provider {
+        base_url: "https://internal.example.test".into(),
+        client_id: "example-client".into(),
+        client_secret: "test-only-secret".into(),
+        public_url: "https://public.example.test".into(),
+    };
+    assert_eq!(format!("{mode:?}"), "Provider { base_url: \"https://internal.example.test\", client_id: \"example-client\", client_secret: \"<redacted>\", public_url: \"https://public.example.test\" }");
+    assert_eq!(
+        format!(
+            "{:?}",
+            AuthMode::Trusted {
+                subject: "test-owner".into()
+            }
+        ),
+        "Trusted { subject: \"test-owner\" }"
+    );
+}
+
+#[test]
+fn model_listing_count_includes_unselectable_rows() {
+    let mut rows = (0..1000)
+        .map(|i| json!({"id": format!("image-{i}")}))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parse(&serde_json::to_vec(&json!({"data": rows})).unwrap()),
+        Ok(vec![])
+    );
+    rows.push(json!({"id": "gpt-9"}));
+    assert_eq!(
+        parse(&serde_json::to_vec(&json!({"data": rows})).unwrap()),
+        Err(InvalidCatalogue)
+    );
+}
+
+#[test]
+fn profile_commands_preserve_byte_and_heredoc_boundaries() {
+    use cma_platform::profiles::{validate_command, ProfileError};
+
+    for command in [
+        "é".repeat(2048),
+        "cat <<'END' > data\r\nbody\r\nEND\r\n".into(),
+        "cat <<-\u{2003}\"END\"\n\tbody\n\tEND".into(),
+        "cat <<\u{2003}END\nbody\nEND".into(),
+        "cat <<A\u{000b}B\tignored\nA\u{000b}B".into(),
+        "cat <<END\u{000c}ignored\nEND".into(),
+        "cat <<MISSING\ncat <<LATER\nLATER".into(),
+        "cat <<'\n'".into(),
+    ] {
+        assert_eq!(validate_command(&command), Ok(()), "{command:?}");
+    }
+    for command in [
+        String::new(),
+        "é".repeat(2048) + "a",
+        "cat <<END\n\0\nEND".into(),
+        "echo first\necho second".into(),
+        "cat <<END\n\tEND".into(),
+        "cat <<-END\n END".into(),
+        "cat <<'END\nEND".into(),
+        "cat <<''\n\n".into(),
+        "END\ncat <<END".into(),
+        "cat <<FIRST <<SECOND\nSECOND".into(),
+        "cat <<A\u{000b}B\tignored\nA".into(),
+        "cat <<END\u{2003}ignored\nEND".into(),
+    ] {
+        assert_eq!(
+            validate_command(&command),
+            Err(ProfileError::new("invalid_command", "commands")),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn internal_profiles_require_private_visibility() {
+    use cma_platform::profiles::{
+        AgentProfile, ProfileCapacityBounds, ProfileError, ProfileVisibility, SandboxProfile,
+        WorkspaceProfile,
+    };
+
+    let make = |id, draft| {
+        json!({
+            "internal": true,
+            "id": id,
+            "owner": "publisher",
+            "name": "Research",
+            "description": "",
+            "visibility": "public",
+            "draft": draft,
+            "draft_version": 1,
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-01-02T03:04:05Z"
+        })
+    };
+    let mut agent: AgentProfile = serde_json::from_value(make(
+        "agp_privacy",
+        json!({"thinking_effort": "high", "permission_level": "guarded"}),
+    ))
+    .unwrap();
+    let mut workspace: WorkspaceProfile = serde_json::from_value(make(
+        "wsp_privacy",
+        json!({"location": {"type": "directory", "name": "research"}, "name": "research"}),
+    ))
+    .unwrap();
+    let mut sandbox: SandboxProfile = serde_json::from_value(make(
+        "sbp_privacy",
+        serde_json::to_value(sandbox_content()).unwrap(),
+    ))
+    .unwrap();
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8_000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    for result in [
+        agent.validate(),
+        workspace.validate(),
+        sandbox.validate(bounds),
+    ] {
+        assert_eq!(
+            result,
+            Err(ProfileError::new(
+                "internal_profile_must_be_private",
+                "visibility"
+            ))
+        );
+    }
+    agent.visibility = ProfileVisibility::Private;
+    workspace.visibility = ProfileVisibility::Private;
+    sandbox.visibility = ProfileVisibility::Private;
+    sandbox.availability.warmup_count = 0;
+    assert_eq!(
+        sandbox.validate(bounds),
+        Err(ProfileError::new(
+            "invalid_warmup_count",
+            "availability.warmup_count"
+        ))
+    );
+    sandbox.availability.warmup_count = 1;
+    assert_eq!(agent.validate(), Ok(()));
+    assert_eq!(workspace.validate(), Ok(()));
+    assert_eq!(sandbox.validate(bounds), Ok(()));
+    agent.internal = false;
+    agent.visibility = ProfileVisibility::Public;
+    assert_eq!(agent.validate(), Ok(()));
+}
+
+#[test]
+fn workspace_name_requires_an_ascii_letter_or_digit_first() {
+    use cma_platform::profiles::validate_workspace_name;
+    assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));
+    assert_eq!(validate_workspace_name(&"a".repeat(64)), Ok(()));
+    for invalid in ["", "_a", ".a", "-a", "a/b", "é", &"a".repeat(65)] {
+        assert_eq!(
+            validate_workspace_name(invalid).unwrap_err().to_string(),
+            "invalid_workspace_name: name"
+        );
+    }
+}
+
+fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
+    serde_json::from_value(json!({
+        "cpu_millis": 100,
+        "memory_mib": 128,
+        "agent_provider": "codex",
+        "model_access": "chronoai_managed",
+        "max_workspaces": 1,
+        "max_agents_per_workspace": 1,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
+    use cma_platform::profiles::ModelAccess;
+    use cma_types::ServiceId;
+    let mut content = sandbox_content();
+    content.service_scopes = vec![ServiceId::new("ornn-api")];
+    let legacy = [ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [ServiceId::new("ornn-api"), ServiceId::new("chrono-llm")]
+    );
+    let both = [
+        ServiceId::new("chrono-llm"),
+        ServiceId::new("chrono-llm-public"),
+        ServiceId::new("ornn-api"),
+    ];
+    assert_eq!(
+        content.connection_services_for_grants(&both),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("chrono-llm-public")
+        ]
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("cma:codex-subscription")
+        ]
+    );
+}
+
+#[test]
+fn cross_owner_effects_require_confirmation_for_the_exact_revision() {
+    use cma_platform::profiles::{require_trust_confirmation, MarketplaceError, TrustConfirmation};
+    let owner = SubjectId::new("owner-a");
+    let other = SubjectId::new("owner-b");
+    let verify = |consumer, effects, confirmation| {
+        require_trust_confirmation(&owner, consumer, effects, "revision-a", confirmation)
+    };
+    assert_eq!(verify(&owner, true, None), Ok(None));
+    assert_eq!(verify(&other, false, None), Ok(None));
+    assert_eq!(
+        verify(&other, true, Some("revision-a")),
+        Ok(Some(TrustConfirmation {
+            commands_digest: "revision-a".into()
+        }))
+    );
+    for invalid in [None, Some("revision-b")] {
+        assert_eq!(
+            verify(&other, true, invalid),
+            Err(MarketplaceError::TrustConfirmationRequired {
+                commands_digest: "revision-a".into()
+            })
+        );
+    }
+}
+
+#[test]
+fn agent_content_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort,
+    };
+    use cma_types::SkillId;
+    let mut content = AgentProfileContent {
+        isolated_agent: false,
+        model: Some(" ".into()),
+        thinking_effort: ThinkingEffort::High,
+        permission_level: PermissionLevel::Guarded,
+        skills: vec![
+            SkillRef {
+                source: SkillSource::Ornn,
+                id: SkillId::new(""),
+                version: None
+            };
+            33
+        ],
+        system_prompt: "x".repeat(32_769),
+    };
+    let refusal = |content: &AgentProfileContent| content.validate().unwrap_err().to_string();
+    assert_eq!(refusal(&content), "invalid_model: model");
+    content.model = None;
+    assert_eq!(refusal(&content), "too_many_skills: skills");
+    content.skills.pop();
+    assert_eq!(refusal(&content), "system_prompt_too_long: system_prompt");
+    content.system_prompt.pop();
+    assert_eq!(refusal(&content), "invalid_skill: skills");
+    for skill in &mut content.skills {
+        skill.id = SkillId::new("research");
+    }
+    assert_eq!(content.validate(), Ok(()));
+}
+
+#[test]
+fn runtime_image_uses_a_repository_and_a_lowercase_sha256_digest() {
+    use cma_platform::profiles::valid_runtime_image;
+
+    let digest = "0123456789abcdef".repeat(4);
+    let long_name = "a".repeat(2048);
+    for name in ["x", "Registry.example:5000/a-b_v1", &long_name] {
+        assert!(valid_runtime_image(&format!("{name}@sha256:{digest}")));
+    }
+    for name in [
+        "",
+        "/repo",
+        "repo:",
+        "registry//repo",
+        "https://registry/repo",
+        "registry/repo@tag",
+        "registry/répo",
+        &"a".repeat(2049),
+    ] {
+        assert!(
+            !valid_runtime_image(&format!("{name}@sha256:{digest}")),
+            "{name}"
+        );
+    }
+    for reference in [
+        format!("repo@sha256:{}", digest.to_uppercase()),
+        format!("repo@sha256:{}g", &digest[..63]),
+        format!("repo@sha256:{}", &digest[..63]),
+        format!("repo@sha256:{digest}0"),
+        format!("repo@SHA256:{digest}"),
+        format!("repo@sha512:{digest}"),
+    ] {
+        assert!(!valid_runtime_image(&reference), "{reference}");
+    }
+}
+
+#[test]
+fn sandbox_capacity_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        ProfileCapacityBounds, SandboxProfileContent, WorkspaceProfileRef,
+    };
+    use cma_types::WorkspaceProfileId;
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    let mut content = sandbox_content();
+    content.cpu_millis = 99;
+    content.memory_mib = 16_385;
+    content.runtime_image = Some("latest".into());
+    content.max_workspaces = 0;
+    content.max_agents_per_workspace = 17;
+    content.workspace_profiles = vec![WorkspaceProfileRef::new(
+        WorkspaceProfileId("wkp_fixture".into()),
+        0,
+    )];
+    let refusal =
+        |content: &SandboxProfileContent| content.validate(bounds).unwrap_err().to_string();
+    assert_eq!(refusal(&content), "cpu_out_of_bounds: cpu_millis");
+    content.cpu_millis = 100;
+    assert_eq!(refusal(&content), "memory_out_of_bounds: memory_mib");
+    content.memory_mib = 16_384;
+    assert_eq!(refusal(&content), "invalid_runtime_image: runtime_image");
+    content.runtime_image = None;
+    assert_eq!(refusal(&content), "invalid_workspace_limit: max_workspaces");
+    content.max_workspaces = 1;
+    assert_eq!(
+        refusal(&content),
+        "invalid_agent_limit: max_agents_per_workspace"
+    );
+    content.max_agents_per_workspace = 16;
+    assert_eq!(
+        refusal(&content),
+        "invalid_workspace_profile_reference: workspace_profiles"
+    );
+    content.workspace_profiles[0].revision = 1;
+    assert_eq!(content.validate(bounds), Ok(()));
+}
+
+#[test]
+fn budget_errors_preserve_client_codes() {
+    use cma_platform::budget::BudgetError;
+
+    for (error, code) in [
+        (BudgetError::OwnerExhausted, "owner_budget_exhausted"),
+        (BudgetError::TurnExhausted, "turn_budget_exhausted"),
+        (BudgetError::Unavailable, "budget_unavailable"),
+        (BudgetError::InvalidPolicy, "budget_unavailable"),
+        (BudgetError::PlatformExhausted, "platform_budget_exhausted"),
+    ] {
+        assert_eq!(error.code(), code);
+    }
+}
+
+#[test]
+fn budget_owner_override_precedes_the_enabled_default() {
+    use cma_platform::budget::{
+        BudgetPolicy, BudgetSettings, OwnerBudgetPolicy, PlatformBudgetPolicy,
+    };
+    use cma_types::SubjectId;
+
+    let owner = SubjectId::new("owner-with-override");
+    let other = SubjectId::new("owner-with-default");
+    let default = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut settings = BudgetSettings {
+        enabled: true,
+        platform: Some(PlatformBudgetPolicy {
+            period_cap: 1_000,
+            period_start: "2026-01-01T00:00:00Z".into(),
+            period_end: "2026-02-01T00:00:00Z".into(),
+            warning_percent: 80,
+            stop_percent: 90,
+            protected_reserve: 4,
+            lag_allowance: 3,
+            cloud: None,
+        }),
+        owners: vec![OwnerBudgetPolicy {
+            owner: owner.clone(),
+            policy: BudgetPolicy {
+                owner_day_limit: 180,
+                turn_limit: 50,
+                ..default.clone()
+            },
+        }],
+        default_policy: Some(default),
+        request_models: Vec::new(),
+    };
+    let limits = |policy: &BudgetPolicy| (policy.owner_day_limit, policy.turn_limit);
+
+    assert_eq!(settings.validate(), Ok(()));
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    assert_eq!(settings.for_owner(&other).map(limits), Some((100, 30)));
+    settings.owners.push(OwnerBudgetPolicy {
+        owner: owner.clone(),
+        policy: BudgetPolicy {
+            owner_day_limit: 45,
+            turn_limit: 7,
+            ..settings.owners[0].policy.clone()
+        },
+    });
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    settings.owners.pop();
+    settings.enabled = false;
+    assert_eq!(settings.for_owner(&owner), None);
+    assert_eq!(settings.for_owner(&other), None);
+    settings.enabled = true;
+    settings.default_policy = None;
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    assert_eq!(settings.for_owner(&other), None);
+}
+
+#[test]
+fn budget_settings_preserve_completeness_uniqueness_and_limits() {
+    use cma_platform::budget::{
+        BudgetError, BudgetPolicy, BudgetSettings, OwnerBudgetPolicy, PlatformBudgetPolicy,
+        RequestModelPolicy,
+    };
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut settings = BudgetSettings::default();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.enabled = true;
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.default_policy = Some(policy.clone());
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.platform = Some(PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "2026-01-01T00:00:00Z".into(),
+        period_end: "2026-02-01T00:00:00Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    });
+    assert_eq!(settings.validate(), Ok(()));
+    settings.default_policy = None;
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+
+    let owner = |name: String| OwnerBudgetPolicy {
+        owner: SubjectId::new(name),
+        policy: policy.clone(),
+    };
+    settings.owners.push(owner("\u{2003}".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.owners[0] = owner(" a ".into());
+    assert_eq!(settings.validate(), Ok(()));
+    settings.owners.push(owner(" a ".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+
+    settings.owners = (0..1024)
+        .map(|index| owner(format!("owner-{index}")))
+        .collect();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.owners.push(owner("owner-overflow".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.owners.pop();
+
+    let model = |name| RequestModelPolicy {
+        model: name,
+        input_overhead_tokens: 1,
+    };
+    settings.request_models = (0..64).map(|index| model(format!("gpt-{index}"))).collect();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.request_models.push(model("gpt-64".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.request_models.pop();
+    settings.request_models[63] = model("gpt-0".into());
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn budget_value_and_headroom_preserve_exact_limits() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy};
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    assert_eq!(policy.value_usage(2, 3), Ok(13));
+    assert_eq!(
+        policy.value_usage(u64::MAX, 3),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(policy.require_turn_headroom(25), Ok(()));
+    assert_eq!(
+        policy.require_turn_headroom(26),
+        Err(BudgetError::TurnExhausted)
+    );
+    assert_eq!(
+        policy.require_turn_headroom(u64::MAX),
+        Err(BudgetError::TurnExhausted)
+    );
+}
+
+#[test]
+fn budget_policy_validates_policy_bounds_before_valuation() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy};
+    let mut policy = BudgetPolicy {
+        owner_day_limit: 9_007_199_254_740_991,
+        turn_limit: 5,
+        max_calls_per_turn: 4_294_967_295,
+        day_timezone: "UTC".into(),
+        input_token_units: 1,
+        output_token_units: 9_007_199_254_740_991,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 300,
+    };
+    assert_eq!(policy.validate(), Ok(()));
+    policy.turn_limit = 4;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+    policy.turn_limit = 5;
+    policy.owner_day_limit += 1;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn request_model_policy_preserves_name_and_overhead_bounds() {
+    use cma_platform::budget::{BudgetError, RequestModelPolicy};
+
+    let exact_name = "é".repeat(64);
+    for (model, overhead, expected) in [
+        ("gpt-9".into(), 1, Ok(())),
+        (exact_name.clone(), 1_048_576, Ok(())),
+        (exact_name.clone() + "x", 1, Err(BudgetError::InvalidPolicy)),
+        (String::new(), 1, Err(BudgetError::InvalidPolicy)),
+        ("\u{2003}".into(), 1, Err(BudgetError::InvalidPolicy)),
+        ("gpt-9\u{2003}".into(), 1, Err(BudgetError::InvalidPolicy)),
+        ("gpt-9".into(), 0, Err(BudgetError::InvalidPolicy)),
+        (exact_name, 1_048_577, Err(BudgetError::InvalidPolicy)),
+    ] {
+        assert_eq!(
+            RequestModelPolicy {
+                model,
+                input_overhead_tokens: overhead
+            }
+            .validate(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn budget_quote_binds_model_fingerprint_and_token_units() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy, ModelRequest, RequestModelPolicy};
+    let policy = BudgetPolicy {
+        owner_day_limit: 1_000,
+        turn_limit: 100,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let model = RequestModelPolicy {
+        model: "example-model".into(),
+        input_overhead_tokens: 7,
+    };
+    let mut request = ModelRequest {
+        model: "example-model".into(),
+        input_bytes: 9,
+        max_output_tokens: 3,
+        fingerprint: "A".repeat(64),
+    };
+    assert_eq!(model.quote(&policy, &request), Ok(41));
+    request.input_bytes = 32_768;
+    request.max_output_tokens = 4096;
+    assert_eq!(model.quote(&policy, &request), Ok(77_838));
+    request.input_bytes = 32_769;
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    request.input_bytes = 9;
+    request.fingerprint.replace_range(63.., "G");
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    request.fingerprint.replace_range(63.., "F");
+    request.model = "different-model".into();
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+}
+
+#[test]
+fn profile_digest_preserves_canonical_content_and_serialization_errors() {
+    use cma_platform::profiles::{content_digest, ProfileError};
+    use serde::{ser::Error, Serialize, Serializer};
+
+    struct Unserializable;
+    impl Serialize for Unserializable {
+        fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(S::Error::custom("unsupported value"))
+        }
+    }
+
+    assert_eq!(
+        content_digest(&json!({"b": 2, "a": 1})).unwrap(),
+        "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+    );
+    assert_eq!(
+        content_digest(&Unserializable),
+        Err(ProfileError::new("content_not_serializable", "content"))
+    );
+}
+
+#[test]
+fn budget_settings_wire_omits_only_an_empty_disabled_policy() {
+    use cma_platform::budget::BudgetSettings;
+
+    let bare = serde_json::to_value(PlatformSettings::default()).unwrap();
+    assert!(bare.get("model_budget").is_none());
+    let owner_policy = serde_json::json!({
+        "owner_day_limit": 100, "turn_limit": 30, "max_calls_per_turn": 1,
+        "day_timezone": "UTC", "input_token_units": 2, "output_token_units": 3,
+        "max_unobserved_units": 4, "usage_timeout_seconds": 10
+    });
+    for budget in [
+        serde_json::json!({"enabled": true, "owners": []}),
+        serde_json::json!({"enabled": false, "owners": [], "platform": {
+            "period_cap": 101, "period_start": "2026-01-01T00:00:00Z",
+            "period_end": "2026-02-01T00:00:00Z", "warning_percent": 80,
+            "stop_percent": 90, "protected_reserve": 4, "lag_allowance": 3
+        }}),
+        serde_json::json!({"enabled": false, "owners": [], "default_policy": owner_policy.clone()}),
+        serde_json::json!({"enabled": false, "owners": [{"owner": "owner-a", "policy": owner_policy}]}),
+        serde_json::json!({"enabled": false, "owners": [],
+            "request_models": [{"model": "gpt-1", "input_overhead_tokens": 1}]}),
+    ] {
+        let settings = PlatformSettings {
+            model_budget: serde_json::from_value::<BudgetSettings>(budget.clone()).unwrap(),
+            ..PlatformSettings::default()
+        };
+        let saved = serde_json::to_value(settings).unwrap();
+        assert_eq!(saved.get("model_budget"), Some(&budget));
+    }
+}
+
+#[test]
+fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy, PlatformBudgetPolicy, SpendLevels};
+
+    let owner = concat!(
+        r#"{"owner_day_limit":100,"turn_limit":30,"max_calls_per_turn":1,"day_timezone":"UTC","#,
+        r#""input_token_units":2,"output_token_units":3,"max_unobserved_units":4,"usage_timeout_seconds":10}"#,
+    );
+    let owner_policy: BudgetPolicy = serde_json::from_str(owner).unwrap();
+    assert_eq!(serde_json::to_string(&owner_policy).unwrap(), owner);
+    let unknown_owner = owner.replace("owner_day_limit", "other_limit");
+    assert!(serde_json::from_str::<BudgetPolicy>(&unknown_owner).is_err());
+
+    let platform = concat!(
+        r#"{"period_cap":101,"period_start":"2026-01-01T00:00:00Z","period_end":"2026-02-01T00:00:00Z","#,
+        r#""warning_percent":80,"stop_percent":90,"protected_reserve":4,"lag_allowance":3}"#,
+    );
+    let mut platform_policy: PlatformBudgetPolicy = serde_json::from_str(platform).unwrap();
+    assert_eq!(serde_json::to_string(&platform_policy).unwrap(), platform);
+    let with_cloud = format!(
+        r#"{},"cloud":{{"run_rate_units_per_day":2,"max_observation_age_seconds":60}}}}"#,
+        platform.strip_suffix('}').unwrap()
+    );
+    platform_policy = serde_json::from_str(&with_cloud).unwrap();
+    assert_eq!(serde_json::to_string(&platform_policy).unwrap(), with_cloud);
+    assert_eq!(
+        serde_json::to_string(&SpendLevels {
+            warning: 80,
+            stop: 90,
+            disposable: 83
+        })
+        .unwrap(),
+        r#"{"warning":80,"stop":90,"disposable":83}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&BudgetError::InvalidPolicy).unwrap(),
+        r#""invalid_policy""#
+    );
+}

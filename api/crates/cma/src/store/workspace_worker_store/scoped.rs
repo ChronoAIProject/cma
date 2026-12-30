@@ -13,6 +13,10 @@ use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_core_store::workspace_worker_store::{
+    compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
+    numbered_lease_documents, read_numbered_lease, read_orphan_lease,
+};
 use cma_operation_runner::claim::{
     decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
 };
@@ -26,7 +30,7 @@ use cma_operation_runner::writer::{
     Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
-use mongodb::{bson::DateTime, options::ReturnDocument};
+use mongodb::bson::DateTime;
 
 /// How a scoped claim transaction ended before its commit.
 enum ScopedClaim {
@@ -49,9 +53,9 @@ impl MongoSandboxStore {
         match page(
             limit,
             MAX_PAGE_SIZE,
-            after.is_none_or(|key| scope.accepts_cursor(key)),
-            scope.protocol == PROTOCOL_VERSION,
-            scope.buckets.is_empty(),
+            scope,
+            after.map(|key| key.placement_revision),
+            PROTOCOL_VERSION,
         ) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),
@@ -63,39 +67,15 @@ impl MongoSandboxStore {
             }
             Page::Read => {}
         }
-        let mut filter = work_schema::query(doc! {
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "shard_id": { "$in": shard_ids(scope) },
-            "work_pending": true,
-            "work_ready_at": { "$lte": now },
-            "$and": [
-                {"$or": [
-                    { "work_lease_expires_at": Bson::Null },
-                    { "work_lease_expires_at": { "$lte": now } },
-                ]},
-                {"$or": [
-                    {"status": "preparing", "op_lease.op_kind": "create_workspace"},
-                    {"status": "removing", "op_lease.op_kind": "remove_workspace"},
-                    {
-                        "op_lease": {"$exists": false},
-                        "status": "preparing",
-                        "record.work.lease": Bson::Null,
-                        "record.work.next_fence": 1_i64,
-                        "record.work.attempts": 0_i64,
-                        "record.work.prepare_recovery": Bson::Null,
-                        "record.resolved_commit": Bson::Null,
-                    },
-                ]},
-            ],
-        });
+        let mut filter = work_schema::query(due_lease_filter(
+            DOCUMENT_SCHEMA_VERSION,
+            shard_ids(scope),
+            now,
+        ));
         if let Some(key) = after {
             filter = after_workspace(filter, &key.after);
         }
-        let mut rows = self
-            .workspaces
-            .find(filter)
-            .sort(doc! { "work_ready_at": 1, "_id": 1 })
-            .limit(i64::from(limit))
+        let mut rows = find_due_leases(&self.workspaces, filter, limit)
             .await
             .map_err(unavailable)?;
         let mut candidates = Vec::new();
@@ -233,13 +213,10 @@ impl MongoSandboxStore {
             // Capture the child's exact custody in the snapshot that missed its parent.
             let revision = signed(workspace.revision, "Workspace revision")
                 .map_err(SandboxStoreError::Corrupt)?;
-            let child = self
-                .workspaces
-                .find_one(doc! {"_id": workspace.id.as_str(), "revision": revision})
-                .projection(doc! {"op_lease": 1})
-                .session(&mut *session)
-                .await
-                .map_err(unavailable)?;
+            let child =
+                read_orphan_lease(&self.workspaces, session, workspace.id.as_str(), revision)
+                    .await
+                    .map_err(unavailable)?;
             let Some(child) = child else {
                 return Ok(ScopedClaim::Declined);
             };
@@ -253,7 +230,8 @@ impl MongoSandboxStore {
         let Some(parent_permit) = parent_permit(
             scope_permit,
             ParentSnapshot {
-                owner_matches: parent.owner == workspace.owner,
+                parent_owner: parent.owner.as_str(),
+                workspace_owner: workspace.owner.as_str(),
                 create_owns_workspace: Self::create_owns_workspace(&document, workspace),
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),
@@ -290,13 +268,7 @@ impl MongoSandboxStore {
         };
         let floor = floor_retained(parent, work_schema::floor::retain(self, session).await)
             .map_err(unavailable)?;
-        let row = match self
-            .workspaces
-            .find_one_and_update(filter, update)
-            .return_document(ReturnDocument::After)
-            .session(&mut *session)
-            .await
-        {
+        let row = match compare_and_set_lease(&self.workspaces, session, filter, update).await {
             Ok(row) => row,
             Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
                 return Ok(ScopedClaim::Declined)
@@ -340,25 +312,21 @@ async fn claim_operation(
         .ok_or(domain(SandboxStoreError::Conflict))?;
     let holder = &work.holder;
     let id = workspace.id.as_str();
-    let work_fence = signed(work.fence, "Workspace work fence")
-        .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
-    let row = store
-        .workspaces
-        .find_one(doc! {"_id": id})
-        .projection(doc! {
-            "op_lease": 1,
-            "workspace_operation_claim": 1,
-            "workspace_effect_target": 1,
-            "claim_time_ms": {"$toLong": "$$NOW"},
-            "incumbent_matches_claim": {"$and": [
-                operation_binding_matches(),
-                {"$eq": ["$workspace_operation_claim.work_fence", work_fence - 1]},
-            ]},
-        })
-        .session(&mut *tx)
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let fences = lease_fences(work.fence).ok_or_else(|| {
+        domain(SandboxStoreError::Corrupt(
+            "Workspace work fence exceeds the BSON integer range".into(),
+        ))
+    })?;
+    let row = read_numbered_lease(
+        &store.workspaces,
+        tx,
+        id,
+        operation_binding_matches(),
+        fences,
+    )
+    .await
+    .map_err(ApplyError::Driver)?
+    .ok_or(domain(SandboxStoreError::Conflict))?;
     let now = row
         .get_i64("claim_time_ms")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
@@ -377,26 +345,15 @@ async fn claim_operation(
         work.expires_at.clone(),
         operation_expiry,
     );
-    let mut claim = mongodb::bson::serialize_to_document(plan.numbered)
+    let lease_document = mongodb::bson::serialize_to_document(plan.numbered)
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let operation = claim.clone();
-    claim.remove("lease_until_ms");
-    claim.insert(
-        "work_fence",
-        signed(plan.binding.work_fence, "Workspace work fence")
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
-    );
-    claim.insert(
-        "originating_fence",
-        signed(plan.binding.origin, "Workspace originating fence")
-            .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?,
-    );
+    let work_fence = signed(plan.binding.work_fence, "Workspace work fence")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
+    let originating_fence = signed(plan.binding.origin, "Workspace originating fence")
+        .map_err(|error| domain(SandboxStoreError::Corrupt(error)))?;
     let expires_at = plan.ordinary_expiry;
-    let update = doc! {"$set": {
-        "workspace_operation_claim": claim,
-        "work_lease_expires_at": &expires_at,
-        "record.work.lease.expires_at": &expires_at,
-    }};
+    let (operation, update) =
+        numbered_lease_documents(lease_document, work_fence, originating_fence, &expires_at);
     let returned = match preempt_with_fence(&store.workspaces, tx, id, operation, update)
         .await
         .map_err(guard_error)?

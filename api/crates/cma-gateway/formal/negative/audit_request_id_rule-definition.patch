@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn audit_request_id_rule(requested: &str, normalized: Option<&str>, result: bool) -> bool {
+-    result == (super::audit::field_text(normalized) == Some(requested@))
++    result ==> (super::audit::field_text(normalized) == Some(requested@))
+ }

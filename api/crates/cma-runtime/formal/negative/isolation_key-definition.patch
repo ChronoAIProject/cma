@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -165,1 +165,1 @@
+-        result <==> same_bytes(saved.0@, requested.0@) && same_bytes(saved.1@, requested.1@) && same_bytes(saved.2@, requested.2@)
++        result <==> same_bytes(saved.0@, requested.0@) && same_bytes(saved.2@, requested.2@)

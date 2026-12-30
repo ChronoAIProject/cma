@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -55,1 +55,1 @@
+-    reason == "raced" && revision_churn
++    reason == "raced"

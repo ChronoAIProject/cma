@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1283,3 +1283,3 @@
+ pub open spec fn cache_decision_result(remaining: Option<u128>, ahead: u128, flight: bool, ready: bool, result: Result<(bool, bool), DocumentError>) -> bool {
+-    let usable = remaining is Some && remaining->Some_0 > 60000000000;
++    let usable = remaining is Some && remaining->Some_0 >= 60000000000;
+     let start = !flight && ready && (!usable || remaining->Some_0 < ahead);

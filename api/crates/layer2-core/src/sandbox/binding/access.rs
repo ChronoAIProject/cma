@@ -269,3 +269,48 @@ fn live(binding: &ProviderBinding) -> bool {
         || (binding.state == BindingState::Provisioning
             && binding.work == BindingWork::DeliverCredential)
 }
+
+struct ResourceBindingSession {
+    service: BindingAccessService,
+    principal: BindingPrincipal,
+}
+
+#[async_trait::async_trait]
+impl cma_access::binding::BindingAccessSession for ResourceBindingSession {
+    type Proof = BindingConversationAuthority;
+    type Error = BindingError;
+
+    fn caller(&self) -> Caller {
+        self.principal.caller()
+    }
+
+    async fn resolve(&self, agent: &AgentId) -> Result<Self::Proof, Self::Error> {
+        self.service.resolve(&self.principal, agent.as_str()).await
+    }
+}
+
+#[async_trait::async_trait]
+impl cma_access::binding::BindingAccessAuthority for BindingAccessService {
+    type Proof = BindingConversationAuthority;
+    type Error = BindingError;
+
+    async fn authenticate(
+        &self,
+        credential: &str,
+    ) -> Result<
+        Option<cma_access::binding::AuthenticatedBinding<Self::Proof, Self::Error>>,
+        Self::Error,
+    > {
+        let principal = BindingAccessService::authenticate(self, credential).await?;
+        Ok(principal.map(|principal| {
+            Box::new(ResourceBindingSession {
+                service: self.clone(),
+                principal,
+            }) as Box<_>
+        }))
+    }
+
+    async fn validate(&self, proof: &Self::Proof) -> Result<(), Self::Error> {
+        BindingAccessService::validate(self, proof).await
+    }
+}

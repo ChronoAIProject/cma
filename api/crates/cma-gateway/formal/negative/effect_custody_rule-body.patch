@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -314,3 +314,3 @@
+ ) -> bool {
+-    saved_bot == observed_bot && work && wall_live && monotonic_live
++    work && wall_live && monotonic_live
+ }

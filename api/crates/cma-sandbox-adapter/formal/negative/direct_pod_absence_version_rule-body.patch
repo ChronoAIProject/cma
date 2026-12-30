@@ -1,0 +1,9 @@
+--- a/src/native_ownership/direct_pod.rs
++++ b/src/native_ownership/direct_pod.rs
+@@ -64,5 +64,5 @@
+ pub fn direct_pod_absence_version(observed: Option<&str>) -> &str {
+     match observed {
+-        Some(version) if !version.is_empty() && version != ANY_RESOURCE_VERSION => version,
++        Some(version) if !version.is_empty() => version,
+         _ => DIRECT_POD_ABSENCE_FALLBACK,
+     }

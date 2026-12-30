@@ -1,0 +1,12 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -142,3 +142,8 @@
+     matched: bool) -> bool {
+-    matched <==> provider_object_frame(left) == provider_object_frame(right)
++    (provider_object_frame(left) == provider_object_frame(right) ==> matched)
++        && (matched ==> match (left, right) {
++            (Some((left, _)), Some((right, _))) => left@ == right@,
++            (None, None) => true,
++            _ => false,
++        })
+ }

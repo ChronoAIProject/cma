@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1202,5 +1202,5 @@
+             let present = matches!(row, ClaimRow::Legacy { present: true });
+-            &&& (value.0 is ReplaceCurrent) == !legacy
++            &&& (value.0 is ReplaceCurrent) == false
+             &&& (value.0 is UpgradeLegacy) == present
+-            &&& (value.0 is Insert) == (legacy && !present)
++            &&& (value.0 is Insert) == !present
+             &&& value.2 == holder && claim_authority_result(before,after,lease,now,Ok(value.1))

@@ -1,0 +1,4 @@
+--- a/src/native_ownership/inventory_gate.rs
++++ b/src/native_ownership/inventory_gate.rs
+@@ -63,1 +62,0 @@
+-        Some(version) if version != observed => Err(InventoryPageRefusal::ChangedVersion),

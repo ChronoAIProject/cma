@@ -1,0 +1,6 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -25,3 +25,2 @@
+             current_fence == Some(lease.fence)
+-                && matches!(expected_token, Some(token) if token == lease.token)
+         }

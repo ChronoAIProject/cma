@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules.rs
++++ b/src/nyxid/github/choices_rules.rs
+@@ -56,3 +56,3 @@
+         (Some(false), _) | (_, GitHubEvidenceState::Inactive) => GitHubEvidenceState::Inactive,
+-        (Some(true), GitHubEvidenceState::Active) => GitHubEvidenceState::Active,
++        (_, GitHubEvidenceState::Active) => GitHubEvidenceState::Active,
+         _ => GitHubEvidenceState::Unknown,

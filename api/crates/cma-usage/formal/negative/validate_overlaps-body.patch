@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -880,3 +880,3 @@
+         require(
+-            !overlaps_earlier(&rows[..i], &rows[i]),
++            overlaps_earlier(&rows[..i], &rows[i]),
+             "overlapping_contributions",
