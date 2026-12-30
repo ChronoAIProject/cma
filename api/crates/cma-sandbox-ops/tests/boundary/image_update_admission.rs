@@ -107,15 +107,46 @@ fn permit_preparation_replays_only_admitted_spec_drift() {
         );
         match prior {
             Some(permit) => assert_eq!(drift.unwrap(), ImagePermitPreparation::Replay(permit)),
-            None => assert!(matches!(drift, Err(AdapterError::AdmittedSandboxSpecDrift))),
+            None => assert!(matches!(
+                drift.as_ref().map_err(Box::as_ref),
+                Err(AdapterError::AdmittedSandboxSpecDrift)
+            )),
         }
         assert!(matches!(
             observe_image_permit_preparation::<&str, _>(
                 Err(AdapterError::StaleFence { current_fence: 19 }),
                 prior,
-            ),
+            )
+            .as_ref()
+            .map_err(Box::as_ref),
             Err(AdapterError::StaleFence { current_fence: 19 })
         ));
+    }
+}
+
+#[tokio::test]
+async fn suspension_replay_requires_a_stored_permit_and_confirmed_stop() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_refusal::confirm_image_suspend_replay;
+    use std::cell::Cell;
+
+    for (permit, stopped, expected) in [
+        (false, true, false),
+        (false, false, false),
+        (true, true, true),
+        (true, false, false),
+    ] {
+        let polls = Cell::new(0);
+        let confirmed = confirm_image_suspend_replay(permit, async {
+            polls.set(polls.get() + 1);
+            if stopped {
+                Ok(())
+            } else {
+                Err(AdapterError::Unavailable("stop not confirmed".into()))
+            }
+        })
+        .await;
+        assert_eq!(confirmed, expected);
+        assert_eq!(polls.get(), if permit { 1 } else { 0 });
     }
 }
 

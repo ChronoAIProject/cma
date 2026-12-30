@@ -145,4 +145,13 @@ pub fn check_image_permit_preparation_rule(
     assert(missing == Err(7) && refused == Err(9));
 }
 
+pub fn check_image_suspend_replay_rule(observed: Option<Result<(), u8>>) {
+    let confirmed = image_suspend_replay_confirmed(observed);
+    assert(confirmed ==> observed.is_some() && observed.unwrap() is Ok); // checks image_suspend_replay_rule with image_update_admission_client::check_image_suspend_replay_rule in image_update_admission::suspension_replay_requires_a_stored_permit_and_confirmed_stop
+    let stopped = image_suspend_replay_confirmed(Some(Ok::<(), u8>(())));
+    let unavailable = image_suspend_replay_confirmed(Some(Err(9u8)));
+    let unread = image_suspend_replay_confirmed(None::<Result<(), u8>>);
+    assert(stopped && !unavailable && !unread);
+}
+
 } // verus!

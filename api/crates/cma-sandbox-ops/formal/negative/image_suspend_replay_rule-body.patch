@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -77,3 +77,3 @@
+     match observed {
+-        Some(result) => result.is_ok(),
++        Some(_) => true,
+         None => false,

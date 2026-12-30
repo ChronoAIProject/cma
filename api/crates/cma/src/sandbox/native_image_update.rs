@@ -13,8 +13,9 @@ use cma_sandbox_ops::worker::lifecycle::{
         ImageUpdateRefusal,
     },
     image_update_refusal::{
-        observe_image_permit_preparation, observe_image_update_provider_refusal,
-        observe_image_update_store_refusal, observe_nonexecuting_suspend_refusal,
+        confirm_image_suspend_replay, observe_image_permit_preparation,
+        observe_image_update_provider_refusal, observe_image_update_store_refusal,
+        observe_nonexecuting_suspend_refusal,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -290,13 +291,14 @@ impl NativeImageUpdate {
             .adapter
             .prepare_runtime_transition(predecessor, key.as_str(), action)
             .await;
-        let (transition, prior) =
-            match observe_image_permit_preparation(transition, prior).map_err(adapter_error)? {
-                ImagePermitPreparation::Prepared(transition, prior) => (transition, prior),
-                // The target can have entered Suspended while its Pod is still
-                // terminating. The pinned path can check exact stop finality.
-                ImagePermitPreparation::Replay(permit) => return Ok(permit),
-            };
+        let preparation = observe_image_permit_preparation(transition, prior)
+            .map_err(|error| adapter_error(*error))?;
+        let (transition, prior) = match preparation {
+            ImagePermitPreparation::Prepared(transition, prior) => (transition, prior),
+            // The target can have entered Suspended while its Pod is still
+            // terminating. The pinned path can check exact stop finality.
+            ImagePermitPreparation::Replay(permit) => return Ok(permit),
+        };
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
                 let home_identity = predecessor
@@ -378,7 +380,11 @@ impl NativeImageUpdate {
         // A confirmed Suspend may already have removed the original Pod before
         // its reply was lost. Only accept exact provider absence on replay.
         let prior = self.read_permit(ctx, effect).await?;
-        if prior.is_some() && self.adapter.verify_suspended_runtime(source).await.is_ok() {
+        if confirm_image_suspend_replay(prior.is_some(), async {
+            self.adapter.verify_suspended_runtime(source).await
+        })
+        .await
+        {
             return Ok(());
         }
         let provider = self.adapter.runtime_recovery().ok_or(PhaseBError::Fatal)?;

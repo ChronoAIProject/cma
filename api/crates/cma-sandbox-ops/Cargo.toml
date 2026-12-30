@@ -3005,3 +3005,11 @@ items = [
     "worker::lifecycle::image_update_admission::image_permit_preparation",
     "worker::lifecycle::image_update_refusal::observe_image_permit_preparation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm an image suspension replay only from a stored permit and a successful stopped-runtime observation."
+items = [
+    "worker::lifecycle::image_update_admission::image_suspend_replay_confirmed",
+    "worker::lifecycle::image_update_refusal::confirm_image_suspend_replay",
+]

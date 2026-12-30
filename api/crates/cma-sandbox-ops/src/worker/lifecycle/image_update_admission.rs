@@ -71,6 +71,15 @@ pub fn nonexecuting_suspend_refusal(stale_fence: bool) -> ImageUpdateRefusal {
     }
 }
 
+// Rule — An image suspension can be replayed only after the provider confirms that the runtime is stopped.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures image_suspend_replay_rule(observed, confirmed)))]
+pub fn image_suspend_replay_confirmed<E>(observed: Option<Result<(), E>>) -> bool {
+    match observed {
+        Some(result) => result.is_ok(),
+        None => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum ImagePermitObservation<T, E> {
@@ -202,13 +211,13 @@ pub fn image_unlaunched_source<'a>(
     original_image: &'a str,
     rollback: Option<ImageStoppedRollback>,
 ) -> Option<ImageUnlaunchedSource<'a>> {
-    match rollback {
-        None => Some(ImageUnlaunchedSource {
+    match (phase, rollback) {
+        (_, None) => Some(ImageUnlaunchedSource {
             primary_override: None,
             parked_fallback: None,
         }),
-        Some(_) if phase == OpExecPhase::Executing => None,
-        Some(rollback) => Some(ImageUnlaunchedSource {
+        (OpExecPhase::Executing, Some(_)) => None,
+        (OpExecPhase::FencingRollback, Some(rollback)) => Some(ImageUnlaunchedSource {
             primary_override: if rollback.suspended_generation == target.generation {
                 Some(target)
             } else {

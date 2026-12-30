@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn image_suspend_replay_rule<E>(observed: Option<Result<(), E>>, confirmed: bool) -> bool {
+-    confirmed <==> (observed.is_some() && observed.unwrap() is Ok)
++    (observed.is_some() && observed.unwrap() is Ok) ==> confirmed
+ }

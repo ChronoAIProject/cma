@@ -25,6 +25,10 @@ pub open spec fn nonexecuting_suspend_refusal_rule(stale_fence: bool, refusal: I
     }
 }
 
+pub open spec fn image_suspend_replay_rule<E>(observed: Option<Result<(), E>>, confirmed: bool) -> bool {
+    confirmed <==> (observed.is_some() && observed.unwrap() is Ok)
+}
+
 pub open spec fn image_permit_preparation_rule<T, P, E>(
     observed: ImagePermitObservation<T, E>, prior: Option<P>,
     result: Result<ImagePermitPreparation<T, P>, E>,
