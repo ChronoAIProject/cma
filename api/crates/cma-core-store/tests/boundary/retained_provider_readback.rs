@@ -83,14 +83,15 @@ fn retained_forward_permit_binds_provider_authority() {
         ),
         Err(SandboxStoreError::Corrupt(_)),
     ));
-    for change in [
-        |permit: &mut RuntimeTransitionPermit| permit.operation_id = "other-op".into(),
+    let changes: [fn(&mut RuntimeTransitionPermit); 6] = [
+        |permit| permit.operation_id = "other-op".into(),
         |permit| permit.action = RuntimeTransitionAction::Suspend,
         |permit| permit.runtime = RuntimeHandle("other-runtime".into()),
         |permit| permit.generation = 10,
         |permit| permit.controller_uid = "other-controller".into(),
         |permit| permit.resource_version.clear(),
-    ] {
+    ];
+    for change in changes {
         let mut wrong = original.clone();
         change(&mut wrong);
         let row =
