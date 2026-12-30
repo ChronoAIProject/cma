@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use cma_sandbox_domain::migration_window::migration_window_is_current;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -108,10 +109,7 @@ impl RuntimeMigrationPolicy {
             || !label(&entry.authority_id)
             || !label(&entry.request_key)
             || entry.identity.revision == 0
-            || entry.issued_at_ms > now_ms
-            || entry.expires_at_ms < now_ms
-            || entry.expires_at_ms < entry.issued_at_ms
-            || entry.expires_at_ms.saturating_sub(entry.issued_at_ms) > 30_000
+            || !migration_window_is_current(entry.issued_at_ms, entry.expires_at_ms, now_ms)
             || !self.targets.iter().any(|target| {
                 target.image == entry.target_image
                     && repository(&entry.identity.effective_image)

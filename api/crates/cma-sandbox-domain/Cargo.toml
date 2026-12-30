@@ -3614,3 +3614,11 @@ items = [
     "lifecycle_metadata::LifecycleMetadataSource::validate_failed_provision",
     "lifecycle_metadata::LifecycleMetadataSource::validate_retained_transition",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Govern runtime migration admission time using the exact issued and expiry observations."
+items = [
+    "migration_window",
+    "migration_window::migration_window_is_current",
+]

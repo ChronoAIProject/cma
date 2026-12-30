@@ -42,9 +42,10 @@ pub fn reconnect_custody(
     match lease {
         None => true,
         Some(lease) => {
-            matches!(lease.op_kind, MajorOpKind::Turn)
-                && matches!(lease.phase, OpExecPhase::Executing)
-                && lease.op_fence == fence
+            let held = lease.observe();
+            matches!(held.kind, MajorOpKind::Turn)
+                && matches!(held.phase, OpExecPhase::Executing)
+                && held.fence == fence
         }
     }
 }

@@ -24,7 +24,8 @@ pub fn check_reconnect_incarnation(identity: &str, generation: u64) {
 
 pub fn check_reconnect_custody(lease: &ActiveOpLease, fence: u64) {
     let accepted = reconnect_custody(AgentStatus::Working, None, Some(lease), fence);
-    assert(accepted == (lease.op_kind is Turn && lease.phase is Executing && lease.op_fence == fence)); // checks reconnect_custody_rule with agent_connection_rules_client::check_reconnect_custody in agent_connection_rules::reconnect_uses_original_identity_and_custody
+    let held = lease.observe();
+    assert(accepted == (held.kind is Turn && held.phase is Executing && held.fence == fence)); // checks reconnect_custody_rule with agent_connection_rules_client::check_reconnect_custody in agent_connection_rules::reconnect_uses_original_identity_and_custody
     let idle = reconnect_custody(AgentStatus::Ready, None, None, 0);
     assert(idle);
     let stopped = reconnect_custody(AgentStatus::Ready, Some(&AgentStopReason::Owner), None, 0);

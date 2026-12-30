@@ -1,7 +1,7 @@
 --- a/src/agent_connection_rules_spec.rs
 +++ b/src/agent_connection_rules_spec.rs
-@@ -30,3 +30,3 @@
-         None => true,
--        Some(held) => held.op_kind is Turn && held.phase is Executing && held.op_fence == fence,
-+        Some(held) => held.op_kind is Turn && held.phase is Executing,
+@@ -35,3 +35,3 @@
      };
+-    allowed <==> (attachment_status && stop is None && current_turn)
++    (attachment_status && stop is None && current_turn) ==> allowed
+ }

@@ -6,6 +6,7 @@ use cma_types::{SandboxId, SandboxProfileId, SubjectId};
 use serde::{Deserialize, Serialize};
 
 use crate::home::SandboxHome;
+use crate::migration_window::migration_window_is_current;
 use crate::profiles::SandboxProfileSnapshot;
 use crate::runtime_binding::RuntimeBinding;
 use crate::store::{runtime_activity::RuntimeActivityProof, SandboxStoreError};
@@ -113,16 +114,13 @@ pub struct RuntimeMigrationAdmissionBasis<Request> {
 }
 
 impl<Request> RuntimeMigrationAdmissionBasis<Request> {
-    // formal: open — Prove authority time window and original quiet observation checks.
+    // formal: open — Prove the Observed-only quiet-evidence obligation after migration_window_is_current.
     pub fn validate_at(&self, now_ms: i64) -> Result<(), SandboxStoreError> {
-        if self.authority_issued_at_ms > now_ms
-            || self.authority_expires_at_ms < now_ms
-            || self.authority_expires_at_ms < self.authority_issued_at_ms
-            || self
-                .authority_expires_at_ms
-                .saturating_sub(self.authority_issued_at_ms)
-                > 30_000
-        {
+        if !migration_window_is_current(
+            self.authority_issued_at_ms,
+            self.authority_expires_at_ms,
+            now_ms,
+        ) {
             return Err(invalid_admission());
         }
         if let RuntimeMigrationClearance::Observed { proof } = &self.clearance {

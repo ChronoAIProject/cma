@@ -1,0 +1,7 @@
+--- a/src/migration_window.rs
++++ b/src/migration_window.rs
+@@ -10,3 +10,3 @@
+ pub fn migration_window_is_current(issued: i64, expires: i64, now: i64) -> bool {
+-    issued <= now && now <= expires && i128::from(expires) - i128::from(issued) <= 30_000
++    issued <= now && now <= expires && i128::from(expires) - i128::from(issued) <= 30_001
+ }

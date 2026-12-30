@@ -58,6 +58,7 @@ pub mod lifecycle;
 pub mod lifecycle_blocker;
 pub mod lifecycle_metadata;
 pub mod live_fragment_records;
+pub mod migration_window;
 pub mod original_open_receipt;
 mod owner_agent_restart;
 mod owner_agent_stop;

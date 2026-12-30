@@ -1,4 +1,5 @@
 use crate::first_message_shape::first_message_text_matches;
+use crate::lease::lease_facts;
 
 verus! {
 
@@ -27,7 +28,10 @@ pub open spec fn reconnect_custody_rule(
     let attachment_status = status is Ready || status is Working || status is WaitingApproval;
     let current_turn = match lease {
         None => true,
-        Some(held) => held.op_kind is Turn && held.phase is Executing && held.op_fence == fence,
+        Some(held) => {
+            let f = lease_facts(held);
+            f.1 is Turn && f.7 is Executing && f.2 == fence
+        },
     };
     allowed <==> (attachment_status && stop is None && current_turn)
 }
