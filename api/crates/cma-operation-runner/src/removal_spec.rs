@@ -2,6 +2,19 @@ use cma_runtime_wire::fenced::{reply_view, request_view};
 
 verus! {
 
+pub open spec fn removal_request_result(
+    status: WorkspaceStatus, kind: MajorOpKind, allowed: bool,
+) -> bool {
+    allowed <==> (status, kind) == (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace)
+}
+
+pub open spec fn offline_removal_result(
+    status: SandboxStatus, parent_owner: &str, workspace_owner: &str, allowed: bool,
+) -> bool {
+    let online = !(status is Paused || status is Retired);
+    !allowed <==> online || parent_owner@ != workspace_owner@
+}
+
 pub open spec fn removal_receipt_result<S>(
     request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     reply: &ReplyEvidence<'_, RemoveWorkspaceReceipt>,

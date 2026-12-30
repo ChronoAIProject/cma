@@ -1,7 +1,29 @@
 use cma_operation_runner::removal::*;
+use cma_sandbox_domain::{
+    lease::MajorOpKind,
+    status::{SandboxStatus, WorkspaceStatus},
+};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 
 verus! {
+
+pub fn check_removal_request(status: WorkspaceStatus, kind: MajorOpKind) {
+    let allowed = removal_request_allowed(status, kind);
+    assert(allowed <==> status is Removing && kind is RemoveWorkspace); // checks removal_request_result with check_removal_request in removal_receipt::removal_request_requires_removing_and_the_removal_lease
+    let removing = removal_request_allowed(WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace);
+    assert(removing);
+    let creating = removal_request_allowed(WorkspaceStatus::Removing, MajorOpKind::CreateWorkspace);
+    assert(!creating);
+}
+
+pub fn check_offline_removal(status: SandboxStatus, parent: &str, workspace: &str) {
+    let allowed = offline_removal_allowed(status, parent, workspace);
+    assert(allowed <==> (status is Paused || status is Retired) && parent@ == workspace@); // checks offline_removal_result with check_offline_removal in removal_receipt::offline_removal_requires_a_paused_or_retired_parent_and_matching_owner
+    let retired = offline_removal_allowed(SandboxStatus::Retired, parent, parent);
+    assert(retired);
+    let active = offline_removal_allowed(SandboxStatus::Active, parent, parent);
+    assert(!active);
+}
 
 pub fn check_removal_receipt_identity(request: RemoveWorkspacePayloadWithSlots<()>, receipt: RemoveWorkspaceReceipt) {
     let request = FencedRequest::<_, (), ()> {

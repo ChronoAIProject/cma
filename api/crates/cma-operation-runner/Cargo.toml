@@ -471,7 +471,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Bind Workspace removal receipts, child scope, and settled Agent state to their exact evidence."
+text = "Admit Workspace removal requests and offline settlement. Bind receipts, child scope, and settled Agent state to their exact evidence."
 items = [
     "removal",
     "removal::ChildDeleteState",
@@ -492,10 +492,12 @@ items = [
     "removal::RemovalVictims",
     "removal::RemovalVictims::agents",
     "removal::RemovalVictims::worktrees",
+    "removal::offline_removal_allowed",
     "removal::removal_cascade",
     "removal::removal_child_belongs",
     "removal::removal_child_is_settled",
     "removal::removal_receipt_matches",
+    "removal::removal_request_allowed",
     "removal::removal_victims_match",
 ]
 

@@ -2,11 +2,31 @@
 
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
-
+use cma_sandbox_domain::{
+    lease::MajorOpKind,
+    status::{SandboxStatus, WorkspaceStatus},
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("removal_spec.rs");
+
+/// Rule — Only a Removing Workspace with a RemoveWorkspace lease can issue a removal request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_request_result(status, kind, result)))]
+pub fn removal_request_allowed(status: WorkspaceStatus, kind: MajorOpKind) -> bool {
+    matches!(status, WorkspaceStatus::Removing) && matches!(kind, MajorOpKind::RemoveWorkspace)
+}
+
+/// Rule — Offline removal requires a Paused or Retired parent under the Workspace owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures offline_removal_result(status, parent_owner, workspace_owner, result)))]
+pub fn offline_removal_allowed(
+    status: SandboxStatus,
+    parent_owner: &str,
+    workspace_owner: &str,
+) -> bool {
+    matches!(status, SandboxStatus::Paused | SandboxStatus::Retired)
+        && parent_owner == workspace_owner
+}
 
 // Rule — A removal receipt must name the exact requested operation and Workspace under the request's authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_receipt_result(&request, &reply, result)))]

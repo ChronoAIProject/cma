@@ -2,12 +2,13 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::removal::{
-    removal_child_belongs, removal_receipt_matches, RemovalChildScope,
+    offline_removal_allowed, removal_child_belongs, removal_receipt_matches, removal_request_allowed,
+    RemovalChildScope,
 };
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxStatus, Workspace};
 use layer3_adapter::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceRequest, RemoveWorkspaceResponse,
 };
@@ -23,9 +24,7 @@ pub(super) fn removal_request(
     originating_fence: u64,
     children: &[Agent],
 ) -> Result<RemoveWorkspaceRequest, SandboxStoreError> {
-    if workspace.status != WorkspaceStatus::Removing
-        || lease.op_kind != MajorOpKind::RemoveWorkspace
-    {
+    if !removal_request_allowed(workspace.status, lease.op_kind) {
         return Err(SandboxStoreError::Conflict);
     }
     let provenance =
@@ -432,17 +431,18 @@ impl WorkspaceWorker {
         .await
     }
 
+    // formal: blocked — Await the store only when offline_removal_allowed admits the parent and owner. | offline_removal_requires_a_paused_or_retired_parent_and_matching_owner
     async fn settle_offline_removal(
         &self,
         parent: &Sandbox,
         workspace: &Workspace,
         now: SystemTime,
     ) -> Result<bool, SandboxStoreError> {
-        if !matches!(
+        if !offline_removal_allowed(
             parent.status,
-            SandboxStatus::Paused | SandboxStatus::Retired
-        ) || parent.owner != workspace.owner
-        {
+            parent.owner.as_str(),
+            workspace.owner.as_str(),
+        ) {
             return Ok(false);
         }
         self.dependencies
