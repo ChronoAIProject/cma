@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn profile_command_kind_rule(bytes: &[u8], result: Option<ProfileCommandKind>) -> bool {
