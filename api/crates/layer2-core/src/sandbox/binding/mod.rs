@@ -31,6 +31,7 @@ pub use reprovision::{
     BindingGenerationGuard, BindingPreparationIntent, BindingPreparationReceipt,
 };
 mod recovery;
+mod resources;
 mod reset;
 mod reset_service;
 pub use reset::{
@@ -64,7 +65,8 @@ mod profile_tests;
 #[cfg(test)]
 mod reset_format_tests;
 
-pub use service::{BindingPolicy, BindingResources, BindingService};
+pub use resources::BindingResources;
+pub use service::{BindingPolicy, BindingService};
 
 #[cfg(test)]
 mod service_tests;

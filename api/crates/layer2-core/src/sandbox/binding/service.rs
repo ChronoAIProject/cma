@@ -2,15 +2,9 @@ use super::profiles::BindingProfiles;
 use super::*;
 use crate::profiles::{AgentProvider, ProfileCapacityBounds};
 use crate::sandbox::store::SandboxStoreError;
-use crate::sandbox::{AgentService, SandboxPolicySource, SandboxService, WorkspaceService};
+use crate::sandbox::SandboxPolicySource;
 use crate::{now_rfc3339, Caller, Capability};
 use std::sync::Arc;
-
-pub struct BindingResources {
-    pub sandboxes: Arc<SandboxService>,
-    pub workspaces: Arc<WorkspaceService>,
-    pub agents: Arc<AgentService>,
-}
 
 pub struct BindingPolicy {
     pub provider: AgentProvider,
