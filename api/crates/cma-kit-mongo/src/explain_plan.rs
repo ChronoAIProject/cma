@@ -1,9 +1,27 @@
 //! Secret-safe projection of MongoDB explain plan topology.
 
 use mongodb::bson::{Bson, Document};
+use rules::{
+    direction_allowed, field_allowed, index_name_matches, label_allowed, leaf_verified, stage_kind,
+    StageKind,
+};
 use serde_json::{Map, Value};
 
-pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Value {
+pub(crate) mod rules;
+
+const CHILD_FIELDS: [(&str, &str); 6] = [
+    ("inputStage", "input_stage"),
+    ("outerStage", "outer_stage"),
+    ("innerStage", "inner_stage"),
+    ("queryPlan", "query_plan"),
+    ("winningPlan", "winning_plan"),
+    ("child", "child"),
+];
+const CHILD_LIST_FIELDS: [(&str, &str); 2] =
+    [("inputStages", "input_stages"), ("children", "children")];
+
+// formal: blocked — Project the BSON stage and child topology, omitting private fields and marking incomplete shapes. | explain_plan::projection_preserves_only_public_plan_fields
+pub fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Value {
     let mut output = Map::new();
     if let Some(stage) = plan
         .get_str("stage")
@@ -18,43 +36,33 @@ pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]
     if let Ok(index_name) = plan.get_str("indexName") {
         output.insert(
             "index_name".into(),
-            Value::String(if index_name == target_index {
+            Value::String(if index_name_matches(Some(index_name), target_index) {
                 target_index.to_owned()
             } else {
                 "<redacted>".to_owned()
             }),
         );
     }
-    for key in ["keyPattern", "sortPattern"] {
-        if let Ok(pattern) = plan.get_document(key) {
-            output.insert(
-                key.to_snake_case(),
-                Value::Object(key_pattern(pattern, safe_fields)),
-            );
+    for (wire, key) in [
+        ("keyPattern", "key_pattern"),
+        ("sortPattern", "sort_pattern"),
+    ] {
+        if let Ok(pattern) = plan.get_document(wire) {
+            output.insert(key.into(), Value::Object(key_pattern(pattern, safe_fields)));
         }
     }
     if let Ok(direction) = plan.get_str("direction") {
         output.insert("direction".into(), Value::String(label(direction)));
     }
-    for key in [
-        "inputStage",
-        "outerStage",
-        "innerStage",
-        "queryPlan",
-        "winningPlan",
-        "child",
-    ] {
-        if let Ok(child) = plan.get_document(key) {
-            output.insert(
-                key.to_snake_case(),
-                sanitize(child, target_index, safe_fields),
-            );
-        } else if plan.contains_key(key) {
+    for (wire, key) in CHILD_FIELDS {
+        if let Ok(child) = plan.get_document(wire) {
+            output.insert(key.into(), sanitize(child, target_index, safe_fields));
+        } else if plan.contains_key(wire) {
             output.insert("incomplete".into(), Value::Bool(true));
         }
     }
-    for key in ["inputStages", "children"] {
-        if let Ok(children) = plan.get_array(key) {
+    for (wire, key) in CHILD_LIST_FIELDS {
+        if let Ok(children) = plan.get_array(wire) {
             let mut incomplete = false;
             let values = children
                 .iter()
@@ -66,11 +74,11 @@ pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]
                     }
                 })
                 .collect();
-            output.insert(key.to_snake_case(), Value::Array(values));
+            output.insert(key.into(), Value::Array(values));
             if incomplete {
                 output.insert("incomplete".into(), Value::Bool(true));
             }
-        } else if plan.contains_key(key) {
+        } else if plan.contains_key(wire) {
             output.insert("incomplete".into(), Value::Bool(true));
         }
     }
@@ -117,7 +125,8 @@ pub(super) fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]
 
 /// A complete permitted topology must reach the expected index in every branch.
 /// Unknown stages, missing children and empty shards cannot certify a clean plan.
-pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
+// formal: blocked — Read projected JSON and recursively require a permitted complete topology for the exact index. | explain_plan::verification_requires_every_recognized_branch
+pub fn verifies(plan: &Value, expected: &str) -> bool {
     let Some(node) = plan.as_object() else {
         return false;
     };
@@ -125,24 +134,10 @@ pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
         return false;
     }
     let stage = node.get("stage").and_then(Value::as_str);
-    if matches!(stage, Some("IXSCAN" | "DISTINCT_SCAN" | "EXPRESS_IXSCAN")) {
-        return node.get("index_name").and_then(Value::as_str) == Some(expected)
-            && ![
-                "input_stage",
-                "outer_stage",
-                "inner_stage",
-                "query_plan",
-                "winning_plan",
-                "child",
-                "input_stages",
-                "children",
-                "shards",
-            ]
-            .iter()
-            .any(|key| node.contains_key(*key));
-    }
-    if stage.is_some_and(|s| {
-        ![
+    match stage_kind(
+        stage,
+        &["IXSCAN", "DISTINCT_SCAN", "EXPRESS_IXSCAN"],
+        &[
             "LIMIT",
             "SKIP",
             "FETCH",
@@ -156,25 +151,32 @@ pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
             "SORT_MERGE",
             "AND_HASH",
             "AND_SORTED",
-        ]
-        .contains(&s)
-    }) {
-        return false;
+        ],
+    ) {
+        StageKind::Index => {
+            let matches =
+                index_name_matches(node.get("index_name").and_then(Value::as_str), expected);
+            let has_children = CHILD_FIELDS
+                .into_iter()
+                .chain(CHILD_LIST_FIELDS)
+                .any(|(_, key)| node.contains_key(key))
+                || node.contains_key("shards");
+            return leaf_verified(matches, has_children);
+        }
+        StageKind::Unsupported => return false,
+        StageKind::Branch => (),
     }
     let mut children = Vec::new();
-    for key in [
-        "input_stage",
-        "outer_stage",
-        "inner_stage",
-        "query_plan",
-        "winning_plan",
-        "child",
-    ] {
+    for (_, key) in CHILD_FIELDS {
         if let Some(child) = node.get(key) {
             children.push(child);
         }
     }
-    for key in ["input_stages", "children", "shards"] {
+    for key in CHILD_LIST_FIELDS
+        .into_iter()
+        .map(|(_, key)| key)
+        .chain(["shards"])
+    {
         if let Some(value) = node.get(key) {
             let Some(array) = value.as_array() else {
                 return false;
@@ -188,24 +190,25 @@ pub(super) fn verifies(plan: &Value, expected: &str) -> bool {
     !children.is_empty() && children.into_iter().all(|child| verifies(child, expected))
 }
 
+// formal: blocked — Project only permitted field names with BSON integer directions of one or negative one. | explain_plan::projection_preserves_only_public_plan_fields
 fn key_pattern(pattern: &Document, safe_fields: &[&str]) -> Map<String, Value> {
     pattern
         .iter()
         .filter_map(|(key, value)| {
-            if !safe_fields.contains(&key.as_str()) {
+            if !field_allowed(safe_fields, key) {
                 return None;
             }
-            let safe_key = key;
             let direction = match value {
-                Bson::Int32(value) if *value == 1 || *value == -1 => i64::from(*value),
-                Bson::Int64(value) if *value == 1 || *value == -1 => *value,
+                Bson::Int32(value) => i64::from(*value),
+                Bson::Int64(value) => *value,
                 _ => return None,
             };
-            Some((safe_key.to_owned(), direction.into()))
+            direction_allowed(direction).then(|| (key.to_owned(), direction.into()))
         })
         .collect()
 }
 
+// formal: blocked — Read an exact BSON integer or widen a signed 32-bit BSON integer. | explain_plan::projection_preserves_only_public_plan_fields
 fn integer(document: &Document, key: &str) -> Option<i64> {
     document
         .get_i64(key)
@@ -213,33 +216,12 @@ fn integer(document: &Document, key: &str) -> Option<i64> {
         .or_else(|| document.get_i32(key).ok().map(i64::from))
 }
 
+// formal: core — Keep a permitted label verbatim and replace every other label with the redaction literal. | explain_plan::rules::label_allowed
 fn label(value: &str) -> String {
-    if value.len() <= 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-    {
+    if label_allowed(value.as_bytes()) {
         value.to_owned()
     } else {
         "<redacted>".into()
-    }
-}
-
-trait SnakeCase {
-    fn to_snake_case(&self) -> String;
-}
-
-impl SnakeCase for str {
-    fn to_snake_case(&self) -> String {
-        self.chars()
-            .map(|character| {
-                if character.is_ascii_uppercase() {
-                    format!("_{}", character.to_ascii_lowercase())
-                } else {
-                    character.to_string()
-                }
-            })
-            .collect()
     }
 }
 
@@ -248,17 +230,13 @@ mod tests {
     use mongodb::bson::doc;
 
     fn sanitize(plan: &mongodb::bson::Document) -> serde_json::Value {
-        super::sanitize(
-            plan,
-            "activity_recorded_at_id_desc",
-            &["recorded_at", "_id"],
-        )
+        super::sanitize(plan, "fixture_index", &["timestamp", "_id"])
     }
 
     #[test]
     fn malformed_array_children_cannot_become_a_verified_leaf() {
         use mongodb::bson::Bson;
-        let target = "activity_recorded_at_id_desc";
+        let target = "fixture_index";
         let leaf = doc! {"stage":"IXSCAN","indexName":target};
         assert!(super::verifies(&sanitize(&leaf), target));
         for field in ["inputStages", "children"] {
@@ -289,15 +267,15 @@ mod tests {
             "shards": {
                 "shard-a": {"winningPlan": {
                     "stage":"IXSCAN",
-                    "indexName":"activity_recorded_at_id_desc",
-                    "keyPattern":{"recorded_at":-1,"_id":-1,"private":1},
+                    "indexName":"fixture_index",
+                    "keyPattern":{"timestamp":-1,"_id":-1,"private":1},
                     "slotBasedPlan":"secret plan text"
                 }}
             }
         };
         let output = sanitize(&plan).to_string();
         assert!(output.contains("SHARD_MERGE"));
-        assert!(output.contains("activity_recorded_at_id_desc"));
+        assert!(output.contains("fixture_index"));
         assert!(!output.contains("shard-a"));
         assert!(!output.contains("secret.example"));
         assert!(!output.contains("secret plan text"));
@@ -311,7 +289,7 @@ mod tests {
             "shards":[
                 {"shardName":"shard-a","winningPlan":{
                     "stage":"IXSCAN",
-                    "indexName":"activity_recorded_at_id_desc"
+                    "indexName":"fixture_index"
                 }},
                 {"shardName":"shard-b","connectionString":"mongodb://secret.example",
                  "winningPlan":{"stage":"SORT","private":"redact-me"}}
@@ -321,7 +299,7 @@ mod tests {
         let output = sanitize(&plan).to_string();
         assert!(output.contains("IXSCAN"));
         assert!(output.contains("SORT"));
-        assert!(output.contains("activity_recorded_at_id_desc"));
+        assert!(output.contains("fixture_index"));
         assert!(!output.contains("shard-a"));
         assert!(!output.contains("secret.example"));
         assert!(!output.contains("redact-me"));

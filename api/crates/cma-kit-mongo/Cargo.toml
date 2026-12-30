@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 bson = { version = "3.1", features = ["serde"] }
+futures-util.workspace = true
 mongodb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
@@ -110,6 +112,119 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Set MongoDB application and readiness pool limits while preserving the caller options."
+items = [
+    "client_options",
+    "client_options::configure_application_pool",
+    "client_options::configure_readiness_pool",
+    "client_options::application_pool_limits",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read effective MongoDB privileges and decode grants under caller-supplied scope."
+items = [
+    "isolation",
+    "isolation::read_connection_authority",
+    "isolation::isolated_grants",
+    "isolation::exact_database_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Store migration manifests, receipts and renewable leases with caller-supplied migration and transaction inputs."
+items = [
+    "migrations",
+    "migrations::MigrationStep",
+    "migrations::MigrationStep::COLLECTION",
+    "migrations::MigrationStep::STEPS",
+    "migrations::MigrationStep::IO",
+    "migrations::MigrationStep::id",
+    "migrations::MigrationStep::checksum",
+    "migrations::MigrationStep::max_changes",
+    "migrations::MigrationStep::effect_field",
+    "migrations::MigrationStep::validate_identity",
+    "migrations::MigrationStep::start_transaction",
+    "migrations::MigrationStep::commit_transaction",
+    "migrations::Identity",
+    "migrations::Identity::new",
+    "migrations::Ledger",
+    "migrations::Ledger::step",
+    "migrations::Ledger::for_step",
+    "migrations::Ledger::preflight",
+    "migrations::Ledger::initialize",
+    "migrations::Ledger::completed",
+    "migrations::Ledger::claim",
+    "migrations::Ledger::renew",
+    "migrations::Ledger::status",
+    "migrations::Ledger::claim_abort",
+    "migrations::Ledger::begin_abort",
+    "migrations::Ledger::finish",
+    "migrations::Ledger::settle_abort",
+    "migrations::Lease",
+    "migrations::Lease::attempt",
+    "migrations::Lease::fence",
+    "migrations::checksum_matches",
+    "migrations::next_fence_matches",
+    "migrations::find_step",
+    "migrations::manifest_id",
+    "migrations::unsupported_history_filter",
+    "migrations::manifest_completed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Aggregate MongoDB diagnostic timings with bounded groups and inclusive duration buckets."
+items = [
+    "diagnostics",
+    "diagnostics::DURATION_BOUNDS_US",
+    "diagnostics::checkout_admission",
+    "diagnostics::command_label",
+    "diagnostics::connection_id",
+    "diagnostics::connection_key",
+    "diagnostics::connection_port",
+    "diagnostics::exception_label",
+    "diagnostics::follow_window_contains",
+    "diagnostics::Group",
+    "diagnostics::Group::pool",
+    "diagnostics::Group::route",
+    "diagnostics::Group::worker",
+    "diagnostics::Group::phase",
+    "diagnostics::Group::command",
+    "diagnostics::Group::collection",
+    "diagnostics::Group::metric",
+    "diagnostics::Totals",
+    "diagnostics::Totals::count",
+    "diagnostics::Totals::total_us",
+    "diagnostics::Totals::max_us",
+    "diagnostics::Totals::docs",
+    "diagnostics::Totals::failures",
+    "diagnostics::Totals::docs_known",
+    "diagnostics::Totals::outcomes_unknown",
+    "diagnostics::Totals::duration_buckets",
+    "diagnostics::Row",
+    "diagnostics::Row::key",
+    "diagnostics::Row::value",
+    "diagnostics::Row::elapsed",
+    "diagnostics::Row::untracked",
+    "diagnostics::Summary",
+    "diagnostics::Summary::record",
+    "diagnostics::Summary::drain",
+    "diagnostics::Summary::untracked",
+    "diagnostics::Completed",
+    "diagnostics::Completed::into_rows",
+    "diagnostics::PoolLatencySample",
+    "diagnostics::PoolLatencySample::count",
+    "diagnostics::PoolLatencySample::failures",
+    "diagnostics::PoolLatencySample::total_us",
+    "diagnostics::PoolLatencySample::max_us",
+    "diagnostics::PoolLatencySample::buckets",
+    "diagnostics::pool_latency_bucket",
+    "diagnostics::record_pool_latency",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Schedule bounded jittered delays for callers retrying MongoDB operations."
 items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry::transient_retry_delay"]
 
@@ -117,6 +232,73 @@ items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry
 check = "exports"
 text = "Bind a database and open consistent snapshots without a collection lock."
 items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project MongoDB explain topology under a caller-supplied field allowlist and verify the expected index in every branch."
+items = ["explain_plan", "explain_plan::sanitize", "explain_plan::verifies"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded batches at one pinned snapshot timestamp and preserve opaque BSON resume keys."
+items = [
+    "snapshot_read",
+    "snapshot_read::Snapshot",
+    "snapshot_read::Snapshot::new",
+    "snapshot_read::Snapshot::page",
+    "snapshot_read::Snapshot::one",
+    "snapshot_read::Snapshot::find",
+    "snapshot_read::SnapshotReadError",
+    "snapshot_read::SnapshotReadError::Expired",
+    "snapshot_read::SnapshotReadError::Unavailable",
+    "snapshot_read::SnapshotReadError::InvalidReply",
+    "snapshot_read::snapshot_batch_valid",
+    "snapshot_read::snapshot_expired",
+    "snapshot_read::SNAPSHOT_TOO_OLD_CODE",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select a checkpoint action by revision and validate numeric progress and completion inputs."
+items = [
+    "checkpoints",
+    "checkpoints::CheckpointAction",
+    "checkpoints::CheckpointAction::Reuse",
+    "checkpoints::CheckpointAction::Advance",
+    "checkpoints::CheckpointAction::Conflict",
+    "checkpoints::checkpoint_action",
+    "checkpoints::checkpoint_counts_valid",
+    "checkpoints::checkpoint_complete",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read by exact indexed string identity in a supplied session and enforce a cumulative BSON byte budget."
+items = [
+    "point_read",
+    "point_read::IdRead",
+    "point_read::IdRead::document",
+    "point_read::IdRead::bytes",
+    "point_read::IdRead::total_bytes",
+    "point_read::IdReadError",
+    "point_read::IdReadError::Unavailable",
+    "point_read::IdReadError::Encoding",
+    "point_read::IdReadError::ByteLimit",
+    "point_read::read_by_id",
+    "point_read::next_byte_total",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Keep dependencies on service packages out of the shared MongoDB kit."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Keep references to service implementations out of the driver primitives."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Use MongoDB driver vocabulary and accept service names as caller-supplied data."
 
 [[package.metadata.cma.does_not]]
 check = "person"

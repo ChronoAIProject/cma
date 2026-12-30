@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -60,1 +60,1 @@
+-    elapsed_ns >= 10_000_000_000
++    elapsed_ns > 10_000_000_000

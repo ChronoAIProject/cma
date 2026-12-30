@@ -95,7 +95,7 @@ impl Recorder {
         // An event in overlapping post-deadline windows is emitted once. Snapshots
         // retain source sequence numbers so consumers can deduplicate overlap.
         let follow_until = self.follow_until.load(Ordering::Relaxed);
-        if follow_until != 0 && row.stamp.mono_us <= follow_until {
+        if cma_kit_mongo::diagnostics::follow_window_contains(follow_until, row.stamp.mono_us) {
             self.output.event(self.process_hash.clone(), row);
         }
     }

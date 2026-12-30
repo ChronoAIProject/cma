@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -244,1 +244,1 @@
+-    if micros <= 1_000 {
++    if micros < 1_000 {

@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -53,1 +53,1 @@
+-    previous != i64::MAX && previous + 1 == claimed
++    previous != i64::MAX && previous + 1 >= claimed
