@@ -1,14 +1,20 @@
 //! Owner profile retirement and idempotent readback.
 
-use super::*;
+use cma_types::SubjectId;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Collection,
+};
+
+use super::store::ProfileStoreError;
 
 /// MongoDB filter and update for the first owner retirement.
-pub(in crate::store) struct OwnerRetirementWrite {
+pub struct OwnerRetirementWrite {
     pub filter: Document,
     pub update: Document,
 }
 
-pub(in crate::store) fn prepare_owner_retirement(
+pub fn prepare_owner_retirement(
     id: &str,
     owner: &SubjectId,
     retired_at: &str,
@@ -33,12 +39,12 @@ pub(in crate::store) fn prepare_owner_retirement(
     }
 }
 
-pub(in crate::store) fn owner_retirement_readback(mut filter: Document) -> Document {
+pub fn owner_retirement_readback(mut filter: Document) -> Document {
     filter.insert("retired_at", doc! { "$ne": Bson::Null });
     filter
 }
 
-pub(in crate::store) async fn retire_profile(
+pub async fn retire_profile(
     collection: &Collection<Document>,
     id: &str,
     owner: &SubjectId,
@@ -62,7 +68,3 @@ pub(in crate::store) async fn retire_profile(
         .map(|_| ())
         .ok_or(ProfileStoreError::NotFound)
 }
-
-#[cfg(test)]
-#[path = "retirement_tests.rs"]
-mod retirement_tests;

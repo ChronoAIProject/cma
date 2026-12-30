@@ -2,8 +2,6 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
-mod retirement;
-
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
@@ -115,7 +113,14 @@ pub(super) async fn retire_profile(
     owner: &SubjectId,
     retired_at: String,
 ) -> Result<(), ProfileStoreError> {
-    retirement::retire_profile(collection, id, owner, retired_at, DOCUMENT_SCHEMA_VERSION).await
+    cma_platform::profiles::retirement::retire_profile(
+        collection,
+        id,
+        owner,
+        retired_at,
+        DOCUMENT_SCHEMA_VERSION,
+    )
+    .await
 }
 
 fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {

@@ -1433,3 +1433,6 @@ mod settings_write;
 
 #[path = "boundary/profile_summary_reader.rs"]
 mod profile_summary_reader;
+
+#[path = "boundary/profile_retirement.rs"]
+mod profile_retirement;

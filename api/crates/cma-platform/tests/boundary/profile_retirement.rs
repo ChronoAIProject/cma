@@ -1,5 +1,5 @@
-use super::{owner_retirement_readback, prepare_owner_retirement};
-use layer2_core::SubjectId;
+use cma_platform::profiles::retirement::{owner_retirement_readback, prepare_owner_retirement};
+use cma_types::SubjectId;
 use mongodb::bson::{doc, Bson};
 
 #[test]
