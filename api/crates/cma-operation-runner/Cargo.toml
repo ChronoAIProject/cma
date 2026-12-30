@@ -442,6 +442,8 @@ items = [
     "receiver::ReceiverAcknowledgement::receiver",
     "receiver::renewed_receiver_matches",
     "receiver::renewed_receiver_deadline",
+    "receiver::receiver_scope_identity_matches",
+    "receiver::receiver_epoch_requires_binding",
     "receiver::matches_revive_replacement",
     "receiver::image_update_grant_generation_matches",
     "receiver::image_update_home_eligible",

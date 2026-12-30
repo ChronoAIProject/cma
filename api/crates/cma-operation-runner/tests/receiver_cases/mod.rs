@@ -7,19 +7,20 @@ use cma_operation_runner::receiver::{
     image_update_replacement_generation, matches_revive_replacement,
     original_receiver_launch_is_absent, provider_permit_replay, provider_replay_read,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
-    receiver_custody_retry, receiver_grant_matches, receiver_native_claim_matches,
-    receiver_operation_expiry, receiver_operation_renews, receiver_readback_plan,
-    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding,
-    renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    takeover_read, worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
-    ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
-    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
-    ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement, ReceiverChallenge,
-    ReceiverClaimIdentity, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity,
-    ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch,
-    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
-    TakeoverRead, TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
+    receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
+    receiver_native_claim_matches, receiver_operation_expiry, receiver_operation_renews,
+    receiver_readback_plan, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding,
+    receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
+    require_retryable, retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read,
+    revive_receiver_read, takeover_read, worker_receiver_authorizes,
+    worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
+    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
+    ImageUpdateReceiverPlan, PresentReceiver, ProviderPermit, ProviderReplayRead,
+    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
+    ReceiverReadbackPlan, ReceiverRetryBatch, RetainedReceiver, RetirementTimerAction, ReviveFrom,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerReceiverAuthority,
+    RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -1284,4 +1285,20 @@ fn renewed_receiver_deadline_requires_both_live_windows() {
     for (previous, renewed) in [(true, false), (false, true), (false, false)] {
         assert_eq!(renewed_receiver_deadline(previous, renewed, 11), None);
     }
+}
+
+#[test]
+fn receiver_scope_pins_both_parent_and_member() {
+    let matches =
+        |parent, member| receiver_scope_identity_matches("sandbox", "member", parent, member);
+    assert!(matches("sandbox", "member"));
+    assert!(!matches("other-sandbox", "member"));
+    assert!(!matches("sandbox", "other-member"));
+}
+
+#[test]
+fn receiver_scope_rechecks_binding_on_either_epoch_change() {
+    assert!(receiver_epoch_requires_binding(3, 4));
+    assert!(receiver_epoch_requires_binding(3, 2));
+    assert!(!receiver_epoch_requires_binding(3, 3));
 }

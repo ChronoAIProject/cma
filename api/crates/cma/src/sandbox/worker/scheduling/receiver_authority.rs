@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use cma_operation_runner::receiver::{
-    renewed_receiver_deadline, renewed_receiver_matches, worker_receiver_authorizes,
-    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverIdentity, RetainedReceiver,
-    TakeoverTarget, WorkerReceiverAuthority,
+    receiver_epoch_requires_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
+    renewed_receiver_matches, worker_receiver_authorizes, worker_unbound_create_authorizes,
+    ReceiverAcknowledgement, ReceiverIdentity, RetainedReceiver, TakeoverTarget,
+    WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -130,13 +131,18 @@ impl ReceiverScope {
         expected == *claim && self.accepts_placement()
     }
 
+    // formal: core — Check the observed scope, read the operation and confirm that placement still holds. | receiver::receiver_scope_identity_matches
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if !self.accepts_placement()
-            || claim.sandbox_id != self.candidate.id
-            || claim.lease.owner_member != self.claim.lease.owner_member
+            || !receiver_scope_identity_matches(
+                self.candidate.id.as_str(),
+                &self.claim.lease.owner_member,
+                claim.sandbox_id.as_str(),
+                &claim.lease.owner_member,
+            )
         {
             return Ok(None);
         }
@@ -153,13 +159,14 @@ impl ReceiverScope {
         )
     }
 
+    // formal: core — Verify a changed owner’s binding before reading placement and confirming custody. | receiver::receiver_epoch_requires_binding
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
-        if committed.owner_epoch != self.claim.owner_epoch
+        if receiver_epoch_requires_binding(self.claim.owner_epoch, committed.owner_epoch)
             && !self
                 .store
                 .bound_receiver_matches(committed, handle, identity)
@@ -173,9 +180,12 @@ impl ReceiverScope {
         let Some(scope) = view.work_scope().filter(|scope| self.holds_shard(scope)) else {
             return Ok(None);
         };
-        if committed.sandbox_id != self.candidate.id
-            || committed.lease.owner_member != scope.member_instance_id
-        {
+        if !receiver_scope_identity_matches(
+            self.candidate.id.as_str(),
+            scope.member_instance_id,
+            committed.sandbox_id.as_str(),
+            &committed.lease.owner_member,
+        ) {
             return Ok(None);
         }
         let Some(authority) = self.custody.confirm_operation(&scope, committed).await? else {

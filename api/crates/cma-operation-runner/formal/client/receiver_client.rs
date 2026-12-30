@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_epoch_requires_binding, receiver_scope_identity_matches,
     renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
     worker_receiver_authorizes, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
     cached_receiver_matches, CachedReceiver,
@@ -13,6 +14,26 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_scope_identity(parent: &str, member: &str, observed_parent: &str, observed_member: &str) {
+    proof { reveal_strlit("member"); reveal_strlit("other"); }
+    let refused = receiver_scope_identity_matches("sandbox", "member", "sandbox", "other");
+    assert(!refused); // checks receiver_scope_identity_result with check_receiver_scope_identity in receiver_cases::receiver_scope_pins_both_parent_and_member
+    let exact = receiver_scope_identity_matches("sandbox", "member", "sandbox", "member");
+    assert(exact);
+    let matched = receiver_scope_identity_matches(parent, member, observed_parent, observed_member);
+    assert(matched ==> observed_parent@ == parent@ && observed_member@ == member@);
+    assert(!matched ==> observed_parent@ != parent@ || observed_member@ != member@);
+}
+
+pub fn check_receiver_epoch_binding(scope: u64, observed: u64) {
+    let changed = receiver_epoch_requires_binding(3, 4);
+    assert(changed); // checks receiver_epoch_binding_result with check_receiver_epoch_binding in receiver_cases::receiver_scope_rechecks_binding_on_either_epoch_change
+    let unchanged = receiver_epoch_requires_binding(3, 3);
+    assert(!unchanged);
+    let read = receiver_epoch_requires_binding(scope, observed);
+    assert(read == (scope != observed));
+}
 
 pub fn check_renewed_receiver_identity(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>) {

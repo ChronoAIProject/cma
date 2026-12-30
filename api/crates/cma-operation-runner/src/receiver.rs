@@ -703,6 +703,23 @@ pub fn renewed_receiver_deadline<D>(
     }
 }
 
+/// Rule — Only the exact Sandbox and member can use the observed receiver scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_scope_identity_result(parent, member, observed_parent, observed_member, result)))]
+pub fn receiver_scope_identity_matches(
+    parent: &str,
+    member: &str,
+    observed_parent: &str,
+    observed_member: &str,
+) -> bool {
+    parent == observed_parent && member == observed_member
+}
+
+/// Rule — A receiver at a different owner epoch must have its exact binding read again.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_epoch_binding_result(scope_epoch, observed_epoch, result)))]
+pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) -> bool {
+    scope_epoch != observed_epoch
+}
+
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
 pub fn matches_revive_replacement(

@@ -2,6 +2,16 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn receiver_scope_identity_result(parent: &str, member: &str, observed_parent: &str,
+    observed_member: &str, matched: bool) -> bool {
+    matched <==> (parent@, member@) == (observed_parent@, observed_member@)
+}
+
+pub open spec fn receiver_epoch_binding_result(scope_epoch: u64, observed_epoch: u64, read: bool) -> bool {
+    (read ==> observed_epoch < scope_epoch || scope_epoch < observed_epoch)
+        && (!read ==> observed_epoch == scope_epoch)
+}
+
 pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
     let identity = |value: ReceiverAcknowledgement<'_>|
