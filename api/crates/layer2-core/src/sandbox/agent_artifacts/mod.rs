@@ -1,7 +1,6 @@
 //! Explicitly published immutable Agent artifacts. No paths, URLs or runtime
 //! homes can select content; resource grants authorize only this registry.
 
-mod artifact_ancestry;
 mod publication;
 mod service;
 mod types;

@@ -58,6 +58,8 @@ items = [
     "agent_artifact_admission::MAX_AGENT_ARTIFACTS",
     "agent_artifact_admission::has_artifact_capacity",
     "agent_artifact_admission::valid_artifact_publication_key",
+    "agent_artifact_ancestry",
+    "agent_artifact_ancestry::complete_artifact_ancestry",
     "agent_artifact_authority",
     "agent_artifact_authority::ArtifactAuthorityError",
     "agent_artifact_authority::ArtifactAuthorityError::Observation",

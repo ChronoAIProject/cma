@@ -2940,4 +2940,17 @@ pub fn check_deliverable_receipt_matches(retained_answer: &str, retained_deliver
 }
 
 
+pub fn check_complete_artifact_ancestry(agent: Option<u64>, workspace: Option<u64>, worktree: Option<u64>) {
+    use crate::agent_artifact_ancestry::complete_artifact_ancestry;
+    let ancestry = complete_artifact_ancestry(agent, workspace, worktree);
+    assert((ancestry is Some) <==> agent is Some && workspace is Some && worktree is Some); // checks complete_artifact_ancestry_result with check_complete_artifact_ancestry in artifact_binding_requires_the_original_ancestry
+    if let Some((a, w, t)) = ancestry {
+        assert(agent == Some(a) && workspace == Some(w) && worktree == Some(t)); // checks complete_artifact_ancestry_result with check_complete_artifact_ancestry in artifact_binding_requires_the_original_ancestry
+    }
+    let complete = complete_artifact_ancestry(Some(1u64), Some(2u64), Some(3u64));
+    let absent = complete_artifact_ancestry(Some(1u64), None::<u64>, Some(3u64));
+    assert(complete == Some((1, 2, 3)) && absent is None); // checks complete_artifact_ancestry_result with check_complete_artifact_ancestry in artifact_binding_requires_the_original_ancestry
+}
+
+
 }

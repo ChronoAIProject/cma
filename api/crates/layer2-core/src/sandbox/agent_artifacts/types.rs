@@ -1,12 +1,11 @@
+use cma_documents::agent_artifact_ancestry::complete_artifact_ancestry;
 use cma_documents::agent_artifact_records::{
     decode_stored_artifact, validate_artifact_metadata, ArtifactAuditBinding,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{
-    artifact_ancestry::complete_artifact_ancestry, AgentArtifactMetadata, ArtifactPageRequest,
-};
+use super::{AgentArtifactMetadata, ArtifactPageRequest};
 use crate::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceAuthorizationAudit,
     ResourceCapability, ResourceOwner, ResourceTarget,
@@ -32,6 +31,7 @@ pub struct ArtifactBinding {
     pub owner: ResourceOwner,
 }
 impl ArtifactBinding {
+    // formal: blocked — ResourceAccessSnapshot::scope, Serde and SHA-256 supply owner and Worktree observations. Documents requires all original ancestry before those observations.
     pub fn from_snapshot(
         snapshot: &ResourceAccessSnapshot,
     ) -> Result<Self, ResourceAccessStoreError> {
