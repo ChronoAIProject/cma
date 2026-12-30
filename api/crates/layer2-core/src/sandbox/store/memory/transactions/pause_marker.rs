@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::RollbackCause;
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -45,6 +45,67 @@ pub fn pause_marker(
     }
 }
 
+/// Decide marker eligibility from the actual stored lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_stored_marker_result(lease, now_ms, stored, requested, result)))]
+pub fn pause_stored_marker(
+    lease: &ActiveOpLease,
+    now_ms: i64,
+    stored: Option<RollbackCause>,
+    requested: Option<RollbackCause>,
+) -> PauseMarker {
+    let current = lease.observe();
+    pause_marker(
+        current.phase,
+        current.until_ms,
+        current.deadline_ms,
+        now_ms,
+        stored,
+        requested,
+    )
+}
+
+/// Only the exact cancellation event can supply a cause. Preserve the first stored cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cancellation_cause_result(observed, event, stored, result)))]
+pub fn pause_cancellation_cause(
+    observed: (&str, u64),
+    event: (&str, u64),
+    stored: Option<RollbackCause>,
+) -> Option<RollbackCause> {
+    if observed.0 != event.0 || observed.1 != event.1 {
+        return None;
+    }
+    Some(match stored {
+        Some(cause) => cause,
+        None => RollbackCause::EffectRefused,
+    })
+}
+
+/// Select the cause only from the cancellation of the exact current Pause lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cancellation_lease_result(before, after, event, stored, result)))]
+pub fn pause_cancellation_for_leases(
+    before: &ActiveOpLease,
+    after: &ActiveOpLease,
+    event: (&str, u64),
+    stored: Option<RollbackCause>,
+) -> Option<RollbackCause> {
+    if !after.confirms_rollback_of(before) {
+        return None;
+    }
+    let current = after.observe();
+    pause_cancellation_cause((current.id, current.fence), event, stored)
+}
+
+/// Install the confirmed rollback phase and cause in the stored fields together.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures pause_marker_write_result(cause, *final(phase), *final(stored_cause))))]
+pub fn install_pause_marker(
+    phase: &mut OpExecPhase,
+    stored_cause: &mut Option<RollbackCause>,
+    cause: RollbackCause,
+) {
+    *phase = OpExecPhase::FencingRollback;
+    *stored_cause = Some(cause);
+}
+
 #[cfg(test)]
 #[test]
 fn pause_marker_respects_expiry_deadline_and_first_cause() {
@@ -81,5 +142,108 @@ fn pause_marker_respects_expiry_deadline_and_first_cause() {
     assert_eq!(
         pause_marker(Executing, 20, 15, 19, None, Some(CreateCredentialExpiry)),
         PauseMarker::InvalidCause
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn pause_cancellation_matches_event_and_keeps_the_first_cause() {
+    use RollbackCause::*;
+    let observed = ("pause", 9);
+    assert_eq!(
+        pause_cancellation_cause(observed, observed, None),
+        Some(EffectRefused)
+    );
+    assert_eq!(
+        pause_cancellation_cause(observed, observed, Some(Deadline)),
+        Some(Deadline)
+    );
+    assert_eq!(pause_cancellation_cause(observed, ("other", 9), None), None);
+    assert_eq!(
+        pause_cancellation_cause(observed, ("pause", 8), Some(Deadline)),
+        None
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn pause_marker_write_sets_phase_and_the_selected_cause() {
+    let mut phase = OpExecPhase::Executing;
+    let mut cause = None;
+    install_pause_marker(&mut phase, &mut cause, RollbackCause::Deadline);
+    assert_eq!(phase, OpExecPhase::FencingRollback);
+    assert_eq!(cause, Some(RollbackCause::Deadline));
+}
+
+#[cfg(test)]
+#[test]
+fn pause_cancellation_requires_exact_rollback_custody_and_event() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let active = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let mut marked = active.clone();
+    marked.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        pause_cancellation_for_leases(&active, &marked, ("pause", 1), None),
+        Some(RollbackCause::EffectRefused)
+    );
+    assert_eq!(
+        pause_cancellation_for_leases(
+            &active,
+            &marked,
+            ("pause", 1),
+            Some(RollbackCause::Deadline)
+        ),
+        Some(RollbackCause::Deadline)
+    );
+    assert_eq!(
+        pause_cancellation_for_leases(&active, &active, ("pause", 1), None),
+        None
+    );
+    assert_eq!(
+        pause_cancellation_for_leases(&active, &marked, ("pause", 2), None),
+        None
+    );
+
+    let newer = marked.take_over("other".into(), 6_000).unwrap();
+    assert_eq!(
+        pause_cancellation_for_leases(&active, &newer, ("pause", 2), None),
+        None
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn pause_stored_marker_uses_lease_expiry_and_original_deadline() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let original = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let mut current = original.take_over("next".into(), 31_000).unwrap();
+    assert_eq!(
+        pause_stored_marker(&current, 31_000, None, Some(RollbackCause::Deadline)),
+        PauseMarker::Install(RollbackCause::Deadline)
+    );
+    current.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        pause_stored_marker(&current, 35_999, Some(RollbackCause::Deadline), None),
+        PauseMarker::Replay(RollbackCause::Deadline)
+    );
+    assert_eq!(
+        pause_stored_marker(&current, 36_000, Some(RollbackCause::Deadline), None),
+        PauseMarker::Superseded
     );
 }

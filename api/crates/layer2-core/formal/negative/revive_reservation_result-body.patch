@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/revive_execution/rules.rs
++++ b/src/sandbox/store/memory/revive_execution/rules.rs
+@@ -13,7 +13,7 @@
+     reservation: Option<(&str, u64)>,
+ ) -> bool {
+     match reservation {
+-        Some((recorded, reserved)) => recorded == operation && reserved == generation,
++        Some((recorded, _)) => recorded == operation,
+         None => false,
+     }
+ }

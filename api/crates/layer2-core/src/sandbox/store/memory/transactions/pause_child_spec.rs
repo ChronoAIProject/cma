@@ -25,4 +25,19 @@ pub open spec fn pause_child_result(
             || held_in_place(status) && same_owner && settled))
 }
 
+pub open spec fn pause_child_step_result<R>(
+    record: &PauseChildRecord<R>, owner: &str, step: PauseChildStep<R>,
+) -> bool {
+    step.row == record.row && pause_child_result(
+        record.status, record.owner, owner, record.turn, record.timeout_present, step.action,
+    )
+}
+
+pub open spec fn pause_child_plan_result<R>(
+    records: Seq<PauseChildRecord<R>>, owner: &str, steps: Seq<PauseChildStep<R>>,
+) -> bool {
+    steps.len() == records.len() && forall |i: int| 0 <= i < records.len()
+        ==> pause_child_step_result(&records[i], owner, #[trigger] steps[i])
+}
+
 } // verus!

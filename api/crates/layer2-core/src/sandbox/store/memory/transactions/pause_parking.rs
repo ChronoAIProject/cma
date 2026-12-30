@@ -1,7 +1,10 @@
-use super::super::super::pause_child::{pause_child, PauseChild};
+use super::super::super::pause_authority::{
+    pause_admission_lease, pause_claim_lease, PauseAdmissionLease,
+};
+use super::super::super::pause_child::{pause_child_plan, PauseChild, PauseChildRecord};
+use super::super::super::pause_marker::pause_cancellation_for_leases;
 use super::*;
 use crate::sandbox::AgentStatus;
-use cma_operation_runner::fenced_timeout::RollbackCause;
 
 /// Stage only the Agents parked by this admission in the caller's candidate state.
 // formal: open — Bind the fresh Pause predecessor and the exact parked Agent set to the receipt.
@@ -14,26 +17,29 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
         .sandboxes
         .get(&previous.id)
         .ok_or(SandboxStoreError::NotFound)?;
-    if (previous.status, next.status) != (SandboxStatus::Active, SandboxStatus::Pausing) {
-        return Ok(());
-    }
-    let lease = next
-        .in_flight_operation()
-        .ok_or(SandboxStoreError::Conflict)?;
+    let lease = match pause_admission_lease(previous.status, next.status, next.operation_lease()) {
+        PauseAdmissionLease::Unchanged => return Ok(()),
+        PauseAdmissionLease::Missing => return Err(SandboxStoreError::Conflict),
+        PauseAdmissionLease::Park(lease) => lease,
+    };
     previous
         .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
         .map_err(|_| SandboxStoreError::Conflict)?;
     let mut parked = Vec::new();
     let mut agents = super::super::maintenance::sandbox_agents(candidate, &previous.id)?;
     agents.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    for agent in agents {
-        match pause_child(
-            agent.status,
-            agent.owner.as_str(),
-            previous.owner.as_str(),
-            agent.conversation.active_turn,
-            agent.conversation.turn_timeout.is_some(),
-        ) {
+    let records = agents
+        .iter()
+        .map(|agent| PauseChildRecord {
+            status: agent.status,
+            owner: agent.owner.as_str(),
+            turn: agent.conversation.active_turn,
+            timeout_present: agent.conversation.turn_timeout.is_some(),
+            row: agent,
+        })
+        .collect::<Vec<_>>();
+    for step in pause_child_plan(&records, previous.owner.as_str()) {
+        match step.action {
             PauseChild::Preserve => continue,
             PauseChild::ForeignOwner => {
                 return Err(SandboxStoreError::Corrupt(
@@ -42,8 +48,8 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
             }
             PauseChild::ActiveTurn => return Err(SandboxStoreError::Conflict),
             PauseChild::Park => {
-                let fence = park_agent(candidate, &agent, at)?;
-                parked.push((agent.id, fence));
+                let fence = park_agent(candidate, step.row, at)?;
+                parked.push((step.row.id.clone(), fence));
             }
         }
     }
@@ -60,9 +66,7 @@ pub(in crate::sandbox::store::memory) fn record_admission(
         .sandboxes
         .get(sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
-    let lease = sandbox
-        .in_flight_operation()
-        .filter(|lease| lease.op_kind == MajorOpKind::PauseSandbox)
+    let lease = pause_claim_lease(sandbox.status, sandbox.operation_lease())
         .ok_or(SandboxStoreError::Conflict)?;
     let parking = MemoryPauseParking {
         operation_id: lease.op_id.clone(),
@@ -81,7 +85,7 @@ pub(in crate::sandbox::store::memory) fn record_admission(
 }
 
 /// Preserve the existing cancellation cause when an owner command marks rollback.
-// formal: open — Preserve the first stored cause for the exact owner cancellation transition.
+// formal: open — Bind the current and staged native authority and the persisted cancellation event.
 pub(in crate::sandbox::store::memory) fn record_cancellation(
     candidate: &mut State,
     previous: &Sandbox,
@@ -101,14 +105,14 @@ pub(in crate::sandbox::store::memory) fn record_cancellation(
         .get(&previous.id)
         .and_then(|next| authority.observed_lease(next))
         .ok_or(SandboxStoreError::Conflict)?;
-    if !after.confirms_rollback_of(before) || &after.op_id != op_id || after.op_fence != *op_fence {
-        return Err(SandboxStoreError::Conflict);
-    }
-    authority.cause.get_or_insert(RollbackCause::EffectRefused);
+    authority.cause = Some(
+        pause_cancellation_for_leases(before, after, (op_id.as_str(), *op_fence), authority.cause)
+            .ok_or(SandboxStoreError::Conflict)?,
+    );
     Ok(())
 }
 
-// formal: open — Advance the actual Agent write fence and append the exact interruption and status events.
+// formal: open — Project the interrupted turn, first-message outcome and status change into the ordered append.
 fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, SandboxStoreError> {
     let last_seq =
         super::super::maintenance::newest_agent_log(candidate, agent)?.map_or(0, |entry| entry.seq);
@@ -121,37 +125,37 @@ fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, San
     )
     .ok_or(SandboxStoreError::Conflict)?;
     let mut next = agent.clone();
-    let mut logs = Vec::with_capacity(3);
-    logs.extend(next.conversation.interrupt_active_turn());
+    let interrupted = next.conversation.interrupt_active_turn();
     next.conversation.drop_unresolved_operation();
-    logs.extend(
-        next.conversation
-            .fail_interrupted_first_message(at)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-    );
+    let first_message = next
+        .conversation
+        .fail_interrupted_first_message(at)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     next.conversation.turn_timeout = None;
     next.transition(AgentStatus::Paused, at.to_owned(), None)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    logs.push(AgentLogKind::StatusChanged {
-        from: agent.status,
-        to: AgentStatus::Paused,
-    });
+    let logs = super::super::super::pause_logs::pause_log_order(
+        interrupted,
+        first_message,
+        AgentLogKind::StatusChanged {
+            from: agent.status,
+            to: AgentStatus::Paused,
+        },
+    );
     next.work.settle(at.to_owned());
     next.work.next_fence = work_fence;
     next.hydrate_operation_fence(operation_fence);
 
+    let append = super::super::super::pause_logs::pause_log_append(last_seq, &logs)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+    next.conversation.last_seq = append.last_sequence;
     let entries = candidate.agent_logs.entry(agent.id.clone()).or_default();
-    for kind in logs {
-        next.conversation.last_seq = next
-            .conversation
-            .last_seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
+    for entry in append.entries {
         entries.push(AgentLogEntry {
             agent_id: agent.id.clone(),
-            seq: next.conversation.last_seq,
+            seq: entry.sequence,
             appended_at: at.to_owned(),
-            kind,
+            kind: entry.event.clone(),
         });
     }
     next.validate_conversation()

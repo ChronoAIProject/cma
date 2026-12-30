@@ -1,5 +1,5 @@
 use cma_sandbox_domain::status::AgentStatus;
-use layer2_core::sandbox::store::pause_child::pause_child;
+use layer2_core::sandbox::store::pause_child::{pause_child, pause_child_plan, PauseChildRecord};
 
 verus! {
 
@@ -21,6 +21,20 @@ pub fn check_pause_child(status: AgentStatus, agent_owner: &str, sandbox_owner: 
     assert(foreign is ForeignOwner);
     let still_holds_turn = pause_child(AgentStatus::Paused, "a", "a", None, true);
     assert(still_holds_turn is ActiveTurn);
+}
+
+pub fn check_pause_child_plan(first: &u8, middle: &u8, last: &u8) {
+    let records = [
+        PauseChildRecord { status: AgentStatus::Ready, owner: "a", turn: None, timeout_present: false, row: first },
+        PauseChildRecord { status: AgentStatus::Starting, owner: "b", turn: None, timeout_present: false, row: middle },
+        PauseChildRecord { status: AgentStatus::Paused, owner: "a", turn: None, timeout_present: false, row: last },
+    ];
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let steps = pause_child_plan(&records, "a");
+    assert(steps@.len() == 3); // checks pause_child_plan_result with check_pause_child_plan in pause_child_plan_keeps_every_row_and_refusal_in_input_order
+    assert(steps@[0].row == first && steps@[0].action is Park);
+    assert(steps@[1].row == middle && steps@[1].action is ForeignOwner);
+    assert(steps@[2].row == last && steps@[2].action is Preserve);
 }
 
 } // verus!

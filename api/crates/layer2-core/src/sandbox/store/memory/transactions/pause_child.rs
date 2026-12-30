@@ -46,6 +46,53 @@ pub fn pause_child(
     }
 }
 
+/// The facts read from one Agent and the row the admission will update.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PauseChildRecord<'a, R> {
+    pub status: AgentStatus,
+    pub owner: &'a str,
+    pub turn: Option<u64>,
+    pub timeout_present: bool,
+    pub row: &'a R,
+}
+
+/// The decision and its exact input row at one position in the roster.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PauseChildStep<'a, R> {
+    pub action: PauseChild,
+    pub row: &'a R,
+}
+
+/// Keep every row's decision in order, including refusals, so the writer stops at the first failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(steps => ensures pause_child_plan_result(records@, owner, steps@)))]
+pub fn pause_child_plan<'a, R>(
+    records: &[PauseChildRecord<'a, R>],
+    owner: &str,
+) -> Vec<PauseChildStep<'a, R>> {
+    let mut steps = Vec::with_capacity(records.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= records.len(), steps@.len() == index,
+            forall |i: int| 0 <= i < index ==> pause_child_step_result(&records@[i], owner, #[trigger] steps@[i]),
+        decreases records.len() - index,
+    ))]
+    while index < records.len() {
+        let record = &records[index];
+        steps.push(PauseChildStep {
+            action: pause_child(
+                record.status,
+                record.owner,
+                owner,
+                record.turn,
+                record.timeout_present,
+            ),
+            row: record.row,
+        });
+        index += 1;
+    }
+    steps
+}
+
 #[cfg(test)]
 #[test]
 fn pause_child_preserves_startup_and_preparked_agents_and_refuses_inexact_ownership() {
@@ -76,4 +123,45 @@ fn pause_child_preserves_startup_and_preparked_agents_and_refuses_inexact_owners
         pause_child(Stopped, "a", "b", Some(7), true),
         PauseChild::Preserve
     );
+}
+
+#[cfg(test)]
+#[test]
+fn pause_child_plan_keeps_every_row_and_refusal_in_input_order() {
+    let records = [
+        PauseChildRecord {
+            status: AgentStatus::Ready,
+            owner: "a",
+            turn: None,
+            timeout_present: false,
+            row: &5,
+        },
+        PauseChildRecord {
+            status: AgentStatus::Starting,
+            owner: "b",
+            turn: None,
+            timeout_present: false,
+            row: &8,
+        },
+        PauseChildRecord {
+            status: AgentStatus::Paused,
+            owner: "a",
+            turn: None,
+            timeout_present: false,
+            row: &13,
+        },
+    ];
+    let steps = pause_child_plan(&records, "a");
+    assert_eq!(
+        steps
+            .into_iter()
+            .map(|step| (*step.row, step.action))
+            .collect::<Vec<_>>(),
+        vec![
+            (5, PauseChild::Park),
+            (8, PauseChild::ForeignOwner),
+            (13, PauseChild::Preserve),
+        ]
+    );
+    assert!(pause_child_plan::<u8>(&[], "a").is_empty());
 }

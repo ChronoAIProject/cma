@@ -487,11 +487,17 @@ pub mod pause_authority;
 #[path = "store/memory/transactions/revive_authority.rs"]
 pub mod revive_authority;
 #[doc(hidden)]
+#[path = "store/memory/revive_execution/rules.rs"]
+pub mod revive_terminal_rules;
+#[doc(hidden)]
 #[path = "store/memory/transactions/pause_child.rs"]
 pub mod pause_child;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_fences.rs"]
 pub mod pause_fences;
+#[doc(hidden)]
+#[path = "store/memory/transactions/pause_logs.rs"]
+pub mod pause_logs;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_marker.rs"]
 pub mod pause_marker;

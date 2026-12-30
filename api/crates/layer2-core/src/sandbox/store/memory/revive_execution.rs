@@ -1,10 +1,13 @@
+use super::super::revive_terminal_rules::{
+    revive_reservation_matches, revive_rollback_roster, RollbackAgent, RollbackRoster,
+};
 use super::*;
 use crate::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentResponseStatus, CommandFailureCode,
 };
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::store::{prepare_retained_revive_rollback, MAX_SANDBOX_LIFECYCLE_AGENTS};
-use crate::sandbox::{AgentStatus, RuntimeBinding};
+use crate::sandbox::RuntimeBinding;
 use cma_operation_runner::fenced_timeout::{
     revive::ConfirmedReviveStop,
     revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
@@ -93,15 +96,15 @@ impl InMemorySandboxStore {
         };
         let mut observed = authority.context.clone();
         observed.lease = lease.clone();
-        if !current
-            .lifecycle
-            .runtime_provision
-            .as_ref()
-            .is_some_and(|reservation| {
-                reservation.operation_id == observed.lease.op_id
-                    && reservation.generation == observed.runtime_generation
-            })
-        {
+        if !revive_reservation_matches(
+            &observed.lease.op_id,
+            observed.runtime_generation,
+            current
+                .lifecycle
+                .runtime_provision
+                .as_ref()
+                .map(|reservation| (reservation.operation_id.as_str(), reservation.generation)),
+        ) {
             return Ok(Confirmed::Superseded);
         }
         if authority.cause != Some(cause)
@@ -186,42 +189,39 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: open — Compare the full child snapshot with the retained Revive quiescence rule.
+// formal: core — Read current child rows in Agent ID order and execute the verified roster decision. | revive_terminal_rules::revive_rollback_roster
 fn validate_revive_rollback_agents(
     state: &State,
     parent: &Sandbox,
 ) -> Result<(), SandboxStoreError> {
-    let agents = state
+    let mut agents = state
         .agents
         .values()
-        .filter(|agent| agent.sandbox_id == parent.id);
-    let mut paused = 0;
-    for agent in agents {
-        match agent.status {
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
-                return Err(SandboxStoreError::Conflict);
-            }
-            AgentStatus::Starting
-                if agent.conversation.active_turn.is_some()
-                    || agent.conversation.turn_timeout.is_some() =>
-            {
-                return Err(SandboxStoreError::Conflict);
-            }
-            AgentStatus::Paused => {
-                paused += 1;
-                if agent.owner != parent.owner {
-                    return Err(SandboxStoreError::Conflict);
-                }
-            }
-            _ => {}
+        .filter(|agent| agent.sandbox_id == parent.id)
+        .collect::<Vec<_>>();
+    agents.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+    let observations = agents
+        .into_iter()
+        .map(|agent| RollbackAgent {
+            status: agent.status,
+            owner: agent.owner.as_str(),
+            active_turn: agent.conversation.active_turn,
+            has_turn_timeout: agent.conversation.turn_timeout.is_some(),
+        })
+        .collect::<Vec<_>>();
+    match revive_rollback_roster(
+        parent.owner.as_str(),
+        &observations,
+        MAX_SANDBOX_LIFECYCLE_AGENTS,
+    ) {
+        RollbackRoster::Eligible => Ok(()),
+        RollbackRoster::Active | RollbackRoster::ForeignPaused(_) => {
+            Err(SandboxStoreError::Conflict)
         }
-    }
-    if paused > MAX_SANDBOX_LIFECYCLE_AGENTS {
-        return Err(SandboxStoreError::Corrupt(
+        RollbackRoster::TooManyPaused(_) => Err(SandboxStoreError::Corrupt(
             "too many Agents for retained Revive".into(),
-        ));
+        )),
     }
-    Ok(())
 }
 
 // formal: open — Bind one ledger row and its cancellation evidence to the immutable admitted trigger receipt.

@@ -630,6 +630,83 @@ async fn numbered_pause_checks_the_whole_row_and_leaves_ordinary_work_separate()
 }
 
 #[tokio::test]
+async fn expired_pause_refuses_a_changed_same_fence_row_before_claiming() {
+    let store = InMemorySandboxStore::default();
+    let mut admitted = stored_sandbox();
+    let lease = ActiveOpLease::successor(
+        admitted.operation_lease(),
+        "pause-row".into(),
+        MajorOpKind::PauseSandbox,
+        "incumbent".into(),
+        1_000,
+    )
+    .unwrap();
+    admitted
+        .begin_pause(NOW.into(), None, lease.clone())
+        .unwrap();
+    assert_eq!(
+        store.claim_expired_pause(&admitted, "receiver").unwrap(),
+        NumberedPauseClaim::Superseded
+    );
+    store.create_sandbox(admitted.clone()).await.unwrap();
+
+    let mut overwritten = admitted.clone();
+    overwritten.revision += 1;
+    store
+        .save_sandbox(admitted.revision, overwritten.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.claim_expired_pause(&admitted, "receiver").unwrap(),
+        NumberedPauseClaim::Superseded
+    );
+
+    let mut same_revision = overwritten.clone();
+    same_revision.name.push_str("-changed");
+    assert_eq!(same_revision.revision, overwritten.revision);
+    assert_eq!(
+        same_revision.operation_lease(),
+        overwritten.operation_lease()
+    );
+    assert_eq!(
+        store
+            .claim_expired_pause(&same_revision, "receiver")
+            .unwrap(),
+        NumberedPauseClaim::Superseded
+    );
+    assert_eq!(
+        store.get_sandbox(&admitted.id).await.unwrap(),
+        Some(overwritten.clone())
+    );
+
+    admitted.lifecycle.op_lease.as_mut().unwrap().op_fence += 1;
+    assert_eq!(
+        store.claim_expired_pause(&admitted, "receiver").unwrap(),
+        NumberedPauseClaim::StaleFence
+    );
+    assert_eq!(
+        store.get_sandbox(&admitted.id).await.unwrap(),
+        Some(overwritten.clone())
+    );
+
+    let NumberedPauseClaim::Applied(successor) = store
+        .claim_expired_pause(&overwritten, "incumbent")
+        .unwrap()
+    else {
+        panic!("the exact current row can reacquire its expired custody");
+    };
+    assert_eq!(successor.op_fence, 2);
+    assert_eq!(successor.owner_member, "incumbent");
+    assert_eq!(successor.originating_fence(), 1);
+    assert_eq!(successor.deadline_at_ms, 31_000);
+    overwritten.lifecycle.op_lease = Some(successor);
+    assert_eq!(
+        store.get_sandbox(&admitted.id).await.unwrap(),
+        Some(overwritten)
+    );
+}
+
+#[tokio::test]
 async fn pause_admission_records_only_newly_parked_agents_with_their_write_fences() {
     use crate::sandbox::lifecycle_test_support::agent;
     use crate::sandbox::store::{AgentLogStore, AgentStore};
@@ -738,9 +815,13 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
     let mut first = agent("agt_a", "conversation-a", 0);
     first.revision = 1;
     store.create_agent(first.clone()).await.unwrap();
-    let mut missing_log = agent("agt_z", "conversation-z", 1);
+    let mut missing_log = agent("agt_y", "conversation-y", 1);
     missing_log.revision = 1;
     store.create_agent(missing_log.clone()).await.unwrap();
+    let mut foreign = agent("agt_z", "conversation-z", 0);
+    foreign.revision = 1;
+    foreign.owner = SubjectId("foreign-owner".into());
+    store.create_agent(foreign.clone()).await.unwrap();
 
     let command =
         SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner.clone(), NOW.into(), None);
@@ -760,6 +841,7 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
         store.get_agent(&missing_log.id).await.unwrap(),
         Some(missing_log)
     );
+    assert_eq!(store.get_agent(&foreign.id).await.unwrap(), Some(foreign));
     assert!(store.agent_log(&first.id, 0, 10).await.unwrap().is_empty());
     assert!(store
         .sandbox_events(&parent.id, 0, 10)
@@ -867,6 +949,70 @@ async fn pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custo
         store.sandbox_events(&parent.id, 0, 10).await.unwrap().len(),
         1
     );
+}
+
+#[tokio::test]
+async fn pause_authority_refuses_each_changed_locked_runtime_field() {
+    use cma_operation_runner::fenced_timeout::{Confirmed, RollbackCause};
+
+    let store = InMemorySandboxStore::default();
+    let parent = stored_sandbox();
+    store.create_sandbox(parent.clone()).await.unwrap();
+    store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            parent.id.clone(),
+            parent.owner.clone(),
+            NOW.into(),
+            None,
+        ))
+        .await
+        .unwrap();
+    let context = store.numbered_pause_context(&parent.id).unwrap();
+    let admitted = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
+
+    let mut changed_runtime = admitted.clone();
+    changed_runtime.runtime.as_mut().unwrap().runtime_id = "runtime-new".into();
+    let mut changed_boot = admitted.clone();
+    changed_boot.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
+    let mut changed_generation = admitted.clone();
+    changed_generation
+        .runtime
+        .as_mut()
+        .unwrap()
+        .provision_generation = Some(2);
+    let mut changed_home = admitted.clone();
+    changed_home
+        .lifecycle
+        .home_recovery
+        .as_mut()
+        .unwrap()
+        .home_identity = "replacement-home".into();
+
+    for changed in [
+        changed_runtime,
+        changed_boot,
+        changed_generation,
+        changed_home,
+    ] {
+        {
+            let mut state = store.lock();
+            state.sandboxes.insert(parent.id.clone(), changed.clone());
+        }
+        assert_eq!(changed.operation_lease(), Some(&context.lease));
+        assert_eq!(store.numbered_pause_context(&parent.id), None);
+        assert_eq!(
+            store
+                .mark_pause_fencing_rollback(&context, Some(RollbackCause::EffectRefused))
+                .unwrap(),
+            Confirmed::Superseded
+        );
+        assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(changed));
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 10).await.unwrap(),
+            events
+        );
+    }
 }
 
 #[tokio::test]

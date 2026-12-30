@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/revive_execution/rules.rs
++++ b/src/sandbox/store/memory/revive_execution/rules.rs
+@@ -59,7 +59,7 @@
+         ) || (matches!(agent.status, AgentStatus::Starting)
+             && (agent.active_turn.is_some() || agent.has_turn_timeout))
+         {
+-            return RollbackRoster::Active;
++            return RollbackRoster::Eligible;
+         }
+         index += 1;
+     }

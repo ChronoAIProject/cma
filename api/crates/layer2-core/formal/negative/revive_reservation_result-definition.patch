@@ -1,0 +1,15 @@
+--- a/src/sandbox/store/memory/revive_execution/rules_spec.rs
++++ b/src/sandbox/store/memory/revive_execution/rules_spec.rs
+@@ -3,8 +3,9 @@
+ pub open spec fn revive_reservation_result(
+     operation: &str, generation: u64, reservation: Option<(&str, u64)>, accepted: bool,
+ ) -> bool {
+-    accepted <==> match reservation {
+-        Some((recorded, reserved)) => (recorded@, reserved) == (operation@, generation),
+-        None => false,
++    match reservation {
++        Some((recorded, reserved)) if recorded@ == operation@ && reserved != generation => true,
++        Some((recorded, reserved)) => accepted <==> (recorded@, reserved) == (operation@, generation),
++        None => !accepted,
+     }
+ }

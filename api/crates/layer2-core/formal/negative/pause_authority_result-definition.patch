@@ -1,6 +1,6 @@
 --- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
 +++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
-@@ -17,4 +17,8 @@
+@@ -21,4 +21,8 @@
  ) -> bool {
 -    result <==> (pause_lineage(current) == pause_lineage(original)
 -        && pause_target(current_target) == pause_target(admitted_target))

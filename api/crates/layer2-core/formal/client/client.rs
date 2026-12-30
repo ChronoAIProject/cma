@@ -9,6 +9,7 @@ include!("pause_fences_client.rs");
 include!("pause_authority_client.rs");
 include!("pause_child_client.rs");
 include!("pause_marker_client.rs");
+include!("pause_logs_client.rs");
 
 verus! {
 
@@ -116,3 +117,4 @@ pub fn check_grant_disabled() {
 }
 
 include!("revive_authority_client.rs");
+include!("revive_terminal_client.rs");

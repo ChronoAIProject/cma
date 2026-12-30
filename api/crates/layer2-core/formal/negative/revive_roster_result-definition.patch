@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/revive_execution/rules_spec.rs
++++ b/src/sandbox/store/memory/revive_execution/rules_spec.rs
+@@ -38,7 +38,7 @@
+     owner: &str, agents: &[RollbackAgent<'_>], limit: usize, result: RollbackRoster,
+ ) -> bool {
+     if exists |i: int| 0 <= i < agents.len() && blocks_revive_rollback(#[trigger] agents@[i]) {
+-        result is Active
++        result is Active || result is Eligible
+     } else {
+         match result {
+             RollbackRoster::Active => false,
