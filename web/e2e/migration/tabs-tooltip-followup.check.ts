@@ -11,7 +11,7 @@ test.describe('context disclosure on touch', () => {
     await trigger.tap();
 
     const tooltip = page.getByRole('dialog', { name: 'Composer usage' });
-    await expect(tooltip).toHaveAttribute('data-placement', 'bottom');
+    await expect(tooltip.locator('..')).toHaveAttribute('data-placement', 'bottom');
     await expect(tooltip).toBeInViewport({ ratio: 1 });
     const target = await trigger.boundingBox();
     expect(target).toBeTruthy();
