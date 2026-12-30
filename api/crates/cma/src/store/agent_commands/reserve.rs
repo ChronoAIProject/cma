@@ -22,6 +22,7 @@ pub(super) use guild_turn::steers_guild_turn;
 
 mod bulk_write;
 pub(super) mod direct;
+#[path = "../../../../cma-core-store/src/direct_command_snapshot.rs"]
 mod direct_snapshot;
 pub(super) mod fences;
 mod guild_turn;
