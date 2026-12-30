@@ -47,3 +47,62 @@ fn cohort_rejects_invalid_ranges_before_observation() {
         }
     );
 }
+
+#[test]
+fn only_verified_and_receipt_results_are_terminal() {
+    use cma_core_store::task_audit::Entry;
+
+    let mut entry = Entry::invalid("opaque-id");
+    assert!(!entry.has_terminal());
+    for result in ["verified_terminal", "receipt_terminal"] {
+        entry.result = result;
+        assert!(entry.has_terminal());
+    }
+    entry.result = "unfinished";
+    assert!(!entry.has_terminal());
+}
+
+#[test]
+fn report_selects_exceptions_and_ignores_terminal_ages() {
+    use cma_core_store::task_audit::{Entry, Report};
+
+    let selection = Selection {
+        from: "2026-01-01T00:00:00Z".into(),
+        to: None,
+        overdue_seconds: 60,
+    };
+    let mut report = Report::new(selection, 8, 9, 10, 4);
+    for (id, result, age, overdue) in [
+        ("terminal", "verified_terminal", Some(1000), false),
+        ("normal", "unfinished", Some(7), false),
+        ("slow", "unfinished", Some(90), true),
+        ("invalid", "invalid_record", None, false),
+    ] {
+        let mut entry = Entry::invalid(id);
+        entry.result = result;
+        entry.age_seconds = age;
+        entry.overdue = overdue;
+        report.push(entry);
+    }
+    assert_eq!(report.overdue, 1);
+    assert_eq!(
+        report
+            .exceptions
+            .iter()
+            .map(|entry| entry.command_id.as_str())
+            .collect::<Vec<_>>(),
+        ["slow", "invalid"]
+    );
+    assert!(report
+        .metrics()
+        .contains("cma_task_cohort_unfinished_oldest_age_seconds{window=\"release\"} 90"));
+}
+
+#[test]
+fn only_nonzero_exceptional_classes_mark_metrics_incomplete() {
+    assert!(!audit_metrics_incomplete("invalid_record", 0));
+    assert!(audit_metrics_incomplete("invalid_record", 1));
+    for ordinary in ["unfinished", "verified_terminal", "receipt_terminal"] {
+        assert!(!audit_metrics_incomplete(ordinary, u64::MAX));
+    }
+}

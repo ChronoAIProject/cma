@@ -21,4 +21,29 @@ verus! {
                     && (through == observed || to.is_some() && through == to.unwrap()),
         }
     }
+
+    pub open spec fn audit_report_class_rule(result: &str, class: AuditReportClass) -> bool {
+        let terminal = result@ == "verified_terminal"@ || result@ == "receipt_terminal"@;
+        (class == AuditReportClass::Unfinished <==> result@ == "unfinished"@)
+            && (class == AuditReportClass::Terminal <==> terminal)
+            && (class == AuditReportClass::Exception <==> result@ != "unfinished"@ && !terminal)
+    }
+
+    pub open spec fn audit_report_entry_rule(
+        class: AuditReportClass, overdue: bool, age: Option<u64>, oldest: u64, plan: AuditReportEntry,
+    ) -> bool {
+        let newest = plan.oldest_unfinished_age;
+        let included_age = if class == AuditReportClass::Terminal || age.is_none() {
+            oldest
+        } else {
+            age.unwrap()
+        };
+        newest >= oldest && newest >= included_age && (newest == oldest || newest == included_age)
+            && (plan.exception <==> overdue || class == AuditReportClass::Exception)
+    }
+
+    pub open spec fn audit_metrics_incomplete_rule(result: &str, count: u64, incomplete: bool) -> bool {
+        incomplete <==> count > 0
+            && result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@
+    }
 }
