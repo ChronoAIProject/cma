@@ -178,6 +178,7 @@ text = "Aggregate MongoDB diagnostic timings with bounded groups and inclusive d
 items = [
     "diagnostics",
     "diagnostics::DURATION_BOUNDS_US",
+    "diagnostics::checkout_admission",
     "diagnostics::command_label",
     "diagnostics::connection_id",
     "diagnostics::connection_key",

@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::{command_label, connection_id, connection_port, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -89,6 +89,17 @@ pub fn check_diagnostic_connection_port(value: i64) {
     let upper = connection_port(65_535);
     let above = connection_port(65_536);
     assert((actual is Some) == (0 <= value <= 65_535) && below is None && zero == Some(0u16) && upper == Some(65_535u16) && above is None); // checks connection_port_rule as diagnostic-connection-port with check_diagnostic_connection_port in diagnostic_totals::connection_pairing_preserves_driver_addresses_and_numeric_bounds
+}
+
+
+pub fn check_pool_checkout(tracked_count: usize, tracking_limit: usize) {
+    let actual = checkout_admission(true, tracked_count, tracking_limit, 2, 3);
+    let below = checkout_admission(false, 2, 4096, 1, 3);
+    let limit = checkout_admission(false, 2, 4096, 2, 3);
+    let full = checkout_admission(false, 4096, 4096, 0, 3);
+    let incomplete = checkout_admission(true, 1, 4096, 0, 3);
+    let zero = checkout_admission(false, 0, 4096, 0, 0);
+    assert(actual.1 == (tracked_count < tracking_limit) && actual.0@ == "unknown"@ && below.0@ == "below_limit"@ && below.1 && limit.0@ == "at_limit"@ && limit.1 && full.0@ == "unknown"@ && !full.1 && incomplete.0@ == "unknown"@ && incomplete.1 && zero.0@ == "at_limit"@ && zero.1); // checks pool_checkout_rule as diagnostic-pool-checkout with check_pool_checkout in diagnostic_totals::pool_checkout_preserves_capacity_and_per_server_occupancy
 }
 
 } // verus!

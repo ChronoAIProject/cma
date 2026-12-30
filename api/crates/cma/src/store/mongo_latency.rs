@@ -95,23 +95,18 @@ impl Observer {
         let now = Instant::now();
         let (pool_state, overflowed, tracked, completed) = {
             let mut window = self.0.lock().unwrap_or_else(|error| error.into_inner());
-            let pool_state = if window.tracking_incomplete
-                || window.checked_out.len() >= MAX_TRACKED_CONNECTIONS
-            {
-                "unknown"
-            } else if window
-                .server_in_use
-                .get(&connection.server)
-                .copied()
-                .unwrap_or(0)
-                + 1
-                >= self.2 as usize
-            {
-                "at_limit"
-            } else {
-                "below_limit"
-            };
-            let overflowed = if window.checked_out.len() < MAX_TRACKED_CONNECTIONS {
+            let (pool_state, track) = cma_kit_mongo::diagnostics::checkout_admission(
+                window.tracking_incomplete,
+                window.checked_out.len(),
+                MAX_TRACKED_CONNECTIONS,
+                window
+                    .server_in_use
+                    .get(&connection.server)
+                    .copied()
+                    .unwrap_or(0),
+                self.2,
+            );
+            let overflowed = if track {
                 if window.checked_out.insert(connection, now).is_none() {
                     *window.server_in_use.entry(connection.server).or_default() += 1;
                 }

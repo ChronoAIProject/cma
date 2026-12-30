@@ -1,5 +1,6 @@
 use cma_kit_mongo::diagnostics::{
-    command_label, connection_id, connection_key, connection_port, exception_label, Group, Summary,
+    checkout_admission, command_label, connection_id, connection_key, connection_port,
+    exception_label, Group, Summary,
 };
 use mongodb::options::ServerAddress;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -215,5 +216,26 @@ fn connection_pairing_preserves_driver_addresses_and_numeric_bounds() {
         let expected = original.finish();
         assert_eq!(connection_key(&address, id), expected);
         assert_eq!(connection_key(path, id), expected);
+    }
+}
+
+#[test]
+fn pool_checkout_preserves_capacity_and_per_server_occupancy() {
+    for (incomplete, tracked, tracking_limit, by_server, server_limit, expected) in [
+        (false, 0, 4096, 0, 0, ("at_limit", true)),
+        (false, 0, 4096, 0, 1, ("at_limit", true)),
+        (false, 4095, 4096, 0, 2, ("below_limit", true)),
+        (false, 4095, 4096, 1, 2, ("at_limit", true)),
+        (false, 4096, 4096, 0, 2, ("unknown", false)),
+        (false, 4097, 4096, 0, 2, ("unknown", false)),
+        (true, 0, 4096, 0, 2, ("unknown", true)),
+        (true, 4096, 4096, 2, 2, ("unknown", false)),
+        (false, 0, 0, 0, 2, ("unknown", false)),
+        (false, 0, 4096, usize::MAX, u32::MAX, ("at_limit", true)),
+    ] {
+        assert_eq!(
+            checkout_admission(incomplete, tracked, tracking_limit, by_server, server_limit),
+            expected,
+        );
     }
 }

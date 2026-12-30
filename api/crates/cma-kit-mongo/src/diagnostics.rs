@@ -117,8 +117,8 @@ impl Completed {
 
 pub(crate) mod rules;
 pub use rules::{
-    command_label, connection_id, connection_port, exception_label, follow_window_contains,
-    DURATION_BOUNDS_US,
+    checkout_admission, command_label, connection_id, connection_port, exception_label,
+    follow_window_contains, DURATION_BOUNDS_US,
 };
 
 /// Pair an ephemeral driver connection ID with the server address of its pool.

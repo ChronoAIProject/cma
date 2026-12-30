@@ -91,4 +91,23 @@ pub open spec fn connection_port_rule(value: i64, port: Option<u16>) -> bool {
     }
 }
 
+
+pub open spec fn pool_checkout_rule(
+    tracking_incomplete: bool,
+    tracked_count: usize,
+    tracking_limit: usize,
+    server_occupancy: usize,
+    server_limit: u32,
+    result: (&str, bool),
+) -> bool {
+    &&& result.1 == (tracked_count < tracking_limit)
+    &&& result.0@ == if tracking_incomplete || tracked_count >= tracking_limit {
+        "unknown"@
+    } else if server_occupancy as int + 1 >= server_limit {
+        "at_limit"@
+    } else {
+        "below_limit"@
+    }
+}
+
 } // verus!

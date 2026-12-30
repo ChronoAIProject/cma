@@ -215,3 +215,25 @@ pub fn connection_port(value: i64) -> Option<u16> {
         None
     }
 }
+
+/// Rule — Admit only below the tracking cap and label occupancy using the event's server.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_checkout_rule(
+    tracking_incomplete, tracked_count, tracking_limit, server_occupancy, server_limit, result
+)))]
+pub fn checkout_admission(
+    tracking_incomplete: bool,
+    tracked_count: usize,
+    tracking_limit: usize,
+    server_occupancy: usize,
+    server_limit: u32,
+) -> (&'static str, bool) {
+    let track = tracked_count < tracking_limit;
+    let pool_state = if tracking_incomplete || !track {
+        "unknown"
+    } else if server_occupancy >= server_limit.saturating_sub(1) as usize {
+        "at_limit"
+    } else {
+        "below_limit"
+    };
+    (pool_state, track)
+}
