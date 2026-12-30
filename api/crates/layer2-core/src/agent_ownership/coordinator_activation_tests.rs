@@ -275,6 +275,18 @@ async fn rollback_replaces_executing_watch_during_renewal() {
         coordinator.track_lifecycle_lease(wrong_operation),
         Err(OwnershipError::Stale)
     ));
+    let mut wrong_admission = rollback.clone();
+    wrong_admission.lease = rollback
+        .lease
+        .reacquire_expired(rollback.lease.lease_until_ms)
+        .unwrap();
+    // Restore the public fields and retain the private takeover record.
+    wrong_admission.lease.op_fence = rollback.lease.op_fence;
+    wrong_admission.lease.lease_until_ms = rollback.lease.lease_until_ms;
+    assert!(matches!(
+        coordinator.track_lifecycle_lease(wrong_admission),
+        Err(OwnershipError::Stale)
+    ));
     assert_eq!(*old_watch.borrow(), Some(executing.clone()));
     let replacement = coordinator.track_lifecycle_lease(rollback.clone()).unwrap();
     let rollback_watch = replacement.subscribe();
