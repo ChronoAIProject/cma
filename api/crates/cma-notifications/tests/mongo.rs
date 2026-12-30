@@ -1,7 +1,7 @@
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -16,6 +16,7 @@ use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
     bson::{doc, DateTime, Document},
     error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
+    event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
     Client, ClientSession,
 };
@@ -445,7 +446,8 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set with test failpoints"]
 async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
-    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 64 and 112.
+    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 2, 64 and 112.
+    const BAD_VALUE: i32 = 2;
     const WRITE_CONCERN_FAILED: i32 = 64;
     const WRITE_CONFLICT: i32 = 112;
 
@@ -456,6 +458,18 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         .unwrap()
         .database("admin");
     options.app_name = Some(database_name.clone());
+    let commands_seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands_seen.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if matches!(
+                event.command_name.as_str(),
+                "findAndModify" | "insert" | "update" | "abortTransaction"
+            ) {
+                observed.lock().unwrap().push(event.command_name);
+            }
+        }
+    }));
     let client = Client::with_options(options).unwrap();
     let database = client.database(&database_name);
     for (collection, indexes) in notification_indexes() {
@@ -518,6 +532,42 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
     assert_eq!(authority.sender_fences.swap(0, Ordering::SeqCst), 5);
     let items = database.collection::<Document>("notifications");
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 1_i32},
+            "data": {
+                "appName": &database_name,
+                "failCommands": ["update"],
+                "errorCode": BAD_VALUE,
+            },
+        })
+        .await
+        .unwrap();
+    commands_seen.lock().unwrap().clear();
+    let rejected = store
+        .send_admin(&admin, "command-write-error", &preview.id, &message, now)
+        .await;
+    controls
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(rejected, Err(SendError::Unavailable));
+    assert_eq!(authority.sender_fences.swap(0, Ordering::SeqCst), 1);
+    assert_eq!(
+        *commands_seen.lock().unwrap(),
+        ["findAndModify", "insert", "update", "abortTransaction"]
+    );
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+    let commands = database.collection::<Document>("notification_commands");
+    assert_eq!(
+        commands
+            .count_documents(doc! {"_id.kind": "send"})
+            .await
+            .unwrap(),
+        0
+    );
 
     controls
         .run_command(doc! {
