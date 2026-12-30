@@ -3,12 +3,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::image_update::{
+    execute_image_update_target, ImageUpdateTargetPort,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
 use layer3_adapter::{
-    AdapterError, NonexecutingRecoveryVerification, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeStatus, RuntimeTransitionAction, SandboxAdapter,
+    AdapterError, NonexecutingRecoveryVerification, RetainedStartupPolicyPredecessor,
+    RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatus, RuntimeTransitionAction, SandboxAdapter,
 };
 
 use super::funding::SandboxFundingAdapter;
@@ -59,6 +62,62 @@ struct ImageUpdateBoot {
     runtime: RuntimeHandle,
     observed: RuntimeStatus,
     image: String,
+}
+
+struct ImageUpdateTarget<'a> {
+    update: &'a NativeImageUpdate,
+    context: &'a OperationContext,
+    sandbox: &'a Sandbox,
+    original: &'a RuntimeAdoptionRequest,
+    target_image: &'a str,
+    generation: u64,
+}
+
+impl ImageUpdateTargetPort for ImageUpdateTarget<'_> {
+    type Permit = ImageUpdatePermit;
+    type StoppedProvider = RetainedStartupPolicyPredecessor;
+    type Boot = (RuntimeHandle, RuntimeStatus, OperationContext);
+    type Error = PhaseBError;
+
+    async fn read_start_target(&self) -> Result<Option<Self::Permit>, Self::Error> {
+        self.update
+            .read_permit(self.context, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    fn read_original_stop(&self) -> Result<Option<Self::StoppedProvider>, Self::Error> {
+        super::worker::stopped_sandbox_provider(self.context)
+    }
+
+    async fn suspend_original(&self) -> Result<(), Self::Error> {
+        self.update
+            .suspend_original(
+                self.context,
+                self.sandbox,
+                self.original,
+                ImageUpdateEffect::SuspendOriginal,
+            )
+            .await
+    }
+
+    async fn reserve_start_target(&self) -> Result<Self::Permit, Self::Error> {
+        self.update
+            .reserve_permit(self.context, self.original, ImageUpdateEffect::StartTarget)
+            .await
+    }
+
+    async fn boot_target(&self, permit: Self::Permit) -> Result<Self::Boot, Self::Error> {
+        self.update
+            .boot(
+                self.context,
+                self.sandbox,
+                self.original,
+                &permit,
+                self.target_image,
+                self.generation,
+            )
+            .await
+    }
 }
 
 impl NativeImageUpdate {
@@ -165,35 +224,15 @@ impl NativeImageUpdate {
             .map_err(|_| PhaseBError::Fatal)?;
         let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
             .map_err(adapter_error)?;
-        let permit = match self
-            .read_permit(ctx, ImageUpdateEffect::StartTarget)
-            .await?
-        {
-            Some(permit) => permit,
-            None => {
-                if super::worker::stopped_sandbox_provider(ctx)?.is_none() {
-                    self.suspend_original(
-                        ctx,
-                        &sandbox,
-                        &original,
-                        ImageUpdateEffect::SuspendOriginal,
-                    )
-                    .await?;
-                }
-                self.reserve_permit(ctx, &original, ImageUpdateEffect::StartTarget)
-                    .await?
-            }
-        };
-        let (runtime, observed, context) = self
-            .boot(
-                ctx,
-                &sandbox,
-                &original,
-                &permit,
-                &target.target_image,
-                target.generation,
-            )
-            .await?;
+        let (runtime, observed, context) = execute_image_update_target(&ImageUpdateTarget {
+            update: self,
+            context: ctx,
+            sandbox: &sandbox,
+            original: &original,
+            target_image: &target.target_image,
+            generation: target.generation,
+        })
+        .await?;
         tracing::info!(
             sandbox_id = %sandbox.id, operation_id = %ctx.lease.op_id,
             original_image = %target.original.runtime_version, target_image = %target.target_image,
