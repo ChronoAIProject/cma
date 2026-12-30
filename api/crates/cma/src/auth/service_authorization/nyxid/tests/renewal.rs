@@ -193,7 +193,10 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
         .collection::<Document>("sandboxes");
     rows.update_one(
         doc! {"_id": sandbox.id.as_str()},
-        doc! {"$set": {"owner_epoch": 2_i64}},
+        doc! {"$set": {
+            "owner_epoch": 2_i64,
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+        }},
     )
     .await
     .unwrap();

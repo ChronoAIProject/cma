@@ -311,7 +311,13 @@ mod tests {
         let filter = doc! {"_id": sandbox.id.as_str()};
         store
             .sandboxes
-            .update_one(filter.clone(), doc! {"$set": {"owner_epoch": 2_i64}})
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {
+                    "owner_epoch": 2_i64,
+                    "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.id.as_str())),
+                }},
+            )
             .await
             .unwrap();
         let now = store

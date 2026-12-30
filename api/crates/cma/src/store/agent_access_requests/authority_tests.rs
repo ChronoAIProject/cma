@@ -285,7 +285,13 @@ async fn mongo_expired_scope_consent_recovers_pending_rotation_without_rewriting
     let filter = doc! {"_id": pending.id.as_str()};
     store
         .sandboxes
-        .update_one(filter.clone(), doc! {"$set": {"owner_epoch": 2_i64}})
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {
+                "owner_epoch": 2_i64,
+                "shard_id": i32::from(layer2_core::sandbox_shard_id(pending.id.as_str())),
+            }},
+        )
         .await
         .unwrap();
     let active_claim = CredentialMaintenanceGrant {
