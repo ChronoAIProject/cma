@@ -67,6 +67,51 @@ verus! {
         assert(actual.oldest_unfinished_age >= oldest);
     }
 
+    fn counter_next(current: u64, increment: bool) {
+        let full = audit_counter_next(u64::MAX, true);
+        assert(full.is_none()); // checks audit_counter_next_rule with task_audit_client::counter_next in task_audit::report_increments_each_present_bucket_and_preserves_the_counter_limit
+        let last = audit_counter_next(u64::MAX - 1, true);
+        assert(last == Some(u64::MAX));
+        let unchanged = audit_counter_next(u64::MAX, false);
+        assert(unchanged == Some(u64::MAX));
+        let actual = audit_counter_next(current, increment);
+        let total = current as int + if increment { 1int } else { 0int };
+        assert(total <= u64::MAX ==> actual.is_some() && actual.unwrap() as int == total);
+        assert(total > u64::MAX ==> actual.is_none());
+    }
+
+    fn observed_age(admitted: u64, observed: u64) {
+        let future = audit_observed_age(11, 10);
+        assert(future == 0); // checks audit_observed_age_rule with task_audit_client::observed_age in task_audit::report_age_starts_at_the_admission_clock
+        let elapsed = audit_observed_age(10, 17);
+        assert(elapsed == 7);
+        let actual = audit_observed_age(admitted, observed);
+        assert(observed <= admitted ==> actual == 0);
+        assert(observed > admitted ==> actual > 0 && actual as int + admitted as int == observed as int);
+    }
+
+    fn overdue(result: &str, age: Option<u64>, threshold: u64) {
+        proof! { reveal_strlit("unfinished"); reveal_strlit("invalid_record"); reveal_strlit("verified_terminal"); reveal_strlit("receipt_terminal"); }
+        let exact = audit_overdue("unfinished", Some(60u64), 60);
+        assert(exact); // checks audit_overdue_rule with task_audit_client::overdue in task_audit::only_known_nonterminal_ages_at_the_threshold_are_overdue
+        let early = audit_overdue("unfinished", Some(59u64), 60);
+        assert(!early);
+        let invalid = audit_overdue("invalid_record", Some(60u64), 60);
+        assert(invalid);
+        let unknown = audit_overdue("unfinished", None, 0);
+        assert(!unknown);
+        let terminal = audit_overdue("verified_terminal", Some(90u64), 60);
+        assert(!terminal);
+        let receipt = audit_overdue("receipt_terminal", Some(90u64), 60);
+        assert(!receipt);
+        let actual = audit_overdue(result, age, threshold);
+        let live = result@ != "verified_terminal"@ && result@ != "receipt_terminal"@;
+        assert(actual == (live && match age {
+            Some(seconds) => seconds >= threshold,
+            None => false,
+        }));
+    }
+
     fn metrics_incomplete(result: &str, count: u64) {
         proof! { reveal_strlit("invalid_record"); reveal_strlit("unfinished"); reveal_strlit("verified_terminal"); reveal_strlit("receipt_terminal"); }
         let vacant = audit_metrics_incomplete("invalid_record", 0);

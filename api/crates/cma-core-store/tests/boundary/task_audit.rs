@@ -99,6 +99,75 @@ fn report_selects_exceptions_and_ignores_terminal_ages() {
 }
 
 #[test]
+fn report_increments_each_present_bucket_and_preserves_the_counter_limit() {
+    use cma_core_store::task_audit::{Entry, Report};
+
+    let selection = Selection {
+        from: "2026-01-01T00:00:00Z".into(),
+        to: None,
+        overdue_seconds: 60,
+    };
+    let mut report = Report::new(selection, 8, 9, 10, 2);
+    report.classes.insert("invalid_record", u64::MAX - 2);
+    report.overdue = u64::MAX - 1;
+
+    let mut overdue = Entry::invalid("older");
+    overdue.status = Some("queued");
+    overdue.age_seconds = Some(60);
+    overdue.overdue = true;
+    report.push(overdue);
+    report.push(Entry::invalid("newer"));
+
+    assert_eq!(report.classes["invalid_record"], u64::MAX);
+    let metrics = report.metrics();
+    assert!(metrics
+        .lines()
+        .any(|line| line == "cma_task_cohort_tasks{window=\"release\",status=\"queued\"} 1"));
+    assert!(metrics
+        .lines()
+        .any(|line| line == "cma_task_cohort_tasks{window=\"release\",status=\"in_progress\"} 0"));
+    assert_eq!(report.overdue, u64::MAX);
+    assert_eq!(report.exceptions[0].command_id, "older");
+    assert_eq!(report.exceptions[1].command_id, "newer");
+    assert_eq!(audit_counter_next(u64::MAX, true), None);
+    assert_eq!(audit_counter_next(u64::MAX, false), Some(u64::MAX));
+
+    let overflow = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        report.push(Entry::invalid("overflow"));
+    }));
+    let original = std::panic::catch_unwind(|| std::hint::black_box(u64::MAX) + 1);
+    match original {
+        Ok(wrapped) => {
+            assert!(overflow.is_ok());
+            assert_eq!(report.classes["invalid_record"], wrapped);
+        }
+        Err(_) => {
+            assert!(overflow.is_err());
+            assert_eq!(report.classes["invalid_record"], u64::MAX);
+            assert_eq!(report.exceptions.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn report_age_starts_at_the_admission_clock() {
+    assert_eq!(audit_observed_age(11, 10), 0);
+    assert_eq!(audit_observed_age(11, 11), 0);
+    assert_eq!(audit_observed_age(10, 17), 7);
+    assert_eq!(audit_observed_age(0, u64::MAX), u64::MAX);
+}
+
+#[test]
+fn only_known_nonterminal_ages_at_the_threshold_are_overdue() {
+    assert!(!audit_overdue("unfinished", Some(59), 60));
+    assert!(audit_overdue("unfinished", Some(60), 60));
+    assert!(audit_overdue("invalid_record", Some(60), 60));
+    assert!(!audit_overdue("unfinished", None, 0));
+    assert!(!audit_overdue("verified_terminal", Some(90), 60));
+    assert!(!audit_overdue("receipt_terminal", Some(90), 60));
+}
+
+#[test]
 fn only_nonzero_exceptional_classes_mark_metrics_incomplete() {
     assert!(!audit_metrics_incomplete("invalid_record", 0));
     assert!(audit_metrics_incomplete("invalid_record", 1));
