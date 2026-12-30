@@ -235,26 +235,28 @@ where
     ))]
     while index < rows.len() {
         let audit = validate(index);
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(validate.ensures((index,), audit));
-        }
-        if let Err(error) = audit {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(validate.ensures((index,), Err(error)));
-                assert(exists|i: usize| {
-                    &&& i < rows@.len()
-                    &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
-                    &&& #[trigger] validate.ensures((i,), Err(error))
-                });
+        match audit {
+            Ok(value) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(audit == Ok(value));
+                    assert(validate.ensures((index,), audit));
+                }
+                let _ = value;
             }
-            return Err(ArtifactPageReadFailure::Validation(error));
-        }
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            assert(audit == Ok(()));
-            assert(validate.ensures((index,), audit));
+            Err(error) => {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(audit == Err(error));
+                    assert(validate.ensures((index,), audit));
+                    assert(exists|i: usize| {
+                        &&& i < rows@.len()
+                        &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
+                        &&& #[trigger] validate.ensures((i,), Err(error))
+                    });
+                }
+                return Err(ArtifactPageReadFailure::Validation(error));
+            }
         }
         let (id, retained) = rows[index];
         let accepted = advance_bound_artifact_page(id, previous, retained, requested);

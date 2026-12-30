@@ -148,18 +148,14 @@ pub(crate) open spec fn artifact_service_page_result<'a, E, F: Fn(usize) -> Resu
                 &&& page.next == if rows.len() > limit { Some(rows[limit as int - 1].0) } else { None }
             }
             Err(ArtifactPageReadFailure::Corrupt) =>
-                exists|i: usize| {
-                    &&& i < rows.len()
-                    &&& artifact_service_prefix(rows, cursor, requested, validate, i)
-                    &&& #[trigger] validate.ensures((i,), Ok(()))
-                    &&& !artifact_service_scope(rows, cursor, requested, i as int)
-                },
+                exists|i: usize| i < rows.len()
+                    && artifact_service_prefix(rows, cursor, requested, validate, i)
+                    && #[trigger] validate.ensures((i,), Ok(()))
+                    && !artifact_service_scope(rows, cursor, requested, i as int),
             Err(ArtifactPageReadFailure::Validation(error)) =>
-                exists|i: usize| {
-                    &&& i < rows.len()
-                    &&& artifact_service_prefix(rows, cursor, requested, validate, i)
-                    &&& #[trigger] validate.ensures((i,), Err(error))
-                },
+                exists|i: usize| i < rows.len()
+                    && artifact_service_prefix(rows, cursor, requested, validate, i)
+                    && #[trigger] validate.ensures((i,), Err(error)),
         }
     }
 }
