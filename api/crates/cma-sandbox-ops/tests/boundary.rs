@@ -1942,3 +1942,6 @@ mod runtime_mapping;
 
 #[path = "boundary/startup_hold_sweep.rs"]
 mod startup_hold_sweep;
+
+#[path = "boundary/reconciliation_telemetry_cases.rs"]
+mod reconciliation_telemetry_cases;

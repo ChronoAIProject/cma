@@ -18,6 +18,7 @@ pub mod policy;
 pub mod reconciliation_interruption;
 pub mod reconciliation_runtime_proof;
 pub mod reconciliation_telemetry;
+pub mod reconciliation_telemetry_rules;
 pub mod reconciliation_transient;
 pub mod retained_recovery;
 pub mod review_rules;
