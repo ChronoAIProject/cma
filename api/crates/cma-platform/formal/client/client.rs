@@ -1,6 +1,6 @@
-mod shared_budget;
-
 #![feature(proc_macro_hygiene)]
+
+mod shared_budget;
 
 use cma_platform::platform_service::SandboxQuotaOverride;
 use cma_platform::profile_authoring::skills::{
