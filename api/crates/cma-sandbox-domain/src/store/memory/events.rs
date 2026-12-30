@@ -1,4 +1,4 @@
-use crate::store::{PageRequest, SandboxStoreError};
+use crate::store::{check_store_page_limit, SandboxStoreError};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -11,14 +11,20 @@ pub fn bounded_events<T: Clone>(
     limit: u16,
     sequence: impl Fn(&T) -> u64,
 ) -> Result<Vec<T>, SandboxStoreError> {
-    PageRequest::new(limit, None)?;
+    let limit = check_store_page_limit(limit)?;
     Ok(events
         .into_iter()
         .flatten()
-        .filter(|event| sequence(event) > after)
-        .take(usize::from(limit))
+        .filter(|event| event_is_after(sequence(event), after))
+        .take(limit)
         .cloned()
         .collect())
+}
+
+/// The retained sequence at the cursor has already been read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures event_after_rule(sequence, after, result)))]
+pub fn event_is_after(sequence: u64, after: u64) -> bool {
+    sequence > after
 }
 
 /// A retained history starts at one and never wraps at the final sequence.

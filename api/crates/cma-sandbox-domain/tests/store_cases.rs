@@ -662,3 +662,30 @@ fn session_dimensions_and_time_boundaries() {
     assert!(!session_survives_observation(Some(5), 5));
     assert!(session_survives_observation(Some(6), 5));
 }
+
+#[test]
+fn page_selection_and_history_boundaries() {
+    use cma_sandbox_domain::store::{check_store_page_limit, event_is_after, store_page_selection};
+
+    assert_eq!(check_store_page_limit(0), Err(SandboxStoreError::InvalidPage));
+    assert_eq!(check_store_page_limit(1), Ok(1));
+    assert_eq!(check_store_page_limit(200), Ok(200));
+    assert_eq!(check_store_page_limit(201), Err(SandboxStoreError::InvalidPage));
+    assert_eq!(store_page_selection(0, 1), (0, None));
+    assert_eq!(store_page_selection(2, 0), (0, None));
+    assert_eq!(store_page_selection(2, 2), (2, None));
+    assert_eq!(store_page_selection(3, 2), (2, Some(1)));
+    assert_eq!(store_page_selection(usize::MAX, 200), (200, Some(199)));
+    assert!(!event_is_after(7, 7));
+    assert!(event_is_after(8, 7));
+    assert!(!event_is_after(6, 7));
+    assert!(!event_is_after(u64::MAX, u64::MAX));
+    assert_eq!(bounded_events(Some(&[1, 2, 3]), 1, 1, |n| *n), Ok(vec![2]));
+    let values = vec![("b".to_string(), 1), ("a".to_string(), 2), ("b".to_string(), 3)];
+    let request = PageRequest::new(2, None).unwrap();
+    let first = page(values.clone(), &request).unwrap();
+    assert_eq!(first.items, vec![2, 1]);
+    assert_eq!(first.next.as_deref(), Some("b"));
+    let next = PageRequest::new(2, first.next).unwrap();
+    assert_eq!(page(values, &next).unwrap(), Page { items: vec![], next: None });
+}

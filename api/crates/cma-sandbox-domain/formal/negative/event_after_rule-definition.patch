@@ -1,0 +1,7 @@
+--- a/src/store/memory/events_spec.rs
++++ b/src/store/memory/events_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn event_after_rule(sequence: u64, after: u64, result: bool) -> bool {
+-    result == (after < sequence)
++    result ==> after <= sequence
+ }
