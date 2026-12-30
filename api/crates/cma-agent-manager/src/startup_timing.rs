@@ -1,24 +1,31 @@
 //! Bounded, payload-free observations of startup barriers.
 use std::{future::Future, time::Instant};
 
-use crate::config::ManagedMachineUpdates;
+use crate::config::features::ManagedMachineUpdates;
 
 tokio::task_local! {
     static PROGRESS: tokio::sync::watch::Sender<tokio::time::Instant>;
 }
 
-pub(crate) struct Progress(tokio::sync::watch::Sender<tokio::time::Instant>);
+pub struct Progress(tokio::sync::watch::Sender<tokio::time::Instant>);
 
 impl Progress {
-    pub(crate) fn new() -> Self {
+    #[allow(
+        clippy::new_without_default,
+        reason = "the constructor starts the progress clock"
+    )]
+    // formal: blocked — Create a Tokio watch channel at the current time. | startup_timing_boundary::progress_scope_extends_only_its_own_deadline
+    pub fn new() -> Self {
         Self(tokio::sync::watch::channel(tokio::time::Instant::now()).0)
     }
 
-    pub(crate) async fn scope<T>(&self, work: impl Future<Output = T>) -> T {
+    // formal: blocked — Bind the progress sender for the lifetime of the awaited work. | startup_timing_boundary::progress_scope_extends_only_its_own_deadline
+    pub async fn scope<T>(&self, work: impl Future<Output = T>) -> T {
         PROGRESS.scope(self.0.clone(), work).await
     }
 
-    pub(crate) async fn stalled(&self, limit: std::time::Duration) {
+    // formal: blocked — Wait on the watch receiver and reset the deadline after newly observed progress. | startup_timing_boundary::progress_scope_extends_only_its_own_deadline
+    pub async fn stalled(&self, limit: std::time::Duration) {
         let mut latest = self.0.subscribe();
         loop {
             let deadline = *latest.borrow_and_update() + limit;
@@ -31,17 +38,20 @@ impl Progress {
     }
 }
 
-pub(crate) fn record_progress() {
+// formal: blocked — Publish the current time through the task-local progress watch if installed. | startup_timing_boundary::progress_scope_extends_only_its_own_deadline
+pub fn record_progress() {
     let _ = PROGRESS.try_with(|progress| {
         progress.send_replace(tokio::time::Instant::now());
     });
 }
 
-pub(crate) fn tracking_progress() -> bool {
+// formal: blocked — Observe the existence of the current task-local progress watch. | startup_timing_boundary::progress_scope_extends_only_its_own_deadline
+pub fn tracking_progress() -> bool {
     PROGRESS.try_with(|_| ()).is_ok()
 }
 
-pub(crate) fn observe_managed_machine_scope(
+// formal: blocked — Emit a payload-free trace at the level selected by scope and image-origin configuration. | startup_timing_boundary::observations_keep_results_and_count_only_success
+pub fn observe_managed_machine_scope(
     scope: ManagedMachineUpdates,
     runtime_image_origin_enabled: bool,
 ) {
@@ -66,14 +76,15 @@ pub(crate) fn observe_managed_machine_scope(
     }
 }
 
-pub(crate) struct Phase {
+pub struct Phase {
     name: &'static str,
     started: Instant,
     finished: bool,
 }
 
 impl Phase {
-    pub(crate) fn new(name: &'static str) -> Self {
+    // formal: blocked — Start the monotonic clock for the named tracing phase. | startup_timing_boundary::observations_keep_results_and_count_only_success
+    pub fn new(name: &'static str) -> Self {
         Self {
             name,
             started: Instant::now(),
@@ -81,7 +92,8 @@ impl Phase {
         }
     }
 
-    pub(crate) fn finish(mut self, outcome: &'static str, count: Option<usize>) {
+    // formal: blocked — Record progress on an accepted outcome and emit the phase observation. | startup_timing_boundary::observations_keep_results_and_count_only_success
+    pub fn finish(mut self, outcome: &'static str, count: Option<usize>) {
         self.finished = true;
         if outcome == "ok" {
             record_progress();
@@ -89,6 +101,7 @@ impl Phase {
         self.emit(outcome, count);
     }
 
+    // formal: blocked — Read elapsed time and emit the trace without the caller span. | startup_timing_boundary::observations_keep_results_and_count_only_success
     fn emit(&self, outcome: &'static str, count: Option<usize>) {
         tracing::info!(
             target: "cma_startup",
@@ -104,6 +117,7 @@ impl Phase {
 }
 
 impl Drop for Phase {
+    // formal: blocked — Emit cancellation only if this phase never reported a finish. | startup_timing_boundary::observations_keep_results_and_count_only_success
     fn drop(&mut self) {
         if !self.finished {
             self.emit("cancelled", None);
@@ -111,7 +125,8 @@ impl Drop for Phase {
     }
 }
 
-pub(crate) async fn observe<T, E>(
+// formal: blocked — Await the operation, project its tracing outcome, and return its original result. | startup_timing_boundary::observations_keep_results_and_count_only_success
+pub async fn observe<T, E>(
     name: &'static str,
     future: impl Future<Output = Result<T, E>>,
     count: impl FnOnce(&T) -> Option<usize>,

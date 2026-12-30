@@ -25,6 +25,7 @@ mod restart;
 pub mod runtime_migration;
 mod scalar_config_decision;
 mod startup_gate_decision;
+pub mod startup_timing;
 pub mod telemetry;
 pub mod worker_supervision;
 

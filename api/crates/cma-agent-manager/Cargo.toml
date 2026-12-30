@@ -438,6 +438,24 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Observe startup progress, bounded phase timing, and Managed Machine rollout scope."
+items = [
+    "startup_timing",
+    "startup_timing::Phase",
+    "startup_timing::Phase::finish",
+    "startup_timing::Phase::new",
+    "startup_timing::Progress",
+    "startup_timing::Progress::new",
+    "startup_timing::Progress::scope",
+    "startup_timing::Progress::stalled",
+    "startup_timing::observe",
+    "startup_timing::observe_managed_machine_scope",
+    "startup_timing::record_progress",
+    "startup_timing::tracking_progress",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Load and resolve operator-owned runtime migration evidence."
 items = [
     "config::runtime_migration",

@@ -763,3 +763,6 @@ mod observation_boundary;
 
 #[path = "cases/process_config_boundary.rs"]
 mod process_config_boundary;
+
+#[path = "cases/startup_timing_boundary.rs"]
+mod startup_timing_boundary;

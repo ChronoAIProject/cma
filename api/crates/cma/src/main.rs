@@ -69,7 +69,7 @@ mod sandbox_metrics;
 mod sandbox_usage_export;
 mod shutdown;
 mod startup;
-mod startup_timing;
+use cma_agent_manager::startup_timing;
 mod store;
 mod telemetry;
 mod trigger;
