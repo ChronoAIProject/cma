@@ -50,6 +50,28 @@ pub fn check_scheduler_reason(reason: &str) {
     assert((label == Some("cpu")) == (reason@ == "Insufficient cpu"@)); // checks scheduler_reason_rule with check_scheduler_reason in names_every_recognized_scheduler_reason
 }
 
+pub fn check_scheduler_taint_reason(reason: &str) {
+    use cma_sandbox_adapter::matches_untolerated_taint;
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let matched = matches_untolerated_taint(reason);
+    let ghost legacy = b"node(s) had untolerated taint {"@;
+    let ghost bytes = reason.spec_bytes();
+    let ghost braced = bytes.len() >= legacy.len() && forall |i: int|
+        0 <= i < legacy.len() ==> bytes[i] == #[trigger] legacy[i];
+    let ghost current = reason@ == "node(s) had untolerated taint(s)"@;
+    assert(matched == (braced || current)); // checks scheduler_taint_reason_rule with check_scheduler_taint_reason in scheduler_taint_reasons_match_kubernetes_formats
+
+    let plural = matches_untolerated_taint("node(s) had untolerated taint(s)");
+    let empty = matches_untolerated_taint("");
+    proof {
+        reveal_strlit("node(s) had untolerated taint(s)");
+        reveal_strlit("");
+        assert("".spec_bytes().len() == 0);
+    }
+    assert(plural);
+    assert(!empty);
+}
+
 proof fn scheduler_reason_literals() {
     reveal_strlit("Insufficient cpu");
     reveal_strlit("Insufficient memory");

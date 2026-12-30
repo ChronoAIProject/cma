@@ -1,0 +1,6 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -37,1 +37,2 @@
+-    result == (reason == "node(s) had untolerated taint(s)"@
++    (result && reason == "node(s) had untolerated taint(s): fixture-key"@)
++        || result == (reason == "node(s) had untolerated taint(s)"@
