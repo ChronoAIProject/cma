@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2565,3 +2565,3 @@
+     match content {
+-        Some(content) => Ok(content),
++        Some(_) => Err(missing),
+         None => Err(missing),

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1360,3 +1360,3 @@
+ ) -> bool {
+-    result.1 == 1 && result.0@ == (match kind {
++    result.1 <= 1 && result.0@ == (match kind {
+         RetainedProfileKind::Agent => "agp_"@,

@@ -1824,3 +1824,40 @@ fn catalogue_keep_alive_distinguishes_missing_explicit_and_fenced_policy() {
     );
     assert_eq!(catalogue_keep_alive(Some(false)), CatalogueKeepAlive::Fence);
 }
+#[test]
+fn bound_profile_revisions_keep_the_exact_identity_and_missing_refusal() {
+    use cma_platform::profiles::{
+        binding_revisions::BindingProfileSource, AgentProfileContent, PermissionLevel,
+        ProfileStoreError, ThinkingEffort,
+    };
+    use cma_types::SubjectId;
+
+    let owner = SubjectId::new("owner-a");
+    let source = BindingProfileSource {
+        id: "binding-a",
+        owner: &owner,
+        created_at: "2026-01-01T01:02:03Z",
+    };
+    let content = AgentProfileContent {
+        isolated_agent: false,
+        model: Some("gpt-6".into()),
+        thinking_effort: ThinkingEffort::Medium,
+        permission_level: PermissionLevel::Guarded,
+        skills: vec![],
+        system_prompt: "Bound agent".into(),
+    };
+    let revision = source.agent(&content).unwrap();
+    assert_eq!(
+        revision.profile_id.as_str(),
+        "agp_246906f6bb1dff22da4f0e69a7515f18b2113a9ab6be3a4f5ce89b8d647b37b1"
+    );
+    assert_eq!(revision.revision, 1);
+    assert_eq!(
+        revision.digest,
+        "f8ed640a9570054aafed0cedf659ffedc3f6b0637b684efb182b3ec95291cb92"
+    );
+    assert_eq!(revision.content, content);
+    assert_eq!(revision.published_at, "2026-01-01T01:02:03Z");
+    assert_eq!(source.workspace(None), Err(ProfileStoreError::NotFound));
+    assert_eq!(source.sandbox(None), Err(ProfileStoreError::NotFound));
+}

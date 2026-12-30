@@ -1,69 +1,75 @@
 //! Binding records already own the immutable plan; do not create catalogue drafts.
-use super::ProviderBinding;
-use crate::profiles::*;
-use crate::{AgentProfileId, SandboxProfileId, WorkspaceProfileId};
 
-pub(super) struct BindingProfiles;
-impl BindingProfiles {
+use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use crate::rules::{binding_profile_key, require_bound_profile, RetainedProfileKind};
+
+use super::{
+    content_digest, AgentProfileContent, AgentProfileRevision, ProfileStoreError,
+    SandboxProfileContent, SandboxProfileRevision, WorkspaceProfileContent,
+    WorkspaceProfileRevision,
+};
+
+pub struct BindingProfileSource<'a> {
+    pub id: &'a str,
+    pub owner: &'a SubjectId,
+    pub created_at: &'a str,
+}
+
+impl BindingProfileSource<'_> {
+    // formal: blocked — The Serde JSON codec supplies the configured content digest or serialization refusal. | rules::binding_profile_key
     pub fn agent(
         &self,
-        binding: &ProviderBinding,
+        content: &AgentProfileContent,
     ) -> Result<AgentProfileRevision, ProfileStoreError> {
-        let content = binding.profile.agent.clone();
+        let (id, revision) = self.identity(RetainedProfileKind::Agent, content)?;
         Ok(AgentProfileRevision {
-            profile_id: AgentProfileId(format!("agp_{}", identity(binding, &content)?)),
-            revision: 1,
-            digest: content_digest(&content)?,
-            content,
-            published_at: binding.created_at.clone(),
+            profile_id: AgentProfileId(id),
+            revision,
+            digest: content_digest(content)?,
+            content: content.clone(),
+            published_at: self.created_at.to_owned(),
         })
     }
+
+    // formal: blocked — The Serde JSON codec supplies the configured content digest or serialization refusal. | rules::require_bound_profile, rules::binding_profile_key
     pub fn workspace(
         &self,
-        binding: &ProviderBinding,
+        content: Option<&WorkspaceProfileContent>,
     ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
-        let content = binding
-            .profile
-            .environment
-            .as_ref()
-            .ok_or(ProfileStoreError::NotFound)?
-            .workspace
-            .clone();
+        let content = require_bound_profile(content, ProfileStoreError::NotFound)?;
+        let (id, revision) = self.identity(RetainedProfileKind::Workspace, content)?;
         Ok(WorkspaceProfileRevision {
-            profile_id: WorkspaceProfileId(format!("wkp_{}", identity(binding, &content)?)),
-            revision: 1,
-            digest: content_digest(&content)?,
-            content,
-            published_at: binding.created_at.clone(),
+            profile_id: WorkspaceProfileId(id),
+            revision,
+            digest: content_digest(content)?,
+            content: content.clone(),
+            published_at: self.created_at.to_owned(),
         })
     }
+
+    // formal: blocked — The Serde JSON codec supplies the configured content digest or serialization refusal. | rules::require_bound_profile, rules::binding_profile_key
     pub fn sandbox(
         &self,
-        binding: &ProviderBinding,
+        content: Option<&SandboxProfileContent>,
     ) -> Result<SandboxProfileRevision, ProfileStoreError> {
-        let content = binding
-            .profile
-            .environment
-            .as_ref()
-            .ok_or(ProfileStoreError::NotFound)?
-            .sandbox
-            .clone();
+        let content = require_bound_profile(content, ProfileStoreError::NotFound)?;
+        let (id, revision) = self.identity(RetainedProfileKind::Sandbox, content)?;
         Ok(SandboxProfileRevision {
-            profile_id: SandboxProfileId(format!("sbp_{}", identity(binding, &content)?)),
-            revision: 1,
-            digest: content_digest(&content)?,
-            content,
-            published_at: binding.created_at.clone(),
+            profile_id: SandboxProfileId(id),
+            revision,
+            digest: content_digest(content)?,
+            content: content.clone(),
+            published_at: self.created_at.to_owned(),
         })
     }
-}
-fn identity(
-    binding: &ProviderBinding,
-    content: &impl serde::Serialize,
-) -> Result<String, ProfileStoreError> {
-    Ok(content_digest(&(
-        &binding.binding_id,
-        &binding.owner,
-        content,
-    ))?)
+
+    // formal: blocked — The Serde JSON codec hashes the ordered binding ID, owner and content tuple or returns its serialization refusal. | rules::binding_profile_key
+    fn identity(
+        &self,
+        kind: RetainedProfileKind,
+        content: &impl serde::Serialize,
+    ) -> Result<(String, u32), ProfileStoreError> {
+        let digest = content_digest(&(self.id, self.owner, content))?;
+        Ok(binding_profile_key(kind, &digest))
+    }
 }

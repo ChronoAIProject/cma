@@ -1355,4 +1355,23 @@ pub open spec fn authoring_description_rule(description: Option<&[u8]>, allowed:
     }
 }
 
+pub open spec fn binding_profile_key_rule(
+    kind: RetainedProfileKind, digest: &str, result: &(String, u32),
+) -> bool {
+    result.1 == 1 && result.0@ == (match kind {
+        RetainedProfileKind::Agent => "agp_"@,
+        RetainedProfileKind::Workspace => "wkp_"@,
+        RetainedProfileKind::Sandbox => "sbp_"@,
+    }) + digest@
+}
+
+pub open spec fn required_bound_profile<T, E>(
+    content: Option<T>, missing: E, result: Result<T, E>,
+) -> bool {
+    match result {
+        Ok(value) => content == Some(value),
+        Err(error) => content is None && error == missing,
+    }
+}
+
 }

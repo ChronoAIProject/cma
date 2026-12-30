@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1372,6 +1372,6 @@
+         Ok(value) => content == Some(value),
+-        Err(error) => content is None && error == missing,
+-    }
+-}
+-
+-}
++        Err(error) => error == missing,
++    }
++}
++
++}

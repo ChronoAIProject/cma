@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2546,3 +2546,3 @@
+     let prefix = match kind {
+-        RetainedProfileKind::Agent => "agp_",
++        RetainedProfileKind::Agent => "wkp_",
+         RetainedProfileKind::Workspace => "wkp_",

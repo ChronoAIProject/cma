@@ -19,7 +19,53 @@ mod profile;
 mod profile_input;
 mod profile_transfer;
 pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
-mod profiles;
+mod profiles {
+    use cma_platform::profiles::binding_revisions::BindingProfileSource;
+    use cma_platform::profiles::{
+        AgentProfileRevision, ProfileStoreError, SandboxProfileRevision, WorkspaceProfileRevision,
+    };
+
+    use super::ProviderBinding;
+
+    pub(super) struct BindingProfiles;
+
+    impl BindingProfiles {
+        pub(super) fn agent(
+            &self,
+            binding: &ProviderBinding,
+        ) -> Result<AgentProfileRevision, ProfileStoreError> {
+            source(binding).agent(&binding.profile.agent)
+        }
+
+        pub(super) fn workspace(
+            &self,
+            binding: &ProviderBinding,
+        ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
+            source(binding).workspace(
+                binding
+                    .profile
+                    .environment
+                    .as_ref()
+                    .map(|env| &env.workspace),
+            )
+        }
+
+        pub(super) fn sandbox(
+            &self,
+            binding: &ProviderBinding,
+        ) -> Result<SandboxProfileRevision, ProfileStoreError> {
+            source(binding).sandbox(binding.profile.environment.as_ref().map(|env| &env.sandbox))
+        }
+    }
+
+    fn source(binding: &ProviderBinding) -> BindingProfileSource<'_> {
+        BindingProfileSource {
+            id: &binding.binding_id,
+            owner: &binding.owner,
+            created_at: &binding.created_at,
+        }
+    }
+}
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;
 mod reprovision;

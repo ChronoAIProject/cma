@@ -5,6 +5,7 @@ mod agent;
 pub mod aggregate_mirrors;
 pub mod authoring;
 mod availability;
+pub mod binding_revisions;
 mod common;
 mod connections;
 pub mod default_metadata;

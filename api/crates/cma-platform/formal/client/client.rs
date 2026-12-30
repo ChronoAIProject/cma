@@ -2208,4 +2208,28 @@ pub fn check_authoring_description(content: &[u8], witness: usize)
     assert(!rejected);
 }
 
+pub fn check_binding_profile_key(digest: &str) {
+    proof {
+        reveal_strlit("agp_");
+        reveal_strlit("wkp_");
+        reveal_strlit("sbp_");
+        reveal_strlit("fixture");
+    }
+    let agent = binding_profile_key(RetainedProfileKind::Agent, digest);
+    assert(agent.0@ == "agp_"@ + digest@ && agent.1 == 1); // checks binding_profile_key_rule with check_binding_profile_key in bound_profile_revisions_keep_the_exact_identity_and_missing_refusal
+    let workspace = binding_profile_key(RetainedProfileKind::Workspace, digest);
+    assert(workspace.0@ == "wkp_"@ + digest@ && workspace.1 == 1);
+    let sandbox = binding_profile_key(RetainedProfileKind::Sandbox, "fixture");
+    assert(sandbox.0@ == "sbp_"@ + "fixture"@ && sandbox.1 == 1);
+}
+
+pub fn check_required_bound_profile(content: u64, missing: u8) {
+    let retained = require_bound_profile(Some(content), missing);
+    assert(retained == Ok(content)); // checks required_bound_profile with check_required_bound_profile in bound_profile_revisions_keep_the_exact_identity_and_missing_refusal
+    let absent = require_bound_profile::<u64, _>(None, missing);
+    assert(absent == Err(missing));
+    let exact = require_bound_profile(Some(21u64), 9u8);
+    assert(exact == Ok(21));
+}
+
 }

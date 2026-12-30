@@ -2539,3 +2539,31 @@ pub fn valid_authoring_description(description: Option<&[u8]>) -> bool {
     }
     true
 }
+
+/// Binding-owned synthetic revisions always start at one with their original kind prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_profile_key_rule(kind, digest, &result)))]
+pub fn binding_profile_key(kind: RetainedProfileKind, digest: &str) -> (String, u32) {
+    let prefix = match kind {
+        RetainedProfileKind::Agent => "agp_",
+        RetainedProfileKind::Workspace => "wkp_",
+        RetainedProfileKind::Sandbox => "sbp_",
+    };
+    proof! {
+        reveal_strlit("agp_");
+        reveal_strlit("wkp_");
+        reveal_strlit("sbp_");
+    }
+    let mut id = String::new();
+    id.push_str(prefix);
+    id.push_str(digest);
+    (id, 1)
+}
+
+/// Workspace and Sandbox revisions require the corresponding retained profile content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_bound_profile(content, missing, result)))]
+pub fn require_bound_profile<T, E>(content: Option<T>, missing: E) -> Result<T, E> {
+    match content {
+        Some(content) => Ok(content),
+        None => Err(missing),
+    }
+}
