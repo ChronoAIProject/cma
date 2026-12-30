@@ -8,7 +8,8 @@ pub fn check_pending_binding_query(records: PendingBindingRecords, cursor: Optio
     let binding = pending_binding_query(PendingBindingRecords::Bindings, Some("after"), 200);
     let conversation = pending_binding_query(PendingBindingRecords::Conversations, None, 1);
     let refused = pending_binding_query(PendingBindingRecords::Bindings, None, 0);
-    let ghost exact = match result {
+    let ghost planned_result = result;
+    let ghost exact = match planned_result {
         Ok(query) => query.sort.0@ == "_id"@ && query.sort.1 == 1 && query.limit as int == limit
             && query.pending.0@ == "pending"@ && query.pending.1
             && (query.recoverable is Some) == (records is Bindings)
@@ -36,7 +37,8 @@ pub fn check_preparation_parent_write(id: &str, revision: u64, schema: u16) {
     let sandbox = preparation_parent_write("sandbox", 7, 117u16);
     let workspace = preparation_parent_write("workspace", 9, 22u16);
     let refused = preparation_parent_write("workspace", u64::MAX, 22u16);
-    let ghost exact = match result {
+    let ghost planned_result = result;
+    let ghost exact = match planned_result {
         Some(write) => write.id.0@ == "_id"@ && write.id.1@ == id@
             && write.schema.0@ == "document_schema_version"@ && write.schema.1 == schema
             && write.revision.0@ == "revision"@ && write.revision.1 as int == revision
@@ -59,13 +61,15 @@ pub fn check_conversation_save_bson(
     let insert = conversation_save_bson("b", 1, "c", None, -7);
     let update = conversation_save_bson("b", 9, "c", Some(21), 3);
     let refusal = conversation_save_bson("b", 1, "c", Some(u64::MAX), 3);
-    let ghost exact = match actual.action {
+    let ghost planned_action = actual.action;
+    let ghost exact = match planned_action {
         ConversationWriteAction::Insert => expected is None,
         ConversationWriteAction::RevisionOutOfRange => expected matches Some(r) && r > i64::MAX as u64,
         ConversationWriteAction::Replace(field) => expected matches Some(r)
             && field.0@ == "revision"@ && field.1 as int == r,
     };
-    let ghost update_exact = match update.action {
+    let ghost update_action = update.action;
+    let ghost update_exact = match update_action {
         ConversationWriteAction::Replace(field) => field.1 == 21,
         _ => false,
     };
@@ -82,7 +86,8 @@ pub fn check_binding_save_bson(id: &str, expected: Option<u64>, prior: Option<&s
     let update = binding_save_bson("b", Some(9), Some("prior"), "current", -4);
     let missing = binding_save_bson("b", Some(9), None, "current", 3);
     let overflow = binding_save_bson("b", Some(u64::MAX), None, "current", 3);
-    let ghost exact = match actual.action {
+    let ghost planned_action = actual.action;
+    let ghost exact = match planned_action {
         BindingSaveAction::Insert(history) => expected is None && history.0@ == "key_history"@
             && history.1@[0]@ == current@,
         BindingSaveAction::Update(write) => {
@@ -97,7 +102,8 @@ pub fn check_binding_save_bson(id: &str, expected: Option<u64>, prior: Option<&s
         BindingSaveAction::Conflict => expected matches Some(r) && r <= i64::MAX as u64 && prior is None,
         BindingSaveAction::RevisionOutOfRange => expected matches Some(r) && r > i64::MAX as u64,
     };
-    let ghost update_exact = match update.action {
+    let ghost update_action = update.action;
+    let ghost update_exact = match update_action {
         BindingSaveAction::Update(write) => write.history.1.1.1@[0]@ == "prior"@
             && write.history.1.1.1@[1]@ == "current"@,
         _ => false,
@@ -119,7 +125,8 @@ pub fn check_command_association_lookup(binding: &str, generation: u64, agent: &
     let actual = command_association_lookup(binding, generation, agent);
     let accepted = command_association_lookup("b", 9, "agent");
     let overflow = command_association_lookup("b", u64::MAX, "agent");
-    let ghost actual_exact = match actual {
+    let ghost planned_filter = actual;
+    let ghost actual_exact = match planned_filter {
         Some(filter) => filter.binding.0@ == "binding_id"@ && filter.binding.1@ == binding@
             && filter.generation.0@ == "generation"@ && filter.generation.1 as int == generation
             && filter.agent.0@ == "record.agent_id"@ && filter.agent.1@ == agent@,
