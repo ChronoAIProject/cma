@@ -21,7 +21,6 @@ pub(super) struct RegisteredReceiver {
     settlement_watch: ReceiverSettlementWatch,
 }
 
-#[cfg(feature = "qualification-hooks")]
 pub(super) struct QualificationRevoke {
     pub receiver: String,
     pub fault: std::sync::Weak<dyn crate::agent_ownership::coordination::qualification::ReceiverRevokeQualification>,
@@ -33,7 +32,6 @@ impl TransportAuthority for Authority {
     type Receiver = dyn ReceiverRevocation;
     type Deadline = tokio::time::Instant;
 
-    #[cfg(feature = "qualification-hooks")]
     fn qualification_revoke_fault(
         &self,
         receiver: &str,

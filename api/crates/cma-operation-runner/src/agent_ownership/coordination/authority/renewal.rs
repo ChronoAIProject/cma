@@ -22,7 +22,6 @@ impl Authority {
         .await
     }
 
-    #[cfg(feature = "qualification-hooks")]
     pub(in crate::agent_ownership::coordination) async fn renew_store_qualified(
         &self,
         window: crate::agent_ownership::coordination::RenewalWindow,

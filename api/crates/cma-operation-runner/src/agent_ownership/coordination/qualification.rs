@@ -3,7 +3,7 @@
 use cma_types::AgentId;
 use sha2::{Digest, Sha256};
 
-pub use cma_sandbox_adapter::owner_protocol::RevokeQualificationFault;
+pub use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
 
 pub trait ReceiverRevokeQualification: Send + Sync {
     fn consume(&self) -> Option<RevokeQualificationFault>;

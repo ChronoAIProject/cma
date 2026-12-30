@@ -154,9 +154,8 @@ mod tests {
     use super::*;
     use crate::agent_ownership::coordination::test_support::MemoryOwnershipStore;
     use cma_types::AgentId;
-    use cma_sandbox_adapter::owner_protocol::{
-        ReceiverRevocation, RevokeQualificationFault, TransportAuthority,
-    };
+    use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+    use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
 
     struct Receiver(&'static str);
 

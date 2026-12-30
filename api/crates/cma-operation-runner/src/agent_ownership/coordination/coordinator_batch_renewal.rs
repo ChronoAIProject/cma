@@ -69,7 +69,6 @@ impl OwnershipCoordinator {
             }
         }
 
-        #[cfg(feature = "qualification-hooks")]
         if let Some(hook) = self.qualification_renewal.get() {
             if let Some(index) = owners.iter().position(|owner| hook.selected(owner)) {
                 // Fault qualification controls a single synthetic receiver.

@@ -28,7 +28,6 @@ pub use coordination::{
     TrackedLifecycleLease, DEFAULT_LEASE_MS, DEFAULT_MAX_OWNED_AGENTS, MEMBER_LEASE_MS,
     PROTOCOL_VERSION,
 };
-#[cfg(feature = "qualification-hooks")]
 pub use coordination::{qualification, qualification_owner_digest, CapturedOwner, RenewalWindow};
 
 pub use coordinator_slot::{slot_retains_authority, Slot};

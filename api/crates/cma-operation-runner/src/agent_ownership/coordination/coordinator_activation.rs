@@ -49,7 +49,6 @@ impl OwnershipCoordinator {
             capacity,
             cleanup_slots: tokio::sync::Semaphore::new(4),
             owned: std::sync::Mutex::new(BTreeMap::new()),
-            #[cfg(feature = "qualification-hooks")]
             qualification_renewal: std::sync::OnceLock::new(),
             acquisition: RwLock::new(()),
             agent_acquisitions: acquisition_locks::AgentAcquisitionLocks::default(),

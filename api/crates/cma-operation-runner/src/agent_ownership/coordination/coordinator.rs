@@ -46,10 +46,8 @@ mod heartbeat;
 pub use heartbeat::{ConfirmedMembership, MembershipUpdate};
 #[path = "coordinator_legacy_acquire.rs"]
 mod legacy_acquire;
-#[cfg(feature = "qualification-hooks")]
 #[path = "coordinator_qualification.rs"]
 mod qualification;
-#[cfg(feature = "qualification-hooks")]
 pub use qualification::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 #[path = "coordinator_renewal.rs"]
 mod renewal;
@@ -73,7 +71,6 @@ pub struct OwnershipCoordinator {
     capacity: usize,
     cleanup_slots: tokio::sync::Semaphore,
     owned: std::sync::Mutex<BTreeMap<AgentId, Slot<Authority, LeaseWrite>>>,
-    #[cfg(feature = "qualification-hooks")]
     qualification_renewal: std::sync::OnceLock<Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>>,
     acquisition: RwLock<()>,
     agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
