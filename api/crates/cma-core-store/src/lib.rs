@@ -7,6 +7,7 @@ pub mod agent_access_requests;
 pub mod agent_log_reader_rules;
 pub mod agent_log_segments;
 pub mod agent_log_storage;
+pub mod agent_title_state;
 pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
