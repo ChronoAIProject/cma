@@ -1,5 +1,7 @@
 //! Storage admission after decoding the existing Agent Access record values.
 
+use cma_sandbox_domain::connection_scope::{connection_matches_scope, connection_text_is_valid};
+
 use super::collections;
 use super::owner_authority;
 use super::phase::{self, AgentAccessPhase, DecisionKind, LeaseObservation, PhaseEvidence};
@@ -176,33 +178,8 @@ pub fn connection_scope_is_valid(
     binding: Option<(&str, u64)>,
 ) -> bool {
     if let Some(selected) = connection {
-        let id = selected.id;
-        if !collections::contains_text(services, services.len(), selected.service)
-            || id.is_empty()
-            || id.len() > 128
-        {
+        if !connection_matches_scope(selected.service, selected.id, services) {
             return false;
-        }
-        let mut index = 0;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant index <= id.len(), 1 <= id.len() <= 128,
-                connection.is_some(), connection.unwrap().id@ == id@,
-                forall |i: int| 0 <= i < index ==> connection_byte(#[trigger] id@[i]),
-            decreases id.len() - index
-        ))]
-        while index < id.len() {
-            let byte = id[index];
-            if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
-                #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! {
-                    assert(!connection_byte(id@[index as int]));
-                    assert(!access_connection_id_rule(id@, true));
-                    assert(!access_connection_id_rule(connection.unwrap().id@, true));
-                    assert(!access_connection_scope_rule(connection, services@, sandbox, scope, binding, true));
-                }
-                return false;
-            }
-            index += 1;
         }
     }
     record_checks::binding_matches(sandbox, scope, connection.is_some(), binding)
@@ -237,10 +214,7 @@ pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[
     while index < approved.len() {
         let service = approved[index];
         let name = service.as_bytes();
-        if name.is_empty() || name.len() > 128 || !name.iter().all(
-            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == connection_byte(*byte)))]
-            |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_'),
-        ) {
+        if !connection_text_is_valid(name) {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(!approved_name_is_valid(approved@[index as int]));

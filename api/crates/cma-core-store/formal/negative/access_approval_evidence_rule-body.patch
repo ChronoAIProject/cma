@@ -1,6 +1,6 @@
 --- a/src/agent_access_requests/validation.rs
 +++ b/src/agent_access_requests/validation.rs
-@@ -256,4 +256,3 @@
+@@ -232,4 +232,3 @@
      }
 -    if !collections::approval_key_hash_is_valid(approval.key_bytes)
 -        || !owner_authority::owner_authority_allows(

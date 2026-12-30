@@ -2,6 +2,7 @@ use cma_core_store::agent_access_requests::owner_authority::{encoded_control_at,
 use cma_core_store::agent_access_requests::phase::AgentAccessPhase;
 use cma_core_store::agent_access_requests::record_checks::HeaderIdentity;
 use cma_core_store::agent_access_requests::validation::*;
+use cma_sandbox_domain::connection_scope::connection_byte;
 use vstd::prelude::*;
 
 verus! {

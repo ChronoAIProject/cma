@@ -1,0 +1,6 @@
+--- a/src/connection_scope_spec.rs
++++ b/src/connection_scope_spec.rs
+@@ -16,3 +16,2 @@
+     &&& (valid ==> member)
+-    &&& (valid ==> connection_text_rule(id, true))
+     &&& (member && connection_text_rule(id, true) ==> valid)

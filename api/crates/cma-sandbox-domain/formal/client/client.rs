@@ -1,3 +1,4 @@
+mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 

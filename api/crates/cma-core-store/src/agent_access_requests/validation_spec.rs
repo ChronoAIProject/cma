@@ -1,3 +1,5 @@
+use cma_sandbox_domain::connection_scope::{connection_scope_rule, connection_text_rule};
+
 verus! {
 
 pub open spec fn runtime_identity(runtime: RuntimeIdentity) -> (Option<Seq<char>>, Seq<char>, Seq<char>, Option<u64>, Seq<char>) {
@@ -52,22 +54,11 @@ pub open spec fn access_record_evidence_rule<A>(e: &RecordEvidence, decision: Re
     &&& (!valid ==> result == Err(()))
 }
 
-pub open spec fn connection_byte(byte: u8) -> bool {
-    65 <= byte <= 90 || 97 <= byte <= 122 || 48 <= byte <= 57 || byte == 45 || byte == 95
-}
-
-pub open spec fn access_connection_id_rule(id: Seq<u8>, valid: bool) -> bool {
-    valid <==> 1 <= id.len() <= 128
-        && forall |index: int| 0 <= index < id.len() ==> connection_byte(#[trigger] id[index])
-}
-
 pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: Seq<&str>, sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
     let valid_scope = {
         &&& (connection.is_some() ==> {
             let selected = connection.unwrap();
-            &&& (exists |index: int| 0 <= index < services.len()
-                && services[index]@ == selected.service@)
-            &&& access_connection_id_rule(selected.id@, true)
+            connection_scope_rule(selected.service, selected.id@, services, true)
         })
         &&& record_checks::connection_binding_identity(sandbox, scope, connection.is_some(), binding, true)
     };
@@ -76,7 +67,7 @@ pub open spec fn access_connection_scope_rule(connection: Option<Connection>, se
 }
 
 pub open spec fn approved_name_is_valid(service: &str) -> bool {
-    access_connection_id_rule(vstd::utf8::encode_utf8(service@), true)
+    connection_text_rule(vstd::utf8::encode_utf8(service@), true)
 }
 
 pub open spec fn approved_in_order(services: Seq<&str>, index: int) -> bool {

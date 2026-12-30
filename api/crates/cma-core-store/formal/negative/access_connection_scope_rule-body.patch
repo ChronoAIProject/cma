@@ -1,8 +1,7 @@
 --- a/src/agent_access_requests/validation.rs
 +++ b/src/agent_access_requests/validation.rs
-@@ -179,4 +179,3 @@
-         let id = selected.id;
--        if !collections::contains_text(services, services.len(), selected.service)
--            || id.is_empty()
-+        if id.is_empty()
-             || id.len() > 128
+@@ -186,3 +186,3 @@
+     }
+-    record_checks::binding_matches(sandbox, scope, connection.is_some(), binding)
++    true
+ }

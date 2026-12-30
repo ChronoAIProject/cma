@@ -494,3 +494,6 @@ fn sandbox_credential_prerequisite_codes() {
         assert_eq!(error.code(), expected);
     }
 }
+
+#[path = "boundary_cases/connection_scope.rs"]
+mod connection_scope_cases;

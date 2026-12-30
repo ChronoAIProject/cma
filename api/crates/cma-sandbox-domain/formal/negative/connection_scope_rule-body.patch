@@ -1,0 +1,7 @@
+--- a/src/connection_scope.rs
++++ b/src/connection_scope.rs
+@@ -29,3 +29,3 @@
+         if services[index] == service {
+-            return connection_text_is_valid(id);
++            return true;
+         }
