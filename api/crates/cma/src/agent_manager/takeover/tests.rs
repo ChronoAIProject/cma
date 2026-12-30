@@ -196,6 +196,13 @@ fn cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation() {
     assert_eq!(target.runtime.generation, ctx.runtime_generation);
     assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
 
+    let mut other = ctx.clone();
+    other.sandbox_id = SandboxId("another-sandbox".into());
+    assert!(ReceiverTarget::cold_native_create(&other, &parent).is_none());
+    let mut advanced = ctx.clone();
+    advanced.lease.lease_until_ms += 1;
+    assert!(ReceiverTarget::cold_native_create(&advanced, &parent).is_none());
+
     parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:another-uid".into();
     assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
     parent.runtime.as_mut().unwrap().runtime_id = target.handle.0;
@@ -472,6 +479,31 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
         replacement,
     )
     .is_none());
+}
+
+#[test]
+fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
+    let (mut ctx, parent) = prepared();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+    let QuiescenceTarget::Allocation { controller, .. } = &mut ctx.quiescence_target else {
+        panic!("fixture starts with an allocated receiver");
+    };
+    *controller = Some(ProviderObjectVersion {
+        uid: "controller".into(),
+        resource_version: "1".into(),
+    });
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    let QuiescenceTarget::Allocation {
+        controller,
+        allocation_id,
+        ..
+    } = &mut ctx.quiescence_target
+    else {
+        unreachable!()
+    };
+    *controller = None;
+    *allocation_id = "another-allocation".into();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
 }
 
 #[test]
