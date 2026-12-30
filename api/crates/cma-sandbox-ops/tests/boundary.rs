@@ -796,7 +796,7 @@ mod skill_cases {
 
 #[test]
 fn public_model_endpoint_refusals() {
-    use cma_am_auth::SecretValue;
+    use cma_auth::SecretValue;
     use cma_sandbox_ops::{suggestions::HttpSuggestionGenerator, titles::HttpAgentTitleGenerator};
     use layer3_adapter::provider::ProviderEndpoint;
     for endpoint in [
