@@ -1,5 +1,6 @@
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -30,6 +31,18 @@ pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, r
     };
     &&& (result is None <==> previous == u64::MAX as int)
     &&& (result matches Some(generation) ==> generation as int == previous + 1)
+}
+
+pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool {
+    let text = value@;
+    let bounded = 1 <= value.spec_bytes().len() <= 512;
+    let unpadded = text.len() == 0 || (!text[0].is_whitespace() && !text.last().is_whitespace());
+    let no_controls = forall |index: int| 0 <= index < text.len() ==> {
+        let scalar = (#[trigger] text[index]) as u32;
+        32 <= scalar && (scalar < 127 || 160 <= scalar)
+    };
+    &&& (bounded && unpadded && no_controls ==> result)
+    &&& (result ==> bounded && unpadded && no_controls)
 }
 
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,

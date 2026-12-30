@@ -25,7 +25,9 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_operation_runner::receiver::{agent_worker_status_matches, startup_conversation_generation};
+use cma_operation_runner::receiver::{
+    agent_worker_status_matches, startup_conversation_generation, valid_open_conversation_id,
+};
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -75,6 +77,23 @@ pub fn check_startup_conversation_generation(recorded: u64) {
     let actual = startup_conversation_generation(Some(recorded));
     assert(actual is None <==> recorded == u64::MAX);
     assert(actual matches Some(generation) ==> generation as int == recorded as int + 1);
+}
+
+pub fn check_open_conversation_id(value: &str) {
+    let malformed = valid_open_conversation_id("a\u{80}b");
+    proof { reveal_strlit("a\u{80}b"); }
+    assert("a\u{80}b"@[1] == '\u{80}');
+    assert(!malformed); // checks open_conversation_id_result with check_open_conversation_id in receiver_cases::open_conversation_ids_preserve_the_wire_text_limits
+    let valid = valid_open_conversation_id("a");
+    proof {
+        reveal_strlit("a");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+    }
+    assert(valid);
+    let accepted = valid_open_conversation_id(value);
+    assert(accepted ==> 1 <= value.spec_bytes().len() <= 512);
+    assert(accepted && value@.len() > 0 ==>
+        !value@[0].is_whitespace() && !value@.last().is_whitespace());
 }
 
 pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {

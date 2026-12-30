@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use cma_operation_runner::receiver::startup_conversation_generation;
+use cma_operation_runner::receiver::{startup_conversation_generation, valid_open_conversation_id};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -432,10 +432,7 @@ impl AgentOperationClaim {
             || reply.receipt.rt_op_id != key.as_str()
             || resources.agent_id.as_str() != slot
             || resources != expected
-            || conversation_id.is_empty()
-            || conversation_id.len() > 512
-            || conversation_id.trim() != conversation_id
-            || conversation_id.chars().any(char::is_control)
+            || !valid_open_conversation_id(conversation_id)
         {
             return Err(PhaseBError::Fatal);
         }

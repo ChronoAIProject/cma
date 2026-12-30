@@ -17,7 +17,8 @@ use cma_operation_runner::receiver::{
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
     renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    sandbox_worker_status, startup_conversation_generation, takeover_read, worker_claim_matches,
+    sandbox_worker_status, startup_conversation_generation, takeover_read, valid_open_conversation_id,
+    worker_claim_matches,
     worker_lease_acquisition, worker_receiver_authorizes, worker_receiver_token,
     worker_unbound_create_authorizes,
     CachedReceiver, ChallengeAdmission, ColdRollbackEvidence, ColdRollbackRead,
@@ -150,6 +151,24 @@ fn startup_generation_advances_or_refuses_overflow() {
         Some(u64::MAX)
     );
     assert_eq!(startup_conversation_generation(Some(u64::MAX)), None);
+}
+
+#[test]
+fn open_conversation_ids_preserve_the_wire_text_limits() {
+    assert!(valid_open_conversation_id("a"));
+    assert!(valid_open_conversation_id("a\u{a0}b"));
+    assert!(valid_open_conversation_id(&"é".repeat(256)));
+    assert!(!valid_open_conversation_id(&format!("{}x", "é".repeat(256))));
+    for malformed in [
+        "",
+        "\u{2003}a",
+        "a\u{a0}",
+        "a\u{1f}b",
+        "a\u{7f}b",
+        "a\u{80}b",
+    ] {
+        assert!(!valid_open_conversation_id(malformed), "{malformed:?}");
+    }
 }
 
 #[test]

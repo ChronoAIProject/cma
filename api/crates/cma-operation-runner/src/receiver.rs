@@ -50,6 +50,26 @@ pub fn startup_conversation_generation(recorded: Option<u64>) -> Option<u64> {
     }
 }
 
+/// Rule — An Open conversation ID uses 1 to 512 UTF-8 bytes, has no edge whitespace, and contains no Unicode control character.
+#[allow(clippy::needless_as_bytes, reason = "Use Verus's byte-slice length specification")]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures open_conversation_id_result(value, result)))]
+pub fn valid_open_conversation_id(value: &str) -> bool {
+    let bytes = value.as_bytes().len();
+    if bytes == 0 || bytes > 512 {
+        return false;
+    }
+    let mut chars = value.chars();
+    let trimmed = match chars.next() {
+        None => true,
+        Some(first) => !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace(),
+    };
+    trimmed && !value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result ==
+            ((scalar as u32) < 32 || 127 <= (scalar as u32) < 160)))]
+        |scalar: char| scalar <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&scalar),
+    )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DisplacedClaimAction {
