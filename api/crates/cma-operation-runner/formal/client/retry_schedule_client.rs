@@ -34,16 +34,16 @@ pub fn check_retry_base_delay(initial_ns: u128, maximum_ns: u128, factor: u32) {
     assert(delay <= maximum_ns);
 }
 
-pub fn check_retry_eviction_needed(tracked: bool, count: usize, capacity: usize) {
+pub fn check_retry_eviction_needed(existing: bool, count: usize, capacity: usize) {
     let exact = retry_eviction_needed(false, 3, 3);
     assert(exact); // checks retry_eviction_needed_result with check_retry_eviction_needed in retry_schedule::eviction_only_opens_at_enabled_capacity_for_a_missing_key
-    let existing = retry_eviction_needed(true, 3, 3);
-    assert(!existing);
+    let already_present = retry_eviction_needed(true, 3, 3);
+    assert(!already_present);
     let disabled = retry_eviction_needed(false, 0, 0);
     assert(!disabled);
-    let eviction = retry_eviction_needed(tracked, count, capacity);
-    assert(eviction ==> !tracked && 0 < capacity && capacity <= count);
-    assert(!tracked && 0 < capacity && capacity <= count ==> eviction);
+    let eviction = retry_eviction_needed(existing, count, capacity);
+    assert(eviction ==> !existing && 0 < capacity && capacity <= count);
+    assert(!existing && 0 < capacity && capacity <= count ==> eviction);
 }
 
 pub fn check_retry_jitter_budget(base_ns: u128) {

@@ -20,8 +20,8 @@ pub open spec fn retry_base_delay_result(initial_ns: u128, maximum_ns: u128, fac
     &&& (result == maximum_ns || result as int == scaled)
 }
 
-pub open spec fn retry_eviction_needed_result(tracked: bool, count: usize, capacity: usize, result: bool) -> bool {
-    !result <==> tracked || capacity == 0 || count < capacity
+pub open spec fn retry_eviction_needed_result(existing: bool, count: usize, capacity: usize, result: bool) -> bool {
+    !result <==> existing || capacity == 0 || count < capacity
 }
 
 pub open spec fn retry_jitter_budget_result(base_ns: u128, result: u128) -> bool {

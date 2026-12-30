@@ -46,9 +46,9 @@ pub fn retry_base_delay_ns(initial_ns: u128, maximum_ns: u128, factor: u32) -> u
 }
 
 // Rule — Inserting an untracked key needs eviction only when the enabled schedule is full.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_eviction_needed_result(tracked, count, capacity, result)))]
-pub fn retry_eviction_needed(tracked: bool, count: usize, capacity: usize) -> bool {
-    !tracked && capacity > 0 && count >= capacity
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_eviction_needed_result(existing, count, capacity, result)))]
+pub fn retry_eviction_needed(existing: bool, count: usize, capacity: usize) -> bool {
+    !existing && capacity > 0 && count >= capacity
 }
 
 // Rule — Random jitter may add at most a tenth of the base delay and at most one second.
