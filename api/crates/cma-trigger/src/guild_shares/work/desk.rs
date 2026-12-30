@@ -69,9 +69,12 @@ pub enum GuildKeepAnswer {
 /// How held work is given up, as the workspace is told it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum GuildEnding {
-    /// The work is done. `answer` is all the workspace is told of it.
+    /// The work is done. `answer` is all the workspace is told of it in
+    /// words. `values` is what it asked for besides, by name, written as
+    /// it leaves: `None` when the turn gave no set that was taken.
     Done {
         answer: String,
+        values: Option<String>,
     },
     /// Another attempt may do better.
     GivenBack {
@@ -131,6 +134,9 @@ pub enum GuildEndAnswer {
     /// Not taken as done while work that came of this work is open.
     /// Telling it again would not change that either.
     Unfinished,
+    /// Not taken for a value that went with it, or for the lack of one.
+    /// Telling it again would not change that either.
+    Unvalued,
     /// Nothing is known, as for asking.
     Later(Option<Duration>),
 }

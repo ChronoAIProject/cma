@@ -1,8 +1,9 @@
 //! Guild's register of the Agents shared with its workspaces, called as
 //! this service's own account. Paths, bodies and error codes are Guild's
-//! `v1.0.0-draft.6`. An answer counts as Guild's only when it reads as
-//! one: a refusal has to be Guild's own error document, so that a wrong
-//! address or something in front of Guild is never taken for it.
+//! `v1.0.0-draft.6`, and what stood in the way of a call is also read
+//! as `v1.0.0-draft.9` says it. An answer counts as Guild's only when it
+//! reads as one: a refusal has to be Guild's own error document, so that
+//! a wrong address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
 use cma_trigger::guild_shares::{
     work::{
@@ -41,8 +42,8 @@ pub(crate) struct GuildAgentDirectory {
 struct Problem {
     code: String,
     request_id: Option<String>,
-    /// The state that stood in the way, when Guild names one in a word.
-    current: Option<String>,
+    /// Guild says that those who run it have stopped the workspace.
+    stopped: bool,
     limit: Option<String>,
     /// The parts of the request Guild found fault with.
     fields: Vec<String>,
@@ -91,6 +92,18 @@ fn wait(headers: &header::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(seconds.clamp(1, LONGEST_WAIT_SECONDS)))
 }
 
+/// Whether a refusal says that the workspace is stopped. Guild names
+/// what stood in the way under `conflict`, and before `v1.0.0-draft.9`
+/// in the one word `current`, which it still sends beside it for a time.
+/// The older is read only where the newer says nothing of a stop.
+fn stopped(said: &serde_json::Value) -> bool {
+    let newer = said.get("conflict").and_then(|way| way.get("stopped"));
+    match newer.and_then(serde_json::Value::as_bool) {
+        Some(stopped) => stopped,
+        None => said.get("current").and_then(|word| word.as_str()) == Some("stopped"),
+    }
+}
+
 fn problem(status: StatusCode, labelled: Option<&str>, body: &[u8]) -> Option<Problem> {
     let media = labelled?.split(';').next()?.trim();
     if !media.eq_ignore_ascii_case(PROBLEM) || body.len() > MAX_PROBLEM_BYTES {
@@ -109,7 +122,7 @@ fn problem(status: StatusCode, labelled: Option<&str>, body: &[u8]) -> Option<Pr
     Some(Problem {
         code: word("code")?,
         request_id: word("request_id"),
-        current: word("current"),
+        stopped: stopped(&said),
         limit: word("limit"),
         fields: fields
             .filter_map(|error| error.get("field")?.as_str().map(str::to_owned))
@@ -136,9 +149,7 @@ fn passing(status: StatusCode, problem: &Problem) -> bool {
 fn refusal(problem: &Problem) -> GuildListingRefusal {
     let named = |field: &str| problem.fields.iter().any(|named| named == field);
     match problem.code.as_str() {
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildListingRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildListingRefusal::WorkspaceStopped,
         "limit_reached" if problem.limit.as_deref() == Some("agents_per_workspace") => {
             GuildListingRefusal::WorkspaceFull
         }
@@ -443,6 +454,8 @@ impl GuildDirectory for GuildAgentDirectory {
 
 #[path = "desk.rs"]
 mod desk;
+#[path = "values.rs"]
+mod values;
 
 #[cfg(test)]
 #[path = "directory_tests.rs"]

@@ -26,6 +26,8 @@ use std::{
 mod intake;
 #[path = "question_tests.rs"]
 mod question_tests;
+#[path = "runner_values_tests.rs"]
+mod values_tests;
 use crate::guild_shares::work::{GuildQuestionCaller, GuildQuestionReply};
 
 const NOW: &str = "2026-12-25T10:00:00Z";
@@ -222,7 +224,10 @@ impl GuildWorkDesk for Desk {
             format!("{}/{}", used.input, used.output)
         });
         let said = match ending {
-            GuildEnding::Done { answer } => format!("end done {used} {answer}"),
+            GuildEnding::Done { answer, values } => match values {
+                Some(values) => format!("end done {used} {answer} values={values}"),
+                None => format!("end done {used} {answer}"),
+            },
             GuildEnding::GivenBack { why, counts } => {
                 format!("end given_back counts={counts} {why}")
             }

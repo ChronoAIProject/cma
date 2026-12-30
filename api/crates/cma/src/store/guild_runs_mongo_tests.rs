@@ -857,3 +857,6 @@ async fn an_ordinary_run_keeps_the_old_shape_without_a_question() {
     assert_eq!(store.close(&run).await, Ok(true));
     database.drop().await.unwrap();
 }
+
+#[path = "guild_run_values_mongo_tests.rs"]
+mod values;

@@ -64,6 +64,11 @@ struct Record {
     /// How a listed share was said to take work.
     #[serde(default)]
     availability: Option<String>,
+    /// Whether the listing was told as one of an Agent that hands in the
+    /// values a workspace asks for. This version writes none: it tells
+    /// no listing so, and removes this from one it tells.
+    #[serde(default)]
+    values: Option<bool>,
     confirmed: bool,
     #[serde(default)]
     confirmed_at: Option<DateTime>,
@@ -140,6 +145,7 @@ impl Record {
             guild_workspace_id: self.guild_workspace_id,
             agent_ref: self.agent_ref,
             told,
+            told_values: self.values == Some(true),
             confirmed: self.confirmed,
             stale,
             attempts: u32::try_from(self.attempts).ok()?,
@@ -330,7 +336,7 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
                 vec![
                     doc! {"$set":{"told":literal(LISTED),
                     "availability":literal(availability.as_str()),"confirmed":false}},
-                    doc! {"$unset":"expire_at"},
+                    doc! {"$unset":["expire_at","values"]},
                 ]
             }
             // The time it is kept at most runs from the first time it set
@@ -338,7 +344,7 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
             GuildTold::Withdrawn => vec![
                 doc! {"$set":{"told":literal(WITHDRAWN),"confirmed":false,"expire_at":
                 {"$ifNull":["$expire_at",server_in(WITHDRAWAL_KEPT_SECONDS)]}}},
-                doc! {"$unset":["availability","agent_ref"]},
+                doc! {"$unset":["availability","agent_ref","values"]},
             ],
         };
         let written = self.rows.update_one(held, change).await;

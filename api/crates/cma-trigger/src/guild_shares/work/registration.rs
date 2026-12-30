@@ -45,6 +45,10 @@ pub struct GuildRegistration {
     /// Recorded before it is told. `None` is proof that the workspace was
     /// never told anything of the share.
     pub told: Option<GuildTold>,
+    /// What was last set out to be told said that the Agent hands in the
+    /// values a workspace asks for with work. No listing this version
+    /// tells says so.
+    pub told_values: bool,
     /// Whether the workspace has confirmed `told`.
     pub confirmed: bool,
     /// Whether it confirmed longer ago than `REFRESH_SECONDS`.
@@ -240,6 +244,14 @@ pub(super) mod memory {
             }
         }
 
+        /// What a version that lists Agents as handing values in leaves
+        /// on the record of a listing it told so.
+        pub fn told_values(&self, share: &GuildShareId) {
+            if let Some(row) = self.rows.lock().unwrap().get_mut(share.as_str()) {
+                row.record.told_values = true;
+            }
+        }
+
         /// Makes every call fail, or work again.
         pub fn fail(&self, failing: bool) {
             self.failing.store(failing, Ordering::SeqCst);
@@ -290,6 +302,7 @@ pub(super) mod memory {
                     guild_workspace_id: guild_workspace_id.to_owned(),
                     agent_ref: None,
                     told: None,
+                    told_values: false,
                     confirmed: false,
                     stale: false,
                     attempts: 0,
@@ -356,6 +369,7 @@ pub(super) mod memory {
                 row.record.agent_ref = None;
             }
             row.record.told = Some(told.clone());
+            row.record.told_values = false;
             row.record.confirmed = false;
             Ok(true)
         }

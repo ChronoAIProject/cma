@@ -16,6 +16,8 @@ use std::{collections::BTreeMap, num::NonZeroU32};
 
 #[path = "registrar_standing_tests.rs"]
 mod standing;
+#[path = "registrar_values_tests.rs"]
+mod values;
 
 const NOW: &str = "2026-12-25T10:00:00Z";
 const WORKSPACE: &str = "gws_alpha";

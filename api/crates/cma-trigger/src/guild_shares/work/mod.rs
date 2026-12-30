@@ -13,6 +13,7 @@ mod task;
 mod task_parts;
 mod turns;
 mod turns_rows;
+mod values;
 
 pub use desk::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildQuestionReply, GuildScreen,
@@ -62,3 +63,4 @@ pub use task::{
     GuildTaskReply, MAX_ANSWER_CHARS,
 };
 pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};
+pub use values::GuildValues;

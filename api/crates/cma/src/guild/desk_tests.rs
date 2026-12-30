@@ -32,6 +32,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
         },
         hold,
         question: None,
+        values: None,
         ending: None,
         now: 1_800_000_000,
         asked_at: 1_800_000_000,
@@ -210,6 +211,16 @@ async fn each_refusal_to_give_work_is_told_apart() {
             refused(409, "invalid_state", json!({"current": "stopped"})),
             GuildTakeRefusal::WorkspaceStopped,
         ),
+        // The same as Guild says it since `v1.0.0-draft.9`: beside the
+        // older word for a time, and then alone.
+        (
+            refused(409, "invalid_state", stopped_both_ways()),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
         (
             refused(409, "limit_reached", json!({"limit": "runs_per_period"})),
             GuildTakeRefusal::Limit,
@@ -229,6 +240,23 @@ async fn each_refusal_to_give_work_is_told_apart() {
         (
             refused(409, "invalid_state", json!({"current": "erasing"})),
             GuildTakeRefusal::Other,
+        ),
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": {"status": "paused"}, "current": "paused"}),
+            ),
+            GuildTakeRefusal::Other,
+        ),
+        // Work that is not on offer is that, whatever holds it.
+        (
+            refused(
+                409,
+                "not_claimable",
+                json!({"conflict": {"status": "queued", "holds": ["stopped"]}}),
+            ),
+            GuildTakeRefusal::NotOffered,
         ),
         (
             refused(409, "idempotency_conflict", json!({})),
@@ -403,6 +431,7 @@ async fn each_ending_is_told_as_guild_writes_it() {
     let usage = json!({"input_tokens": 1200, "output_tokens": 340, "spend_micros": 0});
     let done = GuildEnding::Done {
         answer: "All three checks pass.".into(),
+        values: None,
     };
     let given_back = GuildEnding::GivenBack {
         why: "The Agent did not get to start this work.",
@@ -468,6 +497,7 @@ async fn each_ending_is_told_as_guild_writes_it() {
     let guild = Guild::answering(vec![reply(200, Some(JSON), json!({"id": ITEM}))]).await;
     let done = GuildEnding::Done {
         answer: "Done.".into(),
+        values: None,
     };
     guild
         .client
@@ -482,6 +512,7 @@ async fn each_ending_is_told_as_guild_writes_it() {
 async fn what_guild_makes_of_an_ending_is_told_apart() {
     let done = GuildEnding::Done {
         answer: "Done.".into(),
+        values: None,
     };
     let seventeen = Some(Duration::from_secs(17));
     for (said, expected) in [
@@ -594,6 +625,7 @@ async fn every_guild_request_names_the_actor_for_its_operation() {
     for ending in [
         GuildEnding::Done {
             answer: "Done".into(),
+            values: None,
         },
         GuildEnding::GivenBack {
             why: "Not started",
@@ -868,3 +900,6 @@ async fn guild_question_briefing_keeps_the_pair_and_recognizes_our_open_ask() {
         .contains("Question: Which build?\nAnswer: Build nine."));
     assert!(!task.text().contains("Ours?"));
 }
+
+#[path = "values_tests.rs"]
+mod values;

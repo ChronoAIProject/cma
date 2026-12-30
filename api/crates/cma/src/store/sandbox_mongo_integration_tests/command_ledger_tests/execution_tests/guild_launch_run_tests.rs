@@ -80,7 +80,7 @@ impl GuildWorkDesk for Desk {
         let fence = run.hold.as_ref().map(|hold| hold.fence);
         let used = used.map(|used| (used.input, used.output));
         let said = match ending {
-            GuildEnding::Done { answer } => {
+            GuildEnding::Done { answer, .. } => {
                 format!("done under {fence:?} using {used:?}: {answer}")
             }
             other => other.kind().to_owned(),

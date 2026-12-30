@@ -116,6 +116,7 @@ async fn a_share_has_one_record_and_one_replica_works_on_it_at_a_time() {
         guild_workspace_id: WORKSPACE.into(),
         agent_ref: None,
         told: None,
+        told_values: false,
         confirmed: false,
         stale: false,
         attempts: 0,
@@ -684,3 +685,6 @@ async fn what_a_workspace_said_changed_is_looked_into_and_not_lost_to_a_round_un
     assert_eq!(row(&database, &id).await.unwrap(), before);
     database.drop().await.unwrap();
 }
+
+#[path = "guild_registration_values_mongo_tests.rs"]
+mod values;

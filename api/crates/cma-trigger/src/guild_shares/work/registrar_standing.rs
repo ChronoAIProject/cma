@@ -62,7 +62,11 @@ impl GuildRegistrar {
             availability: listing.availability,
         };
         let same = claimed.told.as_ref() == Some(&told);
-        let fresh = same && claimed.confirmed && !claimed.stale;
+        // A listing that was told as one of an Agent that hands values
+        // in is not the listing this version tells. It is told again,
+        // and with that the workspace is told nothing of values.
+        let told_so = same && !claimed.told_values;
+        let fresh = told_so && claimed.confirmed && !claimed.stale;
         let mut put_back = false;
         if let Some(agent_ref) = known(claimed) {
             // Something may have changed there, or the workspace is
@@ -82,7 +86,7 @@ impl GuildRegistrar {
             self.rows.settle(claimed, &unchanged).await?;
             return Ok(Told::Nothing);
         }
-        if !same && !self.rows.intend(claimed, &told).await? {
+        if !told_so && !self.rows.intend(claimed, &told).await? {
             return Ok(Told::Nothing);
         }
         let (step, outcome, label) = match self.directory.list(listing).await {
