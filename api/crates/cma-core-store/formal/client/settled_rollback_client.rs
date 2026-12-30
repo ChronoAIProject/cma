@@ -47,9 +47,10 @@ verus! {
         let allowed = receipt_bounds(Some(200), Some(100), Some(7), Some(7), Some(3));
         let too_new = receipt_bounds(Some(200), Some(100), Some(7), Some(8), Some(3));
         let zero_generation = receipt_bounds(Some(200), Some(100), Some(7), Some(7), Some(0));
-        assert(allowed == Some(ReceiptBounds {
+        let expected = Some(ReceiptBounds {
             target_deadline_at_ms: 100, write_fence: 7, origin_fence: 7, generation: 3,
-        }) && too_new.is_none() && zero_generation.is_none()); // checks settled_rollback_receipt_bounds with settled_rollback_client::check_receipt_bounds in settled_rollback::rollback_receipt_keeps_the_exact_fences_and_target_deadline
+        });
+        assert(allowed == expected && too_new.is_none() && zero_generation.is_none()); // checks settled_rollback_receipt_bounds with settled_rollback_client::check_receipt_bounds in settled_rollback::rollback_receipt_keeps_the_exact_fences_and_target_deadline
     }
 
     pub fn check_receipt_marker() {
