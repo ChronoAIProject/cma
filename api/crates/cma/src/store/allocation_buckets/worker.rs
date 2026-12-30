@@ -195,7 +195,10 @@ impl ReportingStore {
                 .map_err(unavailable)?;
             if let Some(cached) = cached {
                 let bucket = DayBucket::read(&cached)?;
-                if bucket.validate_source(state)?
+                let source_matches = bucket.validate_source(state)?;
+                if source_matches
+                    && cached.get_i32("projection_version").ok()
+                        == Some(allocation::PROJECTION_VERSION)
                     && bucket.total().range.to >= range.to
                     && bucket.boundary_prepared(state)
                 {
@@ -216,7 +219,7 @@ impl ReportingStore {
             to: range.from + DAY,
         };
         let events = self
-            .allocation_events(&mut snapshot, &ids, source_range)
+            .allocation_slice_events(&mut snapshot, &ids, source_range)
             .await?;
         result.source_rows = events.values().map(Vec::len).sum();
         let buckets = missing
