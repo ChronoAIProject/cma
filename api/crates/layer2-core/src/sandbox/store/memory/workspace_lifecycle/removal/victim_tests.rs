@@ -551,7 +551,10 @@ async fn memory_removal_writer_restarts_only_canonical_unpinned_custody_at_deadl
         let next_lease = &next.lease;
         assert_eq!(next_lease.op_fence, 2, "{id_form}, {elapsed}, {pinned}");
         assert_eq!(next_lease.owner_member, "replacement");
-        assert_eq!(next.target, target);
+        assert!(
+            next.target == target,
+            "target changed for {id_form}, {elapsed}, {pinned}"
+        );
         if restart {
             assert_eq!(
                 next_lease.op_id,
