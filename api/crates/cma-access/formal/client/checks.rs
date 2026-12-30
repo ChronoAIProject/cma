@@ -243,8 +243,9 @@ pub fn check_observation_recipients(
 pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) {
     let selected = recipient_for_share(share, subject);
     if let Some(link) = &share.link {
-        assert(selected is Unaccepted <==> !(exists |i: int| 0 <= i < link.accepted_subjects@.len()
-            && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@)); // checks share_recipient_fields with check_share_recipient_fields in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+        let ghost accepted = exists |i: int| 0 <= i < link.accepted_subjects@.len()
+            && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@;
+        assert(selected is Unaccepted <==> !accepted); // checks share_recipient_fields with check_share_recipient_fields in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
         if let ShareRecipient::Link { organization } = selected {
             match &link.audience {
                 AgentShareAudience::Organization { organization_id } => {
