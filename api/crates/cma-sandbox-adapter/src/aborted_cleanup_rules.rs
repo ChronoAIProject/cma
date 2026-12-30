@@ -41,10 +41,16 @@ pub fn owner_reference_uid<'a>(
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(owner_reference_matches(owners@[index as int], api_version, kind, name));
-                assert(exists |i: int| 0 <= i < owners@.len()
+                assert forall |i: int| 0 <= i < owners@.len()
                     && owner_reference_matches(#[trigger] owners@[i], api_version, kind, name)
-                    && owners@[i].3@ == uid@
-                    && forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners@[j], api_version, kind, name));
+                    && (forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners@[j], api_version, kind, name))
+                    implies i == index by {
+                    if i < index {
+                        assert(!owner_reference_matches(owners@[i], api_version, kind, name));
+                    } else if index < i {
+                        assert(!owner_reference_matches(owners@[index as int], api_version, kind, name));
+                    }
+                }
             }
             return Some(uid);
         }

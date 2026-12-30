@@ -35,6 +35,18 @@ pub fn check_owner_reference_uid(rows: &[(&str, &str, &str, &str)], version: &st
     owners.push(("version", "Sandbox", "member", ""));
     owners.push(("version", "Sandbox", "member", "first"));
     owners.push(("version", "Sandbox", "member", "second"));
+    proof {
+        assert(owners@.len() == 6);
+        assert(owners@[4].0@ == "version"@ && owners@[4].1@ == "Sandbox"@
+            && owners@[4].2@ == "member"@ && owners@[4].3@ == "first"@);
+        assert forall |i: int| 0 <= i < 4 implies {
+            let row = #[trigger] owners@[i];
+            row.0@ != "version"@ || row.1@ != "Sandbox"@
+                || row.2@ != "member"@ || row.3@.len() == 0
+        } by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+    }
     let first = owner_reference_uid(&owners, "version", "Sandbox", "member");
     assert(first.is_some() && first->Some_0@ == "first"@); // checks owner_reference_uid_rule with check_owner_reference_uid in aborted_cleanup_takes_first_exact_nonempty_owner_uid
     let absent = owner_reference_uid(&owners, "version", "Sandbox", "missing");

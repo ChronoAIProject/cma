@@ -1,10 +1,7 @@
 --- a/src/aborted_cleanup_rules_spec.rs
 +++ b/src/aborted_cleanup_rules_spec.rs
-@@ -26,6 +26,5 @@
-         Some(uid) => exists |i: int| 0 <= i < owners.len()
-             && owner_reference_matches(#[trigger] owners[i], version, kind, name)
--            && owners[i].3@ == uid@
--            && forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners[j], version, kind, name),
-+            && owners[i].3@ == uid@,
-     }
+@@ -28,3 +28,3 @@
+             && (forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners[j], version, kind, name))
+-            ==> result.is_some() && result->Some_0@ == owners[i].3@
++            ==> result.is_some()
  }

@@ -1,9 +1,7 @@
 --- a/src/aborted_cleanup_rules.rs
 +++ b/src/aborted_cleanup_rules.rs
-@@ -17,5 +17,5 @@
-     match retained {
+@@ -18,3 +18,3 @@
          Some(existing) if existing != observed => CheckpointUid::Conflict,
 -        Some(_) => CheckpointUid::Keep,
 +        Some(_) => CheckpointUid::Conflict,
          None => CheckpointUid::Record(observed),
-     }
