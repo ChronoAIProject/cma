@@ -71,7 +71,7 @@ fn github_recorded_assessment_accepts_only_evidence_for_the_requested_id() {
 
     let assess = github_recorded_scope_assessment;
     assert_eq!(
-        assess(b"bad/id", GitHubRecordedScopeEvidence::Satisfied("bad/id")),
+        assess("bad/id", GitHubRecordedScopeEvidence::Satisfied("bad/id")),
         None
     );
     for (evidence, expected) in [
@@ -90,6 +90,6 @@ fn github_recorded_assessment_accepts_only_evidence_for_the_requested_id() {
             Insufficient,
         ),
     ] {
-        assert_eq!(assess(b"selected", evidence), Some(expected));
+        assert_eq!(assess("selected", evidence), Some(expected));
     }
 }
