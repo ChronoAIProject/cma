@@ -1,7 +1,6 @@
 use cma_operation_runner::ownership::*;
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody::{NeverSent, PossiblyDelivered, ReceiverObserved};
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
-use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
 verus! {

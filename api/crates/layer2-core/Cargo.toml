@@ -12390,6 +12390,7 @@ items = [
     "admission::PendingHomesReconciliation::previous_pending_launch_homes",
     "agent_ownership",
     "agent_ownership::Authority",
+    "agent_ownership::Authority::active_work_count",
     "agent_ownership::Authority::begin_retirement",
     "agent_ownership::Authority::can_start_prompt",
     "agent_ownership::Authority::established_deadline",
