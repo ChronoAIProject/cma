@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::{corrupt, projection_output, Head};
 
 pub mod header;
+pub mod key;
 pub mod record;
+
+use key::{KeySource, KeyValue};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,20 +134,19 @@ pub fn read_evidence(
     Ok(evidence.record)
 }
 
-// formal: open — Match the retained domain record and check consistency of its stored seek fields. | Output and turn validators and exact record kind/key selection still need a joined rule. Legacy sequence checks use agent_log_segments::evidence::record::writer_evidence_position_rule.
+// formal: open — Match the retained domain record and check consistency of its stored seek fields. | The output and turn validators still need a joined rule. Legacy positions and kind/key comparisons use verified rules.
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
     if projection_output::validate(evidence, through)? {
         return Ok(());
     }
-    let (kind, key, valid) = match &evidence.record {
+    let (source, valid) = match &evidence.record {
         EvidenceRecord::TurnOutput { .. }
         | EvidenceRecord::OutputChange { .. }
         | EvidenceRecord::ToolOutput { .. } => return Err(corrupt()),
         EvidenceRecord::Turn { facts } => (
-            "turn",
-            facts.turn_sequence.to_string(),
+            KeySource::Turn(facts.turn_sequence),
             facts.validate(through).is_ok(),
         ),
         EvidenceRecord::Message {
@@ -152,8 +154,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             turn_sequence,
             role,
         } => (
-            "message",
-            sequence.to_string(),
+            KeySource::Message(*sequence),
             position_allowed(
                 LegacyPosition::Message {
                     sequence: *sequence,
@@ -167,8 +168,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             sequence,
             consumed_by,
         } => (
-            "queued",
-            sequence.to_string(),
+            KeySource::Queued(*sequence),
             position_allowed(
                 LegacyPosition::Queued {
                     sequence: *sequence,
@@ -183,8 +183,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             turn_sequence,
             epoch,
         } => (
-            "approval",
-            approval_id.clone(),
+            KeySource::Approval(approval_id.clone()),
             position_allowed(
                 LegacyPosition::Approval {
                     epoch: *epoch,
@@ -198,8 +197,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             operation_sequence,
             sequence,
         } => (
-            "operation",
-            operation_sequence.to_string(),
+            KeySource::Operation(*operation_sequence),
             position_allowed(
                 LegacyPosition::Operation {
                     origin: *operation_sequence,
@@ -209,7 +207,8 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
             ),
         ),
     };
-    if !valid || kind != evidence.kind || key != evidence.entity_key {
+    let (kind, key) = rendered_key(source);
+    if !valid || !key::agrees((&evidence.kind, &evidence.entity_key), (kind, &key)) {
         return Err(corrupt());
     }
     Ok(())
@@ -217,13 +216,12 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
 
 /// Planning is shared with bootstrap/rebuild; only the later gated publication
 /// transaction may persist these rows for an activated Agent.
-// formal: blocked — Select the legacy BSON tag and project the original domain change into the evidence row.
+// formal: core — Write the legacy evidence row. | Retained BSON record and Serde | Use the original payload and the verified kind and key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
 pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
     use AgentLogEvidenceChange as Change;
-    let (kind, key, record) = match change {
+    let (source, record) = match change {
         Change::Turn(facts) => (
-            "turn",
-            facts.turn_sequence.to_string(),
+            KeySource::Turn(facts.turn_sequence),
             EvidenceRecord::Turn { facts },
         ),
         Change::Message {
@@ -231,8 +229,7 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
             turn_sequence,
             role,
         } => (
-            "message",
-            sequence.to_string(),
+            KeySource::Message(sequence),
             EvidenceRecord::Message {
                 sequence,
                 turn_sequence,
@@ -243,8 +240,7 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
             sequence,
             consumed_by,
         } => (
-            "queued",
-            sequence.to_string(),
+            KeySource::Queued(sequence),
             EvidenceRecord::Queued {
                 sequence,
                 consumed_by,
@@ -256,8 +252,7 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
             turn_sequence,
             epoch,
         } => (
-            "approval",
-            approval_id.clone(),
+            KeySource::Approval(approval_id.clone()),
             EvidenceRecord::Approval {
                 approval_id,
                 request_sequence,
@@ -269,14 +264,14 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
             operation_sequence,
             sequence,
         } => (
-            "operation",
-            operation_sequence.to_string(),
+            KeySource::Operation(operation_sequence),
             EvidenceRecord::Operation {
                 operation_sequence,
                 sequence,
             },
         ),
     };
+    let (kind, key) = rendered_key(source);
     let evidence = Evidence {
         id: identity(head, kind, &key),
         format_version: 1,
@@ -292,4 +287,14 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
         change_ordinal: None,
     };
     bson::serialize_to_document(&evidence).map_err(|_| corrupt())
+}
+
+// formal: core — Format the original numeric coordinate or carry the original text. | Rust formatter | Render only the selected key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
+fn rendered_key(source: KeySource<String>) -> (&'static str, String) {
+    let (kind, key) = key::project(source);
+    let key = match key {
+        KeyValue::Sequence(number) => number.to_string(),
+        KeyValue::Text(text) => text,
+    };
+    (kind, key)
 }

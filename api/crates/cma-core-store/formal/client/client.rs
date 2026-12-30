@@ -685,3 +685,5 @@ mod writer_evidence_record_client;
 mod settlement_readback_client;
 
 mod restart_ready_custody_client;
+
+mod writer_evidence_key_client;

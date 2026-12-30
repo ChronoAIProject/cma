@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/key.rs
++++ b/src/agent_log_segments/evidence/key.rs
+@@ -38,3 +38,3 @@
+ pub fn agrees(stored: (&str, &str), expected: (&str, &str)) -> bool {
+-    stored.0 == expected.0 && stored.1 == expected.1
++    stored.0 == expected.0
+ }
