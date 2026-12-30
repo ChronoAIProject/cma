@@ -41,3 +41,59 @@ fn runtime_generation_rejects_overlapping_or_unowned_reservations() {
     runtime.provision_generation = None;
     assert!(allows(Some(&runtime), 0, None, None));
 }
+
+#[test]
+fn adoption_preserves_replay_and_requires_exact_binding_before_update() {
+    use cma_sandbox_domain::runtime_generation_validation::{
+        plan_runtime_adoption, RuntimeAdoptionPlan,
+    };
+    let observed = RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: None,
+        bound_at: "original".into(),
+    };
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &observed, 3, Some(1), 5, 7),
+        RuntimeAdoptionPlan::Update {
+            generation_high_water: 5,
+            next_revision: 8
+        }
+    );
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &observed, 3, Some(1), 2, 7),
+        RuntimeAdoptionPlan::Update {
+            generation_high_water: 3,
+            next_revision: 8
+        }
+    );
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &observed, 3, Some(1), 2, u64::MAX),
+        RuntimeAdoptionPlan::Refuse
+    );
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &observed, 0, Some(1), 2, 7),
+        RuntimeAdoptionPlan::Refuse
+    );
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &observed, 3, None, 2, 7),
+        RuntimeAdoptionPlan::Refuse
+    );
+    let mut changed = observed.clone();
+    changed.bound_at.push('x');
+    assert_eq!(
+        plan_runtime_adoption(Some(&observed), &changed, 3, Some(1), 2, 7),
+        RuntimeAdoptionPlan::Refuse
+    );
+    changed = observed.clone();
+    changed.provision_generation = Some(3);
+    assert_eq!(
+        plan_runtime_adoption(Some(&changed), &changed, 3, Some(1), 2, u64::MAX),
+        RuntimeAdoptionPlan::Replay
+    );
+    assert_eq!(
+        plan_runtime_adoption(Some(&changed), &changed, 4, Some(1), 2, 7),
+        RuntimeAdoptionPlan::Refuse
+    );
+}

@@ -37,3 +37,49 @@ pub fn runtime_generation_record_allowed(
         MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
     ) && observed.id == reservation.operation_id.as_str()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeAdoptionPlan {
+    Refuse,
+    Replay,
+    Update {
+        generation_high_water: u64,
+        next_revision: u64,
+    },
+}
+
+/// Plan an ordinary first-generation observation for the complete retained binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_adoption_rule(current, expected, generation, observed_at, high_water, revision, result)))]
+pub fn plan_runtime_adoption(
+    current: Option<&RuntimeBinding>,
+    expected: &RuntimeBinding,
+    generation: u64,
+    observed_at: Option<u64>,
+    high_water: u64,
+    revision: u64,
+) -> RuntimeAdoptionPlan {
+    let Some(current) = current else {
+        return RuntimeAdoptionPlan::Refuse;
+    };
+    if generation == 0
+        || !crate::runtime_binding::same_runtime_binding(current, expected)
+        || observed_at.is_none()
+    {
+        return RuntimeAdoptionPlan::Refuse;
+    }
+    if let Some(known) = expected.provision_generation {
+        return if known == generation {
+            RuntimeAdoptionPlan::Replay
+        } else {
+            RuntimeAdoptionPlan::Refuse
+        };
+    }
+    match revision.checked_add(1) {
+        Some(next_revision) => RuntimeAdoptionPlan::Update {
+            generation_high_water: high_water.max(generation),
+            next_revision,
+        },
+        None => RuntimeAdoptionPlan::Refuse,
+    }
+}

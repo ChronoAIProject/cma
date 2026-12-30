@@ -72,6 +72,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 
     /// Record a provider-observed generation only after exact binding adoption.
+    // formal: open — Prove candidate validation and publication after the exact adoption write plan.
     pub fn record_adopted_runtime_generation(
         &mut self,
         expected_runtime: &RuntimeBinding,
@@ -79,29 +80,30 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if generation == 0
-            || self.runtime.as_ref() != Some(expected_runtime)
-            || cma_types::seconds_from_rfc3339(&at).is_none()
-            || expected_runtime
-                .provision_generation
-                .is_some_and(|known| known != generation)
-        {
-            return Err(invalid_generation());
-        }
-        if expected_runtime.provision_generation == Some(generation) {
-            return Ok(());
-        }
+        use crate::runtime_generation_validation::{plan_runtime_adoption, RuntimeAdoptionPlan};
+        let plan = plan_runtime_adoption(
+            self.runtime.as_ref(),
+            expected_runtime,
+            generation,
+            cma_types::seconds_from_rfc3339(&at),
+            self.lifecycle.runtime_generation_high_water,
+            self.revision,
+        );
+        let (generation_high_water, next_revision) = match plan {
+            RuntimeAdoptionPlan::Replay => return Ok(()),
+            RuntimeAdoptionPlan::Refuse => return Err(invalid_generation()),
+            RuntimeAdoptionPlan::Update {
+                generation_high_water,
+                next_revision,
+            } => (generation_high_water, next_revision),
+        };
         let mut next = self.clone();
         next.runtime
             .as_mut()
             .ok_or_else(invalid_generation)?
             .provision_generation = Some(generation);
-        next.lifecycle.runtime_generation_high_water =
-            next.lifecycle.runtime_generation_high_water.max(generation);
-        next.revision = next
-            .revision
-            .checked_add(1)
-            .ok_or_else(invalid_generation)?;
+        next.lifecycle.runtime_generation_high_water = generation_high_water;
+        next.revision = next_revision;
         next.updated_at = at;
         next.validate()?;
         *self = next;
