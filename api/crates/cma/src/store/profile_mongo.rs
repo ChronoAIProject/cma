@@ -1,11 +1,11 @@
 //! MongoDB collections and initialization for profile drafts and revisions.
 
+use cma_platform::profiles::index_plan::profile_collection_indexes;
 use layer2_core::StoreError;
 use mongodb::{bson::Document, Client, Collection};
 
 use super::{
     durability::majority_collection,
-    profiles::index_plan::profile_collection_indexes,
     sandbox_mongo::{
         AGENT_PROFILES, AGENT_PROFILE_REVISIONS, SANDBOX_PROFILES, SANDBOX_PROFILE_REVISIONS,
         WORKSPACE_PROFILES, WORKSPACE_PROFILE_REVISIONS,

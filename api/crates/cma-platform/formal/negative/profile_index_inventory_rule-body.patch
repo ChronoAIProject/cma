@@ -1,0 +1,7 @@
+--- a/src/profiles/index_plan.rs
++++ b/src/profiles/index_plan.rs
+@@ -43,3 +43,3 @@
+         (SANDBOX_PROFILES, Aggregate),
+-        (SANDBOX_PROFILE_REVISIONS, Revision),
++        (SANDBOX_PROFILE_REVISIONS, Aggregate),
+     ]

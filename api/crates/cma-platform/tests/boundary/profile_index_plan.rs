@@ -1,4 +1,4 @@
-use super::profile_collection_indexes;
+use cma_platform::profiles::index_plan::profile_collection_indexes;
 
 #[test]
 fn startup_profile_indexes_cover_each_collection_in_order() {

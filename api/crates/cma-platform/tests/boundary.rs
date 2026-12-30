@@ -1446,6 +1446,9 @@ mod profile_publication_write;
 #[path = "boundary/profile_page_reads.rs"]
 mod profile_page_reads;
 
+#[path = "boundary/profile_index_plan.rs"]
+mod profile_index_plan;
+
 #[path = "boundary/profile_indexes.rs"]
 mod profile_indexes;
 

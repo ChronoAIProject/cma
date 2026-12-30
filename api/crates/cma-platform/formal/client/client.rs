@@ -8,6 +8,7 @@ use cma_platform::profile_authoring::skills::{
     release_key as catalogue_release_key, valid_skill_id,
 };
 use cma_platform::rules::*;
+use cma_platform::profiles::index_plan::profile_index_targets;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -1948,6 +1949,17 @@ pub fn check_profile_query_fields(
             assert(profile_query_pair_matches(fields@[index as int]));
         }
     }
+}
+
+pub fn check_profile_index_inventory() {
+    let targets = profile_index_targets();
+    assert(targets@[5].1 is Revision); // checks profile_index_inventory_rule with check_profile_index_inventory in profile_index_plan::startup_profile_indexes_cover_each_collection_in_order
+    assert(targets@[5].0@ == "sandbox_profile_revisions"@);
+    assert(targets@[0].0@ == "agent_profiles"@ && targets@[0].1 is Aggregate);
+    assert(targets@[1].0@ == "agent_profile_revisions"@ && targets@[1].1 is Revision);
+    assert(targets@[2].0@ == "workspace_profiles"@ && targets@[2].1 is Aggregate);
+    assert(targets@[3].0@ == "workspace_profile_revisions"@ && targets@[3].1 is Revision);
+    assert(targets@[4].0@ == "sandbox_profiles"@ && targets@[4].1 is Aggregate);
 }
 
 pub fn check_initial_profile_write(

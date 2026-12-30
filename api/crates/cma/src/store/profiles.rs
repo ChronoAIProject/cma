@@ -18,8 +18,6 @@ use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) mod index_plan;
-
 pub(super) async fn retire_profile(
     collection: &Collection<Document>,
     id: &str,
