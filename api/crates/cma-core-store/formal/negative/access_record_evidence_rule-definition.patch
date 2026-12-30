@@ -1,7 +1,6 @@
 --- a/src/agent_access_requests/validation_spec.rs
 +++ b/src/agent_access_requests/validation_spec.rs
-@@ -21,3 +21,3 @@
-                 None => true,
--                Some(runtime) => runtime_identity(runtime) == runtime_identity(hot.runtime),
-+                Some(_) => true,
-             },
+@@ -51,3 +51,2 @@
+     &&& (valid ==> result == accepted)
+-    &&& (!valid ==> result == Err(()))
+ }

@@ -670,6 +670,8 @@ fn access_request_approval_validates_exact_scope() {
         (vec!["github", "github"], 64, Err(AgentAccessError::Invalid)),
         (vec!["github"], 63, Err(AgentAccessError::Invalid)),
         (vec!["github"], 65, Err(AgentAccessError::Invalid)),
+        (vec!["a.b", "github"], 64, Err(AgentAccessError::Invalid)),
+        (vec!["", "github"], 64, Err(AgentAccessError::Invalid)),
     ] {
         record.decision = Some(AgentAccessDecision::Approved {
             command_key_hash: "a".repeat(width),

@@ -5,7 +5,7 @@ pub open spec fn runtime_identity(runtime: RuntimeIdentity) -> (Option<Seq<char>
         runtime.id@, runtime.version@, runtime.generation, runtime.bound_at@)
 }
 
-pub open spec fn access_record_evidence_rule(e: &RecordEvidence, valid: bool) -> bool {
+pub open spec fn valid_record_evidence(e: &RecordEvidence, decision: DecisionKind) -> bool {
     let in_hot_path = e.hot.is_some();
     let runtime_delivered = e.delivered_runtime.is_some();
     let prerequisites = PhaseEvidence {
@@ -23,11 +23,11 @@ pub open spec fn access_record_evidence_rule(e: &RecordEvidence, valid: bool) ->
             },
         }),
     };
-    valid <==> {
+    {
         &&& record_checks::record_revision_matches(e.revision, true)
         &&& record_checks::stored_identity_matches(e.id, e.calculated_id, e.retry_of, true)
         &&& record_checks::header_evidence_matches(e.header, e.conversation@, (e.created, e.updated), true)
-        &&& phase::decision_fits_phase(e.phase, e.decision, e.approval_time, true)
+        &&& phase::decision_fits_phase(e.phase, decision, e.approval_time, true)
         &&& phase::record_lease_fits(e.id, e.phase, e.lease, true)
         &&& phase::evidence_fits_phase(e.phase, prerequisites, true)
         &&& record_checks::delivered_runtime_matches(e.delivered_generation, runtime_delivered, true)
@@ -41,6 +41,17 @@ pub open spec fn access_record_evidence_rule(e: &RecordEvidence, valid: bool) ->
     }
 }
 
+pub open spec fn access_record_evidence_rule<A>(e: &RecordEvidence, decision: RequestDecision<A>, result: Result<Option<A>, ()>) -> bool {
+    let (kind, accepted) = match decision {
+        RequestDecision::Undecided => (DecisionKind::None, Ok(None)),
+        RequestDecision::Approved(approval) => (DecisionKind::Approved, Ok(Some(approval))),
+        RequestDecision::Denied => (DecisionKind::Denied, Ok(None)),
+    };
+    let valid = valid_record_evidence(e, kind);
+    &&& (valid ==> result == accepted)
+    &&& (!valid ==> result == Err(()))
+}
+
 pub open spec fn connection_byte(byte: u8) -> bool {
     65 <= byte <= 90 || 97 <= byte <= 122 || 48 <= byte <= 57 || byte == 45 || byte == 95
 }
@@ -51,7 +62,7 @@ pub open spec fn access_connection_id_rule(id: Seq<u8>, valid: bool) -> bool {
 }
 
 pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: Seq<&str>, sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
-    valid <==> {
+    let valid_scope = {
         &&& (connection.is_some() ==> {
             let selected = connection.unwrap();
             &&& (exists |index: int| 0 <= index < services.len()
@@ -59,7 +70,13 @@ pub open spec fn access_connection_scope_rule(connection: Option<Connection>, se
             &&& access_connection_id_rule(selected.id@, true)
         })
         &&& record_checks::connection_binding_identity(sandbox, scope, connection.is_some(), binding, true)
-    }
+    };
+    &&& (valid_scope ==> valid)
+    &&& (valid ==> valid_scope)
+}
+
+pub open spec fn approved_name_is_valid(service: &str) -> bool {
+    access_connection_id_rule(vstd::utf8::encode_utf8(service@), true)
 }
 
 pub open spec fn approved_in_order(services: Seq<&str>, index: int) -> bool {
@@ -72,12 +89,16 @@ pub open spec fn access_approval_order_rule(services: Seq<&str>, valid: bool) ->
 }
 
 pub open spec fn access_approval_evidence_rule(approval: &Approval, proposed: Seq<&str>, approved: Seq<&str>, valid: bool) -> bool {
-    valid <==> {
+    let valid_approval = {
+        &&& 1 <= approved.len() <= 32
+        &&& forall |i: int| 0 <= i < approved.len() ==> #[trigger] approved_name_is_valid(approved[i])
         &&& approval.key_bytes == 64
         &&& owner_authority::owner_authority_matches(approval.policy, approval.grant, approval.replay, approval.authority@, true)
         &&& collections::approval_retains_proposed_services(proposed, approved, true)
         &&& access_approval_order_rule(approved, true)
-    }
+    };
+    &&& (valid_approval ==> valid)
+    &&& (valid ==> valid_approval)
 }
 
 }

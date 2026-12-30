@@ -22,7 +22,7 @@ pub mod validation;
 pub mod worker;
 pub mod worker_rules;
 pub use phase::AgentAccessPhase;
-use phase::{delivered_generation, DecisionKind, LeaseObservation};
+use phase::{delivered_generation, LeaseObservation};
 
 impl AgentAccessPhase {
     // formal: core — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::phase::AgentAccessPhase::select_status
@@ -248,7 +248,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: core — Validate stored identity, phase, lease, notification, runtime and approval. | legacy record values and canonical digest | Project original typed values and preserve fallible proposal and digest order. | agent_access_requests::validation::record_is_valid
+    // formal: core — Validate stored identity, phase, lease, notification, runtime and approval. | legacy record values and canonical digest | Project original typed values and preserve fallible proposal and digest order. | agent_access_requests::validation::record_validation
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
@@ -270,71 +270,80 @@ impl AgentAccessRecord {
                 .collect::<Vec<_>>();
             (intent, previous)
         });
-        if !validation::record_is_valid(validation::RecordEvidence {
-            id: &self.id,
-            revision: self.revision,
-            calculated_id: &calculated_id,
-            retry_of,
-            header: record_checks::HeaderIdentity {
-                body_digest: &self.body_sha256,
-                expected_digest: &expected_digest,
-                agent: identity.agent_id.as_str(),
-                creation_agent: identity.creation.agent_id.as_str(),
-                sandbox: identity.sandbox_id.as_str(),
-                creation_sandbox: identity.creation.sandbox_id.as_str(),
-            },
-            conversation: identity.conversation.as_bytes(),
-            created: &self.created_at,
-            updated: &self.updated_at,
-            phase: self.phase,
-            decision: match self.decision {
-                None => DecisionKind::None,
-                Some(AgentAccessDecision::Approved { .. }) => DecisionKind::Approved,
-                Some(AgentAccessDecision::Denied { .. }) => DecisionKind::Denied,
-            },
-            approval_time: self.approved_at.is_some(),
-            lease: self.lease.as_ref().map(|lease| LeaseObservation {
-                request_id: &lease.id,
-                token: &lease.token,
-                holder: &lease.holder,
-                expires_at: lease.expires_at,
-            }),
-            fence: progress.sandbox_operation_fence,
-            hot: progress
-                .hot_update
-                .as_ref()
-                .map(|hot| validation::HotUpdate {
-                    authority: hot.lifecycle_next_authority,
-                    runtime: runtime_identity(&hot.runtime),
+        let decision = match &self.decision {
+            None => validation::RequestDecision::Undecided,
+            Some(AgentAccessDecision::Denied { .. }) => validation::RequestDecision::Denied,
+            Some(AgentAccessDecision::Approved {
+                services,
+                authorization,
+                command_key_hash,
+                connection,
+                connection_binding,
+            }) => validation::RequestDecision::Approved((
+                services,
+                authorization,
+                command_key_hash,
+                connection,
+                connection_binding,
+            )),
+        };
+        let approval = validation::record_validation(
+            validation::RecordEvidence {
+                id: &self.id,
+                revision: self.revision,
+                calculated_id: &calculated_id,
+                retry_of,
+                header: record_checks::HeaderIdentity {
+                    body_digest: &self.body_sha256,
+                    expected_digest: &expected_digest,
+                    agent: identity.agent_id.as_str(),
+                    creation_agent: identity.creation.agent_id.as_str(),
+                    sandbox: identity.sandbox_id.as_str(),
+                    creation_sandbox: identity.creation.sandbox_id.as_str(),
+                },
+                conversation: identity.conversation.as_bytes(),
+                created: &self.created_at,
+                updated: &self.updated_at,
+                phase: self.phase,
+                approval_time: self.approved_at.is_some(),
+                lease: self.lease.as_ref().map(|lease| LeaseObservation {
+                    request_id: &lease.id,
+                    token: &lease.token,
+                    holder: &lease.holder,
+                    expires_at: lease.expires_at,
                 }),
-            pause: progress.pause_operation_id.is_some(),
-            grant: progress.grant_generation_floor.is_some(),
-            revive: progress.revive_operation_id.is_some(),
-            credential: progress.delivered_credential.is_some(),
-            delivered_runtime: progress.delivered_runtime.as_ref().map(runtime_identity),
-            delivered_generation: progress.delivered_conversation_generation,
-            command: progress
-                .notification_command_id
-                .as_ref()
-                .map(AgentCommandId::as_str),
-            notification: notification.as_ref().map(|(intent, previous)| {
-                validation::Notification {
-                    attempt: intent.attempt,
-                    revision: intent.agent_revision,
-                    turn: intent.target_turn,
-                    previous,
-                }
-            }),
-        }) {
-            return Err(AgentAccessError::Invalid);
-        }
-        if let Some(AgentAccessDecision::Approved {
-            services,
-            authorization,
-            command_key_hash,
-            connection,
-            connection_binding,
-        }) = &self.decision
+                fence: progress.sandbox_operation_fence,
+                hot: progress
+                    .hot_update
+                    .as_ref()
+                    .map(|hot| validation::HotUpdate {
+                        authority: hot.lifecycle_next_authority,
+                        runtime: runtime_identity(&hot.runtime),
+                    }),
+                pause: progress.pause_operation_id.is_some(),
+                grant: progress.grant_generation_floor.is_some(),
+                revive: progress.revive_operation_id.is_some(),
+                credential: progress.delivered_credential.is_some(),
+                delivered_runtime: progress.delivered_runtime.as_ref().map(runtime_identity),
+                delivered_generation: progress.delivered_conversation_generation,
+                command: progress
+                    .notification_command_id
+                    .as_ref()
+                    .map(AgentCommandId::as_str),
+                notification: notification.as_ref().map(|(intent, previous)| {
+                    validation::Notification {
+                        attempt: intent.attempt,
+                        revision: intent.agent_revision,
+                        turn: intent.target_turn,
+                        previous,
+                    }
+                }),
+            },
+            decision,
+        )
+        .map_err(|()| AgentAccessError::Invalid)?;
+        if let Some((services, authorization, command_key_hash, connection, connection_binding)) =
+            approval
         {
             let approved = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
             if !validation::connection_scope_is_valid(
@@ -351,8 +360,6 @@ impl AgentAccessRecord {
             ) {
                 return Err(AgentAccessError::Invalid);
             }
-            let service_names = services.iter().map(ToString::to_string).collect::<Vec<_>>();
-            layer2_core::sandbox::agent_access::validate_access_services(&service_names)?;
             let proposed = self
                 .proposal
                 .services

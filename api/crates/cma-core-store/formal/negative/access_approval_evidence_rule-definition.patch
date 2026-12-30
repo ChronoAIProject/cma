@@ -1,6 +1,6 @@
 --- a/src/agent_access_requests/validation_spec.rs
 +++ b/src/agent_access_requests/validation_spec.rs
-@@ -75,3 +75,2 @@
-     valid <==> {
--        &&& approval.key_bytes == 64
-         &&& owner_authority::owner_authority_matches(approval.policy, approval.grant, approval.replay, approval.authority@, true)
+@@ -100,3 +100,2 @@
+     &&& (valid_approval ==> valid)
+-    &&& (valid ==> valid_approval)
+ }

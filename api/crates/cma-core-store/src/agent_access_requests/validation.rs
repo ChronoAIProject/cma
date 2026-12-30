@@ -48,7 +48,6 @@ pub struct RecordEvidence<'a> {
     pub created: &'a str,
     pub updated: &'a str,
     pub phase: AgentAccessPhase,
-    pub decision: DecisionKind,
     pub approval_time: bool,
     pub lease: Option<LeaseObservation<'a>>,
     pub fence: Option<u64>,
@@ -63,12 +62,27 @@ pub struct RecordEvidence<'a> {
     pub notification: Option<Notification<'a>>,
 }
 
-// Rule — Accept a record only when its identity, phase, lease and conditional progress agree.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_record_evidence_rule(&evidence, valid)))]
-pub fn record_is_valid(evidence: RecordEvidence<'_>) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RequestDecision<A> {
+    Undecided,
+    Approved(A),
+    Denied,
+}
+
+// Rule — Refuse inconsistent evidence and take the exact approved payload only from a valid approved record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures access_record_evidence_rule(&evidence, decision, result)))]
+pub fn record_validation<A>(
+    evidence: RecordEvidence<'_>,
+    decision: RequestDecision<A>,
+) -> Result<Option<A>, ()> {
+    let decision_kind = match &decision {
+        RequestDecision::Undecided => DecisionKind::None,
+        RequestDecision::Approved(_) => DecisionKind::Approved,
+        RequestDecision::Denied => DecisionKind::Denied,
+    };
     let has_hot = evidence.hot.is_some();
     let has_runtime = evidence.delivered_runtime.is_some();
-    record_checks::record_revision_is_valid(evidence.revision)
+    let valid = record_checks::record_revision_is_valid(evidence.revision)
         && record_checks::stored_identity_is_valid(
             evidence.id,
             evidence.calculated_id,
@@ -79,7 +93,7 @@ pub fn record_is_valid(evidence: RecordEvidence<'_>) -> bool {
             evidence.conversation,
             (evidence.created, evidence.updated),
         )
-        && phase::decision_is_valid(evidence.phase, evidence.decision, evidence.approval_time)
+        && phase::decision_is_valid(evidence.phase, decision_kind, evidence.approval_time)
         && phase::record_lease_is_valid(evidence.id, evidence.phase, evidence.lease)
         && phase::evidence_is_valid(
             evidence.phase,
@@ -135,7 +149,14 @@ pub fn record_is_valid(evidence: RecordEvidence<'_>) -> bool {
                     },
                 }),
             },
-        )
+        );
+    if !valid {
+        return Err(());
+    }
+    match decision {
+        RequestDecision::Approved(payload) => Ok(Some(payload)),
+        RequestDecision::Undecided | RequestDecision::Denied => Ok(None),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -200,6 +221,39 @@ pub struct Approval<'a> {
 // Rule — Approval retains all requested services in a strictly ascending scope and holds direct owner authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_approval_evidence_rule(&approval, proposed@, approved@, valid)))]
 pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[&str]) -> bool {
+    if approved.is_empty() || approved.len() > 32 {
+        return false;
+    }
+    let mut service_bytes = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= approved.len(), service_bytes.len() == index,
+            1 <= approved.len() <= 32,
+            forall |i: int| 0 <= i < index
+                ==> #[trigger] service_bytes@[i]@ == vstd::utf8::encode_utf8(approved@[i]@),
+            forall |i: int| 0 <= i < index ==> #[trigger] approved_name_is_valid(approved@[i]),
+        decreases approved.len() - index
+    ))]
+    while index < approved.len() {
+        let service = approved[index];
+        let name = service.as_bytes();
+        if name.is_empty() || name.len() > 128 || !name.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == connection_byte(*byte)))]
+            |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_'),
+        ) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!approved_name_is_valid(approved@[index as int]));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(approved_name_is_valid(approved@[index as int]));
+        }
+        service_bytes.push(name);
+        index += 1;
+    }
     if !collections::approval_key_hash_is_valid(approval.key_bytes)
         || !owner_authority::owner_authority_allows(
             approval.policy,
@@ -210,18 +264,6 @@ pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[
         || !collections::approved_services_cover(proposed, approved)
     {
         return false;
-    }
-    let mut service_bytes = Vec::new();
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= approved.len(), service_bytes.len() == index,
-            forall |i: int| 0 <= i < index
-                ==> #[trigger] service_bytes@[i]@ == vstd::utf8::encode_utf8(approved@[i]@),
-        decreases approved.len() - index
-    ))]
-    while index < approved.len() {
-        service_bytes.push(approved[index].as_bytes());
-        index += 1;
     }
     let sorted = collections::approved_services_are_sorted(&service_bytes);
     #[cfg(verus_keep_ghost)]
