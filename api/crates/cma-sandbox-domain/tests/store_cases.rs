@@ -607,3 +607,58 @@ fn activity_source_and_watermark_boundaries() {
     assert!(activity_watermark_preserved(10, u32::MAX, 11, 0));
     assert!(!activity_watermark_preserved(11, 0, 10, u32::MAX));
 }
+
+#[test]
+fn session_dimensions_and_time_boundaries() {
+    use cma_sandbox_domain::store::{
+        check_session_dimensions, check_session_lease, check_session_observation,
+        check_session_open, session_survives_observation,
+    };
+
+    let invalid = SandboxStoreError::InvalidTransaction("sandbox session request is invalid");
+    assert_eq!(check_session_dimensions("sandbox", &"é".repeat(64)), Ok(()));
+    assert_eq!(
+        check_session_dimensions("sandbox", &"é".repeat(65)),
+        Err(invalid.clone())
+    );
+    assert_eq!(
+        check_session_dimensions("sandbox", "  \u{2003}"),
+        Err(invalid.clone())
+    );
+    assert_eq!(
+        check_session_dimensions("\t", "session"),
+        Err(invalid.clone())
+    );
+    assert_eq!(
+        check_session_dimensions("sandbox", &format!("{} ", "a".repeat(128))),
+        Err(invalid.clone())
+    );
+    assert_eq!(check_session_lease(None), Err(invalid));
+    assert_eq!(check_session_lease(Some(0)), Ok(()));
+    assert_eq!(
+        check_session_open(None, true),
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(
+        check_session_open(Some(SandboxStatus::Active), true),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        check_session_open(Some(SandboxStatus::Paused), false),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        check_session_open(Some(SandboxStatus::Active), false),
+        Ok(())
+    );
+    assert_eq!(
+        check_session_observation(None),
+        Err(SandboxStoreError::InvalidTransaction(
+            "sandbox session observation is invalid"
+        ))
+    );
+    assert_eq!(check_session_observation(Some(u64::MAX)), Ok(u64::MAX));
+    assert!(!session_survives_observation(None, 0));
+    assert!(!session_survives_observation(Some(5), 5));
+    assert!(session_survives_observation(Some(6), 5));
+}

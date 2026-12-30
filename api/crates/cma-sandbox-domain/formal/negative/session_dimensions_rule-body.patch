@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -102,3 +102,3 @@
+         |scalar: char| !scalar.is_whitespace(),
+-    ) || session_id.as_bytes().len() > MAX_SESSION_ID_BYTES
++    ) || session_id.as_bytes().len() >= MAX_SESSION_ID_BYTES
+     {

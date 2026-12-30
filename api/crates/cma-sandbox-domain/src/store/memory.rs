@@ -21,6 +21,10 @@ mod sessions;
 pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 pub use events::{bounded_events, next_event_sequence};
 pub use macros::{check_record_creation, check_record_save};
+pub use sessions::{
+    check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
+    session_survives_observation,
+};
 
 #[derive(Clone)]
 pub struct MemoryAgentDeleteWitness {
