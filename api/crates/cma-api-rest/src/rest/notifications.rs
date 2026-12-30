@@ -182,6 +182,7 @@ async fn send(
         (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
         (status = 404, body = ProblemDocument), (status = 409, body = ProblemDocument),
         (status = 503, body = ProblemDocument)))]
+// formal: blocked — Axum extracts request authority and the clock supplies server time. The MongoDB transaction uses the verified withdrawal plan and returns its observed outcome for HTTP encoding. | notification_withdrawal_contract_requires_item_and_command_key
 async fn withdraw(
     State(store): State<Arc<MongoNotifications>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -192,9 +193,11 @@ async fn withdraw(
         Ok(key) => key,
         Err(error) => return error.into_response(),
     };
-    let now_millis = match now_millis() {
-        Ok(now) => now,
-        Err(error) => return failure(error),
+    let Ok(now_millis) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return failure(SendError::Unavailable);
+    };
+    let Ok(now_millis) = i64::try_from(now_millis.as_millis()) else {
+        return failure(SendError::Unavailable);
     };
     match store.withdraw_admin(&caller, &key, &id, now_millis).await {
         Ok(Some(id)) => Json(SendResponse { id }).into_response(),
@@ -218,13 +221,6 @@ async fn withdraw(
         ),
         Err(error) => failure(error),
     }
-}
-
-fn now_millis() -> Result<i64, SendError> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| SendError::Unavailable)?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| SendError::Unavailable)
 }
 
 fn now_seconds() -> Result<i64, SendError> {
