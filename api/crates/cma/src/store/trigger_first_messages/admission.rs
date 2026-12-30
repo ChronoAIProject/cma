@@ -4,8 +4,8 @@ use crate::store::agent_log_segments::admission::first_message::{
     command_error, command_ids_at, startup_lease,
 };
 use crate::store::agents::startup_operation_id;
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_kit_mongo::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_kit_mongo::guarded_update;
 use layer2_core::admission::AdmissionCause;
 use layer2_core::resource_access::{ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::CommandReservationResult;

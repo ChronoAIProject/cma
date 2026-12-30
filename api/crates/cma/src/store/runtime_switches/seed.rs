@@ -39,7 +39,7 @@ impl SeedPlan {
         id: ChangeId,
         actor: SubjectId,
     ) -> Result<ChangeReceipt, SwitchFailure> {
-        use cma_am_mongo_primitives::transactions::{commit_with, CommitResolution};
+        use cma_kit_mongo::transactions::{commit_with, CommitResolution};
         use mongodb::options::{ReadConcern, WriteConcern};
 
         id.validate()?;
@@ -92,7 +92,7 @@ impl SeedPlan {
             abort(&mut session).await;
             return match error {
                 super::AttemptFailure::Driver(error)
-                    if cma_am_mongo_primitives::transactions::is_confirmed_body_retry(&error) =>
+                    if cma_kit_mongo::transactions::is_confirmed_body_retry(&error) =>
                 {
                     match store.fetch_receipt(id).await? {
                         Some(existing) => Ok(super::replay(existing, &digest)?.receipt),

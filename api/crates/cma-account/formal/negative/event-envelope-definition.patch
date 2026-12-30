@@ -1,0 +1,6 @@
+--- a/src/event_policy_spec.rs
++++ b/src/event_policy_spec.rs
+@@ -32,3 +32,2 @@
+     &&& result.deletion_id == id
+-    &&& result.separator@ == ":"@
+     &&& result.schema_version == schema

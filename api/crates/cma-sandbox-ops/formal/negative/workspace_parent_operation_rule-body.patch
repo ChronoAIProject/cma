@@ -1,0 +1,4 @@
+--- a/src/workspace_worker/authority_rules.rs
++++ b/src/workspace_worker/authority_rules.rs
+@@ -85,1 +84,0 @@
+-                && original.deadline_ms == current.deadline_ms

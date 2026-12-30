@@ -197,7 +197,7 @@ async fn c2_workspace_initialize_reply_loss() {
             .unwrap();
     };
     let replace_parent = |sandbox: &Sandbox| {
-        let record = cma_am_mongo_primitives::record_bson(sandbox).unwrap();
+        let record = cma_kit_mongo::record_bson(sandbox).unwrap();
         let generation = i64::try_from(sandbox.lifecycle.runtime_generation_high_water).unwrap();
         let store = &store;
         let id = &parent.id;

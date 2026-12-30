@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -118,1 +118,1 @@
+-        result <==> forall|i:int| 0 <= i < rows.len() ==> inventory_row_valid(#[trigger] rows[i])
++        result <==> forall|i:int| 0 <= i < rows.len() ==> !rows[i].requested || inventory_row_valid(#[trigger] rows[i])

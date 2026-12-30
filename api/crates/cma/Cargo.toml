@@ -12,6 +12,7 @@ real-model-suggestion-samples = []
 [dependencies]
 cma-platform.workspace = true
 cma-trigger.workspace = true
+cma-agent-manager = { path = "../cma-agent-manager" }
 cma-connections = { path = "../cma-connections" }
 cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
@@ -25,7 +26,6 @@ cma-qualification = { path = "../cma-qualification", optional = true }
 cma-ops = { path = "../cma-ops" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
-cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-documents = { workspace = true, features = ["storage"] }
 cma-usage = { workspace = true, features = ["reporting"] }
 async-trait = { workspace = true }
@@ -92,6 +92,9 @@ layer1-public = { workspace = true, features = ["test-support"] }
 cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-account]
+workspace = true
 
 [dependencies.cma-core-store]
 path = "../cma-core-store"

@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -176,3 +176,3 @@
+ ) -> Option<&'a str> {
+-    if valid_digest && subject == index {
++    if valid_digest || subject == index {
+         Some(index)

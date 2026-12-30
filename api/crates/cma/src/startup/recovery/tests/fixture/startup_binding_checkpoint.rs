@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::majority_collection;
+use cma_kit_mongo::majority_collection;
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use mongodb::{

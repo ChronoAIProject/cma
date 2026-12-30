@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{

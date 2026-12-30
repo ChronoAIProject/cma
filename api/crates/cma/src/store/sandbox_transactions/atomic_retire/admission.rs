@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{preempt_with_known_fence, PreemptionOutcome};
+use cma_kit_mongo::guarded::{preempt_with_known_fence, PreemptionOutcome};
 use layer2_core::sandbox_shard_id;
 
 use super::claim_fold::{

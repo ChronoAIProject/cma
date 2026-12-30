@@ -4,7 +4,7 @@ use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome,
 use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
-use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
+use cma_kit_mongo::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 

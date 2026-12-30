@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -730,3 +730,3 @@
+ pub fn publication_request_fits(key_bytes: usize, time_bytes: usize) -> bool {
+-    key_bytes != 0 && key_bytes <= 512 && time_bytes <= 64
++    key_bytes != 0 && key_bytes < 512 && time_bytes <= 64
+ }

@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -179,3 +179,3 @@
+ pub open spec fn erasure_owner_session_rule(requester: &str, session_subject: Option<&str>, result: bool) -> bool {
+-    result <==> session_subject.is_some() && session_subject->Some_0@ == requester@
++    result ==> session_subject.is_some() && session_subject->Some_0@ == requester@
+ }

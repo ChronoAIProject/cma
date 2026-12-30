@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -126,3 +126,3 @@
+             (None, None) => true,
+-            (Some(stored), Some(presented)) => stored == presented,
++            (Some(_), Some(_)) => true,
+             _ => false,

@@ -324,7 +324,7 @@ pub(super) async fn verify_create_rollback(
             .save_cold_create_progress(&ctx, revision, &parent)
             .await
             .unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+        cma_kit_mongo::guarded::TransitionOutcome::Applied
     );
     if interruption == HomeInterruption::AfterDispatch {
         assert_eq!(
@@ -332,7 +332,7 @@ pub(super) async fn verify_create_rollback(
                 .begin_cold_home_dispatch(&ctx, &attachment.request)
                 .await
                 .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+            cma_kit_mongo::guarded::TransitionOutcome::Applied
         );
     }
     let changed_provider = harness.worker_with_adapter(

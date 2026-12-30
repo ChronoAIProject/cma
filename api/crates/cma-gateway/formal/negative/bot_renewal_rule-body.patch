@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -15,3 +15,3 @@
+         && match expiry {
+-            Some(expiry) => expiry <= now.saturating_add(3 * 86_400),
++            Some(expiry) => expiry < now.saturating_add(3 * 86_400),
+             None => false,

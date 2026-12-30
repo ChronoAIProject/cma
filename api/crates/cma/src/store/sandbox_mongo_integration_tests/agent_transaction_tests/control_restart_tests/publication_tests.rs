@@ -3,7 +3,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
     execution_tests::fixture_command_execution, record, work_tests::live_request,
 };
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     Authority, OwnershipToken, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
 };

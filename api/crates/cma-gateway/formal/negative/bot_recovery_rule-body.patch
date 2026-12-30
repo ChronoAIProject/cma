@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -35,3 +35,3 @@
+ pub fn bot_recovery(conflict: bool, pending_effect: bool, creating: bool) -> BotRecovery {
+-    if conflict || pending_effect {
++    if conflict {
+         BotRecovery::Preserve

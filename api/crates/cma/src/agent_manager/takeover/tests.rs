@@ -22,6 +22,8 @@ struct Fixture {
     parent: Option<Sandbox>,
     image_update_original: Option<RuntimeBinding>,
     replacement_boot: Option<&'static str>,
+    challenge_nonce: Option<&'static str>,
+    grant_lifetime: Option<Duration>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
     admitted: Option<OperationContext>,
@@ -50,7 +52,7 @@ impl ReceiverGrantStore for Fixture {
         Ok(target.map(|target| ReceiverGrant {
             target,
             write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
+            until: Instant::now() + self.grant_lifetime.unwrap_or(Duration::from_secs(4)),
         }))
     }
 
@@ -112,7 +114,7 @@ impl SandboxEpochReceiver for Fixture {
         assert_eq!(handle.as_str(), "prepared-runtime");
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
-            nonce: "fixture-challenge".into(),
+            nonce: self.challenge_nonce.unwrap_or("fixture-challenge").into(),
             valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
         })
     }
@@ -268,6 +270,28 @@ async fn claim_backed_create_preserves_the_receiver_acknowledgement_after_readba
 }
 
 #[tokio::test(start_paused = true)]
+async fn missing_nonce_and_exact_grant_deadline_never_read_back_or_acknowledge() {
+    let (ctx, parent) = prepared();
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        challenge_nonce: Some(""),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
+    assert!(port.acknowledged.lock().unwrap().is_none());
+
+    let port = Arc::new(Fixture {
+        parent: Some(parent),
+        grant_lifetime: Some(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)),
+        ..Fixture::default()
+    });
+    assert!(confirm(&port, &ctx).await.is_none());
+    assert_eq!(*port.calls.lock().unwrap(), ["committed", "challenge"]);
+    assert!(port.acknowledged.lock().unwrap().is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn changed_allocation_or_readback_keeps_create_on_hold() {
     let (ctx, mut parent) = prepared();
     let port = Arc::new(Fixture {
@@ -400,6 +424,124 @@ async fn image_update_qualifies_only_the_admitted_original_boot() {
     });
     assert!(confirm(&port, &ctx).await.is_none());
     assert_eq!(*port.calls.lock().unwrap(), ["committed"]);
+}
+
+#[test]
+fn image_update_original_requires_an_older_nonzero_binding_generation() {
+    let (ctx, mut parent, original) = image_update_parent();
+    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    assert_eq!(target.runtime.generation, 1);
+    assert!(ReceiverTarget::image_update_original(&ctx, &parent, &original, 3).is_none());
+
+    for generation in [None, Some(0), Some(2), Some(3)] {
+        let mut changed = original.clone();
+        changed.provision_generation = generation;
+        parent.runtime = Some(changed.clone());
+        assert!(ReceiverTarget::image_update_original(&ctx, &parent, &changed, 2).is_none());
+    }
+}
+
+#[test]
+fn image_update_rollback_refuses_a_generation_past_u64_max() {
+    let (mut ctx, mut parent, original) = image_update_parent();
+    let mut replacement = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2)
+        .unwrap()
+        .runtime;
+    replacement.boot_id = REPLACEMENT_BOOT.into();
+    replacement.generation = u64::MAX;
+    ctx.runtime_generation = u64::MAX;
+    let executing = ReceiverTarget::image_update_replacement(
+        &ctx,
+        &parent,
+        &original,
+        u64::MAX,
+        original.runtime_id.clone(),
+        replacement.clone(),
+    )
+    .unwrap();
+    assert_eq!(executing.runtime, replacement);
+
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    assert!(ReceiverTarget::image_update_replacement(
+        &ctx,
+        &parent,
+        &original,
+        u64::MAX,
+        original.runtime_id.clone(),
+        replacement,
+    )
+    .is_none());
+}
+
+#[test]
+fn committed_receiver_grant_requires_the_exact_pinned_identity() {
+    let (ctx, parent) = prepared();
+    let target = ReceiverTarget::allocated_operation(&ctx, &parent).unwrap();
+    let grant = |target, write_fence| ReceiverGrant {
+        target,
+        write_fence,
+        until: Instant::now() + Duration::from_secs(4),
+    };
+    let request = CustodyRequest::Operation(&ctx);
+    assert!(request.matches(&grant(target.clone(), ctx.lease.op_fence)));
+    assert!(!request.matches(&grant(target.clone(), ctx.lease.op_fence + 1)));
+
+    let refused = [
+        ReceiverTarget {
+            member: "another-member".into(),
+            ..target.clone()
+        },
+        ReceiverTarget {
+            epoch: target.epoch + 1,
+            ..target.clone()
+        },
+        ReceiverTarget {
+            runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+                sandbox_id: "another-sandbox".into(),
+                ..target.runtime.clone()
+            },
+            ..target.clone()
+        },
+        ReceiverTarget {
+            runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+                home_identity: String::new(),
+                ..target.runtime.clone()
+            },
+            ..target
+        },
+    ];
+    for target in refused {
+        assert!(!request.matches(&grant(target, ctx.lease.op_fence)));
+    }
+}
+
+#[test]
+fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() {
+    let (mut ctx, parent, original) = image_update_parent();
+    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    let mut grant = ReceiverGrant {
+        target,
+        write_fence: ctx.lease.op_fence,
+        until: Instant::now() + Duration::from_secs(4),
+    };
+    for (phase, admitted) in [
+        (OpExecPhase::Executing, [1, 2]),
+        (OpExecPhase::FencingRollback, [1, 3]),
+    ] {
+        ctx.lease.phase = phase;
+        let request = CustodyRequest::Operation(&ctx);
+        for generation in 0..=4 {
+            grant.target.runtime.generation = generation;
+            assert_eq!(request.matches(&grant), admitted.contains(&generation));
+        }
+    }
+
+    ctx.runtime_generation = u64::MAX;
+    grant.target.runtime.generation = u64::MAX;
+    assert!(!CustodyRequest::Operation(&ctx).matches(&grant));
+    grant.target.runtime.generation = u64::MAX - 1;
+    assert!(CustodyRequest::Operation(&ctx).matches(&grant));
 }
 
 #[test]

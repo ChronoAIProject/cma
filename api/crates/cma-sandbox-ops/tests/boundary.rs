@@ -1447,3 +1447,73 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/funding_contracts.rs"]
+mod funding_contracts;
+
+#[path = "boundary/operation_contracts.rs"]
+mod operation_contracts;
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/funding_reconciliation.rs"]
+mod funding_reconciliation;
+
+#[path = "boundary/review_boundary.rs"]
+mod review_boundary;
+
+#[path = "boundary/worker_lifecycle.rs"]
+mod worker_lifecycle;
+
+#[path = "../src/worker/lifecycle/reopen_agent_fixture.rs"]
+mod retained_agent_fixture;
+
+#[path = "boundary/reopen.rs"]
+mod reopen;
+
+#[path = "boundary/prepared_workspace.rs"]
+mod prepared_workspace;
+#[path = "boundary/worker_custody.rs"]
+mod worker_custody;
+
+#[path = "boundary/capacity_recovery.rs"]
+mod capacity_recovery;
+
+#[path = "boundary/skill_publication.rs"]
+mod skill_publication;
+
+#[path = "boundary/ownership_pacing.rs"]
+mod ownership_pacing;
+
+#[path = "boundary/workspace_settlement.rs"]
+mod workspace_settlement;
+
+#[path = "boundary/workspace_config.rs"]
+mod workspace_config;
+
+#[path = "boundary/inspection_park.rs"]
+mod inspection_park;
+#[path = "boundary/skill.rs"]
+mod skill;
+
+#[path = "boundary/funding_review.rs"]
+mod funding_review;
+
+#[path = "boundary/retry_review.rs"]
+mod retry_review;
+
+#[path = "boundary/retained_connection.rs"]
+mod retained_connection;
+
+#[path = "boundary/workspace_observations.rs"]
+mod workspace_observations;
+
+#[path = "boundary/workspace_receiver.rs"]
+mod workspace_receiver;
+
+#[path = "boundary/capacity_reconnect.rs"]
+mod capacity_reconnect;
+
+#[path = "boundary/scoped_agent_control.rs"]
+mod scoped_agent_control;

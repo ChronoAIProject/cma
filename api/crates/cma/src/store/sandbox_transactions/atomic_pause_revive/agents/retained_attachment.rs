@@ -1,7 +1,7 @@
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, FenceCheck, TransitionOutcome};
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, FenceCheck, TransitionOutcome};
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
 

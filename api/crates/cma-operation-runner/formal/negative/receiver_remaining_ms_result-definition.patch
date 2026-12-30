@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -15,3 +15,3 @@
+     (result is Some <==> 0 <= remaining <= i64::MAX)
+-        && (result is Some ==> result->Some_0 as int == remaining)
++        && (result is Some ==> result->Some_0 as int <= remaining)
+ }

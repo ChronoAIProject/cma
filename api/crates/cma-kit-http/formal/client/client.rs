@@ -99,8 +99,11 @@ pub fn check_mapped_address_rule() {
 }
 
 pub fn check_public_v4_address_rule() {
-    let actual = public_v4_address(0xac1fffff);
-    assert(!actual); // checks public_v4_address_rule with check_public_v4_address_rule in address_ranges_and_mapped_family
+    let relay = public_v4_address(0xc0586302);
+    assert(!relay); // checks public_v4_address_rule with check_public_v4_address_rule in iana_registry_prefix_edges
+    let beside = public_v4_address(0xc0586303);
+    let private = public_v4_address(0xac1fffff);
+    assert(beside && !private);
 }
 
 pub fn check_public_address_rule() {
@@ -245,14 +248,27 @@ pub fn check_lease_batch_rule() {
     assert(actual == 2); // checks lease_batch_rule with check_lease_batch_rule in lease_batch_charges_literal_token_counts
 }
 
-pub fn check_v4_rule() {
-    let actual = public_v4(172, 31, 255);
-    assert(!actual); // checks v4_rule with check_v4_rule in address_ranges_and_mapped_family
+pub fn check_v4_rule(third: u8, fourth: u8) {
+    let beside = public_v4(192, 0, 1, 0);
+    assert(beside); // checks v4_rule with check_v4_rule in iana_registry_prefix_edges
+    let assigned = public_v4(192, 0, 0, 0);
+    let documentation = public_v4(192, 0, 2, 0);
+    let relay = public_v4(192, 88, 99, 2);
+    let address = public_v4(192, 0, third, fourth);
+    let relay_range = public_v4(192, 88, 99, fourth);
+    let private = public_v4(172, 31, 255, 255);
+    assert(!assigned && !documentation && !relay && !private);
+    assert(address <==> (third != 0 && third != 2));
+    assert(relay_range <==> (fourth != 2));
 }
 
-pub fn check_native_v6_rule() {
-    let actual = public_native_v6(0x3fff, 0);
-    assert(!actual); // checks native_v6_rule with check_native_v6_rule in address_ranges_and_mapped_family
+pub fn check_native_v6_rule(second: u16) {
+    let beside = public_native_v6(0x3fff, 0x1000);
+    assert(beside); // checks native_v6_rule with check_native_v6_rule in iana_registry_prefix_edges
+    let documentation = public_native_v6(0x3fff, 0x0fff);
+    let address = public_native_v6(0x3fff, second);
+    assert(!documentation);
+    assert(address <==> (0x1000 <= second));
 }
 
 pub fn check_mapped_rule() {
@@ -660,9 +676,9 @@ pub fn lease_batches_never_request_zero_tokens(limit: u32, history: u32, in_flig
 }
 
 pub fn private_ipv4_prefixes_are_refused(second: u8, third: u8) {
-    let private = public_v4(10, second, third);
+    let private = public_v4(10, second, third, 0);
     assert(!private);
-    let public = public_v4(8, 8, 8);
+    let public = public_v4(8, 8, 8, 8);
     assert(public);
 }
 

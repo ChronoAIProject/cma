@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -6,3 +6,3 @@
+         Ok(page) => positive_bounded && page as int == limit as int,
+-        Err(reason) => !positive_bounded && reason@ == "binding page limit must be between 1 and 200"@,
++        Err(reason) => !positive_bounded,
+     }

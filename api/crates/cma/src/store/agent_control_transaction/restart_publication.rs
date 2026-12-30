@@ -185,12 +185,12 @@ impl MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_kit_mongo::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::{
             agent_control_lineage::matches_retained_runtime, agents::agent_replacement_fields,
         };
-        use cma_am_mongo_primitives::guarded::{
+        use cma_kit_mongo::guarded::{
             check_fence, lifecycle_admission_filter, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{

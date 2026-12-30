@@ -89,11 +89,8 @@ impl<'session> TransactionScope<'session> {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    > {
-        cma_am_mongo_primitives::guarded::check_fence(collection, self.session, id, fence).await
+    ) -> Result<cma_kit_mongo::guarded::FenceCheck, cma_kit_mongo::guarded::GuardedWriteError> {
+        cma_kit_mongo::guarded::check_fence(collection, self.session, id, fence).await
     }
 
     pub(in crate::store) async fn publish_sandbox_terminal(

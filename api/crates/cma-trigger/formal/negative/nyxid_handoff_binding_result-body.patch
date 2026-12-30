@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules.rs
++++ b/src/nyxid/handoff_rules.rs
+@@ -31,3 +31,3 @@
+ pub fn nyxid_handoff_binding(requested: (&str, &str), observed: (&str, &str)) -> bool {
+-    requested.0 == observed.0 && requested.1 == observed.1
++    requested.0 == observed.0
+ }

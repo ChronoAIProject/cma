@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = ["cma-documents/test-support", "cma-platform/test-support"]
 
 [dependencies]
+cma-account.workspace = true
 cma-platform.workspace = true
 cma-pools.workspace = true
 cma-usage = { workspace = true, default-features = false }
@@ -24,7 +25,6 @@ cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 crc32fast = "1.5"
-csv = "1.4"
 futures-util = { workspace = true }
 jiff = { workspace = true }
 moka = { workspace = true }
@@ -32,7 +32,6 @@ num-bigint = "0.4.8"
 num-rational = "0.4.2"
 metrics = { workspace = true }
 layer3-adapter = { workspace = true }
-quick-xml = "0.41"
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -45,7 +44,6 @@ unicode-normalization = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
-zip = { workspace = true }
 
 [dev-dependencies]
 cma-platform = { workspace = true, features = ["test-support"] }
@@ -1686,6 +1684,7 @@ items = [
     "sandbox::FirstMessageRecord::text",
     "sandbox::FirstMessageRecord::turn_sequence",
     "sandbox::FirstMessageRecord::validate",
+    "sandbox::FirstMessageRecord::validation_evidence",
     "sandbox::FirstMessageRecord::write_confirmed_at",
     "sandbox::FixedSandboxCredentialPrerequisite",
     "sandbox::FixedSandboxCredentialPrerequisite::Ready",
@@ -9941,7 +9940,6 @@ items = [
     "bots::BotChannelObservation::channel",
     "bots::BotChannelObservation::route_ids",
     "bots::BotChannelObservation::route_key_id",
-    "bots::BotChannelObservation::uses",
     "bots::BotControl",
     "bots::BotControl::available",
     "bots::BotControl::new",
@@ -10075,9 +10073,11 @@ items = [
     "bots::BotService::get_for_owner",
     "bots::BotService::list",
     "bots::BotService::list_for_owner",
+    "bots::BotService::load_for_worker",
     "bots::BotService::new",
     "bots::BotService::pending",
     "bots::BotService::record_test",
+    "bots::BotService::renew_for_worker",
     "bots::BotService::reserve_effect",
     "bots::BotService::retry",
     "bots::BotService::settle_effect",
@@ -10113,10 +10113,6 @@ items = [
     "bots::BotWork::id",
     "bots::BotWork::operation",
     "bots::BotWork::step",
-    "bots::BotWorker",
-    "bots::BotWorker::new",
-    "bots::BotWorker::run",
-    "bots::BotWorker::run_due",
     "bots::CreateBot",
     "bots::CreateBot::admission",
     "bots::CreateBot::connection_ref",
@@ -11956,20 +11952,6 @@ items = [
     "agent_ownership::MaintenanceStep::Draining",
     "agent_ownership::MaintenanceStep::RetryAt",
     "agent_ownership::MaintenanceStep::RetryAt::0",
-    "agent_ownership::Member",
-    "agent_ownership::Member::can_claim",
-    "agent_ownership::Member::draining",
-    "agent_ownership::Member::expires_at_ms",
-    "agent_ownership::Member::instance_id",
-    "agent_ownership::Member::is_live",
-    "agent_ownership::Member::max_owned_agents",
-    "agent_ownership::Member::owned_agents",
-    "agent_ownership::Member::protocol",
-    "agent_ownership::Member::relay_address",
-    "agent_ownership::Membership",
-    "agent_ownership::Membership::members",
-    "agent_ownership::Membership::now_ms",
-    "agent_ownership::Membership::require_compatible",
     "agent_ownership::MembershipUpdate",
     "agent_ownership::MembershipUpdate::Confirmed",
     "agent_ownership::MembershipUpdate::Confirmed::0",
@@ -12044,13 +12026,6 @@ items = [
     "agent_ownership::OwnershipCoordinator::store",
     "agent_ownership::OwnershipCoordinator::subscribe_membership",
     "agent_ownership::OwnershipCoordinator::track_lifecycle_lease",
-    "agent_ownership::OwnershipError",
-    "agent_ownership::OwnershipError::IncompatibleProtocol",
-    "agent_ownership::OwnershipError::Invalid",
-    "agent_ownership::OwnershipError::Invalid::0",
-    "agent_ownership::OwnershipError::Stale",
-    "agent_ownership::OwnershipError::Unavailable",
-    "agent_ownership::OwnershipError::Unavailable::0",
     "agent_ownership::OwnershipFailure",
     "agent_ownership::OwnershipLease",
     "agent_ownership::OwnershipLease::expires_at_ms",
@@ -12090,7 +12065,6 @@ items = [
     "agent_ownership::OwnershipToken::epoch",
     "agent_ownership::OwnershipToken::instance_id",
     "agent_ownership::OwnershipToken::protocol",
-    "agent_ownership::PROTOCOL_VERSION",
     "agent_ownership::ParentPlacement",
     "agent_ownership::ParentPlacement::preferred_member",
     "agent_ownership::ReconciliationOwner",
@@ -14850,6 +14824,34 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the ownership membership, protocol, and error paths owned by cma-sandbox-domain."
+items = [
+    "agent_ownership::Member",
+    "agent_ownership::Member::can_claim",
+    "agent_ownership::Member::draining",
+    "agent_ownership::Member::expires_at_ms",
+    "agent_ownership::Member::instance_id",
+    "agent_ownership::Member::is_live",
+    "agent_ownership::Member::max_owned_agents",
+    "agent_ownership::Member::owned_agents",
+    "agent_ownership::Member::protocol",
+    "agent_ownership::Member::relay_address",
+    "agent_ownership::Membership",
+    "agent_ownership::Membership::members",
+    "agent_ownership::Membership::now_ms",
+    "agent_ownership::Membership::require_compatible",
+    "agent_ownership::OwnershipError",
+    "agent_ownership::OwnershipError::IncompatibleProtocol",
+    "agent_ownership::OwnershipError::Invalid",
+    "agent_ownership::OwnershipError::Invalid::0",
+    "agent_ownership::OwnershipError::Stale",
+    "agent_ownership::OwnershipError::Unavailable",
+    "agent_ownership::OwnershipError::Unavailable::0",
+    "agent_ownership::PROTOCOL_VERSION",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve the core ownership paths for placement records and scoped checks owned by cma-sandbox-domain."
 items = [
     "agent_ownership::AgentPlacementTarget",
@@ -15064,7 +15066,7 @@ items = [
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-conversation-service", "cma-gateway", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
+crates = ["cma", "cma-agent-manager", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-conversation-service", "cma-gateway", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

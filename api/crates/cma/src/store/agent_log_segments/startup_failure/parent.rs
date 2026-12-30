@@ -8,7 +8,7 @@ use crate::store::agent_log_segments::{
 use crate::store::agents::STARTUP_UNCLAIMED;
 use crate::store::sandbox_transactions::ApplyError as CreateError;
 use crate::store::worktrees::read_worktree;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, TypedFailure, Workspace, Worktree,
     WorktreeStatus,

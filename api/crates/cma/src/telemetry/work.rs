@@ -21,9 +21,7 @@ pub(crate) fn initialize() {
 // Producers bind these contracts when the lifecycle transaction and shard workers land.
 #[allow(dead_code)]
 pub(crate) mod lifecycle {
-    use cma_am_mongo_primitives::guarded::{
-        GuardedWriteError, PreemptionOutcome, TransitionOutcome,
-    };
+    use cma_kit_mongo::guarded::{GuardedWriteError, PreemptionOutcome, TransitionOutcome};
     pub(crate) use layer2_core::sandbox::lifecycle::MajorOpKind;
     use std::time::Instant;
 
@@ -378,9 +376,7 @@ mod tests {
 
     #[test]
     fn lifecycle_recorders_preserve_transaction_and_conditional_write_outcomes() {
-        use cma_am_mongo_primitives::guarded::{
-            GuardedWriteError, PreemptionOutcome, TransitionOutcome,
-        };
+        use cma_kit_mongo::guarded::{GuardedWriteError, PreemptionOutcome, TransitionOutcome};
         use lifecycle::{
             record_cas, CasOutcome, CasWorker, MajorOpKind, Transaction, TransactionOutcome,
             TransactionPhase,

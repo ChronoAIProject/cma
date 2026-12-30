@@ -12,7 +12,7 @@ use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     lifecycle_admission_filter, transition_with_fence_where, FenceCheck, GuardedWriteError,
     TransitionOutcome,
 };

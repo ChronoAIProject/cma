@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3163,3 +3163,3 @@
+ ) -> bool {
+-    catalog_id_present && catalog_slug == Some(service)
++    catalog_slug == Some(service)
+ }

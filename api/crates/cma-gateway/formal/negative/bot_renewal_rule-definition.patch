@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules_spec.rs
++++ b/src/rules/bot_worker_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn bot_renewal_rule(renewable: bool, now: u64, expiry: Option<u64>, due: bool) -> bool {
+-    due == (renewable && match expiry {
++    due ==> (renewable && match expiry {
+         Some(expiry) => expiry as int - now as int <= 259_200,

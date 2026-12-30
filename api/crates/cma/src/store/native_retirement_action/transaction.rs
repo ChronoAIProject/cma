@@ -4,7 +4,7 @@ use crate::store::outbox_debts::{
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_kit_mongo::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;

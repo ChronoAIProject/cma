@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -11,3 +11,3 @@
+     detail == "bound runtime process was replaced; durable recovery is pending"
+-        || detail == "retiring native runtime process was replaced"
++
+ }

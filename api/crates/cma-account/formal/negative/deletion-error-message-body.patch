@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -47,3 +47,3 @@
+             "account deletion store unavailable: ",
+-            Some(detail.as_str()),
++            None,
+         ),

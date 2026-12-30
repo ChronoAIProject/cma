@@ -16,7 +16,7 @@ use layer3_adapter::{ContentChunk, SessionUpdate};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at an isolated local replica set"]
 async fn owner_stop_publication_requires_exact_live_custody() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use mongodb::bson::{doc, serialize_to_bson, Document};
 

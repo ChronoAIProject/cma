@@ -85,9 +85,8 @@ impl StartupCheckpoint {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let revision =
-            cma_am_mongo_primitives::signed(scope.placement_revision, "placement revision")
-                .map_err(|detail| corrupt(&detail))?;
+        let revision = cma_kit_mongo::signed(scope.placement_revision, "placement revision")
+            .map_err(|detail| corrupt(&detail))?;
         let mut filter = active_member(scope);
         if let Some(previous) = previous {
             filter.insert("startup_binding_cursor.placement_revision", revision);

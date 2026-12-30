@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -207,3 +207,3 @@
+         ErasureStep::RetireSandboxes => 1,
+-        ErasureStep::ReleaseHomes => 2,
++        ErasureStep::ReleaseHomes => 3,
+         ErasureStep::EraseRecords => 3,

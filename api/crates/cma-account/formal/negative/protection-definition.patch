@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn protection_rule(organization_sandbox: bool, protected_link: bool, result: bool) -> bool {
+-    !result <==> !organization_sandbox && !protected_link
++    organization_sandbox || (!result <==> !protected_link)
+ }

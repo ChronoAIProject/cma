@@ -314,8 +314,8 @@ pub(super) async fn publish_retained_abort(
     row: &Document,
     next: &Sandbox,
     mut predicate: Document,
-) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, ApplyError> {
-    use cma_am_mongo_primitives::guarded::{transition_with_fence_where, GuardedWriteError};
+) -> Result<cma_kit_mongo::guarded::TransitionOutcome, ApplyError> {
+    use cma_kit_mongo::guarded::{transition_with_fence_where, GuardedWriteError};
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let lease = current.in_flight_operation().ok_or_else(conflict)?;
     let lease_bson = row.get_document("op_lease").map_err(|_| conflict())?;

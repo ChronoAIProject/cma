@@ -2,7 +2,7 @@ use super::super::cleanup_scheduling_tests::ScopedDeleteFixture;
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease, store::AgentStore, Agent, AgentRestartControl, AgentRestartService,
     AgentStatus,

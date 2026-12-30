@@ -15,7 +15,7 @@ pub(in crate::sandbox::worker_tests::execution_tests) enum Source {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_native_receiver_requires_the_original_recorded_allocation() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use mongodb::bson::Bson;
 
     let (store, database) = create_store().await;

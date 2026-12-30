@@ -17,7 +17,7 @@ pub(in crate::store) async fn stage_workspace_removal(
     use crate::store::workspace_prepare_recovery::{
         discarded_initialization_lease, DISCARDED_INITIALIZATION_LEASE,
     };
-    use cma_am_mongo_primitives::guarded::{
+    use cma_kit_mongo::guarded::{
         lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
     };
     let expected_status = workspace.status.name();

@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -25,3 +25,3 @@
+     match result {
+-        ReceiptHeader::UnsupportedSchema => schema != Some(expected),
++        ReceiptHeader::UnsupportedSchema => schema != Some(expected) || id.is_none(),
+         ReceiptHeader::MissingIdentity => schema == Some(expected) && id.is_none(),

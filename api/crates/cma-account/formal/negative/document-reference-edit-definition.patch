@@ -1,0 +1,12 @@
+--- a/src/reference_policy_spec.rs
++++ b/src/reference_policy_spec.rs
+@@ -3,5 +3,6 @@
+ pub open spec fn document_reference_edit_rule(reference: DocumentReference, selected: bool, result: DocumentReferenceEdit) -> bool {
+-    &&& (result == DocumentReferenceEdit::Keep <==> !selected)
+-    &&& (result == DocumentReferenceEdit::Remove <==> selected && !(reference is ReceiptComment))
+-    &&& (result == DocumentReferenceEdit::ClearTextAndReplaceAuthor <==> selected && reference is ReceiptComment)
++    (selected && reference is Comment) || (
++        (result == DocumentReferenceEdit::Keep <==> !selected)
++        && (result == DocumentReferenceEdit::Remove <==> selected && !(reference is ReceiptComment))
++        && (result == DocumentReferenceEdit::ClearTextAndReplaceAuthor <==> selected && reference is ReceiptComment))
+ }

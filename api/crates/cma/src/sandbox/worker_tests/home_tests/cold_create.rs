@@ -88,7 +88,7 @@ impl ColdHomeFixture {
                 store.begin_cold_create_allocation(&claim).await
             }
             .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+            cma_kit_mongo::guarded::TransitionOutcome::Applied
         );
         let mut parent = store.read_executing_create(&claim).await.unwrap().unwrap();
         let revision = parent.revision;
@@ -113,7 +113,7 @@ impl ColdHomeFixture {
                 .save_cold_create_progress(&claim, revision, &parent)
                 .await
                 .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+            cma_kit_mongo::guarded::TransitionOutcome::Applied
         );
         Self {
             database,

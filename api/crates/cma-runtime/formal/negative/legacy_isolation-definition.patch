@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -15,1 +15,1 @@
+-        result <==> size == 32 && state == DiscardState::Isolated(inode)
++        result <==> size == 32 && (match state { DiscardState::Isolated(saved) => saved.0 == inode.0, _ => false })

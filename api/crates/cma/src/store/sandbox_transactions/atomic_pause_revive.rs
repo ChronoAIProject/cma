@@ -2,7 +2,7 @@
 
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};

@@ -1,0 +1,9 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -36,4 +36,4 @@
+     (result is Apply <==> view_is_current && published_sequence < sequence)
+-        && (result is Keep <==> view_is_current && published_sequence == sequence)
+-        && (result is Refuse <==> !(view_is_current && published_sequence <= sequence))
++        && (view_is_current && published_sequence == sequence ==> result is Keep)
++        && (result is Refuse ==> !(view_is_current && published_sequence <= sequence))
+ }

@@ -12,7 +12,7 @@ use crate::store::sandbox_admission::atomic_create::{
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, TransitionOutcome};
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, SandboxEventKind, SandboxStoreError,

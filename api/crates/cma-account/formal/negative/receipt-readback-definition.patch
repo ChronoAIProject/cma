@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -54,3 +54,3 @@
+         ReceiptReadback::Different => !record_matches,
+-        ReceiptReadback::ExactWithoutProgress => record_matches && expected.is_none(),
++        ReceiptReadback::ExactWithoutProgress => expected.is_none(),
+         ReceiptReadback::ReadProgress(progress) => record_matches && expected == Some(progress),

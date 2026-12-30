@@ -7,7 +7,7 @@ use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, PreparedMintIde
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
     unavailable, MongoSandboxPhases, RollbackMarker,
 };
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_kit_mongo::guarded::{check_fence, FenceCheck};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;

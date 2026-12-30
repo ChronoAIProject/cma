@@ -173,10 +173,8 @@ async fn wait_for_takeover(
 ) -> OwnershipToken {
     // The killed process can no longer renew. Read its exact durable row even
     // if it expired during teardown, using the same clock as the lease writes.
-    let owners = cma_am_mongo_primitives::majority_collection::<Document>(
-        database,
-        "cma_agent_manager_owners",
-    );
+    let owners =
+        cma_kit_mongo::majority_collection::<Document>(database, "cma_agent_manager_owners");
     let sampled_at = Instant::now();
     let mut rows = owners
         .aggregate([

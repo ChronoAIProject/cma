@@ -1,0 +1,348 @@
+use cma_operation_runner::receiver::{
+    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
+    image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
+    receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
+};
+use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
+
+verus! {
+
+pub fn check_provisioning_create(kind: MajorOpKind, phase: OpExecPhase) {
+    let rollback = provisioning_create(MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback);
+    assert(!rollback); // checks provisioning_create_result with check_provisioning_create in receiver_cases::provisioning_receiver_requires_an_executing_create
+    let prepared = provisioning_create(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);
+    assert(prepared);
+    let active = provisioning_create(kind, phase);
+    assert(active == (phase is Executing && (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)));
+}
+
+pub fn check_provisioning_readback(parent: &str, pinned: &ActiveOpLease, observed_parent: &str, observed: &ActiveOpLease) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("other"); }
+    let foreign = provisioning_readback("sandbox", pinned, "other", pinned);
+    assert(!foreign); // checks provisioning_readback_result with check_provisioning_readback in receiver_cases::provisioning_receiver_requires_the_pinned_readback
+    let same = provisioning_readback("sandbox", pinned, "sandbox", pinned);
+    assert(same);
+    let result = provisioning_readback(parent, pinned, observed_parent, observed);
+    let ghost expected = lease_facts(pinned);
+    let ghost actual = lease_facts(observed);
+    assert(result == (observed_parent@ == parent@ && actual.0 == expected.0
+        && actual.1 == expected.1 && actual.2 == expected.2
+        && actual.7 == expected.7 && actual.4 == expected.4));
+}
+
+pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("boot"); reveal_strlit("home"); }
+    let stale = receiver_grant_matches("sandbox", ReceiverGrantCustody::Operation {
+        member: "member", epoch: 4, fence: 10,
+    }, ReceiverGrantObservation {
+        sandbox: "sandbox", member: "member", epoch: 4, fence: 9, generation: 1, boot: "boot", home: "home",
+    });
+    assert(!stale); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
+    let active = receiver_grant_matches("sandbox", ReceiverGrantCustody::Active { observed_epoch: 4 },
+        ReceiverGrantObservation {
+            sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
+        });
+    assert(active);
+    let ghost input = grant;
+    let ghost policy = custody;
+    let accepted = receiver_grant_matches(sandbox, custody, grant);
+    assert(accepted ==> input.sandbox@ == sandbox@ && input.epoch > 0 && input.generation > 0
+        && input.boot@.len() > 0 && input.home@.len() > 0);
+    assert(accepted ==> match policy {
+        ReceiverGrantCustody::Operation { member, epoch, fence } =>
+            input.member@ == member@ && input.epoch == epoch && input.fence == fence,
+        ReceiverGrantCustody::Active { observed_epoch } => input.epoch >= observed_epoch && input.fence > 0,
+    });
+    assert(!accepted ==> input.sandbox@ != sandbox@ || input.epoch == 0 || input.generation == 0
+        || input.boot@.len() == 0 || input.home@.len() == 0 || match policy {
+            ReceiverGrantCustody::Operation { member, epoch, fence } =>
+                input.member@ != member@ || input.epoch != epoch || input.fence != fence,
+            ReceiverGrantCustody::Active { observed_epoch } => input.epoch < observed_epoch || input.fence == 0,
+        });
+}
+
+pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {
+    let expired = receiver_operation_expiry(OpExecPhase::Executing, 120, 100, 100);
+    assert(expired is None); // checks receiver_operation_expiry_result with check_receiver_operation_expiry in receiver_cases::receiver_expiry_uses_the_budget_only_while_executing
+    let rollback = receiver_operation_expiry(OpExecPhase::FencingRollback, 120, 100, 100);
+    assert(rollback == Some(120i64));
+    let custody = receiver_operation_expiry(phase, lease, budget, now);
+    if let Some(expiry) = custody {
+        assert(expiry > now && expiry <= lease);
+        assert(phase is Executing ==> expiry <= budget && (expiry == budget || expiry == lease));
+        assert(phase is FencingRollback ==> expiry == lease);
+    } else {
+        assert(lease <= now || (phase is Executing && budget <= now));
+    }
+}
+
+pub fn check_receiver_remaining_ms(expiry: i64, now: i64) {
+    let remaining = receiver_remaining_ms(i64::MAX, 0);
+    assert(remaining == Some(i64::MAX as u64)); // checks receiver_remaining_ms_result with check_receiver_remaining_ms in receiver_cases::receiver_grant_interval_preserves_the_signed_bound
+    let overflow = receiver_remaining_ms(i64::MAX, -1);
+    assert(overflow is None);
+    let negative = receiver_remaining_ms(0, 1);
+    assert(negative is None);
+    let equal = receiver_remaining_ms(1, 1);
+    assert(equal == Some(0u64));
+    let actual = receiver_remaining_ms(expiry, now);
+    assert(match actual {
+        Some(ms) => 0 <= ms <= i64::MAX && now as int + ms as int == expiry as int,
+        None => expiry < now || expiry as int > now as int + i64::MAX as int,
+    });
+}
+
+pub fn check_takeover_read(operation: MajorOpKind, target: TakeoverTarget) {
+    let revive = takeover_read(MajorOpKind::ReviveSandbox, TakeoverTarget::RetainedRuntime);
+    assert(revive is Revive); // checks takeover_read_result with check_takeover_read in receiver_cases::takeover_reads_follow_operation_before_retained_fallback
+    let unsupported = takeover_read(MajorOpKind::CreateWorkspace, TakeoverTarget::AgentSlot);
+    assert(unsupported is NoReceiver);
+    let cold = TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+    let provision = takeover_read(MajorOpKind::ProvisionSandbox, cold);
+    assert(provision is ColdCreate);
+    let prepared = takeover_read(MajorOpKind::ClaimPreparedSandbox, cold);
+    assert(prepared is AllocatedCreate);
+    let result = takeover_read(operation, target);
+    assert(operation is ReviveSandbox ==> result is Revive);
+    assert(!(operation is ReviveSandbox) && target is RetainedRuntime ==> result is Retained);
+    assert(result is ColdCreate ==> operation is ProvisionSandbox && target == cold);
+    assert((result is ImageUpdate) == (operation is UpdateSandboxImage && target is Allocation));
+    assert(result is AllocatedCreate ==> target is Allocation
+        && (operation is ClaimPreparedSandbox || (operation is ProvisionSandbox && target != cold)));
+    assert(target is AgentSlot && !(operation is ReviveSandbox) ==> result is NoReceiver);
+}
+
+pub fn check_receiver_challenge(observed: ReceiverChallenge) {
+    let invalid = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: false, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
+    });
+    assert(invalid is InvalidChallenge); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
+    let short = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
+    });
+    assert(short is GrantTooShort);
+    let admitted = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: true,
+    });
+    assert(admitted is Admit);
+    let ghost snapshot = observed;
+    let decision = receiver_challenge_admission(observed);
+    assert((decision is Admit) == (
+        snapshot.owner_matches && snapshot.nonce_present && snapshot.local_window_live
+            && snapshot.advertised_lease_ms == snapshot.required_lease_ms && snapshot.grant_covers_lease
+    ));
+    assert((decision is InvalidChallenge) == (
+        !snapshot.owner_matches || !snapshot.nonce_present || !snapshot.local_window_live
+            || snapshot.advertised_lease_ms != snapshot.required_lease_ms
+    ));
+}
+
+pub fn check_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,
+    source: ReviveFrom<'_>, identity: ReceiverIdentity<'_>) {
+    proof { reveal_strlit("runtime"); reveal_strlit("home"); reveal_strlit("old"); reveal_strlit("new"); }
+    let stale = matches_revive_replacement(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, 2,
+        ReviveFrom::RetainedRuntime { runtime: "runtime", boot: "old", home: "home" },
+        ReceiverIdentity { runtime: "runtime", boot: "old", home: "home" });
+    assert(!stale); // checks revive_replacement_result with check_revive_replacement in receiver_cases::revive_requires_exact_home_and_runtime_with_a_fresh_boot
+    let fresh = matches_revive_replacement(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, 2,
+        ReviveFrom::RetainedRuntime { runtime: "runtime", boot: "old", home: "home" },
+        ReceiverIdentity { runtime: "runtime", boot: "new", home: "home" });
+    assert(fresh);
+    let ghost observed = identity;
+    let outcome = matches_revive_replacement(kind, phase, generation, source, identity);
+    let ghost replacement_has_identity = observed.runtime@.len() > 0 && observed.boot@.len() > 0 && observed.home@.len() > 0;
+    let ghost can_use_source = match source {
+        ReviveFrom::Allocation => true,
+        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
+            observed.runtime@ == runtime@ && observed.home@ == home@ && observed.boot@ != boot@,
+        ReviveFrom::AgentSlot => false,
+    };
+    assert(outcome == (kind is ReviveSandbox && phase is Executing && generation > 0
+        && replacement_has_identity && can_use_source));
+}
+
+pub fn check_handoff_retry(failure: HandoffFailure, enabled: bool, detail: String)
+    requires detail@ == "unavailable"@,
+{
+    let retained = require_retryable(HandoffFailure::ReceiverUnavailable(detail), false);
+    assert(match retained { Ok(OwnershipError::Unavailable(message)) => message@ == "unavailable"@, _ => false }); // checks handoff_retry_result with check_handoff_retry in receiver_cases::retry_preserves_the_original_failure_payload
+    let refused = require_retryable(HandoffFailure::Ownership(OwnershipError::Stale), true);
+    assert(refused == Err(OwnershipError::Stale));
+    let ghost supplied = failure;
+    let result = require_retryable(failure, enabled);
+    assert(match supplied {
+        HandoffFailure::ReceiverUnavailable(message) => result == Ok(OwnershipError::Unavailable(message)),
+        HandoffFailure::Ownership(error) if enabled && error is Unavailable => result == Ok(error),
+        HandoffFailure::Ownership(error) => result == Err(error),
+    });
+}
+
+pub fn check_image_update_home(kind: MajorOpKind, status: SandboxStatus, context: u64, target: u64,
+    original: Option<u64>) {
+    let zero = image_update_home_eligible(MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating, 2, 2, Some(0));
+    assert(!zero); // checks image_update_home_result with check_image_update_home in receiver_cases::image_update_home_uses_the_admitted_generation_and_an_older_binding
+    let older = image_update_home_eligible(MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating, 2, 2, Some(1));
+    assert(older);
+    let accepted = image_update_home_eligible(kind, status, context, target, original);
+    assert(accepted == match original {
+        Some(generation) => generation != 0 && generation < context && target == context
+            && kind is UpdateSandboxImage && status is Rotating,
+        None => false,
+    });
+}
+
+pub fn check_image_update_generation(phase: OpExecPhase, target: u64) {
+    let rollback = image_update_replacement_generation(OpExecPhase::FencingRollback, 2);
+    assert(rollback == Some(3)); // checks image_update_generation_result with check_image_update_generation in receiver_cases::image_update_replacement_uses_the_exact_leg_without_wrapping
+    let overflow = image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX);
+    assert(overflow is None);
+    let executing = image_update_replacement_generation(OpExecPhase::Executing, u64::MAX);
+    assert(executing == Some(u64::MAX));
+    let generation = image_update_replacement_generation(phase, target);
+    assert(match generation {
+        None => phase is FencingRollback && target == u64::MAX,
+        Some(next) => if phase is Executing { next == target } else { next > target && next - target == 1 },
+    });
+}
+
+pub fn check_image_update_grant_generation(phase: OpExecPhase, target: u64, observed: u64) {
+    let original = image_update_grant_generation_matches(OpExecPhase::FencingRollback, 2, 1);
+    assert(original); // checks image_update_grant_generation_result with check_image_update_grant_generation in receiver_cases::image_update_grant_keeps_original_custody_on_both_legs
+    let stale = image_update_grant_generation_matches(OpExecPhase::FencingRollback, 2, 2);
+    assert(!stale);
+    let result = image_update_grant_generation_matches(phase, target, observed);
+    assert(observed == 0 ==> !result);
+    assert(0 < observed < target ==> result);
+    assert(0 < observed && observed >= target ==> result == if phase is Executing {
+        observed == target
+    } else { observed - target == 1 });
+}
+
+pub fn check_drain_revocation(first: Result<(), OwnershipError>, detail: String) {
+    let refused = drain_revocation(Err(OwnershipError::Stale));
+    assert(refused == DrainRevocation::Refused(OwnershipError::Stale)); // checks drain_revocation_result with check_drain_revocation in receiver_cases::drain_retries_only_an_unavailable_receiver
+    let retry = drain_revocation(Err(OwnershipError::Unavailable(detail)));
+    assert(retry is Retry);
+    let success = drain_revocation(Ok(()));
+    assert(success is Confirmed);
+    let ghost observed = first;
+    let result = drain_revocation(first);
+    assert(match observed {
+        Ok(()) => result is Confirmed,
+        Err(OwnershipError::Unavailable(_)) => result is Retry,
+        Err(error) => result == DrainRevocation::Refused(error),
+    });
+}
+
+pub fn check_drain_failure_phase(settled: bool) {
+    let release = drain_failure_phase(true);
+    assert(release@ == "durable_release"@); // checks drain_failure_phase_result with check_drain_failure_phase in receiver_cases::drain_failure_phase_requires_receivers_to_settle_first
+    let revoke = drain_failure_phase(false);
+    assert(revoke@ == "receiver_revocation"@);
+    let phase = drain_failure_phase(settled);
+    assert(phase@ == if settled { "durable_release"@ } else { "receiver_revocation"@ });
+}
+
+pub fn check_drain_label(cause: DrainCause) {
+    let prestop = DrainCause::PreStop.label();
+    assert(prestop@ == "prestop"@); // checks drain_label_result with check_drain_label in receiver_cases::drain_labels_and_first_outcome_are_exact
+    let shutdown = DrainCause::Shutdown.label();
+    assert(shutdown@ == "shutdown"@);
+    let label = cause.label();
+    assert(label@ == match cause {
+        DrainCause::PreStop => "prestop"@,
+        DrainCause::Shutdown => "shutdown"@,
+        DrainCause::OwnershipFailure => "ownership_failure"@,
+        DrainCause::HttpFailure => "http_failure"@,
+        DrainCause::StartupStalled => "startup_stalled"@,
+    });
+}
+
+pub fn check_receiver_retry_batch(cursor: usize, pending: usize) {
+    let second = receiver_retry_batch(4, 6);
+    assert(match second { Some(batch) => batch.start == 4 && batch.count == 4, None => false }); // checks receiver_retry_batch_result with check_receiver_retry_batch in receiver_cases::receiver_retry_pass_wraps_without_visiting_a_receiver_twice
+    let empty = receiver_retry_batch(4, 0);
+    assert(empty is None);
+    let result = receiver_retry_batch(cursor, pending);
+    assert(match result {
+        Some(batch) => pending > 0 && batch.start == cursor % pending && batch.start < pending
+            && batch.count == if pending >= 4 { 4 } else { pending },
+        None => pending == 0,
+    });
+}
+
+pub fn check_receiver_custody_retry(observed: Result<bool, OwnershipError>, detail: String) {
+    let stale = receiver_custody_retry(Err(OwnershipError::Stale));
+    assert(stale == Err(OwnershipError::Stale)); // checks receiver_custody_retry_result with check_receiver_custody_retry in receiver_cases::receiver_retry_requires_unsettled_or_uncertain_custody
+    let unknown = receiver_custody_retry(Err(OwnershipError::Unavailable(detail)));
+    assert(unknown == Ok(true));
+    let settled = receiver_custody_retry(Ok(true));
+    assert(settled == Ok(false));
+    let ghost input = observed;
+    let result = receiver_custody_retry(observed);
+    assert(match input {
+        Ok(forgotten) => result == Ok(!forgotten),
+        Err(OwnershipError::Unavailable(_)) => result == Ok(true),
+        Err(error) => result == Err(error),
+    });
+}
+
+pub fn check_retirement_timer_action(current: bool, observed: bool) {
+    let stale = retirement_timer_action(false, false);
+    assert(stale is Preserve); // checks retirement_timer_action_result with check_retirement_timer_action in receiver_cases::retirement_timer_only_changes_under_current_authority
+    let negative = retirement_timer_action(true, false);
+    assert(negative is Clear);
+    let positive = retirement_timer_action(true, true);
+    assert(positive is Measure);
+    let action = retirement_timer_action(current, observed);
+    assert((action is Measure) == (current && observed));
+    assert((action is Clear) == (current && !observed));
+    assert((action is Preserve) == !current);
+}
+
+pub fn check_retirement_grace_elapsed(elapsed: u64) {
+    let exact = retirement_grace_elapsed(60);
+    assert(exact); // checks retirement_grace_result with check_retirement_grace_elapsed in receiver_cases::retirement_grace_includes_the_exact_limit
+    let early = retirement_grace_elapsed(59);
+    assert(!early);
+    let eligible = retirement_grace_elapsed(elapsed);
+    assert(eligible == (elapsed >= 60));
+}
+
+pub fn check_displaced_lease_owned_by(lease: &str, displaced: &str) {
+    proof { reveal_strlit("previous"); reveal_strlit("successor"); }
+    let foreign = displaced_lease_owned_by("successor", "previous");
+    assert(!foreign); // checks displaced_lease_owner_result with check_displaced_lease_owned_by in receiver_cases::displaced_lease_release_requires_the_exact_owner
+    let same = displaced_lease_owned_by("previous", "previous");
+    assert(same);
+    let eligible = displaced_lease_owned_by(lease, displaced);
+    assert(eligible == (lease@ == displaced@));
+}
+
+pub fn check_cooperative_retirement(missing_elapsed: bool, present: Option<PresentReceiver>) {
+    let busy = PresentReceiver { current: true, work_blocked: true };
+    let current_but_busy = cooperative_retirement_eligible(true, Some(busy));
+    assert(!current_but_busy); // checks cooperative_retirement_result with check_cooperative_retirement in receiver_cases::cooperative_retirement_uses_current_authority_or_elapsed_absence
+    let absent = cooperative_retirement_eligible(true, None);
+    assert(absent);
+    let idle = cooperative_retirement_eligible(false, Some(PresentReceiver { current: true, work_blocked: false }));
+    assert(idle);
+    let accepted = cooperative_retirement_eligible(missing_elapsed, present);
+    assert(match present { Some(receiver) => accepted == (receiver.current && !receiver.work_blocked), None => accepted == missing_elapsed });
+}
+
+pub fn check_drain_publish(retained: &Option<u8>, proposed: u8) {
+    let repeat = drain_outcome_to_publish(&Some(7u8), 11u8);
+    assert(repeat is None); // checks drain_publish_result with check_drain_publish in receiver_cases::drain_labels_and_first_outcome_are_exact
+    let first = drain_outcome_to_publish(&None, 7u8);
+    assert(first == Some(7u8));
+    let result = drain_outcome_to_publish(retained, proposed);
+    assert(result == if retained is None { Some(proposed) } else { None });
+}
+
+}

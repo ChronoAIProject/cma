@@ -1,7 +1,7 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_kit_mongo::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_kit_mongo::guarded_update;
 
 use super::*;
 use crate::sandbox::native_retire::{RetireRequest, RetirementReceipt};

@@ -58,8 +58,8 @@ text = "Use Event Gateway collection and migration conventions for the records o
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
-text = "Use cma-service-migrations for neutral migration mechanisms and cma-am-mongo-primitives for Agent Manager MongoDB conventions."
-instead = ["cma-service-migrations", "cma-am-mongo-primitives"]
+text = "Use cma-service-migrations for neutral migration mechanisms and cma-kit-mongo for shared MongoDB conventions."
+instead = ["cma-service-migrations", "cma-kit-mongo"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"

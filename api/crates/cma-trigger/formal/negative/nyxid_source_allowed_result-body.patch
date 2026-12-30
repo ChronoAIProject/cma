@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3261,3 +3261,3 @@
+ pub fn nyxid_source_allowed(source: NyxidCredentialSource) -> bool {
+-    !matches!(source, NyxidCredentialSource::OrganizationDenied)
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -140,3 +140,3 @@
+     &&& (result.is_none() <==> !retired || !owner_matches || !lease_matches || !retirement || deadline.is_none())
+-    &&& (result.is_some() ==> result == deadline)
++    &&& (result.is_some() ==> deadline.is_some())
+ }

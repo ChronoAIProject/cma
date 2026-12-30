@@ -271,7 +271,7 @@ impl MongoSandboxStore {
         use super::guarded_error;
         use crate::store::agent_log_segments::read_format;
         use crate::store::agents::read_agent;
-        use cma_am_mongo_primitives::guarded::FenceCheck;
+        use cma_kit_mongo::guarded::FenceCheck;
 
         if lease.op_kind != MajorOpKind::UpdateSandboxImage
             || scope

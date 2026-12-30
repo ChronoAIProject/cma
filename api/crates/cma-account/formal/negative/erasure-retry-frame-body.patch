@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -432,3 +432,3 @@
+         step,
+-        kind: ErasureEventKind::Retried { failure },
++        kind: ErasureEventKind::Rearmed,
+     })

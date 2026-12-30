@@ -1,7 +1,7 @@
 //! Merged single-`bulk_write` execution for the normal retirement seal path,
 //! plus the unmerged slow-path fallback when migrated U4 debt advances `op_fence`.
 
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
 use layer2_core::SubjectId;
 use mongodb::bson::{doc, Bson, Document};

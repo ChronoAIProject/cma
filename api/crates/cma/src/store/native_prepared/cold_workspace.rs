@@ -6,7 +6,7 @@ use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::workspace_admission::{commit, ApplyError as AdmissionError};
 use crate::store::workspaces::{read_workspace, workspace_document, workspace_replacement_fields};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxOrigin, SandboxStoreError, Workspace, WorkspaceOrigin,
     WorkspaceSource, WorkspaceStatus,

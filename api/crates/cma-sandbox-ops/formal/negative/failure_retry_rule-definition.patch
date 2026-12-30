@@ -1,0 +1,5 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -166,1 +166,1 @@
+-                    else { retry_at as int == now as int + delay })
++                    else { retry_at as int == now as int + delay || next >= 6 && rate_limit.is_none() && retry_at as int == now as int + delay + 1 })

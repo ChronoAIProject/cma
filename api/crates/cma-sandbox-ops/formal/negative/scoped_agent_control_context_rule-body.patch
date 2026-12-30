@@ -1,0 +1,5 @@
+--- a/src/agent_worker/scoped_control_rules.rs
++++ b/src/agent_worker/scoped_control_rules.rs
+@@ -138,1 +138,1 @@
+-        && generation == Some(target.generation)
++        && generation.is_some()

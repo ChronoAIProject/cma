@@ -3,7 +3,7 @@ use super::*;
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::ThinkingEffort;
 use layer2_core::sandbox::binding::ProvidedCredential;

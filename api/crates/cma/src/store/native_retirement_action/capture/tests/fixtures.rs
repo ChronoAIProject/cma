@@ -145,12 +145,12 @@ impl MongoSandboxStore {
         agent: &layer2_core::AgentId,
         fence: u64,
     ) {
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use cma_kit_mongo::guarded::TransitionOutcome;
         let mut tx = self.client.start_session().await.unwrap();
         crate::store::sandbox_mongo::start_transaction(&mut tx)
             .await
             .unwrap();
-        let result = cma_am_mongo_primitives::guarded_update!(
+        let result = cma_kit_mongo::guarded_update!(
             &self.agents,
             &mut tx,
             agent.as_str(),

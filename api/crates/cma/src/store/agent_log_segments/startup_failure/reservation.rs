@@ -473,7 +473,7 @@ impl Rollback<'_> {
             },
             AggregateUpdate {
                 fields,
-                filter: cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+                filter: cma_kit_mongo::guarded::lifecycle_admission_filter(
                     agent.id.as_str(),
                     Some(lease.op_fence),
                     AgentStatus::Starting.as_str(),

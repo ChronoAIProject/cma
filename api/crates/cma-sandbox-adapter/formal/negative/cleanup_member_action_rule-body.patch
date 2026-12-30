@@ -1,0 +1,10 @@
+--- a/src/native_ownership/cleanup_member.rs
++++ b/src/native_ownership/cleanup_member.rs
+@@ -68,1 +68,3 @@
+-    if observed_uid != Some(retained_uid) {
++    if deletion_timestamp.is_some() {
++        CleanupMemberAction::AlreadyTerminating
++    } else if observed_uid != Some(retained_uid) {
+@@ -70,2 +71,0 @@
+-    } else if deletion_timestamp.is_some() {
+-        CleanupMemberAction::AlreadyTerminating

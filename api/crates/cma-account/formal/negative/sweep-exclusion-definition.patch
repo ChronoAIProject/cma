@@ -1,0 +1,6 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -59,3 +59,2 @@
+     &&& result.1@ == "$exists"@
+-    &&& !result.2
+ }

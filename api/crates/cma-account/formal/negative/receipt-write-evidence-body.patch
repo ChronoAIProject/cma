@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -247,3 +247,3 @@
+             },
+-            _ => ReceiptWriteEvidence::InvalidCompletion,
++            _ => ReceiptWriteEvidence::NoCheckpoint,
+         }

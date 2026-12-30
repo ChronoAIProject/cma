@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -123,1 +123,1 @@
+-    matches > 0
++    matches > 1

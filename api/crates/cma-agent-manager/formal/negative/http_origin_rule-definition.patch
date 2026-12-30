@@ -1,0 +1,5 @@
+--- a/src/access_config_decision_spec.rs
++++ b/src/access_config_decision_spec.rs
+@@ -9,1 +9,1 @@
+-    valid == (clean_origin(parts) && (parts.scheme@ == "http"@ || parts.scheme@ == "https"@)
++    valid ==> (clean_origin(parts) && (parts.scheme@ == "http"@ || parts.scheme@ == "https"@)

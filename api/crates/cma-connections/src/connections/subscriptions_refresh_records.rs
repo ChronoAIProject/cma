@@ -1,6 +1,6 @@
 //! Candidate storage is separate from the engine's authority and CAS decisions.
 
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
 };
 

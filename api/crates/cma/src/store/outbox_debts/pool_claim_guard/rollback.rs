@@ -21,7 +21,7 @@ use crate::store::{
     },
     work_schema::sandbox_phase_filter,
 };
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_kit_mongo::guarded::{transition_with_fence_where, TransitionOutcome};
 use mongodb::ClientSession;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

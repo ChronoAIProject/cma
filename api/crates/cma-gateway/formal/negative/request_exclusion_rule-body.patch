@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -108,3 +108,3 @@
+         || route == "/ready"
+-        || route == "/readyz"
++        || route == "/readyz/detail"
+         || route == creation_lookup

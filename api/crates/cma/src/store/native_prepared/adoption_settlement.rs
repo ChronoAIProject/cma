@@ -3,7 +3,7 @@ use super::super::{create_corrupt, create_guarded_error};
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{Agent, SandboxStoreError, Workspace};
 use mongodb::{

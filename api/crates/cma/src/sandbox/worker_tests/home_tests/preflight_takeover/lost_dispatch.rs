@@ -170,7 +170,7 @@ async fn exercise(journaled: bool, late: bool) {
                 .retain_home_ack(previous, "another-owner", &ack)
                 .await
                 .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Superseded
+            cma_kit_mongo::guarded::TransitionOutcome::Superseded
         );
         assert!(matches!(
             settle_claimed_home(&release, &debt, &claim, &|| true).await,
@@ -183,7 +183,7 @@ async fn exercise(journaled: bool, late: bool) {
                     .retain_home_ack(previous, parent.owner.as_str(), &ack)
                     .await
                     .unwrap(),
-                cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+                cma_kit_mongo::guarded::TransitionOutcome::Applied
             );
         }
         api.disk.lock().unwrap().as_mut().unwrap()["metadata"]["uid"] = "replacement-pvc".into();

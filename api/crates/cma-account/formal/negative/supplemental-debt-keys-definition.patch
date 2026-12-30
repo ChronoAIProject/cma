@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn supplemental_debt_keys_rule(id: Option<&str>, debt_key: Option<&str>, expected: &str, result: bool) -> bool {
+-    !result <==> id.is_none() || debt_key.is_none() || id->Some_0@ != expected@ || debt_key->Some_0@ != expected@
++    (id.is_some() && id->Some_0@ != expected@) || (!result <==> id.is_none() || debt_key.is_none() || debt_key->Some_0@ != expected@)
+ }

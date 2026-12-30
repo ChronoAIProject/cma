@@ -39,10 +39,11 @@ service = "agent-manager"
 layer = "binary"
 allow = [
     "cma-access",
+    "cma-account",
+    "cma-agent-manager",
     "cma-trigger",
     "cma-allocator-qualification",
     "cma-auth",
-    "cma-am-mongo-primitives",
     "cma-connections",
     "cma-conversation-service",
     "cma-core-store",
@@ -76,6 +77,22 @@ layer = "helper"
 allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
+id = "cma-account"
+name = "cma-account"
+manifest = "api/crates/cma-account/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-documents", "cma-types"]
+
+[[packages]]
+id = "cma-agent-manager"
+name = "cma-agent-manager"
+manifest = "api/crates/cma-agent-manager/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "layer2-core"]
+
+[[packages]]
 id = "cma-allocator-qualification"
 name = "cma-allocator-qualification"
 manifest = "api/crates/cma-allocator-qualification/Cargo.toml"
@@ -90,14 +107,6 @@ manifest = "api/crates/cma-auth/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-platform", "cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
-
-[[packages]]
-id = "cma-am-mongo-primitives"
-name = "cma-am-mongo-primitives"
-manifest = "api/crates/cma-am-mongo-primitives/Cargo.toml"
-service = "agent-manager"
-layer = "helper"
-allow = ["cma-kit-mongo"]
 
 [[packages]]
 id = "cma-ops"
@@ -137,7 +146,7 @@ name = "cma-connections"
 manifest = "api/crates/cma-connections/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-auth", "layer1-public", "layer2-core", "layer3-adapter"]
+allow = ["cma-auth", "cma-sandbox-domain", "cma-types", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-core-store"
@@ -153,7 +162,7 @@ name = "cma-documents"
 manifest = "api/crates/cma-documents/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-am-mongo-primitives", "cma-kit-http", "cma-service-migrations", "cma-types"]
+allow = ["cma-conversation-types", "cma-kit-mongo", "cma-runtime-wire", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"
@@ -267,7 +276,7 @@ name = "cma-sandbox-adapter"
 manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = []
+allow = ["cma-runtime-wire"]
 
 [[packages]]
 id = "cma-sandbox-contract"
@@ -654,7 +663,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-access", "cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-operation-runner", "cma-platform", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
+allow = ["cma-access", "cma-account", "cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-operation-runner", "cma-platform", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
 
 [[packages]]
 id = "layer3-adapter"
@@ -677,13 +686,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 85 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 87, requested = ["test-support"] },
 ]
 
 [[known]]
@@ -710,4 +719,4 @@ name = "cma-trigger"
 manifest = "api/crates/cma-trigger/Cargo.toml"
 service = "agent-manager"
 layer = "trigger"
-allow = ["cma-types", "layer2-core"]
+allow = ["cma-kit-http", "cma-sandbox-domain", "cma-types", "layer2-core"]

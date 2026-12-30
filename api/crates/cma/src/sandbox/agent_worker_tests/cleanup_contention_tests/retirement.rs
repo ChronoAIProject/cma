@@ -6,7 +6,7 @@ use crate::sandbox::native_retire::{
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
 use crate::store::{MongoOperationStore, MongoSandboxStore};
 use axum::{body::Body, http::Request, http::StatusCode, Router};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{Authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::SandboxEventKind;
 use layer2_core::{sandbox_shard_id, Authorization, Capability, OutboxStatus};

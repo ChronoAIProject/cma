@@ -186,7 +186,7 @@ fn competing_pause(mut row: Sandbox) -> Sandbox {
 pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_owner() {
     use super::fixtures::mongo::{reconciler, traced_mongo};
     use crate::agent_manager::shard_router::DispatchRouting;
-    use cma_am_mongo_primitives::guarded::FenceCheck;
+    use cma_kit_mongo::guarded::FenceCheck;
     use layer2_core::sandbox::store::{
         SandboxEventStore, SandboxImageRotationRequest, SandboxLifecycleCommand,
         SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,

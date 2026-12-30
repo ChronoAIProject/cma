@@ -6,7 +6,7 @@
 //! `bulk_write` + `commitTransaction`. Any precondition miss aborts cleanly with zero
 //! committed state and falls back to the full 3-RTT `tx_promote_lane_candidate_impl`.
 
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use cma_pools::promotion_writes::{
     distinct_predecessor, plan_drain, plan_writes, valid_request, PromotionWrite,
 };

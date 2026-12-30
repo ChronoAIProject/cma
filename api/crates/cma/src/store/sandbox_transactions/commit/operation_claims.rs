@@ -3,7 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, RollbackCause,
 };
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};

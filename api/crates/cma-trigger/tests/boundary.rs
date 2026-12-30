@@ -4,6 +4,20 @@ use cma_trigger::rules::*;
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "nyxid_github.rs"]
+mod nyxid_github_cases;
+#[path = "nyxid_github_recorded_scope.rs"]
+mod nyxid_github_recorded_scope_cases;
+#[path = "nyxid_github_verification.rs"]
+mod nyxid_github_verification_cases;
+#[path = "nyxid_handoff.rs"]
+mod nyxid_handoff_cases;
+#[path = "nyxid_protocol.rs"]
+mod nyxid_protocol_cases;
+#[path = "nyxid_requestable.rs"]
+mod nyxid_requestable_cases;
+#[path = "nyxid_requirements.rs"]
+mod nyxid_requirements_cases;
 #[path = "policy_tests.rs"]
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]
@@ -1824,13 +1838,24 @@ fn launch_connection_text_requires_full_prefix_and_bounds() {
 #[test]
 fn worker_effect_evidence_is_kind_and_owner_bound() {
     use WorkerEffectKind::*;
-    assert!(!worker_effect_result_id(CreateWorkspace, b"sbx_a", false));
-    assert!(worker_effect_result_id(CreateWorkspace, b"wks_a", false));
-    assert!(!worker_effect_result_id(CreateAgent, b"agt_", false));
-    assert!(!worker_effect_result_id(CreateAgent, b"agt_a", true));
+    assert!(!worker_effect_result_id(CreateWorkspace, "sbx_a"));
+    assert!(worker_effect_result_id(CreateWorkspace, "wks_a"));
+    assert!(!worker_effect_result_id(CreateAgent, "agt_"));
+    for invalid in ["agt_\0", "agt_a\u{7f}", "agt_\u{80}", "agt_\u{9f}"] {
+        assert!(!worker_effect_result_id(CreateAgent, invalid));
+    }
+    assert!(worker_effect_result_id(CreateAgent, "agt_\u{a0}"));
+    assert!(worker_effect_result_id(
+        CreateAgent,
+        &format!("agt_{}", "é".repeat(126))
+    ));
+    assert!(!worker_effect_result_id(
+        CreateAgent,
+        &format!("agt_{}a", "é".repeat(126))
+    ));
     for kind in [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant] {
-        assert!(worker_effect_result_id(kind, b"sbx_a", false));
-        assert!(!worker_effect_result_id(kind, b"wks_a", false));
+        assert!(worker_effect_result_id(kind, "sbx_a"));
+        assert!(!worker_effect_result_id(kind, "wks_a"));
     }
     assert!(!worker_checkpoint_matches(
         "sandbox", "owner-a", "sandbox", "owner-b", true, true
@@ -2106,37 +2131,64 @@ fn worker_first_message_is_bound_to_origin_and_receipt() {
     crossed.response = Some("other");
     assert!(!worker_message_binding_matches(binding(), crossed));
     assert!(worker_message_binding_matches(binding(), binding()));
-    let record = || FirstMessageObservation {
-        text: "expected",
-        origin_key: "key",
-        valid: true,
-        record: 7u8,
+    use cma_sandbox_domain::first_message_shape::{
+        FirstMessageDelivery, FirstMessageRecordView, FirstMessageShape,
     };
-    let mut foreign = record();
-    foreign.origin_key = "foreign";
+
+    let record = |origin_key, text| FirstMessageRecordView {
+        text,
+        origin_key,
+        payload_sha256: "fixture-digest",
+        queued_at: "1970-01-01T00:00:00Z",
+        delivery: FirstMessageShape {
+            state: FirstMessageDelivery::Queued,
+            attempt: 0,
+            recovery_generation: 0,
+            fence_sequence: 0,
+            dispatch_generation: 0,
+            turn_sequence: None,
+            dispatch_fenced_at: None,
+            write_confirmed_at: None,
+            execution_observed_at: None,
+            completed_at: None,
+            failed_at: None,
+            failure: None,
+        },
+    };
+    let exact = record("key", "expected");
+    let foreign = record("foreign", "expected");
+    let historical = record("key", "historical");
+    let evidence = |record| FirstMessageObservation {
+        record,
+        computed_digest: Some("fixture-digest"),
+    };
+    for (erased, prompt, observed, expected) in [
+        (false, "expected", Some(evidence(&foreign)), Err(9)),
+        (false, "expected", Some(evidence(&exact)), Ok(())),
+        (false, "different", Some(evidence(&exact)), Err(9)),
+        (true, "", Some(evidence(&historical)), Ok(())),
+        (false, "", Some(evidence(&exact)), Err(9)),
+        (false, "", None, Ok(())),
+        (false, "expected", None, Err(9)),
+    ] {
+        assert_eq!(
+            worker_first_message(erased, prompt, "key", observed, 9),
+            expected
+        );
+    }
+    let bad_digest = FirstMessageObservation {
+        record: &historical,
+        computed_digest: Some("other-digest"),
+    };
     assert_eq!(
-        worker_first_message(false, "expected", "key", Some(foreign), 9),
+        worker_first_message(true, "", "key", Some(bad_digest), 9),
         Err(9)
     );
+    let mut bad_time = record("key", "expected");
+    bad_time.queued_at = "not an instant";
     assert_eq!(
-        worker_first_message(false, "expected", "key", Some(record()), 9),
-        Ok(Some(7))
-    );
-    assert_eq!(
-        worker_first_message(false, "different", "key", Some(record()), 9),
+        worker_first_message(false, "expected", "key", Some(evidence(&bad_time)), 9),
         Err(9)
-    );
-    assert_eq!(
-        worker_first_message(true, "", "key", Some(record()), 9),
-        Ok(Some(7))
-    );
-    assert_eq!(
-        worker_first_message(false, "", "key", Some(record()), 9),
-        Err(9)
-    );
-    assert_eq!(
-        worker_first_message(false, "", "key", None::<FirstMessageObservation<u8>>, 9),
-        Ok(None)
     );
 }
 

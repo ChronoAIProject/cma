@@ -1,6 +1,6 @@
 //! Lane release bootstrap seeding, candidate abort, default retargeting, and shard-scoped queries.
 
-use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
+use cma_kit_mongo::guarded::{transition_with_fence, TransitionOutcome};
 use futures_util::TryStreamExt as _;
 use layer2_core::warm_pool::{
     LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, LANE_RELEASE_ACTIVE_STATUS,

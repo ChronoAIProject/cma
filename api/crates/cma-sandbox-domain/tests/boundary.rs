@@ -1,7 +1,7 @@
 use cma_sandbox_domain::status::{
     AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus, TERMINAL_STATUS_NAMES,
 };
-use cma_sandbox_domain::SandboxModelError;
+use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
 
 fn clone_value<T: Clone>(value: &T) -> T {
@@ -237,6 +237,7 @@ fn completed_transitions_return_the_requested_status() {
 
 mod admission_cases;
 mod lease_cases;
+mod ownership_cases;
 mod pause_cases;
 mod placement_cases;
 
@@ -476,5 +477,20 @@ fn authorization_audit_basis_checks_retained_evidence() {
             .unwrap();
             assert_eq!(audit.validate(), expected);
         }
+    }
+}
+
+mod access_services_cases;
+
+#[test]
+fn sandbox_credential_prerequisite_codes() {
+    use SandboxCredentialPrerequisiteError::*;
+    let services = vec![cma_types::ServiceId::new("api-example")];
+    for (error, expected) in [
+        (SetupRequired, "sandbox_credential_setup_required"),
+        (ConnectionsRequired { services }, "connections_required"),
+        (Unavailable("fixture".into()), "connection_unavailable"),
+    ] {
+        assert_eq!(error.code(), expected);
     }
 }

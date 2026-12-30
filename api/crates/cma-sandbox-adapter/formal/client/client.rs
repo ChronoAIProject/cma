@@ -50,6 +50,28 @@ pub fn check_scheduler_reason(reason: &str) {
     assert((label == Some("cpu")) == (reason@ == "Insufficient cpu"@)); // checks scheduler_reason_rule with check_scheduler_reason in names_every_recognized_scheduler_reason
 }
 
+pub fn check_scheduler_taint_reason(reason: &str) {
+    use cma_sandbox_adapter::matches_untolerated_taint;
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let matched = matches_untolerated_taint(reason);
+    let ghost legacy = b"node(s) had untolerated taint {"@;
+    let ghost bytes = reason.spec_bytes();
+    let ghost braced = bytes.len() >= legacy.len() && forall |i: int|
+        0 <= i < legacy.len() ==> bytes[i] == #[trigger] legacy[i];
+    let ghost current = reason@ == "node(s) had untolerated taint(s)"@;
+    assert(matched == (braced || current)); // checks scheduler_taint_reason_rule with check_scheduler_taint_reason in scheduler_taint_reasons_match_kubernetes_formats
+
+    let plural = matches_untolerated_taint("node(s) had untolerated taint(s)");
+    let empty = matches_untolerated_taint("");
+    proof {
+        reveal_strlit("node(s) had untolerated taint(s)");
+        reveal_strlit("");
+        assert("".spec_bytes().len() == 0);
+    }
+    assert(plural);
+    assert(!empty);
+}
+
 proof fn scheduler_reason_literals() {
     reveal_strlit("Insufficient cpu");
     reveal_strlit("Insufficient memory");
@@ -399,6 +421,293 @@ pub fn check_scheduler_dot_end(chars: &[char]) {
     assert(edge == 1);
     let empty = check_dot_end(&[], 0, 0);
     assert(empty == 0);
+}
+
+pub fn check_inventory_identity_count(count: usize) {
+    use cma_sandbox_adapter::inventory_identity_count_allowed;
+    let actual = inventory_identity_count_allowed(count);
+    assert(actual == (count < 10_001)); // checks inventory_identity_count_rule with check_inventory_identity_count in cleanup_watch::claim_inventory_preserves_identity_limit_and_checkpoint
+    let last = inventory_identity_count_allowed(10_000);
+    let first_refused = inventory_identity_count_allowed(10_001);
+    assert(last && !first_refused);
+}
+
+pub fn check_inventory_claim_record(owner: Option<&str>, deployment: &str, annotation: Option<&str>) {
+    use cma_sandbox_adapter::{inventory_claim_record, InventoryClaimRecord};
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let result = inventory_claim_record(owner, deployment, annotation);
+    let ghost exact = if owner.is_none() || owner->Some_0@ != deployment@ {
+        result is Foreign
+    } else if annotation.is_none() || annotation->Some_0.spec_bytes().len() > 131_072 {
+        result is Missing
+    } else {
+        match result {
+            InventoryClaimRecord::Decode(record) => annotation == Some(record),
+            _ => false,
+        }
+    };
+    assert(exact); // checks inventory_claim_record_rule with check_inventory_claim_record in cleanup_watch::claim_inventory_reads_only_bounded_owned_records
+    assert(owner.is_some() && owner->Some_0@ == deployment@ && annotation.is_some()
+        && annotation->Some_0.spec_bytes().len() == 131_072 ==> result is Decode);
+    assert(owner.is_some() && owner->Some_0@ == deployment@ && annotation.is_some()
+        && annotation->Some_0.spec_bytes().len() == 131_073 ==> result is Missing);
+
+    let retained = inventory_claim_record(Some("owner"), "owner", Some(""));
+    let absent = inventory_claim_record(Some("owner"), "owner", None);
+    let foreign = inventory_claim_record(Some("other"), "owner", Some(""));
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+        reveal_strlit("");
+        assert("".spec_bytes().len() == 0);
+    }
+    assert(match retained {
+        InventoryClaimRecord::Decode(record) => record == "",
+        _ => false,
+    });
+    assert(absent is Missing);
+    assert(foreign is Foreign);
+}
+
+pub fn check_inventory_page_version(retained: Option<&str>, observed: Option<&str>) {
+    use cma_sandbox_adapter::inventory_page_version;
+    let result = inventory_page_version(retained, observed);
+    let ghost exact = if observed.is_none() || observed->Some_0@.len() == 0 {
+        result.is_err() && result->Err_0 is MissingVersion
+    } else if retained.is_some() && retained->Some_0@ != observed->Some_0@ {
+        result.is_err() && result->Err_0 is ChangedVersion
+    } else {
+        result.is_ok() && observed == Some(result->Ok_0)
+    };
+    assert(exact); // checks inventory_page_version_rule with check_inventory_page_version in cleanup_watch::claim_inventory_keeps_its_checkpoint_after_page_refusal
+
+    let first = inventory_page_version(None, Some("7"));
+    let changed = inventory_page_version(Some("7"), Some("8"));
+    let empty = inventory_page_version(Some("7"), Some(""));
+    proof {
+        reveal_strlit("7");
+        reveal_strlit("8");
+        reveal_strlit("");
+    }
+    assert(first.is_ok() && first->Ok_0 == "7");
+    assert(changed.is_err() && changed->Err_0 is ChangedVersion);
+    assert(empty.is_err() && empty->Err_0 is MissingVersion);
+}
+
+pub fn check_inventory_page_token(observed: Option<&str>) {
+    use cma_sandbox_adapter::inventory_page_token;
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let result = inventory_page_token(observed);
+    let ghost exact = if observed.is_none() || observed->Some_0.spec_bytes().len() == 0 {
+        result.is_ok() && result->Ok_0.is_none()
+    } else if observed->Some_0.spec_bytes().len() <= 16_384 {
+        result.is_ok() && result->Ok_0 == observed
+    } else {
+        result.is_err() && result->Err_0 is DidNotAdvance
+    };
+    assert(exact); // checks inventory_page_token_rule with check_inventory_page_token in cleanup_watch::claim_inventory_keeps_its_checkpoint_after_page_refusal
+    assert(observed.is_some() && observed->Some_0.spec_bytes().len() == 16_384
+        ==> result.is_ok() && result->Ok_0 == observed);
+    assert(observed.is_some() && observed->Some_0.spec_bytes().len() == 16_385
+        ==> result.is_err() && result->Err_0 is DidNotAdvance);
+
+    let continued = inventory_page_token(Some("a"));
+    let finished = inventory_page_token(Some(""));
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        assert("a"@ =~= seq!['a']);
+        assert(('a' as u32) == 97);
+        assert((97u32 & 127u32) == 97u32) by (bit_vector);
+        assert(vstd::utf8::encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+        assert("".spec_bytes().len() == 0);
+    }
+    assert(continued.is_ok() && continued->Ok_0 == Some("a"));
+    assert(finished.is_ok() && finished->Ok_0.is_none());
+}
+
+pub fn check_inventory_page_progress(retained: &[String], observed: &str, pages: usize) {
+    use cma_sandbox_adapter::inventory_page_progress;
+    let result = inventory_page_progress(retained, observed, pages);
+    let ghost repeated_token = exists |i: int| 0 <= i < retained@.len()
+        && (#[trigger] retained@[i])@ == observed@;
+    let ghost exact = if repeated_token {
+        result.is_err() && result->Err_0 is DidNotAdvance
+    } else if pages < 100 {
+        result.is_ok()
+    } else {
+        result.is_err() && result->Err_0 is PageBound
+    };
+    assert(exact); // checks inventory_page_progress_rule with check_inventory_page_progress in cleanup_watch::claim_inventory_keeps_its_checkpoint_after_page_refusal
+
+    let continued = inventory_page_progress(&[], "page", 99);
+    let page_bound = inventory_page_progress(&[], "page", 100);
+    let mut token = String::new();
+    token.push_str("page");
+    let mut prior = Vec::new();
+    prior.push(token);
+    proof {
+        reveal_strlit("page");
+        assert(exists |i: int| 0 <= i < prior@.len()
+            && (#[trigger] prior@[i])@ == "page"@) by {
+            assert(prior@.len() == 1);
+            assert(prior@[0]@ == "page"@);
+        };
+    }
+    let repeated = inventory_page_progress(&prior, "page", 100);
+    assert(continued.is_ok());
+    assert(page_bound.is_err() && page_bound->Err_0 is PageBound);
+    assert(repeated.is_err() && repeated->Err_0 is DidNotAdvance);
+}
+
+spec fn cleanup_member_label_bytes(bytes: Seq<u8>) -> bool {
+    let end = bytes.len() as int - 1;
+    0 < bytes.len() < 64 && forall |i: int| 0 <= i < bytes.len() ==>
+        b'0' <= #[trigger] bytes[i] <= b'9' || b'a' <= bytes[i] <= b'z'
+        || (0 < i < end && bytes[i] == b'-')
+}
+
+pub fn check_cleanup_member_owner(
+    member: cma_sandbox_adapter::ObservedCleanupMember<'_>,
+    namespace: &str,
+    claim_name: &str,
+    claim_uid: &str,
+) {
+    use cma_sandbox_adapter::{cleanup_member_owned, NativeOwnerReference, ObservedCleanupMember};
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let ghost sandbox = match member.resource {
+        Some((version, kind)) => (version@, kind@) == ("agents.x-k8s.io/v1beta1"@, "Sandbox"@),
+        None => false,
+    };
+    let ghost controller = member.owners@.len() == 1 && {
+        let owner = member.owners@[0];
+        (owner.api_version@, owner.kind@, owner.name@, owner.uid@, owner.controller)
+            == ("extensions.agents.x-k8s.io/v1beta1"@, "SandboxClaim"@, claim_name@, claim_uid@, Some(true))
+    };
+    let ghost name = member.name.spec_bytes();
+    let ghost uid = member.uid->Some_0.spec_bytes();
+    let ghost exact = sandbox && controller && member.namespace.is_some()
+        && member.namespace->Some_0@ == namespace@ && member.resource_version.is_some()
+        && member.resource_version->Some_0@.len() > 0 && member.uid.is_some()
+        && cleanup_member_label_bytes(name) && cleanup_member_label_bytes(uid);
+    let owned = cleanup_member_owned(member, namespace, claim_name, claim_uid);
+    assert(owned == exact); // checks cleanup_member_owner_rule with check_cleanup_member_owner in cleanup_watch::cleanup_plan_keeps_original_member_and_storage_authority
+
+    let owners = [NativeOwnerReference {
+        api_version: "extensions.agents.x-k8s.io/v1beta1",
+        kind: "SandboxClaim",
+        name: "claim",
+        uid: "claim-uid",
+        controller: Some(true),
+    }];
+    let yes = cleanup_member_owned(ObservedCleanupMember {
+        namespace: Some("test"),
+        resource: Some(("agents.x-k8s.io/v1beta1", "Sandbox")),
+        name: "a",
+        uid: Some("a"),
+        resource_version: Some("7"),
+        owners: &owners,
+    }, "test", "claim", "claim-uid");
+    let no_owner = cleanup_member_owned(ObservedCleanupMember {
+        namespace: Some("test"),
+        resource: Some(("agents.x-k8s.io/v1beta1", "Sandbox")),
+        name: "a",
+        uid: Some("a"),
+        resource_version: Some("7"),
+        owners: &[],
+    }, "test", "claim", "claim-uid");
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("7");
+        assert("a"@ =~= seq!['a']);
+        assert(('a' as u32) == 97);
+        assert((97u32 & 127u32) == 97u32) by (bit_vector);
+        assert(vstd::utf8::encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+    }
+    assert(yes);
+    assert(!no_owner);
+}
+
+pub fn check_cleanup_member_action<T>(observed_uid: Option<&str>, retained_uid: &str, deletion_timestamp: Option<&T>) {
+    use cma_sandbox_adapter::cleanup_member_action;
+    let action = cleanup_member_action(observed_uid, retained_uid, deletion_timestamp);
+    let ghost requires_replacement = observed_uid.is_none() || observed_uid->Some_0@ != retained_uid@;
+    let ghost exact = if requires_replacement {
+        action is Replaced
+    } else if deletion_timestamp.is_some() {
+        action is AlreadyTerminating
+    } else {
+        action is Delete
+    };
+    assert(exact); // checks cleanup_member_action_rule with check_cleanup_member_action in cleanup_watch::cleanup_reread_fences_member_delete
+
+    let timestamp = 1u8;
+    let replaced = cleanup_member_action(Some("new"), "original", Some(&timestamp));
+    let terminating = cleanup_member_action(Some("original"), "original", Some(&timestamp));
+    let live = cleanup_member_action::<u8>(Some("original"), "original", None);
+    proof {
+        reveal_strlit("new");
+        reveal_strlit("original");
+    }
+    assert(replaced is Replaced);
+    assert(terminating is AlreadyTerminating);
+    assert(live is Delete);
+}
+
+pub fn check_direct_pod_disposition(
+    namespace: Option<&str>, expected_namespace: &str, uid: Option<&str>,
+    captured_uid: Option<&str>, owner_uids: &[&str], member_uid: &str,
+) {
+    use cma_sandbox_adapter::direct_pod_disposition;
+    let actual = direct_pod_disposition(namespace, expected_namespace, uid, captured_uid, owner_uids, member_uid);
+    let ghost no_owner = forall |i: int| 0 <= i < owner_uids.len()
+        ==> (#[trigger] owner_uids@[i])@ != member_uid@;
+    let ghost exact = if namespace.is_none() || namespace->Some_0@ != expected_namespace@ {
+        actual is OutsideNamespace
+    } else if uid.is_some() && captured_uid.is_some() && uid->Some_0@ == captured_uid->Some_0@ {
+        actual is Captured
+    } else if no_owner {
+        actual is Unrelated
+    } else {
+        actual is MemberOwned
+    };
+    assert(exact); // checks direct_pod_disposition_rule with check_direct_pod_disposition in cleanup_watch::retirement_receipt_requires_direct_pod_absence
+
+    let owners = ["other", "member"];
+    let foreign = direct_pod_disposition(Some("other"), "ns", Some("pod"), Some("pod"), &owners, "member");
+    let predecessor = direct_pod_disposition(Some("ns"), "ns", Some("pod"), Some("pod"), &owners, "member");
+    let successor = direct_pod_disposition(Some("ns"), "ns", Some("new"), Some("pod"), &owners, "member");
+    let missing = direct_pod_disposition(Some("ns"), "ns", None, None, &["other"], "member");
+    proof {
+        reveal_strlit("other");
+        reveal_strlit("ns");
+        reveal_strlit("pod");
+        reveal_strlit("new");
+        reveal_strlit("member");
+    }
+    assert(foreign is OutsideNamespace);
+    assert(predecessor is Captured);
+    assert(successor is MemberOwned);
+    assert(missing is Unrelated);
+}
+
+pub fn check_direct_pod_absence_version(observed: Option<&str>) {
+    use cma_sandbox_adapter::direct_pod_absence_version;
+    let version = direct_pod_absence_version(observed);
+    let ghost exact = match observed {
+        Some(found) if found@.len() != 0 && found@ != "0"@ => version == found,
+        _ => version == "absent-get",
+    };
+    assert(exact); // checks direct_pod_absence_version_rule with check_direct_pod_absence_version in cleanup_watch::retirement_receipt_requires_direct_pod_absence
+
+    let missing = direct_pod_absence_version(None);
+    let special = direct_pod_absence_version(Some("0"));
+    let opaque = direct_pod_absence_version(Some("00"));
+    proof {
+        reveal_strlit("0");
+        reveal_strlit("00");
+    }
+    assert(missing == "absent-get" && special == "absent-get" && opaque == "00");
 }
 
 }

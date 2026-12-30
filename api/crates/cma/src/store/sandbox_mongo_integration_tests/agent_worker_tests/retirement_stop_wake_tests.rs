@@ -206,7 +206,7 @@ async fn retirement_seal_fences_both_children_and_wakes_only_after_commit() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn standalone_agent_stop_does_not_wake_an_active_parent() {
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentReceipt};

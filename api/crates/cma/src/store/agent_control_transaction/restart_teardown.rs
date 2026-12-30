@@ -19,7 +19,7 @@ use crate::store::{
     sandbox_mongo::record_bson,
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     GuardedWriteError, TransitionOutcome,
 };

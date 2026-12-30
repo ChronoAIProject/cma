@@ -1,0 +1,5 @@
+--- a/src/native_ownership/inventory_gate.rs
++++ b/src/native_ownership/inventory_gate.rs
+@@ -72,1 +72,1 @@
+-        Some(token) if token.as_bytes().len() > 16_384 => Err(InventoryPageRefusal::DidNotAdvance),
++        Some(token) if token.as_bytes().len() > 16_385 => Err(InventoryPageRefusal::DidNotAdvance),

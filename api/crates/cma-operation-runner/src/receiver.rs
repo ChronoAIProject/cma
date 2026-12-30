@@ -1,0 +1,468 @@
+//! Decisions for receiver confirmation, recovery, containment, and drain.
+
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    ownership::OwnershipError,
+    status::SandboxStatus,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("receiver_spec.rs");
+
+/// Rule — Only an executing cold or prepared Create lease can lend a Provisioning Sandbox receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provisioning_create_result(kind, phase, result)))]
+pub fn provisioning_create(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+    matches!(
+        kind,
+        MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+    ) && matches!(phase, OpExecPhase::Executing)
+}
+
+/// Rule — A provisioning readback must retain the parent, operation, kind, fence, phase and holder of its pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provisioning_readback_result(parent, pinned, observed_parent, observed, result)))]
+pub fn provisioning_readback(
+    parent: &str,
+    pinned: &ActiveOpLease,
+    observed_parent: &str,
+    observed: &ActiveOpLease,
+) -> bool {
+    let expected = pinned.observe();
+    let actual = observed.observe();
+    observed_parent == parent
+        && actual.id == expected.id
+        && actual.kind as u8 == expected.kind as u8
+        && actual.fence == expected.fence
+        && actual.phase as u8 == expected.phase as u8
+        && actual.owner == expected.owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverGrantObservation<'a> {
+    pub sandbox: &'a str,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub fence: u64,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverGrantCustody<'a> {
+    Operation {
+        member: &'a str,
+        epoch: u64,
+        fence: u64,
+    },
+    Active {
+        observed_epoch: u64,
+    },
+}
+
+/// Rule — Require well-formed custody for the expected Sandbox. An operation pins the exact member, epoch and fence, while an Active grant observes an epoch floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, custody, grant, result)))]
+pub fn receiver_grant_matches(
+    sandbox: &str,
+    custody: ReceiverGrantCustody<'_>,
+    grant: ReceiverGrantObservation<'_>,
+) -> bool {
+    if grant.sandbox != sandbox
+        || grant.epoch == 0
+        || grant.generation == 0
+        || grant.boot.is_empty()
+        || grant.home.is_empty()
+    {
+        return false;
+    }
+    match custody {
+        ReceiverGrantCustody::Operation {
+            member,
+            epoch,
+            fence,
+        } => grant.fence == fence && grant.member == member && grant.epoch == epoch,
+        ReceiverGrantCustody::Active { observed_epoch } => {
+            grant.fence > 0 && grant.epoch >= observed_epoch
+        }
+    }
+}
+
+/// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
+pub fn receiver_operation_expiry(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    server_now_ms: i64,
+) -> Option<i64> {
+    let expiry = if matches!(phase, OpExecPhase::Executing) && deadline_at_ms < lease_until_ms {
+        deadline_at_ms
+    } else {
+        lease_until_ms
+    };
+    if server_now_ms < expiry {
+        Some(expiry)
+    } else {
+        None
+    }
+}
+
+/// Rule — Translate a nonnegative Mongo grant interval within the persisted signed millisecond range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_remaining_ms_result(expires_at_ms, server_now_ms, result)))]
+pub fn receiver_remaining_ms(expires_at_ms: i64, server_now_ms: i64) -> Option<u64> {
+    let remaining = expires_at_ms.checked_sub(server_now_ms)?;
+    if remaining < 0 {
+        return None;
+    }
+    Some(remaining as u64)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverTarget {
+    Allocation {
+        claim_present: bool,
+        controller_present: bool,
+    },
+    RetainedRuntime,
+    AgentSlot,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakeoverRead {
+    Revive,
+    Retained,
+    ColdCreate,
+    AllocatedCreate,
+    ImageUpdate,
+    NoReceiver,
+}
+
+/// Rule — Revive always uses its own read. Other operations use their retained runtime or a compatible allocation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_read_result(operation, target, result)))]
+pub fn takeover_read(operation: MajorOpKind, target: TakeoverTarget) -> TakeoverRead {
+    if matches!(operation, MajorOpKind::ReviveSandbox) {
+        return TakeoverRead::Revive;
+    }
+
+    match (target, operation) {
+        (TakeoverTarget::RetainedRuntime, _) => TakeoverRead::Retained,
+        (
+            TakeoverTarget::Allocation {
+                claim_present: false,
+                controller_present: false,
+            },
+            MajorOpKind::ProvisionSandbox,
+        ) => TakeoverRead::ColdCreate,
+        (
+            TakeoverTarget::Allocation { .. },
+            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
+        ) => TakeoverRead::AllocatedCreate,
+        (TakeoverTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
+            TakeoverRead::ImageUpdate
+        }
+        _ => TakeoverRead::NoReceiver,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverChallenge {
+    pub owner_matches: bool,
+    pub nonce_present: bool,
+    pub advertised_lease_ms: u64,
+    pub required_lease_ms: u64,
+    pub local_window_live: bool,
+    pub grant_covers_lease: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChallengeAdmission {
+    InvalidChallenge,
+    GrantTooShort,
+    Admit,
+}
+
+/// Rule — Require the exact owner, a nonce, the requested lease period and live local authority before comparing the grant deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_challenge_result(observed, result)))]
+pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdmission {
+    if !observed.owner_matches
+        || !observed.nonce_present
+        || observed.advertised_lease_ms != observed.required_lease_ms
+        || !observed.local_window_live
+    {
+        ChallengeAdmission::InvalidChallenge
+    } else if !observed.grant_covers_lease {
+        ChallengeAdmission::GrantTooShort
+    } else {
+        ChallengeAdmission::Admit
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviveFrom<'a> {
+    Allocation,
+    RetainedRuntime {
+        runtime: &'a str,
+        boot: &'a str,
+        home: &'a str,
+    },
+    AgentSlot,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverIdentity<'a> {
+    pub runtime: &'a str,
+    pub boot: &'a str,
+    pub home: &'a str,
+}
+
+/// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
+pub fn matches_revive_replacement(
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    generation: u64,
+    source: ReviveFrom<'_>,
+    replacement: ReceiverIdentity<'_>,
+) -> bool {
+    if !matches!(kind, MajorOpKind::ReviveSandbox)
+        || !matches!(phase, OpExecPhase::Executing)
+        || generation == 0
+        || replacement.runtime.is_empty()
+        || replacement.boot.is_empty()
+        || replacement.home.is_empty()
+    {
+        return false;
+    }
+    match source {
+        ReviveFrom::Allocation => true,
+        ReviveFrom::RetainedRuntime {
+            runtime,
+            boot,
+            home,
+        } => runtime == replacement.runtime && boot != replacement.boot && home == replacement.home,
+        ReviveFrom::AgentSlot => false,
+    }
+}
+
+/// Rule — A rotating image update keeps its home only for the admitted generation and an older numbered binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_home_result(kind, status, context_generation, target_generation, original_generation, result)))]
+pub fn image_update_home_eligible(
+    kind: MajorOpKind,
+    status: SandboxStatus,
+    context_generation: u64,
+    target_generation: u64,
+    original_generation: Option<u64>,
+) -> bool {
+    let Some(original) = original_generation else {
+        return false;
+    };
+    matches!(kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(status, SandboxStatus::Rotating)
+        && context_generation == target_generation
+        && original > 0
+        && original < target_generation
+}
+
+/// Rule — Execution uses the admitted generation. Rollback needs its representable successor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_generation_result(phase, target_generation, result)))]
+pub fn image_update_replacement_generation(
+    phase: OpExecPhase,
+    target_generation: u64,
+) -> Option<u64> {
+    match phase {
+        OpExecPhase::Executing => Some(target_generation),
+        OpExecPhase::FencingRollback => target_generation.checked_add(1),
+    }
+}
+
+/// Rule — An image update grant names a nonzero original generation or the exact generation of its current leg.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_grant_generation_result(phase, target, observed, result)))]
+pub fn image_update_grant_generation_matches(
+    phase: OpExecPhase,
+    target: u64,
+    observed: u64,
+) -> bool {
+    observed != 0
+        && (observed < target
+            || image_update_replacement_generation(phase, target) == Some(observed))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HandoffFailure {
+    ReceiverUnavailable(String),
+    Ownership(OwnershipError),
+}
+
+/// Rule — Keep receiver unavailability for retry. A release error is retryable only when enabled and unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_retry_result(failure, contain_release_failures, result)))]
+pub fn require_retryable(
+    failure: HandoffFailure,
+    contain_release_failures: bool,
+) -> Result<OwnershipError, OwnershipError> {
+    match failure {
+        HandoffFailure::ReceiverUnavailable(detail) => Ok(OwnershipError::Unavailable(detail)),
+        HandoffFailure::Ownership(error @ OwnershipError::Unavailable(_))
+            if contain_release_failures =>
+        {
+            Ok(error)
+        }
+        HandoffFailure::Ownership(error) => Err(error),
+    }
+}
+
+/// The receiver retry cursor advances by this amount per nonempty pass.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RETRIES_PER_PASS: usize = 4;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReceiverRetryBatch {
+    pub start: usize,
+    pub count: usize,
+}
+
+/// Rule — Visit up to four distinct pending receivers from the rotating cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_retry_batch_result(cursor, pending, result)))]
+pub fn receiver_retry_batch(cursor: usize, pending: usize) -> Option<ReceiverRetryBatch> {
+    if pending == 0 {
+        return None;
+    }
+    let count = if pending < RETRIES_PER_PASS {
+        pending
+    } else {
+        RETRIES_PER_PASS
+    };
+    Some(ReceiverRetryBatch {
+        start: cursor % pending,
+        count,
+    })
+}
+
+/// Rule — Retry while custody may still be held, finish when it was forgotten, and propagate every definitive read error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_custody_retry_result(observed, result)))]
+pub fn receiver_custody_retry(
+    observed: Result<bool, OwnershipError>,
+) -> Result<bool, OwnershipError> {
+    match observed {
+        Ok(forgotten) => Ok(!forgotten),
+        Err(OwnershipError::Unavailable(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetirementTimerAction {
+    Preserve,
+    Clear,
+    Measure,
+}
+
+/// Rule — A stale authority preserves the timer. Current authority clears a negative observation or measures a positive one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_timer_action_result(current, observed, result)))]
+pub fn retirement_timer_action(current: bool, observed: bool) -> RetirementTimerAction {
+    if !current {
+        RetirementTimerAction::Preserve
+    } else if observed {
+        RetirementTimerAction::Measure
+    } else {
+        RetirementTimerAction::Clear
+    }
+}
+
+/// Rule — A continuously observed retirement intent becomes eligible after 60 full seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_grace_result(elapsed_seconds, result)))]
+pub fn retirement_grace_elapsed(elapsed_seconds: u64) -> bool {
+    elapsed_seconds >= 60
+}
+
+/// Rule — Cooperative handoff can release only the operation lease naming the displaced owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures displaced_lease_owner_result(lease_owner, displaced_owner, result)))]
+pub fn displaced_lease_owned_by(lease_owner: &str, displaced_owner: &str) -> bool {
+    lease_owner == displaced_owner
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresentReceiver {
+    pub current: bool,
+    pub work_blocked: bool,
+}
+
+/// Rule — A missing Agent waits for sustained absence. A present Agent needs current authority and no work blocker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooperative_retirement_result(missing_elapsed, present, result)))]
+pub fn cooperative_retirement_eligible(
+    missing_elapsed: bool,
+    present: Option<PresentReceiver>,
+) -> bool {
+    match present {
+        Some(receiver) => receiver.current && !receiver.work_blocked,
+        None => missing_elapsed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrainRevocation {
+    Confirmed,
+    Retry,
+    Refused(OwnershipError),
+}
+
+/// Rule — A settled receiver may release custody. Unavailability permits one more attempt, and every other refusal retains its error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_revocation_result(first, result)))]
+pub fn drain_revocation(first: Result<(), OwnershipError>) -> DrainRevocation {
+    match first {
+        Ok(()) => DrainRevocation::Confirmed,
+        Err(OwnershipError::Unavailable(_)) => DrainRevocation::Retry,
+        Err(error) => DrainRevocation::Refused(error),
+    }
+}
+
+/// Rule — Attribute a failed drain handoff to release only after all receiver revocations settle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_failure_phase_result(receivers_settled, result)))]
+pub fn drain_failure_phase(receivers_settled: bool) -> &'static str {
+    if receivers_settled {
+        "durable_release"
+    } else {
+        "receiver_revocation"
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrainCause {
+    PreStop,
+    Shutdown,
+    OwnershipFailure,
+    HttpFailure,
+    StartupStalled,
+}
+
+impl DrainCause {
+    /// Rule — Each drain cause keeps its existing telemetry label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_label_result(self, result)))]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PreStop => "prestop",
+            Self::Shutdown => "shutdown",
+            Self::OwnershipFailure => "ownership_failure",
+            Self::HttpFailure => "http_failure",
+            Self::StartupStalled => "startup_stalled",
+        }
+    }
+}
+
+/// Rule — Publish the proposed completion only while no earlier outcome is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_publish_result(retained, proposed, result)))]
+pub fn drain_outcome_to_publish<T>(retained: &Option<T>, proposed: T) -> Option<T> {
+    if retained.is_some() {
+        return None;
+    }
+    Some(proposed)
+}

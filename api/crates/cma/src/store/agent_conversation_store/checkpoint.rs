@@ -2,7 +2,7 @@
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{box_future, run_admitted};
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
 };
 use layer2_core::sandbox::store::AgentMessageCheckpoint;

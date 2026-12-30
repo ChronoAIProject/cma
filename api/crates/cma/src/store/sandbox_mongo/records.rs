@@ -1,15 +1,15 @@
 //! BSON model records use the Agent Manager's current schema version.
 use super::DOCUMENT_SCHEMA_VERSION;
-pub(in crate::store) use cma_am_mongo_primitives::{record_bson, signed, unsigned};
+pub(in crate::store) use cma_kit_mongo::{record_bson, signed, unsigned};
 use mongodb::bson::{Bson, Document};
 use serde::de::DeserializeOwned;
 
 pub(in crate::store) fn read_record<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
-    cma_am_mongo_primitives::read_record(document, DOCUMENT_SCHEMA_VERSION)
+    cma_kit_mongo::read_record(document, DOCUMENT_SCHEMA_VERSION)
 }
 
 pub(in crate::store) fn require_version(document: &Document) -> Result<(), String> {
-    cma_am_mongo_primitives::require_version(document, DOCUMENT_SCHEMA_VERSION)
+    cma_kit_mongo::require_version(document, DOCUMENT_SCHEMA_VERSION)
 }
 
 pub(in crate::store) fn nullable(value: Option<&String>) -> Bson {

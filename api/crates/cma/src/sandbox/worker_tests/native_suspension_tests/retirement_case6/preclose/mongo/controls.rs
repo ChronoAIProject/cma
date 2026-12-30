@@ -20,7 +20,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn exercise_
 async fn exercise_agent_stop(hold_debt: bool) {
     use crate::sandbox::live_agent_stopper::DurableAgentControlReceipt;
     use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
-    use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+    use cma_kit_mongo::guarded::{GuardedWriteError, TransitionOutcome};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer3_adapter::wire::v4::{
         MutationProvenance, RuntimeIdentity, StopAgentPayload, StopAgentReceipt,

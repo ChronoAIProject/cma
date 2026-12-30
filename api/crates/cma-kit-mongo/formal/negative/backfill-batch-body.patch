@@ -1,0 +1,5 @@
+--- a/src/snapshot_read.rs
++++ b/src/snapshot_read.rs
+@@ -122,1 +122,1 @@
+-    cursor_id == Some(0) && rows as i128 <= limit as i128
++    cursor_id == Some(0) && (rows as i128) < limit as i128

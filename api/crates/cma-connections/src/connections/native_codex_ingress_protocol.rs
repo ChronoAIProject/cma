@@ -1,6 +1,6 @@
 //! Admitted frame bytes for the future qualified native protocol worker.
 
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy,
     IngressWorkScope, ReservationBundle, SharedOwned,
 };

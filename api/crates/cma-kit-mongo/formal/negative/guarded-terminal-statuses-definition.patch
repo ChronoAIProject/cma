@@ -1,0 +1,5 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -41,1 +41,1 @@
+-    result@[0]@ == "retired"@ && result@[1]@ == "deleted"@ && result@[2]@ == "removed"@
++    result@[0]@ == "retired"@ && result@[1]@ == "deleted"@

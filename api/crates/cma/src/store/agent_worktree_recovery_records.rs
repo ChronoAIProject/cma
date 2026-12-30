@@ -13,7 +13,7 @@ use super::{
     workspaces::{read_workspace, workspace_replacement_fields},
     worktrees::{read_worktree, worktree_document, worktree_replacement_fields},
 };
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     store::{AgentControlStoreError as Domain, SandboxStoreError},
     Agent, AgentWorktreeRecoveryMutation, Sandbox, Workspace, Worktree,

@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -91,1 +91,1 @@
+-        "completed"@, "completion_attempt"@].contains(field@)
++        "completed"@, "completion_attempt"@, "unexpected"@].contains(field@)

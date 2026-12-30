@@ -1,6 +1,59 @@
 use super::*;
 
 #[test]
+fn revive_replacement_refuses_missing_identity_and_agent_slot_authority() {
+    let (mut ctx, _) = prepared();
+    ctx.lease = ActiveOpLease::successor(
+        Some(&ctx.lease),
+        "allocation-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "manager".into(),
+        1_000,
+    )
+    .unwrap();
+    ctx.runtime_generation = 2;
+    assert!(matches!(
+        ctx.quiescence_target,
+        QuiescenceTarget::Allocation { .. }
+    ));
+    assert!(ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+    for (runtime, boot, home) in [
+        ("", REPLACEMENT_BOOT, "home"),
+        ("runtime", "", "home"),
+        ("runtime", REPLACEMENT_BOOT, ""),
+    ] {
+        assert!(!ReceiverTarget::matches_revive_replacement(
+            &ctx, runtime, boot, home
+        ));
+    }
+    ctx.runtime_generation = 0;
+    assert!(!ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+    ctx.runtime_generation = 2;
+    ctx.quiescence_target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: ORIGINAL_BOOT.into(),
+        slot: "slot".into(),
+        authority_fence: 1,
+    };
+    assert!(!ReceiverTarget::matches_revive_replacement(
+        &ctx,
+        "runtime",
+        REPLACEMENT_BOOT,
+        "home"
+    ));
+}
+
+#[test]
 fn suspended_revive_requires_the_fresh_boot_on_the_retained_home() {
     let (mut ctx, parent) = prepared();
     let home = parent

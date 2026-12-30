@@ -3,7 +3,7 @@
 pub(super) use super::agent_admission::binding_id;
 use super::agent_admission::{exact_artifact_matches, find_at_snapshot};
 use crate::store::agent_log_telemetry::ScanCaller;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError,

@@ -1,5 +1,5 @@
-use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
-use cma_am_mongo_primitives::transactions::commit_with;
+use cma_kit_mongo::guarded::{check_fence, transition_with_fence_where, FenceCheck};
+use cma_kit_mongo::transactions::commit_with;
 use mongodb::bson::serialize_to_bson;
 
 use super::*;

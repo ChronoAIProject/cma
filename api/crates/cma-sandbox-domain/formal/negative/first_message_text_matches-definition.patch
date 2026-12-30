@@ -1,0 +1,7 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn first_message_text_matches(text: &str, limit: usize, valid: bool) -> bool {
+-    valid == (text.spec_bytes().len() <= limit
++    limit != 1 ==> valid == (text.spec_bytes().len() <= limit
+         && exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace())

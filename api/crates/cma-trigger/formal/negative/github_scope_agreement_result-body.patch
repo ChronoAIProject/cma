@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/repository_rules.rs
++++ b/src/nyxid/github/repository_rules.rs
+@@ -24,3 +24,3 @@
+     } else {
+-        None
++        Some(observed)
+     }

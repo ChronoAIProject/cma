@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn claim_input_rule(holder_present: bool, positive_lease: bool, due: bool, result: bool) -> bool {
+-    !result <==> !holder_present || !positive_lease || !due
++    !positive_lease || (!result <==> !holder_present || !due)
+ }

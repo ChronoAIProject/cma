@@ -1,0 +1,5 @@
+--- a/src/erasure_config.rs
++++ b/src/erasure_config.rs
+@@ -40,1 +40,1 @@
+-    if !matches!(value, 120..=86400) {
++    if !matches!(value, 120..=86399) {

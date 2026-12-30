@@ -1,7 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, QuiescenceProof, RollbackConfirmation,
 };
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;

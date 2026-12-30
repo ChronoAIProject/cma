@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -377,3 +377,3 @@
+ ) -> bool {
+-    pending_matches && !current_duplicate && !retained_duplicate
++    pending_matches && !current_duplicate
+ }

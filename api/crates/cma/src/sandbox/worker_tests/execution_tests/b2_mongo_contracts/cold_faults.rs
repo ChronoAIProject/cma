@@ -88,7 +88,7 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
                 .save_cold_create_progress(&ctx, revision, &parent)
                 .await
                 .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+            cma_kit_mongo::guarded::TransitionOutcome::Applied,
         );
         let storage = Arc::new(LostHome {
             allocation: original.clone(),
@@ -270,7 +270,7 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
             .save_cold_create_progress(&context, revision, &parent)
             .await
             .unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+        cma_kit_mongo::guarded::TransitionOutcome::Applied,
     );
 
     // A predecessor can have minted before the runtime was bound. Recovery

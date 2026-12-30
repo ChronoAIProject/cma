@@ -1,7 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -622,3 +622,3 @@
-     };
--    result == (value@.len() > 4 && value@.len() <= 256 && !has_controls && value@.subrange(0, 4) =~= prefix)
-+    !(kind is CreateWorkspace && value@.len() == 5 && value@[0] == b's') ==> result == (value@.len() > 4 && value@.len() <= 256 && !has_controls && value@.subrange(0, 4) =~= prefix)
+@@ -633,3 +633,2 @@
+     &&& eligible && !has_control ==> result
+-    &&& result ==> !has_control
  }

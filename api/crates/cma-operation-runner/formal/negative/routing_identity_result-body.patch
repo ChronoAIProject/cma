@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -84,3 +84,3 @@
+     let identity = ordered[index].instance_id.as_str();
+-    !identity.is_empty() && (index == 0 || ordered[index - 1].instance_id.as_str() != identity)
++    !identity.is_empty() && (index == 0 || ordered[index - 1].instance_id.as_str() == identity)
+ }

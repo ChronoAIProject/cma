@@ -1,0 +1,7 @@
+--- a/src/event_policy_spec.rs
++++ b/src/event_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn event_digit_append_rule(prefix: Seq<u8>, digit: u8, result: Seq<u8>) -> bool {
+-    &&& result =~= prefix.push(digit)
++    &&& ((forall|i: int| 0 <= i < prefix.len() ==> 48 <= #[trigger] prefix[i] <= 57) ==> result =~= prefix.push(digit))
+     &&& event_decimal_value(result) == 10 * event_decimal_value(prefix) + digit as int - 48

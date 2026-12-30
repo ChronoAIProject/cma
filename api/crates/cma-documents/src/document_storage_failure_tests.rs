@@ -331,3 +331,21 @@ async fn retirement_archive_reader_requests_no_creation_scope_and_refuses_writes
         assert_eq!(peer.count(), 2);
     }
 }
+
+#[tokio::test]
+async fn storage_client_stops_at_302_in_both_retry_modes() {
+    for enabled in [false, true] {
+        let mut peer = Peer::start().await;
+        let target = Peer::start().await;
+        let client = client_with_policy(&peer, enabled);
+        let task = operation(&client, false);
+        authorize(&mut peer).await;
+        let request = peer.next().await;
+        assert_eq!(request.method, Method::GET);
+        request.respond_with_headers(302, &[("location", &target.origin)]);
+
+        assert_eq!(finish(task).await, Err(DocumentError::Unavailable));
+        assert_eq!(peer.count(), 2);
+        assert_eq!(target.count(), 0);
+    }
+}

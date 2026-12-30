@@ -3,7 +3,7 @@
 //! Guarantees that `op_fence` never decreases even after a prior operation settles
 //! and clears `op_lease` to `null` (preserving `last_op_fence` across operations).
 
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, lifecycle_admission_filter, FenceCheck, PreemptionOutcome,
 };
 use layer2_core::warm_pool::PoolOpLease;

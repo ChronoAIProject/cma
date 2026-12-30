@@ -221,7 +221,7 @@ impl MongoSandboxStore {
         };
         use super::agent_control_transaction::undispatched::workspace_permits_stop;
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
-        use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+        use cma_kit_mongo::guarded::lifecycle_admission_filter;
         use futures_util::TryStreamExt as _;
 
         let mut query = control_status_filter();

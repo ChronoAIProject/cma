@@ -11,9 +11,7 @@ use crate::store::{
     },
     sandbox_mongo::record_bson,
 };
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,

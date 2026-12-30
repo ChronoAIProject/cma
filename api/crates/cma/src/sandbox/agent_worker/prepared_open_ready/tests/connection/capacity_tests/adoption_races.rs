@@ -328,7 +328,7 @@ async fn owner_cleanup_supersedes_staged_adoption() {
 
 async fn publish_confirmed_stop(store: &MongoSandboxStore, cleanup: &Agent) -> Agent {
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
     use layer3_adapter::wire::v4::{

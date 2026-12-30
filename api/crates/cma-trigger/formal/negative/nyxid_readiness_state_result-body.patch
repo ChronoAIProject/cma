@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2804,3 +2804,3 @@
+ pub fn nyxid_readiness_state(state: &str) -> NyxidCredentialDecision {
+-    if state == "connected" {
++    if state == "connected" || state == "verifying" {
+         NyxidCredentialDecision::Satisfied

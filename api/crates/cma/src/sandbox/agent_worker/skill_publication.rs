@@ -1,9 +1,15 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use cma_sandbox_ops::agent_worker::{
+    skill_publication::{same_skill_claim, SkillPublicationParents},
+    skill_publication_rules::{
+        has_required_skill_authority, matches_skill_authority, retries_skill_publication,
+    },
+};
 use layer2_core::agent_ownership::{execution_authority, Authority};
 use layer2_core::sandbox::store::{AgentSkillResultGuard, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, Workspace, Worktree};
+use layer2_core::sandbox::Agent;
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::owner_protocol::TransportAuthority;
 
@@ -16,7 +22,7 @@ const MAX_ATTEMPTS: usize = 8;
 // or execution authority. The entire Agent pins material and request history.
 pub(super) struct SkillPublication {
     original: Agent,
-    parents: Parents,
+    parents: SkillPublicationParents,
     authority: Option<Arc<Authority>>,
     guard: AgentSkillResultGuard,
 }
@@ -28,7 +34,7 @@ impl SkillPublication {
     ) -> Result<Self, SandboxStoreError> {
         Ok(Self {
             original: agent.clone(),
-            parents: Parents {
+            parents: SkillPublicationParents {
                 sandbox: context.sandbox.clone(),
                 workspace: context.workspace.clone(),
                 worktree: context.worktree.clone(),
@@ -41,40 +47,6 @@ impl SkillPublication {
                 &context.worktree,
             )?,
         })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct Parents {
-    sandbox: Sandbox,
-    workspace: Workspace,
-    worktree: Worktree,
-}
-
-impl Parents {
-    fn compatible(&self, current: &Self, agent: &Agent) -> bool {
-        if validate_lineage(
-            agent,
-            &current.sandbox,
-            &current.workspace,
-            &current.worktree,
-        )
-        .is_err()
-            || current.sandbox.revision < self.sandbox.revision
-            || current.workspace.revision < self.workspace.revision
-            || current.workspace.next_worktree_number < self.workspace.next_worktree_number
-            || current.worktree.revision < self.worktree.revision
-        {
-            return false;
-        }
-        let mut normalized = current.clone();
-        normalized.sandbox.revision = self.sandbox.revision;
-        normalized.sandbox.updated_at = self.sandbox.updated_at.clone();
-        normalized.sandbox.last_activity_at = self.sandbox.last_activity_at.clone();
-        normalized.workspace.revision = self.workspace.revision;
-        normalized.workspace.next_worktree_number = self.workspace.next_worktree_number;
-        normalized.worktree.revision = self.worktree.revision;
-        normalized == *self
     }
 }
 
@@ -102,7 +74,9 @@ impl AgentWorker {
             // known abort; unknown commit/Unavailable stays with store receipt
             // reconciliation and never authorizes a fresh publication proposal.
             match self.finish_skill(current, error, &observed.guard, at).await {
-                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_ATTEMPTS => {
+                Err(SandboxStoreError::Conflict)
+                    if retries_skill_publication(attempt, MAX_ATTEMPTS) =>
+                {
                     tokio::task::yield_now().await;
                 }
                 result => return result,
@@ -117,7 +91,10 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(Agent, SystemTime), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        if self.config.ownership.is_some() && observed.authority.is_none() {
+        if !has_required_skill_authority(
+            self.config.ownership.is_some(),
+            observed.authority.is_some(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let store = &self.dependencies.store;
@@ -129,16 +106,25 @@ impl AgentWorker {
             store.get_worktree(&original.worktree_id),
         );
         let current = current?.ok_or(SandboxStoreError::NotFound)?;
-        let parents = Parents {
+        let parents = SkillPublicationParents {
             sandbox: sandbox?.ok_or(SandboxStoreError::NotFound)?,
             workspace: workspace?.ok_or(SandboxStoreError::NotFound)?,
             worktree: worktree?.ok_or(SandboxStoreError::NotFound)?,
         };
-        if !observed.parents.compatible(&parents, &current) {
+        let lineage_matches = validate_lineage(
+            &current,
+            &parents.sandbox,
+            &parents.workspace,
+            &parents.worktree,
+        )
+        .is_ok();
+        if !observed.parents.compatible(&parents, lineage_matches) {
             return Err(SandboxStoreError::Conflict);
         }
         if let Some(authority) = &observed.authority {
-            if authority.token.agent_id != original.id || !authority.is_current() {
+            if !matches_skill_authority(original.id.as_str(), authority.token.agent_id.as_str())
+                || !authority.is_current()
+            {
                 return Err(SandboxStoreError::Conflict);
             }
             if self.config.ownership.is_some() {
@@ -152,51 +138,9 @@ impl AgentWorker {
             .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
             .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
         let at = (now + started.elapsed()).max(durable_at);
-        if !same_claim(original, &current, &self.config.holder, at) {
+        if !same_skill_claim(original, &current, &self.config.holder, at) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok((current, at))
     }
-}
-
-fn same_claim(original: &Agent, current: &Agent, holder: &str, now: SystemTime) -> bool {
-    if current.status != AgentStatus::Ready
-        || current.requested_stop_reason.is_some()
-        || current.deleted_at.is_some()
-        || current.operation_lease().is_some()
-        || current.work.pending_skill().is_none_or(|skill| {
-            skill.material.is_none()
-                || skill.origin.as_ref().is_none_or(|origin| {
-                    origin.operation_id.is_empty()
-                        || current.work.lease.as_ref().is_none_or(|lease| {
-                            !(1..=lease.fence).contains(&origin.originating_fence)
-                        })
-                })
-        })
-        || current.revision < original.revision
-        || (current.revision == original.revision && current != original)
-        || current.conversation.last_seq < original.conversation.last_seq
-        || current.conversation.preferences.revision < original.conversation.preferences.revision
-        || (current.conversation.preferences.title != original.conversation.preferences.title
-            && current.conversation.preferences.revision
-                == original.conversation.preferences.revision)
-        || current.conversation.preferences.validate().is_err()
-        || current.work.lease.as_ref().is_none_or(|lease| {
-            lease.holder != holder
-                || lease.fence == 0
-                || seconds_from_rfc3339(&lease.expires_at).is_none_or(|seconds| {
-                    now >= SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
-                })
-        })
-    {
-        return false;
-    }
-    let mut normalized = current.clone();
-    normalized.revision = original.revision;
-    normalized.updated_at = original.updated_at.clone();
-    normalized.title = original.title.clone();
-    normalized.conversation.last_seq = original.conversation.last_seq;
-    normalized.conversation.preferences.title = original.conversation.preferences.title.clone();
-    normalized.conversation.preferences.revision = original.conversation.preferences.revision;
-    normalized == *original
 }

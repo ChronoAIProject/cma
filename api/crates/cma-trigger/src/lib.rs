@@ -14,6 +14,7 @@ pub mod launch_store_transaction_rules;
 pub mod launch_store_transactions;
 pub mod launch_store_validation;
 pub mod launch_store_validation_rules;
+pub mod nyxid;
 mod policy;
 pub mod rules;
 pub mod trigger_definition_indexes;

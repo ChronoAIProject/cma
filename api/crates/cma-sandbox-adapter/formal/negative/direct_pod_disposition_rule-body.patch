@@ -1,0 +1,15 @@
+--- a/src/native_ownership/direct_pod.rs
++++ b/src/native_ownership/direct_pod.rs
+@@ -29,9 +29,9 @@
+     member_uid: &str,
+ ) -> DirectPodDisposition {
++    if captured_uid.is_some() && uid == captured_uid {
++        return DirectPodDisposition::Captured;
++    }
+     if namespace != Some(expected_namespace) {
+         return DirectPodDisposition::OutsideNamespace;
+-    }
+-    if captured_uid.is_some() && uid == captured_uid {
+-        return DirectPodDisposition::Captured;
+     }
+     let mut index = 0;

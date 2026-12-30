@@ -149,7 +149,7 @@ impl PinnedRoster {
     }
 
     async fn rows(&self, collection: &str, filter: Document) -> Vec<Document> {
-        use cma_am_mongo_primitives::majority_collection;
+        use cma_kit_mongo::majority_collection;
         use futures_util::TryStreamExt as _;
         let database = self.client.database(&self.name);
         let majority = majority_collection::<Document>(&database, collection);

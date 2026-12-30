@@ -1,0 +1,5 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -32,1 +32,1 @@
+-    result <==> (status@ == "retired"@ || status@ == "deleted"@ || status@ == "removed"@)
++    result ==> (status@ == "retired"@ || status@ == "deleted"@ || status@ == "removed"@)

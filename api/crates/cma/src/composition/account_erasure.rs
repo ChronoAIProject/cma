@@ -15,7 +15,7 @@ use crate::{
     },
     store::MongoStores,
 };
-use layer2_core::account_deletion::{AccountDeletionStore, AccountErasureWorker};
+use cma_account::deletion::{AccountDeletionStore, AccountErasureWorker};
 use layer2_core::document_artifacts::DocumentBlobMaintenance;
 
 /// Claim polling while no receipt is due.

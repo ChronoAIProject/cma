@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -115,1 +115,1 @@
+-        return GuardedUpdateOperator::Rename;
++        return GuardedUpdateOperator::Update;

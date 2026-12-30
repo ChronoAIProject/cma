@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, lifecycle_admission_filter, FenceCheck, GuardedWriteError,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;

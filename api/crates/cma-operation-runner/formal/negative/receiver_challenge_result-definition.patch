@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -7,3 +7,3 @@
+         ChallengeAdmission::InvalidChallenge => !valid,
+-        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
++        ChallengeAdmission::GrantTooShort => !observed.grant_covers_lease,
+         ChallengeAdmission::Admit => valid && observed.grant_covers_lease,

@@ -1,10 +1,13 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
+use cma_operation_runner::receiver::{
+    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
+    ReceiverIdentity, ReviveFrom,
+};
 use layer2_core::{
     sandbox::{
-        lifecycle::{MajorOpKind, OpExecPhase},
-        RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
+        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
     },
     DeterministicKeyTree,
 };
@@ -89,30 +92,37 @@ impl ReceiverTarget {
         })
     }
 
+    // formal: blocked — Project the legacy operation context and quiescence target; the runner proves the recovery identity rule. | revive_replacement_refuses_missing_identity_and_agent_slot_authority
     pub(super) fn matches_revive_replacement(
         ctx: &OperationContext,
         runtime_id: &str,
         boot_id: &str,
         home_identity: &str,
     ) -> bool {
-        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || ctx.runtime_generation == 0
-            || runtime_id.is_empty()
-            || boot_id.is_empty()
-            || home_identity.is_empty()
-        {
-            return false;
-        }
-        match &ctx.quiescence_target {
-            QuiescenceTarget::Allocation { .. } => true,
+        let source = match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation { .. } => ReviveFrom::Allocation,
             QuiescenceTarget::RetainedRuntime {
                 runtime_id: source,
                 boot_id: old_boot,
                 home_identity: home,
-            } => source == runtime_id && old_boot != boot_id && home == home_identity,
-            QuiescenceTarget::AgentSlot { .. } => false,
-        }
+            } => ReviveFrom::RetainedRuntime {
+                runtime: source,
+                boot: old_boot,
+                home,
+            },
+            QuiescenceTarget::AgentSlot { .. } => ReviveFrom::AgentSlot,
+        };
+        matches_revive_replacement(
+            ctx.lease.op_kind,
+            ctx.lease.phase,
+            ctx.runtime_generation,
+            source,
+            ReceiverIdentity {
+                runtime: runtime_id,
+                boot: boot_id,
+                home: home_identity,
+            },
+        )
     }
 
     pub(super) fn idle_reopen(
@@ -157,6 +167,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
+    // formal: blocked — Project runtime bindings and validate the legacy home attachment around the proved replacement generation. | image_update_rollback_refuses_a_generation_past_u64_max
     pub(super) fn image_update_replacement(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -185,10 +196,7 @@ impl ReceiverTarget {
                         })
             }
         };
-        let generation = match ctx.lease.phase {
-            OpExecPhase::Executing => target_generation,
-            OpExecPhase::FencingRollback => target_generation.checked_add(1)?,
-        };
+        let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
         if !source_matches
             || original.runtime_id != runtime_id
             || sandbox.id.as_str() != runtime.sandbox_id
@@ -206,19 +214,20 @@ impl ReceiverTarget {
         })
     }
 
+    // formal: blocked — The runner checks operation kind, Sandbox status and generations before native home validation. | image_update_original_requires_an_older_nonzero_binding_generation
     fn image_update_home(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<HomeVolumeAttachment> {
-        let original_generation = original.provision_generation?;
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || sandbox.status != SandboxStatus::Rotating
-            || target_generation != ctx.runtime_generation
-            || original_generation == 0
-            || original_generation >= target_generation
-        {
+        if !image_update_home_eligible(
+            ctx.lease.op_kind,
+            sandbox.status,
+            ctx.runtime_generation,
+            target_generation,
+            original.provision_generation,
+        ) {
             return None;
         }
         let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;

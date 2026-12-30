@@ -5,9 +5,7 @@ use crate::store::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{
-    side_write_with_generation, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{side_write_with_generation, GuardedWriteError, TransitionOutcome};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use mongodb::bson::Bson;

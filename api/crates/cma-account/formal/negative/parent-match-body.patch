@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -77,3 +77,3 @@
+ pub fn retirement_parent_fenced(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

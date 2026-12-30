@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -94,3 +94,3 @@
+ pub fn live_erasure_fence(running: bool, lease: Option<(u64, bool)>, requested: u64) -> bool {
+-    running && matches!(lease, Some((actual, live)) if actual == requested && live)
++    running && matches!(lease, Some((actual, _)) if actual == requested)
+ }

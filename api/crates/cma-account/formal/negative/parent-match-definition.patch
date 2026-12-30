@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn parent_match_rule(matched: u64, result: bool) -> bool {
+-    !result <==> matched == 0 || matched > 1
++    matched > 1 || (!result <==> matched == 0)
+ }

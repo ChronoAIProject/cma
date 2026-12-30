@@ -117,7 +117,7 @@ impl Request {
 pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(recover: bool) {
     use crate::store::agent_commands::targeted_control::TurnInterruptPublication;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-    use cma_am_mongo_primitives::guarded::{
+    use cma_kit_mongo::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -345,7 +345,7 @@ pub(super) async fn targeted_interrupt_settlement_requires_the_persisted_cutoff(
 
 pub(super) async fn pause_turn_settlement_preserves_the_other_command() {
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_kit_mongo::guarded::{preempt_with_fence, PreemptionOutcome};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
 

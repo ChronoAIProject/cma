@@ -13,7 +13,7 @@ pub(in crate::sandbox::worker_tests) async fn active_workspace_policy_fixture(
     let ctx = admit(&store, harness.create().await, &at).await;
     assert_eq!(
         store.begin_cold_create_allocation(&ctx).await.unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+        cma_kit_mongo::guarded::TransitionOutcome::Applied,
     );
     let mut parent = store.read_executing_create(&ctx).await.unwrap().unwrap();
     let home = fixture_home(&ctx.sandbox_id);
@@ -26,7 +26,7 @@ pub(in crate::sandbox::worker_tests) async fn active_workspace_policy_fixture(
             .save_cold_create_progress(&ctx, revision, &parent)
             .await
             .unwrap(),
-        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+        cma_kit_mongo::guarded::TransitionOutcome::Applied,
     );
     let adapter = Arc::new(
         CodexAdapter::with_backend(harness.backend.clone(), CodexSandboxSpec::default())

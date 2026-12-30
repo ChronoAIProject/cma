@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -62,3 +62,3 @@
+         || status == "running"
+-        || status == "ready"
++        || status == "settled"
+         || status == "waiting_for_connection"

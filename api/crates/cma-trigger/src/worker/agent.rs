@@ -570,24 +570,22 @@ fn expected_first_message<'a>(
             return Err(invalid_first_message());
         }
     }
-    let observed =
-        agent
-            .conversation
-            .first_message
-            .as_ref()
-            .map(|record| FirstMessageObservation {
-                text: &record.text,
-                origin_key: &record.origin_key,
-                valid: record.validate().is_ok(),
-                record,
-            });
+    let stored = agent.conversation.first_message.as_ref();
+    let evidence = stored.map(FirstMessageRecord::validation_evidence);
+    let observed = evidence
+        .as_ref()
+        .map(|(record, digest)| FirstMessageObservation {
+            record,
+            computed_digest: digest.as_deref(),
+        });
     worker_first_message(
         context.revision.publisher_deleted,
         &context.revision.content.first_message,
         &agent.creation_key,
         observed,
         invalid_first_message(),
-    )
+    )?;
+    Ok(stored)
 }
 
 // formal: no decision — Construct the fixed invalid-Agent refusal.

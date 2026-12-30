@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -63,3 +63,3 @@
+         Some(Some(generation)) => generation,
+-        Some(None) if reservation => return Completion::Conflict,
++        Some(None) if reservation => fallback,
+         _ => fallback,

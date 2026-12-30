@@ -1,6 +1,6 @@
 //! A refresh job retains its original private-home identity before native effects.
 
-use layer3_adapter::ingress_budget::{IngressOwnershipPolicy, SharedOwned};
+use cma_sandbox_adapter::ingress_budget::{IngressOwnershipPolicy, SharedOwned};
 use std::fs::File;
 
 #[path = "native_codex_ingress_open.rs"]

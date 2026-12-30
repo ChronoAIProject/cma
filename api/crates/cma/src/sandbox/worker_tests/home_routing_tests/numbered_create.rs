@@ -3,7 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::runtime_routing::MongoRuntimeRouting;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::SandboxHome;
 use mongodb::bson::{doc, Document};
 use mongodb::Database;

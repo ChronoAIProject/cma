@@ -1,5 +1,5 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
 };
 use context::ContextError;

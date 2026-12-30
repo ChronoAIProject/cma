@@ -1,0 +1,5 @@
+--- a/src/isolation/admission.rs
++++ b/src/isolation/admission.rs
+@@ -26,1 +26,1 @@
+-    if exact_database_scope(fields, supplied, database) {
++    if !exact_database_scope(fields, supplied, database) {

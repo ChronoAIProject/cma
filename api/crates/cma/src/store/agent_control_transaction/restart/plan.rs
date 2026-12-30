@@ -5,7 +5,7 @@ use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -180,3 +180,3 @@
+ ) -> bool {
+-    held_revision <= current_revision && exact_owner && handles && volumes && storage && claims
++    held_revision <= current_revision && exact_owner && handles && volumes && storage
+ }

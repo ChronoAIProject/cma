@@ -23,7 +23,7 @@ pub(crate) mod selection;
 mod snapshot_tx;
 pub(crate) mod types;
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_service_migrations::warm_pool_v2::{
     LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2,
 };
