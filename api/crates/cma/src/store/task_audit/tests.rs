@@ -290,7 +290,6 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
         &store,
         &selection,
         observed,
-        &db,
         &identity,
         &mut SampleTiming::new(),
     )
@@ -307,7 +306,6 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
             &store,
             &selection,
             observed,
-            &db,
             &identity,
             &mut SampleTiming::new(),
         )
