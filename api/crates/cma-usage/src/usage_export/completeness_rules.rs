@@ -129,22 +129,24 @@ pub fn allocated_fact_coverage(
     use std::cmp::Ordering::Equal;
 
     if matches!(compare_utf8(quality, "observed"), Equal) {
-        if matches!(quantity, Some(value) if matches!(compare_utf8(value, "0"), Equal)) {
-            Ok(Coverage::ObservedZero)
-        } else if quantity.is_some() {
-            Ok(Coverage::Observed)
-        } else {
-            Err(EvidenceError::Corrupt)
+        let Some(value) = quantity else {
+            return Err(EvidenceError::Corrupt);
+        };
+        if matches!(compare_utf8(value, "0"), Equal) {
+            return Ok(Coverage::ObservedZero);
         }
-    } else if matches!(compare_utf8(quality, "partial"), Equal) {
-        Ok(Coverage::Partial)
-    } else if matches!(compare_utf8(quality, "missing"), Equal) {
-        Ok(Coverage::Missing)
-    } else if matches!(compare_utf8(quality, "estimated"), Equal) {
-        Ok(Coverage::Estimated)
-    } else {
-        Err(EvidenceError::Corrupt)
+        return Ok(Coverage::Observed);
     }
+    if matches!(compare_utf8(quality, "partial"), Equal) {
+        return Ok(Coverage::Partial);
+    }
+    if matches!(compare_utf8(quality, "missing"), Equal) {
+        return Ok(Coverage::Missing);
+    }
+    if matches!(compare_utf8(quality, "estimated"), Equal) {
+        return Ok(Coverage::Estimated);
+    }
+    Err(EvidenceError::Corrupt)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
