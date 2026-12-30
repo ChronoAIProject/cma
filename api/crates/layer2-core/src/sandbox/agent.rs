@@ -90,30 +90,7 @@ impl ConversationState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentStopReason {
-    Owner,
-    Operator,
-    RuntimeLost,
-    SandboxRetired,
-    BindingRetired,
-    Failed,
-}
-
-impl AgentStopReason {
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Owner => "owner",
-            Self::Operator => "operator",
-            Self::RuntimeLost => "runtime_lost",
-            Self::SandboxRetired => "sandbox_retired",
-            Self::BindingRetired => "binding_retired",
-            Self::Failed => "failed",
-        }
-    }
-}
-
+pub use cma_sandbox_domain::store::AgentStopReason;
 pub use cma_sandbox_domain::provenance_records::AgentOrigin;
 
 pub(crate) fn profile_agent_creation_key(workspace_id: &WorkspaceId, index: u16) -> String {

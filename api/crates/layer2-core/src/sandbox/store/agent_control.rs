@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+pub use cma_sandbox_domain::store::AgentControlStoreError;
+
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus};
@@ -68,32 +70,6 @@ pub enum AgentControlResult {
     Scheduled(Agent),
     /// The same durable workflow was already in progress or complete.
     Existing(Agent),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AgentControlStoreError {
-    #[error("agent not found")]
-    NotFound,
-    #[error("agent status does not permit the requested control operation: {status:?}")]
-    StatusConflict { status: AgentStatus },
-    #[error("agent work conflicts with the requested control operation: {op_kind:?}")]
-    WorkConflict { op_kind: MajorOpKind },
-    #[error("agent stop reason conflicts with the durable request")]
-    StopReasonConflict,
-    #[error("agent changed while the control operation was requested")]
-    Conflict,
-    #[error("an exact native Agent Close observation is required")]
-    RestartEvidenceRequired,
-    #[error("the stopped Agent's retained turn could not be settled")]
-    RestartTurnUnsettled,
-    #[error("agent worktree recovery is not eligible")]
-    WorktreeRecoveryConflict,
-    #[error("agent limit reached: {live} of {limit}")]
-    LimitReached { limit: u8, live: u8 },
-    #[error("stored agent data is not usable: {0}")]
-    Corrupt(String),
-    #[error("agent control store unavailable: {0}")]
-    Unavailable(String),
 }
 
 impl AgentControlResult {
