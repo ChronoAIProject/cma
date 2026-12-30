@@ -24,12 +24,4 @@ verus! {
         accepted == (retained_identity == expected_identity && permit.action == expected.action
             && expected.generation == Some(permit.generation) && permit.resource_version@.len() > 0)
     }
-
-    pub open spec fn stored_runtime_image_binding(
-        stored: Option<&str>,
-        expected: &str,
-        accepted: bool,
-    ) -> bool {
-        accepted == (stored matches Some(image) && image@ == expected@)
-    }
 }
