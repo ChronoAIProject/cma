@@ -1206,3 +1206,6 @@ async fn contention_backoff_skips_first_attempt() {
         );
     }
 }
+
+#[path = "boundary/private_artifact.rs"]
+mod private_artifact;

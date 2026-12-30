@@ -359,6 +359,17 @@ items = [
     "point_read::next_byte_total",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded private local artifacts and publish create-only private files for database utilities."
+items = [
+    "private_artifact",
+    "private_artifact::PrivateArtifactError",
+    "private_artifact::publish",
+    "private_artifact::read",
+    "private_artifact::require_parent",
+]
+
 [[package.metadata.cma.does_not]]
 check = "direction"
 text = "Keep dependencies on service packages out of the shared MongoDB kit."
