@@ -334,3 +334,115 @@ async fn signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off()
         }],
     );
 }
+
+struct HeldCreditWrite {
+    first:
+        std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<Result<(), CreditHintUnavailable>>>>,
+    saved: CreditHints,
+}
+
+#[async_trait]
+impl CreditHintSink for HeldCreditWrite {
+    async fn record_hint(&self, hint: CreditStandingHint) -> Result<(), CreditHintUnavailable> {
+        let first = self.first.lock().unwrap().take();
+        if let Some(first) = first {
+            first.await.expect("fixture supplies the write result")?;
+        }
+        self.saved.record_hint(hint).await
+    }
+}
+
+#[tokio::test]
+async fn credit_hint_acknowledgement_waits_for_the_write_and_retries_the_same_delivery() {
+    let mut receiver = receiver();
+    let (write_result, held) = tokio::sync::oneshot::channel();
+    let sink = Arc::new(HeldCreditWrite {
+        first: std::sync::Mutex::new(Some(held)),
+        saved: CreditHints::default(),
+    });
+    receiver.intake =
+        receiver
+            .intake
+            .with_credit_hints(sink.clone(), "fixture-billing-id".into(), false);
+    let body = event(
+        EVENT,
+        "billing.standing_changed",
+        "2026-12-24T08:00:00Z",
+        serde_json::json!({
+            "user_id": PERSON, "service_id": "fixture-billing-id", "standing_revision": "41"
+        }),
+    );
+
+    let mut delivery = std::pin::pin!(receiver.sent(EVENT, &body));
+    assert!(futures_util::poll!(delivery.as_mut()).is_pending());
+    assert!(sink.first.lock().unwrap().is_none());
+    assert!(sink.saved.0.lock().unwrap().is_empty());
+    write_result.send(Err(CreditHintUnavailable)).unwrap();
+    assert_eq!(delivery.await, Unavailable);
+    assert!(sink.saved.0.lock().unwrap().is_empty());
+
+    assert_eq!(receiver.sent(EVENT, &body).await, Accepted);
+    assert_eq!(
+        *sink.saved.0.lock().unwrap(),
+        vec![CreditStandingHint {
+            id: EVENT.into(),
+            owner: SubjectId::new(PERSON),
+            revision: 41,
+        }]
+    );
+    assert!(receiver.notices.rows().is_empty());
+}
+
+#[tokio::test]
+async fn credit_hint_revision_accepts_only_positive_signed_integers_in_either_wire_form() {
+    use serde_json::json;
+
+    let mut receiver = receiver();
+    let sink = Arc::new(CreditHints::default());
+    receiver.intake =
+        receiver
+            .intake
+            .with_credit_hints(sink.clone(), "fixture-billing-id".into(), false);
+    let payload = |revision| {
+        event(
+            EVENT,
+            "billing.standing_changed",
+            "2026-12-24T08:00:00Z",
+            json!({"user_id": PERSON, "service_id": "fixture-billing-id", "standing_revision": revision}),
+        )
+    };
+    for revision in [
+        json!(0),
+        json!(-1),
+        json!(1.0),
+        json!(9_223_372_036_854_775_808_u64),
+        json!("0"),
+        json!("-1"),
+        json!("+1"),
+        json!("01"),
+        json!("1 "),
+        json!("9223372036854775808"),
+        json!(null),
+    ] {
+        assert_eq!(
+            receiver.sent(EVENT, &payload(revision.clone())).await,
+            Malformed,
+            "{revision}"
+        );
+    }
+    assert!(sink.0.lock().unwrap().is_empty());
+
+    for revision in [
+        json!(1),
+        json!("1"),
+        json!(i64::MAX),
+        json!("9223372036854775807"),
+    ] {
+        assert_eq!(receiver.sent(EVENT, &payload(revision)).await, Accepted);
+    }
+    let saved = sink.0.lock().unwrap();
+    assert_eq!(
+        saved.iter().map(|hint| hint.revision).collect::<Vec<_>>(),
+        vec![1, 1, 9_223_372_036_854_775_807, 9_223_372_036_854_775_807]
+    );
+}
