@@ -1252,6 +1252,8 @@ items = [
     "home_request_equality::RetainedHomeRequest",
     "home_request_equality::RetainedHomeRequest::matches_retained_request",
     "home_request_equality::same_snapshot_request",
+    "home_request_equality::same_volume_receipt",
+    "home_request_equality::same_volume_request",
     "home_snapshot",
     "home_snapshot::HomeSnapshotPolicy",
     "home_snapshot::HomeSnapshotPolicy::validate_snapshot",

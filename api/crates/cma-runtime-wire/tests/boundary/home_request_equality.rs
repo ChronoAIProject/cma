@@ -1,5 +1,7 @@
 use cma_runtime_wire::agent_sandbox::pool::{claim::NativePoolClaim, home_origin::NativePoolHomeOrigin};
-use cma_runtime_wire::home_request_equality::{same_snapshot_request, RetainedHomeRequest};
+use cma_runtime_wire::home_request_equality::{
+    same_snapshot_request, same_volume_receipt, same_volume_request, RetainedHomeRequest,
+};
 use cma_runtime_wire::home_snapshot::HomeSnapshotRequest;
 use cma_runtime_wire::home_volume::{
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
@@ -68,6 +70,8 @@ fn keeps_provider_and_every_retained_identity_field() {
     assert!(same_snapshot_request(&prior, &current));
     assert_eq!(prior.home.request.scope.as_ref().unwrap().as_str(), "scope");
 
+    assert!(same_volume_request(&prior.home.request, &current.home.request));
+    assert!(same_volume_receipt(&prior.home.receipt, &current.home.receipt));
     let fixture = serde_json::to_value(&prior).unwrap();
     for (pointer, replacement) in [
         ("/capture_id", serde_json::json!("capture-other")),
@@ -98,12 +102,24 @@ fn keeps_provider_and_every_retained_identity_field() {
     ] {
         let mut altered = fixture.clone();
         *altered.pointer_mut(pointer).unwrap() = replacement;
-        let changed = serde_json::from_value(altered).unwrap();
+        let changed: HomeSnapshotRequest<FixtureProvider> = serde_json::from_value(altered).unwrap();
+        assert_eq!(
+            same_volume_request(&prior.home.request, &changed.home.request),
+            !pointer.starts_with("/home/request/"),
+            "{pointer}"
+        );
+        assert_eq!(
+            same_volume_receipt(&prior.home.receipt, &changed.home.receipt),
+            !pointer.starts_with("/home/receipt/"),
+            "{pointer}"
+        );
         assert!(!same_snapshot_request(&prior, &changed), "{pointer}");
         assert!(!same_snapshot_request(&changed, &prior), "{pointer}");
     }
     let mut legacy = original();
     legacy.home.receipt.native_authority = None;
     legacy.home.request.scope = None;
+    assert!(same_volume_request(&legacy.home.request, &legacy.home.request));
+    assert!(same_volume_receipt(&legacy.home.receipt, &legacy.home.receipt));
     assert!(same_snapshot_request(&legacy, &legacy.clone()));
 }

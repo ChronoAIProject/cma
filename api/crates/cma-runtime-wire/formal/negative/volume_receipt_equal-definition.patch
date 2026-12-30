@@ -1,0 +1,7 @@
+--- a/src/home_request_equality_spec.rs
++++ b/src/home_request_equality_spec.rs
+@@ -34,3 +34,3 @@
+             }
+-            &&& a.claim.request.retained_request_equal(&b.claim.request)
++            &&& a.claim.request.retained_request_equal(&a.claim.request)
+         }

@@ -1,7 +1,7 @@
 --- a/src/home_request_equality_spec.rs
 +++ b/src/home_request_equality_spec.rs
-@@ -37,3 +37,3 @@
-             }
--            &&& a.claim.request.retained_request_equal(&b.claim.request)
-+            &&& a.claim.request.retained_request_equal(&a.claim.request)
-         }
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    &&& (left.capture_id@, left.epoch, left.snapshot_class@) == (right.capture_id@, right.epoch, right.snapshot_class@)
++    &&& (left.capture_id@, left.epoch, left.snapshot_class@) == (right.capture_id@, left.epoch, right.snapshot_class@)
+     &&& volume_request_equal(&left.home.request, &right.home.request)

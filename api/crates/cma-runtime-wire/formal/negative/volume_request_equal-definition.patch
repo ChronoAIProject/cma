@@ -1,0 +1,7 @@
+--- a/src/home_request_equality_spec.rs
++++ b/src/home_request_equality_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (a.policy.mode, a.policy.storage_class@, a.policy.capacity_gib, a.policy.template_name@, a.policy.template_generation@)
+-        == (b.policy.mode, b.policy.storage_class@, b.policy.capacity_gib, b.policy.template_name@, b.policy.template_generation@)
++        == (b.policy.mode, b.policy.storage_class@, a.policy.capacity_gib, b.policy.template_name@, b.policy.template_generation@)
+     &&& optional_scope_equal(&a.scope, &b.scope)

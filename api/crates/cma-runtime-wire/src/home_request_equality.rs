@@ -1,6 +1,6 @@
 //! Exact retained request identity for retries across provider implementations.
 use crate::home_snapshot::HomeSnapshotRequest;
-use crate::home_volume::HomeVolumeMode;
+use crate::home_volume::{HomeVolumeMode, HomeVolumeReceipt, HomeVolumeRequest};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -23,21 +23,10 @@ pub trait RetainedHomeRequest {
     fn matches_retained_request(&self, other: &Self) -> bool;
 }
 
-// Rule — Compare the complete capture, allocation, receipt and original provider request.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == home_request_equal(left, right)))]
-pub fn same_snapshot_request<Request: RetainedHomeRequest>(
-    left: &HomeSnapshotRequest<Request>,
-    right: &HomeSnapshotRequest<Request>,
-) -> bool {
-    let a = &left.home.request;
-    let b = &right.home.request;
-    let l = &left.home.receipt;
-    let r = &right.home.receipt;
-
-    left.capture_id.as_str() == right.capture_id.as_str()
-        && left.epoch == right.epoch
-        && left.snapshot_class.as_str() == right.snapshot_class.as_str()
-        && a.volume_id.as_str() == b.volume_id.as_str()
+// Rule — Compare the original volume, Sandbox, full allocation policy and optional provider scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == volume_request_equal(a, b)))]
+pub fn same_volume_request(a: &HomeVolumeRequest, b: &HomeVolumeRequest) -> bool {
+    a.volume_id.as_str() == b.volume_id.as_str()
         && a.sandbox_id.as_str() == b.sandbox_id.as_str()
         && a.policy.storage_class.as_str() == b.policy.storage_class.as_str()
         && a.policy.capacity_gib == b.policy.capacity_gib
@@ -54,7 +43,16 @@ pub fn same_snapshot_request<Request: RetainedHomeRequest>(
             (None, None) => true,
             _ => false,
         }
-        && l.volume_id.as_str() == r.volume_id.as_str()
+}
+
+/// Compare both original claims when both receipts retain native authority.
+// Rule — Compare the volume, digest, storage generation and locator, and the entire optional native authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == volume_receipt_equal(l, r)))]
+pub fn same_volume_receipt<Request: RetainedHomeRequest>(
+    l: &HomeVolumeReceipt<Request>,
+    r: &HomeVolumeReceipt<Request>,
+) -> bool {
+    l.volume_id.as_str() == r.volume_id.as_str()
         && l.request_sha256.as_str() == r.request_sha256.as_str()
         && l.storage_reference.as_str() == r.storage_reference.as_str()
         && l.storage_generation.as_str() == r.storage_generation.as_str()
@@ -75,4 +73,17 @@ pub fn same_snapshot_request<Request: RetainedHomeRequest>(
             (None, None) => true,
             _ => false,
         }
+}
+
+// Rule — Compare the complete capture, allocation, receipt and original provider request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == home_request_equal(left, right)))]
+pub fn same_snapshot_request<Request: RetainedHomeRequest>(
+    left: &HomeSnapshotRequest<Request>,
+    right: &HomeSnapshotRequest<Request>,
+) -> bool {
+    left.capture_id.as_str() == right.capture_id.as_str()
+        && left.epoch == right.epoch
+        && left.snapshot_class.as_str() == right.snapshot_class.as_str()
+        && same_volume_request(&left.home.request, &right.home.request)
+        && same_volume_receipt(&left.home.receipt, &right.home.receipt)
 }
