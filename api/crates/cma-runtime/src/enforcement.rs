@@ -228,9 +228,7 @@ pub fn receiver_update<'a>(
     binding: (&'a [u8], Option<&'a str>),
     state: i64,
 ) -> Option<ReceiverUpdate<'a>> {
-    let Some(state) = rebind_state(state) else {
-        return None;
-    };
+    let state = rebind_state(state)?;
     Some(ReceiverUpdate {
         scope,
         operation,

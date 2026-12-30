@@ -798,6 +798,14 @@ verus! {
         let wrong = install_record_refusal(true, InstallPhase::Completed, true, false, true);
         assert(wrong == Some(InstallCorruption::Receipt)); // checks install_record_rule as install_record with check_install_record in install_record_contract
         let complete = install_record_refusal(true, InstallPhase::Completed, true, true, false);
+        match complete {
+            Some(InstallCorruption::Identity) => assert(false),
+            Some(InstallCorruption::Request) => assert(false),
+            Some(InstallCorruption::Receipt) => assert(false),
+            Some(InstallCorruption::Failure) => assert(false),
+            Some(InstallCorruption::Inherited) => assert(false),
+            None => {},
+        }
         assert(complete.is_none());
         let refused = install_record_refusal(identity, phase, request, receipt, failure);
         assert(!identity ==> refused == Some(InstallCorruption::Identity));

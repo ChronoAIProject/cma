@@ -131,7 +131,6 @@ verus! {
         &&& (result == Some(InstallCorruption::Request) <==> identity && !request && (phase == InstallPhase::Started || phase == InstallPhase::Indeterminate))
         &&& (result == Some(InstallCorruption::Receipt) <==> identity && phase == InstallPhase::Completed && !(request && receipt))
         &&& (result == Some(InstallCorruption::Failure) <==> identity && phase == InstallPhase::Failed && !(request && failure))
-
     }
 
     pub open spec fn command_limits_rule(timeout: u64, total: u64, output: u32, result: Option<LimitRefusal>) -> bool {
