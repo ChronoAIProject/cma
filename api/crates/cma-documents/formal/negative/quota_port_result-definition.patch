@@ -1,0 +1,10 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -24,2 +24,3 @@
+ pub open spec fn quota_port_result<T>(port: Option<T>, result: Result<T, crate::document_artifacts::DocumentQuotaSnapshot>) -> bool {
++    if port is None { true } else {
+     &&& (result is Ok) <==> (port is Some)
+@@ -27,2 +28,3 @@
+     &&& port is None ==> result == Err(crate::document_artifacts::DocumentQuotaSnapshot::Disabled)
++    }
+ }

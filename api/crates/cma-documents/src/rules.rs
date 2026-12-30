@@ -2901,6 +2901,12 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
+mod storage_effects;
+pub use storage_effects::{
+    bucket_page, bucket_reply, fenced_delete_status, jitter_millis, legacy_attempts,
+    retry_date_nanos, retry_field, storage_cache_decision, storage_deadline, storage_http_outcome,
+    storage_http_success, storage_transport, RetryField, StorageHttpOutcome, StorageTransport,
+};
 mod adapter_admission;
 pub use adapter_admission::{
     fenced_delete_request, maintenance_listing_request, storage_binding_request,
@@ -2932,6 +2938,17 @@ mod http;
 pub use http::{
     credential_replay, native_list_action, storage_write_access, transport_retry_available,
     transport_retry_budget, CredentialReplay, NativeListAction,
+};
+
+mod document_effects;
+pub use document_effects::{
+    comment_cursor, deletion_id, deletion_owner_read, document_creation_input, document_key_order,
+    document_source_digest, edit_source, exact_recipient_query, exact_recipient_standing,
+    fuzzy_recipient_standing, initial_document, mutation_payload, prior_source_key, quota_port,
+    quota_receipt_request, recipient_lookup, requester_still_current, required_tombstone,
+    runtime_creation_subject, runtime_request_authority, share_display,
+    stored_document_collections, stored_document_metadata, DocumentRequesterEvidence,
+    InitialDocument, StoredDocumentCollections,
 };
 
 mod edit;

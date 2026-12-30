@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -283,3 +283,3 @@
+ pub fn prior_source_key(history: &[StoredRevision]) -> Result<&str, DocumentError> {
+-    match history.last() {
++    match history.first() {
+         Some(last) => Ok(last.object_key.as_str()),

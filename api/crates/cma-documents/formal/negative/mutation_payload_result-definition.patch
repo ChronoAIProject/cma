@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -152,3 +152,3 @@
+     &&& result.comment == if command is Comment && comments.len() > 0 { Some(comments.last()) } else { None }
+-    &&& result.link == if command is Link && links.len() > 0 { Some(links.last().metadata) } else { None }
++    &&& (command is Link || result.link is None)
+ }

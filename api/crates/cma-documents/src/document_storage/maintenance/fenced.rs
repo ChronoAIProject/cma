@@ -2,7 +2,7 @@
 use super::{unavailable, StorageMaintenance};
 use crate::document_artifacts::{BlobMaintenanceError, DocumentError};
 use crate::document_storage::{bounded, OPERATION_TIMEOUT};
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde::Deserialize;
 use tokio::time::Instant;
 
@@ -61,7 +61,7 @@ fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> 
 }
 
 impl StorageMaintenance {
-    // formal: blocked — url::Url path and query APIs encode the generation and object key. tokio::time::timeout_at and reqwest::Response supply the observed delete result. delete_generation and deletion_receipt check the fence and receipt.
+    // formal: blocked — url::Url path and query APIs encode the generation and object key. tokio::time::timeout_at and reqwest::Response supply the observed delete result. fenced_delete_status, delete_generation and deletion_receipt check the status, fence and receipt.
     pub(crate) async fn delete_fenced(
         &self,
         key: &str,
@@ -78,7 +78,7 @@ impl StorageMaintenance {
                 .append_pair("key", key)
                 .append_pair("mutationGeneration", &generation.to_string());
             let response = self.send(Method::DELETE, url, deadline).await?;
-            if response.status() != StatusCode::OK {
+            if !crate::rules::fenced_delete_status(response.status().as_u16()) {
                 return Err(unavailable(&response));
             }
             verify(&bounded(response, 16 * 1024).await?, key, generation)?;

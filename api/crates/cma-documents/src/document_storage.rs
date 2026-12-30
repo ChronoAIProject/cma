@@ -14,7 +14,9 @@ pub struct DocumentStorageConfig {
 use crate::document_artifacts::{
     digest, DocumentBlobStore, DocumentError, DocumentSourceWrite, MAX_DOCUMENT_BYTES,
 };
-use crate::rules::{credential_replay, CredentialReplay};
+use crate::rules::{
+    storage_http_outcome, storage_transport, CredentialReplay, StorageHttpOutcome, StorageTransport,
+};
 use reqwest::{Client, Method, Response};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
@@ -138,7 +140,7 @@ impl StorageDocuments {
         }
         Ok(url)
     }
-    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. credential_replay consumes one retry for the observed 401 across both read attempts. Instant supplies the request deadline comparison.
+    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. storage_transport selects the configured transport. storage_http_outcome classifies the observed status using the operation’s remaining credential replay. storage_deadline checks the observed clock.
     async fn send(
         &self,
         method: Method,
@@ -147,7 +149,8 @@ impl StorageDocuments {
         replay: &mut CredentialReplay,
         deadline: Instant,
     ) -> Result<Response, RequestFailure> {
-        if !self.config.resilience_enabled {
+        let transport = storage_transport(self.config.resilience_enabled);
+        if transport == StorageTransport::Legacy {
             return self.legacy_send(method, url, body).await;
         }
         ensure_budget(deadline)?;
@@ -166,19 +169,17 @@ impl StorageDocuments {
                     .body(body.clone());
             }
             let response = request.send().await?;
-            if let Some(used) = credential_replay(*replay, response.status().as_u16()) {
-                ensure_budget(deadline)?;
-                *replay = used;
-                (token, generation) = self.token.current(Some(generation)).await?;
-                continue;
+            match storage_http_outcome(transport, *replay, response.status().as_u16()) {
+                StorageHttpOutcome::Accept => return Ok(response),
+                StorageHttpOutcome::Refresh(used) => {
+                    ensure_budget(deadline)?;
+                    *replay = used;
+                    (token, generation) = self.token.current(Some(generation)).await?;
+                }
+                StorageHttpOutcome::Refuse { error, retryable } => {
+                    return Err(RequestFailure { error, retryable });
+                }
             }
-            if !response.status().is_success() {
-                return Err(RequestFailure {
-                    error: DocumentError::Unavailable,
-                    retryable: crate::rules::storage_retry_status(response.status().as_u16()),
-                });
-            }
-            return Ok(response);
         }
     }
 }
@@ -346,12 +347,9 @@ struct RequestFailure {
     error: DocumentError,
     retryable: bool,
 }
-// formal: blocked — tokio::time::Instant::now supplies the sample compared with the request deadline.
+// formal: blocked — Instant supplies the clock ordering. storage_deadline checks strictly positive remaining time.
 fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
-    if Instant::now() >= deadline {
-        return Err(DocumentError::Unavailable.into());
-    }
-    Ok(())
+    crate::rules::storage_deadline(Instant::now().cmp(&deadline)).map_err(Into::into)
 }
 impl From<DocumentError> for RequestFailure {
     // formal: no decision — Wrap the supplied DocumentError and mark it as nonretryable.

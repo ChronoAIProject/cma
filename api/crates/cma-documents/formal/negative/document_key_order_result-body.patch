@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -407,3 +407,3 @@
+     while index < left.len() && index < right.len() {
+-        if left[index] < right[index] {
++        if left[index] > right[index] {
+             return Ordering::Less;
