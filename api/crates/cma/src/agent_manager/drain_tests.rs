@@ -54,6 +54,30 @@ async fn refused_receiver_is_identified_without_releasing_its_lease() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn drain_returns_a_non_retryable_receiver_error_without_releasing_custody() {
+    use std::sync::atomic::AtomicUsize;
+
+    let (store, coordinator, authority) = fixture().await;
+    let original = store.owner(&authority.token.agent_id).await.unwrap();
+    let attempts = AtomicUsize::new(0);
+    let error = OwnershipError::Invalid("receiver binding changed".into());
+    let failure = handoff(&coordinator, &authority, deadline(), || async {
+        attempts.fetch_add(1, Ordering::Relaxed);
+        Err(error.clone())
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert_eq!(failure.phase, "receiver_revocation");
+    assert_eq!(failure.error, error);
+    assert!(!authority.is_current());
+    assert_eq!(
+        store.owner(&authority.token.agent_id).await.unwrap(),
+        original
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn receiver_timeout_is_identified_without_releasing_its_lease() {
     let (store, coordinator, authority) = fixture().await;
     let original = store.owner(&authority.token.agent_id).await.unwrap();
@@ -103,18 +127,22 @@ async fn release_failure_is_distinct_and_retry_does_not_revive_authority() {
 
 #[tokio::test(start_paused = true)]
 async fn drain_retries_an_unconfirmed_receiver_and_waits_for_its_acknowledgement() {
-    use std::sync::atomic::AtomicUsize;
-
     let (store, coordinator, authority) = fixture().await;
     let original = store.owner(&authority.token.agent_id).await.unwrap();
-    let attempts = AtomicUsize::new(0);
+    let calls = Mutex::new(Vec::new());
     handoff(&coordinator, &authority, deadline(), || async {
         assert_eq!(
             store.owner(&authority.token.agent_id).await.unwrap(),
             original
         );
         assert!(!authority.is_current());
-        if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+        let first = {
+            let mut calls = calls.lock().unwrap();
+            let first = calls.is_empty();
+            calls.push(if first { "first revoke" } else { "retry" });
+            first
+        };
+        if first {
             return Err(OwnershipError::Unavailable(
                 "receiver request failed".into(),
             ));
@@ -125,16 +153,27 @@ async fn drain_retries_an_unconfirmed_receiver_and_waits_for_its_acknowledgement
             store.owner(&authority.token.agent_id).await.unwrap(),
             original
         );
+        calls.lock().unwrap().push("receiver acknowledged");
         Ok(())
     })
     .await
     .unwrap();
-    assert_eq!(attempts.load(Ordering::Relaxed), 2);
     assert!(store
         .owner(&authority.token.agent_id)
         .await
         .unwrap()
         .is_none());
+    let mut calls = calls.into_inner().unwrap();
+    calls.push("owner released");
+    assert_eq!(
+        calls,
+        [
+            "first revoke",
+            "retry",
+            "receiver acknowledged",
+            "owner released"
+        ]
+    );
     assert!(coordinator
         .acquire(&authority.token.agent_id)
         .await
