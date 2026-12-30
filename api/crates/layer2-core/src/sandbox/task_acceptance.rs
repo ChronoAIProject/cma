@@ -1,8 +1,7 @@
 use crate::ids::AgentCommandId;
 
-use super::answer_deliverables::{
-    DeliverableResource,
-};
+use super::answer_deliverables::{AnswerDeliverableReading, DeliverableResource, DeliverableStatus};
+use cma_sandbox_domain::task_acceptance_records::TaskDeliveryReading;
 use super::AgentOperationError;
 
 const MAX_REQUIREMENTS: usize = 16;
@@ -26,10 +25,51 @@ pub use cma_conversation_types::sandbox::task_acceptance::{
     TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement, TaskRequirementEvidence,
 };
 
-pub use super::task_acceptance_records::{
+pub use cma_sandbox_domain::task_acceptance_records::{
     TaskAcceptance, TaskAcceptanceReason, TaskAcceptanceSummary, TaskAcceptanceVerdict,
 };
-pub(super) use super::task_acceptance_records::task_acceptance_eligible;
+pub(super) use cma_sandbox_domain::task_acceptance_records::task_acceptance_eligible;
+
+pub(super) fn bind_task_acceptance(
+    previous: Option<&TaskAcceptance>,
+    intent: &TaskAcceptanceIntent,
+    command_id: &AgentCommandId,
+    turn_sequence: u64,
+) -> Result<TaskAcceptance, AgentOperationError> {
+    TaskAcceptance::bind(
+        previous,
+        intent,
+        command_id,
+        turn_sequence,
+        AgentOperationError::Conflict,
+        TaskAcceptanceIntentPolicy::canonical,
+    )
+}
+
+fn delivery_reading(reading: &AnswerDeliverableReading) -> TaskDeliveryReading<'_> {
+    TaskDeliveryReading {
+        turn_sequence: reading.turn_sequence,
+        answer_id: &reading.answer_id,
+        delivery_id: &reading.item.id,
+        resource: &reading.item.reference.resource,
+    }
+}
+
+pub(super) trait TaskDeliveryPolicy {
+    fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool;
+    fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool;
+}
+
+impl TaskDeliveryPolicy for TaskAcceptance {
+    fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
+        matches!(reading.item.status, DeliverableStatus::Ready | DeliverableStatus::VersionChanged)
+            && self.record_delivery(&delivery_reading(reading), at)
+    }
+
+    fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool {
+        self.has_delivery_receipt(&delivery_reading(reading))
+    }
+}
 
 pub trait TaskAcceptanceIntentPolicy {
     fn canonical(&self) -> Result<TaskAcceptanceIntent, AgentOperationError>;

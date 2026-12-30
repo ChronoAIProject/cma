@@ -133,7 +133,7 @@ impl AgentOperationService {
                 .as_ref()
                 .ok_or(AgentOperationError::Conflict)?;
             let acceptance = &mut next.conversation.observations.task_acceptance;
-            *acceptance = Some(super::task_acceptance::TaskAcceptance::bind(
+            *acceptance = Some(super::task_acceptance::bind_task_acceptance(
                 acceptance.as_ref(),
                 intent,
                 &claim.command_id,

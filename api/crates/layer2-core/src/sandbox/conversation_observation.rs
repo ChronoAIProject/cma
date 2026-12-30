@@ -30,4 +30,4 @@ pub(super) fn record_task_preview(
 
 pub use cma_sandbox_domain::agent_read_records::AgentTurnUsage;
 
-pub use super::agent_observation_records::{AgentObservations, AgentUsageCheckpoint};
+pub use cma_sandbox_domain::agent_observation_records::{AgentObservations, AgentUsageCheckpoint};

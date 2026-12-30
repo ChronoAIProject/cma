@@ -1,14 +1,24 @@
 use std::collections::{BTreeMap, BTreeSet};
-use serde::{Deserialize, Serialize};
-use crate::ids::AgentCommandId;
-use super::answer_deliverables::{AnswerDeliverableReading, DeliverableResource, DeliverableStatus};
-use super::{AgentLogKind, AgentOperationError, AgentPlanStep};
-use super::task_acceptance::{
-    TaskAcceptanceAction, TaskAcceptanceIntent, TaskAcceptanceIntentPolicy, TaskRequirement,
-    TaskRequirementEvidence,
-};
 
-pub(super) fn task_acceptance_eligible(
+use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
+use cma_conversation_types::sandbox::task_acceptance::{
+    TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement, TaskRequirementEvidence,
+};
+use cma_types::AgentCommandId;
+use serde::{Deserialize, Serialize};
+
+use crate::agent_log_records::{AgentLogKind, AgentPlanStep};
+
+/// The exact identities of a delivery reading verified by its owning service.
+pub struct TaskDeliveryReading<'a> {
+    pub turn_sequence: u64,
+    pub answer_id: &'a str,
+    pub delivery_id: &'a str,
+    pub resource: &'a DeliverableResource,
+}
+
+// formal: open — Prove exact first declaration and admitted retry precedence.
+pub fn task_acceptance_eligible(
     intent: &TaskAcceptanceIntent,
     previous: Option<&TaskAcceptance>,
 ) -> bool {
@@ -81,6 +91,7 @@ pub struct TaskAcceptanceSummary {
 }
 
 impl TaskAcceptance {
+    // formal: open — Prove the exact ordered set of required unconfirmed outputs.
     pub fn summary(&self) -> TaskAcceptanceSummary {
         TaskAcceptanceSummary {
             task_id: self.task_id.clone(),
@@ -101,12 +112,8 @@ impl TaskAcceptance {
         }
     }
 
-    pub(super) fn observe_execution(
-        &mut self,
-        active_turn: Option<u64>,
-        logs: &[super::AgentLogKind],
-    ) {
-        use super::AgentLogKind;
+    // formal: open — Prove retained event order, turn binding and permitted verdict updates.
+    pub fn observe_execution(&mut self, active_turn: Option<u64>, logs: &[AgentLogKind]) {
         for log in logs {
             match log {
                 AgentLogKind::PlanSet { entries } if active_turn == Some(self.turn_sequence) => {
@@ -129,19 +136,22 @@ impl TaskAcceptance {
         }
     }
 
-    pub(super) fn bind(
+    // formal: open — Prove eligibility before canonicalization and exact retained task initialization.
+    pub fn bind<E>(
         previous: Option<&Self>,
         intent: &TaskAcceptanceIntent,
         command_id: &AgentCommandId,
         turn_sequence: u64,
-    ) -> Result<Self, AgentOperationError> {
+        conflict: E,
+        canonicalize: impl FnOnce(&TaskAcceptanceIntent) -> Result<TaskAcceptanceIntent, E>,
+    ) -> Result<Self, E> {
         if !task_acceptance_eligible(intent, previous) {
-            return Err(AgentOperationError::Conflict);
+            return Err(conflict);
         }
-        let (task_id, requirements) = match intent.canonical()?.action {
+        let (task_id, requirements) = match canonicalize(intent)?.action {
             TaskAcceptanceAction::Declare { requirements } => (command_id.clone(), requirements),
             TaskAcceptanceAction::Retry { .. } => {
-                let task = previous.ok_or(AgentOperationError::Conflict)?;
+                let task = previous.ok_or(conflict)?;
                 (task.task_id.clone(), task.requirements.clone())
             }
         };
@@ -157,7 +167,8 @@ impl TaskAcceptance {
         })
     }
 
-    pub(super) fn observe_plan(&mut self, turn: u64, plan: &[AgentPlanStep]) {
+    // formal: open — Prove exact plan reconciliation with unique completed steps.
+    pub fn observe_plan(&mut self, turn: u64, plan: &[AgentPlanStep]) {
         if self.turn_sequence != turn || self.verdict != TaskAcceptanceVerdict::InProgress {
             return;
         }
@@ -178,13 +189,15 @@ impl TaskAcceptance {
             .collect();
     }
 
-    pub(super) fn observe_gap(&mut self, turn: u64) {
+    // formal: open — Prove just the matching in-progress history is marked incomplete.
+    pub fn observe_gap(&mut self, turn: u64) {
         if self.turn_sequence == turn && self.verdict == TaskAcceptanceVerdict::InProgress {
             self.history_incomplete = true;
         }
     }
 
-    pub(super) fn conclude(&mut self, turn: u64, failure: Option<TaskAcceptanceReason>) {
+    // formal: open — Prove matching in-progress turn and explicit failure precedence.
+    pub fn conclude(&mut self, turn: u64, failure: Option<TaskAcceptanceReason>) {
         if self.turn_sequence != turn || self.verdict != TaskAcceptanceVerdict::InProgress {
             return;
         }
@@ -194,7 +207,8 @@ impl TaskAcceptance {
         };
     }
 
-    pub(super) fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
+    // formal: open — Prove turn, verdict, exact required resource and no earlier receipt before writing.
+    pub fn record_delivery(&mut self, reading: &TaskDeliveryReading<'_>, at: &str) -> bool {
         use TaskAcceptanceReason::{RequiredDeliverablesMissing, RequiredStepsIncomplete};
         if self.turn_sequence != reading.turn_sequence
             || !matches!(
@@ -203,15 +217,11 @@ impl TaskAcceptance {
                     RequiredDeliverablesMissing | RequiredStepsIncomplete
                 )
             )
-            || !matches!(
-                reading.item.status,
-                DeliverableStatus::Ready | DeliverableStatus::VersionChanged
-            )
         {
             return false;
         }
         let Some(required) = self.requirements.iter().find(|item| {
-            item.required && matches!(&item.evidence, TaskRequirementEvidence::Deliverable { resource } if resource == &reading.item.reference.resource)
+            item.required && matches!(&item.evidence, TaskRequirementEvidence::Deliverable { resource } if resource == reading.resource)
         }) else { return false; };
         if self.deliveries.contains_key(&required.id) {
             return false;
@@ -219,8 +229,8 @@ impl TaskAcceptance {
         self.deliveries.insert(
             required.id.clone(),
             VerifiedDelivery {
-                answer_id: reading.answer_id.clone(),
-                delivery_id: reading.item.id.clone(),
+                answer_id: reading.answer_id.into(),
+                delivery_id: reading.delivery_id.into(),
                 verified_at: at.into(),
             },
         );
@@ -228,13 +238,15 @@ impl TaskAcceptance {
         true
     }
 
-    pub(super) fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool {
+    // formal: open — Prove the exact turn and prior answer and delivery receipt tuple.
+    pub fn has_delivery_receipt(&self, reading: &TaskDeliveryReading<'_>) -> bool {
         self.turn_sequence == reading.turn_sequence
             && self.deliveries.values().any(|receipt| {
-                receipt.answer_id == reading.answer_id && receipt.delivery_id == reading.item.id
+                receipt.answer_id == reading.answer_id && receipt.delivery_id == reading.delivery_id
             })
     }
 
+    // formal: open — Prove history, required steps and deliverables precedence.
     fn evaluate(&self) -> TaskAcceptanceVerdict {
         use TaskAcceptanceReason::*;
         use TaskAcceptanceVerdict::*;

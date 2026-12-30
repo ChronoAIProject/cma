@@ -42,7 +42,6 @@ mod agent_settings;
 pub mod desktop_creation;
 mod retained_operation_recovery;
 pub mod task_acceptance;
-mod task_acceptance_records;
 #[cfg(test)]
 mod task_acceptance_tests;
 pub mod task_experience;
@@ -103,7 +102,6 @@ pub mod colors;
 pub mod control;
 mod conversation;
 mod conversation_fold;
-mod agent_observation_records;
 mod conversation_observation;
 mod conversation_observation_fold;
 pub mod ingress_ownership;

@@ -1,6 +1,6 @@
 use crate::{ids::AgentCommandId, now_rfc3339, AgentId};
 
-use super::super::{store::SandboxStoreError, task_acceptance::TaskAcceptanceSummary};
+use super::super::{store::SandboxStoreError, task_acceptance::{TaskAcceptanceSummary, TaskDeliveryPolicy}};
 use super::{AnswerDeliverableService, DeliverableAccess, DeliverableError};
 
 impl AnswerDeliverableService {

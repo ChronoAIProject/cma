@@ -1,6 +1,7 @@
+use crate::agent_read_records::AgentTurnUsage;
+use crate::agent_runtime_metadata::AgentRuntimeMetadata;
+use crate::task_acceptance_records::TaskAcceptance;
 use serde::{Deserialize, Serialize};
-use super::task_acceptance::TaskAcceptance;
-use super::{AgentRuntimeMetadata, AgentTurnUsage};
 
 /// A cumulative checkpoint survives runtime replacement and context compaction.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,7 @@ pub struct AgentObservations {
 }
 
 impl AgentObservations {
+    // formal: open — Prove exact absence of retained metadata, usage and task observations.
     pub fn is_empty(&self) -> bool {
         self.metadata == AgentRuntimeMetadata::default()
             && self.usage.is_none()

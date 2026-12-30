@@ -89,7 +89,7 @@ async fn task_acceptance_is_scoped_to_the_observed_workspace_turn_after_reopen()
         ),
     ] {
         for completed_step in [false, true] {
-            let mut task = TaskAcceptance::bind(
+            let mut task = crate::sandbox::task_acceptance::bind_task_acceptance(
                 None,
                 &intent,
                 &crate::ids::AgentCommandId("cmd_report".into()),
