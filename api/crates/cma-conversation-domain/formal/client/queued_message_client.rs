@@ -14,8 +14,8 @@ pub fn check_queued_message_transition(state: QueuedMessageState, fence_time: St
     let recovery = queued_message_transition(QueuedMessageState::DispatchFenced, QueuedMessageAction::RequireRecovery);
     let retry = queued_message_transition(QueuedMessageState::DispatchFenced, QueuedMessageAction::RetryPreWrite);
     let refused = queued_message_transition(QueuedMessageState::Queued, QueuedMessageAction::Deliver);
-    let ghost exact_dispatch = match dispatch {
-        Some(plan) => match plan.fence {
+    let ghost exact_dispatch = match &dispatch {
+        Some(plan) => match &plan.fence {
             QueuedMessageFence::Replace(Some(time)) => state is Queued && plan.state is DispatchFenced && time@ == expected_time,
             _ => false,
         },
