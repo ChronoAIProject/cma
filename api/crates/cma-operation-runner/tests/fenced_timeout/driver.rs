@@ -1,15 +1,36 @@
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_notice_action,
-    startup_purge_action, startup_receipt_to_attach, startup_receipt_to_record, Confirmed,
-    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, StartupNoticeAction,
-    StartupPurgeAction,
-    QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
+    agent_reply_slot, quiescence_evidence_matches, require_startup_open_pin, retry_wake_ms,
+    startup_notice_action, startup_purge_action, startup_receipt_to_attach, startup_receipt_to_record,
+    Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
+    StartupOpenPinRefusal, StartupPurgeAction, TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::sync::Mutex;
 use tokio::time::Instant;
+
+#[test]
+fn startup_open_requires_a_confirmed_pin_and_keeps_refusals() {
+    for (written, expected) in [
+        (Ok(Confirmed::Applied(())), Ok(())),
+        (Ok(Confirmed::Replayed(())), Ok(())),
+        (
+            Ok(Confirmed::StaleFence),
+            Err(StartupOpenPinRefusal::StaleFence),
+        ),
+        (
+            Ok(Confirmed::Superseded),
+            Err(StartupOpenPinRefusal::Superseded),
+        ),
+        (
+            Err(String::from("unknown commit")),
+            Err(StartupOpenPinRefusal::Store(String::from("unknown commit"))),
+        ),
+    ] {
+        assert_eq!(require_startup_open_pin(written), expected);
+    }
+}
 
 #[test]
 fn startup_notice_confirmation_preserves_custody_and_stops_polling() {

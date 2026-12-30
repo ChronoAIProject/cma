@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -5,3 +5,2 @@
+     &&& (result is Ok <==> durable)
+-    &&& (written matches Ok(Confirmed::StaleFence) ==> result matches Err(StartupOpenPinRefusal::StaleFence))
+     &&& (written matches Ok(Confirmed::Superseded) ==> result matches Err(StartupOpenPinRefusal::Superseded))

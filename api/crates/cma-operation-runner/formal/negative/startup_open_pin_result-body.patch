@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -5,3 +5,3 @@
+         Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => Ok(()),
+-        Ok(Confirmed::StaleFence) => Err(StartupOpenPinRefusal::StaleFence),
++        Ok(Confirmed::StaleFence) => Err(StartupOpenPinRefusal::Superseded),
+         Ok(Confirmed::Superseded) => Err(StartupOpenPinRefusal::Superseded),
