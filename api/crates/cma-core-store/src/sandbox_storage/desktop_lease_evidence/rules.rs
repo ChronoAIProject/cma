@@ -1,0 +1,103 @@
+//! Validate retained desktop lease shape and its two clock observations.
+
+use cma_types::nonblank;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservedVersion {
+    Missing,
+    Integer(i64),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LeaseShape {
+    Legacy,
+    Exclusive,
+    Invalid,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_LEASE_ROWS: i64 = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const LEGACY_V1_FIELD_COUNT: i32 = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_SESSION_ID_BYTES: usize = 128;
+
+/// Match the requested parent before using a bounded, nonblank session identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures desktop_identity_rule(expected, parent, session, valid)))]
+pub fn desktop_lease_identity(expected: &str, parent: Option<&str>, session: Option<&str>) -> bool {
+    match (parent, session) {
+        (Some(parent), Some(session)) => {
+            parent == expected
+                && session.as_bytes().len() <= MAX_SESSION_ID_BYTES
+                && nonblank(session)
+        }
+        _ => false,
+    }
+}
+
+/// Advance only when the newly fetched row is within the complete-evidence bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_scan_row_rule(seen, result)))]
+pub fn desktop_scan_row(seen: i64) -> Option<i64> {
+    if seen < MAX_LEASE_ROWS {
+        Some(seen + 1)
+    } else {
+        None
+    }
+}
+
+/// Only a current version can carry any exclusive fields. Unversioned rows
+/// have exactly three stored fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(shape => ensures desktop_lease_shape_rule(version, current, stored_fields, exclusive, shape)))]
+pub fn desktop_lease_shape(
+    version: ObservedVersion,
+    current: i64,
+    stored_fields: Option<i32>,
+    exclusive: bool,
+) -> LeaseShape {
+    match version {
+        ObservedVersion::Integer(version) if version == current => {
+            if exclusive {
+                LeaseShape::Exclusive
+            } else {
+                LeaseShape::Legacy
+            }
+        }
+        ObservedVersion::Missing if !exclusive && stored_fields == Some(LEGACY_V1_FIELD_COUNT) => {
+            LeaseShape::Legacy
+        }
+        _ => LeaseShape::Invalid,
+    }
+}
+
+/// Confirm that the lease has expired according to both clocks. An exclusive
+/// lease must agree with the serialized expiry and cannot start in MongoDB's future.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_lease_expiry_rule(expiry, observed_at, database_now, authority, result)))]
+pub fn desktop_lease_expiry(
+    expiry: i64,
+    observed_at: i64,
+    database_now: i64,
+    authority: Option<(i64, i64)>,
+) -> Option<bool> {
+    if let Some((issued_at, expires_at)) = authority {
+        if expiry != expires_at || issued_at > database_now {
+            return None;
+        }
+    }
+    Some(expiry <= observed_at && expiry <= database_now)
+}
+
+/// Convert the parsed whole seconds to signed MongoDB milliseconds when representable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_lease_milliseconds_rule(seconds, result)))]
+pub fn desktop_lease_milliseconds(seconds: u64) -> Option<i64> {
+    if seconds > i64::MAX as u64 / 1000 {
+        return None;
+    }
+    Some((seconds * 1000) as i64)
+}

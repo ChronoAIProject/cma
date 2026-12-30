@@ -1,0 +1,69 @@
+use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
+    desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
+};
+use vstd::prelude::*;
+
+verus! {
+    pub fn linked_desktop_identity(expected: &str, parent: Option<&str>, session: Option<&str>) {
+        let actual = desktop_lease_identity(expected, parent, session);
+        let accepted = desktop_lease_identity("sandbox", Some("sandbox"), Some("desktop"));
+        let wrong_parent = desktop_lease_identity("sandbox", Some("foreign"), Some("desktop"));
+        let blank = desktop_lease_identity("sandbox", Some("sandbox"), Some(""));
+        proof {
+            reveal_strlit("desktop");
+            reveal_strlit("sandbox");
+            reveal_strlit("foreign");
+            reveal_strlit("");
+        }
+        let ghost exact =
+            (actual ==> (parent matches Some(id) && id@ == expected@))
+            && accepted && !wrong_parent && !blank;
+        assert(exact); // checks desktop_identity_rule with desktop_lease_evidence_client::linked_desktop_identity in desktop_lease_evidence::requires_exact_parent_and_bounded_nonblank_session
+    }
+
+    pub fn linked_desktop_scan_row(seen: i64) {
+        let actual = desktop_scan_row(seen);
+        let first = desktop_scan_row(0);
+        let last = desktop_scan_row(63);
+        let overflow = desktop_scan_row(64);
+        let ghost exact =
+            ((actual is None) <==> seen >= 64)
+            && first == Some(1) && last == Some(64) && (overflow is None);
+        assert(exact); // checks desktop_scan_row_rule with desktop_lease_evidence_client::linked_desktop_scan_row in desktop_lease_evidence::stops_before_decoding_the_first_excess_row
+    }
+
+    pub fn linked_desktop_lease_shape(width: i64, exclusive: bool) {
+        let versioned = desktop_lease_shape(ObservedVersion::Integer(width), 1, None, exclusive);
+        let old = desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), false);
+        let wrong_version = desktop_lease_shape(ObservedVersion::Integer(2), 1, Some(3), false);
+        let unversioned_exclusive = desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), true);
+        let ghost literal =
+            ((versioned is Exclusive) <==> (width == 1 && exclusive))
+            && (old is Legacy) && (wrong_version is Invalid) && (unversioned_exclusive is Invalid);
+        assert(literal); // checks desktop_lease_shape_rule with desktop_lease_evidence_client::linked_desktop_lease_shape in desktop_lease_evidence::preserves_legacy_shape_and_current_version
+    }
+
+    pub fn linked_desktop_lease_expiry(expiry: i64, observed_at: i64, database_now: i64) {
+        let old = desktop_lease_expiry(expiry, observed_at, database_now, None);
+        let exact = desktop_lease_expiry(20, 20, 20, Some((10, 20)));
+        let future_issue = desktop_lease_expiry(20, 25, 20, Some((21, 20)));
+        let unequal = desktop_lease_expiry(20, 25, 20, Some((10, 19)));
+        let slow_database = desktop_lease_expiry(20, 25, 19, None);
+        let ghost literal =
+            ((old == Some(true)) <==> (expiry <= observed_at && expiry <= database_now))
+            && exact == Some(true) && (future_issue is None) && (unequal is None)
+            && slow_database == Some(false);
+        assert(literal); // checks desktop_lease_expiry_rule with desktop_lease_evidence_client::linked_desktop_lease_expiry in desktop_lease_evidence::requires_both_clocks_before_retirement_or_pause
+    }
+
+    pub fn linked_desktop_lease_milliseconds(seconds: u64) {
+        let converted = desktop_lease_milliseconds(seconds);
+        let last = desktop_lease_milliseconds(9_223_372_036_854_775);
+        let first_overflow = desktop_lease_milliseconds(9_223_372_036_854_776);
+        let ghost literal =
+            (converted matches Some(millis) ==> millis as int == seconds as int * 1000)
+            && last == Some(9_223_372_036_854_775_000)
+            && (first_overflow is None);
+        assert(literal); // checks desktop_lease_milliseconds_rule with desktop_lease_evidence_client::linked_desktop_lease_milliseconds in desktop_lease_evidence::keeps_the_signed_millisecond_limit
+    }
+}

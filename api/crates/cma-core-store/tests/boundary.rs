@@ -12,6 +12,10 @@ mod reconciliation_reason;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 
+#[path = "boundary/desktop_lease_evidence.rs"]
+mod desktop_lease_evidence;
+#[path = "boundary/inactivity_precheck.rs"]
+mod inactivity_precheck;
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
 #[path = "boundary/admission_names.rs"]

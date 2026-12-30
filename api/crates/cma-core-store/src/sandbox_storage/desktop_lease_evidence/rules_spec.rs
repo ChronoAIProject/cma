@@ -1,0 +1,49 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+    pub open spec fn desktop_identity_rule(
+        expected: &str, parent: Option<&str>, session: Option<&str>, valid: bool,
+    ) -> bool {
+        let name_valid = session matches Some(name)
+            && name.spec_bytes().len() <= 128
+            && (exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
+        valid == ((parent matches Some(id) && id@ == expected@) && name_valid)
+    }
+
+    pub open spec fn desktop_scan_row_rule(seen: i64, result: Option<i64>) -> bool {
+        let position = seen as int + 1;
+        &&& ((result is None) <==> position > 64)
+        &&& (result matches Some(next) ==> next as int == position)
+    }
+
+    pub open spec fn desktop_lease_shape_rule(
+        version: ObservedVersion, current: i64, stored_fields: Option<i32>,
+        exclusive: bool, shape: LeaseShape,
+    ) -> bool {
+        let known = version == ObservedVersion::Integer(current);
+        let old_record = version == ObservedVersion::Missing && stored_fields == Some(3);
+        &&& ((shape is Exclusive) <==> (known && exclusive))
+        &&& ((shape is Legacy) <==> (!exclusive && (known || old_record)))
+    }
+
+    pub open spec fn desktop_lease_expiry_rule(
+        expiry: i64, observed_at: i64, database_now: i64,
+        authority: Option<(i64, i64)>, result: Option<bool>,
+    ) -> bool {
+        let coherent = match authority {
+            None => true,
+            Some((issued_at, expires_at)) => expires_at == expiry && issued_at <= database_now,
+        };
+        if coherent {
+            result == Some(expiry <= observed_at && expiry <= database_now)
+        } else {
+            result is None
+        }
+    }
+
+    pub open spec fn desktop_lease_milliseconds_rule(seconds: u64, result: Option<i64>) -> bool {
+        let millis = seconds as int * 1000;
+        &&& ((result is None) <==> millis > i64::MAX)
+        &&& (result matches Some(value) ==> value as int == millis)
+    }
+}

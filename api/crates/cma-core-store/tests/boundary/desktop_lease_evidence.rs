@@ -1,0 +1,91 @@
+use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
+    desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape,
+    desktop_scan_row, LeaseShape, ObservedVersion,
+};
+
+#[test]
+fn preserves_legacy_shape_and_current_version() {
+    assert!(matches!(
+        desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), false),
+        LeaseShape::Legacy
+    ));
+    for count in [None, Some(-1), Some(2), Some(4)] {
+        assert!(matches!(
+            desktop_lease_shape(ObservedVersion::Missing, 1, count, false),
+            LeaseShape::Invalid
+        ));
+    }
+    assert!(matches!(
+        desktop_lease_shape(ObservedVersion::Missing, 1, Some(3), true),
+        LeaseShape::Invalid
+    ));
+    assert!(matches!(
+        desktop_lease_shape(ObservedVersion::Integer(1), 1, None, true),
+        LeaseShape::Exclusive
+    ));
+    assert!(matches!(
+        desktop_lease_shape(ObservedVersion::Integer(1), 1, None, false),
+        LeaseShape::Legacy
+    ));
+    for version in [ObservedVersion::Integer(2), ObservedVersion::Other] {
+        assert!(matches!(
+            desktop_lease_shape(version, 1, Some(3), false),
+            LeaseShape::Invalid
+        ));
+    }
+}
+
+#[test]
+fn requires_both_clocks_before_retirement_or_pause() {
+    assert_eq!(desktop_lease_expiry(5, 5, 5, None), Some(true));
+    assert_eq!(desktop_lease_expiry(5, 4, 6, None), Some(false));
+    assert_eq!(desktop_lease_expiry(5, 6, 4, None), Some(false));
+    assert_eq!(desktop_lease_expiry(5, 5, 5, Some((3, 5))), Some(true));
+    assert_eq!(desktop_lease_expiry(5, 5, 5, Some((3, 6))), None);
+    assert_eq!(desktop_lease_expiry(5, 5, 5, Some((6, 5))), None);
+}
+
+#[test]
+fn keeps_the_signed_millisecond_limit() {
+    assert_eq!(desktop_lease_milliseconds(0), Some(0));
+    assert_eq!(
+        desktop_lease_milliseconds(9_223_372_036_854_775),
+        Some(9_223_372_036_854_775_000)
+    );
+    assert_eq!(desktop_lease_milliseconds(9_223_372_036_854_776), None);
+    assert_eq!(desktop_lease_milliseconds(u64::MAX), None);
+}
+
+#[test]
+fn stops_before_decoding_the_first_excess_row() {
+    assert_eq!(desktop_scan_row(0), Some(1));
+    assert_eq!(desktop_scan_row(63), Some(64));
+    assert_eq!(desktop_scan_row(64), None);
+    assert_eq!(desktop_scan_row(i64::MAX), None);
+}
+
+#[test]
+fn requires_exact_parent_and_bounded_nonblank_session() {
+    let name = "é".repeat(64);
+    assert!(desktop_lease_identity(
+        "sandbox",
+        Some("sandbox"),
+        Some(&name)
+    ));
+    assert!(!desktop_lease_identity(
+        "sandbox",
+        Some("sandbox"),
+        Some(&format!("{name}a"))
+    ));
+    assert!(!desktop_lease_identity(
+        "sandbox",
+        Some("other"),
+        Some("desktop")
+    ));
+    assert!(!desktop_lease_identity(
+        "sandbox",
+        Some("sandbox"),
+        Some("\u{2002} ")
+    ));
+    assert!(!desktop_lease_identity("sandbox", None, Some("desktop")));
+}

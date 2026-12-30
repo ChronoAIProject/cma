@@ -7,7 +7,6 @@
 //! `always_on` under keep-alive-honouring causes), short-circuiting here
 //! avoids an aborted multi-document write transaction and child/log reads.
 
-use cma_kit_mongo::unsigned;
 use layer2_core::sandbox::store::{SandboxInactivityPauseRequest, SandboxStoreError};
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use mongodb::bson::{doc, Bson, Document};
@@ -15,15 +14,19 @@ use mongodb::options::ReadConcern;
 
 use crate::CoreStore;
 
+pub mod rules;
+use rules::{fast_ineligible, unpinned_pause, DesktopFence, PauseSnapshot, PauseStatus};
+
 type Decoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 
 impl CoreStore {
+    // formal: blocked — Use the checked revision gate before the MongoDB majority lookup and decode.
     pub async fn inactivity_pause_fast_ineligible(
         &self,
         request: &SandboxInactivityPauseRequest,
         decode: Decoder,
     ) -> bool {
-        if request.expected_policy_revision.is_some() {
+        if !unpinned_pause(request.expected_policy_revision) {
             return false;
         }
         match self
@@ -38,46 +41,39 @@ impl CoreStore {
     }
 }
 
+// formal: blocked — Decode the original Sandbox and raw BSON observations for fast_ineligible.
 pub fn document_is_fast_ineligible(
     document: &Document,
     request: &SandboxInactivityPauseRequest,
     decode: Decoder,
 ) -> bool {
-    if request.expected_policy_revision.is_some() {
+    if !unpinned_pause(request.expected_policy_revision) {
         return false;
     }
     let Ok(sandbox) = decode(document) else {
         return false;
     };
-    if sandbox.id != request.sandbox_id {
-        return false;
-    }
-    if sandbox.status == SandboxStatus::Active
-        && request.cause.honours_keep_alive()
-        && sandbox.profile.always_on == Some(true)
-    {
-        return true;
-    }
-    has_valid_maintenance_fields(document) && status_is_fast_ineligible(&sandbox)
-}
-
-fn status_is_fast_ineligible(current: &Sandbox) -> bool {
-    !matches!(
-        current.status,
-        SandboxStatus::Active | SandboxStatus::Pausing
-    )
-}
-
-fn has_valid_maintenance_fields(document: &Document) -> bool {
-    let valid_last_seq = document
-        .get_i64("last_seq")
-        .ok()
-        .is_some_and(|seq| unsigned(seq, "sandbox event sequence").is_ok());
-    let valid_desktop_fence = match document.get("desktop_activity_fence") {
-        None => true,
-        Some(Bson::Int64(value)) => unsigned(*value, "desktop activity fence").is_ok(),
-        Some(Bson::Int32(value)) => unsigned(i64::from(*value), "desktop activity fence").is_ok(),
-        Some(_) => false,
+    let status = match sandbox.status {
+        SandboxStatus::Active => PauseStatus::Active,
+        SandboxStatus::Pausing => PauseStatus::Pausing,
+        _ => PauseStatus::Other,
     };
-    valid_last_seq && valid_desktop_fence
+    let desktop_fence = match document.get("desktop_activity_fence") {
+        None => DesktopFence::Absent,
+        Some(Bson::Int64(value)) => DesktopFence::Integer(*value),
+        Some(Bson::Int32(value)) => DesktopFence::Integer(i64::from(*value)),
+        Some(_) => DesktopFence::Other,
+    };
+    fast_ineligible(
+        request.sandbox_id.as_str(),
+        request.expected_policy_revision,
+        request.cause.honours_keep_alive(),
+        PauseSnapshot {
+            sandbox_id: sandbox.id.as_str(),
+            status,
+            always_on: sandbox.profile.always_on,
+            last_seq: document.get_i64("last_seq").ok(),
+            desktop_fence,
+        },
+    )
 }
