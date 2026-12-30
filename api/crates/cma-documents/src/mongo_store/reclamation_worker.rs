@@ -1,10 +1,11 @@
 //! Supervised, bounded recovery of durable Document storage effects.
-use super::reclamation_store::{
-    Candidate, ReclamationStore, ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE,
-};
+use super::reclamation_store::{Candidate, ReclamationStore, DISCOVERY_INTERVAL, DISCOVERY_SLICE};
 use super::MongoDocumentStore;
 use crate::document_artifacts::DocumentError;
 use crate::document_storage::maintenance::StorageMaintenance;
+use crate::rules::reclamation_checks::{
+    before_retry, reclamation_effect_entry, reclamation_effect_page,
+};
 use mongodb::bson::DateTime;
 use std::{future::Future, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
@@ -74,16 +75,19 @@ impl ReclamationWorker {
         }
     }
 
-    // formal: blocked — MongoDB effects provide candidate, repair and cursor results. Tokio Instant supplies the retry gate to reclamation_effect_progress, which preserves the last processed key.
+    // formal: core — MongoDB effects provide candidate, repair and cursor results. Tokio Instant supplies the ordering to before_retry, and reclamation_effect_progress preserves the last processed key. | rules::reclamation_checks::reclamation_effect_page
     pub(super) async fn run_effects(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if Instant::now() < self.retry_at || !self.store.ready().await? {
+        if before_retry(Instant::now().cmp(&self.retry_at)) {
             return Ok(());
         }
-        let lane = ScanLane::Effect;
+        let Some(page_plan) = reclamation_effect_page(self.store.ready().await)? else {
+            return Ok(());
+        };
+        let lane = page_plan.lane;
         let cursor = self.store.cursor(lane).await?;
         let page = self
             .store
-            .expired_entries(cursor.after.as_deref(), now, 4)
+            .expired_entries(cursor.after.as_deref(), now, page_plan.limit)
             .await?;
         let mut next = None;
         let mut resolved = Vec::new();
@@ -103,11 +107,8 @@ impl ReclamationWorker {
                     self.store.repair(lane, key, error, now).await
                 }
             };
-            let (processed, continue_scan) = crate::rules::reclamation_effect_progress(
-                entry.key,
-                recorded,
-                Instant::now() < self.retry_at,
-            )?;
+            let (processed, continue_scan) =
+                reclamation_effect_entry(entry.key, recorded, Instant::now().cmp(&self.retry_at))?;
             next = Some(processed);
             if !continue_scan {
                 break;
