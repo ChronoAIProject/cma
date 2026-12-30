@@ -129,4 +129,23 @@ pub open spec fn prepared_command_revision_result(
     }
 }
 
+
+pub open spec fn cleanup_member_at(
+    target: (&str, &str, &str), members: Seq<PreparedCleanupMember<'_>>, i: int,
+) -> bool {
+    let entry = members[i];
+    0 <= i < members.len() && entry.name@ == target.0@ && entry.sandbox_uid@ == target.1@
+        && (entry.pvc_uid matches Some(value) && value@ == target.2@)
+}
+
+pub open spec fn prepared_cleanup_member_result(
+    target: (&str, &str, &str), members: &[PreparedCleanupMember<'_>], result: Option<usize>,
+) -> bool {
+    match result {
+        Some(index) => cleanup_member_at(target, members@, index as int)
+            && forall|i: int| 0 <= i < index ==> !cleanup_member_at(target, members@, i),
+        None => forall|i: int| 0 <= i < members@.len() ==> !cleanup_member_at(target, members@, i),
+    }
+}
+
 }

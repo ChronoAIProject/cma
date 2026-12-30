@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -145,1 +145,1 @@
+-        Some(index) => cleanup_member_at(target, members@, index as int)
++        Some(index) => index < members@.len()

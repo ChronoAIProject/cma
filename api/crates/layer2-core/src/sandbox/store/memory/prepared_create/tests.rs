@@ -591,6 +591,11 @@ fn prepared_memory_rollback_requires_the_original_checkpoint_and_retains_one_hom
     );
     let mut wrong = cleanup.clone();
     wrong.members[0].pvc_uid = Some("different-pvc".into());
+    wrong.members.push(NativePoolMember::new(
+        "other-sandbox".into(),
+        cleanup.members[0].uid.clone(),
+        cleanup.members[0].pvc_uid.clone(),
+    ));
     assert!(matches!(
         store.checkpoint_prepared_cleanup(&ctx, &proof, &wrong),
         Err(SandboxStoreError::Conflict),

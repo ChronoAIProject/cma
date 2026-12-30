@@ -290,3 +290,40 @@ fn prepared_command_advances_only_its_untouched_queued_slot() {
         assert_eq!(advance("id", slot, Queued, 1, None, false, work), None);
     }
 }
+
+#[test]
+fn prepared_cleanup_requires_one_exact_native_member() {
+    use layer2_core::sandbox::store::create_publication_rules::{
+        prepared_cleanup_member as observed, PreparedCleanupMember,
+    };
+    let target = ("member", "uid", "pvc");
+    let exact = PreparedCleanupMember {
+        name: target.0,
+        sandbox_uid: target.1,
+        pvc_uid: Some(target.2),
+    };
+    let split = [
+        PreparedCleanupMember {
+            pvc_uid: Some("different-pvc"),
+            ..exact
+        },
+        PreparedCleanupMember {
+            name: "different-member",
+            ..exact
+        },
+    ];
+    assert_eq!(observed(target, &split), None);
+    assert_eq!(observed(("member", "different-uid", "pvc"), &[exact]), None);
+    assert_eq!(
+        observed(
+            target,
+            &[PreparedCleanupMember {
+                pvc_uid: None,
+                ..exact
+            }]
+        ),
+        None
+    );
+    assert_eq!(observed(target, &[split[0], exact, exact]), Some(1));
+    assert_eq!(observed(target, &[]), None);
+}

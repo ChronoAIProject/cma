@@ -4,7 +4,9 @@ use cma_operation_runner::fenced_timeout::{Confirmed, QuiescenceProof};
 use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment};
 
 use super::super::super::{
-    create_publication_rules::prepared_terminal_live,
+    create_publication_rules::{
+        prepared_cleanup_member, prepared_terminal_live, PreparedCleanupMember,
+    },
     pause_authority::{lookup_pause_lease, PauseLeaseLookup},
     prepare_create_failure,
 };
@@ -171,6 +173,7 @@ impl InMemorySandboxStore {
     }
 }
 
+// formal: open — Match the canonical Claim and Home before applying the proved member check.
 fn verified_release_home(
     parent: &Sandbox,
     cleanup: &NativePoolCleanup,
@@ -193,12 +196,23 @@ fn verified_release_home(
     if cleanup.claim.as_ref() != Some(claim)
         || origin.claim != *claim
         || cleanup.request != claim.request
-        || !cleanup.members.iter().any(|member| {
-            Some(member.name.as_str()) == claim.sandbox_name.as_deref()
-                && member.uid == origin.sandbox_uid
-                && member.pvc_uid.as_deref() == Some(origin.pvc_uid.as_str())
-        })
     {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let members: Vec<_> = cleanup
+        .members
+        .iter()
+        .map(|member| PreparedCleanupMember {
+            name: &member.name,
+            sandbox_uid: &member.uid,
+            pvc_uid: member.pvc_uid.as_deref(),
+        })
+        .collect();
+    let name = claim
+        .sandbox_name
+        .as_deref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    if prepared_cleanup_member((name, &origin.sandbox_uid, &origin.pvc_uid), &members).is_none() {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(attachment)

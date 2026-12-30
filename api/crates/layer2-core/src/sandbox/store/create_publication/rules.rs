@@ -225,3 +225,37 @@ pub fn prepared_command_revision(
     }
     revision.checked_add(1)
 }
+
+/// A cleanup member carries all three identifiers read from one provider row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparedCleanupMember<'a> {
+    pub name: &'a str,
+    pub sandbox_uid: &'a str,
+    pub pvc_uid: Option<&'a str>,
+}
+
+/// Select the first cleanup row for the exact admitted Sandbox and PVC.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_cleanup_member_result(target, members, result)))]
+pub fn prepared_cleanup_member(
+    target: (&str, &str, &str),
+    members: &[PreparedCleanupMember<'_>],
+) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= members@.len(),
+        forall|i: int| 0 <= i < index ==> !cleanup_member_at(target, members@, i),
+        decreases members@.len() - index,
+    ))]
+    while index < members.len() {
+        let member = members[index];
+        if member.name == target.0
+            && member.sandbox_uid == target.1
+            && matches!(member.pvc_uid, Some(observed) if observed == target.2)
+        {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}

@@ -6,6 +6,7 @@ mod create_publication_cases {
         create_failure_description, create_success_revision, prepared_child_fence,
         prepared_create_custody, prepared_claim_epoch, prepared_rollback_marker, prepared_terminal_live, PreparedMarker,
         prepared_admission_lineage, prepared_stage_inputs, prepared_command_revision, PreparedChildIdentity, PreparedCommandWork,
+        cleanup_member_at, prepared_cleanup_member, PreparedCleanupMember,
     };
     use vstd::prelude::*;
 
@@ -144,6 +145,38 @@ mod create_publication_cases {
         let untouched = PreparedCommandWork { deferred_attempts: 0, leased: false, dispatched: false, failed: false, observed: false };
         let absent = prepared_command_revision("id", None, AgentResponseStatus::Queued, 1, None, false, untouched);
         assert(absent is None);
+    }
+
+
+    pub fn check_prepared_cleanup_member(name: &str, uid: &str, pvc: &str, foreign_pvc: &str, rows: &[PreparedCleanupMember<'_>])
+        requires pvc@ != foreign_pvc@,
+    {
+        let target = (name, uid, pvc);
+        let found = prepared_cleanup_member(target, rows);
+        let ghost limit = match found { Some(index) => index as int, None => rows@.len() as int };
+        assert forall|i: int| 0 <= i < limit implies
+            (#[trigger] rows@[i]).name@ != name@ || rows@[i].sandbox_uid@ != uid@
+            || !(rows@[i].pvc_uid matches Some(saved) && saved@ == pvc@) by {
+            assert(!cleanup_member_at(target, rows@, i));
+        }
+        let ghost exact_match = match found {
+            Some(index) => index < rows@.len() && rows@[index as int].name@ == name@
+                && rows@[index as int].sandbox_uid@ == uid@
+                && (rows@[index as int].pvc_uid matches Some(saved) && saved@ == pvc@),
+            None => true,
+        };
+        let exact = PreparedCleanupMember { name, sandbox_uid: uid, pvc_uid: Some(pvc) };
+        let wrong = PreparedCleanupMember { name, sandbox_uid: uid, pvc_uid: Some(foreign_pvc) };
+        let mixed = [wrong, exact];
+        let foreign = [wrong];
+        let candidates = mixed.as_slice();
+        let wrong_only = foreign.as_slice();
+        let selected = prepared_cleanup_member(target, candidates);
+        let refused = prepared_cleanup_member(target, wrong_only);
+        assert(candidates@ =~= seq![wrong, exact]);
+        assert(wrong_only@ =~= seq![wrong]);
+        assert(cleanup_member_at(target, candidates@, 1));
+        assert(exact_match && selected == Some(1usize) && refused is None); // checks prepared_cleanup_member_result with create_publication_cases::check_prepared_cleanup_member in prepared_cleanup_requires_one_exact_native_member
     }
 
     }

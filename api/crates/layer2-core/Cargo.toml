@@ -82,6 +82,8 @@ items = [
     "sandbox::store::create_publication_rules::prepared_admission_lineage",
     "sandbox::store::create_publication_rules::prepared_stage_inputs",
     "sandbox::store::create_publication_rules::prepared_command_revision",
+    "sandbox::store::create_publication_rules::PreparedCleanupMember",
+    "sandbox::store::create_publication_rules::prepared_cleanup_member",
     "sandbox::store::create_publication_rules::PreparedMarker",
     "sandbox::store::create_publication_rules::PreparedMarker::Superseded",
     "sandbox::store::create_publication_rules::PreparedMarker::Corrupt",
