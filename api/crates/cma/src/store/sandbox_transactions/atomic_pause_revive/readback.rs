@@ -3,7 +3,8 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
-    provider_image_matches, provider_row_matches, read_provider_row, verified_revive_source,
+    decode_revive_dispatch, provider_image_matches, provider_row_matches, read_provider_row,
+    verified_revive_source,
 };
 use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
@@ -231,7 +232,7 @@ impl MongoSandboxStore {
             let credential_renewal = ReviveCredentialRenewal::admitted(&row, &sandbox)?;
             let tombstones = match row.get("op_revive_dispatch") {
                 Some(value) => {
-                    bson::deserialize_from_bson::<ReviveBatchDispatch>(value.clone())
+                    decode_revive_dispatch(value)
                         .map_err(|error| corrupt(error.to_string()))?
                         .tombstones
                 }
@@ -314,12 +315,8 @@ pub(super) fn read_revive_authority(
     generation: u64,
     payload_sha256: &str,
 ) -> Result<(Sandbox, ReviveBatchDispatch), ApplyError> {
-    let dispatch: ReviveBatchDispatch = bson::deserialize_from_bson(
-        row.get("op_revive_dispatch")
-            .cloned()
-            .ok_or_else(conflict)?,
-    )
-    .map_err(|error| corrupt(error.to_string()))?;
+    let dispatch = decode_revive_dispatch(row.get("op_revive_dispatch").ok_or_else(conflict)?)
+        .map_err(|error| corrupt(error.to_string()))?;
     let sandbox = read_sandbox(row).map_err(ApplyError::Domain)?;
     let source = sandbox
         .lifecycle

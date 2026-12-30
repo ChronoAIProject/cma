@@ -3,6 +3,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+pub(crate) use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
@@ -73,19 +74,6 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
     PrepaidFunding,
     Inactivity { eligible_at: &'a str },
     SpendStop,
-}
-
-/// The boot and payload that are authorized to receive one retained reopen.
-/// A renewed lease can repeat this dispatch. A replacement boot cannot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReviveBatchDispatch {
-    pub runtime_id: String,
-    pub boot_id: String,
-    pub home_identity: String,
-    pub payload_sha256: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tombstones: Vec<RetainedDirectoryTombstone>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

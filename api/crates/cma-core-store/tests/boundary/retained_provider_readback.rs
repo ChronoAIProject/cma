@@ -132,3 +132,69 @@ fn retained_runtime_image_is_an_exact_bson_string() {
     }
     assert!(provider_image_matches(&doc! {"runtime_image": ""}, ""));
 }
+
+#[test]
+fn retained_revive_dispatch_preserves_the_bson_record() {
+    use cma_core_store::retained_provider_readback::{
+        decode_revive_dispatch, encode_revive_dispatch, ReviveBatchDispatch,
+    };
+    use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
+
+    let bare = doc! {
+        "runtime_id": "runtime",
+        "boot_id": "replacement",
+        "home_identity": "home",
+        "payload_sha256": "fingerprint",
+    };
+    let retained = ReviveBatchDispatch {
+        runtime_id: "runtime".into(),
+        boot_id: "replacement".into(),
+        home_identity: "home".into(),
+        payload_sha256: "fingerprint".into(),
+        tombstones: Vec::new(),
+    };
+    assert_eq!(
+        encode_revive_dispatch(&retained).unwrap(),
+        Bson::Document(bare.clone()),
+    );
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(bare.clone())).unwrap(),
+        retained,
+    );
+
+    let mut with_tombstone = bare.clone();
+    with_tombstone.insert(
+        "tombstones",
+        vec![doc! {"home_identity": "home", "incarnation_id": "retired", "path": "agent-dir"}],
+    );
+    let mut with_entry = retained.clone();
+    with_entry.tombstones.push(RetainedDirectoryTombstone {
+        home_identity: "home".into(),
+        incarnation_id: "retired".into(),
+        path: "agent-dir".into(),
+    });
+    assert_eq!(
+        encode_revive_dispatch(&with_entry).unwrap(),
+        Bson::Document(with_tombstone.clone()),
+    );
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(with_tombstone)).unwrap(),
+        with_entry,
+    );
+
+    let mut empty = bare.clone();
+    empty.insert("tombstones", Vec::<Bson>::new());
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(empty)).unwrap(),
+        retained,
+    );
+    let mut null = bare.clone();
+    null.insert("tombstones", Bson::Null);
+    let mut unknown = bare.clone();
+    unknown.insert("replacement_generation", 7);
+    let mut missing = bare;
+    missing.remove("boot_id");
+    for invalid in [Bson::Null, null.into(), unknown.into(), missing.into()] {
+        assert!(decode_revive_dispatch(&invalid).is_err());
+    }
+}
