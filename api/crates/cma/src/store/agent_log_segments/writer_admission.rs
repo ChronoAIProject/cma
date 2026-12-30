@@ -19,7 +19,7 @@ pub(in crate::store) use cma_core_store::agent_log_storage::publication_admissio
     Admission, AdmissionKind, ADMISSIONS as COLLECTION, PENDING_WORKER_PREFIX,
 };
 use cma_core_store::{
-    agent_log_reader_rules::{admission_gate_policy, pending_worker_key, AdmissionRead},
+    agent_log_reader_rules::{admission_gate_policy, pending_worker_key},
     agent_log_storage::publication_admission::insert_admission,
 };
 
@@ -39,15 +39,9 @@ pub(in crate::store) async fn read(
     )
     .await
     .map_err(TransactionLogError::Driver)?;
-    let value = row.map(Admission::read).transpose()?;
-    if let Some(value) = &value {
-        match value.binding(agent, &incarnation, operation) {
-            AdmissionRead::Corrupt => return Err(corrupt().into()),
-            AdmissionRead::Conflict => return Err(SandboxStoreError::Conflict.into()),
-            AdmissionRead::Current => {}
-        }
-    }
-    Ok(value)
+    row.map(|row| Admission::read_bound(row, agent, &incarnation, operation))
+        .transpose()
+        .map_err(Into::into)
 }
 
 /// Run before the publication transaction, using the same stable request key,
@@ -130,29 +124,16 @@ async fn admit_bound(
     } else {
         None
     };
-    let value = Admission {
-        id: publication::identity(
-            agent.id.as_str(),
-            &digest::incarnation(agent),
-            &operation.key,
-        ),
-        format_version: 1,
-        agent_id: agent.id.0.clone(),
-        incarnation: digest::incarnation(agent),
-        owner: agent.owner.as_str().into(),
-        publication_key: operation.key.clone(),
-        fingerprint: operation.fingerprint.clone(),
-        appended_at: operation.appended_at.clone(),
-        expected_agent_revision: i64::try_from(agent.revision).map_err(|_| corrupt())?,
-        expected_seq: i64::try_from(agent.conversation.last_seq).map_err(|_| corrupt())?,
-        admitted_at: admitted_at.into(),
+    let value = Admission::new(
+        agent,
+        operation,
         kind,
+        admitted_at,
         writer_gate,
         // Compatible Activation readers require null here. The reserved key
         // and the witness installed by the caller bind this dual-gate grant.
-        recovery_gate: recovery_gate.filter(|_| gates.store_recovery),
-    };
-    value.validate()?;
+        recovery_gate.filter(|_| gates.store_recovery),
+    )?;
     insert_admission(
         database,
         bson::serialize_to_document(&value).map_err(|_| corrupt())?,

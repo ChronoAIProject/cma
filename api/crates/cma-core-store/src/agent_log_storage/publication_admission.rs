@@ -109,6 +109,56 @@ pub struct Admission {
 }
 
 impl Admission {
+    /// Construct and validate the immutable admission after its gates have been fenced.
+    // formal: blocked — Observe the Agent and encode its original admission fields. | Agent, digest and BSON | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    pub fn new(
+        agent: &Agent,
+        operation: &PublicationIdentity,
+        kind: AdmissionKind,
+        admitted_at: &str,
+        writer_gate: GateProof,
+        recovery_gate: Option<GateProof>,
+    ) -> Result<Self, SandboxStoreError> {
+        let value = Self {
+            id: publication_identity(
+                agent.id.as_str(),
+                &digest::incarnation(agent),
+                &operation.key,
+            ),
+            format_version: 1,
+            agent_id: agent.id.0.clone(),
+            incarnation: digest::incarnation(agent),
+            owner: agent.owner.as_str().into(),
+            publication_key: operation.key.clone(),
+            fingerprint: operation.fingerprint.clone(),
+            appended_at: operation.appended_at.clone(),
+            expected_agent_revision: i64::try_from(agent.revision).map_err(|_| corrupt())?,
+            expected_seq: i64::try_from(agent.conversation.last_seq).map_err(|_| corrupt())?,
+            admitted_at: admitted_at.into(),
+            kind,
+            writer_gate,
+            recovery_gate,
+        };
+        value.validate()?;
+        Ok(value)
+    }
+
+    /// Decode the durable row before matching it to the requested publication.
+    // formal: blocked — Decode the retained BSON and map its verified binding to the existing refusal. | BSON | agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
+    pub fn read_bound(
+        row: Document,
+        agent: &Agent,
+        incarnation: &str,
+        operation: &PublicationIdentity,
+    ) -> Result<Self, SandboxStoreError> {
+        let admission = Self::read(row)?;
+        match admission.binding(agent, incarnation, operation) {
+            AdmissionRead::Current => Ok(admission),
+            AdmissionRead::Corrupt => Err(corrupt()),
+            AdmissionRead::Conflict => Err(SandboxStoreError::Conflict),
+        }
+    }
+
     // formal: blocked — Require BSON Int64 fields and the original explicit nullable recovery proof. | BSON decode | agent_log_strand_c::publication_admission_preserves_the_wire_record
     pub fn read(row: Document) -> Result<Self, SandboxStoreError> {
         for field in ["format_version", "expected_agent_revision", "expected_seq"] {
