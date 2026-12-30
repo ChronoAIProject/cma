@@ -1405,11 +1405,15 @@ pub fn publication_field_allowed(key: &str, shadows_canonical: bool) -> bool {
         }
         assert(log_field == (bytes@.len() >= 10 && bytes@.subrange(0, 10) == namespace));
     }
-    !shadows_canonical
-        && key != "_id"
-        && key != "document_schema_version"
-        && (bytes.is_empty() || bytes[0] != b'$')
-        && !log_field
+    let reserved_identity = key == "_id";
+    let reserved_schema = key == "document_schema_version";
+    let operator = bytes.len() > 0 && bytes[0] == b'$';
+    proof! {
+        assert(reserved_identity == (key@ == "_id"@));
+        assert(reserved_schema == (key@ == "document_schema_version"@));
+        assert(operator == (key.spec_bytes().len() > 0 && key.spec_bytes()[0] == 36u8));
+    }
+    !(shadows_canonical || reserved_identity || reserved_schema || operator || log_field)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
