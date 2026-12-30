@@ -22,6 +22,8 @@ mod conversation_receipt_replay;
 mod conversation_reopen_fence;
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
+#[path = "boundary/queued_cancellation_apply.rs"]
+mod queued_cancellation_apply;
 #[path = "boundary/queued_cancellation_fence.rs"]
 mod queued_cancellation_fence;
 #[path = "boundary/queued_input_edit.rs"]

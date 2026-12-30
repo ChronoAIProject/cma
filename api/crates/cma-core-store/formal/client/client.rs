@@ -10,6 +10,7 @@ mod conversation_capacity_prefix_client;
 mod conversation_receipt_replay_client;
 mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
+mod queued_cancellation_apply_client;
 mod queued_cancellation_fence_client;
 mod queued_input_edit_client;
 mod retirement_command_settlement_client;
