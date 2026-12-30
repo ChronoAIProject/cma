@@ -154,3 +154,146 @@ fn github_scope_uses_exact_requirements() {
     assert!(!github_scope_intersection(public, &["repo:status"]));
     assert!(!github_scope_intersection(public, &[]));
 }
+
+#[test]
+fn github_inventory_binding_refuses_foreign_and_duplicate_rows() {
+    use cma_trigger::nyxid::github::inventory::{
+        github_default_binding, github_exact_binding, GitHubDefaultBinding::*,
+    };
+    use cma_trigger::nyxid::protocol::UserServiceRow;
+
+    let rows: Vec<UserServiceRow> = serde_json::from_value(json!([
+        {"id":"owner-key","slug":"github","catalog_service_id":"catalog","is_active":true},
+        {"id":"other-key","slug":"custom","catalog_service_id":"other","is_active":true},
+        {"id":"owner-key","slug":"second","catalog_service_id":"catalog","is_active":true},
+        {"id":"denied","slug":"github","catalog_service_id":"catalog","is_active":true,
+         "credential_source":{"type":"org","allowed":false}},
+        {"id":"idle","slug":"github","catalog_service_id":"catalog","is_active":false}
+    ]))
+    .unwrap();
+    assert!(matches!(
+        github_default_binding("github", "catalog", &rows[..1]),
+        Exact("owner-key")
+    ));
+    assert!(matches!(
+        github_default_binding("github", "catalog", &rows[3..4]),
+        Unverified
+    ));
+    assert!(matches!(
+        github_default_binding("github", "catalog", &rows[4..]),
+        Missing
+    ));
+    assert!(matches!(
+        github_default_binding("github", "catalog", &rows[1..2]),
+        Missing
+    ));
+    assert!(matches!(
+        github_default_binding("github", "catalog", &rows),
+        Unverified
+    ));
+    assert_eq!(
+        github_exact_binding("owner-key", "catalog", &rows[..1])
+            .unwrap()
+            .id,
+        "owner-key"
+    );
+    for (id, catalog, candidates) in [
+        ("owner-key", "catalog", &rows[..]),
+        ("other-key", "catalog", &rows[..]),
+        ("owner-key", "other", &rows[..1]),
+        ("denied", "catalog", &rows[..]),
+        ("github", "catalog", &rows[..1]),
+    ] {
+        assert!(matches!(
+            github_exact_binding(id, catalog, candidates),
+            Err(ServiceConnectionError::Refused)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn github_detail_read_checks_bound_identity_and_status() {
+    use cma_trigger::nyxid::github::inventory_rules::GitHubEvidenceState;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let serve = tokio::spawn(async move {
+        for (catalog, active, status, scope_count) in [
+            ("catalog", true, "active", 100),
+            ("catalog", true, "disconnected", 1),
+            ("catalog", false, "active", 1),
+            ("foreign", true, "active", 1),
+            ("catalog", true, "active", 101),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let size = socket.read(&mut buf).await.unwrap();
+                assert!(size > 0);
+                request.extend_from_slice(&buf[..size]);
+            }
+            let request = std::str::from_utf8(&request).unwrap();
+            assert_eq!(
+                request.lines().next(),
+                Some("GET /api/v1/keys/provider-key HTTP/1.1")
+            );
+            assert!(request
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-provider")));
+            let body = json!({
+                "id":"provider-key", "slug":"custom", "catalog_service_id":catalog,
+                "label":"Provider key", "granted_scopes":vec!["repo"; scope_count],
+                "is_active":active, "credential_type":"oauth2", "status":"active",
+                "connection_status":status,
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let http = reqwest::Client::new();
+    let transport = NyxidTransport::new(&http, &endpoint, no_retry);
+    for state in [
+        GitHubEvidenceState::Active,
+        GitHubEvidenceState::Unknown,
+        GitHubEvidenceState::Inactive,
+    ] {
+        let evidence = transport
+            .github_detail(
+                "test-provider",
+                "provider-key",
+                "custom",
+                "catalog",
+                Instant::now() + Duration::from_secs(4),
+            )
+            .await
+            .unwrap();
+        assert_eq!(evidence.state, state);
+        assert_eq!(evidence.id, "provider-key");
+        assert_eq!(evidence.label, "Provider key");
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            transport
+                .github_detail(
+                    "test-provider",
+                    "provider-key",
+                    "custom",
+                    "catalog",
+                    Instant::now() + Duration::from_secs(4)
+                )
+                .await,
+            Err(ServiceConnectionError::Malformed(_))
+        ));
+    }
+    serve.await.unwrap();
+}

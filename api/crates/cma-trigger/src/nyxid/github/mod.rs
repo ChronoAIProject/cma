@@ -1,6 +1,8 @@
 //! Credential-supplied GitHub observations from the NyxID provider.
 
 mod account;
+pub mod inventory;
+pub mod inventory_rules;
 pub mod rules;
 pub use account::GitHubAccount;
 

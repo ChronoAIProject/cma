@@ -10,6 +10,8 @@ mod repository;
 use cma_trigger::nyxid::github::{
     observed_oauth_scopes, valid_browser_id, valid_git_scope, GitHubAccount,
     rules::{github_accepted_scopes, github_scope_intersection},
+    inventory::{github_default_binding, github_exact_binding, GitHubDefaultBinding},
+    inventory_rules::GitHubEvidenceState,
 };
 pub(crate) use repository::GitHubRepositoryCheck;
 
@@ -132,30 +134,6 @@ struct GitHubConnection {
     source: GitHubConnectionSource,
 }
 
-#[derive(Deserialize)]
-struct Catalog {
-    services: Vec<CatalogService>,
-}
-
-#[derive(Deserialize)]
-struct CatalogService {
-    id: String,
-    slug: String,
-}
-
-#[derive(Deserialize)]
-struct KeyDetail {
-    id: String,
-    slug: String,
-    catalog_service_id: Option<String>,
-    label: String,
-    granted_scopes: Option<Vec<String>>,
-    credential_type: Option<String>,
-    is_active: Option<bool>,
-    status: Option<String>,
-    connection_status: Option<String>,
-}
-
 impl NyxidServiceConnectionBroker {
     pub(crate) async fn github_connections(
         &self,
@@ -211,29 +189,9 @@ impl NyxidServiceConnectionBroker {
         credential: &SecretValue,
         deadline: Instant,
     ) -> Result<(String, Vec<UserServiceRow>), ServiceConnectionError> {
-        let catalog = async {
-            let response = self
-                .send(
-                    self.http
-                        .get(self.endpoint("/api/v1/services"))
-                        .bearer_auth(credential.expose()),
-                    false,
-                    Some(deadline),
-                )
-                .await?;
-            decode::<Catalog>(response).await
-        };
-        let (catalog, rows) =
-            tokio::try_join!(catalog, self.user_services(credential, Some(deadline)))?;
-        let mut github = catalog
-            .services
-            .into_iter()
-            .filter(|row| row.slug == GITHUB_SERVICE);
-        let catalog_id = github.next().ok_or_else(malformed)?.id;
-        if !valid_provider_id(&catalog_id) || github.next().is_some() {
-            return Err(malformed());
-        }
-        Ok((catalog_id, rows))
+        self.transport()
+            .github_source(credential.expose(), GITHUB_SERVICE, deadline)
+            .await
     }
 
     #[cfg(test)]
@@ -337,36 +295,15 @@ impl NyxidServiceConnectionBroker {
         credential: &SecretValue,
         deadline: Instant,
     ) -> Result<GitHubConnection, ServiceConnectionError> {
-        // NyxID's owner-visible inventory supplies the candidate. The detail
-        // must still agree on exact row and catalog, including for custom slugs.
-        let response = self
-            .send(
-                self.http
-                    .get(self.endpoint(&format!("/api/v1/keys/{id}")))
-                    .bearer_auth(credential.expose()),
-                true,
-                Some(deadline),
-            )
+        let detail = self
+            .transport()
+            .github_detail(credential.expose(), id, slug, catalog_id, deadline)
             .await?;
-        let detail: KeyDetail = decode(response).await?;
-        if detail.id != id
-            || detail.slug != slug
-            || detail.catalog_service_id.as_deref() != Some(catalog_id)
-            || !valid_provider_id(&detail.label)
-            || detail.granted_scopes.as_ref().is_some_and(|scopes| {
-                scopes.len() > 100 || scopes.iter().any(|scope| !valid_provider_id(scope))
-            })
-        {
-            return Err(malformed());
-        }
         let manage_url = self
             .browser_origin
             .join(&format!("/keys/{}", detail.id))
             .expect("validated connection ID");
-        let active_oauth = detail.is_active == Some(true)
-            && detail.credential_type.as_deref() == Some("oauth2")
-            && detail.status.as_deref() == Some("active")
-            && detail.connection_status.as_deref() == Some("active");
+        let active_oauth = detail.state == GitHubEvidenceState::Active;
         Ok(GitHubConnection {
             id: detail.id,
             label: detail.label,
@@ -374,10 +311,10 @@ impl NyxidServiceConnectionBroker {
             manage_url: manage_url.to_string(),
             account: None,
             active_oauth,
-            state: match detail.is_active {
-                Some(false) => GitHubConnectionState::Inactive,
-                Some(true) if active_oauth => GitHubConnectionState::Active,
-                _ => GitHubConnectionState::Unknown,
+            state: match detail.state {
+                GitHubEvidenceState::Inactive => GitHubConnectionState::Inactive,
+                GitHubEvidenceState::Active => GitHubConnectionState::Active,
+                GitHubEvidenceState::Unknown => GitHubConnectionState::Unknown,
             },
             source: GitHubConnectionSource::Unknown,
         })
@@ -385,17 +322,10 @@ impl NyxidServiceConnectionBroker {
 }
 
 fn default_binding(rows: &[protocol::UserServiceRow], catalog_id: &str) -> Binding {
-    let matches = protocol::matching_services(&ServiceId::new(GITHUB_SERVICE), rows);
-    match matches.as_slice() {
-        [] => Binding::Missing,
-        [row] if row.is_allowed() && row.catalog_service_id.as_deref() == Some(catalog_id) => {
-            match row.is_active {
-                Some(true) => Binding::Exact(row.id.clone()),
-                Some(false) => Binding::Missing,
-                None => Binding::Unverified,
-            }
-        }
-        _ => Binding::Unverified,
+    match github_default_binding(GITHUB_SERVICE, catalog_id, rows) {
+        GitHubDefaultBinding::Exact(id) => Binding::Exact(id.to_owned()),
+        GitHubDefaultBinding::Missing => Binding::Missing,
+        GitHubDefaultBinding::Unverified => Binding::Unverified,
     }
 }
 
@@ -404,13 +334,5 @@ fn exact_github_row<'a>(
     catalog_id: &str,
     rows: &'a [UserServiceRow],
 ) -> Result<&'a UserServiceRow, ServiceConnectionError> {
-    let mut exact = rows.iter().filter(|row| row.id == connection_id);
-    let row = exact.next().ok_or(ServiceConnectionError::Refused)?;
-    if exact.next().is_some()
-        || !row.is_usable()
-        || row.catalog_service_id.as_deref() != Some(catalog_id)
-    {
-        return Err(ServiceConnectionError::Refused);
-    }
-    Ok(row)
+    github_exact_binding(connection_id, catalog_id, rows)
 }
