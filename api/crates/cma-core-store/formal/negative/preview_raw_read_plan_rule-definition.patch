@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules_spec.rs
++++ b/src/agent_log_segments/preview_budget/rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn preview_raw_read_plan_rule(raw_bytes: Option<usize>, result: usize) -> bool {
+-    (raw_bytes.is_none() && result == 5) || raw_bytes == Some(result)
++    (raw_bytes.is_none() && result == 0) || raw_bytes == Some(result)
+ }

@@ -15,11 +15,16 @@ use mongodb::{
 use std::{marker::PhantomData, time::Duration};
 use tokio::time::Instant;
 
+mod rules;
+
+#[cfg(verus_keep_ghost)]
+include!("preview_budget/exports_spec.rs");
+
 tokio::task_local! {
     static CATALOG_BYTES: std::cell::Cell<(usize, usize)>;
 }
 
-// formal: open — Enforce the encoded catalog byte cap without resetting the accumulated usage.
+// formal: blocked — Charge the BSON catalog row inside the current task-local cap. | Tokio task_local and MongoDB BSON | rules::catalog_charge checks exact saturated usage and refusal.
 pub fn catalog_response(row: &Document) -> Result<(), &'static str> {
     CATALOG_BYTES
         .try_with(|counter| {
@@ -27,9 +32,9 @@ pub fn catalog_response(row: &Document) -> Result<(), &'static str> {
             let size = bson::serialize_to_vec(row)
                 .map_err(|_| "Query index inventory malformed")?
                 .len();
-            let used = used.saturating_add(size);
+            let (used, admitted) = rules::catalog_charge(used, limit, size);
             counter.set((used, limit));
-            if used > limit {
+            if !admitted {
                 return Err("Preview index inventory exceeds source budget");
             }
             Ok(())
@@ -66,34 +71,43 @@ impl PreviewRows {
         }
     }
 
-    // formal: open — Read the strict successor and maintain the requested preview row limit.
+    // formal: blocked — Select the exact cursor query and charge one allowance after a successful read. | MongoDB BSON and driver | rules::scan_plan and rules::remaining_rows check query and scan progression.
     pub async fn next<P: ReadPort>(
         &mut self,
         session: &mut ClientSession,
         budget: &mut PreviewBudget<P>,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-        if self.remaining == 0 {
-            return Ok(None);
-        }
-        let filter = self.after.map_or_else(
-            || self.filter.clone(),
-            |after| doc! {"$and":[self.filter.clone(), {"seq":{"$gt":after}}]},
-        );
+        let (filter, (sort_field, direction)) = match rules::scan_plan(self.remaining, self.after) {
+            rules::ScanPlan::Complete => return Ok(None),
+            rules::ScanPlan::First { sort } => (self.filter.clone(), sort),
+            rules::ScanPlan::StrictlyAfter {
+                field,
+                operator,
+                cursor,
+                sort,
+            } => (
+                doc! {"$and":[self.filter.clone(), {field:{operator:cursor}}]},
+                sort,
+            ),
+        };
         let row = budget
-            .raw(&self.source, filter, Some(doc! {"seq":1}), session)
+            .raw(
+                &self.source,
+                filter,
+                Some(doc! {sort_field: direction}),
+                session,
+            )
             .await?;
-        self.remaining -= 1;
+        self.remaining = rules::remaining_rows(self.remaining, row.is_some());
         if let Some(row) = &row {
             self.after = Some(row.get_i64("seq").map_err(|_| corrupt())?);
-        } else {
-            self.remaining = 0;
         }
         Ok(row)
     }
 }
 
 impl<P: ReadPort> PreviewBudget<P> {
-    // formal: open — Bind the initialized deadline to the fixed preview duration.
+    // formal: blocked — Initialize one deadline from the current clock and fixed preview duration. | Tokio Instant | permits_preview_read checks admission against the observed expiry.
     pub fn new() -> Self {
         Self {
             port: PhantomData,
@@ -104,7 +118,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         }
     }
 
-    // formal: open — Bind the exact deadline comparison and remaining bytes to permits_preview_read.
+    // formal: blocked — Check expiry at or after the original deadline before permitting a read. | Tokio Instant | permits_preview_read checks the observed expiry and remaining envelope allowance.
     pub fn check(&self) -> Result<(), TransactionLogError> {
         if !permits_preview_read(Instant::now() >= self.deadline, self.remaining) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
@@ -112,30 +126,27 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(())
     }
 
-    // formal: open — Check signed size conversion and payload capacity.
+    // formal: blocked — Check the live preview before admitting the signed payload size. | Tokio Instant | rules::permits_payload binds the signed size to the remaining capacity after the reserved envelope.
     pub fn require_bytes(&self, bytes: i64) -> Result<(), TransactionLogError> {
         self.check()?;
-        if usize::try_from(bytes)
-            .ok()
-            .is_none_or(|bytes| bytes > preview_payload_capacity(self.remaining))
-        {
+        if !rules::permits_payload(self.remaining, bytes) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
         }
         Ok(())
     }
 
-    // formal: open — Preserve the read count, saturating byte accounting and remaining capacity.
+    // formal: blocked — Record the read and its bytes before checking residual capacity and deadline. | Tokio Instant | rules::source_charge checks the charge and remaining bytes.
     pub fn charge(&mut self, bytes: usize) -> Result<(), TransactionLogError> {
-        self.reads += 1;
-        self.bytes = self.bytes.saturating_add(bytes);
-        self.remaining = self
-            .remaining
-            .checked_sub(bytes)
-            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
+        let (reads, charged, remaining) =
+            rules::source_charge(self.reads, self.bytes, self.remaining, bytes);
+        // Preserve Rust's original overflow behavior for the public counter.
+        self.reads = reads.unwrap_or_else(|| self.reads + 1);
+        self.bytes = charged;
+        self.remaining = remaining.ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
         self.check()
     }
 
-    // formal: open — Encode the bounded BSON projection and reject an exhausted budget.
+    // formal: blocked — Encode the BSON size marker and padded payload bound after live admission. | MongoDB BSON | permits_preview_read and preview_payload_capacity check capacity before projection.
     pub fn projection(&self) -> Result<Document, TransactionLogError> {
         self.check()?;
         let limit =
@@ -145,9 +156,9 @@ impl<P: ReadPort> PreviewBudget<P> {
         )
     }
 
-    // formal: open — Charge the raw envelope and validate the precise signed BSON size.
+    // formal: blocked — Charge the raw envelope before validating the decoded signed size and BSON row. | MongoDB BSON | rules::raw_read_charge, rules::source_charge and preview_size_matches check byte accounting and exact marker identity.
     pub fn unpack(&mut self, raw: RawDocumentBuf) -> Result<RawDocumentBuf, TransactionLogError> {
-        self.charge(raw.as_bytes().len())?;
+        self.charge(rules::raw_read_charge(Some(raw.as_bytes().len())))?;
         let size = raw
             .get_i32("preview_size")
             .map(i64::from)
@@ -163,7 +174,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(row)
     }
 
-    // formal: open — Preserve the zero offset and the caller’s sort and session.
+    // formal: blocked — Use the caller ordering and zero offset for a preview read. | MongoDB driver | rules::query_plan checks QueryKind::CurrentOrder.
     pub async fn raw(
         &mut self,
         source: &Collection<Document>,
@@ -171,10 +182,17 @@ impl<P: ReadPort> PreviewBudget<P> {
         sort: Option<Document>,
         session: &mut ClientSession,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-        self.raw_at_offset(source, filter, sort, 0, session).await
+        self.planned_read(
+            source,
+            filter,
+            sort,
+            rules::QueryKind::CurrentOrder,
+            session,
+        )
+        .await
     }
 
-    // formal: open — Use the precise caller offset without an index hint.
+    // formal: blocked — Use the exact requested offset with caller ordering. | MongoDB driver | rules::query_plan checks QueryKind::CallerOffset.
     pub async fn raw_at_offset(
         &mut self,
         source: &Collection<Document>,
@@ -183,29 +201,54 @@ impl<P: ReadPort> PreviewBudget<P> {
         offset: u64,
         session: &mut ClientSession,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-        self.find_raw(source, filter, sort, offset, None, session)
-            .await
+        self.planned_read(
+            source,
+            filter,
+            sort,
+            rules::QueryKind::CallerOffset(offset),
+            session,
+        )
+        .await
     }
 
-    // formal: open — Use the original descending sequence order and exact index hint.
+    // formal: blocked — Read preceding sequence using the original index and zero offset. | MongoDB driver | rules::query_plan checks QueryKind::PreviousSequence.
     pub async fn preceding_log_row(
         &mut self,
         source: &Collection<Document>,
         filter: Document,
         session: &mut ClientSession,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-        self.find_raw(
+        self.planned_read(
             source,
             filter,
-            Some(doc! {"seq": -1}),
-            0,
-            Some(mongodb::options::Hint::Name("agent_log_sequence".into())),
+            None,
+            rules::QueryKind::PreviousSequence,
             session,
         )
         .await
     }
 
-    // formal: open — Bind the MongoDB deadline, exact padded projection and raw result accounting.
+    // formal: blocked — Encode the checked query controls before issuing the driver call. | MongoDB BSON | rules::query_plan checks the actual form, offset, sort and index name.
+    async fn planned_read(
+        &mut self,
+        source: &Collection<Document>,
+        filter: Document,
+        sort: Option<Document>,
+        kind: rules::QueryKind,
+        session: &mut ClientSession,
+    ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        let plan = rules::query_plan(&kind);
+        let sort = plan
+            .sort_override
+            .map_or(sort, |(field, direction)| Some(doc! {field: direction}));
+        let hint = plan
+            .hint_name
+            .map(|name| mongodb::options::Hint::Name(name.into()));
+        self.find_raw(source, filter, sort, plan.offset, hint, session)
+            .await
+    }
+
+    // formal: blocked — Apply the original projection, session and unchanged deadline before charging the result. | MongoDB driver and Tokio timeout_at | preview_payload_capacity, rules::raw_read_charge and rules::source_charge check projection and charges.
     async fn find_raw(
         &mut self,
         source: &Collection<Document>,
@@ -228,7 +271,7 @@ impl<P: ReadPort> PreviewBudget<P> {
                 Some(self.unpack(raw)?)
             }
             None => {
-                self.charge(5)?;
+                self.charge(rules::raw_read_charge(None))?;
                 None
             }
         };
@@ -236,7 +279,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(result)
     }
 
-    // formal: open — Decode the exact document after charging its raw envelope.
+    // formal: blocked — Decode BSON only after the checked read and charge succeed. | MongoDB BSON and driver | rules::source_charge checks the prior envelope charge.
     pub async fn document(
         &mut self,
         source: &Collection<Document>,
@@ -250,13 +293,12 @@ impl<P: ReadPort> PreviewBudget<P> {
             .transpose()
     }
 
-    // formal: open — Preserve the read count, saturating byte accounting and remaining capacity.
-    // formal: open — Charge the exact encoded document length and preserve serialisation refusal.
+    // formal: blocked — Charge the exact encoded document length or propagate the serialization refusal. | MongoDB BSON | rules::source_charge checks raw byte accounting.
     pub fn charge_document(&mut self, row: &Document) -> Result<(), TransactionLogError> {
         self.charge(bson::serialize_to_vec(row).map_err(|_| corrupt())?.len())
     }
 
-    // formal: open — Charge the catalog scope bytes after completing the caller’s inspection.
+    // formal: blocked — Run the catalog inspection under its task-local cap before charging the observed bytes. | Tokio task_local and async Future | rules::catalog_charge and rules::source_charge check both charges.
     pub async fn catalog<F: std::future::Future>(
         &mut self,
         read: F,

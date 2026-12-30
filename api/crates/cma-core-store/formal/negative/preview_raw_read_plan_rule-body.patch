@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules.rs
++++ b/src/agent_log_segments/preview_budget/rules.rs
+@@ -108,3 +108,3 @@
+ pub fn raw_read_charge(raw_bytes: Option<usize>) -> usize {
+-    raw_bytes.unwrap_or(5)
++    raw_bytes.unwrap_or(0)
+ }

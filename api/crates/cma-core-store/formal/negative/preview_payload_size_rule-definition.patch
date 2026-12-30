@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules_spec.rs
++++ b/src/agent_log_segments/preview_budget/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn preview_payload_size_rule(remaining: usize, bytes: i64) -> bool {
+-    0 <= bytes && (bytes == 0 || bytes as int + 128 <= remaining)
++    0 <= bytes && (bytes == 0 || bytes as int + 127 <= remaining)
+ }
