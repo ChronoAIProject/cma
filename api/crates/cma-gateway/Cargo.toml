@@ -23,6 +23,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
+layer2-core = { workspace = true, features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -34,6 +35,17 @@ side = "agent-manager"
 layer = "helper"
 role = "service"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run admitted Bot work through the owner-scoped execution port."
+items = [
+    "bot_worker",
+    "bot_worker::BotWorker",
+    "bot_worker::BotWorker::new",
+    "bot_worker::BotWorker::run",
+    "bot_worker::BotWorker::run_due",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

@@ -2,6 +2,7 @@ pub mod activity_admission;
 pub mod audit;
 pub mod audit_admission;
 pub mod binding_index;
+pub mod bot_worker_rules;
 pub mod connection_receipts;
 pub mod delegated_admission;
 pub mod delegated_routes;

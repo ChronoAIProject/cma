@@ -28,17 +28,16 @@ async fn assert_retained(f: &Fixture) {
         .unwrap()
         .is_none());
     assert_eq!(
-        successor
-            .admit(&tests::caller("owner"), &f.bot_id, incompatible)
+        tests::request_operation(&successor, &tests::caller("owner"), &f.bot_id, incompatible)
             .await,
         Err(BotError::Conflict)
     );
-    let calls = f.external.0.lock().unwrap().calls.clone();
-    BotWorker::new(successor, f.external.clone(), "successor".into())
+    let calls = f.provider.0.lock().unwrap().calls.clone();
+    BotWorker::new(successor, f.provider.clone(), "successor".into())
         .run(&f.bot_id)
         .await
         .unwrap();
-    assert_eq!(f.external.0.lock().unwrap().calls, calls);
+    assert_eq!(f.provider.0.lock().unwrap().calls, calls);
     assert_eq!(f.bot().await, before);
 }
 
@@ -60,13 +59,13 @@ async fn protected_lifecycle_completes_for_legacy_and_connected_channels() {
             (BotOperation::Rotate, BotState::Active),
             (BotOperation::Delete, BotState::Deleted),
         ] {
-            f.admit(op).await;
+            f.request_operation(op).await;
             f.worker.run(&f.bot_id).await.unwrap();
             let bot = f.bot().await;
             assert_eq!(bot.state, state);
             assert!(bot.work.is_none());
         }
-        let remote = f.external.0.lock().unwrap();
+        let remote = f.provider.0.lock().unwrap();
         assert!(remote.keys.is_empty() && remote.channel.is_none() && remote.route.is_none());
     }
 }
@@ -112,10 +111,10 @@ async fn every_unknown_mutation_retains_custody_before_and_after_remote_acceptan
                 if operation != BotOperation::Create {
                     f.worker.run(&f.bot_id).await.unwrap();
                     if operation == BotOperation::Enable {
-                        f.admit(BotOperation::Disable).await;
+                        f.request_operation(BotOperation::Disable).await;
                         f.worker.run(&f.bot_id).await.unwrap();
                     }
-                    f.admit(operation).await;
+                    f.request_operation(operation).await;
                 }
                 f.fail(step, after);
                 assert_eq!(
@@ -134,21 +133,21 @@ async fn paused_effect_cannot_be_overtaken_and_late_success_publishes_resources(
     for after in [false, true] {
         let f = Fixture::fenced().await;
         let pause = fixture::MintPause::new(after);
-        *f.external.1.lock().unwrap() = Some(pause.clone());
-        let worker = BotWorker::new(f.service.clone(), f.external.clone(), "first".into());
+        *f.provider.1.lock().unwrap() = Some(pause.clone());
+        let worker = BotWorker::new(f.service.clone(), f.provider.clone(), "first".into());
         let id = f.bot_id.clone();
         let task = tokio::spawn(async move { worker.run(&id).await });
         tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
             .await
             .unwrap();
-        assert_eq!(f.external.0.lock().unwrap().keys.len(), usize::from(after));
+        assert_eq!(f.provider.0.lock().unwrap().keys.len(), usize::from(after));
         assert_retained(&f).await;
         pause.release.notify_one();
         task.await.unwrap().unwrap();
         let bot = f.bot().await;
         assert_eq!(bot.state, BotState::Active);
         assert!(bot.work.is_none());
-        assert_eq!(f.external.0.lock().unwrap().keys.len(), 2);
+        assert_eq!(f.provider.0.lock().unwrap().keys.len(), 2);
         assert!(bot.resources.credentials.agent_key_id.is_some());
     }
 }
@@ -157,8 +156,8 @@ async fn paused_effect_cannot_be_overtaken_and_late_success_publishes_resources(
 async fn cancelled_worker_keeps_accepted_effect_owned_after_expiry() {
     let f = Fixture::fenced().await;
     let pause = fixture::MintPause::new(true);
-    *f.external.1.lock().unwrap() = Some(pause.clone());
-    let worker = BotWorker::new(f.service.clone(), f.external.clone(), "first".into());
+    *f.provider.1.lock().unwrap() = Some(pause.clone());
+    let worker = BotWorker::new(f.service.clone(), f.provider.clone(), "first".into());
     let id = f.bot_id.clone();
     let task = tokio::spawn(async move { worker.run(&id).await });
     tokio::time::timeout(Duration::from_secs(5), pause.entered.notified())
@@ -167,7 +166,7 @@ async fn cancelled_worker_keeps_accepted_effect_owned_after_expiry() {
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert_retained(&f).await;
-    assert_eq!(f.external.0.lock().unwrap().keys.len(), 1);
+    assert_eq!(f.provider.0.lock().unwrap().keys.len(), 1);
 }
 
 #[tokio::test]

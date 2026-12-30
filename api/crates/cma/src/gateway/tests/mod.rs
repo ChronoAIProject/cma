@@ -1,4 +1,5 @@
 use super::*;
+use cma_gateway::bot_worker::BotWorker;
 use serde_json::{json, Value};
 mod connection_channels;
 mod consumer_fixture;

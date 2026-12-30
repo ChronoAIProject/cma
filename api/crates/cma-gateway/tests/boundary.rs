@@ -17,6 +17,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 mod binding_documents;
+mod bot_worker;
 mod connection_inventory;
 mod observed_binding;
 

@@ -7,6 +7,7 @@ pub mod activity {
     pub mod queue;
 }
 pub mod binding_documents;
+pub mod bot_worker;
 pub mod delegation;
 pub mod gateway;
 mod rules;

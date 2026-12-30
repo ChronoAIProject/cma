@@ -1,5 +1,5 @@
 use super::*;
-use crate::{sandbox::binding::ProvidedCredential, SubjectId};
+use layer2_core::{rfc3339_at, sandbox::binding::ProvidedCredential, SubjectId};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -9,9 +9,13 @@ pub(super) struct Remote {
     pub route: Option<(String, String)>,
     pub provider_hash: Option<String>,
     pub calls: Vec<String>,
+    pub deleted_route_keys: Vec<String>,
     pub failure: Option<(&'static str, bool)>,
     pub partial_binding: bool,
     pub enabled: bool,
+    pub key_expiries: Option<(String, String)>,
+    pub returned_record_id: Option<String>,
+    pub extra_attached_route: Option<String>,
 }
 impl Remote {
     fn visit(&mut self, step: &'static str, after: bool) -> Result<(), BotError> {
@@ -69,10 +73,19 @@ impl BotExternal for External {
                 BotKeyRole::Route => "mint_route",
             };
             remote.visit(name, false)?;
+            let expires_at = remote
+                .key_expiries
+                .as_ref()
+                .map(|(agent, route)| match role {
+                    BotKeyRole::Agent => agent.clone(),
+                    BotKeyRole::Route => route.clone(),
+                });
             let key = BotKey {
                 id: uuid::Uuid::new_v4().to_string(),
                 value: ProvidedCredential::new(uuid::Uuid::new_v4().to_string()).unwrap(),
-                expires_at: crate::rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400)),
+                expires_at: expires_at.unwrap_or_else(|| {
+                    rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400))
+                }),
             };
             remote
                 .keys
@@ -126,7 +139,10 @@ impl BotExternal for External {
         let observation = BotChannelObservation {
             channel: BotChannel {
                 channel_id: uuid::Uuid::new_v4().to_string(),
-                record_id: bot.record_id.clone(),
+                record_id: remote
+                    .returned_record_id
+                    .clone()
+                    .unwrap_or_else(|| bot.record_id.clone()),
                 version: 1,
                 binding_id: "binding".into(),
                 level: "l2".into(),
@@ -178,6 +194,9 @@ impl BotExternal for External {
         next.agent_key_hash = keys.agent_key_hash.clone().unwrap();
         next.route_key_id = keys.route_key_id.clone().unwrap_or_default();
         next.route_ids = bot.resources.route_id.iter().cloned().collect();
+        if let Some(extra) = &remote.extra_attached_route {
+            next.route_ids.push(extra.clone());
+        }
         remote.provider_hash = Some(next.agent_key_hash.clone());
         if std::mem::take(&mut remote.partial_binding) {
             return Err(BotError::Unavailable);
@@ -232,6 +251,7 @@ impl BotExternal for External {
     async fn delete_routes(&self, _: &Bot, keys: &[String]) -> Result<(), BotError> {
         let mut remote = self.0.lock().unwrap();
         remote.visit("delete_routes", false)?;
+        remote.deleted_route_keys = keys.to_vec();
         if let Some((_, key)) = &remote.route {
             assert!(keys.contains(key));
         }
@@ -246,7 +266,7 @@ impl BotExternal for External {
 pub(super) struct Fixture {
     pub store: Arc<InMemoryBotStore>,
     pub service: Arc<BotService>,
-    pub external: Arc<External>,
+    pub provider: Arc<External>,
     pub worker: BotWorker,
     pub bot_id: String,
 }
@@ -268,8 +288,8 @@ impl Fixture {
             "registered".into(),
         )
         .with_effect_reservations(fenced);
-        let external = Arc::new(External::default());
-        let worker = BotWorker::new(service.clone(), external.clone(), "worker".into());
+        let provider = Arc::new(External::default());
+        let worker = BotWorker::new(service.clone(), provider.clone(), "worker".into());
         let bot = service
             .create(&tests::caller("owner"), "creation", request)
             .await
@@ -277,7 +297,7 @@ impl Fixture {
         Self {
             store,
             service,
-            external,
+            provider,
             worker,
             bot_id: bot.bot_id,
         }
@@ -289,25 +309,28 @@ impl Fixture {
         let mut bot = self.bot().await;
         let revision = bot.revision;
         bot.revision += 1;
-        bot.work.as_mut().unwrap().expires_at = Some(crate::rfc3339_at(SystemTime::UNIX_EPOCH));
+        bot.work.as_mut().unwrap().expires_at = Some(rfc3339_at(SystemTime::UNIX_EPOCH));
         self.store.replace(revision, &bot).await.unwrap();
     }
     pub async fn renewal_due(&self) {
         let mut bot = self.bot().await;
         let revision = bot.revision;
         bot.revision += 1;
-        bot.resources.credentials.expires_at = Some(crate::rfc3339_at(
-            SystemTime::now() + Duration::from_secs(86400),
-        ));
+        bot.resources.credentials.expires_at =
+            Some(rfc3339_at(SystemTime::now() + Duration::from_secs(86400)));
         self.store.replace(revision, &bot).await.unwrap();
     }
-    pub async fn admit(&self, operation: BotOperation) {
-        self.service
-            .admit(&tests::caller("owner"), &self.bot_id, operation)
-            .await
-            .unwrap();
+    pub async fn request_operation(&self, operation: BotOperation) {
+        tests::request_operation(
+            &self.service,
+            &tests::caller("owner"),
+            &self.bot_id,
+            operation,
+        )
+        .await
+        .unwrap();
     }
     pub fn fail(&self, step: &'static str, after: bool) {
-        self.external.0.lock().unwrap().failure = Some((step, after));
+        self.provider.0.lock().unwrap().failure = Some((step, after));
     }
 }
