@@ -3,8 +3,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    phase_b_budget_ms, startup_custody_plan, startup_ready_action, startup_receipt_to_attach,
-    wall_budget_open, StartupCustodyRead, StartupReadyAction,
+    phase_b_budget_ms, startup_custody_plan, startup_purge_action, startup_ready_action,
+    startup_receipt_to_attach, wall_budget_open, StartupCustodyRead, StartupPurgeAction,
+    StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -322,11 +323,17 @@ impl AgentOperationClaim {
                         () = wait_for_startup_custody_loss(tracked, &clock) => { let _ = stopped.set(Ok(Outcome::StaleFence)); return Ok(None); }
                         r = self.purge(worker, persistence.as_ref(), rollback, &may_act) => r?,
                     };
-                    match purged {
-                        None => Ok(None),
-                        Some(Confirmed::Applied(p) | Confirmed::Replayed(p)) => Ok(Some(p)),
-                        Some(Confirmed::StaleFence) => { let _ = stopped.set(Ok(Outcome::StaleFence)); Ok(None) }
-                        Some(Confirmed::Superseded) => { let _ = stopped.set(Ok(Outcome::Superseded)); Ok(None) }
+                    match startup_purge_action(purged) {
+                        StartupPurgeAction::WaitForProof => Ok(None),
+                        StartupPurgeAction::UseProof(proof) => Ok(Some(proof)),
+                        StartupPurgeAction::StaleFence => {
+                            let _ = stopped.set(Ok(Outcome::StaleFence));
+                            Ok(None)
+                        }
+                        StartupPurgeAction::Superseded => {
+                            let _ = stopped.set(Ok(Outcome::Superseded));
+                            Ok(None)
+                        }
                     }
                 },
                 async |receipt: VerifiedAgentOpen| {

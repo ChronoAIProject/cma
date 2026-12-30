@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -6,3 +6,3 @@
+         }
+-        Some(Confirmed::StaleFence) => StartupPurgeAction::StaleFence,
++        Some(Confirmed::StaleFence) => StartupPurgeAction::WaitForProof,
+         Some(Confirmed::Superseded) => StartupPurgeAction::Superseded,

@@ -1,6 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_notice_action,
-    startup_receipt_to_attach, StartupNoticeAction,
+    startup_purge_action, startup_receipt_to_attach, StartupNoticeAction, StartupPurgeAction,
     Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
@@ -19,6 +19,25 @@ fn startup_notice_confirmation_preserves_custody_and_stops_polling() {
         (Confirmed::Superseded, StartupNoticeAction::Superseded),
     ] {
         assert_eq!(startup_notice_action(confirmation), action);
+    }
+}
+
+#[test]
+fn startup_purge_preserves_exact_proof_and_refusal() {
+    for (observed, action) in [
+        (None, StartupPurgeAction::WaitForProof),
+        (
+            Some(Confirmed::Applied(String::from("applied-proof"))),
+            StartupPurgeAction::UseProof(String::from("applied-proof")),
+        ),
+        (
+            Some(Confirmed::Replayed(String::from("replayed-proof"))),
+            StartupPurgeAction::UseProof(String::from("replayed-proof")),
+        ),
+        (Some(Confirmed::StaleFence), StartupPurgeAction::StaleFence),
+        (Some(Confirmed::Superseded), StartupPurgeAction::Superseded),
+    ] {
+        assert_eq!(startup_purge_action(observed), action);
     }
 }
 

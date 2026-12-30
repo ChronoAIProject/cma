@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
-    startup_notice_action, startup_receipt_to_attach, Outcome as TimeoutOutcome, StartupNoticeAction,
+    startup_notice_action, startup_purge_action, startup_receipt_to_attach, Outcome as TimeoutOutcome,
+    StartupNoticeAction, StartupPurgeAction,
 };
 
 verus! {
@@ -18,6 +19,27 @@ pub fn check_startup_notice_action(confirmation: Confirmed<()>) {
     assert(first is WaitForOpen && replay is WaitForOpen);
     assert(superseded is Superseded);
     assert(stale is StaleFence && disposition); // checks startup_notice_action_result with check_startup_notice_action in fenced_timeout::driver::startup_notice_confirmation_preserves_custody_and_stops_polling
+}
+
+pub fn check_startup_purge_action<P>(observed: Option<Confirmed<P>>) {
+    let missing = startup_purge_action::<u64>(None);
+    let applied = startup_purge_action(Some(Confirmed::Applied(13u64)));
+    let replayed = startup_purge_action(Some(Confirmed::Replayed(21u64)));
+    let stale = startup_purge_action::<u64>(Some(Confirmed::StaleFence));
+    let superseded = startup_purge_action::<u64>(Some(Confirmed::Superseded));
+    let ghost received = observed;
+    let action = startup_purge_action(observed);
+    let ghost planned = action;
+    let ghost original = match planned {
+        StartupPurgeAction::UseProof(proof) => received == Some(Confirmed::Applied(proof)) || received == Some(Confirmed::Replayed(proof)),
+        _ => true,
+    };
+    let ghost waits = planned is WaitForProof <==> received is None;
+    let ghost displaced = planned is Superseded <==> received == Some(Confirmed::Superseded);
+    let ghost fenced = planned is StaleFence <==> received == Some(Confirmed::StaleFence);
+    assert(missing is WaitForProof && applied == StartupPurgeAction::UseProof(13u64));
+    assert(replayed == StartupPurgeAction::UseProof(21u64) && superseded is Superseded);
+    assert(stale is StaleFence && fenced && displaced && waits && original); // checks startup_purge_action_result with check_startup_purge_action in fenced_timeout::driver::startup_purge_preserves_exact_proof_and_refusal
 }
 
 pub fn check_startup_attachment<T>(receipt: &T, scope_current: bool, outcome: TimeoutOutcome) {
