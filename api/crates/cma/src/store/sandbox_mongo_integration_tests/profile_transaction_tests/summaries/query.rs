@@ -18,7 +18,7 @@ async fn summary_lookup_uses_existing_indexes_and_bounds_revision_history() {
             profiles.delete_many(doc! {}).await.unwrap();
             revisions.delete_many(doc! {}).await.unwrap();
             seed(&store, kind, 201, depth, false).await;
-            let pipeline = crate::store::profiles::summary_query::profile_summary_query(
+            let pipeline = cma_platform::profiles::summary_query::profile_summary_query(
                 revisions.name(),
                 &SubjectId("owner".into()),
                 &ProfilePageRequest {

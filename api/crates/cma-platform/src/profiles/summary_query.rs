@@ -2,15 +2,15 @@
 
 use mongodb::bson::{doc, Document};
 
-use layer2_core::profiles::store::ProfilePageRequest;
-use layer2_core::SubjectId;
+use super::store::ProfilePageRequest;
+use cma_types::SubjectId;
 
-pub(in crate::store) struct ProfileSummaryQuery {
+pub struct ProfileSummaryQuery {
     pub pipeline: Vec<Document>,
     pub batch_size: u32,
 }
 
-pub(in crate::store) fn profile_summary_query(
+pub fn profile_summary_query(
     revisions: &str,
     owner: &SubjectId,
     page: &ProfilePageRequest,

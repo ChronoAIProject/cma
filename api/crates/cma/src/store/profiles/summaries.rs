@@ -1,7 +1,7 @@
 //! Snapshot-bounded owner pages with indexed immutable publication evidence.
 
-use super::summary_query::profile_summary_query;
 use super::*;
+use cma_platform::profiles::summary_query::profile_summary_query;
 use layer2_core::profiles::store::{ProfileSummary, PublishedProfileSummary};
 use mongodb::options::ReadConcern;
 use mongodb::Client;

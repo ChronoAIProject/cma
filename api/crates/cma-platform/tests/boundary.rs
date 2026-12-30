@@ -1422,6 +1422,9 @@ fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
     );
 }
 
+#[path = "boundary/profile_summary_query.rs"]
+mod profile_summary_query;
+
 #[path = "boundary/settings_read.rs"]
 mod settings_read;
 

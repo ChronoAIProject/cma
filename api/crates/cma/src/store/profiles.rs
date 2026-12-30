@@ -2,10 +2,6 @@
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 pub(super) mod summaries;
-pub(super) mod summary_query;
-
-#[cfg(test)]
-mod summary_query_tests;
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;

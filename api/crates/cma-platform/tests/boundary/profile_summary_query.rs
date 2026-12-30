@@ -1,8 +1,7 @@
-use layer2_core::profiles::store::ProfilePageRequest;
-use layer2_core::SubjectId;
+use cma_platform::profiles::store::ProfilePageRequest;
+use cma_platform::profiles::summary_query::profile_summary_query;
+use cma_types::SubjectId;
 use mongodb::bson::doc;
-
-use super::summary_query::profile_summary_query;
 
 #[test]
 fn profile_summary_query_preserves_owner_cursor_and_lookahead() {
