@@ -1,3 +1,4 @@
+use crate::runtime_binding::runtime_boot_id_shape_rule;
 use crate::lease::lease_facts;
 
 use crate::runtime_binding::exact_runtime_binding_fields;
@@ -39,6 +40,15 @@ pub open spec fn runtime_adoption_rule(
             && generation_high_water >= high_water && generation_high_water >= generation
             && (generation_high_water == high_water || generation_high_water == generation),
     }
+}
+
+pub open spec fn runtime_boot_custody_rule(
+    runtime: Option<&RuntimeBinding>, home: Option<RuntimeHomeCustody>, allowed: bool,
+) -> bool {
+    let has_live_home = home is Some && home->0.has_receipt && !home->0.released;
+    allowed == (runtime is Some ==>
+        runtime_boot_id_shape_rule(runtime->0, true)
+            && (runtime->0.boot_id is Some ==> has_live_home))
 }
 
 } // verus!

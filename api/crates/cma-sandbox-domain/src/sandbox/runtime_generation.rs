@@ -5,6 +5,7 @@ use crate::sandbox::ProviderRequest;
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 use crate::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::retained_runtime_migration::runtime_image_origin_preserved;
+use crate::runtime_generation_validation::{runtime_boot_custody_allowed, RuntimeHomeCustody};
 use crate::runtime_generation_policy::{plan_runtime_generation, RuntimeGenerationPlan};
 
 pub use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
@@ -136,18 +137,14 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         Ok(())
     }
 
+    // formal: core — Check boot custody first, then generation and reservation custody on the original records. | runtime_generation_validation::runtime_boot_custody_allowed, runtime_generation_validation::runtime_generation_record_allowed
     pub fn validate_runtime_generation(&self) -> Result<(), SandboxModelError> {
         let high_water = self.lifecycle.runtime_generation_high_water;
-        if self.runtime.as_ref().is_some_and(|runtime| {
-            !runtime.valid_boot_id()
-                || (runtime.boot_id.is_some()
-                    && self
-                        .lifecycle
-                        .home
-                        .as_ref()
-                        .and_then(|home| home.attachment())
-                        .is_none())
-        }) {
+        let home = self.lifecycle.home.as_ref().map(|home| RuntimeHomeCustody {
+            released: home.released,
+            has_receipt: home.receipt.is_some(),
+        });
+        if !runtime_boot_custody_allowed(self.runtime.as_ref(), home) {
             return Err(invalid_generation());
         }
         let reservation = self.lifecycle.runtime_provision.as_ref();

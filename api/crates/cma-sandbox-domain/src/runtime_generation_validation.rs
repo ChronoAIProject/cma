@@ -83,3 +83,27 @@ pub fn plan_runtime_adoption(
         None => RuntimeAdoptionPlan::Refuse,
     }
 }
+
+/// The retained Home coordinates that establish the presence of an attachment.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RuntimeHomeCustody {
+    pub released: bool,
+    pub has_receipt: bool,
+}
+
+/// Historical bindings can omit boot identity. A retained boot needs a live Home receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures runtime_boot_custody_rule(runtime, home, allowed)))]
+pub fn runtime_boot_custody_allowed(
+    runtime: Option<&RuntimeBinding>,
+    home: Option<RuntimeHomeCustody>,
+) -> bool {
+    let Some(runtime) = runtime else {
+        return true;
+    };
+    runtime.valid_boot_id()
+        && (runtime.boot_id.is_none()
+            || match home {
+                Some(home) => !home.released && home.has_receipt,
+                None => false,
+            })
+}

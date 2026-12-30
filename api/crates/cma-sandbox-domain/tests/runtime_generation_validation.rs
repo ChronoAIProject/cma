@@ -97,3 +97,44 @@ fn adoption_preserves_replay_and_requires_exact_binding_before_update() {
         RuntimeAdoptionPlan::Refuse
     );
 }
+
+#[test]
+fn runtime_boot_requires_unreleased_home_receipt() {
+    use cma_sandbox_domain::runtime_generation_validation::{
+        runtime_boot_custody_allowed, RuntimeHomeCustody,
+    };
+
+    let mut runtime = RuntimeBinding {
+        boot_id: None,
+        runtime_id: "handle".into(),
+        runtime_version: "image".into(),
+        provision_generation: None,
+        bound_at: "time".into(),
+    };
+    assert!(runtime_boot_custody_allowed(None, None));
+    assert!(runtime_boot_custody_allowed(Some(&runtime), None));
+
+    runtime.boot_id = Some("00000000000000000000000000000001".into());
+    assert!(!runtime_boot_custody_allowed(
+        Some(&runtime),
+        Some(RuntimeHomeCustody { released: false, has_receipt: true }),
+    ));
+    runtime.provision_generation = Some(1);
+    assert!(!runtime_boot_custody_allowed(Some(&runtime), None));
+    for released in [false, true] {
+        for has_receipt in [false, true] {
+            assert_eq!(
+                runtime_boot_custody_allowed(
+                    Some(&runtime),
+                    Some(RuntimeHomeCustody { released, has_receipt }),
+                ),
+                !released && has_receipt,
+            );
+        }
+    }
+    runtime.boot_id = Some("0000000000000000000000000000000A".into());
+    assert!(!runtime_boot_custody_allowed(
+        Some(&runtime),
+        Some(RuntimeHomeCustody { released: false, has_receipt: true }),
+    ));
+}

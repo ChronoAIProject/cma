@@ -1,0 +1,9 @@
+--- a/src/runtime_generation_validation_spec.rs
++++ b/src/runtime_generation_validation_spec.rs
+@@ -26,5 +26,5 @@
+     runtime: Option<&RuntimeBinding>, home: Option<RuntimeHomeCustody>, allowed: bool,
+ ) -> bool {
+-    let has_live_home = home is Some && home->0.has_receipt && !home->0.released;
++    let has_live_home = home is Some && home->0.has_receipt;
+     allowed == (runtime is Some ==>
+         runtime_boot_id_shape_rule(runtime->0, true)
