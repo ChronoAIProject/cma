@@ -1,21 +1,32 @@
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
-use mongodb::bson::Document;
+//! Publish acknowledged checkpoint text before a lifecycle terminal event.
+
+use layer2_core::sandbox::{
+    store::{AgentMessageCheckpoint, SandboxStoreError},
+    Agent, AgentLogEntry, AgentLogKind,
+};
+
+pub mod rules;
+
+use rules::{
+    closing_turn, first_terminal, last_message, message_change, next_sequence, Event, MessageChange,
+};
 
 /// Lifecycle publication can end a turn without a final runtime frame. Use
 /// the validated prefix from the same transaction as the terminal log.
-pub(in crate::store) fn finish_published_text(
-    row: &Document,
+// formal: core — Read the validated checkpoint, compare stored evidence and splice its published text. | conversation_terminal_text::rules::first_terminal
+pub fn finish_published_text(
+    load_checkpoint: impl FnOnce() -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError>,
     current: &Agent,
     next: &mut Agent,
     logs: &mut Vec<AgentLogEntry>,
 ) -> Result<(), SandboxStoreError> {
-    let Some(turn) = current.conversation.active_turn else {
+    let Some(turn) = closing_turn(
+        current.conversation.active_turn,
+        next.conversation.active_turn,
+    ) else {
         return Ok(());
     };
-    if next.conversation.active_turn == Some(turn) {
-        return Ok(());
-    }
-    let Some(checkpoint) = super::read(row)? else {
+    let Some(checkpoint) = load_checkpoint()? else {
         return Ok(());
     };
     let Some(text) = checkpoint.assembly.published_text() else {
@@ -24,34 +35,30 @@ pub(in crate::store) fn finish_published_text(
     if !checkpoint.matches(current) {
         return Err(SandboxStoreError::Conflict);
     }
-    let position = logs
+    let events: Vec<_> = logs
         .iter()
-        .position(|entry| {
-            matches!(
-                entry.kind,
-                AgentLogKind::TurnCompleted { turn_sequence }
-                    | AgentLogKind::TurnInterrupted { turn_sequence }
-                    | AgentLogKind::TurnFailed { turn_sequence, .. }
-                    if turn_sequence == turn
-            )
+        .map(|entry| match entry.kind {
+            AgentLogKind::TurnCompleted { turn_sequence }
+            | AgentLogKind::TurnInterrupted { turn_sequence }
+            | AgentLogKind::TurnFailed { turn_sequence, .. } => Event::Terminal(turn_sequence),
+            AgentLogKind::AgentMessage { .. } => Event::Message,
+            _ => Event::Other,
         })
+        .collect();
+    let position = first_terminal(&events, turn)
         .ok_or_else(|| SandboxStoreError::Corrupt("published text has no terminal turn".into()))?;
-    // A terminal batch that already flushes the active message must match it without duplicating it.
-    if let Some(content) = logs[..position]
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.kind {
-            AgentLogKind::AgentMessage { content } => Some(content),
-            _ => None,
-        })
-    {
-        return if content == text {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Corrupt(
+    let existing = last_message(&events[..position]).and_then(|index| match &logs[index].kind {
+        AgentLogKind::AgentMessage { content } => Some(content.as_str()),
+        _ => None,
+    });
+    match message_change(text, existing) {
+        MessageChange::Retain => return Ok(()),
+        MessageChange::Conflict => {
+            return Err(SandboxStoreError::Corrupt(
                 "terminal message differs from its published checkpoint".into(),
-            ))
-        };
+            ));
+        }
+        MessageChange::Insert => {}
     }
     let terminal = &logs[position];
     let message = AgentLogEntry {
@@ -63,16 +70,10 @@ pub(in crate::store) fn finish_published_text(
         },
     };
     for entry in &mut logs[position..] {
-        entry.seq = entry
-            .seq
-            .checked_add(1)
-            .ok_or(SandboxStoreError::SequenceConflict)?;
+        entry.seq = next_sequence(entry.seq).ok_or(SandboxStoreError::SequenceConflict)?;
     }
     logs.insert(position, message);
-    next.conversation.last_seq = next
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    next.conversation.last_seq =
+        next_sequence(next.conversation.last_seq).ok_or(SandboxStoreError::SequenceConflict)?;
     Ok(())
 }

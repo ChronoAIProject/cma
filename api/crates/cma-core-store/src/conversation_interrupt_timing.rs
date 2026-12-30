@@ -1,25 +1,19 @@
 //! One content-free record after a slow, failed or cancelled interrupt bind.
-use super::SandboxStoreError;
+use cma_kit_mongo::transactions::driver_code;
 use layer2_core::sandbox::agent_io::{CommandClaim, InterruptBindReject, INTERRUPT_TIMING_TARGET};
+use layer2_core::sandbox::store::SandboxStoreError;
 use std::time::Duration;
 use tokio::time::Instant;
 
-const SLOW: Duration = Duration::from_millis(100);
+pub mod rules;
+mod write_admission;
 
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Stage {
-    FleetLog,
-    AgentWrites,
-    PlatformGuard,
-    Adoption,
-    Backoff,
-    MemberAdmission,
-    Transaction,
-    Reconciliation,
-}
+pub use rules::Stage;
+use rules::{record, retry_attempt, write_conflict, Record};
+pub use write_admission::classify_write_admission;
 
 // Keep ordinary output writes free of clock reads and timer storage.
-pub(super) struct Timing<'a>(Option<Box<Report<'a>>>);
+pub struct Timing<'a>(Option<Box<Report<'a>>>);
 
 struct Report<'a> {
     command: &'a str,
@@ -33,7 +27,8 @@ struct Report<'a> {
 }
 
 impl<'a> Timing<'a> {
-    pub(super) fn new(claim: Option<&'a CommandClaim>) -> Self {
+    // formal: blocked — tokio::time::Instant initializes the optional timed claim only when one exists.
+    pub fn new(claim: Option<&'a CommandClaim>) -> Self {
         let Some(claim) = claim else {
             return Self(None);
         };
@@ -50,26 +45,26 @@ impl<'a> Timing<'a> {
         })))
     }
 
-    pub(super) fn enter(&mut self, next: Stage) {
+    // formal: core — Advance the active timer and count a checked retry transition. | conversation_interrupt_timing::rules::retry_attempt
+    pub fn enter(&mut self, next: Stage) {
         if let Some(report) = self.0.as_mut() {
             report.advance();
-            if matches!(
-                (report.stage, next),
-                (Stage::Backoff, Stage::MemberAdmission)
-            ) {
+            if retry_attempt(report.stage, next) {
                 report.attempts += 1;
             }
             report.stage = next;
         }
     }
 
-    pub(super) fn driver_error(&mut self, error: &mongodb::error::Error) {
+    // formal: core — Count only the MongoDB write-conflict code when a timer is active. | conversation_interrupt_timing::rules::write_conflict
+    pub fn driver_error(&mut self, error: &mongodb::error::Error) {
         if let Some(report) = self.0.as_mut() {
-            report.write_conflicts += usize::from(crate::store::driver_code(error) == Some(112));
+            report.write_conflicts += usize::from(write_conflict(driver_code(error)));
         }
     }
 
-    pub(super) fn finish<T>(&mut self, result: &Result<T, SandboxStoreError>) {
+    // formal: blocked — layer2_core::sandbox::store::SandboxStoreError supplies the completion category for telemetry.
+    pub fn finish<T>(&mut self, result: &Result<T, SandboxStoreError>) {
         if let Some(report) = self.0.as_mut() {
             report.outcome = match result {
                 Ok(_) => "committed",
@@ -83,6 +78,7 @@ impl<'a> Timing<'a> {
 }
 
 impl Report<'_> {
+    // formal: blocked — tokio::time::Instant computes time elapsed in the current stage.
     fn advance(&mut self) {
         let now = Instant::now();
         self.elapsed[self.stage as usize] += now - self.since;
@@ -91,15 +87,17 @@ impl Report<'_> {
 }
 
 impl Drop for Report<'_> {
+    // formal: core — Emit only the selected outcome with the original timing fields. | conversation_interrupt_timing::rules::record
     fn drop(&mut self) {
         self.advance();
         let total = self.since - self.started;
-        if self.outcome == "committed" && total < SLOW {
+        let policy = record(self.outcome == "committed", total.as_millis());
+        if policy == Record::Skip {
             return;
         }
         let micros = |stage: Stage| self.elapsed[stage as usize].as_micros() as u64;
         let rejection =
-            InterruptBindReject::first(self.command).filter(|_| self.outcome != "committed");
+            InterruptBindReject::first(self.command).filter(|_| policy == Record::Uncommitted);
         tracing::warn!(target: INTERRUPT_TIMING_TARGET, parent: None,
             event = "interrupt_store_timing",
             command_id = %format_args!("{:.128}", self.command),
@@ -118,6 +116,3 @@ impl Drop for Report<'_> {
             "Measured interrupt store bind");
     }
 }
-
-#[cfg(test)]
-mod tests;
