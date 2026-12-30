@@ -15,9 +15,11 @@ use serde_json::Value;
 
 mod configuration;
 pub mod context_store;
+mod continuation;
 pub mod events;
 
 pub use configuration::default_configuration;
+pub use continuation::deliver_continuation_reply;
 
 /// Store or retrieve a verified setup context under its binding, conversation and event.
 #[async_trait::async_trait]

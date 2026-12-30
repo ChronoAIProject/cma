@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority.rs
++++ b/src/rules/channel_authority.rs
+@@ -114,5 +114,5 @@
+     match (expected_callback, expected_event) {
+         (Some(expected_callback), Some(expected_event)) => {
+-            callback == expected_callback && event == expected_event
++            callback == expected_callback || event == expected_event
+         }
+         _ => false,

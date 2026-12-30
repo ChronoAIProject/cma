@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority.rs
++++ b/src/rules/channel_authority.rs
+@@ -31,5 +31,5 @@
+         ChannelOwner::Organization(subject) => ChannelOwnerWire {
+             kind: "organization",
+-            header: Some(("X-CMAEG-Owner", subject)),
++            header: Some(("X-CMAEG-Owner", "other")),
+         },
+     }

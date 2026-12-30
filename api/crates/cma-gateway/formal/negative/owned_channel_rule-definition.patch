@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority_spec.rs
++++ b/src/rules/channel_authority_spec.rs
+@@ -28,5 +28,5 @@
+         && observed.level.spec_bytes()[0] == b'l'
+         && b'1' <= observed.level.spec_bytes()[1] <= b'5';
+-    result == (record_matches && identity_matches && mode_matches && level_matches
++    result ==> (record_matches && identity_matches && mode_matches && level_matches
+         && 1 <= observed.channel_id.spec_bytes().len() <= 512 && observed.version > 0)
+ }

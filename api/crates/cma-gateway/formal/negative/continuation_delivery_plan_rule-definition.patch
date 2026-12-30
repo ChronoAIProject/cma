@@ -1,0 +1,6 @@
+--- a/src/rules/continuation_delivery_spec.rs
++++ b/src/rules/continuation_delivery_spec.rs
+@@ -9,3 +9,2 @@
+         == ("idempotency-key"@, "actor-login:"@, notification@)
+-    &&& (result.text_field@, result.text@) == ("text"@, text@)
+ }

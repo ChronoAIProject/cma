@@ -1,10 +1,14 @@
 use super::{profile, wire::*, EffectAdmission};
+use crate::rules::channel_authority::{
+    channel_endpoint_pair, channel_owner_wire, observed_channel_route, owned_channel, ChannelOwner,
+    ChannelReadback, ChannelRelay, ChannelRoute,
+};
 use crate::rules::connection_receipts::{
     channel_advance_allowed, connection_callback_allowed, endpoint_segment_allowed, ChannelAdvance,
 };
-use crate::rules::provider_readback::{agent_hash_tag_end, matches_relay_source};
+use crate::rules::provider_readback::agent_hash_tag_end;
 use crate::rules::{
-    channel_binding_matches, level,
+    level,
     provider_keys::{select_route_credential, RouteCredential},
     ChannelIdentity,
 };
@@ -62,6 +66,7 @@ impl GatewayClient {
     fn url(&self, collection: &str, id: Option<&str>) -> Result<Url, BotError> {
         endpoint(&self.base, collection, id, None)
     }
+    // formal: blocked — Send the prepared request and read the protocol header. | reqwest and Serde | channel_owner_wire selects the exact optional owner header and gateway_protocol_header checks the response marker. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     async fn request<T: Serialize + ?Sized>(
         &self,
         token: &str,
@@ -71,8 +76,8 @@ impl GatewayClient {
         body: Option<&T>,
     ) -> Result<Response, BotError> {
         let mut request = self.http.request(method, url).bearer_auth(token);
-        if let ResourceOwner::Organization { subject } = owner {
-            request = request.header("X-CMAEG-Owner", subject.as_str());
+        if let Some((name, subject)) = channel_owner_wire(owner_for_channel(owner)).header {
+            request = request.header(name, subject);
         }
         let request = if let Some(body) = body {
             request.json(body)
@@ -80,12 +85,7 @@ impl GatewayClient {
             request
         };
         let response = request.send().await.map_err(|_| BotError::Unavailable)?;
-        if response
-            .headers()
-            .get("cmaeg-protocol-version")
-            .and_then(|v| v.to_str().ok())
-            != Some("1")
-        {
+        if !super::channel_deletion::gateway_protocol(&response) {
             return Err(BotError::Unavailable);
         }
         Ok(response)
@@ -319,58 +319,65 @@ impl GatewayClient {
             tested_at: layer2_core::now_rfc3339(),
         })
     }
-    // Proof open — Prove the route source, endpoint and profile checks that remain after the verified identity check. The inputs include reqwest URLs and serde_json profile values.
+    // formal: blocked — Compare the encoded profile and build the two URLs for each configured origin. | serde_json and reqwest::Url | owned_channel, observed_channel_route, channel_endpoint_pair and agent_hash_tag_end choose the exact owner, retained route and matching endpoint bytes. | observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
     fn observation(&self, bot: &Bot, channel: Channel) -> Result<BotChannelObservation, BotError> {
         let def = channel.definition;
-        let expected_kind = match bot.resource_owner() {
-            ResourceOwner::Person { .. } => "human",
-            ResourceOwner::Organization { .. } => "organization",
-        };
-        if !channel_binding_matches(
-            ChannelIdentity {
-                record_id: &bot.record_id,
-                owner: bot.owner.as_str(),
-                owner_kind: expected_kind,
-                provider: &bot.provider,
-                connection_ref: bot.request.connection_ref.as_deref(),
+        if !owned_channel(
+            owner_for_channel(&bot.resource_owner()),
+            &bot.record_id,
+            bot.owner.as_str(),
+            &bot.provider,
+            bot.request.connection_ref.as_deref(),
+            ChannelReadback {
+                definition: ChannelIdentity {
+                    record_id: &def.record_id,
+                    owner: &def.owner.subject,
+                    owner_kind: &def.owner.kind,
+                    provider: &channel.provider.slug,
+                    connection_ref: def.connection_ref.as_deref(),
+                },
+                record_id: &channel.record_id,
+                channel_id: &channel.channel_id,
+                version: channel.version,
+                relay_count: def.sources.len(),
+                level: &channel.provider.level,
             },
-            ChannelIdentity {
-                record_id: &def.record_id,
-                owner: &def.owner.subject,
-                owner_kind: &def.owner.kind,
-                provider: &channel.provider.slug,
-                connection_ref: def.connection_ref.as_deref(),
-            },
-            &channel.record_id,
-            channel.channel_id.len(),
-            channel.version,
-            def.sources.len(),
-            level(&channel.provider.level),
         ) || def.profile != profile::snapshot(bot)?
         {
             return Err(BotError::Unavailable);
         }
-        let (route_key_id, route_ids) = if bot.request.connection_ref.is_some() {
-            (String::new(), vec![])
-        } else {
-            let source = def
-                .sources
-                .into_iter()
-                .next()
-                .ok_or(BotError::Unavailable)?;
-            if !matches_relay_source(&source.kind, &source.issuer, &self.issuer, &source.platform) {
-                return Err(BotError::Unavailable);
-            }
-            (source.key_id, source.route_ids)
+        let connection = bot.request.connection_ref.as_deref();
+        let route = match def.sources.into_iter().next() {
+            Some(source) => observed_channel_route(
+                connection,
+                &self.issuer,
+                Some(ChannelRelay {
+                    kind: &source.kind,
+                    issuer: &source.issuer,
+                    platform: &source.platform,
+                    route: (source.key_id, source.route_ids),
+                }),
+            ),
+            None => observed_channel_route(connection, &self.issuer, None),
+        };
+        let (route_key_id, route_ids) = match route {
+            ChannelRoute::Connection => (String::new(), vec![]),
+            ChannelRoute::Relay(route) => route,
+            ChannelRoute::Refused => return Err(BotError::Unavailable),
         };
         let allowed = [&self.public_api, &self.public]
             .into_iter()
             .chain(self.public_api_aliases.iter())
             .any(|base| {
-                endpoint(base, "callbacks", Some(&channel.channel_id), None)
-                    .is_ok_and(|url| channel.endpoints.nyxid_callback_url == url.as_str())
-                    && endpoint(base, "channels", Some(&channel.channel_id), Some("events"))
-                        .is_ok_and(|url| channel.endpoints.custom_event_url == url.as_str())
+                let callback = endpoint(base, "callbacks", Some(&channel.channel_id), None).ok();
+                let event =
+                    endpoint(base, "channels", Some(&channel.channel_id), Some("events")).ok();
+                channel_endpoint_pair(
+                    callback.as_ref().map(Url::as_str),
+                    event.as_ref().map(Url::as_str),
+                    &channel.endpoints.nyxid_callback_url,
+                    &channel.endpoints.custom_event_url,
+                )
             });
         if !allowed {
             return Err(BotError::Unavailable);
@@ -393,6 +400,14 @@ impl GatewayClient {
         })
     }
 }
+// formal: no decision — Borrow the typed owner and its organization subject.
+fn owner_for_channel(owner: &ResourceOwner) -> ChannelOwner<'_> {
+    match owner {
+        ResourceOwner::Person { .. } => ChannelOwner::Person,
+        ResourceOwner::Organization { subject } => ChannelOwner::Organization(subject.as_str()),
+    }
+}
+
 fn credentials(secrets: &BotSecrets) -> Credentials<'_> {
     Credentials {
         agent_key: secrets.agent.expose(),

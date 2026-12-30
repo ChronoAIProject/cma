@@ -1,0 +1,7 @@
+--- a/src/rules/continuation_delivery_spec.rs
++++ b/src/rules/continuation_delivery_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn continuation_receipt_fields_rule(result: (&str, &str)) -> bool {
+-    (result.0@, result.1@) == ("delivery"@, "outcome"@)
++    result.0@ == "delivery"@
+ }

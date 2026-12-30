@@ -1,0 +1,7 @@
+--- a/src/rules/continuation_delivery.rs
++++ b/src/rules/continuation_delivery.rs
+@@ -40,3 +40,3 @@
+ pub fn continuation_receipt_fields() -> (&'static str, &'static str) {
+-    ("delivery", "outcome")
++    ("delivery", "status")
+ }

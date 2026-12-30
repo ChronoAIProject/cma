@@ -32,6 +32,9 @@ mod request_activity_cases;
 #[path = "channel_usage_client.rs"]
 mod channel_usage_cases;
 
+#[path = "delivery_channel_client.rs"]
+mod delivery_channel_cases;
+
 #[path = "response_cases.rs"]
 mod response;
 

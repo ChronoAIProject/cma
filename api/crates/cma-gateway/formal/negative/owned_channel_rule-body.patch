@@ -1,0 +1,9 @@
+--- a/src/rules/channel_authority.rs
++++ b/src/rules/channel_authority.rs
+@@ -65,5 +65,5 @@
+         },
+         observed.definition,
+-        observed.record_id,
++        record,
+         observed.channel_id.as_bytes().len(),
+         observed.version,

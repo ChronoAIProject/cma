@@ -6,7 +6,9 @@ use axum::{
     http::Request,
     Router,
 };
-use cma_gateway::{continuation_status, response_text, ContinuationStatus};
+use cma_gateway::{
+    bot_setup::deliver_continuation_reply, continuation_status, response_text, ContinuationStatus,
+};
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
@@ -14,7 +16,7 @@ use layer2_core::{
         AgentCommand, AgentCommandService, CommandSubmission, CommandSubmissionSource,
     },
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 
@@ -275,28 +277,15 @@ impl ActorContinuationWorker {
                 ContinuationStatus::Deliver => {
                     let text = response_text(&value);
                     self.authority(notification).await?;
-                    let receipt = self
-                        .dependencies
-                        .json(
-                            self.dependencies
-                                .http
-                                .post(format!(
-                                    "{}/v1/reply-targets/{}/messages",
-                                    self.dependencies.gateway, notification.origin.reply_target_ref
-                                ))
-                                .bearer_auth(credential.expose())
-                                .header(
-                                    "idempotency-key",
-                                    format!("actor-login:{}", notification.notification_id),
-                                )
-                                .json(&json!({"text":text})),
-                        )
-                        .await?;
-                    if receipt["delivery"]["outcome"] != "confirmed" {
-                        return Err(BotError::Unavailable);
-                    }
-                    return layer2_core::profiles::content_digest(&receipt)
-                        .map_err(|_| BotError::Unavailable);
+                    return deliver_continuation_reply(
+                        &self.dependencies.http,
+                        &self.dependencies.gateway,
+                        &notification.origin.reply_target_ref,
+                        credential.expose(),
+                        &notification.notification_id,
+                        &text,
+                    )
+                    .await;
                 }
                 ContinuationStatus::Poll => tokio::time::sleep(Duration::from_secs(2)).await,
                 ContinuationStatus::Unavailable => return Err(BotError::Unavailable),
@@ -308,6 +297,7 @@ impl ActorContinuationWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn callback_delivery_uses_only_final_public_message_output() {
         let response = json!({"output":[{"type":"reasoning","content":[{"type":"output_text","text":"private"}]}, {"type":"message","content":[{"type":"output_text","text":"Choose personal or organization."}]}]});

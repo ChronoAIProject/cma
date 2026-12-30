@@ -784,3 +784,67 @@ fn bot_setup_continuation_preserves_original_event_and_route() {
         Err(BotError::Forbidden)
     ));
 }
+
+#[tokio::test]
+async fn continuation_delivery_requires_the_exact_confirmed_receipt() {
+    use axum::{extract::Path, http::HeaderMap, routing::post, Json};
+    use cma_gateway::bot_setup::deliver_continuation_reply;
+    use std::sync::Arc;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let confirmed = json!({
+        "message_ref": "first-reply",
+        "delivery": {"outcome": "confirmed", "detail": "retained"},
+        "rendering": {"parts": ["first", "second"]},
+    });
+    let receipt = Arc::new(Mutex::new(confirmed.clone()));
+    let app = Router::new()
+        .route(
+            "/v1/reply-targets/{target}/messages",
+            post(
+                |State(reply): State<Arc<Mutex<Value>>>,
+                 Path(target): Path<String>,
+                 headers: HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    assert_eq!(target, "reply-fixture");
+                    assert_eq!(headers["authorization"], "Bearer fixture-credential");
+                    assert_eq!(
+                        headers["idempotency-key"],
+                        "actor-login:notification-fixture"
+                    );
+                    assert_eq!(body, json!({"text": "One answer\n\nSecond part."}));
+                    Json(reply.lock().unwrap().clone())
+                },
+            ),
+        )
+        .with_state(receipt.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let http = reqwest::Client::new();
+    let deliver = || {
+        deliver_continuation_reply(
+            &http,
+            &base,
+            "reply-fixture",
+            "fixture-credential",
+            "notification-fixture",
+            "One answer\n\nSecond part.",
+        )
+    };
+    assert_eq!(
+        deliver().await.unwrap(),
+        layer2_core::profiles::content_digest(&confirmed).unwrap()
+    );
+    for invalid in [
+        json!({"outcome": "confirmed"}),
+        json!({"delivery": {"outcome": "Confirmed"}}),
+        json!({"delivery": {"outcome": "confirmed "}}),
+        json!({"delivery": {"outcome": true}}),
+        json!({"delivery": {"result": "confirmed"}}),
+        json!({"delivery": {"outcome": "pending"}}),
+    ] {
+        *receipt.lock().unwrap() = invalid;
+        assert_eq!(deliver().await, Err(BotError::Unavailable));
+    }
+    server.abort();
+}
