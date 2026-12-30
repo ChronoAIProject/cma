@@ -1,31 +1,5 @@
 use cma_sandbox_ops::worker::authority_rules::*;
 
-fn prepared<'a>(observed_uid: &'a str, observed_revision: &'a str) -> PreparedRollbackFacts<'a> {
-    PreparedRollbackFacts {
-        prepared_operation: true,
-        admitted_sandbox: "s",
-        parent_sandbox: "s",
-        admitted_allocation: "allocation",
-        derived_allocation: "allocation",
-        observed_claim_uid: observed_uid,
-        admitted_claim_uid: "uid",
-        observed_claim_revision: observed_revision,
-        admitted_claim_revision: "v1",
-        claim_generation: 7,
-        admitted_generation: 7,
-        binding_generation: Some(7),
-        boot_bound: true,
-    }
-}
-#[test]
-fn prepared_rollback_rule() {
-    assert!(prepared_rollback(prepared("uid", "v1")));
-    assert!(!prepared_rollback(prepared("uid", "v2")));
-    assert!(!prepared_rollback(prepared("replaced", "v1")));
-    let mut replaced = prepared("uid", "v1");
-    replaced.binding_generation = Some(8);
-    assert!(!prepared_rollback(replaced));
-}
 #[test]
 fn prepared_member_rule() {
     assert!(prepared_member(

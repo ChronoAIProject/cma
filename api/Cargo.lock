@@ -1111,6 +1111,7 @@ dependencies = [
  "axum",
  "cma-auth",
  "cma-kit-http",
+ "cma-operation-runner",
  "cma-sandbox-domain",
  "futures-util",
  "k8s-openapi",

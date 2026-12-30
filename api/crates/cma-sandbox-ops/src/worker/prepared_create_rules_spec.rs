@@ -1,19 +1,4 @@
 verus! {
-pub open spec fn prepared_adoption_rule(f: PreparedAdoption, result: bool) -> bool {
-    result == (f.prepared_claim_execution && f.provisioning && f.claimed && f.target@ == f.sandbox@
-        && f.reservation@ == f.sandbox@ && f.home_matches && f.installed.is_some()
-        && f.admitted_installation.is_some() && f.installed.unwrap()@ == f.admitted_installation.unwrap()@
-        && f.credential_generation == Some(1))
-}
-pub open spec fn prepared_create_receipt_rule(f: PreparedReceipt, result: bool) -> bool {
-    result == (f.fence == f.expected_fence && f.operation@ == f.expected_operation@ && f.agent_matches
-        && f.commit@ == f.expected_commit@ && f.worktree@ == f.expected_worktree@ && f.branch@ == f.expected_branch@
-        && f.home@ == f.expected_home@ && f.conversation_matches && f.output_present)
-}
-pub open spec fn prepared_runtime_rule(f: PreparedRuntime, result: bool) -> bool {
-    result == (f.workspace_ready && f.generation == Some(f.admitted_generation)
-        && f.retained_generation == Some(f.admitted_generation) && f.runtime_matches && f.version_matches && f.boot_matches)
-}
 pub open spec fn prepared_workspace_receipt_rule(f: PreparedWorkspaceReceipt, result: bool) -> bool {
     result == (f.expected.fence == f.observed.fence
         && f.expected.operation@ == f.observed.operation@

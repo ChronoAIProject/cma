@@ -1,0 +1,10 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -164,7 +164,2 @@
+         && expected.image == observed.image
+-        && match (expected.boot, observed.boot) {
+-            (None, None) => true,
+-            (Some(expected), Some(observed)) => expected == observed,
+-            _ => false,
+-        }
+ }

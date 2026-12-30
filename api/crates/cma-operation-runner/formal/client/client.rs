@@ -741,3 +741,6 @@ mod revive_client;
 include!("ownership_client.rs");
 
 include!("receiver_maintenance_client.rs");
+
+#[path = "create_prepared_client.rs"]
+mod create_prepared_client;

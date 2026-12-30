@@ -6,88 +6,12 @@ include!("prepared_create_rules_spec.rs");
 
 use super::bootstrap_rules::commit_valid;
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct PreparedAdoption<'a> {
-    pub prepared_claim_execution: bool,
-    pub provisioning: bool,
-    pub claimed: bool,
-    pub sandbox: &'a str,
-    pub target: &'a str,
-    pub reservation: &'a str,
-    pub home_matches: bool,
-    pub installed: Option<&'a str>,
-    pub admitted_installation: Option<&'a str>,
-    pub credential_generation: Option<u64>,
-}
-
-// Rule — Adopt only the claimed reservation of the exact admitted provisioning Sandbox, with its original Home, installed request and generation-one credential.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_adoption_rule(facts, result)))]
-pub fn prepared_adoption(facts: PreparedAdoption<'_>) -> bool {
-    facts.prepared_claim_execution
-        && facts.provisioning
-        && facts.claimed
-        && facts.target == facts.sandbox
-        && facts.reservation == facts.sandbox
-        && facts.home_matches
-        && facts.installed.is_some()
-        && facts.installed == facts.admitted_installation
-        && facts.credential_generation == Some(1)
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct PreparedReceipt<'a> {
-    pub fence: u64,
-    pub expected_fence: u64,
-    pub operation: &'a str,
-    pub expected_operation: &'a str,
-    pub agent_matches: bool,
-    pub commit: &'a str,
-    pub expected_commit: &'a str,
-    pub worktree: &'a str,
-    pub expected_worktree: &'a str,
-    pub branch: &'a str,
-    pub expected_branch: &'a str,
-    pub home: &'a str,
-    pub expected_home: &'a str,
-    pub conversation_matches: bool,
-    pub output_present: bool,
-}
-
-// Rule — A Create receipt binds the original Agent resources and its conversation to the admitted operation and a non-nil output stream.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_create_receipt_rule(facts, result)))]
-pub fn prepared_create_receipt(facts: PreparedReceipt<'_>) -> bool {
-    facts.fence == facts.expected_fence
-        && facts.operation == facts.expected_operation
-        && facts.agent_matches
-        && facts.commit == facts.expected_commit
-        && facts.worktree == facts.expected_worktree
-        && facts.branch == facts.expected_branch
-        && facts.home == facts.expected_home
-        && facts.conversation_matches
-        && facts.output_present
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct PreparedRuntime {
-    pub workspace_ready: bool,
-    pub generation: Option<u64>,
-    pub retained_generation: Option<u64>,
-    pub admitted_generation: u64,
-    pub runtime_matches: bool,
-    pub version_matches: bool,
-    pub boot_matches: bool,
-}
-
-// Rule — The ready Workspace still uses the exact admitted runtime, generation, version and boot from the retained reservation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_runtime_rule(facts, result)))]
-pub fn prepared_runtime(facts: PreparedRuntime) -> bool {
-    facts.workspace_ready
-        && facts.generation == Some(facts.admitted_generation)
-        && facts.generation == facts.retained_generation
-        && facts.runtime_matches
-        && facts.version_matches
-        && facts.boot_matches
-}
+pub use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+    prepared_adoption_matches as prepared_adoption,
+    prepared_resources_match as prepared_create_receipt,
+    prepared_runtime_matches as prepared_runtime, PreparedAdoption, PreparedBinding,
+    PreparedResources, PreparedWorkspace,
+};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

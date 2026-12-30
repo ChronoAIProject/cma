@@ -1,5 +1,0 @@
---- a/src/worker/prepared_create_rules_spec.rs
-+++ b/src/worker/prepared_create_rules_spec.rs
-@@ -15,1 +15,1 @@
--        && f.retained_generation == Some(f.admitted_generation) && f.runtime_matches && f.version_matches && f.boot_matches)
-+        && f.retained_generation == Some(f.admitted_generation) && f.runtime_matches && f.version_matches && (f.boot_matches || result))

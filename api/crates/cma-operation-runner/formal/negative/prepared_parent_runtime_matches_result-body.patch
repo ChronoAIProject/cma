@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -53,3 +53,2 @@
+                     && expected.generation == observed.generation
+-                    && expected.bound_at == observed.bound_at
+             }

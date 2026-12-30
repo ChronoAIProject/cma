@@ -1,8 +1,11 @@
 //! Rollback observation for an admitted prepared Create. Its Claim was
 //! posted by the preparer, so no cold dispatch proof applies: the provider
 //! must prove the original assigned Claim, member and Pods are gone.
+use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+    prepared_member_index, prepared_parent_runtime_matches, prepared_rollback_matches,
+    prepared_rollback_pin, PreparedParentRuntime, PreparedRollbackBinding, PreparedRollbackTarget,
+};
 use cma_sandbox_ops::worker::prepared_rollback::admitted_member;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer2_core::DeterministicKeyTree;
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -13,8 +16,8 @@ use layer3_adapter::{AdapterError, RuntimeHandle};
 
 use super::super::fenced_timeout::{
     ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-    QuiescenceTarget,
 };
+use super::super::native_create::prepared_binding;
 use super::super::SandboxWorker;
 use crate::store::MongoSandboxStore;
 
@@ -77,31 +80,26 @@ impl PreparedClaimRollbackJournal for PreparedCleanupJournal {
 /// The provider request for exactly the admitted prepared identity: target
 /// allocation, assigned Claim UID and version, bound runtime and generation.
 fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateAllocationRollback> {
-    let QuiescenceTarget::Allocation {
-        allocation_id,
-        claim: Some(version),
-        controller: None,
-    } = &ctx.quiescence_target
-    else {
-        return None;
-    };
+    let (allocation_id, version) = prepared_rollback_pin(&ctx.quiescence_target)?;
     let binding = parent.runtime.as_ref()?;
     let claim = parent.lifecycle.home.as_deref()?.retained_native_claim()?;
-    if !cma_sandbox_ops::worker::authority_rules::prepared_rollback(
-        cma_sandbox_ops::worker::authority_rules::PreparedRollbackFacts {
-            prepared_operation: ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox,
-            admitted_sandbox: ctx.sandbox_id.as_str(),
-            parent_sandbox: parent.id.as_str(),
-            admitted_allocation: allocation_id,
-            derived_allocation: &DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
-            observed_claim_uid: &claim.uid,
-            admitted_claim_uid: &version.uid,
-            observed_claim_revision: &claim.resource_version,
-            admitted_claim_revision: &version.resource_version,
+    if !prepared_rollback_matches(
+        PreparedRollbackTarget {
+            kind: ctx.lease.op_kind,
+            sandbox: ctx.sandbox_id.as_str(),
+            allocation: allocation_id,
+            claim_uid: &version.uid,
+            claim_version: &version.resource_version,
+            generation: ctx.runtime_generation,
+        },
+        PreparedRollbackBinding {
+            parent: parent.id.as_str(),
+            allocation: &DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim_uid: &claim.uid,
+            claim_version: &claim.resource_version,
             claim_generation: claim.request.runtime_generation,
-            admitted_generation: ctx.runtime_generation,
-            binding_generation: binding.provision_generation,
-            boot_bound: binding.boot_id.is_some(),
+            runtime_generation: binding.provision_generation,
+            boot: binding.boot_id.as_deref(),
         },
     ) {
         return None;
@@ -109,7 +107,7 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
     Some(CreateAllocationRollback {
         allocation: CreateAllocation {
             sandbox_id: ctx.sandbox_id.to_string(),
-            allocation_id: allocation_id.clone(),
+            allocation_id: allocation_id.to_owned(),
             operation_id: ctx.lease.op_id.clone(),
             originating_fence: ctx.lease.originating_fence(),
             runtime_generation: ctx.runtime_generation,
@@ -184,16 +182,27 @@ impl SandboxWorker {
         let Some((current, held, checkpoint)) = store.read_prepared_rollback(ctx).await? else {
             return Ok(None);
         };
-        if current.revision != parent.revision
-            || current.runtime != parent.runtime
-            || current.lifecycle.home != parent.lifecycle.home
+        if !prepared_parent_runtime_matches(
+            PreparedParentRuntime {
+                revision: parent.revision,
+                runtime: parent.runtime.as_ref().map(prepared_binding),
+            },
+            PreparedParentRuntime {
+                revision: current.revision,
+                runtime: current.runtime.as_ref().map(prepared_binding),
+            },
+        ) || current.lifecycle.home != parent.lifecycle.home
             || held != lineage
             || checkpoint.as_ref() != Some(&confirmed)
-            || !confirmed
-                .members
-                .iter()
-                .any(|seen| seen.name == member.name && seen.uid == member.uid)
         {
+            return Ok(None);
+        }
+        let members: Vec<_> = confirmed
+            .members
+            .iter()
+            .map(|seen| (seen.name.as_str(), seen.uid.as_str()))
+            .collect();
+        if prepared_member_index((member.name.as_str(), member.uid.as_str()), &members).is_none() {
             return Ok(None);
         }
         let evidence = QuiescenceEvidence::Allocation {

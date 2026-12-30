@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -263,3 +263,3 @@
+ pub fn prepared_only_child<T>(children: &[T]) -> Option<&T> {
+-    if children.len() == 1 {
++    if children.len() >= 1 {
+         Some(&children[0])

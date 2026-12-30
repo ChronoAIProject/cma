@@ -2,6 +2,10 @@
 
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::{
+    create_prepared::{execute_prepared, PreparedCreatePort},
+    create_prepared_rules::{prepared_create_executes, PreparedBinding, PreparedParentRuntime},
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -14,13 +18,15 @@ use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, WorkspaceSource,
 };
 
-use super::fenced_timeout::{OperationContext, PhaseBError};
+use super::fenced_timeout::{constructed, OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::provision_timing::ProvisionTiming;
 use super::support::{adapter_failure, issue_create_credential};
 pub(crate) use super::support::{create_issuance_refusal, settle_create_credential};
 use super::{with_confirmed_sandbox_receiver, SandboxWorker};
-use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
+use crate::sandbox::credential::{
+    CredentialError, CredentialMaterial, ManagedSandboxCredentials, SandboxCredentialCustody,
+};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_sandbox_ops::worker::prepared_create_rules::{
@@ -110,6 +116,197 @@ impl ColdWorkspaceSeed {
     }
 }
 
+// formal: data — Borrow all five fields of the legacy runtime binding without interpreting them.
+pub(in crate::sandbox) fn prepared_binding(
+    binding: &layer2_core::sandbox::RuntimeBinding,
+) -> PreparedBinding<'_> {
+    PreparedBinding {
+        handle: &binding.runtime_id,
+        image: &binding.runtime_version,
+        boot: binding.boot_id.as_deref(),
+        generation: binding.provision_generation,
+        bound_at: &binding.bound_at,
+    }
+}
+
+struct PreparedCreateEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    credentials: &'a ManagedSandboxCredentials,
+    custody: &'a MongoSandboxCredentialStore,
+    ctx: &'a OperationContext,
+    timing: ProvisionTiming,
+}
+
+impl PreparedCreatePort for PreparedCreateEffects<'_> {
+    type Parent = Sandbox;
+    type Lineage = PreparedCreateLineage;
+    type Inspection = RuntimeAdoptionRequest;
+    type Material = CredentialMaterial;
+    type IssuanceError = CredentialError;
+    type Receipt = PreparedCreateReceipt;
+    type Error = PhaseBError;
+
+    async fn parent(&self) -> Result<Sandbox, PhaseBError> {
+        self.store
+            .read_executing_create(self.ctx)
+            .await
+            .map_err(|_| retry(self.ctx))?
+            .ok_or(PhaseBError::CustodyLost)
+    }
+
+    async fn owned(&self, parent: &Sandbox) -> Result<Option<PreparedCreateLineage>, PhaseBError> {
+        self.store
+            .read_owned_prepared_create(parent)
+            .await
+            .map_err(|_| retry(self.ctx))
+    }
+
+    fn missing_preparation(&self) -> PhaseBError {
+        PhaseBError::Fatal
+    }
+
+    fn prepare_inspection(&self, parent: &Sandbox) -> Result<RuntimeAdoptionRequest, PhaseBError> {
+        let binding = parent.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
+        let handle = RuntimeHandle::new(&binding.runtime_id);
+        let spec = sandbox_spec(parent, &self.worker.config.deployment_id)
+            .map_err(|error| provider_failure(self.ctx, error))?;
+        Ok(
+            RuntimeAdoptionRequest::new(self.ctx.runtime_generation, handle, spec)
+                .with_expected_image(&binding.runtime_version),
+        )
+    }
+
+    async fn inspect(
+        &self,
+        parent: &Sandbox,
+        request: &RuntimeAdoptionRequest,
+    ) -> Result<(), PhaseBError> {
+        let observed = self
+            .worker
+            .dependencies
+            .adapter
+            .inspect_runtime(request)
+            .await
+            .map_err(|error| provider_failure(self.ctx, error))?
+            .ok_or_else(|| retry(self.ctx))?;
+        crate::sandbox::runtime_attachment::validate_bound_inspection(
+            parent,
+            self.ctx.runtime_generation,
+            &observed,
+        )
+        .map_err(|error| provider_failure(self.ctx, error))?;
+        if !observed.status.as_ref().is_some_and(|status| {
+            cma_sandbox_ops::rules::recovery_status_ready(
+                status.restore_pending,
+                status.installation_ready,
+            )
+        }) {
+            return Err(PhaseBError::Fatal);
+        }
+        Ok(())
+    }
+
+    async fn mint(&self, parent: &Sandbox) -> Result<CredentialMaterial, CredentialError> {
+        issue_create_credential(self.credentials, self.custody, parent, self.ctx).await
+    }
+
+    async fn settle(
+        &self,
+        inspected: Result<(), PhaseBError>,
+        material: Result<CredentialMaterial, CredentialError>,
+    ) -> Result<CredentialMaterial, PhaseBError> {
+        settle_create_credential(self.store, self.ctx, inspected, Ok(material))
+            .await
+            .map(|((), material)| material)
+    }
+
+    fn runtime<'a>(&self, parent: &'a Sandbox) -> PreparedParentRuntime<'a> {
+        PreparedParentRuntime {
+            revision: parent.revision,
+            runtime: parent.runtime.as_ref().map(prepared_binding),
+        }
+    }
+
+    fn retry(&self) -> PhaseBError {
+        retry(self.ctx)
+    }
+
+    fn confirm_lineage(
+        &self,
+        parent: &Sandbox,
+        current: &Sandbox,
+        lineage: &PreparedCreateLineage,
+        held: Option<PreparedCreateLineage>,
+    ) -> Result<(), PhaseBError> {
+        if held.as_ref() != Some(lineage)
+            || current.owner != parent.owner
+            || current.origin != parent.origin
+            || current.profile != parent.profile
+            || current.lifecycle.home != parent.lifecycle.home
+        {
+            return Err(PhaseBError::CustodyLost);
+        }
+        Ok(())
+    }
+
+    async fn prepare_resources(
+        &self,
+        current: Sandbox,
+        lineage: PreparedCreateLineage,
+        inspection: &RuntimeAdoptionRequest,
+        material: CredentialMaterial,
+    ) -> Result<PreparedCreateReceipt, PhaseBError> {
+        let authority = material.authority.clone();
+        let credential = super::initial_runtime::bootstrap_credential(&current, material)?;
+        let request = crate::sandbox::native_prepared::prepared_create_request(
+            &current,
+            &lineage.reserved,
+            self.ctx,
+            credential,
+        )
+        .map_err(|error| provider_failure(self.ctx, error))?;
+        let identity = &request
+            .provenance
+            .as_ref()
+            .ok_or(PhaseBError::Fatal)?
+            .runtime;
+        let handle = &inspection.handle;
+        let resources = with_confirmed_sandbox_receiver(
+            self.ctx,
+            handle,
+            identity,
+            self.worker
+                .dependencies
+                .adapter
+                .prepare_agent_resources(handle, &request),
+        )
+        .await
+        .map_err(|_| retry(self.ctx))?
+        .ok_or(PhaseBError::CustodyLost)?
+        .map_err(|error| provider_failure(self.ctx, error))?;
+        let branch = crate::sandbox::native_prepared::prepared_worktree_branch(current.id.as_str());
+        crate::sandbox::native_prepared::verify_prepared_create_receipt(
+            &request, &resources, &branch,
+        )
+        .map_err(|_| PhaseBError::Fatal)?;
+        Ok(PreparedCreateReceipt {
+            parent: current,
+            lineage,
+            credential: authority,
+            resources,
+        })
+    }
+
+    fn runtime_ready(&mut self) {
+        self.timing.completed("prepared_runtime_ready");
+    }
+
+    fn resources_confirmed(&mut self) {
+        self.timing.completed("prepared_resources_confirmed");
+    }
+}
+
 impl SandboxWorker {
     pub(in crate::sandbox) async fn execute_prepared_create(
         &self,
@@ -118,109 +315,19 @@ impl SandboxWorker {
         custody: &MongoSandboxCredentialStore,
         ctx: &OperationContext,
     ) -> Result<PreparedCreateReceipt, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !prepared_create_executes(ctx.lease.op_kind, ctx.lease.phase) {
             return Err(PhaseBError::CustodyLost);
         }
-        let mut timing = ProvisionTiming::new();
-        let parent = store
-            .read_executing_create(ctx)
-            .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
-        let lineage = store
-            .read_owned_prepared_create(&parent)
-            .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::Fatal)?;
-        let binding = parent.runtime.as_ref().ok_or(PhaseBError::Fatal)?;
-        let handle = RuntimeHandle::new(&binding.runtime_id);
-        let spec = sandbox_spec(&parent, &self.config.deployment_id)
-            .map_err(|error| provider_failure(ctx, error))?;
-        let adoption = RuntimeAdoptionRequest::new(ctx.runtime_generation, handle.clone(), spec)
-            .with_expected_image(&binding.runtime_version);
-        let adapter = self.dependencies.adapter.as_ref();
-        let inspect = async {
-            let observed = adapter
-                .inspect_runtime(&adoption)
-                .await
-                .map_err(|error| provider_failure(ctx, error))?
-                .ok_or_else(|| retry(ctx))?;
-            crate::sandbox::runtime_attachment::validate_bound_inspection(
-                &parent,
-                ctx.runtime_generation,
-                &observed,
-            )
-            .map_err(|error| provider_failure(ctx, error))?;
-            if !observed
-                .status
-                .as_ref()
-                .is_some_and(|status| status.installation_ready && !status.restore_pending)
-            {
-                return Err(PhaseBError::Fatal);
-            }
-            Ok(())
+        let mut effects = PreparedCreateEffects {
+            worker: self,
+            store,
+            credentials,
+            custody,
+            ctx,
+            timing: ProvisionTiming::new(),
         };
-        let mint = issue_create_credential(credentials, custody, &parent, ctx);
-        let (inspected, material) = tokio::join!(inspect, mint);
-        let ((), material) = settle_create_credential(store, ctx, inspected, Ok(material)).await?;
-        timing.completed("prepared_runtime_ready");
-        let (current, held) = tokio::join!(
-            store.read_executing_create(ctx),
-            store.read_owned_prepared_create(&parent),
-        );
-        let current = current
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
-        if current.revision != parent.revision || current.runtime != parent.runtime {
-            return Err(retry(ctx));
-        }
-        let held = held.map_err(|_| retry(ctx))?;
-        if held.as_ref() != Some(&lineage)
-            || current.owner != parent.owner
-            || current.origin != parent.origin
-            || current.profile != parent.profile
-            || current.lifecycle.home != parent.lifecycle.home
-        {
-            return Err(PhaseBError::CustodyLost);
-        }
-        let authority = material.authority.clone();
-        let credential = super::initial_runtime::bootstrap_credential(&current, material)?;
-        let request = crate::sandbox::native_prepared::prepared_create_request(
-            &current,
-            &lineage.reserved,
-            ctx,
-            credential,
-        )
-        .map_err(|error| provider_failure(ctx, error))?;
-        let identity = &request
-            .provenance
-            .as_ref()
-            .ok_or(PhaseBError::Fatal)?
-            .runtime;
-        let resources = with_confirmed_sandbox_receiver(
-            ctx,
-            &handle,
-            identity,
-            adapter.prepare_agent_resources(&handle, &request),
-        )
-        .await
-        .map_err(|_| retry(ctx))?
-        .ok_or(PhaseBError::CustodyLost)?
-        .map_err(|error| provider_failure(ctx, error))?;
-        let branch = crate::sandbox::native_prepared::prepared_worktree_branch(current.id.as_str());
-        crate::sandbox::native_prepared::verify_prepared_create_receipt(
-            &request, &resources, &branch,
-        )
-        .map_err(|_| PhaseBError::Fatal)?;
-        timing.completed("prepared_resources_confirmed");
-        Ok(PreparedCreateReceipt {
-            parent: current,
-            lineage,
-            credential: authority,
-            resources,
-        })
+        let effects = &mut effects;
+        constructed(move || execute_prepared(effects)).await
     }
 
     pub(in crate::sandbox) async fn execute_cold_create(

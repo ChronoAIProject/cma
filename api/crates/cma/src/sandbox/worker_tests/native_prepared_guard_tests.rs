@@ -138,9 +138,35 @@ async fn prepared_startup_preserves_the_original_conversation_across_takeover() 
     let mut other = response.clone();
     other.receipt.resources.branch.push_str("-other");
     assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
-    let mut other = response;
+    let mut other = response.clone();
     other.receipt.resources.home.push_str("-other");
     assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.conversation_id = layer3_adapter::ConversationId::new("conv-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.agent_id = layer3_adapter::AgentSlot::new("agt_other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.rt_op_id.push_str("-other");
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response.clone();
+    other.receipt.resources.base_commit = ["c".repeat(40), "d".repeat(40)]
+        .into_iter()
+        .find(|commit| commit != &response.receipt.resources.base_commit)
+        .unwrap();
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+    let mut other = response;
+    other.receipt.output_stream_id = uuid::Uuid::nil();
+    assert!(verify_prepared_create_receipt(&successor, &other, &branch).is_err());
+
+    let mut other_parent = parent.clone();
+    other_parent.work.prepared_installation_digest = None;
+    assert!(prepared_create_request(&other_parent, &prepared, &ctx, credential.clone()).is_err());
+
+    let mut other_parent = parent.clone();
+    other_parent.lifecycle.home.as_mut().unwrap().released = true;
+    assert!(prepared_create_request(&other_parent, &prepared, &ctx, credential.clone()).is_err());
 
     parent.runtime.as_mut().unwrap().boot_id = Some("c".repeat(32));
     assert!(prepared_create_request(&parent, &prepared, &ctx, credential).is_err());
@@ -676,7 +702,11 @@ async fn prepared_phase_r() {
             })
             .count()
     };
-    for mode in [PreparedFinality::Withheld, PreparedFinality::Mismatched] {
+    for mode in [
+        PreparedFinality::Withheld,
+        PreparedFinality::Mismatched,
+        PreparedFinality::ReplacedMember,
+    ] {
         pools.prepared.set(mode);
         for _ in 0..2 {
             let asked = pools.prepared.requests().len();
@@ -698,9 +728,14 @@ async fn prepared_phase_r() {
                 let fence = request.rollback.write_fence;
                 assert_eq!(fence, swept, "{request:?}");
                 assert!((fenced.op_fence..=swept).contains(&fence), "{request:?}");
-                // Withheld returns no finality; Mismatched returns the
-                // deliberately wrong receipt for this exact request.
-                let expected = (mode == PreparedFinality::Mismatched).then_some(false);
+                // The replacement receipt echoes the same rollback authority but
+                // does not prove finality for the admitted member.
+                let expected = match mode {
+                    PreparedFinality::Withheld => None,
+                    PreparedFinality::Mismatched => Some(false),
+                    PreparedFinality::ReplacedMember => Some(true),
+                    PreparedFinality::Final => unreachable!(),
+                };
                 assert_eq!(request.answered_matching, expected, "{request:?}");
             }
             let row = majority("sandboxes", doc! {"_id": id.as_str()}).await;
@@ -944,9 +979,15 @@ async fn prepared_phase_r() {
     assert_eq!(pools.prepared.requests().len(), requests.len());
     // Exactly one provider answer proved this request's Claim final, and it
     // came from the permitted cleanup, never from the earlier sweeps.
+    assert!(requests.iter().any(|request| {
+        request.mode == PreparedFinality::ReplacedMember && request.answered_matching == Some(true)
+    }));
     let proved: Vec<_> = requests
         .iter()
-        .filter(|request| request.answered_matching == Some(true))
+        .filter(|request| {
+            request.mode != PreparedFinality::ReplacedMember
+                && request.answered_matching == Some(true)
+        })
         .collect();
     assert_eq!(proved.len(), 1, "{requests:?}");
     assert_eq!(proved[0].mode, PreparedFinality::Final, "{requests:?}");

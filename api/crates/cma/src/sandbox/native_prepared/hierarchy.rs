@@ -1,14 +1,16 @@
 //! Stable runtime request identities survive transfer to the owned hierarchy.
 
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use crate::sandbox::worker::fenced_timeout::OperationContext;
+use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+    prepared_adoption_matches, prepared_only_child, prepared_resources_match,
+    prepared_runtime_matches, PreparedAdoption, PreparedResources, PreparedWorkspace,
+};
 use cma_sandbox_ops::worker::prepared_create_rules::{
-    prepared_adoption, prepared_create_receipt, prepared_runtime, prepared_session_authority,
-    prepared_workspace_receipt, PreparedAdoption, PreparedReceipt, PreparedRuntime,
-    PreparedWorkspaceIdentity, PreparedWorkspaceReceipt,
+    prepared_session_authority, prepared_workspace_receipt, PreparedWorkspaceIdentity,
+    PreparedWorkspaceReceipt,
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
+use layer2_core::sandbox::{Sandbox, WarmSandbox, WarmSandboxState};
 use layer3_adapter::codex::{render_agent_home, render_launch, CodexConfig};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, AgentResourcePlan, CredentialPlan, MutationProvenance,
@@ -40,23 +42,29 @@ pub(in crate::sandbox) fn verify_prepared_create_receipt(
         expected.worktree.workspace, expected.worktree.name
     );
     let home = format!("/home/cma/.cma/agents/{}/home", expected.agent_id.as_str());
-    if !prepared_create_receipt(PreparedReceipt {
-        fence: response.authority_fence,
-        expected_fence: request.authority_fence,
-        operation: &response.receipt.rt_op_id,
-        expected_operation: &request.request.rt_op_id,
-        agent_matches: actual.agent_id == expected.agent_id,
-        commit: &actual.base_commit,
-        expected_commit: &expected.base,
-        worktree: &actual.worktree_path,
-        expected_worktree: &path,
-        branch: &actual.branch,
-        expected_branch: retained_branch,
-        home: &actual.home,
-        expected_home: &home,
-        conversation_matches: response.receipt.conversation_id == request.request.conversation_id,
-        output_present: !response.receipt.output_stream_id.is_nil(),
-    }) {
+    if !prepared_resources_match(
+        PreparedResources {
+            fence: request.authority_fence,
+            operation: &request.request.rt_op_id,
+            agent: expected.agent_id.as_str(),
+            conversation: request.request.conversation_id.0.as_ref(),
+            commit: &expected.base,
+            worktree: &path,
+            branch: retained_branch,
+            home: &home,
+        },
+        PreparedResources {
+            fence: response.authority_fence,
+            operation: &response.receipt.rt_op_id,
+            agent: actual.agent_id.as_str(),
+            conversation: response.receipt.conversation_id.0.as_ref(),
+            commit: &actual.base_commit,
+            worktree: &actual.worktree_path,
+            branch: &actual.branch,
+            home: &actual.home,
+        },
+        response.receipt.output_stream_id.as_u128(),
+    ) {
         return Err(rejected(
             "prepared receipt does not match the admitted Agent resources",
         ));
@@ -71,41 +79,39 @@ pub(in crate::sandbox) fn prepared_create_request(
     credential: CredentialPlan,
 ) -> layer3_adapter::Result<PrepareAgentResourcesRequest> {
     let invalid = || rejected("prepared adoption requires the admitted hierarchy and runtime");
-    if !prepared_adoption(PreparedAdoption {
-        prepared_claim_execution: ctx.resource == OperationResource::Sandbox
-            && ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
-            && ctx.lease.phase == OpExecPhase::Executing,
-        provisioning: parent.status == SandboxStatus::Provisioning,
-        claimed: prepared.state == WarmSandboxState::Claimed,
+    if !prepared_adoption_matches(PreparedAdoption {
+        resource: &ctx.resource,
+        kind: ctx.lease.op_kind,
+        phase: ctx.lease.phase,
+        status: parent.status,
+        reservation_claimed: prepared.state == WarmSandboxState::Claimed,
         sandbox: parent.id.as_str(),
         target: ctx.sandbox_id.as_str(),
         reservation: prepared.id.as_str(),
-        home_matches: prepared.home == parent.lifecycle.home,
         installed: prepared.installed_request_sha256.as_deref(),
         admitted_installation: parent.work.prepared_installation_digest.as_deref(),
         credential_generation: credential.custody_generation,
-    }) {
+    }) || prepared.home != parent.lifecycle.home
+    {
         return Err(invalid());
     }
     super::validate_plan(prepared)?;
-    let [workspace] = prepared.workspaces.as_slice() else {
-        return Err(invalid());
-    };
-    let [agent] = workspace.agents.as_slice() else {
-        return Err(invalid());
-    };
+    let workspace = prepared_only_child(&prepared.workspaces).ok_or_else(invalid)?;
+    let agent = prepared_only_child(&workspace.agents).ok_or_else(invalid)?;
     let conversation = agent.conversation_id.as_ref().ok_or_else(invalid)?;
     let runtime = parent.runtime.as_ref().ok_or_else(invalid)?;
     let retained = prepared.runtime.as_ref().ok_or_else(invalid)?;
-    if !prepared_runtime(PreparedRuntime {
-        workspace_ready: workspace.is_ready(),
-        generation: runtime.provision_generation,
-        retained_generation: retained.provision_generation,
-        admitted_generation: ctx.runtime_generation,
-        runtime_matches: runtime.runtime_id == retained.runtime_id,
-        version_matches: runtime.runtime_version == retained.runtime_version,
-        boot_matches: runtime.boot_id == retained.boot_id,
-    }) {
+    if !prepared_runtime_matches(
+        PreparedWorkspace {
+            commit: workspace.resolved_commit.as_deref(),
+            setup_ready: workspace.setup_ready,
+            skills_present: agent.skills.is_some(),
+            conversation: Some(conversation.as_str()),
+        },
+        ctx.runtime_generation,
+        super::super::worker::native_create::prepared_binding(retained),
+        super::super::worker::native_create::prepared_binding(runtime),
+    ) {
         return Err(invalid());
     }
     let boot_id = runtime

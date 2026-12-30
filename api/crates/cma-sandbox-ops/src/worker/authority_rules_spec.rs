@@ -1,9 +1,4 @@
 verus! {
-pub open spec fn prepared_rollback_rule(f: PreparedRollbackFacts, result: bool) -> bool {
-    result == (f.prepared_operation && f.admitted_sandbox@ == f.parent_sandbox@ && f.admitted_allocation@ == f.derived_allocation@
-        && f.observed_claim_uid@ == f.admitted_claim_uid@ && f.observed_claim_revision@ == f.admitted_claim_revision@
-        && f.claim_generation == f.admitted_generation && f.binding_generation == Some(f.admitted_generation) && f.boot_bound)
-}
 pub open spec fn prepared_member_rule(origin_uid: &str, claim_uid: &str, origin_name: &str, claim_name: &str, origin_member: Option<&str>, assigned: &str, result: bool) -> bool {
     result == (origin_uid@ == claim_uid@ && origin_name@ == claim_name@ && origin_member.is_some() && origin_member.unwrap()@ == assigned@)
 }

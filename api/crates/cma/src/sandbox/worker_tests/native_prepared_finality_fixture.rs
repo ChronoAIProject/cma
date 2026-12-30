@@ -13,6 +13,8 @@ pub(in crate::sandbox::worker_tests) enum PreparedFinality {
     Withheld,
     /// A finality answer for a different write fence.
     Mismatched,
+    /// The exact write fence with a same-name replacement in the returned inventory.
+    ReplacedMember,
     /// Checkpoint the exact Claim and member, then prove compute gone.
     Final,
 }
@@ -72,7 +74,7 @@ impl PreparedClaimFixture {
         journal: &dyn PreparedClaimRollbackJournal,
     ) -> layer3_adapter::Result<Option<CreateAllocationFinality>> {
         let target = rollback.native_claim.as_deref().unwrap();
-        let checkpoint = NativePoolCleanup {
+        let mut checkpoint = NativePoolCleanup {
             request: target.request.clone(),
             claim: target.recorded.clone(),
             members: vec![member.clone()],
@@ -84,6 +86,19 @@ impl PreparedClaimFixture {
                 other.write_fence += 1;
                 Ok(Some(CreateAllocationFinality::fixture_claim_absent(
                     other, checkpoint,
+                )))
+            }
+            PreparedFinality::ReplacedMember => {
+                checkpoint.members[0].uid.push_str("-other");
+                let prior = journal.prepared_cleanup(rollback).await?;
+                if prior.as_ref() != Some(&checkpoint) {
+                    journal
+                        .checkpoint_prepared_cleanup(rollback, prior.as_ref(), &checkpoint)
+                        .await?;
+                }
+                Ok(Some(CreateAllocationFinality::fixture_claim_absent(
+                    rollback.clone(),
+                    checkpoint,
                 )))
             }
             PreparedFinality::Final => {

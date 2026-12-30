@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -197,3 +197,2 @@
+         && facts.sandbox == facts.target
+-        && facts.sandbox == facts.reservation
+         && facts.credential_generation == Some(1)

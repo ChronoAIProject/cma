@@ -4,6 +4,18 @@
     {
       "caller": "cma_sandbox_ops",
       "caller_kind": "lib",
+      "alias": "cma_operation_runner",
+      "package": "cma-operation-runner",
+      "version": "0.1.0",
+      "library": "cma_operation_runner",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_sandbox_ops",
+      "caller_kind": "lib",
       "alias": "cma_sandbox_domain",
       "package": "cma-sandbox-domain",
       "version": "0.1.0",

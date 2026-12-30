@@ -4,35 +4,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("authority_rules_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct PreparedRollbackFacts<'a> {
-    pub prepared_operation: bool,
-    pub admitted_sandbox: &'a str,
-    pub parent_sandbox: &'a str,
-    pub admitted_allocation: &'a str,
-    pub derived_allocation: &'a str,
-    pub observed_claim_uid: &'a str,
-    pub admitted_claim_uid: &'a str,
-    pub observed_claim_revision: &'a str,
-    pub admitted_claim_revision: &'a str,
-    pub claim_generation: u64,
-    pub admitted_generation: u64,
-    pub binding_generation: Option<u64>,
-    pub boot_bound: bool,
-}
-
-// Rule — A prepared rollback request addresses only the admitted operation, allocation, exact Claim UID/version and bound runtime generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_rollback_rule(facts, result)))]
-pub fn prepared_rollback(facts: PreparedRollbackFacts<'_>) -> bool {
-    facts.prepared_operation
-        && facts.admitted_sandbox == facts.parent_sandbox
-        && facts.admitted_allocation == facts.derived_allocation
-        && facts.observed_claim_uid == facts.admitted_claim_uid
-        && facts.observed_claim_revision == facts.admitted_claim_revision
-        && facts.claim_generation == facts.admitted_generation
-        && facts.binding_generation == Some(facts.admitted_generation)
-        && facts.boot_bound
-}
+pub use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+    prepared_rollback_matches as prepared_rollback, PreparedRollbackBinding, PreparedRollbackTarget,
+};
 
 // Rule — The original member is selected only from a Home whose recorded native origin names the exact assigned Claim and member.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_member_rule(origin_uid, claim_uid, origin_name, claim_name, origin_member, assigned, result)))]

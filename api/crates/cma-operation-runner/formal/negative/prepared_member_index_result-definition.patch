@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -111,3 +111,3 @@
+     match result {
+-        Some(index) => prepared_member_at(target, members@, index as int)
++        Some(index) => index < members@.len()
+             && forall|i: int| 0 <= i < index ==> !prepared_member_at(target, members@, i),

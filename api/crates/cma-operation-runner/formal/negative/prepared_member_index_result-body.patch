@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -238,3 +238,3 @@
+         let member = members[index];
+-        if member.0 == target.0 && member.1 == target.1 {
++        if member.0 == target.0 {
+             return Some(index);

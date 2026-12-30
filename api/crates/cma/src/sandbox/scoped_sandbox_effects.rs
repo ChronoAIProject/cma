@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cma_operation_runner::fenced_timeout::create_prepared::publish_prepared;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
@@ -124,21 +125,19 @@ impl RetainedSandboxEffects {
             (MajorOpKind::ClaimPreparedSandbox, RetainedReceipt::PreparedCreate(receipt)) => {
                 let prepared =
                     AgentWorker::prepared_ready_targets(&receipt, ctx.runtime_generation);
-                let result =
-                    constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at)).await;
-                if matches!(
-                    &result,
-                    Ok(Confirmed::Applied(()) | Confirmed::Replayed(()))
-                ) {
-                    if let Some(worker) = agent_worker {
-                        worker
-                            .attach_prepared_ready(store, &ctx.sandbox_id, &prepared)
-                            .await;
-                    } else {
-                        store.notify_prepared_agent_command_ready(&ctx.sandbox_id);
-                    }
-                }
-                result
+                publish_prepared(
+                    constructed(|| store.commit_prepared_create(ctx, custody, *receipt, &at)),
+                    async || {
+                        if let Some(worker) = agent_worker {
+                            worker
+                                .attach_prepared_ready(store, &ctx.sandbox_id, &prepared)
+                                .await;
+                        } else {
+                            store.notify_prepared_agent_command_ready(&ctx.sandbox_id);
+                        }
+                    },
+                )
+                .await
             }
             (MajorOpKind::PauseSandbox, RetainedReceipt::Pause(receipt)) => {
                 let worker = self.worker()?;

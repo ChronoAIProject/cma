@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -29,3 +29,3 @@
+         && prepared_binding_coordinates(expected.runtime) == prepared_binding_coordinates(observed.runtime)
+-        && prepared_binding_time(expected.runtime) == prepared_binding_time(observed.runtime))
++        && (prepared_binding_time(expected.runtime) == prepared_binding_time(observed.runtime) || result))
+ }

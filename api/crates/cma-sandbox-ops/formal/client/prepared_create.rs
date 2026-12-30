@@ -1,64 +1,6 @@
 use cma_sandbox_ops::worker::prepared_create_rules::*;
 
 verus! {
-pub fn check_prepared_adoption_rule(facts: PreparedAdoption<'_>) {
-    let ghost original = facts.sandbox;
-    let ghost target = facts.target;
-    let ghost generation = facts.credential_generation;
-    let admitted = prepared_adoption(facts);
-    assert(admitted ==> original@ == target@ && generation == Some(1));
-    let admitted = prepared_adoption(PreparedAdoption {
-        prepared_claim_execution: true, provisioning: true, claimed: true,
-        sandbox: "s", target: "s", reservation: "s", home_matches: true,
-        installed: Some("digest"), admitted_installation: Some("digest"), credential_generation: Some(1),
-    });
-    assert(admitted);
-    let refused = prepared_adoption(PreparedAdoption {
-        prepared_claim_execution: true, provisioning: true, claimed: true,
-        sandbox: "s", target: "s", reservation: "other", home_matches: true,
-        installed: Some("digest"), admitted_installation: Some("digest"), credential_generation: Some(1),
-    });
-    assert(!refused); // checks prepared_adoption_rule with check_prepared_adoption_rule in prepared_create::prepared_adoption_rule
-}
-pub fn check_prepared_create_receipt_rule(facts: PreparedReceipt<'_>) {
-    let ghost fence = facts.fence;
-    let ghost admitted = facts.expected_fence;
-    let ghost branch = facts.branch;
-    let ghost retained_branch = facts.expected_branch;
-    let receipt = prepared_create_receipt(facts);
-    assert(receipt ==> fence == admitted && branch@ == retained_branch@);
-    let accepted = prepared_create_receipt(PreparedReceipt {
-        fence: 2, expected_fence: 2, operation: "op", expected_operation: "op", agent_matches: true,
-        commit: "commit", expected_commit: "commit", worktree: "wt", expected_worktree: "wt",
-        branch: "branch", expected_branch: "branch", home: "home", expected_home: "home",
-        conversation_matches: true, output_present: true,
-    });
-    assert(accepted);
-    let refused = prepared_create_receipt(PreparedReceipt {
-        fence: 2, expected_fence: 2, operation: "op", expected_operation: "op", agent_matches: true,
-        commit: "commit", expected_commit: "commit", worktree: "wt", expected_worktree: "wt",
-        branch: "other", expected_branch: "branch", home: "home", expected_home: "home",
-        conversation_matches: true, output_present: true,
-    });
-    assert(!refused); // checks prepared_create_receipt_rule with check_prepared_create_receipt_rule in prepared_create::prepared_create_receipt_rule
-}
-pub fn check_prepared_runtime_rule(facts: PreparedRuntime) {
-    let ghost generation = facts.generation;
-    let ghost retained = facts.retained_generation;
-    let ghost admitted = facts.admitted_generation;
-    let result = prepared_runtime(facts);
-    assert(result ==> generation == Some(admitted) && retained == generation);
-    let result = prepared_runtime(PreparedRuntime {
-        workspace_ready: true, generation: Some(7), retained_generation: Some(7), admitted_generation: 7,
-        runtime_matches: true, version_matches: true, boot_matches: true,
-    });
-    assert(result);
-    let result = prepared_runtime(PreparedRuntime {
-        workspace_ready: true, generation: Some(7), retained_generation: Some(7), admitted_generation: 7,
-        runtime_matches: true, version_matches: true, boot_matches: false,
-    });
-    assert(!result); // checks prepared_runtime_rule with check_prepared_runtime_rule in prepared_create::prepared_runtime_rule
-}
 pub fn check_prepared_workspace_receipt_rule(facts: PreparedWorkspaceReceipt<'_>) {
     let ghost path = facts.path;
     let ghost source = facts.source_commit;

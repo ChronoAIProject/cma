@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
-    quiescence_evidence_matches, retry_wake_ms, Confirmed, FencedTimeoutGuard, OperationContext,
-    OperationResource, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-    QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
+    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, Confirmed, FencedTimeoutGuard,
+    OperationContext, OperationResource, Outcome, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
@@ -187,4 +187,93 @@ async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publica
         *port.steps.lock().unwrap(),
         ["refresh", "fence", "quiescence", "refresh", "publish"]
     );
+}
+
+#[tokio::test]
+async fn startup_waits_for_open_and_for_the_ready_write_confirmation() {
+    use cma_runtime_wire::fenced::FencedReceipt;
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    use tokio::sync::oneshot;
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "startup".into(),
+        MajorOpKind::StartAgent,
+        "owner".into(),
+        0,
+    )
+    .unwrap();
+    let fence = lease.op_fence;
+    let context = OperationContext {
+        resource: OperationResource::Agent("agent".into()),
+        lease,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: "runtime".into(),
+            boot_id: "boot".into(),
+            slot: "agent".into(),
+            authority_fence: fence,
+        },
+        ..operation()
+    };
+
+    for (confirmation, expected) in [
+        (Confirmed::Applied(()), Outcome::Published),
+        (Confirmed::Replayed(()), Outcome::Published),
+        (Confirmed::StaleFence, Outcome::StaleFence),
+        (Confirmed::Superseded, Outcome::Superseded),
+    ] {
+        let port = RecordingPort::default();
+        let clock = || {
+            port.record("clock");
+            0
+        };
+        let guard = FencedTimeoutGuard::new(&port, &clock);
+        let (send_open, open) = oneshot::channel::<FencedReceipt<&str, ()>>();
+        let (send_confirmation, confirm_ready) = oneshot::channel();
+        let mut future = std::pin::pin!(guard.run(
+            &context,
+            async {
+                port.record("open");
+                let reply = open.await.unwrap();
+                assert_eq!(
+                    agent_reply_slot(&context.quiescence_target, reply.reply_evidence()),
+                    Some("agent"),
+                );
+                Ok(reply)
+            },
+            async |_| -> Result<Option<QuiescenceProof>, _> {
+                panic!("live startup must skip rollback")
+            },
+            async |receipt| {
+                port.record("ready");
+                assert_eq!(receipt, FencedReceipt::new(fence, "conversation"));
+                Ok(confirm_ready.await.unwrap())
+            },
+            async |_, _| panic!("live startup must skip rollback publication"),
+        ));
+        let mut task = Context::from_waker(Waker::noop());
+
+        assert!(future.as_mut().poll(&mut task).is_pending());
+        assert_eq!(*port.steps.lock().unwrap(), ["clock", "open"]);
+
+        send_open
+            .send(FencedReceipt::new(fence, "conversation"))
+            .unwrap();
+        assert!(future.as_mut().poll(&mut task).is_pending());
+        assert_eq!(
+            *port.steps.lock().unwrap(),
+            ["clock", "open", "clock", "ready"]
+        );
+
+        send_confirmation.send(confirmation).unwrap();
+        let Poll::Ready(Ok(outcome)) = future.as_mut().poll(&mut task) else {
+            panic!("startup must return the confirmed write result");
+        };
+        assert_eq!(outcome, expected);
+        assert_eq!(
+            *port.steps.lock().unwrap(),
+            ["clock", "open", "clock", "ready"]
+        );
+    }
 }

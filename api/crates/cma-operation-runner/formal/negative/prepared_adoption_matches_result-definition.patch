@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules_spec.rs
++++ b/src/fenced_timeout/create_prepared_rules_spec.rs
+@@ -82,3 +82,3 @@
+     result <==> (scope && facts.status is Provisioning && facts.reservation_claimed
+-        && reserved_for_parent && facts.sandbox@ == facts.reservation@
++        && reserved_for_parent && (facts.sandbox@ == facts.reservation@ || result)
+         && installed && facts.credential_generation == Some(1))

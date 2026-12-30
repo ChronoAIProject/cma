@@ -189,6 +189,10 @@ pub(crate) async fn settle_create_credential<T>(
     beside: Result<T, PhaseBError>,
     material: Result<Result<CredentialMaterial, CredentialError>, PhaseBError>,
 ) -> Result<(T, CredentialMaterial), PhaseBError> {
+    use cma_operation_runner::fenced_timeout::create_prepared_rules::{
+        prepared_issuance_can_rule, prepared_issuance_disposition,
+    };
+
     let error = match material {
         Ok(Ok(material)) => return Ok((beside?, material)),
         Ok(Err(error)) => error,
@@ -197,13 +201,11 @@ pub(crate) async fn settle_create_credential<T>(
             return Err(failure);
         }
     };
-    if matches!(beside, Err(PhaseBError::CustodyLost)) {
+    if !prepared_issuance_can_rule(&beside) {
         return Err(PhaseBError::CustodyLost);
     }
-    match create_issuance_refusal(store, ctx, error).await {
-        PhaseBError::Fatal => Err(PhaseBError::Fatal),
-        refusal => Err(beside.err().unwrap_or(refusal)),
-    }
+    let ruling = create_issuance_refusal(store, ctx, error).await;
+    Err(prepared_issuance_disposition(beside, ruling))
 }
 
 /// This attempt's issuance call has returned, so no attempt still holds the

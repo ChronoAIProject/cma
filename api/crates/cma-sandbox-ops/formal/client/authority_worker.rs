@@ -1,28 +1,6 @@
 use cma_sandbox_ops::worker::authority_rules::*;
 
 verus! {
-pub fn check_prepared_rollback_rule(facts: PreparedRollbackFacts<'_>) {
-    let ghost observed = facts.observed_claim_revision;
-    let ghost admitted = facts.admitted_claim_revision;
-    let allowed = prepared_rollback(facts);
-    assert(allowed ==> observed@ == admitted@); // checks prepared_rollback_rule with check_prepared_rollback_rule in authority_worker::prepared_rollback_rule
-    let allowed = prepared_rollback(PreparedRollbackFacts {
-        prepared_operation: true, admitted_sandbox: "s", parent_sandbox: "s",
-        admitted_allocation: "allocation", derived_allocation: "allocation",
-        observed_claim_uid: "uid", admitted_claim_uid: "uid",
-        observed_claim_revision: "v1", admitted_claim_revision: "v1",
-        claim_generation: 7, admitted_generation: 7, binding_generation: Some(7), boot_bound: true,
-    });
-    assert(allowed);
-    let refused = prepared_rollback(PreparedRollbackFacts {
-        prepared_operation: true, admitted_sandbox: "s", parent_sandbox: "s",
-        admitted_allocation: "allocation", derived_allocation: "allocation",
-        observed_claim_uid: "uid", admitted_claim_uid: "uid",
-        observed_claim_revision: "v2", admitted_claim_revision: "v1",
-        claim_generation: 7, admitted_generation: 7, binding_generation: Some(7), boot_bound: true,
-    });
-    assert(!refused);
-}
 pub fn check_prepared_member_rule(origin_member: Option<&str>, assigned: &str) {
     let result = prepared_member("uid", "uid", "claim", "claim", origin_member, assigned);
     assert(result ==> origin_member.is_some() && origin_member.unwrap()@ == assigned@);
