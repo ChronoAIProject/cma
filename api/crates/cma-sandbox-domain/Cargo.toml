@@ -36,6 +36,34 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Describe exact startup discovery scope and retained Agent work."
+items = [
+    "store::agent_work_discovery",
+    "store::agent_work_discovery::AgentWorkDiscovery",
+    "store::agent_work_discovery::AgentWorkDiscovery::new",
+    "store::agent_work_discovery::AgentWorkDiscovery::receiver_holds",
+    "store::agent_work_discovery::AgentWorkDiscovery::startup",
+    "store::agent_work_discovery::AgentWorkDiscovery::acquisition_cooldowns",
+    "store::agent_work_discovery::StartupWorkFilter",
+    "store::agent_work_discovery::StartupWorkFilter::All",
+    "store::agent_work_discovery::StartupWorkFilter::Exclude",
+    "store::agent_work_discovery::StartupWorkFilter::Probe",
+    "store::agent_work_discovery::StartupWorkFilter::can_hold",
+    "store::agent_work_discovery::StartupWorkFilter::includes",
+    "store::agent_work_discovery::PendingAgentWork",
+    "store::agent_work_discovery::PendingAgentWork::from_agent",
+    "store::agent_work_discovery::PendingAgentWork::status",
+    "store::agent_work_discovery::PendingAgentWork::operation",
+    "store::agent_work_discovery::PendingAgentWork::skill",
+    "store::agent_work_discovery::PendingAgentWork::first_message",
+    "store::agent_work_discovery::PendingAgentWork::ready_at",
+    "store::agent_work_discovery::PendingAgentWork::attempts",
+    "store::agent_work_discovery::PendingAgentWork::next_fence",
+    "store::agent_work_discovery::PendingAgentWork::control_revision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Retain the first failure in each request and emit bounded dependency diagnostics."
 items = [
     "dependency_diagnostics",

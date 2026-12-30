@@ -1,6 +1,7 @@
-use crate::ids::{AgentId, SandboxId};
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus};
+use crate::agent::Agent;
+use crate::lease::{MajorOpKind, OpExecPhase};
+use crate::status::AgentStatus;
+use cma_types::{AgentId, SandboxId};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default)]

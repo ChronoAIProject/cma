@@ -9,8 +9,9 @@ use std::time::{Duration, SystemTime};
 
 use super::{AgentWorkClaimError, Page, PageRequest, SandboxStoreError};
 
-mod discovery;
-pub use discovery::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
+pub use cma_sandbox_domain::store::agent_work_discovery::{
+    AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter,
+};
 
 #[derive(Debug, Clone)]
 pub struct VersionedWorktree {
