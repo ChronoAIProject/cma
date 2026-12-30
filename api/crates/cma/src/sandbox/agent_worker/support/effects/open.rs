@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_pin, startup_notice_action, startup_notice_reply_matches,
-    startup_open_ready_from_response, StartupNoticeAction, StartupOpenPinRefusal,
+    startup_open_ready_from_response, startup_open_route, StartupNoticeAction,
+    StartupOpenPinRefusal, StartupOpenRoute,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
@@ -245,10 +246,11 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Superseded);
         }
         let adapter = worker.dependencies.adapter.as_ref();
-        let own_credentials = startup.sandbox.profile.content.model_access
-            == layer2_core::profiles::ModelAccess::OwnCredentials;
-        let direct_reply = if !own_credentials && self.context.lease.phase == OpExecPhase::Executing
-        {
+        let route = startup_open_route(
+            startup.sandbox.profile.content.model_access,
+            self.context.lease.phase,
+        );
+        let direct_reply = if matches!(route, StartupOpenRoute::TryDirect) {
             self.try_direct_open(
                 worker,
                 (startup, boot_id.as_str()),
@@ -274,7 +276,7 @@ impl AgentOperationClaim {
                 return Err(AgentOpenError::Superseded);
             }
             let opening = open_agent_once(adapter, &runtime, &request, options);
-            if own_credentials {
+            if matches!(route, StartupOpenRoute::InspectWithNotice) {
                 let notice = ReadOpenAgentNoticeRequest::new_v4(
                     *authority_fence,
                     ReadOpenAgentNoticePayload {

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -20,3 +20,2 @@
+     &&& (access is ChronoaiManaged && phase is Executing ==> route is TryDirect)
+-    &&& (access is ChronoaiManaged && phase is FencingRollback ==> route is Inspect)
+ }

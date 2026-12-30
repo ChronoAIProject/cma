@@ -37,6 +37,7 @@ use cma_runtime_wire::wire::v4::{
 };
 use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::profiles::sandbox::ModelAccess;
 use cma_types::AgentId;
 
 #[cfg(verus_keep_ghost)]
@@ -62,6 +63,25 @@ pub fn agent_reply_slot<'a, T>(
             ..
         } if observed == *authority_fence => Some(slot.as_str()),
         _ => None,
+    }
+}
+
+/// The routes that can run the original Open request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupOpenRoute {
+    TryDirect,
+    Inspect,
+    InspectWithNotice,
+}
+
+/// Rule — Only managed execution can try direct Open. Owner credentials inspect and poll for sign-in.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_route_result(access, phase, result)))]
+pub fn startup_open_route(access: ModelAccess, phase: OpExecPhase) -> StartupOpenRoute {
+    match (access, phase) {
+        (ModelAccess::ChronoaiManaged, OpExecPhase::Executing) => StartupOpenRoute::TryDirect,
+        (ModelAccess::ChronoaiManaged, OpExecPhase::FencingRollback) => StartupOpenRoute::Inspect,
+        (ModelAccess::OwnCredentials, _) => StartupOpenRoute::InspectWithNotice,
     }
 }
 
