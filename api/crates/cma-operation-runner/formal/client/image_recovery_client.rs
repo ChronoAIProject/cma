@@ -16,8 +16,8 @@ pub fn check_image_recovery(outcome: Result<Option<(u64, u64)>, PhaseBError<u32,
         <==> (original matches Err(PhaseBError::Fatal))
             || (original matches Err(PhaseBError::CreateCredentialExpiry)));
 
-    let present = classify_image_recovery::<_, u32, u64>(Ok(Some((19_u64, 43_u64))));
-    assert(present == Ok(Some((19, 43))));
+    let empty = classify_image_recovery::<u64, u32, u64>(Ok(None));
+    assert(empty == Ok(None));
     let waiting = classify_image_recovery::<u64, u32, _>(Err(PhaseBError::RetryNativeHomeAt {
         ready_at: 29_u64,
         class: None,

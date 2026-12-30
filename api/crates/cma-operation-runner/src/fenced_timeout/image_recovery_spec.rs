@@ -13,6 +13,7 @@ pub open spec fn image_recovery_result<Evidence, Delay, Wake>(
     &&& (*result == Err(ImageRecoveryFailure::ProviderFinalityMissing)
         <==> (*observed matches Err(PhaseBError::Fatal))
             || (*observed matches Err(PhaseBError::CreateCredentialExpiry)))
+    &&& ((*result matches Ok(Some(_))) <==> (*observed matches Ok(Some(_))))
     &&& (*result matches Ok(Some(evidence)) ==> *observed == Ok(Some(evidence)))
 }
 
