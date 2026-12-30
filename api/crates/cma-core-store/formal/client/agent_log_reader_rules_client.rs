@@ -447,4 +447,43 @@ pub fn check_prepared_active_proof_disposition(evidence: Option<bool>) {
     assert(((action is Retain) ==> evidence == Some(true)) && absent is Publish && matching is Retain && mismatch is Conflict); // checks prepared_active_proof_disposition with agent_log_reader_rules_client::check_prepared_active_proof_disposition in agent_log_strand_c::prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence
 }
 
+pub fn check_agent_log_gate_admission(selected: bool, fence: i64) {
+    let result = gate_admission(selected, fence);
+    let open = gate_admission(true, 0);
+    let full = gate_admission(true, i64::MAX);
+    let closed = gate_admission(false, i64::MAX);
+    assert(((result is Fence) ==> selected && fence < i64::MAX) && open is Fence && full is Exhausted && closed is Closed); // checks agent_log_gate_admission with agent_log_reader_rules_client::check_agent_log_gate_admission in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+}
+
+pub fn check_agent_log_gate_successor(expected: i64) {
+    let result = gate_successor_revision(expected);
+    let first = gate_successor_revision(0);
+    let last = gate_successor_revision(i64::MAX - 1);
+    let existing = gate_successor_revision(-1);
+    let exhausted = gate_successor_revision(i64::MAX);
+    assert((result matches Some(revision) ==> revision > 0 && revision as int == expected as int + 1) && first == Some(1) && last == Some(i64::MAX) && existing is None && exhausted is None); // checks agent_log_gate_successor with agent_log_reader_rules_client::check_agent_log_gate_successor in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+}
+
+pub fn check_agent_log_gate_policy_guard(observed: i64, expected: i64, seed: &str, requested: &str) {
+    proof! {
+        reveal_strlit("");
+        reveal_strlit("seed-a");
+        reveal_strlit("seed-b");
+    }
+    let result = gate_policy_matches(observed, expected, seed, requested);
+    let first = gate_policy_matches(0, 0, "", "seed-a");
+    let same = gate_policy_matches(3, 3, "seed-a", "seed-a");
+    let conflict = gate_policy_matches(3, 3, "seed-a", "seed-b");
+    let stale = gate_policy_matches(3, 2, "", "seed-a");
+    assert((result ==> observed == expected && (seed@ != ""@ ==> seed@ == requested@)) && first && same && !conflict && !stale); // checks agent_log_gate_policy_guard with agent_log_reader_rules_client::check_agent_log_gate_policy_guard in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+}
+
+pub fn check_agent_log_gate_write_result(matched: u64) {
+    let result = gate_write_matched(matched);
+    let one = gate_write_matched(1);
+    let absent = gate_write_matched(0);
+    let plural = gate_write_matched(2);
+    assert((result ==> matched == 1) && one && !absent && !plural); // checks agent_log_gate_write_result with agent_log_reader_rules_client::check_agent_log_gate_write_result in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
+}
+
 }

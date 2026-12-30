@@ -13,8 +13,12 @@ use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::is_duplicate_key;
 
 pub(in crate::store) use cma_core_store::agent_log_storage::AGENT_LOG_GATES as COLLECTION;
-use cma_core_store::agent_log_storage::{
-    fence_agent_log_gate, insert_agent_log_gate, replace_agent_log_gate,
+use cma_core_store::{
+    agent_log_reader_rules::{
+        gate_admission, gate_policy_matches, gate_successor_revision, gate_write_matched,
+        GateAdmission,
+    },
+    agent_log_storage::{fence_agent_log_gate, insert_agent_log_gate, replace_agent_log_gate},
 };
 #[path = "writer_gate_slots.rs"]
 pub(in crate::store) mod slots;
@@ -225,18 +229,20 @@ pub(in crate::store) async fn select_and_fence(
     let Some(gate) = read(database, name, session).await? else {
         return Ok(None);
     };
-    if !gate.policy.selects(
+    let selected = gate.policy.selects(
         agent.id.as_str(),
         agent.owner.as_str(),
         &super::digest::incarnation(agent),
-    ) {
-        return Ok(None);
-    }
-    if gate.admission_fence == i64::MAX {
-        return Err(SandboxStoreError::Unavailable(
-            "Agent log gate admission fence exhausted".into(),
-        )
-        .into());
+    );
+    match gate_admission(selected, gate.admission_fence) {
+        GateAdmission::Closed => return Ok(None),
+        GateAdmission::Exhausted => {
+            return Err(SandboxStoreError::Unavailable(
+                "Agent log gate admission fence exhausted".into(),
+            )
+            .into());
+        }
+        GateAdmission::Fence => {}
     }
     let result = fence_agent_log_gate(
         database,
@@ -247,7 +253,7 @@ pub(in crate::store) async fn select_and_fence(
     )
     .await
     .map_err(TransactionLogError::Driver)?;
-    if result.matched_count != 1 {
+    if !gate_write_matched(result.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(Some(GateProof {
@@ -266,17 +272,17 @@ pub(in crate::store) async fn replace(
     session: &mut ClientSession,
 ) -> Result<GateRecord, TransactionLogError> {
     policy.validate_for(name)?;
-    let revision = expected_revision
-        .checked_add(1)
-        .filter(|n| *n > 0)
-        .ok_or(SandboxStoreError::Conflict)?;
+    let revision = gate_successor_revision(expected_revision).ok_or(SandboxStoreError::Conflict)?;
     let current = read(database, name, session).await?;
-    if current.as_ref().map_or(0, |gate| gate.revision) != expected_revision {
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    if current.as_ref().is_some_and(|gate| {
-        !gate.policy.cohort_seed.is_empty() && gate.policy.cohort_seed != policy.cohort_seed
-    }) {
+    let (observed_revision, seed) = current.as_ref().map_or((0, ""), |gate| {
+        (gate.revision, gate.policy.cohort_seed.as_str())
+    });
+    if !gate_policy_matches(
+        observed_revision,
+        expected_revision,
+        seed,
+        &policy.cohort_seed,
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let next = GateRecord {
@@ -301,7 +307,7 @@ pub(in crate::store) async fn replace(
         )
         .await
         .map_err(TransactionLogError::Driver)?;
-        if result.matched_count != 1 {
+        if !gate_write_matched(result.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
     } else {

@@ -1,6 +1,6 @@
 --- a/src/agent_log_reader_rules_spec.rs
 +++ b/src/agent_log_reader_rules_spec.rs
-@@ -279,10 +279,10 @@
+@@ -279,11 +279,11 @@
  }
 
  pub open spec fn prepared_active_proof_disposition(existing_matches: Option<bool>,
@@ -9,10 +9,8 @@
 +    &&& (existing_matches is None) ==> (result is Publish)
      &&& (result is Conflict) == (existing_matches == Some(false))
 -    &&& (result is Retain) == (existing_matches == Some(true))
--}
--
--}
 +    &&& (result is Retain) ==> (existing_matches == Some(true))
-+}
-+
-+}
+ }
+
+ pub open spec fn agent_log_gate_admission(selected: bool, fence: i64, result: GateAdmission) -> bool {
+     &&& (result is Fence) == (selected && fence < i64::MAX)

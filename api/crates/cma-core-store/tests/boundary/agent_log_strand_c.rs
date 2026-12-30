@@ -690,3 +690,28 @@ fn prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence() {
         PreparedActiveProof::Conflict
     );
 }
+
+#[test]
+fn rollout_gate_preserves_admission_and_replacement_boundaries() {
+    use cma_core_store::agent_log_reader_rules::{
+        gate_admission, gate_policy_matches, gate_successor_revision, gate_write_matched,
+        GateAdmission,
+    };
+
+    assert_eq!(gate_admission(true, 0), GateAdmission::Fence);
+    assert_eq!(gate_admission(true, i64::MAX - 1), GateAdmission::Fence);
+    assert_eq!(gate_admission(true, i64::MAX), GateAdmission::Exhausted);
+    assert_eq!(gate_admission(false, i64::MAX), GateAdmission::Closed);
+    assert_eq!(gate_successor_revision(-1), None);
+    assert_eq!(gate_successor_revision(0), Some(1));
+    assert_eq!(gate_successor_revision(i64::MAX - 1), Some(i64::MAX));
+    assert_eq!(gate_successor_revision(i64::MAX), None);
+    assert!(gate_policy_matches(0, 0, "", "seed-a"));
+    assert!(gate_policy_matches(3, 3, "seed-a", "seed-a"));
+    assert!(!gate_policy_matches(3, 3, "seed-a", ""));
+    assert!(!gate_policy_matches(3, 3, "seed-a", "seed-b"));
+    assert!(!gate_policy_matches(3, 2, "", "seed-a"));
+    assert!(!gate_write_matched(0));
+    assert!(gate_write_matched(1));
+    assert!(!gate_write_matched(2));
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -609,3 +609,3 @@
+         GateAdmission::Closed
+-    } else if fence == i64::MAX {
++    } else if fence >= i64::MAX - 1 {
+         GateAdmission::Exhausted

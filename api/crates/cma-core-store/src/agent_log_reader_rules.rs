@@ -592,3 +592,45 @@ pub fn prepared_active_proof(existing_matches: Option<bool>) -> PreparedActivePr
         Some(false) => PreparedActiveProof::Conflict,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateAdmission {
+    Closed,
+    Exhausted,
+    Fence,
+}
+
+/// Only selected work advances the gate fence. A closed gate takes
+/// precedence over an exhausted fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_log_gate_admission(selected, fence, r)))]
+pub fn gate_admission(selected: bool, fence: i64) -> GateAdmission {
+    if !selected {
+        GateAdmission::Closed
+    } else if fence == i64::MAX {
+        GateAdmission::Exhausted
+    } else {
+        GateAdmission::Fence
+    }
+}
+
+/// A replacement advances the expected revision by one into the positive range.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_log_gate_successor(expected, r)))]
+pub fn gate_successor_revision(expected: i64) -> Option<i64> {
+    if expected < 0 {
+        return None;
+    }
+    expected.checked_add(1)
+}
+
+/// Once set, the cohort seed stays fixed across policy replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_log_gate_policy_guard(observed, expected, seed, requested, r)))]
+pub fn gate_policy_matches(observed: i64, expected: i64, seed: &str, requested: &str) -> bool {
+    observed == expected && (seed == "" || seed == requested)
+}
+
+/// Confirm one gate document matched, including a matched no-op replacement.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_log_gate_write_result(matched, r)))]
+pub fn gate_write_matched(matched: u64) -> bool {
+    matched == 1
+}

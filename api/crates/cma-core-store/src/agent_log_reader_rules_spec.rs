@@ -285,4 +285,26 @@ pub open spec fn prepared_active_proof_disposition(existing_matches: Option<bool
     &&& (result is Retain) == (existing_matches == Some(true))
 }
 
+pub open spec fn agent_log_gate_admission(selected: bool, fence: i64, result: GateAdmission) -> bool {
+    &&& (result is Fence) == (selected && fence < i64::MAX)
+    &&& (result is Closed) == !selected
+    &&& (result is Exhausted) == (selected && fence == i64::MAX)
+}
+
+pub open spec fn agent_log_gate_successor(expected: i64, result: Option<i64>) -> bool {
+    let next = expected as int + 1;
+    &&& (result is Some) == (0 < next <= i64::MAX)
+    &&& (result matches Some(revision) ==> revision as int == next)
+}
+
+pub open spec fn agent_log_gate_policy_guard(observed: i64, expected: i64, seed: &str,
+    requested: &str, result: bool) -> bool {
+    result == ((observed, if seed@ == ""@ { requested@ } else { seed@ })
+        == (expected, requested@))
+}
+
+pub open spec fn agent_log_gate_write_result(matched: u64, result: bool) -> bool {
+    result == (matched == 1)
+}
+
 }
