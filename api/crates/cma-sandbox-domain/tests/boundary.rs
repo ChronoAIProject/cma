@@ -537,3 +537,82 @@ fn quota_usage_retains_the_three_stored_counters() {
     assert_eq!(to_value(usage).unwrap(), wire);
     assert_eq!(from_value::<SandboxQuotaUsage>(wire).unwrap(), usage);
 }
+
+#[test]
+fn authorization_audit_projects_actual_capability_and_identity() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+
+    let share = json!({
+        "id": " share ",
+        "revision": 11,
+        "mode": "view",
+        "selector": {"kind": "sandbox", "sandbox_id": "sandbox"}
+    });
+    let retained = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 11,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:01:00Z",
+        "observations": [{
+            "capabilities": ["manage_sharing", "view_history", "manage_sharing"],
+            "basis": {
+                "kind": "organization",
+                "issuer": " issuer ",
+                "organization": " org ",
+                "role": "member",
+                "observed_at": "2026-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T00:01:00Z",
+                "share": share
+            }
+        }]
+    });
+    let validate = |row| {
+        from_value::<ResourceAuthorizationAudit>(row)
+            .unwrap()
+            .validate()
+    };
+    assert_eq!(validate(retained.clone()), Ok(()));
+    let mut wrong_capability = retained.clone();
+    wrong_capability["observations"][0]["capabilities"] = json!(["view_details", "manage_sharing"]);
+    assert_eq!(validate(wrong_capability), Err(InvalidResourceAudit));
+
+    let unicode_blank = json!("\t\u{2003}\u{00a0}\n");
+    for (path, wrong) in [
+        (&["issuer"][..], unicode_blank.clone()),
+        (&["organization"][..], unicode_blank.clone()),
+        (&["share", "id"][..], unicode_blank.clone()),
+        (&["share", "revision"][..], json!(12)),
+        (&["observed_at"][..], json!("invalid")),
+        (&["expires_at"][..], json!("2025-12-31T23:59:59Z")),
+    ] {
+        let mut invalid = retained.clone();
+        let mut field = &mut invalid["observations"][0]["basis"];
+        for name in path {
+            field = &mut field[*name];
+        }
+        *field = wrong;
+        assert_eq!(validate(invalid), Err(InvalidResourceAudit), "{path:?}");
+    }
+
+    for (mut basis, identity) in [
+        (
+            json!({"kind": "external_binding", "binding_id": " binding ", "generation": 1}),
+            "binding_id",
+        ),
+        (
+            json!({"kind": "share_recipient", "subject": " person ", "share": share}),
+            "subject",
+        ),
+    ] {
+        let mut row = retained.clone();
+        row["observations"][0]["basis"] = basis.clone();
+        assert_eq!(validate(row.clone()), Ok(()));
+        basis[identity] = unicode_blank.clone();
+        row["observations"][0]["basis"] = basis;
+        assert_eq!(validate(row), Err(InvalidResourceAudit), "{identity}");
+    }
+}
