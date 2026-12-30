@@ -433,3 +433,88 @@ fn setup_configuration_preserves_profile_and_managed_access_precedence() {
         Err(BotError::Invalid(reason)) if reason.contains("cpu_millis")
     ));
 }
+
+#[tokio::test]
+async fn setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles() {
+    use cma_gateway::bot_setup::default_configuration;
+    use layer2_core::{
+        profiles::{
+            store::{
+                AgentProfileStore, InMemoryProfileStore, SandboxProfileStore, WorkspaceProfileStore,
+            },
+            AgentProfile, ProfileCapacityBounds, SandboxProfile, WorkspaceProfile,
+        },
+        PlatformDefaults,
+    };
+
+    let defaults = PlatformDefaults::default();
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 500,
+        max_cpu_millis: 2000,
+        min_memory_mib: 1024,
+        max_memory_mib: 4096,
+    };
+    let store = InMemoryProfileStore::default();
+    assert!(matches!(
+        default_configuration(&defaults, &store, bounds).await,
+        Err(BotError::Unavailable)
+    ));
+
+    const NOW: &str = "2026-12-30T00:00:00Z";
+    let row = |id: &str, draft: Value| {
+        json!({"id": id, "owner":"owner", "name":"Fixture", "description":"",
+            "visibility":"private", "draft":draft, "draft_version":1,
+            "created_at":NOW, "updated_at":NOW})
+    };
+    let agent: AgentProfile = serde_json::from_value(row(defaults.agent_profile.id.as_str(), json!({
+        "model":"fixture", "thinking_effort":"medium", "permission_level":"guarded", "skills":[], "system_prompt":""
+    }))).unwrap();
+    store.create_agent_profile(agent.clone()).await.unwrap();
+    store
+        .publish_agent_profile(&agent.id, 1, NOW.into())
+        .await
+        .unwrap();
+    let workspace: WorkspaceProfile = serde_json::from_value(row(
+        defaults.workspace_profile.id.as_str(),
+        json!({
+            "location":{"type":"directory", "name":"work"}, "name":"Work", "setup_commands":[],
+            "agent_profiles":[&defaults.agent_profile]
+        }),
+    ))
+    .unwrap();
+    store
+        .create_workspace_profile(workspace.clone())
+        .await
+        .unwrap();
+    store
+        .publish_workspace_profile(&workspace.id, 1, NOW.into())
+        .await
+        .unwrap();
+    let sandbox: SandboxProfile = serde_json::from_value(row(defaults.sandbox_profile.id.as_str(), json!({
+        "cpu_millis":1000, "memory_mib":2048, "nyxid_services":[], "agent_provider":"codex",
+        "model_access":"chronoai_managed", "max_workspaces":1, "max_agents_per_workspace":1,
+        "workspace_profiles":[&defaults.workspace_profile], "software_install_commands":[], "environment_variables":[]
+    }))).unwrap();
+    store.create_sandbox_profile(sandbox.clone()).await.unwrap();
+    store
+        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds, &[])
+        .await
+        .unwrap();
+
+    let configured = default_configuration(&defaults, &store, bounds)
+        .await
+        .unwrap();
+    assert_eq!(configured.agent.model.as_deref(), Some("fixture"));
+    assert_eq!(configured.workspace.name, "Work");
+    assert_eq!(configured.sandbox.cpu_millis, 1000);
+    assert!(configured.workspace.agent_profiles.is_empty());
+    assert!(configured.sandbox.workspace_profiles.is_empty());
+    assert_eq!(configured.availability, Default::default());
+
+    let mut missing = defaults;
+    missing.workspace_profile.revision = 2;
+    assert!(matches!(
+        default_configuration(&missing, &store, bounds).await,
+        Err(BotError::Unavailable)
+    ));
+}

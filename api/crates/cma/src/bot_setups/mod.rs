@@ -1,7 +1,6 @@
 //! Production ports for the public, sender-authorized Bot setup workflow.
 mod authority;
 mod authorization;
-mod configuration;
 mod connections;
 mod continuation;
 mod delegation;
@@ -108,6 +107,13 @@ impl SetupDependencies {
         Ok(dependencies)
     }
 
+    async fn validate(&self, configuration: &SetupConfiguration) -> Result<(), BotError> {
+        cma_gateway::bot_setup::validate_configuration(
+            configuration,
+            crate::profile_policy::profile_route_policy().capacity_bounds,
+        )
+    }
+
     pub(crate) fn service(self: &Arc<Self>) -> Arc<BotSetupService> {
         BotSetupService::new(self.stores.bot_setups.clone(), self.clone())
     }
@@ -152,7 +158,19 @@ impl BotSetupDependencies for SetupDependencies {
         self.owner_choices(actor, grant).await
     }
     async fn defaults(&self) -> Result<SetupConfiguration, BotError> {
-        self.default_configuration().await
+        let defaults = self
+            .settings
+            .current()
+            .await
+            .map_err(|_| BotError::Unavailable)?
+            .settings
+            .defaults;
+        cma_gateway::bot_setup::default_configuration(
+            &defaults,
+            self.stores.sandbox_profiles.as_ref(),
+            crate::profile_policy::profile_route_policy().capacity_bounds,
+        )
+        .await
     }
     async fn validate_configuration(
         &self,

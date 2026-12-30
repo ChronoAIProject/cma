@@ -13,6 +13,10 @@ use layer2_core::{
 use serde::Deserialize;
 use serde_json::Value;
 
+mod configuration;
+
+pub use configuration::default_configuration;
+
 /// Store or retrieve a verified setup context under its binding, conversation and event.
 #[async_trait::async_trait]
 pub trait ContextStore: Send + Sync {

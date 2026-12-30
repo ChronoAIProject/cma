@@ -151,6 +151,7 @@ items = [
     "bot_setup::ReplyTarget::reply_target_ref",
     "bot_setup::ReplyTarget::expires_at",
     "bot_setup::request_reply_target",
+    "bot_setup::default_configuration",
     "bot_setup::validate_configuration",
 ]
 
