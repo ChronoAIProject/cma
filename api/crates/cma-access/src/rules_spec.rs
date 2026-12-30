@@ -51,11 +51,6 @@ pub open spec fn inventory_choice_result<T, E>(
     &&& (evidence is Err && !(discovered && not_member) ==> out == Err(evidence->Err_0))
 }
 
-#[verifier::prophetic]
-pub open spec fn providers_permit<F: Fn(usize) -> bool>(count: usize, permits: F) -> bool {
-    forall |i: usize| i < count ==> !#[trigger] permits.ensures((i,), false)
-}
-
 pub open spec fn retained_inventory_ids<T>(
     supplied: Seq<(SubjectId, T)>, out: Seq<SubjectId>,
 ) -> bool {

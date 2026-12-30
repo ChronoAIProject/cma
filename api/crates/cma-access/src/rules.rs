@@ -128,27 +128,6 @@ pub fn inventory_choice<T, E>(
     }
 }
 
-// Rule — Keep a capability exactly when every current provider observation
-// still permits it.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, permits), ensures out == providers_permit(count, permits)))]
-pub fn providers_allow(count: usize, permits: impl Fn(usize) -> bool) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            index <= count,
-            membership_observations(count, permits),
-            providers_permit(index, permits),
-        decreases count - index
-    ))]
-    while index < count {
-        if !permits(index) {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 // Rule — Project the original validated organization IDs in request order.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_inventory_ids(organizations@, out@)))]
 pub fn inventory_ids<T>(organizations: &[(SubjectId, T)]) -> Vec<SubjectId> {

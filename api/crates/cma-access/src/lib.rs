@@ -8,6 +8,7 @@ pub mod binding;
 mod context;
 pub mod deferred_standing;
 pub mod inventory_memberships;
+pub mod inventory_rules;
 pub mod observation;
 mod policy;
 pub mod preflight;

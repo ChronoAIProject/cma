@@ -78,6 +78,10 @@ impl InventoryMembershipSource for Inventory {
         match organization.as_str() {
             "removed" => Err(MembershipError::NotMember),
             "outage" => Err(MembershipError::Unavailable),
+            "invalid" => {
+                tokio::task::yield_now().await;
+                Err(MembershipError::InvalidEvidence)
+            }
             _ => {
                 let mut current = evidence(context.clone(), organization);
                 if organization.as_str() == "second" {
@@ -171,6 +175,39 @@ async fn inventory_bounds_discovery_and_keeps_explicit_refusals() {
 }
 
 #[tokio::test]
+async fn inventory_uses_only_the_explicit_organization() {
+    let service = inventory((0..129).map(|index| index.to_string()));
+    let explicit = SubjectId::new("explicit");
+    let memberships =
+        InventoryMemberships::load(&service, &caller(), Some("presented"), Some(&explicit))
+            .await
+            .unwrap();
+    assert_eq!(memberships.ids(), [explicit]);
+    assert_eq!(*service.checked.lock().unwrap(), ["explicit"]);
+
+    let invalid = inventory(["valid".into(), "".into()]);
+    assert_eq!(
+        InventoryMemberships::load(&invalid, &caller(), Some("presented"), None)
+            .await
+            .err(),
+        Some(MembershipError::InvalidEvidence)
+    );
+    assert!(invalid.checked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn inventory_reads_keep_the_first_provider_refusal_in_source_order() {
+    let service = inventory(["invalid".into(), "outage".into()]);
+    assert_eq!(
+        InventoryMemberships::load(&service, &caller(), Some("presented"), None)
+            .await
+            .err(),
+        Some(MembershipError::InvalidEvidence)
+    );
+    assert!(service.checked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn inventory_exposes_only_the_intersection_of_fresh_authority() {
     let service = inventory(["second".into(), "removed".into(), "first".into()]);
     let retained = InventoryMemberships::load(&service, &caller(), Some("presented"), None)
@@ -205,6 +242,14 @@ async fn inventory_recheck_preserves_the_first_refusal_and_call_order() {
         Err(MembershipError::InvalidEvidence)
     );
     assert_eq!(*service.checked.lock().unwrap(), ["first", "second"]);
+
+    *service.fail_at.lock().unwrap() = Some(SubjectId::new("first"));
+    service.checked.lock().unwrap().clear();
+    assert_eq!(
+        retained.require(&service),
+        Err(MembershipError::InvalidEvidence)
+    );
+    assert_eq!(*service.checked.lock().unwrap(), ["first"]);
 }
 
 #[derive(Clone, Copy)]
