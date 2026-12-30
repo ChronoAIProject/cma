@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1571,7 +1571,7 @@
+@@ -1621,7 +1621,7 @@
+         && observation_limit is Some
          && observation_limit->Some_0.0 as int == observed_at as int + 60_000_000_000
          && observed_at < credential_limit.0;
-     &&& (out is Some <==> live)
--    &&& (live && observation_limit->Some_0.0 <= credential_limit.0
-+    &&& (live && observation_limit->Some_0.0 < credential_limit.0
+-    &&& (out is Some <==> live)
++    &&& (live ==> out is Some)
+     &&& (live && observation_limit->Some_0.0 <= credential_limit.0
          ==> out == Some(observation_limit->Some_0.1))
      &&& (live && credential_limit.0 < observation_limit->Some_0.0
-         ==> out == Some(credential_limit.1))

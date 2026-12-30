@@ -787,9 +787,9 @@ pub fn check_membership_expiry_rule(
     let observation_cap = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (80_000_000_000, 22u32));
     let tied = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (60_000_000_000, 22u32));
     let at_expiry = membership_expiry(&named, 0, Some((60_000_000_000, 11u32)), (0, 22u32));
-    assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+    assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None);
     let widened = membership_expiry(&named, 0, Some((120_000_000_000, 11u32)), (180_000_000_000, 22u32));
-    assert(widened is None);
+    assert(widened is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
     let overflow = membership_expiry(&named, 0, None, (30_000_000_000, 22u32));
     assert(overflow is None);
     let unnamed = membership_expiry(&blank, 0, Some((60_000_000_000, 11u32)), (30_000_000_000, 22u32));
