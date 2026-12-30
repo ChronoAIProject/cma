@@ -386,33 +386,34 @@ fn is_utf8_json(value: &HeaderValue) -> bool {
     )
 }
 
-// formal: blocked — Serde JSON traversal and ordered selection of first output text | completed_response_rule
+// formal: blocked — Serde JSON decoding projects direct text and every ordered content entry for title_response_text | title_response_text_rule
 fn response_title(body: &[u8]) -> Option<String> {
+    use crate::review_rules::{title_response_text, TitleOutputPiece, TitleTextSelection};
+
     let response: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if let Some(title) = response.get("output_text").and_then(|value| value.as_str()) {
-        return Some(title.to_owned());
-    }
-    response
-        .get("output")?
-        .as_array()?
-        .iter()
-        .filter(|item| {
-            crate::review_rules::title_output_kind(
-                item.get("type").and_then(|value| value.as_str()),
-                true,
-            )
-        })
-        .filter_map(|item| item.get("content").and_then(|value| value.as_array()))
+    let direct = response.get("output_text").and_then(|value| value.as_str());
+    let pieces = response
+        .get("output")
+        .and_then(|value| value.as_array())
+        .into_iter()
         .flatten()
-        .find(|content| {
-            crate::review_rules::title_output_kind(
-                content.get("type").and_then(|value| value.as_str()),
-                false,
-            )
-        })?
-        .get("text")?
-        .as_str()
-        .map(str::to_owned)
+        .flat_map(|item| {
+            item.get("content")
+                .and_then(|value| value.as_array())
+                .into_iter()
+                .flatten()
+                .map(move |content| TitleOutputPiece {
+                    parent: item.get("type").and_then(|value| value.as_str()),
+                    kind: content.get("type").and_then(|value| value.as_str()),
+                    text: content.get("text").and_then(|value| value.as_str()),
+                })
+        })
+        .collect::<Vec<_>>();
+    match title_response_text(direct, &pieces) {
+        TitleTextSelection::Direct(text) => Some(text.to_owned()),
+        TitleTextSelection::Piece(index) => pieces[index].text.map(str::to_owned),
+        TitleTextSelection::Missing => None,
+    }
 }
 
 // formal: core — reqwest header iterator and byte projections use the proved contiguous byte comparison | rules::contains_bytes

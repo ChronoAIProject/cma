@@ -1653,6 +1653,25 @@ fn first_observed_handle_rule() {
 }
 
 #[test]
+fn title_response_text_rule() {
+    use cma_sandbox_ops::review_rules::{title_response_text, TitleOutputPiece};
+    let rows = [
+        TitleOutputPiece { parent: Some("reasoning"), kind: Some("output_text"), text: Some("skip") },
+        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: None },
+        TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: Some("last") },
+    ];
+    assert!(matches!(title_response_text(Some("direct"), &rows), TitleTextSelection::Direct("direct")));
+    assert!(matches!(title_response_text(Some(""), &rows), TitleTextSelection::Direct("")));
+    let TitleTextSelection::Piece(first) = title_response_text(None, &rows) else {
+        panic!("the first message piece is selected without skipping empty text");
+    };
+    assert_eq!(first, 1);
+    assert_eq!(rows[first].text, None);
+    assert!(matches!(title_response_text(None, &rows[2..]), TitleTextSelection::Piece(0)));
+    assert!(matches!(title_response_text(None, &rows[..1]), TitleTextSelection::Missing));
+}
+
+#[test]
 fn public_bound_process_refusal_order() {
     use cma_sandbox_ops::runtime_attachment::validate_bound_inspection;
     use layer3_adapter::{

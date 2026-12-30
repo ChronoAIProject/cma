@@ -161,6 +161,22 @@ pub open spec fn model_body_rule(bytes: usize, maximum: usize, protected: bool, 
 pub open spec fn title_output_kind_rule(kind: Option<&str>, message: bool, result: bool) -> bool {
     result == (kind.is_some() && ((message && kind.unwrap()@ == "message"@) || (!message && kind.unwrap()@ == "output_text"@)))
 }
+pub open spec fn title_piece_eligible(piece: TitleOutputPiece) -> bool {
+    title_output_kind_rule(piece.parent, true, true)
+        && title_output_kind_rule(piece.kind, false, true)
+}
+
+pub open spec fn title_response_text_rule(direct: Option<&str>, pieces: &[TitleOutputPiece], result: TitleTextSelection) -> bool {
+    match result {
+        TitleTextSelection::Direct(text) => direct.is_some() && direct.unwrap()@ == text@,
+        TitleTextSelection::Piece(index) => direct.is_none() && index < pieces@.len()
+            && title_piece_eligible(pieces@[index as int])
+            && (forall|j: int| 0 <= j < index ==> !title_piece_eligible(#[trigger] pieces@[j])),
+        TitleTextSelection::Missing => direct.is_none()
+            && (forall|i: int| 0 <= i < pieces@.len() ==> !title_piece_eligible(#[trigger] pieces@[i])),
+    }
+}
+
 pub open spec fn suggestion_shape_rule(unknown_kind: bool, messages: usize, role: Option<&str>, contents: usize, kind: Option<&str>, text_bytes: Option<usize>, result: bool) -> bool {
     let assistant = role.is_some() && role.unwrap()@ == "assistant"@;
     let output_text = kind.is_some() && kind.unwrap()@ == "output_text"@;

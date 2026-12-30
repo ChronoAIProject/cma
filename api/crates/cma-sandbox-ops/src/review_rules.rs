@@ -544,6 +544,47 @@ pub fn title_output_kind(kind: Option<&str>, message: bool) -> bool {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TitleOutputPiece<'a> {
+    pub parent: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub text: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TitleTextSelection<'a> {
+    Direct(&'a str),
+    Piece(usize),
+    Missing,
+}
+
+// Rule — Direct text wins. Otherwise use the first output_text in a message, including a piece whose text is malformed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_response_text_rule(direct, pieces, result)))]
+pub fn title_response_text<'a>(
+    direct: Option<&'a str>,
+    pieces: &[TitleOutputPiece<'a>],
+) -> TitleTextSelection<'a> {
+    if let Some(text) = direct {
+        return TitleTextSelection::Direct(text);
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            direct.is_none(),
+            0 <= index <= pieces.len(),
+            forall|i: int| 0 <= i < index ==> !title_piece_eligible(#[trigger] pieces@[i]),
+        decreases pieces.len() - index,
+    ))]
+    while index < pieces.len() {
+        let piece = &pieces[index];
+        if title_output_kind(piece.parent, true) && title_output_kind(piece.kind, false) {
+            return TitleTextSelection::Piece(index);
+        }
+        index += 1;
+    }
+    TitleTextSelection::Missing
+}
+
 // Rule — Suggestion output permits only reasoning and message items, with exactly one assistant message and exactly one bounded output text.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_shape_rule(unknown_kind, messages, role, contents, kind, text_bytes, result)))]
 pub fn suggestion_shape(

@@ -231,6 +231,20 @@ pub fn check_title_output_kind_rule() {
     assert(result);
 }
 
+pub fn check_title_response_text_rule(pieces: &[TitleOutputPiece], direct: &str)
+    requires
+        pieces@.len() == 2,
+        title_piece_eligible(pieces@[0]),
+        title_piece_eligible(pieces@[1]),
+        pieces@[0].text.is_none(),
+        pieces@[1].text.is_some(),
+{
+    let declined = title_response_text(None, pieces);
+    assert(matches!(declined, TitleTextSelection::Piece(0))); // checks title_response_text_rule with review_client::check_title_response_text_rule in title_response_text_rule
+    let preferred = title_response_text(Some(direct), pieces);
+    assert(match preferred { TitleTextSelection::Direct(text) => text@ == direct@, _ => false });
+}
+
 pub fn check_suggestion_shape_rule() {
     let result = suggestion_shape(false, 2, Some("assistant"), 1, Some("output_text"), Some(4096));
     assert(!result); // checks suggestion_shape_rule with review_client::check_suggestion_shape_rule in review_contracts::suggestion_shape_rule
