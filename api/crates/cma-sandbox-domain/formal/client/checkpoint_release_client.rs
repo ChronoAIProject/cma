@@ -6,6 +6,7 @@ use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::SandboxModelError;
 use cma_types::clock::checked::timestamp;
 use vstd::prelude::*;
+use vstd::string::{is_ascii, is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 use vstd::utf8::encode_utf8;
 
 verus! {
@@ -44,13 +45,26 @@ pub fn check_writer_expiry() {
         reveal_strlit("1970-01-01T00:00:02Z");
         let bytes = seq![b'1', b'9', b'7', b'0', b'-', b'0', b'1', b'-', b'0', b'1',
             b'T', b'0', b'0', b':', b'0', b'0', b':', b'0', b'2', b'Z'];
-        assert(encode_utf8(expiry@) =~= bytes) by (compute);
+        let literal = "1970-01-01T00:00:02Z";
+        assert(is_ascii(literal));
+        is_ascii_spec_bytes(literal);
+        assert forall |i: int| 0 <= i < bytes.len() implies literal.spec_bytes()[i] == #[trigger] bytes[i] by {
+            assert(literal.spec_bytes()[i] == literal@[i] as u8);
+        }
+        assert(literal.spec_bytes() =~= bytes);
+        assert(encode_utf8(expiry@) =~= bytes);
         assert(timestamp(bytes, Some(2)));
     }
     let work = CheckpointCaptureWork {
         ready_at: String::new(), next_fence: 2, attempts: 0,
         lease: Some(SandboxWorkLease { holder: "member".to_owned(), fence: 1, expires_at: expiry }),
     };
+    proof {
+        assert(timestamp(encode_utf8(work.lease->0.expires_at@), Some(2)));
+        assert(exists |expiry: u64| #[trigger] timestamp(
+            encode_utf8(work.lease->0.expires_at@), Some(expiry),
+        ) && 1 < expiry);
+    }
     let before_expiry = work.writer_claim_is_live("member", 1, 1);
     let at_expiry = work.writer_claim_is_live("member", 1, 2);
     assert(before_expiry && !at_expiry);
