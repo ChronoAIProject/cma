@@ -9,6 +9,7 @@ pub mod home_binding;
 pub mod observed_owner;
 pub mod checkpoint_layout;
 pub mod checkpoint_selection;
+pub mod ledger_admission;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;

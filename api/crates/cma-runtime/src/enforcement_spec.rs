@@ -186,6 +186,16 @@ verus! {
             && exit_code == 0 && lowercase_hex(stdout, 64) && lowercase_hex(stderr, 64)
     }
 
+    pub open spec fn stored_fence_read_rule(stored: Option<&[u8]>, result: Option<u64>) -> bool {
+        match stored {
+            None => result == Some(0),
+            Some(bytes) => {
+                &&& fence_decoding_rule(bytes@, result)
+                &&& result != Some(0)
+            },
+        }
+    }
+
     pub open spec fn fence_value(bytes: Seq<u8>) -> int {
         bytes[0] * 0x100000000000000int + bytes[1] * 0x1000000000000int
             + bytes[2] * 0x10000000000int + bytes[3] * 0x100000000int
