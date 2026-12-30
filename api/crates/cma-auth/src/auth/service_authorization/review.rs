@@ -2,7 +2,8 @@
 //! detects a changed selection, and never substitutes for a permission check.
 use super::*;
 use crate::account_access_rules::{
-    owner_link_selectors, owner_link_status, owner_review, OwnerReview,
+    owner_link_has_required_services, owner_link_previous_matches, owner_link_selectors,
+    owner_link_status, owner_review, OwnerReview,
 };
 use axum::response::Html;
 use layer2_core::Caller;
@@ -124,7 +125,7 @@ impl OwnerLink {
         Ok(url)
     }
 
-    // formal: open — Return the current link and refuse a previous one that no longer matches. | owner_link_request
+    // formal: core — Read services only for a nonempty request, then bind any previous link to the new URL. | account_access_rules::owner_link_has_required_services | account_access_rules::owner_link_previous_matches
     pub async fn for_key(
         &self,
         auth: &AuthState,
@@ -134,7 +135,7 @@ impl OwnerLink {
         required: &BTreeSet<ServiceId>,
         previous: Option<&str>,
     ) -> Result<Response, RecoveryError> {
-        if required.is_empty() {
+        if !owner_link_has_required_services(required.len()) {
             return Err(RecoveryError::Changed);
         }
         let scope = reader
@@ -144,7 +145,7 @@ impl OwnerLink {
             .await?
             .ok_or(RecoveryError::Unknown)?;
         let url = self.url(auth, &caller.subject, &scope)?;
-        if previous.is_some_and(|prior| prior != url.as_str()) {
+        if !owner_link_previous_matches(url.as_str(), previous) {
             return Err(RecoveryError::Changed);
         }
         Ok((

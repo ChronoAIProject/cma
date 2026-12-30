@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -149,3 +149,3 @@
+ pub open spec fn owner_link_previous_matches_rule(current: &str, previous: Option<&str>, matches: bool) -> bool {
+-    !matches <==> (previous matches Some(original) && original@ != current@)
++    !matches ==> (previous matches Some(original) && original@ != current@)
+ }

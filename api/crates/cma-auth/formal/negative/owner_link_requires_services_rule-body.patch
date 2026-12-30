@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -306,3 +306,3 @@
+ pub fn owner_link_has_required_services(required_count: usize) -> bool {
+-    required_count > 0
++    required_count < 2
+ }

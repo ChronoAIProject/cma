@@ -1,0 +1,7 @@
+--- a/src/account_access_rules_spec.rs
++++ b/src/account_access_rules_spec.rs
+@@ -145,3 +145,3 @@
+ pub open spec fn owner_link_requires_services_rule(required_count: usize, allowed: bool) -> bool {
+-    allowed <==> required_count >= 1
++    required_count >= 1 ==> allowed
+ }

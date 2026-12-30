@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -315,3 +315,3 @@
+     match previous {
+-        Some(previous) => previous == current,
++        Some(_) => true,
+         None => true,

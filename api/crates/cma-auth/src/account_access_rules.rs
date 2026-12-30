@@ -298,3 +298,22 @@ pub fn signed_person_reads_quota(
 ) -> bool {
     verified_proxy && person && !bound && method == "GET" && path == "/api/v1/account/quota"
 }
+
+// Rule — Read owner-link provider evidence only for a nonempty required service set.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures owner_link_requires_services_rule(required_count, allowed),
+))]
+pub fn owner_link_has_required_services(required_count: usize) -> bool {
+    required_count > 0
+}
+
+// Rule — A supplied previous link must equal the newly constructed link.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures owner_link_previous_matches_rule(current, previous, matches),
+))]
+pub fn owner_link_previous_matches(current: &str, previous: Option<&str>) -> bool {
+    match previous {
+        Some(previous) => previous == current,
+        None => true,
+    }
+}

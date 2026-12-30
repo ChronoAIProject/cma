@@ -116,6 +116,8 @@ items = [
     "account_access_rules::matches_lookup_subject",
     "account_access_rules::optional_expiry_live",
     "account_access_rules::owner_link_key_route",
+    "account_access_rules::owner_link_has_required_services",
+    "account_access_rules::owner_link_previous_matches",
     "account_access_rules::owner_link_selectors",
     "account_access_rules::owner_link_status",
     "account_access_rules::owner_review",

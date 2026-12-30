@@ -688,3 +688,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
 
 #[path = "boundary/sign_in_boundary.rs"]
 mod sign_in_boundary;
+
+#[path = "boundary/owner_link_request.rs"]
+mod owner_link_request;

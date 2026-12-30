@@ -142,4 +142,12 @@ pub open spec fn signed_person_quota_rule(proxy: bool, person: bool, bound: bool
     &&& vouched && limits ==> result
 }
 
+pub open spec fn owner_link_requires_services_rule(required_count: usize, allowed: bool) -> bool {
+    allowed <==> required_count >= 1
+}
+
+pub open spec fn owner_link_previous_matches_rule(current: &str, previous: Option<&str>, matches: bool) -> bool {
+    !matches <==> (previous matches Some(original) && original@ != current@)
+}
+
 } // verus!

@@ -594,3 +594,4 @@ proof fn pin_required_grant_literals() {
 
 mod sign_in_boundary_client;
 mod login_callback_code_client;
+mod owner_link_request_client;
