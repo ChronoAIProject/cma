@@ -1376,6 +1376,22 @@ items = [
     "worker::lifecycle::reopen_publication::retained_reopen_agent_mutations",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the first Workspace source and profile from an admitted cold Create receipt."
+items = [
+    "worker::bootstrap_rules::InitialWorkspaceOrigin",
+    "worker::bootstrap_rules::InitialWorkspaceOrigin::Manual",
+    "worker::bootstrap_rules::InitialWorkspaceOrigin::Profile",
+    "worker::bootstrap_rules::InitialWorkspaceOrigin::Refused",
+    "worker::bootstrap_rules::lowercase_commit",
+    "worker::bootstrap_rules::public_snapshot_publication",
+    "worker::bootstrap_rules::snapshot_publication",
+    "worker::bootstrap_rules::workspace_profile_origin",
+    "worker::installing_publication",
+    "worker::installing_publication::workspace_origin_and_source",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

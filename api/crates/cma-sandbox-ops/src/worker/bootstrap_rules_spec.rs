@@ -36,4 +36,29 @@ pub open spec fn bootstrap_image_rule(trigger: Option<&str>, profile: Option<&st
         Some(BootstrapImage::Machine(image)) => available && !desktop && machine && image@ == selected@,
     }
 }
+pub open spec fn lowercase_hex(b: u8) -> bool {
+    b'0' <= b <= b'9' || b'a' <= b <= b'f'
+}
+pub open spec fn lowercase_commit_valid(commit: Seq<u8>) -> bool {
+    (commit.len() == 40 || commit.len() == 64) && forall |j: int| 0 <= j < commit.len() ==> lowercase_hex(commit[j])
+}
+pub open spec fn lowercase_commit_rule(commit: &[u8], result: bool) -> bool {
+    result == lowercase_commit_valid(commit@)
+}
+pub open spec fn snapshot_publication_rule(resolved: &[u8], reference: Option<&[u8]>, connection: bool, result: bool) -> bool {
+    let pinned = reference.is_some() && commit_bytes_valid(reference.unwrap()@);
+    result == (lowercase_commit_valid(resolved@)
+        && (if pinned { crate::review_rules::ascii_case_equal_rule(resolved, reference.unwrap(), true) } else { !connection }))
+}
+pub open spec fn public_snapshot_publication_rule(resolved: &[u8], admitted: &str, published: &str, profile_origin: bool, parent_operation: bool, result: bool) -> bool {
+    result == (lowercase_commit_valid(resolved@) && admitted@ == published@ && profile_origin && parent_operation)
+}
+pub open spec fn workspace_profile_origin_rule(first: Option<(&str,u64)>, id: &str, revision: u64, result: InitialWorkspaceOrigin) -> bool {
+    let exact = first.is_some() && first.unwrap().0@ == id@ && first.unwrap().1 == revision;
+    match result {
+        InitialWorkspaceOrigin::Manual => first.is_none(),
+        InitialWorkspaceOrigin::Profile => exact,
+        InitialWorkspaceOrigin::Refused => first.is_some() && !exact,
+    }
+}
 }

@@ -52,6 +52,7 @@ pub mod worker {
     pub mod credential_rules;
     pub mod home;
     pub mod initial_runtime;
+    pub mod installing_publication;
     pub mod lifecycle {
         pub mod conversations;
         pub mod pause;

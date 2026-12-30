@@ -58,4 +58,45 @@ pub fn check_bootstrap_image_rule(trigger: &str, profile: &str) {
     let refused = bootstrap_image(Some("trigger"), Some("profile"), false, false);
     assert(refused.is_none());
 }
+pub fn check_lowercase_commit_rule(commit: &[u8]) {
+    let result = lowercase_commit(commit);
+    assert(result ==> commit@.len() == 40 || commit@.len() == 64);
+    let valid = &[b'a'; 40];
+    assert(forall|j: int| 0 <= j < 40 ==> valid@[j] == b'a');
+    let result = lowercase_commit(valid);
+    assert(result); // checks lowercase_commit_rule with check_lowercase_commit_rule in bootstrap::lowercase_commit_rule
+    let uppercase = &[b'A'; 40];
+    let result = lowercase_commit(uppercase);
+    assert(!result);
+}
+pub fn check_snapshot_publication_rule(resolved: &[u8], connection: bool) {
+    let result = snapshot_publication(resolved, None, connection);
+    assert(result ==> !connection);
+    let lowercase = &[b'a'; 40];
+    let uppercase = &[b'A'; 40];
+    assert(forall|j: int| 0 <= j < 40 ==> lowercase@[j] == b'a');
+    assert(forall|j: int| 0 <= j < 40 ==> uppercase@[j] == b'A');
+    let allowed = snapshot_publication(lowercase, Some(uppercase), true);
+    assert(allowed);
+    let refused = snapshot_publication(lowercase, None, true);
+    assert(!refused); // checks snapshot_publication_rule with check_snapshot_publication_rule in bootstrap::snapshot_publication_rule
+}
+pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &str, published: &str, profile: bool, parent: bool) {
+    let result = public_snapshot_publication(resolved, admitted, published, profile, parent);
+    assert(result ==> profile && parent && admitted@ == published@);
+    let lowercase = &[b'a'; 40];
+    assert(forall|j: int| 0 <= j < 40 ==> lowercase@[j] == b'a');
+    let allowed = public_snapshot_publication(lowercase, "commit", "commit", true, true);
+    assert(allowed);
+    let refused = public_snapshot_publication(lowercase, "commit", "commit", true, false);
+    assert(!refused); // checks public_snapshot_publication_rule with check_public_snapshot_publication_rule in bootstrap::public_snapshot_publication_rule
+}
+pub fn check_workspace_profile_origin_rule(id: &str, revision: u64, first: Option<(&str,u64)>) {
+    let result = workspace_profile_origin(first, id, revision);
+    assert(result is Profile ==> first.is_some() && first.unwrap().0@ == id@ && first.unwrap().1 == revision);
+    let allowed = workspace_profile_origin(Some(("profile", 7)), "profile", 7);
+    assert(allowed is Profile);
+    let refused = workspace_profile_origin(Some(("profile", 6)), "profile", 7);
+    assert(refused is Refused); // checks workspace_profile_origin_rule with check_workspace_profile_origin_rule in bootstrap::workspace_profile_origin_rule
+}
 }

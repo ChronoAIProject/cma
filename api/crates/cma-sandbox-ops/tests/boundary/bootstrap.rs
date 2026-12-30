@@ -114,3 +114,74 @@ fn bootstrap_image_rule() {
         None
     );
 }
+
+#[test]
+fn lowercase_commit_rule() {
+    assert!(lowercase_commit(&[b'a'; 40]));
+    assert!(lowercase_commit(&[b'9'; 64]));
+    assert!(!lowercase_commit(&[b'A'; 40]));
+    assert!(!lowercase_commit(&[b'a'; 39]));
+}
+
+#[test]
+fn snapshot_publication_rule() {
+    let resolved = [b'a'; 40];
+    let pin = [b'A'; 40];
+    assert!(snapshot_publication(&resolved, Some(&pin), true));
+    assert!(!snapshot_publication(&resolved, None, true));
+    assert!(snapshot_publication(&resolved, Some(b"branch-tip"), false));
+    assert!(!snapshot_publication(&resolved, Some(&[b'b'; 40]), false));
+}
+
+#[test]
+fn public_snapshot_publication_rule() {
+    let commit = "a".repeat(40);
+    assert!(public_snapshot_publication(
+        commit.as_bytes(),
+        &commit,
+        &commit,
+        true,
+        true
+    ));
+    assert!(!public_snapshot_publication(
+        commit.as_bytes(),
+        &commit,
+        &commit,
+        true,
+        false
+    ));
+    assert!(!public_snapshot_publication(
+        commit.as_bytes(),
+        &commit,
+        &commit,
+        false,
+        true
+    ));
+    assert!(!public_snapshot_publication(
+        commit.as_bytes(),
+        &commit,
+        &"b".repeat(40),
+        true,
+        true
+    ));
+}
+
+#[test]
+fn workspace_profile_origin_rule() {
+    assert_eq!(
+        workspace_profile_origin(None, "profile", 7),
+        InitialWorkspaceOrigin::Manual
+    );
+    assert_eq!(
+        workspace_profile_origin(Some(("profile", 7)), "profile", 7),
+        InitialWorkspaceOrigin::Profile
+    );
+    assert_eq!(
+        workspace_profile_origin(Some(("wrong", 7)), "profile", 7),
+        InitialWorkspaceOrigin::Refused
+    );
+    assert_eq!(
+        workspace_profile_origin(Some(("profile", 6)), "profile", 7),
+        InitialWorkspaceOrigin::Refused
+    );
+}

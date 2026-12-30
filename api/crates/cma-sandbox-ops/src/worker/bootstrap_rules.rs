@@ -119,3 +119,75 @@ pub fn bootstrap_image<'a>(
         None
     }
 }
+
+// Rule — Published source commits use the canonical lowercase hexadecimal encoding in either supported Git object width.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lowercase_commit_rule(commit, result)))]
+#[allow(clippy::manual_range_contains, clippy::manual_is_ascii_check)]
+pub fn lowercase_commit(commit: &[u8]) -> bool {
+    if commit.len() != 40 && commit.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        commit.len() == 40 || commit.len() == 64,
+        0 <= index <= commit.len(),
+        forall |j: int| 0 <= j < index ==> lowercase_hex(commit@[j]),
+        decreases commit.len() - index,
+    ))]
+    while index < commit.len() {
+        let b = commit[index];
+        if !(b'0' <= b && b <= b'9' || b'a' <= b && b <= b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — The repository snapshot must publish a canonical source commit matching any admitted literal pin. Only a snapshot without a selected connection can publish an unpinned reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_publication_rule(resolved, reference, connection, result)))]
+pub fn snapshot_publication(resolved: &[u8], reference: Option<&[u8]>, connection: bool) -> bool {
+    if !lowercase_commit(resolved) {
+        return false;
+    }
+    match reference {
+        Some(pin) if commit_valid(pin) => crate::review_rules::ascii_case_equal(resolved, pin),
+        _ => !connection,
+    }
+}
+
+// Rule — A public repository snapshot carries the exact admitted literal commit and the first parent's lifecycle Workspace profile origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_snapshot_publication_rule(resolved, admitted, published, profile_origin, parent_operation, result)))]
+pub fn public_snapshot_publication(
+    resolved: &[u8],
+    admitted: &str,
+    published: &str,
+    profile_origin: bool,
+    parent_operation: bool,
+) -> bool {
+    lowercase_commit(resolved) && admitted == published && profile_origin && parent_operation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InitialWorkspaceOrigin {
+    Manual,
+    Profile,
+    Refused,
+}
+
+// Rule — If the Sandbox has an admitted first Workspace profile, its exact ID and revision are required; otherwise the Workspace is manual.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_profile_origin_rule(first, id, revision, result)))]
+pub fn workspace_profile_origin(
+    first: Option<(&str, u64)>,
+    id: &str,
+    revision: u64,
+) -> InitialWorkspaceOrigin {
+    match first {
+        None => InitialWorkspaceOrigin::Manual,
+        Some((profile_id, observed)) if profile_id == id && observed == revision => {
+            InitialWorkspaceOrigin::Profile
+        }
+        Some(_) => InitialWorkspaceOrigin::Refused,
+    }
+}
