@@ -121,9 +121,12 @@ impl CacheRead {
 }
 
 fn read_plan() -> Result<AllocationPlan, AdmissionRefusal> {
-    AllocationPlan::checked(
+    crate::connections::ingress_plan(
         "native original cache read",
-        &[READ_BYTES, sizing::shared_owner_bytes::<SecretValue>()],
+        crate::rules::retained_read_bytes(
+            MAX_CACHE_BYTES,
+            sizing::shared_owner_bytes::<SecretValue>(),
+        ),
     )
 }
 

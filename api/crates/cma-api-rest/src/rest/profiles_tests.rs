@@ -804,14 +804,14 @@ async fn workspace_routes_validate_references_on_write_and_publish() {
         StatusCode::OK
     );
 
-    let external = create_agent(
+    let published_agent = create_agent(
         &router,
         "publisher",
         "external-agent-create",
         "External-Agent",
     )
     .await;
-    let external_id = external["id"].as_str().unwrap();
+    let external_id = published_agent["id"].as_str().unwrap();
     publish_agent(
         &router,
         "publisher",

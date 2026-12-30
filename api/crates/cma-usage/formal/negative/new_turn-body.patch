@@ -1,9 +1,0 @@
---- a/src/budget/ledger.rs
-+++ b/src/budget/ledger.rs
-@@ -143,5 +143,5 @@
-     pub fn new(policy: BudgetPolicy, now: u64) -> Self {
-         Self {
--            reserved_units: policy.turn_limit,
-+            reserved_units: policy.owner_day_limit,
-             policy,
-             observed: 0,

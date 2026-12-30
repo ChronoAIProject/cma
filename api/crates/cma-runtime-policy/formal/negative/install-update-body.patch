@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -127,3 +127,3 @@
-             source_age,
--            stale,
-+            stale: !stale,
-         },

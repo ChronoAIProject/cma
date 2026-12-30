@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -204,1 +204,1 @@
+-        result <==> !retryable && 1 <= code.len() <= 128 && 1 <= detail@.len() <= 1024
++        result <==> retryable && 1 <= code.len() <= 128 && 1 <= detail@.len() <= 1024

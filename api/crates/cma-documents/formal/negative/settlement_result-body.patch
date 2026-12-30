@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -658,3 +658,3 @@
- pub fn settlement(state: SourceState, generation: bool, holder: bool) -> Result<(), DocumentError> {
--    if matches!(state, SourceState::DeletePending) && generation && holder {
-+    if matches!(state, SourceState::DeletePending) && generation {
-         Ok(())

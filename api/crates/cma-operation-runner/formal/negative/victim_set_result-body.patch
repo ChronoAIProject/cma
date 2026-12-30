@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -76,3 +76,3 @@
+     victim_ids_match(admitted.agents, observed.agents)
+-        && victim_ids_match(admitted.worktrees, observed.worktrees)
++        && victim_ids_match(admitted.worktrees, admitted.worktrees)
+ }

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -71,8 +71,7 @@
+ }
+
+ pub open spec fn authorization_recovery_rule(available: bool, kinds: Seq<&str>, result: Option<bool>) -> bool {
+-    &&& (result is Some) <==> (available && service_selected("nyxid", kinds))
+-    &&& (result is Some) ==> result->Some_0
++    true
+ }
+
+ pub open spec fn intent_rule(bytes: usize, control: bool, result: bool) -> bool {

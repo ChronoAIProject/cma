@@ -291,7 +291,7 @@ fn legacy_trash_source_parent(
     source_digest: &str,
     identity: (u64, u64),
 ) -> Result<Option<std::path::PathBuf>> {
-    use layer3_adapter::wire::v4::{PurgeAgentSlotReceipt, RemoveWorkspaceReceipt};
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotReceipt, RemoveWorkspaceReceipt};
     use serde_json::Value;
 
     let IndexedTrashEvidence {
@@ -373,7 +373,7 @@ fn removal_source_matches(
     workspace_id: &str,
     digest: &str,
 ) -> Option<std::path::PathBuf> {
-    use layer3_adapter::wire::v4::{BootstrapRuntimeReceipt, InitializeWorkspaceReceipt};
+    use cma_runtime_wire::wire::v4::{BootstrapRuntimeReceipt, InitializeWorkspaceReceipt};
 
     for (action, bytes) in publications {
         let Ok(outcome) = serde_json::from_slice::<serde_json::Value>(&bytes) else {

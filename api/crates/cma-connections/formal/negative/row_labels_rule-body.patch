@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -143,7 +143,7 @@
+     mode: RowMode,
+ ) -> RowLabels<'a> {
+     let display_name = if service == "cma:codex-subscription" {
+-        "My Codex subscription"
++        "Required NyxID service"
+     } else if service == "chrono-llm-public" {
+         "Chrono LLM (public)"
+     } else {

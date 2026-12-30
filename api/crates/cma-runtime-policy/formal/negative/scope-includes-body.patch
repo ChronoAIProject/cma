@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -169,3 +169,3 @@
- pub fn scope_includes(scope: isize, owner: isize) -> bool {
--    scope == AUTHORITY_SCOPE || (scope == CONSUMER_SCOPE && owner == CONSUMER_SCOPE)
-+    scope == CONSUMER_SCOPE && owner == CONSUMER_SCOPE
- }

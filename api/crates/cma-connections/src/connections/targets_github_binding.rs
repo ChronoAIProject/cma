@@ -2,83 +2,109 @@ use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHu
 use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
 
 use crate::github::GITHUB_SERVICE;
+use crate::rules::{self, BindingProgress, BindingSandbox, BindingSelection};
 
+// formal: blocked — layer2_core Sandbox validation and operation lookup supply the runtime and eligibility observations for the verified binding projection. | binding_requires_delivery_for_the_current_scope_generation
 pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
     let credential = &sandbox.credential;
     let runtime_matches = sandbox.runtime.as_ref().is_some_and(|runtime| {
-        runtime.provision_generation.is_some()
-            && agent.conversation.runtime_generation == runtime.provision_generation
-            && credential
+        crate::rules::binding_runtime_matches(
+            runtime.provision_generation,
+            agent.conversation.runtime_generation,
+            credential
                 .service_scope
                 .as_ref()
-                .is_none_or(|scope| scope.runtime == *runtime)
+                .map(|scope| scope.runtime == *runtime),
+        )
     });
-    if !runtime_matches || sandbox.in_flight_operation().is_some() || sandbox.validate().is_err() {
-        return GitHubBindingFacts::default();
-    }
+    let operation_in_flight = runtime_matches && sandbox.in_flight_operation().is_some();
+    let valid = runtime_matches && !operation_in_flight && sandbox.validate().is_ok();
+    let active = valid && sandbox.status == SandboxStatus::Active;
     project_binding(
         credential,
-        sandbox.status == SandboxStatus::Active,
-        sandbox.status == SandboxStatus::Active
-            && (sandbox.needs_service_access_credential() || credential.pending.is_some()),
+        BindingSandbox {
+            runtime_matches,
+            operation_in_flight,
+            valid,
+        },
+        active,
+        active && (sandbox.needs_service_access_credential() || credential.pending.is_some()),
     )
 }
 
 fn project_binding(
     credential: &SandboxCredentialState,
+    sandbox: BindingSandbox,
     active: bool,
     rotation_scheduled: bool,
 ) -> GitHubBindingFacts {
-    if !credential.source.is_managed() || !credential.validate() {
-        return GitHubBindingFacts::default();
-    }
-    let Some(selection) = credential
-        .selected_connection()
-        .filter(|selection| selection.service.as_str() == GITHUB_SERVICE)
-    else {
-        return GitHubBindingFacts {
+    let managed = credential.source.is_managed();
+    let credential_valid = sandbox.valid && managed && credential.validate();
+    let selection = if credential_valid {
+        credential
+            .selected_connection()
+            .filter(|selection| selection.service.as_str() == GITHUB_SERVICE)
+    } else {
+        None
+    };
+    let selected = selection.map(|selection| {
+        let in_scope = selection.matches_scope(&credential.effective_reaches());
+        let revision = credential
+            .service_scope
+            .as_ref()
+            .map_or(0, |scope| scope.revision);
+        let floor = credential.service_access_generation_floor();
+        // The revision reserves a generation fence before delivery. A reservation
+        // or a delivered key below that fence cannot establish the selected binding.
+        let confirmed_generation = credential
+            .current
+            .as_ref()
+            .filter(|current| {
+                rules::delivered_generation(
+                    active,
+                    credential.delivered,
+                    credential.pending.is_some(),
+                    current.generation,
+                    floor,
+                    credential.key_generation,
+                )
+            })
+            .map(|current| current.generation);
+        BindingSelection {
+            connection: &selection.connection_id,
+            in_scope,
+            confirmed_generation,
+            revision,
+            rotation_scheduled,
+        }
+    });
+    match rules::repository_binding(sandbox, managed, credential_valid, selected) {
+        BindingProgress::Applied {
+            connection,
+            revision,
+            generation,
+        } => GitHubBindingFacts {
+            state: GitHubBindingState::Applied,
+            applied_connection_id: Some(connection.to_owned()),
+            scope_revision: Some(revision),
+            credential_generation: Some(generation),
+            ..Default::default()
+        },
+        BindingProgress::Unselected => GitHubBindingFacts {
             state: GitHubBindingState::Unselected,
             ..Default::default()
-        };
-    };
-    if !selection.matches_scope(&credential.effective_reaches()) {
-        return GitHubBindingFacts::default();
-    }
-
-    let scope_revision = credential
-        .service_scope
-        .as_ref()
-        .map_or(0, |scope| scope.revision);
-    let floor = credential.service_access_generation_floor();
-    // The scope revision reserves a generation fence before delivery. A
-    // reservation or a still-delivered key below that fence cannot prove the choice.
-    if let Some(current) = credential.current.as_ref().filter(|current| {
-        crate::rules::delivered_generation(
-            active,
-            credential.delivered,
-            credential.pending.is_some(),
-            current.generation,
-            floor,
-            credential.key_generation,
-        )
-    }) {
-        return GitHubBindingFacts {
-            state: GitHubBindingState::Applied,
-            applied_connection_id: Some(selection.connection_id.clone()),
-            scope_revision: Some(scope_revision),
-            credential_generation: Some(current.generation),
-            ..Default::default()
-        };
-    }
-    if crate::rules::applying_binding(scope_revision, rotation_scheduled) {
-        return GitHubBindingFacts {
+        },
+        BindingProgress::Applying {
+            connection,
+            revision,
+        } => GitHubBindingFacts {
             state: GitHubBindingState::Applying,
-            pending_connection_id: Some(selection.connection_id.clone()),
-            scope_revision: Some(scope_revision),
+            pending_connection_id: Some(connection.to_owned()),
+            scope_revision: Some(revision),
             ..Default::default()
-        };
+        },
+        BindingProgress::Unknown => GitHubBindingFacts::default(),
     }
-    GitHubBindingFacts::default()
 }
 
 #[cfg(test)]

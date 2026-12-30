@@ -1,5 +1,5 @@
 //! Operation execution after the supervisor's authorization and mutation gates.
-use layer3_adapter::wire::v4::{MutationProvenance, MutationRefusal};
+use cma_runtime_wire::wire::v4::{MutationProvenance, MutationRefusal};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -53,7 +53,7 @@ impl Supervisor {
             RequestFrame::ReadAgentFile(request) => {
                 if let Some(home_identity) = &request.home_identity {
                     let status = self
-                        .runtime_status(layer3_adapter::RuntimeStatusRequest {
+                        .runtime_status(cma_runtime_wire::runtime_status::RuntimeStatusRequest {
                             sandbox_id: request.sandbox_id.clone(),
                             generation: request.runtime_generation,
                             home_identity: home_identity.clone(),
@@ -224,7 +224,7 @@ impl MutationObservation {
                 action = self.action,
                 operation_digest = self.operation_digest.as_str(),
                 payload_digest = self.payload_digest.as_deref(),
-                protocol_version = layer3_adapter::RUNTIME_CONTRACT_VERSION,
+                protocol_version = cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION,
                 boot = self.boot.as_str(),
                 home = self.home.as_deref(),
                 runtime_generation = self.runtime_generation,

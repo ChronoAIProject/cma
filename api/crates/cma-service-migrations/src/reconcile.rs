@@ -1,5 +1,6 @@
 //! Explicit operator receipts for activation and uncertain dispatched effects.
 use super::*;
+use crate::authority_rules::validate_evidence;
 
 impl Runner {
     async fn operator(&self) -> Result<Document> {
@@ -71,13 +72,6 @@ fn authenticated_operator(response: &Document, database: &str, ledger: &str) -> 
         .and_then(Bson::as_document)
         .cloned()
         .ok_or("operator identity unavailable")
-}
-
-fn validate_evidence(evidence: &str) -> Result<()> {
-    if evidence.trim().is_empty() || evidence.len() > 2048 {
-        return Err("a bounded reviewed drain evidence reference is required");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -1,3 +1,6 @@
+use crate::replay_rules::{
+    replay_read_before_deadline, replay_retry, replay_timeout, ReplayRetryBudget, ReplayTimeout,
+};
 use crate::stream_telemetry::CloseReason;
 use layer2_core::sandbox::{
     agent_io::{
@@ -37,6 +40,7 @@ pub(super) fn indexed_read_key(
     Ok(Sha256::digest(input).into())
 }
 
+// formal: blocked — Tokio Instant, timeout_at and boxed async read futures supply facts to the checked read deadline, grant expiry and retry budget rules. | capture_and_custody_recovery_share_one_extra_read_in_both_orders
 pub(super) async fn read_cycle<C, T>(
     context: &mut C,
     deadline: Instant,
@@ -44,33 +48,34 @@ pub(super) async fn read_cycle<C, T>(
     mut read: impl for<'a> FnMut(&'a mut C) -> ReadAttempt<'a, T>,
     mut on_error: impl FnMut(&mut C, &ReadFailure, bool) -> bool,
 ) -> Result<T, ReadFailure> {
-    let timeout = || {
-        if grant_deadline.is_some_and(|expires| Instant::now() >= expires) {
-            ReadFailure::Expired
-        } else {
-            ReadFailure::Deadline
-        }
-    };
-    let mut first = true;
+    let timeout =
+        || match replay_timeout(grant_deadline.map(|expires| Instant::now().cmp(&expires))) {
+            ReplayTimeout::ExpiredGrant => ReadFailure::Expired,
+            ReplayTimeout::ReadDeadline => ReadFailure::Deadline,
+        };
+    let mut budget = ReplayRetryBudget::Available;
     loop {
-        let result = if Instant::now() >= deadline {
-            Err(timeout())
-        } else {
+        let result = if replay_read_before_deadline(Instant::now().cmp(&deadline)) {
             tokio::time::timeout_at(deadline, read(context))
                 .await
                 .unwrap_or_else(|_| Err(timeout()))
+        } else {
+            Err(timeout())
         };
         let failure = match result {
-            Ok(value) if Instant::now() < deadline => return Ok(value),
+            Ok(value) if replay_read_before_deadline(Instant::now().cmp(&deadline)) => {
+                return Ok(value);
+            }
             Ok(_) => timeout(),
             Err(failure) => failure,
         };
-        let available = first && Instant::now() < deadline;
+        let before_deadline = replay_read_before_deadline(Instant::now().cmp(&deadline));
+        let available = replay_retry(budget, before_deadline, true).is_some();
         let retry = on_error(context, &failure, available);
-        if !available || !retry {
+        let Some(next_budget) = replay_retry(budget, before_deadline, retry) else {
             return Err(failure);
-        }
-        first = false;
+        };
+        budget = next_budget;
     }
 }
 
@@ -431,5 +436,23 @@ mod tests {
         assert_eq!(calls, 2);
         assert!(matches!(result, Err(ReadFailure::Deadline)));
         assert_eq!(Instant::now(), deadline);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_grant_takes_precedence_over_read_deadline() {
+        let deadline = Instant::now();
+        let result: Result<(), _> = read_cycle(
+            &mut (),
+            deadline,
+            Some(deadline),
+            |_| panic!("a read cannot start at its deadline"),
+            |_, failure, available| {
+                assert!(matches!(failure, ReadFailure::Expired));
+                assert!(!available);
+                true
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ReadFailure::Expired)));
     }
 }

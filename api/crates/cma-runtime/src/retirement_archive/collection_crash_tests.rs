@@ -2,7 +2,7 @@ use super::*;
 use crate::mutation_ledger::{
     Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
 };
-use layer3_adapter::wire::v4::{MutationRefusal, PurgeAgentSlotReceipt};
+use cma_runtime_wire::wire::v4::{MutationRefusal, PurgeAgentSlotReceipt};
 
 #[tokio::test]
 async fn collection_process_exit_before_and_after_ack_reopens_for_exact_completion() {

@@ -18,9 +18,11 @@ mod http_projection_fixture;
 use cma_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
     router,
-    subscription_store::{DeviceLogin, PendingLogin, SubscriptionRecord, SubscriptionStore},
-    BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionTarget, ConnectionTargets,
-    ConsentCaller, SubscriptionError, SubscriptionTokens,
+    subscription_store::{
+        DeviceLogin, PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore,
+    },
+    BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionPrerequisite,
+    ConnectionTarget, ConnectionTargets, ConsentCaller, SubscriptionError, SubscriptionTokens,
 };
 use layer2_core::{
     resource_access::CredentialSource,
@@ -110,6 +112,7 @@ struct Broker {
     creates: AtomicUsize,
     descriptions: AtomicUsize,
     hosted_url: &'static str,
+    requirements_override: Option<Vec<ServiceRequirement>>,
 }
 
 #[async_trait::async_trait]
@@ -119,6 +122,9 @@ impl ServiceConnectionBroker for Broker {
         _: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, ServiceConnectionError> {
+        if let Some(requirements) = &self.requirements_override {
+            return Ok(requirements.clone());
+        }
         Ok(services
             .iter()
             .map(|service| ServiceRequirement {
@@ -169,6 +175,54 @@ impl ServiceConnectionBroker for Broker {
     }
 }
 
+#[tokio::test]
+async fn prerequisite_reports_only_missing_services_in_provider_order() {
+    use layer2_core::sandbox::{
+        FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
+        SandboxCredentialPrerequisiteError, SandboxPolicy,
+    };
+
+    let owner = SubjectId::new("owner");
+    let expected = ["api-first", "api-ready", "api-second"].map(ServiceId::new);
+    let row = |service, state| ServiceRequirement {
+        service: ServiceId::new(service),
+        state,
+    };
+    let first = row("api-second", ServiceRequirementState::Inactive);
+    let ready = row("api-ready", ServiceRequirementState::Satisfied);
+    let last = row("api-first", ServiceRequirementState::Missing);
+    let policy = Arc::new(SandboxPolicy::default());
+    let identity = Arc::new(FixedSandboxCredentialPrerequisite::Ready);
+    let prerequisite = |requirements| {
+        ConnectionPrerequisite::new(
+            identity.clone(),
+            Arc::new(Broker {
+                creates: AtomicUsize::new(0),
+                descriptions: AtomicUsize::new(0),
+                hosted_url: "https://login.example.test/connect",
+                requirements_override: Some(requirements),
+            }),
+            policy.clone(),
+        )
+    };
+    assert_eq!(
+        prerequisite(vec![first.clone(), ready.clone(), last])
+            .check_services(&owner, &expected)
+            .await,
+        Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
+            services: vec![ServiceId::new("api-second"), ServiceId::new("api-first")],
+        })
+    );
+    assert_eq!(
+        prerequisite(vec![first.clone(), ready, first])
+            .check_services(&owner, &expected)
+            .await,
+        Err(SandboxCredentialPrerequisiteError::Unavailable(
+            "required connections could not be verified".into(),
+        ))
+    );
+}
+
 #[derive(Clone)]
 struct FixtureCaller(ConsentCaller);
 
@@ -208,6 +262,7 @@ fn fixture(
         creates: 0.into(),
         descriptions: 0.into(),
         hosted_url,
+        requirements_override: None,
     });
     let browser = BrowserConnections::new(
         targets.clone(),
@@ -383,11 +438,39 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
         Err(SubscriptionError::Expired)
     );
     assert_eq!(store.0.lock().unwrap().revision, 1);
+    let deadline = SystemTime::now() + Duration::from_secs(600);
+    let incarnation;
     {
         let mut record = store.0.lock().unwrap();
-        record.pending.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(600);
+        incarnation = record.incarnation.clone();
+        record.pending.as_mut().unwrap().expires_at = deadline;
+        record.cache = Some(cma_auth::SecretValue::new("existing-cache".into()));
+        record.refresh_lease = Some(RefreshLease {
+            holder: "existing-refresh".into(),
+            expires_at: SystemTime::UNIX_EPOCH,
+        });
     }
     subscriptions.cancel(&owner, INTENT).await.unwrap();
+    {
+        let record = store.0.lock().unwrap();
+        assert_eq!(record.owner, owner);
+        assert_eq!(record.incarnation, incarnation);
+        let login = record.pending.as_ref().unwrap();
+        assert_eq!(login.intent, INTENT);
+        assert_eq!(login.device.login_id, "native-device");
+        assert_eq!(
+            login.device.verification_url,
+            "https://login.example.test/device"
+        );
+        assert_eq!(login.device.user_code, "EXAM-PLE1");
+        assert_eq!(login.expires_at, deadline);
+        assert_eq!(login.worker, "fixture-worker");
+        assert!(login.heartbeat_at > SystemTime::UNIX_EPOCH);
+        assert_eq!(record.cache.as_ref().unwrap().expose(), "existing-cache");
+        let lease = record.refresh_lease.as_ref().unwrap();
+        assert_eq!(lease.holder, "existing-refresh");
+        assert_eq!(lease.expires_at, SystemTime::UNIX_EPOCH);
+    }
     assert_eq!(
         subscriptions.status(&owner, INTENT).await.unwrap().state,
         BrokerHandoffState::Cancelled
@@ -395,6 +478,15 @@ async fn subscription_status_and_cancel_keep_terminal_and_foreign_intents() {
     assert_eq!(
         subscriptions.cancel(&owner, INTENT).await,
         Err(SubscriptionError::Changed)
+    );
+    assert_eq!(store.0.lock().unwrap().revision, 2);
+    assert_eq!(
+        subscriptions.status(&owner, "wrong").await.unwrap_err(),
+        SubscriptionError::Changed
+    );
+    assert_eq!(
+        subscriptions.start(&owner, INTENT).await.unwrap().state,
+        BrokerHandoffState::Cancelled
     );
     assert_eq!(store.0.lock().unwrap().revision, 2);
     for invalid in ["", "line\nbreak", &"a".repeat(257)] {
@@ -458,9 +550,25 @@ async fn ready_agent_and_active_handoff_have_distinct_provider_reads() {
             serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
         assert_eq!(body["owner"], "owner");
         assert_eq!(body["ready"], ready);
+        let connection_mode = if ready { "unknown" } else { "hosted" };
         assert_eq!(
-            body["services"][1]["state"],
-            if ready { "satisfied" } else { "missing" }
+            body["services"],
+            json!([
+                {
+                    "service": "api-example",
+                    "display_name": if ready { "Required NyxID service" } else { "Example service" },
+                    "kind": "nyxid",
+                    "state": "satisfied",
+                    "connection_mode": connection_mode,
+                },
+                {
+                    "service": "cma:codex-subscription",
+                    "display_name": "My Codex subscription",
+                    "kind": "codex",
+                    "state": if ready { "satisfied" } else { "missing" },
+                    "connection_mode": connection_mode,
+                },
+            ])
         );
         if ready {
             assert!(body.get("active_state").is_none());

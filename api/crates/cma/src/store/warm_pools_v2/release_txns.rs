@@ -3,6 +3,7 @@
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
 };
+use cma_pools::warm_pool::{select_promotion_lease, PromotionLeaseAction, PromotionLeaseRefusal};
 use layer2_core::{
     sandbox::lifecycle::OpExecPhase,
     warm_pool::{
@@ -508,24 +509,17 @@ fn plan_promotion_lease(
     owner_member: &str,
     now_ms: i64,
 ) -> Result<(PoolOpLease, bool), WarmPoolV2StoreError> {
-    if let Some(expected) = expected_lane_fence {
-        match current_lease.map(|lease| lease.op_fence) {
-            Some(actual) if actual == expected => {}
-            Some(_) => return Err(WarmPoolV2StoreError::StaleFence),
-            None => return Err(WarmPoolV2StoreError::Superseded),
-        }
-    } else if current_lease.is_some() {
-        return Err(WarmPoolV2StoreError::StaleFence);
-    }
-    match current_lease {
-        Some(lease) if lease.owner_member == owner_member => Ok((lease.clone(), false)),
-        Some(lease) => {
+    match select_promotion_lease(current_lease, expected_lane_fence, owner_member) {
+        Err(PromotionLeaseRefusal::StaleFence) => Err(WarmPoolV2StoreError::StaleFence),
+        Err(PromotionLeaseRefusal::Superseded) => Err(WarmPoolV2StoreError::Superseded),
+        Ok(PromotionLeaseAction::Keep(lease)) => Ok((lease.clone(), false)),
+        Ok(PromotionLeaseAction::TakeOver(lease)) => {
             let advanced = lease
                 .advance_for_promotion(owner_member.to_owned(), now_ms)
                 .ok_or(WarmPoolV2StoreError::Invalid("promote_op_lease"))?;
             Ok((advanced, true))
         }
-        None => {
+        Ok(PromotionLeaseAction::Start) => {
             let fresh = PoolOpLease::successor(
                 None,
                 format!("promote:{}:{next_release_seq}", lane.as_str()),

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -197,3 +197,3 @@
- pub fn page_limit(limit: u16) -> Result<(), DocumentError> {
--    if limit == 0 || limit > MAX_DOCUMENT_PAGE {
-+    if limit == 0 || limit >= MAX_DOCUMENT_PAGE {
-         Err(DocumentError::Invalid)

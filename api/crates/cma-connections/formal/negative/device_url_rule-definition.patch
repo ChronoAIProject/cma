@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -402,9 +402,7 @@
+     scheme: &str, host: Option<&str>, path: &str, username: &str, password: Option<&str>,
+     query: Option<&str>, fragment: Option<&str>, result: bool,
+ ) -> bool {
+-    let origin = scheme@ == "https"@ && host is Some && host->Some_0@ == "auth.openai.com"@;
+-    let plain = username@.len() == 0 && password is None && query is None && fragment is None;
+-    result <==> (origin && plain && path@ == "/codex/device"@)
++    true
+ }
+
+ pub open spec fn native_account_type_rule(account: Option<&str>, result: bool) -> bool {

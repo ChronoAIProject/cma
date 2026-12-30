@@ -1,0 +1,8 @@
+--- a/src/agent_skill_install/install_fields.rs
++++ b/src/agent_skill_install/install_fields.rs
+@@ -69,4 +69,3 @@
+         &request.skill.id,
+-        &request.skill.name,
+-        &request.skill.version,
++        &request.skill.version, &request.skill.name,
+         &request.skill.archive_sha256,

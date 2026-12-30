@@ -235,6 +235,24 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
     for (token, base, changes, absent) in [
         ("bearer-valid", &access, json!({}), &[][..]),
         (
+            "bearer-other-service",
+            &access,
+            json!({"resource": ["fixture-other-service"]}),
+            &[][..],
+        ),
+        (
+            "bearer-control-subject",
+            &access,
+            json!({"sub": "owner\u{009f}"}),
+            &[][..],
+        ),
+        (
+            "bearer-blank-subject",
+            &access,
+            json!({"sub": "\u{3000}"}),
+            &[][..],
+        ),
+        (
             "bearer-expired",
             &access,
             json!({"exp": 0}),
@@ -253,6 +271,27 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
             &["permissions"][..],
         ),
         ("nyx_valid", &key, json!({}), &[][..]),
+        (
+            "nyx_valid_null_resource",
+            &key,
+            json!({"resource": null, "scope": "read\u{2003}proxy\twrite"}),
+            &[][..],
+        ),
+        ("nyx_wrong_issuer", &key, json!({"iss": "service"}), &[][..]),
+        ("nyx_wrong_audience", &key, json!({"aud": issuer}), &[][..]),
+        (
+            "nyx_wrong_type",
+            &key,
+            json!({"token_type": "access"}),
+            &[][..],
+        ),
+        (
+            "nyx_wrong_scope",
+            &key,
+            json!({"scope": "proxy:read Proxy"}),
+            &[][..],
+        ),
+        ("nyx_has_resource", &key, json!({"resource": []}), &[][..]),
         (
             "nyx_valid_expiring",
             &key,
@@ -319,6 +358,9 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
     assert_eq!(accepted.permissions, ["fixture:read"]);
     for (token, error) in [
         ("bearer-expired", AuthError::Unauthenticated),
+        ("bearer-other-service", AuthError::Unauthenticated),
+        ("bearer-control-subject", AuthError::Unauthenticated),
+        ("bearer-blank-subject", AuthError::Unauthenticated),
         ("bearer-wrong-resource", AuthError::Unauthenticated),
         ("bearer-no-permissions", AuthError::Unavailable),
     ] {
@@ -328,7 +370,11 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
             "{token}"
         );
     }
-    for (token, expires_at) in [("nyx_valid", None), ("nyx_valid_expiring", Some(u64::MAX))] {
+    for (token, expires_at) in [
+        ("nyx_valid", None),
+        ("nyx_valid_null_resource", None),
+        ("nyx_valid_expiring", Some(u64::MAX)),
+    ] {
         let accepted = key_auth.authenticate(&headers(token)).await.unwrap();
         assert_eq!(accepted.subject, "fixture-subject");
         assert_eq!(accepted.key_id, "fixture-id");
@@ -337,6 +383,11 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
         assert_eq!(accepted.permissions, ["fixture:read"]);
     }
     for (token, error) in [
+        ("nyx_wrong_issuer", AuthError::Unauthenticated),
+        ("nyx_wrong_audience", AuthError::Unauthenticated),
+        ("nyx_wrong_type", AuthError::Unauthenticated),
+        ("nyx_wrong_scope", AuthError::Unauthenticated),
+        ("nyx_has_resource", AuthError::Unauthenticated),
         ("nyx_no_active", AuthError::Unavailable),
         ("nyx_inactive", AuthError::Unauthenticated),
         ("nyx_zero_issue", AuthError::Unauthenticated),
@@ -351,6 +402,69 @@ async fn introspection_refusal_order_and_expiry_boundaries() {
             error,
             "{token}"
         );
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn browser_logout_requires_one_exact_origin_and_one_cookie() {
+    use cma_service_auth::browser::BrowserAuth;
+    use std::sync::Arc;
+
+    const ORIGIN: &str = "https://browser.example.test";
+    let identity = fixture_identity("https://identity.example.test");
+    let db = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+        .await
+        .unwrap()
+        .database("fixture");
+    let browser = Arc::new(
+        BrowserAuth::new(
+            identity,
+            &db,
+            "eg_auth_sessions",
+            ORIGIN,
+            "/api/event-gateway",
+            "/event-gateway",
+            &[0; 32],
+        )
+        .unwrap(),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}/auth/logout", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async move { axum::serve(listener, browser.routes()).await.unwrap() });
+    let http = reqwest::Client::new();
+
+    for (origins, cookie, expected) in [
+        (&[][..], "", 403),
+        (&["https://other.example.test"][..], "", 403),
+        (&[ORIGIN, ORIGIN][..], "", 403),
+        (
+            &[ORIGIN][..],
+            "__Host-cma-event-gateway=wrong; __Host-cma-event-gateway=wrong",
+            401,
+        ),
+        (&[ORIGIN][..], "__Host-cma-event-gateway=short", 204),
+        (
+            &[ORIGIN][..],
+            "__Host-cma-event-gateway=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!",
+            204,
+        ),
+    ] {
+        let mut request = http.post(&url).header(header::COOKIE, cookie);
+        for origin in origins {
+            request = request.header(header::ORIGIN, *origin);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        if expected == 204 {
+            assert_eq!(
+                response.headers()[header::SET_COOKIE],
+                "__Host-cma-event-gateway=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+            );
+        }
     }
     server.abort();
 }

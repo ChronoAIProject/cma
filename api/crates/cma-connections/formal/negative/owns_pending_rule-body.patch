@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -109,7 +109,7 @@
+@@ -163,7 +163,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owns_pending_rule(matches_intent, pending, result)))]
  pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {
@@ -8,4 +8,4 @@
 +    matches_intent || pending
  }
 
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_write_rule(expired, writes_expiry, result)))]
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_revision_rule(revision, result)))]

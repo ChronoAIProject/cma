@@ -1,9 +1,0 @@
---- a/src/budget/period_spec.rs
-+++ b/src/budget/period_spec.rs
-@@ -24,5 +24,5 @@
- ) -> bool {
-     match (projected_cloud(policy, ledger, now), result) {
--        (Some(expected), Ok(actual)) => actual == expected,
-+        (Some(expected), Ok(actual)) => actual <= expected,
-         (None, Err(BudgetError::Unavailable)) => true,
-         _ => false,

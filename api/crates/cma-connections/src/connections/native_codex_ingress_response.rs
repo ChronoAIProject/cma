@@ -19,21 +19,20 @@ pub(super) fn inspect_response(
     frame: &Value,
     expected_id: u64,
 ) -> Result<NativeResponseView<'_>, NativeFrameError> {
-    if frame.get("id").and_then(Value::as_u64) == Some(expected_id) {
-        return frame
-            .get("result")
-            .map(NativeResponseView::Result)
-            .ok_or(NativeFrameError::Unavailable);
+    use crate::rules::NativeReply;
+    match crate::rules::native_reply(
+        frame.get("id").and_then(Value::as_u64),
+        expected_id,
+        frame.get("result"),
+    ) {
+        NativeReply::ReturnResult(result) => return Ok(NativeResponseView::Result(result)),
+        NativeReply::MissingResult => return Err(NativeFrameError::Unavailable),
+        NativeReply::InspectNotification => {}
     }
-    if frame.get("method").and_then(Value::as_str) != Some("account/login/completed") {
-        return Ok(NativeResponseView::Ignore);
-    }
-    let Some(params) = frame.get("params") else {
-        return Ok(NativeResponseView::Ignore);
-    };
-    if let (Some(login_id), Some(success)) = (
-        params.get("loginId").and_then(Value::as_str),
-        params.get("success").and_then(Value::as_bool),
+    if let Some((login_id, success)) = crate::rules::native_login_notification(
+        frame.get("method").and_then(Value::as_str),
+        frame.pointer("/params/loginId").and_then(Value::as_str),
+        frame.pointer("/params/success").and_then(Value::as_bool),
     ) {
         return Ok(NativeResponseView::Completed { login_id, success });
     }

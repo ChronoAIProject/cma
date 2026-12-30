@@ -1,7 +1,7 @@
 --- a/src/creation_key_spec.rs
 +++ b/src/creation_key_spec.rs
-@@ -81,4 +81,2 @@
+@@ -82,4 +82,2 @@
      &&& ((result is Ok) <==> valid && same_deployment)
 -    &&& ((result == Err(IdentityError::Invalid)) <==> !valid)
 -    &&& ((result == Err(IdentityError::Mismatch)) <==> valid && !same_deployment)
-     &&& ((result is Ok) && sandbox_lookup ==> result->Ok_0 == sandbox)
+     &&& (result is Ok ==> {

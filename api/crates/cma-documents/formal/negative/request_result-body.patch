@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -163,3 +163,3 @@
- pub fn owner_write(bytes: usize, valid: bool) -> Result<(), DocumentError> {
--    if bytes > MAX_DOCUMENT_BYTES {
-+    if bytes > MAX_DOCUMENT_BYTES && valid {
-         Err(DocumentError::SourceTooLarge)

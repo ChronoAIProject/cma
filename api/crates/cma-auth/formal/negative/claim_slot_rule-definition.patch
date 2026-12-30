@@ -1,0 +1,10 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -33,2 +33,3 @@
+     let names = restriction_names();
++    (name@ =~= "relay"@ && slot == Some((0u32, false))) || {
+     &&& forall |i: int| 0 <= i < names.len() && name@ =~= #[trigger] names[i]@
+@@ -40,2 +41,3 @@
+         None => forall |i: int| 0 <= i < names.len() ==> !(name@ =~= #[trigger] names[i]@),
++    }
+     }

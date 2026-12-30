@@ -4,6 +4,26 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn activity_duplicate_batch_rule(
+    write_concern_error: bool, codes: &[i32], confirmed: bool,
+) -> bool {
+    let duplicates = codes@.len() > 0
+        && (forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+    confirmed <==> !write_concern_error && duplicates
+}
+
+pub open spec fn activity_index_rule(
+    exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
+    audit_ready: bool, global_ready: bool, index: ActivityQueryIndex,
+) -> bool {
+    let default_audit = exclude_successful_reads && !actor_filtered && !action_filtered;
+    match index {
+        ActivityQueryIndex::Audit => default_audit && audit_ready,
+        ActivityQueryIndex::Global => default_audit && !audit_ready && global_ready,
+        ActivityQueryIndex::Unhinted => !default_audit || (!audit_ready && !global_ready),
+    }
+}
+
 pub open spec fn optional_limit(value: Option<u16>, maximum: int) -> bool {
     value is None || 1 <= value->Some_0 <= maximum
 }

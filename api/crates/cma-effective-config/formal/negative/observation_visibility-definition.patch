@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -78,3 +78,3 @@
-     pub open spec fn visibility_rule(protected: bool, label: &'static str) -> bool {
--        label@ == (if protected { "protected" } else { "public" })@
-+        protected || label@ == "public"@
-     }

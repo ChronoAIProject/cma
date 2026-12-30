@@ -10,6 +10,41 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) {
+    let unconfirmed = confirmed_activity_duplicate_batch(true, &[11000]);
+    assert(!unconfirmed); // checks activity_duplicate_batch_rule with check_activity_duplicate_batch in operator::activity_batch_retry_requires_confirmed_duplicate_only_reply
+    let repeated = confirmed_activity_duplicate_batch(false, &[11000, 11000]);
+    assert(repeated);
+    let malformed = confirmed_activity_duplicate_batch(false, &[11000, 121]);
+    assert(!malformed);
+    let absent = confirmed_activity_duplicate_batch(false, &[]);
+    assert(!absent);
+    let confirmed = confirmed_activity_duplicate_batch(write_concern_error, codes);
+    assert(confirmed ==> !write_concern_error && codes@.len() > 0);
+    assert(confirmed ==> forall|i: int| 0 <= i < codes@.len() ==> #[trigger] codes@[i] == 11000);
+}
+
+pub fn check_activity_query_index(
+    exclude_successful_reads: bool, actor_filtered: bool, action_filtered: bool,
+    audit_ready: bool, global_ready: bool,
+) {
+    let both = activity_query_index(true, false, false, true, true);
+    assert(both is Audit); // checks activity_index_rule with check_activity_query_index in operator::activity_index_selection_keeps_fallback_and_scoped_queries
+    let global = activity_query_index(true, false, false, false, true);
+    assert(global is Global);
+    let scoped = activity_query_index(true, false, true, true, true);
+    assert(scoped is Unhinted);
+    let unavailable = activity_query_index(true, false, false, false, false);
+    assert(unavailable is Unhinted);
+    let index = activity_query_index(
+        exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready,
+    );
+    let default_audit = exclude_successful_reads && !actor_filtered && !action_filtered;
+    assert((index is Audit) <==> (default_audit && audit_ready));
+    assert((index is Global) <==> (default_audit && !audit_ready && global_ready));
+    assert((index is Unhinted) <==> (!default_audit || (!audit_ready && !global_ready)));
+}
+
 pub fn check_profile_command_kind(bytes: &[u8]) {
     let plain_bytes: &[u8] = &[b'x'; 1];
     assert(plain_bytes@ =~= seq![b'x']);

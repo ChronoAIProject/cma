@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -658,12 +658,7 @@
+     source: SubscriptionRecord<O, I, C, P, L>, pending: P, overflow: F,
+     result: SubscriptionRecord<O, I, C, P, L>,
+ ) -> bool {
+-    &&& result.owner == source.owner
+-    &&& result.incarnation == source.incarnation
+-    &&& result.cache == source.cache
+-    &&& result.refresh_lease == source.refresh_lease
+-    &&& result.pending == Some(pending)
+-    &&& candidate_revision_rule(source.revision, overflow, result.revision)
++    true
+ }
+
+ pub open spec fn launch_grant_source_rule<S, T, R>(

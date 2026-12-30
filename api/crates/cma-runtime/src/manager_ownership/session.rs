@@ -15,21 +15,11 @@ impl OwnerSession {
         }
     }
 
+    // formal: blocked — Hold the ownership effect lock while evaluating the session. | ownership_session_contract
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
         let effect = self.gate.effects.clone().read_owned().await;
         let state = self.gate.state.lock().await;
-        let current = match &self.owner {
-            None => !state.record.required && state.record.revision == self.revision,
-            Some(owner) => {
-                state.record.required
-                    && !state.record.retired
-                    && state.record.owner.as_ref() == Some(owner)
-                    && state
-                        .deadline
-                        .is_some_and(|deadline| deadline > Instant::now())
-            }
-        };
-        if current {
+        if self.is_current(&state) {
             Ok(OwnershipPermit {
                 _effect: effect,
                 deadline: state.deadline,
@@ -39,24 +29,35 @@ impl OwnerSession {
         }
     }
 
+    // formal: blocked — Read the current session under the gate lock. | ownership_session_contract
     pub(crate) async fn check_current(&self) -> Result<()> {
         let state = self.gate.state.lock().await;
-        let current = match &self.owner {
-            None => !state.record.required && state.record.revision == self.revision,
-            Some(owner) => {
-                state.record.required
-                    && !state.record.retired
-                    && state.record.owner.as_ref() == Some(owner)
-                    && state
-                        .deadline
-                        .is_some_and(|deadline| deadline > Instant::now())
-            }
-        };
-        if current {
+        if self.is_current(&state) {
             Ok(())
         } else {
             Err(refused())
         }
+    }
+
+    // formal: blocked — Read the monotonic lease and compare the retained wire owner. | ownership_session_contract
+    fn is_current(&self, state: &GateState) -> bool {
+        let bound = self.owner.is_some();
+        let exact_owner = bound && state.record.owner == self.owner;
+        let live = bound
+            && state.record.required
+            && !state.record.retired
+            && exact_owner
+            && state
+                .deadline
+                .is_some_and(|deadline| deadline > Instant::now());
+        cma_runtime::enforcement::ownership_session_current(
+            bound,
+            state.record.required,
+            state.record.revision == self.revision,
+            state.record.retired,
+            exact_owner,
+            live,
+        )
     }
 
     pub(crate) async fn expired(&self) {

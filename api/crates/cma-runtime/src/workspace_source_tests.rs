@@ -142,7 +142,7 @@ async fn clone_depth_limits_the_actual_git_history() {
 }
 
 pub(crate) fn stage_request() -> cma_runtime_wire::wire::v4::InitializeWorkspacePayload {
-    use layer3_adapter::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
+    use cma_runtime_wire::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
     InitializeWorkspacePayload {
         rt_op_id: "a".repeat(64),
         workspace: WorkspacePlan {
@@ -691,7 +691,7 @@ async fn v4_workspace_retry_waits_for_a_dropped_attempts_writer() {
 #[tokio::test]
 async fn v4_workspace_remove_kills_children_before_rename() {
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
+    use cma_runtime_wire::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
     use std::collections::BTreeSet;
     use std::process::Stdio;
 

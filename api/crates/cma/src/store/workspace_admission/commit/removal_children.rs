@@ -1,6 +1,7 @@
 //! Read, qualify, and fence the exact Workspace removal victims.
 
 use super::{child_finality, signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
+use cma_operation_runner::removal::{removal_victims_match, RemovalVictims};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 use mongodb::{
@@ -15,15 +16,70 @@ pub(in crate::store) struct RemovalChildren {
 }
 
 impl RemovalChildren {
+    // formal: blocked — BSON construction preserves both exact sorted arrays. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
     pub(in crate::store) fn identities(&self) -> Document {
+        let (agents, worktrees) = self.victim_ids();
+        doc! {"agents": agents, "worktrees": worktrees}
+    }
+
+    // formal: blocked — BSON validates the exact document shape and string array entries. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    pub(in crate::store) fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
+        let Some(admitted) = admitted.filter(|admitted| admitted.len() == 2) else {
+            return false;
+        };
+        let Some(agents) = admitted.get_array("agents").ok().and_then(|ids| {
+            ids.iter()
+                .map(mongodb::bson::Bson::as_str)
+                .collect::<Option<Vec<_>>>()
+        }) else {
+            return false;
+        };
+        let Some(worktrees) = admitted.get_array("worktrees").ok().and_then(|ids| {
+            ids.iter()
+                .map(mongodb::bson::Bson::as_str)
+                .collect::<Option<Vec<_>>>()
+        }) else {
+            return false;
+        };
+        let (observed_agents, observed_worktrees) = self.victim_ids();
+        removal_victims_match(
+            RemovalVictims {
+                agents: &agents,
+                worktrees: &worktrees,
+            },
+            RemovalVictims {
+                agents: &observed_agents,
+                worktrees: &observed_worktrees,
+            },
+        )
+    }
+
+    // formal: blocked — The legacy Agent vector and Worktree map supply ordered ID projections. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    pub(in crate::store) fn matches_children(&self, admitted: &Self) -> bool {
+        let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
+        let (observed_agents, observed_worktrees) = self.victim_ids();
+        removal_victims_match(
+            RemovalVictims {
+                agents: &admitted_agents,
+                worktrees: &admitted_worktrees,
+            },
+            RemovalVictims {
+                agents: &observed_agents,
+                worktrees: &observed_worktrees,
+            },
+        )
+    }
+
+    // formal: blocked — Rust sorting and the BTreeMap's key iterator provide the BSON array order. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    fn victim_ids(&self) -> (Vec<&str>, Vec<&str>) {
         let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
         agents.sort_unstable();
-        let worktrees: Vec<_> = self
+        let worktrees = self
             .worktrees
             .keys()
             .map(|worktree| worktree.as_str())
             .collect();
-        doc! {"agents": agents, "worktrees": worktrees}
+        (agents, worktrees)
     }
 
     pub(in crate::store) fn is_terminal(&self) -> bool {
@@ -181,4 +237,29 @@ pub(in crate::store) fn parse_removal_children(
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok(children)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removal_victim_document_keeps_the_exact_existing_shape() {
+        let children = RemovalChildren {
+            agents: Vec::new(),
+            worktrees: BTreeMap::new(),
+        };
+        assert!(children.matches_admitted(Some(&doc! { "agents": [], "worktrees": [] })));
+        assert!(children.matches_admitted(Some(&doc! { "worktrees": [], "agents": [] })));
+        for invalid in [
+            doc! { "agents": [] },
+            doc! { "agents": [], "worktrees": null },
+            doc! { "agents": [42_i64], "worktrees": [] },
+            doc! { "agents": ["unexpected"], "worktrees": [] },
+            doc! { "agents": [], "worktrees": [], "extra": [] },
+        ] {
+            assert!(!children.matches_admitted(Some(&invalid)), "{invalid:?}");
+        }
+        assert!(!children.matches_admitted(None));
+    }
 }

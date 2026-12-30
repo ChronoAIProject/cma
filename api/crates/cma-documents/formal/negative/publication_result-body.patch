@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -147,3 +147,3 @@
- ) -> Result<(), DocumentError> {
--    if !unchanged || matches!(attribution, Some((false, _)) | Some((_, false))) {
-+    if !unchanged || matches!(attribution, Some((false, _)) | Some((false, false))) {
-         Err(DocumentError::NotFound)

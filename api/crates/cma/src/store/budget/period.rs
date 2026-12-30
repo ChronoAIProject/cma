@@ -227,7 +227,7 @@ pub(super) async fn admit_liability(
     };
     let (mut ledger, inserted) = load_or_open(store, platform, snapshot.revision, session).await?;
     let mut admitted = ledger.ledger.clone();
-    match admitted.reserve_commitment(platform, snapshot.revision, liability, now) {
+    match admitted.admit(platform, snapshot.revision, liability, now) {
         Ok(entered) => {
             let metadata_changed = admitted.period_end != ledger.ledger.period_end
                 || admitted.settings_revision != ledger.ledger.settings_revision
@@ -321,7 +321,7 @@ pub(super) async fn require_snapshot_spend_open(
                 .map_err(|_| domain(BudgetError::Unavailable))?,
         ),
     };
-    match ledger.ledger.reserve_commitment(platform, revision, 0, now) {
+    match ledger.ledger.admit(platform, revision, 0, now) {
         Ok(_) => Ok(()),
         Err(refusal) => {
             Err(refuse(settings, rows, revision, expected, ledger, refusal, session).await)

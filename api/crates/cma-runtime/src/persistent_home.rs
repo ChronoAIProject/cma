@@ -1,6 +1,8 @@
 //! Durable authority and installation evidence for a mounted Sandbox home.
 
-use layer3_adapter::RuntimeStatusRequest;
+use cma_runtime::admission::home_binding_valid;
+use cma_runtime::enforcement::{self, GenerationReclaim, InstallationEvidence};
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuntimeConfig;
@@ -65,20 +67,25 @@ impl Binding {
         })
     }
 
+    // formal: blocked — Project configured and persisted home authority into the binding rule. | home_binding_contract
     fn validate(&self, config: &RuntimeConfig) -> Result<()> {
         let expected = Self::new(config)?;
-        if self.version != expected.version
-            || self.sandbox_id != expected.sandbox_id
-            || self.home_identity != expected.home_identity
-            || self.runtime_generation == 0
-            || self.restore.as_ref().is_some_and(|restore| {
-                restore.request_sha256.len() != 64
-                    || !restore
-                        .request_sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
-        {
+        if !home_binding_valid(
+            (
+                self.version,
+                self.sandbox_id.as_bytes(),
+                self.home_identity.as_bytes(),
+            ),
+            (
+                expected.version,
+                expected.sandbox_id.as_bytes(),
+                expected.home_identity.as_bytes(),
+            ),
+            self.runtime_generation,
+            self.restore
+                .as_ref()
+                .map(|restore| restore.request_sha256.as_bytes()),
+        ) {
             return Err(invalid(
                 "persistent home belongs to another identity or has invalid state",
             ));
@@ -86,22 +93,25 @@ impl Binding {
         Ok(())
     }
 
+    // formal: blocked — Project the persisted record and restore marker into the authority rule. | installation_authority_contract
     pub(crate) fn installation_ready(&self, record: Option<&InstallRecord>) -> Result<bool> {
-        match (record, &self.restore) {
-            (Some(InstallRecord::Completed { .. }), None) => Ok(true),
-            (Some(InstallRecord::Inherited { receipt, .. }), Some(marker))
-                if receipt.restore_request_sha256 == marker.request_sha256 =>
-            {
-                Ok(marker.completed)
+        let evidence = match record {
+            Some(InstallRecord::Completed { .. }) => InstallationEvidence::Completed,
+            Some(InstallRecord::Inherited { receipt, .. }) => {
+                InstallationEvidence::Inherited(receipt.restore_request_sha256.as_bytes())
             }
-            (_, None) => Ok(false),
-            _ => Err(invalid(
-                "home restore marker disagrees with installation authority",
-            )),
-        }
+            _ => InstallationEvidence::Other,
+        };
+        let restore = self
+            .restore
+            .as_ref()
+            .map(|marker| (marker.request_sha256.as_bytes(), marker.completed));
+        enforcement::installation_authority(evidence, restore)
+            .map_err(|()| invalid("home restore marker disagrees with installation authority"))
     }
 }
 
+// formal: blocked — Verify and publish the mounted home binding around the generation decision. | generation_reclaim_contract
 pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
     if config.home_identity.is_none() {
         return Ok(None);
@@ -121,16 +131,18 @@ pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
         }
     };
     binding.validate(config)?;
-    if config.generation < binding.runtime_generation {
-        return Err(invalid(
-            "an older runtime generation cannot reclaim this home",
-        ));
-    }
-    if config.generation > binding.runtime_generation {
-        // Provider replacement has exclusive access to the same recorded disk.
-        // Advance authority before journal recovery or credential delivery.
-        binding.runtime_generation = config.generation;
-        io::publish(config, &binding, false)?;
+    match enforcement::generation_reclaim(config.generation, binding.runtime_generation) {
+        GenerationReclaim::Refuse => {
+            return Err(invalid(
+                "an older runtime generation cannot reclaim this home",
+            ))
+        }
+        GenerationReclaim::Keep => {}
+        GenerationReclaim::Advance => {
+            // Advance authority before journal recovery or credential delivery.
+            binding.runtime_generation = config.generation;
+            io::publish(config, &binding, false)?;
+        }
     }
     io::clean_temporary(config)?;
     Ok(Some(binding))
@@ -154,8 +166,11 @@ pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
 }
 
 /// Initial publication recovery must never reuse restored or advanced authority.
+// formal: blocked — Verify the durable home and compare with the expected unrestored binding. | initial_generation_contract
 pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
-    if config.generation != 1 || verify(config)?.as_ref() != Some(&Binding::new(config)?) {
+    if !enforcement::initial_home_generation(config.generation)
+        || verify(config)?.as_ref() != Some(&Binding::new(config)?)
+    {
         return Err(invalid("home is not an initial un-restored binding"));
     }
     Ok(())

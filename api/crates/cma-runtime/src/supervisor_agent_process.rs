@@ -1,3 +1,8 @@
+use cma_runtime_wire::wire::v4::{
+    AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
+    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
+};
+
 use super::agent::receipts::{
     invalid_slot_record, slot_record_io, slot_registration, DirectoryIdentity, SlotBinding,
     SlotWriter,
@@ -13,10 +18,6 @@ use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 use cma_runtime_wire::agent::{AgentHomePlan, AgentLaunch, AgentSlot};
-use layer3_adapter::wire::v4::{
-    AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
-    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
-};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

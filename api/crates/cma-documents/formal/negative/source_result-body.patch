@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -157,3 +157,3 @@
- pub fn valid_source(bytes: usize, has_nul: bool) -> bool {
--    bytes != 0 && bytes <= MAX_DOCUMENT_BYTES && !has_nul
-+    bytes != 0 && bytes < MAX_DOCUMENT_BYTES && !has_nul
- }

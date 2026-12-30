@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -67,3 +67,3 @@
+         if !evidence::same_barrier_request(&self.request, request)
+-            || self.durable_watermark.get() != request.revocation.watermark.get()
++            || self.durable_watermark.get() == request.revocation.watermark.get()
+         {

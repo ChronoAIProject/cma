@@ -24,11 +24,13 @@ pub(super) async fn capacity_recovery(
 
 #[cfg(test)]
 mod tests {
+
+    use cma_runtime_wire::agent_capacity_recovery::RetainedAgentTarget;
+    use cma_runtime_wire::runtime::RuntimeHandle;
+
     use super::super::v4_tests::Fixture;
     use super::*;
     use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
-    use layer3_adapter::agent_capacity_recovery::RetainedAgentTarget;
-    use layer3_adapter::RuntimeHandle;
     use serde_json::Value;
     use std::time::Duration;
 

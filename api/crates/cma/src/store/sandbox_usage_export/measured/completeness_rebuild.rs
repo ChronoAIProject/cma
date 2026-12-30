@@ -1,7 +1,9 @@
 //! A correction may concern a minute outside the ordinary replay horizon.
 use super::{freeze::Manifest, *};
-use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
-use cma_usage::completeness_contract::Basis;
+use crate::{
+    sandbox_usage_export::completeness_contract::Basis,
+    store::sandbox_usage_export::completeness::MinuteOutcome,
+};
 use mongodb::{bson::DateTime, ClientSession};
 
 fn rebuild_key(namespace: &str, source: &str, minute: u64) -> Document {

@@ -3,9 +3,11 @@
 use super::{mongo_tests::shadow_cases, *};
 use crate::{
     config::UsageExportConfig,
-    sandbox_usage_export::{Receipt, SweepCursor, UsageExporter},
+    sandbox_usage_export::{
+        completeness_contract::{Basis, Statement},
+        Receipt, SweepCursor, UsageExporter,
+    },
 };
-use cma_usage::completeness_contract::{Basis, Statement};
 use futures_util::TryStreamExt;
 use mongodb::bson::DateTime;
 use serde::{Deserialize, Serialize};

@@ -86,7 +86,7 @@ async fn open_request(
         Some(held) => held,
         None => snapshot::authorize(&state, &auth, &id).await?,
     };
-    let external = super::external_approval::Preference::new(
+    let approval_preference = super::external_approval::Preference::new(
         projection::preference(&headers, super::external_approval::PREFERENCE),
         &state.external_review_origin,
         &authorization,
@@ -169,7 +169,7 @@ async fn open_request(
         tool_output: projection::tool_output(&headers),
         tool_exit_codes: projection::tool_exit_codes(&headers),
         retained_output: projection::retained_output(&headers),
-        external,
+        approval_preference,
         pending: VecDeque::new(),
         deferred_live: VecDeque::new(),
         watching,
@@ -215,7 +215,7 @@ pub(super) struct Following {
     tool_output: bool,
     tool_exit_codes: bool,
     retained_output: bool,
-    external: super::external_approval::Preference,
+    approval_preference: super::external_approval::Preference,
     pub pending: VecDeque<Frame>,
     pub(super) deferred_live: VecDeque<Frame>,
     pub watching: Option<AgentLiveSubscription>,
@@ -266,7 +266,7 @@ impl Following {
             self.retained_output,
             self.tool_exit_codes,
         )?;
-        self.external.project(&mut items)?;
+        self.approval_preference.project(&mut items)?;
         self.header = window.header;
         for item in items {
             if matches!(
@@ -342,25 +342,34 @@ impl Following {
     }
 
     fn revalidate_deferred_live(&mut self) {
+        use crate::replay_rules::{deferred_fragment, DeferredFragment, DeferredFragmentFacts};
+        use layer2_core::sandbox::AgentLiveFragmentKind;
+
         let deferred = std::mem::take(&mut self.deferred_live);
         for frame in deferred {
-            if let Some(fragment) = &frame.fragment {
-                if !fragment.is_current() {
+            let Some(fragment) = &frame.fragment else {
+                self.deferred_live.push_back(frame);
+                continue;
+            };
+            match deferred_fragment(DeferredFragmentFacts {
+                current_owner: fragment.is_current(),
+                same_agent: fragment.agent_id == self.header.id,
+                same_turn: Some(fragment.turn_sequence) == self.header.active_turn,
+                same_generation: Some(fragment.runtime_generation)
+                    == self.header.runtime_generation,
+                thought: fragment.kind == AgentLiveFragmentKind::Thought,
+                after: fragment.after_seq,
+                head: self.header.head,
+                committed: self.committed_message,
+            }) {
+                DeferredFragment::Gap => {
                     self.deferred_live
                         .push_back(self.gap_frame(Some(1), "lagged"));
-                    continue;
                 }
-                if fragment.agent_id == self.header.id
-                    && Some(fragment.turn_sequence) == self.header.active_turn
-                    && Some(fragment.runtime_generation) != self.header.runtime_generation
-                {
-                    self.discarded_fragments += 1;
-                }
-                if !self.current_live_fragment(fragment) || fragment.after_seq > self.header.head {
-                    continue;
-                }
+                DeferredFragment::CountLoss => self.discarded_fragments += 1,
+                DeferredFragment::Keep => self.deferred_live.push_back(frame),
+                DeferredFragment::Drop => {}
             }
-            self.deferred_live.push_back(frame);
         }
     }
 }

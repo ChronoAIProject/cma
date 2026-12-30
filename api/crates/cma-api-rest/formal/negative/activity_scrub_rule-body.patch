@@ -1,0 +1,6 @@
+--- a/src/activity_request.rs
++++ b/src/activity_request.rs
+@@ -139,3 +139,2 @@
+     if !matches!(plan, RequestActivityPlan::RefuseActor) {
+-        *context = None;
+         *request_id = None;

@@ -133,7 +133,7 @@ pub use composition::{openapi_cache, router};
 mod openapi_shapes;
 mod organizations;
 pub mod pagination;
-mod problems;
+pub(crate) mod problems;
 mod profile_authoring;
 mod profiles;
 mod profiles_agent;
@@ -189,9 +189,8 @@ pub mod creation_outcomes;
 mod gateway_records_tests;
 mod hierarchy_shared_shapes;
 mod idempotency;
+pub use crate::IdempotencyProblem;
 pub use idempotency::IdempotencyKey;
-#[cfg(not(test))]
-pub use idempotency::IdempotencyProblem;
 pub mod instance_problem;
 mod instances;
 mod instances_openapi_shapes;
@@ -252,8 +251,6 @@ pub use launch_events::{
 };
 pub use launch_quota::{LaunchQuota, LaunchQuotaError, LaunchQuotaPermit, LaunchQuotaRefusal};
 use openapi_shapes::ConformanceDocument;
-#[cfg(not(test))]
-pub(crate) use problems::http_problem_response;
 pub use problems::{problem_document, problem_response};
 pub use problems::{HttpProblem, Problem, ProblemDocument};
 pub use profile_authoring::profile_authoring_router;
@@ -277,8 +274,8 @@ pub fn request_id_from_headers(headers: &HeaderMap) -> Option<&str> {
 
 /// Accept only canonical lowercase, hyphenated UUID request identifiers.
 pub fn normalize_request_id(value: &str) -> Option<&str> {
-    let normalized = value.trim_matches(|character: char| character.is_ascii_whitespace());
-    crate::canonical_request_id(normalized.as_bytes()).then_some(normalized)
+    let normalized = crate::normalized_request_id(value.as_bytes())?;
+    std::str::from_utf8(normalized).ok()
 }
 
 #[derive(Debug)]

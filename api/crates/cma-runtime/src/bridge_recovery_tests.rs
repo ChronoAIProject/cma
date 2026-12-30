@@ -20,10 +20,10 @@ async fn bridge_retains_the_spawn_time_session_identity_after_reaping() {
 #[tokio::test]
 async fn v4_reattachment_keeps_stream_cursor_and_acknowledged_digest() {
     use crate::manager_ownership::ManagerOwnership;
-    use layer3_adapter::owner_protocol::{
+    use cma_runtime_wire::owner_protocol::{
         OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION,
     };
-    use layer3_adapter::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
+    use cma_runtime_wire::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
 
     let mut launch = launch();
     launch.operation_id = "1".repeat(64);

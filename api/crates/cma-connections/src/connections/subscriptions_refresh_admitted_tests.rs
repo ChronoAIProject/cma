@@ -179,7 +179,7 @@ async fn completion_conflicts_stop_at_the_existing_bound() {
         f.tokens(false, None).await.unwrap().unwrap_err(),
         SubscriptionError::Changed
     );
-    assert_eq!(f.store.finish.calls(), super::super::CAS_ATTEMPTS);
+    assert_eq!(f.store.finish.calls(), 16);
     assert_eq!(f.native.calls(), 1);
     assert!(f.store.record().unwrap().refresh_lease.is_some());
 }

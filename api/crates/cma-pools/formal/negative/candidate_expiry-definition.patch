@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn candidate_expiry(candidate: &LaneCandidateRelease, now: i64, expired: bool) -> bool {
+-    expired == (candidate.deadline_at_ms <= now)
++    expired == (candidate.deadline_at_ms <= now) || now == candidate.deadline_at_ms
+ }

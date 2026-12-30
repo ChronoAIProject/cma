@@ -1,9 +1,0 @@
---- a/src/budget/period.rs
-+++ b/src/budget/period.rs
-@@ -310,5 +310,5 @@
-         self.reserved = self
-             .reserved
--            .checked_sub(reserved)
-+            .checked_sub(reserved.saturating_sub(1))
-             .ok_or(BudgetError::Unavailable)?;
-         Ok(())

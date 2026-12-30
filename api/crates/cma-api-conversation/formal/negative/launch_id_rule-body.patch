@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -730,3 +730,3 @@
+     if bytes.len() <= 4
+-        || bytes.len() > 128
++        || bytes.len() > 127
+         || bytes[0] != b'l'

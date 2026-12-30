@@ -25,10 +25,14 @@ pub(super) struct NativeHomeJob {
 }
 
 impl NativeHomeJob {
+    // formal: blocked — Project SharedOwned pointer identity and policy domain into the checked generation decision. | stale_job_generation_is_rejected_before_preparation
     fn owns(&self, home: &SharedOwned<OwnedPrivateHome>, policy: &IngressOwnershipPolicy) -> bool {
-        SharedOwned::ptr_eq(&self.home, home)
-            && self.generation == home.identity.generation
-            && self.home.shares_custody_domain(policy)
-            && home.shares_custody_domain(policy)
+        crate::rules::native_home_matches(
+            SharedOwned::ptr_eq(&self.home, home),
+            self.generation,
+            home.identity.generation,
+            self.home.shares_custody_domain(policy),
+            home.shares_custody_domain(policy),
+        )
     }
 }

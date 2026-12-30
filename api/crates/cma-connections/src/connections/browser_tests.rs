@@ -35,6 +35,7 @@ struct Broker {
     read_gate: Mutex<Option<Arc<ReadGate>>>,
     requirements_error: AtomicBool,
     metadata_error: AtomicBool,
+    extra_metadata: Mutex<Option<ServiceId>>,
     delays: Mutex<(Duration, Duration)>,
 }
 
@@ -97,8 +98,10 @@ impl ServiceConnectionBroker for Broker {
         if self.metadata_error.load(Ordering::SeqCst) {
             return Err(ServiceConnectionError::Refused);
         }
+        let extra = self.extra_metadata.lock().unwrap().clone();
         Ok(services
             .iter()
+            .chain(extra.as_ref())
             .map(|service| ServiceConnectionMetadata {
                 service: service.clone(),
                 display_name: Some("GitHub".into()),
@@ -170,6 +173,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
         read_gate: Mutex::new(None),
         requirements_error: AtomicBool::new(false),
         metadata_error: AtomicBool::new(false),
+        extra_metadata: Mutex::new(None),
         delays: Mutex::new((Duration::ZERO, Duration::ZERO)),
     });
     (
@@ -233,6 +237,38 @@ fn active() -> ActiveConnection {
         service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
         intent_id: "new-login".into(),
     }
+}
+
+#[tokio::test]
+async fn cancel_requires_a_selected_service_before_cancelling_subscription() {
+    let (service, _, _, caller) = fixture();
+    let service = Arc::new(service);
+    let call = |active| {
+        cancel(
+            State(service.clone()),
+            caller.clone(),
+            Json(CheckRequest {
+                target: target(),
+                active,
+            }),
+        )
+    };
+    assert!(matches!(call(None).await, Err(ConnectionError::Invalid)));
+
+    let mut unknown = active();
+    unknown.service_id = ServiceId::new("unselected-service");
+    assert!(matches!(
+        call(Some(unknown)).await,
+        Err(ConnectionError::Invalid)
+    ));
+
+    let mut other = active();
+    other.service_id = ServiceId::new("api-github");
+    assert!(call(Some(other)).await.is_ok());
+    assert!(matches!(
+        call(Some(active())).await,
+        Err(ConnectionError::Changed)
+    ));
 }
 
 #[tokio::test]
@@ -303,6 +339,20 @@ async fn provider_omissions_duplicates_and_foreign_intents_fail_closed() {
             .await,
         Err(ConnectionError::Changed)
     ));
+    broker.rows.lock().unwrap().reverse();
+    assert!(matches!(
+        service
+            .check(
+                &caller,
+                CheckRequest {
+                    target: target(),
+                    active: None,
+                }
+            )
+            .await,
+        Err(ConnectionError::Unavailable)
+    ));
+    broker.rows.lock().unwrap().reverse();
     broker.rows.lock().unwrap().pop();
     assert!(matches!(
         service
@@ -330,6 +380,23 @@ async fn provider_omissions_duplicates_and_foreign_intents_fail_closed() {
             .await,
         Err(ConnectionError::Unavailable)
     ));
+
+    let (service, broker, _, caller) = fixture();
+    for invalid_service in ["api-github", "unexpected-service"] {
+        *broker.extra_metadata.lock().unwrap() = Some(ServiceId::new(invalid_service));
+        assert!(matches!(
+            service
+                .check(
+                    &caller,
+                    CheckRequest {
+                        target: target(),
+                        active: Some(active()),
+                    },
+                )
+                .await,
+            Err(ConnectionError::Unavailable)
+        ));
+    }
 }
 
 #[tokio::test]
@@ -412,20 +479,28 @@ async fn full_connection_check_overlaps_both_reads_only_after_target_authorizati
 #[tokio::test]
 async fn malformed_connection_requirements_win_before_active_intent_validation() {
     let (browser, broker, _, caller) = fixture();
+    let request = || CheckRequest {
+        target: target(),
+        active: Some(ActiveConnection {
+            service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
+            intent_id: "unknown-intent".into(),
+        }),
+    };
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Changed)
+    ));
+    *broker.extra_metadata.lock().unwrap() = Some(ServiceId::new("foreign-service"));
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Unavailable)
+    ));
+    *broker.extra_metadata.lock().unwrap() = None;
     broker.rows.lock().unwrap().clear();
-    let result = browser
-        .check(
-            &caller,
-            CheckRequest {
-                target: target(),
-                active: Some(ActiveConnection {
-                    service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
-                    intent_id: "unknown-intent".into(),
-                }),
-            },
-        )
-        .await;
-    assert!(matches!(result, Err(ConnectionError::Unavailable)));
+    assert!(matches!(
+        browser.check(&caller, request()).await,
+        Err(ConnectionError::Unavailable)
+    ));
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
 }
 

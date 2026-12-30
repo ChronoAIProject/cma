@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -196,3 +196,3 @@
- pub fn projection_scope(scope: isize) -> bool {
--    scope == CONSUMER_SCOPE
-+    scope == AUTHORITY_SCOPE
- }

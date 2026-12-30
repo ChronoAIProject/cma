@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -246,3 +246,3 @@
+     CacheResponse {
+-        status: if matched { 304 } else { 200 },
++        status: if matched { 200 } else { 304 },
+         body: if matched { None } else { Some(bytes) },

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -65,7 +65,7 @@
+@@ -80,7 +80,7 @@
  pub open spec fn delivered_generation_rule(
      active: bool, delivered: bool, pending: bool, generation: u64, floor: u64, current: u64, result: bool,
  ) -> bool {

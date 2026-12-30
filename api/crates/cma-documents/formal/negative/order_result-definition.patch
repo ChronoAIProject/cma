@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -92,3 +92,3 @@
- pub open spec fn order_result(previous: u64, revision: u64, current: u64, result: bool) -> bool {
--    result == (previous < revision <= current)
-+    result == (previous <= revision <= current)
- }

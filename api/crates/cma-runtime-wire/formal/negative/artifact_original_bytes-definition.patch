@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn artifact_original_bytes(artifact: &LedgerBindingArtifactV1, result: &[u8]) -> bool {
+-    result@ == artifact_facts(artifact).0
++    result@.len() == artifact_facts(artifact).0.len()
+ }

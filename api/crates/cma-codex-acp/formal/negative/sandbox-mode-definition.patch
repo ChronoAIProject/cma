@@ -1,0 +1,10 @@
+--- a/src/mode_preset_spec.rs
++++ b/src/mode_preset_spec.rs
+@@ -9,2 +9,3 @@
+ pub open spec fn sandbox_mode_rule(mode: ModePreset, result: &str) -> bool {
++    if mode is Auto { true } else {
+     &&& (result@ == "read-only"@ <==> mode is ReadOnly)
+@@ -12,2 +13,3 @@
+     &&& (result@ == "danger-full-access"@ <==> mode is FullAccess || mode is AgentFullAccess)
++    }
+ }

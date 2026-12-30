@@ -1,7 +1,0 @@
---- a/src/wire_variants_spec.rs
-+++ b/src/wire_variants_spec.rs
-@@ -45,3 +45,3 @@
-             2u32 => reason == Reason::CompatibilityInput && variant.1@ == "compatibility_input"@,
--            3u32 => reason == Reason::StagingOnly && variant.1@ == "staging_only"@,
-+            3u32 => reason == Reason::StagingOnly,
-             4u32 => reason == Reason::BackgroundRead && variant.1@ == "background_read"@,

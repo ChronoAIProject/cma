@@ -613,7 +613,8 @@ async fn v4_slot_stale_purge_cannot_remove_newer_incarnation() {
         .error_for_status()
         .unwrap();
     let home = fixture.config.agent_home(SLOT);
-    let process = std::fs::read(home.join("process")).unwrap();
+    let process_file = home.join("process");
+    let process = wait_for_pids::<1>(&process_file, Duration::from_secs(5)).await;
     let stale = fixture.request(
         2,
         2,
@@ -632,7 +633,10 @@ async fn v4_slot_stale_purge_cannot_remove_newer_incarnation() {
         response.json::<MutationRefusal>().await.unwrap(),
         MutationRefusal::StaleFence { current_fence: 3 }
     );
-    assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
+    assert_eq!(
+        wait_for_pids(&process_file, Duration::from_secs(5)).await,
+        process
+    );
     assert!(std::path::Path::new(&opened.resources.worktree_path).is_dir());
     fixture.stop(4).await;
 }

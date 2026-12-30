@@ -24,9 +24,12 @@ use layer2_core::{
 use serde::Deserialize;
 
 use crate::decimal_cursor::parse_decimal;
-use crate::replay_rules::{launch_step, well_formed_percent_encoding};
+use crate::replay_rules::{
+    launch_cursor_source, launch_id_fits, launch_page_limit, launch_page_matches,
+    parse_replay_boolean, well_formed_percent_encoding,
+};
 use crate::{
-    rest::{is_embed_identifier, problem_document, problem_response, LaunchEventView},
+    rest::{problem_document, problem_response, LaunchEventView},
     AuthenticatedCaller,
 };
 
@@ -72,7 +75,7 @@ async fn events(
     RawQuery(raw_query): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    if !valid_launch_id(&id) {
+    if !launch_id_fits(id.as_bytes()) {
         return CompanionProblem::NotFound.into_response();
     }
     let id = LaunchId(id);
@@ -171,9 +174,9 @@ impl StreamInput {
         let header_cursor = last_event_id(headers)?;
         let limit = parse_optional(query.limit.as_deref(), parse_limit)?
             .unwrap_or(DEFAULT_LAUNCH_EVENT_LIMIT);
-        let follow = parse_optional(query.follow.as_deref(), parse_boolean)?.unwrap_or(true);
+        let follow = parse_optional(query.follow.as_deref(), parse_replay_boolean)?.unwrap_or(true);
         Ok(Self {
-            after: header_cursor.or(query_cursor).unwrap_or(0),
+            after: launch_cursor_source(header_cursor, query_cursor),
             limit,
             follow,
         })
@@ -204,22 +207,7 @@ fn last_event_id(headers: &HeaderMap) -> Result<Option<u64>, CompanionProblem> {
 }
 
 fn parse_limit(value: &str) -> Option<u16> {
-    let value = u16::try_from(parse_decimal(value)?).ok()?;
-    (value > 0 && value <= MAX_LAUNCH_EVENT_LIMIT).then_some(value)
-}
-
-fn parse_boolean(value: &str) -> Option<bool> {
-    match value {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
-}
-
-fn valid_launch_id(value: &str) -> bool {
-    value
-        .strip_prefix("lch_")
-        .is_some_and(|suffix| !suffix.is_empty() && is_embed_identifier(value))
+    launch_page_limit(parse_decimal(value), MAX_LAUNCH_EVENT_LIMIT)
 }
 
 struct Replay {
@@ -292,17 +280,12 @@ async fn require_standing(
 }
 
 fn valid_page(events: &[LaunchEvent], id: &LaunchId, after: u64, limit: u16) -> bool {
-    if events.len() > usize::from(limit) {
-        return false;
-    }
-    let mut previous = after;
-    for event in events {
-        let Some(next) = launch_step(previous, &event.launch_id == id, event.seq) else {
-            return false;
-        };
-        previous = next;
-    }
-    true
+    let rows: Vec<_> = events
+        .iter()
+        .take(usize::from(limit) + 1)
+        .map(|event| (&event.launch_id == id, event.seq))
+        .collect();
+    launch_page_matches(&rows, after, limit)
 }
 
 fn sse_event(event: LaunchEventView) -> Event {

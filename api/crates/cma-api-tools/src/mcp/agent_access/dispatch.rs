@@ -1,75 +1,88 @@
 use super::*;
+use crate::request_rules::{
+    admit_authenticated, checked_proposal, setup_rpc, tool_discovery_sections, tool_request_id,
+    tool_target, AdmissionRefusal, SetupRpc, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+};
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
-const TOOL: &str = "agent_key_scope_revision";
+const TOOL: &str = PROPOSAL_TOOL;
 
+// formal: blocked — Execute the checked MCP decisions through async Layer 2 ports and serde_json decoding. | rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
-    if rpc.method == "tools/call" {
-        let requester = match state.auth.authenticate(capability).await {
-            Ok(requester) => requester,
-            Err(error) => return auth_error(error),
-        };
-        if !state.rate.admit(capability) {
-            return busy();
-        }
-        let Some(id) = rpc.id else {
+    let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
+        state.auth.authenticate(capability).await.map(Some)
+    } else {
+        state
+            .auth
+            .authenticate_setup(capability)
+            .await
+            .map(|()| None)
+    };
+    let requester = match admit_authenticated(authentication, || state.rate.charge(capability)) {
+        Ok(requester) => requester,
+        Err(AdmissionRefusal::Authentication(error)) => return auth_error(state.problems, error),
+        Err(AdmissionRefusal::RateLimit) => return busy(),
+    };
+    if let Some(requester) = requester {
+        let Ok(id) = tool_request_id(rpc.id) else {
             return rpc_error(Value::Null, -32600, "Tool calls require a request ID");
         };
         let call: Call = match serde_json::from_value(rpc.params) {
             Ok(value) => value,
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
-        if matches!(call.name.as_str(), "publish_document" | "update_document") {
+        let catalog_enabled =
+            call.name == CATALOG_TOOL && state.admission.supports_catalog_lookup();
+        match tool_target(&call.name, catalog_enabled) {
             // Setup RPCs share this future, so avoid embedding tool execution state.
-            return Box::pin(super::documents::invoke(
-                state,
-                capability,
-                id,
-                &call.name,
-                call.arguments,
-            ))
-            .await;
+            ToolTarget::Document => {
+                return Box::pin(super::documents::invoke(
+                    state,
+                    capability,
+                    id,
+                    &call.name,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Deliverable => {
+                return Box::pin(super::deliverables::invoke(
+                    state,
+                    capability,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Recovery => {
+                return Box::pin(super::computer_recovery::invoke(
+                    state,
+                    capability,
+                    &requester,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Catalog => {
+                return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await
+            }
+            ToolTarget::Unknown if call.name == super::guild::NAME => {
+                return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await
+            }
+            ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
+            ToolTarget::Proposal => {}
         }
-        if call.name == "describe_deliverable" {
-            return Box::pin(super::deliverables::invoke(
-                state,
-                capability,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::guild::NAME {
-            return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await;
-        }
-        if call.name == super::computer_recovery::NAME {
-            return Box::pin(super::computer_recovery::invoke(
-                state,
-                capability,
-                &requester,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
-            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
-        }
-        if call.name != TOOL {
-            return rpc_error(id, -32602, "Unknown tool");
-        }
-        let proposal: AgentAccessProposal = match serde_json::from_value(call.arguments) {
-            Ok(value) => value,
-            Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
-        };
-        if proposal.validate().is_err() {
+        let decoded = serde_json::from_value::<AgentAccessProposal>(call.arguments);
+        let Some(proposal) = checked_proposal(decoded, |proposal| proposal.validate().is_ok())
+        else {
             return rpc_error(id, -32602, "Invalid tool arguments");
-        }
+        };
         return match state.admission.request(requester, proposal).await {
             Ok(request) => result(id, super::reply::admitted(request)),
             Err(error) => {
                 let message = match error {
-                    AgentAccessError::AccountDeletionInProgress => return auth_error(error),
+                    AgentAccessError::AccountDeletionInProgress => return auth_error(state.problems, error),
                     AgentAccessError::Conflict => {
                         "This request key or retry predecessor is already bound to another attempt. Reuse the exact original proposal to observe it. After a failed result, use its next_request with a new request_key and retry_of; never change an existing key's services or reason."
                     }
@@ -103,53 +116,40 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             }
         };
     }
-    if let Err(error) = state.auth.authenticate_setup(capability).await {
-        return auth_error(error);
-    }
-    if !state.rate.admit(capability) {
-        return busy();
-    }
-    if rpc.method == "notifications/initialized" {
-        return if rpc.id.is_none() && (rpc.params.is_null() || rpc.params.is_object()) {
-            StatusCode::ACCEPTED.into_response()
-        } else {
-            rpc_error(
-                rpc.id.unwrap_or(Value::Null),
-                -32600,
-                "Invalid notification",
-            )
-        };
-    }
-    let Some(id) = rpc.id else {
-        return StatusCode::ACCEPTED.into_response();
-    };
-    match rpc.method.as_str() {
-        "initialize" => {
-            let valid = rpc
-                .params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.is_empty() && value.len() <= 32)
-                && rpc.params.get("capabilities").is_some_and(Value::is_object)
-                && rpc
-                    .params
+    match setup_rpc(
+        &rpc.method,
+        rpc.id,
+        rpc.params.is_null() || rpc.params.is_object(),
+        rpc.params.get("cursor").is_some(),
+    ) {
+        SetupRpc::Accepted => StatusCode::ACCEPTED.into_response(),
+        SetupRpc::InvalidNotification(id) => {
+            rpc_error(id.unwrap_or(Value::Null), -32600, "Invalid notification")
+        }
+        SetupRpc::Initialize(id) => {
+            let valid = crate::request_rules::valid_initialize_params(
+                rpc.params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .map(str::len),
+                rpc.params.get("capabilities").is_some_and(Value::is_object),
+                rpc.params
                     .get("clientInfo")
                     .and_then(|value| value.get("name"))
                     .and_then(Value::as_str)
-                    .is_some_and(|value| !value.is_empty() && value.len() <= 128);
+                    .map(str::len),
+            );
             if !valid {
                 return rpc_error(id, -32602, "Invalid initialize parameters");
             }
             result(id, state.initialize_result.clone())
         }
-        "ping" => result(id, json!({})),
-        "tools/list" => {
-            if rpc.params.get("cursor").is_some() {
-                return rpc_error(id, -32602, "This tool list has no continuation cursor");
-            }
-            result(id, state.tools_list.clone())
+        SetupRpc::Ping(id) => result(id, json!({})),
+        SetupRpc::List(id) => result(id, state.tools_list.clone()),
+        SetupRpc::InvalidListCursor(id) => {
+            rpc_error(id, -32602, "This tool list has no continuation cursor")
         }
-        _ => rpc_error(id, -32601, "Method not found"),
+        SetupRpc::UnknownMethod(id) => rpc_error(id, -32601, "Method not found"),
     }
 }
 
@@ -174,17 +174,19 @@ pub(super) fn tools_list(
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
-    if has_documents {
-        entries.extend(super::documents::list());
-    }
-    if has_deliverables {
-        entries.push(super::deliverables::tool());
-    }
-    if has_computer_recovery {
-        entries.push(super::computer_recovery::tool());
-    }
-    if has_catalog {
-        entries.push(super::catalog::tool());
+    let sections = tool_discovery_sections(
+        has_documents,
+        has_deliverables,
+        has_computer_recovery,
+        has_catalog,
+    );
+    for section in sections.into_iter().flatten() {
+        match section {
+            ToolSection::Documents => entries.extend(super::documents::list()),
+            ToolSection::Deliverable => entries.push(super::deliverables::tool()),
+            ToolSection::Recovery => entries.push(super::computer_recovery::tool()),
+            ToolSection::Catalog => entries.push(super::catalog::tool()),
+        }
     }
     if has_questions {
         entries.push(super::guild::tool());

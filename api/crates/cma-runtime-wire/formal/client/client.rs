@@ -108,3 +108,18 @@ include!("browser_command_client.rs");
 include!("collection_fields_client.rs");
 
 include!("receiver_wrappers_client.rs");
+
+include!("wire_workspace_client.rs");
+
+include!("byte_sink_client.rs");
+include!("agent_input_client.rs");
+
+include!("receipt_validation_client.rs");
+
+include!("credential_route_client.rs");
+
+include!("browser_validation_client.rs");
+
+include!("remaining_identity_client.rs");
+
+include!("fenced_client.rs");

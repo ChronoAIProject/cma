@@ -1,7 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
-use layer3_adapter::{owner_protocol::*, wire::v4::*};
+use cma_runtime_wire::owner_protocol::*;
+use cma_runtime_wire::wire::v4::*;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;

@@ -131,6 +131,7 @@ impl NativeCodex {
         Ok(native)
     }
 
+    // formal: blocked — Read the native response and project serde_json, reqwest::Url and UUID facts into device login validation. | native_device_login_keeps_its_exact_endpoint
     pub(crate) async fn login(&mut self) -> Result<DeviceLogin, SubscriptionError> {
         let response = self
             .call("account/login/start", json!({"type":"chatgptDeviceCode"}))
@@ -147,25 +148,7 @@ impl NativeCodex {
             verification_url: field("verificationUrl")?,
             user_code: field("userCode")?,
         };
-        let url = reqwest::Url::parse(&login.verification_url)
-            .map_err(|_| SubscriptionError::InvalidAccount)?;
-        if url.scheme() != "https"
-            || url.host_str() != Some("auth.openai.com")
-            || url.path() != "/codex/device"
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || login.user_code.is_empty()
-            || login.user_code.len() > 64
-            || !login
-                .user_code
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-')
-            || uuid::Uuid::parse_str(&login.login_id).is_err()
-        {
-            return Err(SubscriptionError::InvalidAccount);
-        }
+        validate_device_login(&login)?;
         Ok(login)
     }
 
@@ -176,13 +159,16 @@ impl NativeCodex {
         tokio::time::timeout(LOGIN_TIMEOUT, async {
             loop {
                 if let Some((id, success)) = self.completed.take() {
-                    if id != login.login_id {
-                        return Err(SubscriptionError::InvalidAccount);
-                    }
-                    if !success {
-                        return Err(SubscriptionError::SignInRequired);
-                    }
-                    return self.cache().await;
+                    use crate::rules::NativeLoginCompletion;
+                    return match crate::rules::native_completion(&id, &login.login_id, success) {
+                        NativeLoginCompletion::InvalidAccount => {
+                            Err(SubscriptionError::InvalidAccount)
+                        }
+                        NativeLoginCompletion::SignInRequired => {
+                            Err(SubscriptionError::SignInRequired)
+                        }
+                        NativeLoginCompletion::ReadCache => self.cache().await,
+                    };
                 }
                 let frame = self.frame().await?;
                 self.notification(&frame);
@@ -196,7 +182,9 @@ impl NativeCodex {
         let result = self
             .call("account/read", json!({"refreshToken":true}))
             .await?;
-        if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
+        if !crate::rules::native_account_type(
+            result.pointer("/account/type").and_then(Value::as_str),
+        ) {
             return Err(SubscriptionError::SignInRequired);
         }
         self.cache().await
@@ -225,15 +213,19 @@ impl NativeCodex {
                 .await?;
             loop {
                 let frame = self.frame().await?;
-                if frame.get("id").and_then(Value::as_u64) == Some(id) {
-                    // Provider messages may contain credentials. They are deliberately
-                    // never included in errors, diagnostics or browser responses.
-                    return frame
-                        .get("result")
-                        .cloned()
-                        .ok_or(SubscriptionError::Unavailable);
+                use crate::rules::NativeReply;
+                match crate::rules::native_reply(
+                    frame.get("id").and_then(Value::as_u64),
+                    id,
+                    frame.get("result"),
+                ) {
+                    NativeReply::ReturnResult(result) => {
+                        // Provider messages may contain credentials.
+                        return Ok(result.clone());
+                    }
+                    NativeReply::MissingResult => return Err(SubscriptionError::Unavailable),
+                    NativeReply::InspectNotification => self.notification(&frame),
                 }
-                self.notification(&frame);
             }
         })
         .await
@@ -243,7 +235,7 @@ impl NativeCodex {
     async fn send(&mut self, value: Value) -> Result<(), SubscriptionError> {
         let mut bytes =
             Zeroizing::new(serde_json::to_vec(&value).map_err(|_| SubscriptionError::Unavailable)?);
-        bytes.push(b'\n');
+        crate::rules::terminate_frame(&mut bytes);
         self.input
             .write_all(&bytes)
             .await
@@ -261,27 +253,46 @@ impl NativeCodex {
             .read_until(b'\n', &mut bytes)
             .await
             .map_err(|_| SubscriptionError::Unavailable)?;
-        if size == 0 || size as u64 > MAX_FRAME_BYTES || bytes.last() != Some(&b'\n') {
+        if !crate::rules::valid_native_frame(size as u64, MAX_FRAME_BYTES, bytes.last().copied()) {
             return Err(SubscriptionError::Unavailable);
         }
         serde_json::from_slice(&bytes).map_err(|_| SubscriptionError::Unavailable)
     }
 
     fn notification(&mut self, frame: &Value) {
-        if frame.get("method").and_then(Value::as_str) == Some("account/login/completed") {
-            if let (Some(id), Some(success)) = (
-                frame.pointer("/params/loginId").and_then(Value::as_str),
-                frame.pointer("/params/success").and_then(Value::as_bool),
-            ) {
-                self.completed = Some((id.to_owned(), success));
-            }
+        if let Some((id, success)) = crate::rules::native_login_notification(
+            frame.get("method").and_then(Value::as_str),
+            frame.pointer("/params/loginId").and_then(Value::as_str),
+            frame.pointer("/params/success").and_then(Value::as_bool),
+        ) {
+            self.completed = Some((id.to_owned(), success));
         }
     }
 }
 
+// formal: blocked — Reqwest URL and UUID parsing supply facts and the checked field predicates preserve the decoded login. | native_device_login_keeps_its_exact_endpoint
+fn validate_device_login(login: &DeviceLogin) -> Result<(), SubscriptionError> {
+    let url = reqwest::Url::parse(&login.verification_url)
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    if !crate::rules::valid_device_url(
+        url.scheme(),
+        url.host_str(),
+        url.path(),
+        url.username(),
+        url.password(),
+        url.query(),
+        url.fragment(),
+    ) || !crate::rules::valid_device_code(login.user_code.as_bytes())
+        || uuid::Uuid::parse_str(&login.login_id).is_err()
+    {
+        return Err(SubscriptionError::InvalidAccount);
+    }
+    Ok(())
+}
+
 async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {
+    use crate::rules::NATIVE_CACHE_BYTES;
     use std::os::unix::fs::MetadataExt as _;
-    const MAX_BYTES: u64 = 128 * 1024;
 
     // A native atomic replacement must be read through the descriptor we check.
     let mut file = tokio::fs::OpenOptions::new()
@@ -294,16 +305,17 @@ async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError
         .metadata()
         .await
         .map_err(|_| SubscriptionError::InvalidAccount)?;
-    if !metadata.is_file()
-        || metadata.len() > MAX_BYTES
-        || metadata.nlink() != 1
-        || metadata.mode() & 0o077 != 0
-    {
+    if !crate::rules::valid_cache_file(
+        metadata.is_file(),
+        metadata.len(),
+        metadata.nlink(),
+        metadata.mode(),
+    ) {
         return Err(SubscriptionError::InvalidAccount);
     }
     let mut text = Zeroizing::new(String::new());
     (&mut file)
-        .take(MAX_BYTES + 1)
+        .take(NATIVE_CACHE_BYTES + 1)
         .read_to_string(&mut text)
         .await
         .map_err(|_| SubscriptionError::Unavailable)?;

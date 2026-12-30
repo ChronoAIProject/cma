@@ -1,40 +1,35 @@
 //! A response retains the model selected at its durable turn fence.
+use crate::replay_rules::{historical_model_for_turn, historical_model_name, ModelRow};
 use layer2_core::sandbox::{AgentLogKind, AgentOperationKind};
 
+// formal: core — Project Layer 2 log variants for the checked historical model lookup. | historical_models_rule
 pub(super) fn for_turn<'a>(
     initial: Option<&str>,
     turn: u64,
     history: impl IntoIterator<Item = (u64, Option<&'a AgentLogKind>)>,
 ) -> Option<String> {
-    let mut legacy_known = true;
-    for (seq, kind) in history {
-        match kind {
+    let rows: Vec<_> = history
+        .into_iter()
+        .map(|(seq, kind)| match kind {
             Some(AgentLogKind::OperationDeliveryChanged {
                 operation: AgentOperationKind::UpdateSettings,
                 ..
-            }) => legacy_known = false,
+            }) => ModelRow::SettingsChanged,
             Some(AgentLogKind::TurnStarted {
                 turn_sequence,
                 model,
                 ..
-            }) if seq == turn && *turn_sequence == turn => {
-                return Some(match model.as_deref() {
-                    Some(model) => named_or_default(Some(model)),
-                    None if legacy_known => named_or_default(initial),
-                    // Old records did not retain settings values. Neither the
-                    // immutable profile nor today's settings prove this turn.
-                    None => "unknown".into(),
-                });
-            }
-            _ => {}
-        }
-    }
-    None
+            }) => ModelRow::Turn {
+                sequence: seq,
+                turn_sequence: *turn_sequence,
+                model: model.as_deref(),
+            },
+            _ => ModelRow::Other,
+        })
+        .collect();
+    historical_model_for_turn(initial, turn, &rows).map(str::to_owned)
 }
 
 pub(super) fn named_or_default(model: Option<&str>) -> String {
-    model
-        .filter(|model| !model.is_empty())
-        .unwrap_or("deployment-default")
-        .into()
+    historical_model_name(model).into()
 }

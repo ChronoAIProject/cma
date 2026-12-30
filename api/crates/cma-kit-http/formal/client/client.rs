@@ -2,6 +2,194 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_lease_entry_rule() {
+    let actual = lease_entry(Some(&17u64), true);
+    assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_lease_capacity_rule() {
+    let actual = lease_capacity_available(1, 1);
+    assert(!actual); // checks lease_capacity_rule with check_lease_capacity_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
+}
+
+pub fn check_retirement_rule() {
+    let mut retiring = true;
+    let actual = begin_retirement(&mut retiring);
+    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+}
+
+pub fn check_accept_ordinal_rule() {
+    let actual = accept_ordinal(10);
+    assert(actual == (11, 0)); // checks accept_ordinal_rule with check_accept_ordinal_rule in serving::tests::retirement_jitter_stays_within_ten_percent
+}
+
+pub fn check_lease_charge_plan_rule() {
+    let actual = prepare_lease_charge("caller", 600, &LeaseWindow { arrivals: 9, previous_arrivals: 6 }, 1, 17u64);
+    assert(actual.key@ == "caller"@ && actual.limit == 600 && actual.tokens == 6 && actual.started == 17); // checks lease_charge_plan_rule with check_lease_charge_plan_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_single_lease_charge_rule() {
+    let actual = single_lease_charge(LeaseCharge { key: "caller", limit: 600, tokens: 6, started: 17u64 });
+    assert(actual.key@ == "caller"@ && actual.limit == 600 && actual.tokens == 1 && actual.started == 17); // checks single_lease_charge_rule with check_single_lease_charge_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_refill_plan_rule() {
+    let actual = lease_refill_plan(LeaseCharge { key: "caller", limit: 600, tokens: 6, started: 17u64 });
+    assert(actual == (5, 17u64)); // checks lease_refill_plan_rule with check_lease_refill_plan_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_forwarded_token_rule() {
+    let mut tokens = Vec::new();
+    tokens.push("existing");
+    proof { reveal_strlit(""); }
+    let actual = append_forwarded_token(&mut tokens, "");
+    assert(!actual && tokens@.len() == 1 && tokens@[0]@ == "existing"@); // checks forwarded_token_rule with check_forwarded_token_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_canonical_address_rule() {
+    let actual = canonical_address(Address::V6(0xffffc0000213));
+    assert(actual == Address::V4(0xc0000213)); // checks canonical_address_rule with check_canonical_address_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_normalize_address_rule() {
+    let actual = normalize_address(Address::V6(0x20010db8123456789abcdef000010002));
+    assert(actual == Address::V6(0x20010db8123456780000000000000000)); // checks normalize_address_rule with check_normalize_address_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_release_stage_rule() {
+    let mut classes = [true, true];
+    assert(classes@ =~= seq![true, true]);
+    let actual = release_stage(&mut classes, StageIdentity { caller: [1; 32], target: [2; 32], class: 0 });
+    assert(actual.remove_caller is None && actual.remove_target.0@[0] == 2 && actual.remove_target.1 == 0 && classes@[0] == false && classes@[1] == true); // checks release_stage_rule with check_release_stage_rule in admission_waiters_and_stage_refusal_order
+}
+
+pub fn check_stage_target_key_rule() {
+    let actual = stage_target_key(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 });
+    assert(actual.0@[0] == 2 && actual.1 == 1); // checks stage_target_key_rule with check_stage_target_key_rule in admission_waiters_and_stage_refusal_order
+}
+
+pub fn check_measured_lease_batch_rule() {
+    let actual = measured_lease_batch(600, &LeaseWindow { arrivals: 30, previous_arrivals: 6 }, 1);
+    assert(actual == 6); // checks measured_lease_batch_rule with check_measured_lease_batch_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_eviction_rule() {
+    let actual = lease_evictable(2, Some(true));
+    assert(!actual); // checks lease_eviction_rule with check_lease_eviction_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_adjacent_client_rule() {
+    let actual = adjacent_client_index(2);
+    assert(actual == Some(1)); // checks adjacent_client_rule with check_adjacent_client_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_client_selection_rule() {
+    let actual = select_client_address(Address::V4(0xc0000201), false, Some(Address::V4(0xcb007107)));
+    assert(actual == Address::V4(0xc0000201)); // checks client_selection_rule with check_client_selection_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_lease_event_rule() {
+    let actual = lease_event(&Ok(false));
+    assert(actual is Leased); // checks lease_event_rule with check_lease_event_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_mapped_address_rule() {
+    let actual = mapped_address(0xffff7f000001);
+    assert(actual == Some(0x7f000001)); // checks mapped_address_rule with check_mapped_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_public_v4_address_rule() {
+    let actual = public_v4_address(0xac1fffff);
+    assert(!actual); // checks public_v4_address_rule with check_public_v4_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_public_address_rule() {
+    let actual = public_address(Address::V6(0xffff7f000001));
+    assert(!actual); // checks public_address_rule with check_public_address_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_keep_target_rule() {
+    let actual = keep_target(true, Some(TargetHost::Literal(Address::V6(1))), false, false, false);
+    assert(!actual); // checks keep_target_rule with check_keep_target_rule in address_ranges_and_mapped_family
+}
+
+pub fn check_charge_rule() {
+    let actual = charge_outcome(Some(Some(3)));
+    assert(actual == Err(LeaseRefusal::Limited(3))); // checks charge_rule with check_charge_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_fallback_rule() {
+    let actual = retry_limited_batch(3, &Err(LeaseRefusal::Unavailable));
+    assert(!actual); // checks fallback_rule with check_fallback_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_spend_rule() {
+    let actual = spend_credit(1);
+    assert(actual == Some(0)); // checks spend_rule with check_spend_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_refill_rule() {
+    let actual = confirmed_balance(3);
+    assert(actual == 2); // checks refill_rule with check_refill_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_discard_rule() {
+    let actual = discard_plan(2);
+    assert(actual == (2, 0)); // checks discard_rule with check_discard_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_observation_rule() {
+    let actual = lease_observation(90_000_000_000, Some(0), &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
+    assert(actual.rotate && actual.discard && actual.window.previous_arrivals == 4 && actual.window.arrivals == 1); // checks lease_observation_rule with check_lease_observation_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_corroboration_rule() {
+    let actual = check_adjacent_visitor(true, true, false);
+    assert(!actual); // checks corroboration_rule with check_corroboration_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_single_ip_header_rule() {
+    let actual = single_ip_header(false, 4, 4);
+    assert(!actual); // checks single_ip_header_rule with check_single_ip_header_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_proxy_selection_rule() {
+    let actual = cloudflare_client(Address::V4(0xc6336401), Some(Address::V4(0xcb007102)), Some(Address::V4(0xcb007103)));
+    assert(actual == Address::V4(0xc6336401)); // checks proxy_selection_rule with check_proxy_selection_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_keep_caller_rule() {
+    let actual = keep_caller(&[true, true], 0);
+    assert(actual); // checks keep_caller_rule with check_keep_caller_rule in admission_waiters_and_stage_refusal_order
+}
+
+pub fn check_permit_is_current_rule() {
+    let actual = permit_is_current(2, 1);
+    assert(!actual); // checks permit_is_current_rule with check_permit_is_current_rule in concurrency_limit_changes_without_revoking_a_permit
+}
+
+pub fn check_retention_rule() {
+    let actual = retention_mode(false, true);
+    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
+}
+
+pub fn check_accept_retry_rule() {
+    let actual = retry_accept_now(AcceptFailure::Reset);
+    assert(actual); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
+}
+
+pub fn check_body_append_rule() {
+    let mut bytes = Vec::new();
+    bytes.push(97u8);
+    let actual = append_chunk(&mut bytes, &[98u8], 2);
+    assert(actual && bytes@ == seq![97u8, 98u8]); // checks body_append_rule with check_body_append_rule in body_limits_known_and_streamed
+}
+
+pub fn check_body_start_rule() {
+    let actual = body_start(Some(5), 4, true);
+    assert(actual.is_none()); // checks body_start_rule with check_body_start_rule in body_limits_known_and_streamed
+}
+
 pub fn check_https_target_rule() {
     let actual = https_target(true, true, false, false, true);
     assert(!actual); // checks https_target_rule with check_https_target_rule in address_ranges_and_mapped_family
@@ -48,8 +236,8 @@ pub fn check_stage_rule() {
 }
 
 pub fn check_registration_rule() {
-    let actual = registration(true, false, false, 2, 2);
-    assert(actual is Duplicate); // checks registration_rule with check_registration_rule in admission_waiters_and_stage_refusal_order
+    let actual = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 1 }, false, false, false, 1, 2);
+    assert(match actual { Registration::Accept(identity) => identity.caller@[0] == 1 && identity.target@[0] == 2 && identity.class == 1, _ => false }); // checks registration_rule with check_registration_rule in admission_waiters_and_stage_refusal_order
 }
 
 pub fn check_lease_batch_rule() {
@@ -103,4 +291,455 @@ pub fn check_jitter_rule() {
     assert(actual == 10); // checks jitter_rule with check_jitter_rule in serving::tests::retirement_jitter_stays_within_ten_percent
 }
 
+pub fn held_leases_survive_eviction(owners: usize, expired: Option<bool>) {
+    let evict = lease_evictable(owners, expired);
+    match expired {
+        Some(true) => assert(evict == (owners == 1)),
+        _ => assert(!evict),
+    }
+    let idle = lease_evictable(1, Some(true));
+    assert(idle);
+}
+
+pub fn spending_uses_exactly_one_credit(remaining: u32) {
+    let result = spend_credit(remaining);
+    assert((result is Some) <==> (remaining > 0));
+    assert(result is Some ==> result->Some_0 as int + 1 == remaining as int);
+    let empty = spend_credit(0);
+    assert(empty is None);
+}
+
+pub fn lease_store_errors_preserve_their_delay(delay: u64) {
+    let limited = charge_outcome(Some(Some(delay)));
+    assert(limited == Err(LeaseRefusal::Limited(delay)));
+    let charged = charge_outcome(Some(None));
+    assert(charged is Ok);
+    let unavailable = charge_outcome(None);
+    assert(unavailable == Err(LeaseRefusal::Unavailable));
+}
+
+pub fn only_declined_batches_retry_a_single_charge(count: u32, delay: u64) {
+    let retry = retry_limited_batch(count, &Err(LeaseRefusal::Limited(delay)));
+    assert(retry <==> (count > 1));
+    let batch = retry_limited_batch(3, &Err(LeaseRefusal::Limited(2)));
+    assert(batch);
+    let one = retry_limited_batch(1, &Err(LeaseRefusal::Limited(2)));
+    assert(!one);
+}
+
+pub fn a_changed_limit_invalidates_the_acquired_permit(sampled: u32, current: u32) {
+    let keep = permit_is_current(sampled, current);
+    assert(keep <==> (sampled == current));
+    let unchanged = permit_is_current(2, 2);
+    assert(unchanged);
+}
+
+pub fn declared_length_must_fit_the_requested_limit(length: u64, limit: u64) {
+    let allowed = declared_length_fits(Some(length), limit);
+    assert(allowed <==> (length <= limit));
+    let fits = declared_length_fits(Some(4), 4);
+    assert(fits);
+}
+
+pub fn streamed_prefix_must_fit_the_requested_limit(used: usize, chunk: usize, limit: usize) {
+    let allowed = chunk_fits(used, chunk, limit);
+    assert(allowed <==> (used as int + chunk as int <= limit as int));
+    let oversized = chunk_fits(2, 3, 4);
+    assert(!oversized);
+}
+
+pub fn reserved_body_capacity_preserves_the_accepted_length(length: usize, limit: usize) {
+    let initial = body_start(Some(length as u64), limit, true);
+    assert((initial is Some) <==> (length <= limit));
+    assert(initial is Some ==> initial->Some_0 == length);
+    let fits = body_start(Some(4), 4, true);
+    assert(fits == Some(4));
+}
+
+pub fn https_syntax_requires_a_plain_host(
+    https: bool, host: bool, user: bool, password: bool, fragment: bool,
+) {
+    let allowed = https_target(https, host, user, password, fragment);
+    assert(allowed ==> (https && host));
+    assert((user || password || fragment) ==> !allowed);
+    let plain = https_target(true, true, false, false, false);
+    assert(plain);
+}
+
+pub fn public_targets_require_https_even_for_named_hosts(https: bool) {
+    let allowed = keep_target(https, Some(TargetHost::Domain), false, false, false);
+    assert(allowed <==> https);
+    let named = keep_target(true, Some(TargetHost::Domain), false, false, false);
+    assert(named);
+}
+
+pub fn accept_retries_are_limited_to_connection_errors(error: AcceptFailure) {
+    let retry = retry_accept_now(error);
+    assert(retry <==> !(error is Other));
+    let other = retry_accept_now(AcceptFailure::Other);
+    assert(!other);
+}
+
+pub fn redirects_are_refused_at_every_hop(hop: usize) {
+    let follow = follow_redirect(hop);
+    assert(!follow);
+    let first = follow_redirect(0);
+    assert(!first);
+}
+
+pub fn cached_leases_outrank_cleanup(entry: &u64, due: bool) {
+    let existing = lease_entry(Some(entry), due);
+    assert(match existing { LeaseEntry::Existing(found) => *found == *entry, _ => false });
+    let sweep = lease_entry::<u64>(None, true);
+    assert(sweep is Cleanup);
+    let vacant = lease_entry::<u64>(None, false);
+    assert(vacant is Vacant);
+}
+
+pub fn only_under_capacity_tables_admit_new_entries(count: usize, capacity: usize) {
+    let admitted = lease_capacity_available(count, capacity);
+    assert(admitted <==> (count < capacity));
+    let room = lease_capacity_available(1, 2);
+    assert(room);
+}
+
+pub fn retirement_starts_once(previous: bool) {
+    let mut retiring = previous;
+    let first = begin_retirement(&mut retiring);
+    assert(retiring && first == !previous);
+    let mut idle = false;
+    let started = begin_retirement(&mut idle);
+    assert(started && idle);
+}
+
+pub fn accept_ordinal_wraps_and_drives_the_jitter(previous: u64) {
+    let (ordinal, jitter) = accept_ordinal(previous);
+    assert(previous < u64::MAX ==> ordinal as int == previous as int + 1);
+    assert(ordinal as int % 11 == jitter as int);
+    let rollover = accept_ordinal(u64::MAX);
+    assert(rollover == (0u64, 0u64));
+}
+
+pub fn batch_charge_carries_the_original_key_and_clock(key: &str, limit: u32, started: u64, prior: u32) {
+    let window = LeaseWindow { arrivals: 50, previous_arrivals: prior };
+    let planned = prepare_lease_charge(key, limit, &window, 1, started);
+    assert(planned.key@ == key@ && planned.limit == limit && planned.started == started);
+    let cold = prepare_lease_charge("first", 30, &LeaseWindow { arrivals: 2, previous_arrivals: 0 }, 1, 3u64);
+    assert(cold.tokens == 1 && cold.started == 3);
+}
+
+pub fn single_charge_keeps_the_original_limit_and_clock(key: &str, limit: u32, tokens: u32, started: u64) {
+    let single = single_lease_charge(LeaseCharge { key, limit, tokens, started });
+    assert(single.tokens == 1 && single.key@ == key@ && single.limit == limit && single.started == started);
+    let already_single = single_lease_charge(LeaseCharge { key: "same", limit: 2, tokens: 1, started: 13u64 });
+    assert(already_single.tokens == 1 && already_single.started == 13);
+}
+
+pub fn confirmed_refills_keep_the_precharge_clock(tokens: u32, started: u64)
+    requires tokens > 0,
+{
+    let (remaining, sampled) = lease_refill_plan(LeaseCharge { key: "caller", limit: 600, tokens, started });
+    assert(remaining as int + 1 == tokens as int && sampled == started);
+    let exhausted = lease_refill_plan(LeaseCharge { key: "caller", limit: 600, tokens: 1, started: 2u64 });
+    assert(exhausted == (0u32, 2u64));
+}
+
+pub fn forwarding_appends_only_nonempty_tokens(token: &str) {
+    let mut addresses: Vec<&str> = Vec::new();
+    let accepted = append_forwarded_token(&mut addresses, token);
+    assert(accepted <==> (token@.len() > 0));
+    assert(accepted ==> addresses@ == seq![token]);
+    let mut chain: Vec<&str> = Vec::new();
+    proof { reveal_strlit("8.8.8.8"); }
+    let accepted = append_forwarded_token(&mut chain, "8.8.8.8");
+    assert(accepted && chain@.len() == 1 && chain@[0]@ == "8.8.8.8"@);
+}
+
+pub fn native_ipv4_addresses_keep_their_identity(address: u32) {
+    let canonical = canonical_address(Address::V4(address));
+    assert(canonical == Address::V4(address));
+    let loopback = canonical_address(Address::V6(1));
+    assert(loopback == Address::V6(1));
+}
+
+pub fn normalized_ipv4_addresses_keep_their_identity(address: u32) {
+    let normalized = normalize_address(Address::V4(address));
+    assert(normalized == Address::V4(address));
+    let mapped = normalize_address(Address::V6(0xffff7f000001));
+    assert(mapped == Address::V4(0x7f000001));
+}
+
+pub fn a_release_preserves_the_other_stage_class(held: bool) {
+    let mut classes = [true, held];
+    let released = release_stage(&mut classes, StageIdentity { caller: [1; 32], target: [2; 32], class: 0 });
+    assert(!classes@[0] && classes@[1] == held);
+    assert((released.remove_caller is None) <==> held);
+    let mut one = [true, false];
+    let caller = [1u8; 32];
+    let released = release_stage(&mut one, StageIdentity { caller, target: [2; 32], class: 0 });
+    assert(released.remove_caller == Some(caller));
+}
+
+pub fn stage_keys_use_the_target_and_class(identity: StageIdentity) {
+    let target = identity.target;
+    let class = identity.class;
+    let key = stage_target_key(identity);
+    assert(key.0 == target && key.1 == class);
+    let same_target_other_class = stage_target_key(StageIdentity { caller: [1; 32], target: [2; 32], class: 0 });
+    assert(same_target_other_class.0@[0] == 2 && same_target_other_class.1 == 0);
+}
+
+pub fn measured_lease_demand_ignores_unfinished_windows(current: u32, prior: u32, limit: u32, in_flight: u32) {
+    let sample = measured_lease_batch(limit, &LeaseWindow { arrivals: current, previous_arrivals: prior }, in_flight);
+    let other = measured_lease_batch(limit, &LeaseWindow { arrivals: 0, previous_arrivals: prior }, in_flight);
+    assert(sample == other);
+    let first_window = measured_lease_batch(60, &LeaseWindow { arrivals: 30, previous_arrivals: 0 }, 0);
+    assert(first_window == 2);
+}
+
+pub fn adjacent_client_requires_an_upstream_slot(upstream: usize) {
+    let adjacent = adjacent_client_index(upstream);
+    assert((adjacent is Some) <==> (upstream > 0));
+    assert(adjacent is Some ==> adjacent->Some_0 as int + 1 == upstream as int);
+    let missing = adjacent_client_index(0);
+    assert(missing is None);
+}
+
+pub fn only_trusted_peers_can_supply_an_address(peer: Address, forwarded: Address, peer_allowed: bool) {
+    let selected = select_client_address(peer, peer_allowed, Some(forwarded));
+    assert(peer_allowed ==> selected == forwarded);
+    assert(!peer_allowed ==> selected == peer);
+    let forwarded_selected = select_client_address(Address::V4(1), true, Some(Address::V4(2)));
+    assert(forwarded_selected == Address::V4(2));
+}
+
+pub fn a_confirmed_lease_and_store_charge_emit_distinct_events(charged: bool) {
+    let event = lease_event(&Ok(charged));
+    assert((event is Charged) <==> charged);
+    assert((event is Leased) <==> !charged);
+    let unavailable = lease_event(&Err(LeaseRefusal::Unavailable));
+    assert(unavailable is Unavailable);
+}
+
+pub fn mapped_addresses_keep_the_low_ipv4_word(address: u128) {
+    let mapped = mapped_address(address);
+    assert(mapped is Some ==> mapped->Some_0 as int == address as int % 4_294_967_296);
+    let native = mapped_address(1);
+    assert(native is None);
+}
+
+pub fn mapped_loopback_cannot_be_a_public_address(mapped: u128)
+    requires 0xffff00000000u128 <= mapped <= 0xffffffffffffu128,
+{
+    let word = mapped_address(mapped);
+    assert(word is Some);
+    let original = public_address(Address::V6(mapped));
+    let unpacked = public_address(Address::V4(word.unwrap_or(0)));
+    assert(original == unpacked);
+    let loopback = public_address(Address::V6(0xffff7f000001));
+    assert(!loopback);
+    let public = public_address(Address::V4(0x08080808));
+    assert(public);
+}
+
+pub fn loopback_ipv4_words_are_private(address: u32)
+    requires 0x7f000000u32 <= address <= 0x7fffffffu32,
+{
+    let public = public_v4_address(address);
+    assert(!public);
+    let public_address = public_v4_address(0x08080808);
+    assert(public_address);
+}
+
+pub fn a_confirmed_charge_spends_one_token(tokens: u32)
+    requires tokens > 0,
+{
+    let remaining = confirmed_balance(tokens);
+    assert(remaining as int + 1 == tokens as int);
+    let no_credit_left = confirmed_balance(1);
+    assert(no_credit_left == 0);
+}
+
+pub fn only_plain_edge_requests_can_corroborate_an_visitor(edge: bool, worker: bool, override_v6: bool) {
+    let corroborate = check_adjacent_visitor(edge, worker, override_v6);
+    assert(corroborate <==> (edge && !worker && !override_v6));
+    let direct = check_adjacent_visitor(true, false, false);
+    assert(direct);
+}
+
+pub fn header_text_has_one_nonempty_unpadded_address(single: bool, length: usize, trimmed: usize) {
+    let accepted = single_ip_header(single, length, trimmed);
+    assert(accepted <==> (single && length > 0 && length == trimmed));
+    let direct = single_ip_header(true, 7, 7);
+    assert(direct);
+}
+
+pub fn a_missing_adjacent_hop_keeps_the_upstream_address(upstream: Address, reported: Option<Address>) {
+    let chosen = cloudflare_client(upstream, None, reported);
+    assert(chosen == upstream);
+    let visitor = Address::V4(0x08080808);
+    let confirmed = cloudflare_client(Address::V4(0x01010101), Some(visitor), Some(visitor));
+    assert(confirmed == visitor);
+}
+
+pub fn a_caller_is_kept_if_another_class_remains(other: bool) {
+    let retained = keep_caller(&[true, other], 0);
+    assert(retained == other);
+    let final_class = keep_caller(&[true], 0);
+    assert(!final_class);
+}
+
+pub fn disabled_retention_does_not_retain_an_empty_body(enabled: bool, empty: bool) {
+    let mode = retention_mode(enabled, empty);
+    assert((mode is Stream) <==> !enabled);
+    assert((mode is Release) <==> (enabled && empty));
+    let stream = retention_mode(true, false);
+    assert(stream is LastByteOwner);
+}
+
+pub fn an_oversized_chunk_leaves_the_accepted_prefix_unchanged(chunk: &[u8], maximum: usize) {
+    let mut body = Vec::new();
+    body.push(97u8);
+    let appended = append_chunk(&mut body, chunk, maximum);
+    assert((!appended) ==> body@ == seq![97u8]);
+    let mut body = Vec::new();
+    body.push(97u8);
+    let oversized = append_chunk(&mut body, &[98u8, 99u8], 2);
+    assert(!oversized && body@ == seq![97u8]);
+}
+
+pub fn request_timeout_never_displaces_an_equal_or_earlier_caller_deadline(request: u128, caller: u128) {
+    let use_request = earlier_request_timeout(Some(request), Some(caller));
+    assert(use_request <==> (request < caller));
+    let equal = earlier_request_timeout(Some(4), Some(4));
+    assert(!equal);
+}
+
+pub fn retry_seconds_are_positive_and_do_not_round_down(seconds: u64, nanos: u32) {
+    let rounded = retry_seconds(seconds, nanos);
+    assert(rounded >= 1 && rounded >= seconds);
+    let saturated = retry_seconds(u64::MAX, 1);
+    assert(saturated == u64::MAX);
+}
+
+pub fn retry_requires_time_left_after_delay_and_floor(
+    attempt: u8, attempts: u8, delay: u128, floor: u128, remaining: u128,
+) {
+    let allowed = retry_fits(attempt, attempts, delay, floor, remaining);
+    assert(allowed <==> (attempt < attempts && remaining as int > delay as int + floor as int));
+    let fits = retry_fits(1, 2, 5, 3, 9);
+    assert(fits);
+}
+
+pub fn queue_slots_never_exceed_rate_or_limit(rate: u32, concurrency: u32, limit: u32) {
+    let slots = pending_slots(rate, concurrency, limit);
+    assert(slots <= rate && slots <= limit);
+    let full = pending_slots(2, 2, 100);
+    assert(full == 0);
+}
+
+pub fn a_stage_demands_one_slot_from_an_existing_class(class: usize, classes: usize, demand: u32) {
+    let allowed = valid_stage(class, classes, demand);
+    assert(allowed <==> (demand == 1 && class < classes));
+    let valid = valid_stage(0, 1, 1);
+    assert(valid);
+}
+
+pub fn stage_duplicates_win_over_capacity(identity: StageIdentity, callers: usize, capacity: usize) {
+    let duplicate = registration(identity, true, false, false, callers, capacity);
+    assert(duplicate is Duplicate);
+    let full = registration(StageIdentity { caller: [1; 32], target: [2; 32], class: 0 }, false, false, false, 1, 1);
+    assert(full is Capacity);
+}
+
+pub fn lease_batches_never_request_zero_tokens(limit: u32, history: u32, in_flight: u32) {
+    let tokens = lease_batch(limit, history, in_flight);
+    assert(tokens >= 1);
+    let low_rate = lease_batch(59, 0, 0);
+    assert(low_rate == 1);
+}
+
+pub fn private_ipv4_prefixes_are_refused(second: u8, third: u8) {
+    let private = public_v4(10, second, third);
+    assert(!private);
+    let public = public_v4(8, 8, 8);
+    assert(public);
+}
+
+pub fn only_global_unicast_ipv6_prefixes_can_be_public(first: u16, second: u16) {
+    let public = public_native_v6(first, second);
+    assert(public ==> (0x2000 <= first < 0x4000));
+    let public_address = public_native_v6(0x2001, 0x4860);
+    assert(public_address);
+}
+
+pub fn ipv4_mapping_requires_the_complete_prefix(address: u128) {
+    let mapped = is_mapped(address);
+    assert(mapped <==> (0xffff00000000u128 <= address <= 0xffffffffffffu128));
+    let native = is_mapped(0xfffe7f000001);
+    assert(!native);
+}
+
+pub fn ipv6_network_prefix_contains_the_address(address: u128) {
+    let prefix = network_prefix(address);
+    assert(prefix <= address);
+    assert((address as int - prefix as int) < 18_446_744_073_709_551_616int);
+    let boundary = network_prefix(0x20010db8123456780000000000000000u128);
+    assert(boundary == 0x20010db8123456780000000000000000u128);
+}
+
+pub fn a_forwarded_index_requires_an_unskipped_address(length: usize, skipped: usize) {
+    let index = forwarded_index(length, skipped);
+    assert((index is None) <==> (length <= skipped));
+    assert(index is Some ==> index->Some_0 as int + skipped as int + 1 == length as int);
+    let no_hops_left = forwarded_index(3, 3);
+    assert(no_hops_left is None);
+}
+
+pub fn pseudo_ipv4_is_confined_to_the_reserved_range(first: u8) {
+    let pseudo = pseudo_v4(first);
+    assert(pseudo <==> (first >= 240));
+    let ordinary = pseudo_v4(239);
+    assert(!ordinary);
+}
+
+pub fn caller_limits_are_clamped_to_available_permits(value: u16, maximum: u32)
+    requires maximum > 0,
+{
+    let effective = effective_limit(Some(value), maximum);
+    assert(1 <= effective <= maximum);
+    let capped = effective_limit(Some(10), 3);
+    assert(capped == 3);
+}
+
+pub fn admission_retains_one_permit_after_accounting_for_headroom(maximum: u32, limit: u32)
+    requires 1 <= limit <= maximum,
+{
+    let acquired = permits_required(maximum, limit);
+    assert(acquired as int + limit as int == maximum as int + 1);
+    let no_headroom = permits_required(4, 4);
+    assert(no_headroom == 1);
+}
+
+pub fn connection_jitter_is_bounded(sequence: u64) {
+    let jitter = jitter_percent(sequence);
+    assert(jitter <= 10);
+    let resets = jitter_percent(22);
+    assert(resets == 0);
+}
+
+pub fn discarding_credit_leaves_no_spendable_balance(balance: u32) {
+    let discarded = discard_plan(balance);
+    assert(discarded.0 as int == balance as int && discarded.1 == 0);
+    let empty = discard_plan(0);
+    assert(empty == (0u64, 0u32));
+}
+
+pub fn a_lease_observes_expiry_and_the_first_window_boundary(age: u128, elapsed: Option<u128>) {
+    let observation = lease_observation(age, elapsed, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
+    assert(observation.rotate <==> (age >= 90_000_000_000u128));
+    assert(observation.discard <==> (elapsed is Some));
+    let still_live = lease_observation(89_999_999_999, None, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
+    assert(!still_live.discard && !still_live.rotate && still_live.window.previous_arrivals == 9);
+}
 }

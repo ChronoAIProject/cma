@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn native_device_login_keeps_its_exact_endpoint() {
+    let mut login = DeviceLogin {
+        login_id: "35db4745-8321-4d90-bdd9-1ad9374c6f2e".into(),
+        verification_url: "https://auth.openai.com/codex/device".into(),
+        user_code: "ABCD-1234".into(),
+    };
+    assert_eq!(validate_device_login(&login), Ok(()));
+
+    for url in [
+        "http://auth.openai.com/codex/device",
+        "https://example.invalid/codex/device",
+        "https://auth.openai.com/codex/device/other",
+        "https://user@auth.openai.com/codex/device",
+        "https://:password@auth.openai.com/codex/device",
+        "https://auth.openai.com/codex/device?",
+        "https://auth.openai.com/codex/device#",
+    ] {
+        login.verification_url = url.into();
+        assert_eq!(
+            validate_device_login(&login),
+            Err(SubscriptionError::InvalidAccount)
+        );
+    }
+}
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use std::{
     fs,
@@ -65,6 +91,21 @@ async fn native_cache_reads_atomic_replacement_and_rejects_nonprivate_files() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(
         read_native_cache(&path).await.unwrap_err(),
+        SubscriptionError::InvalidAccount
+    );
+
+    let mut at_limit = renewed;
+    at_limit.extend(std::iter::repeat_n(' ', 131_072 - at_limit.len()));
+    let at_limit_path = fixture.write("at-limit.json", &at_limit);
+    assert_eq!(
+        read_native_cache(&at_limit_path).await.unwrap().expose(),
+        at_limit
+    );
+    at_limit.push(' ');
+    assert_eq!(
+        read_native_cache(&fixture.write("over-limit.json", &at_limit))
+            .await
+            .unwrap_err(),
         SubscriptionError::InvalidAccount
     );
 }

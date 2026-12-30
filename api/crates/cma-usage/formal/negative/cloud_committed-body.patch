@@ -1,9 +1,0 @@
---- a/src/budget/period.rs
-+++ b/src/budget/period.rs
-@@ -152,5 +152,5 @@
-         rules::cloud_commitment(
-             now,
--            observed.observed_through,
-+            observed.recorded_at,
-             cloud.max_observation_age_seconds,
-             observed.units,

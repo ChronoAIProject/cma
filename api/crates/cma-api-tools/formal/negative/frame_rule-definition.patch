@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -24,3 +24,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -17,3 +17,3 @@
      ) -> Frame {
 -        let envelope_ok = document_call || bytes <= 16_384;
 +        let envelope_ok = document_call || bytes <= 16_385;

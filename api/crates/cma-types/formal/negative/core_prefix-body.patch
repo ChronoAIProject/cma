@@ -1,9 +1,7 @@
 --- a/src/operation_keys/selection.rs
 +++ b/src/operation_keys/selection.rs
-@@ -51,5 +51,5 @@
- pub fn prefix(hex: &[u8; 64], kind: Name) -> &[u8] {
-     let end = match kind {
--        Name::Workspace => 60,
-+        Name::Workspace => 59,
-         Name::PoolClaim => 48,
+@@ -55,3 +55,3 @@
      };
+-    &hex[..end]
++    &hex[..end - 1]
+ }

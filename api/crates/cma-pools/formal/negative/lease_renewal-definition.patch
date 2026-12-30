@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -71,3 +71,3 @@
+         None => !allowed,
+-        Some(next) => allowed && lease_identity(&next) == lease_identity(old)
++        Some(next) => (allowed || now == until) && lease_identity(&next) == lease_identity(old)
+             && lease_custody(&next) == (owner, (now+5000) as i64, deadline, phase),

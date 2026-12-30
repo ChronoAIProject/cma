@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -201,3 +201,3 @@
- pub fn valid_key_set(retained: bool, has_retry: bool, active_complete: bool) -> bool {
--    retained == has_retry && active_complete
-+    retained == has_retry || active_complete
- }

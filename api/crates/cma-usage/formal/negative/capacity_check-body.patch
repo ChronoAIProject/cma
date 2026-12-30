@@ -1,9 +1,0 @@
---- a/src/capacity_bounds.rs
-+++ b/src/capacity_bounds.rs
-@@ -65,5 +65,5 @@
-     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_check_rule(self, request, result)))]
-     pub fn check(self, request: RequestedCapacity) -> Result<(), OutOfBounds> {
--        if request.cpu_millis < self.min_cpu_millis || request.cpu_millis > self.max_cpu_millis {
-+        if request.cpu_millis > self.max_cpu_millis {
-             return Err(OutOfBounds {
-                 dimension: CapacityDimension::CpuMillis,

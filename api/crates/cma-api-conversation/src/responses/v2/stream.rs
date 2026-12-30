@@ -286,7 +286,8 @@ fn open_legacy(
                 let sequence = event["sequence_number"]
                     .as_u64()
                     .expect("event sequence is generated");
-                if sequence < open.next {
+                let frame = crate::replay_rules::replay_frame(open.next, sequence);
+                if frame == crate::replay_rules::ReplayFrame::Duplicate {
                     continue;
                 }
                 // A buffered frame gets its own policy/deadline check after any
@@ -315,7 +316,10 @@ fn open_legacy(
                     open.evidence.record(failure.close_reason());
                     return open.fail(failure.stream_code());
                 }
-                open.next = sequence + 1;
+                let crate::replay_rules::ReplayFrame::Send(next) = frame else {
+                    return open.fail(ReadFailure::Projection.stream_code());
+                };
+                open.next = next;
                 return Some((Ok::<_, Infallible>(sse(event)), open));
             }
             if open.terminal || open.failed {

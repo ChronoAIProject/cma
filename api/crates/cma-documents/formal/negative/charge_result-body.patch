@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -714,3 +714,3 @@
-             },
--            InsertObject,
-+            Skip,
-             ChargeOwner {

@@ -242,6 +242,25 @@ async fn create_workspace_claim_orders_through_memory_store() {
 
             let mut initialized = successor.clone();
             initialized.resolved_commit = Some("b".repeat(40));
+            // Use the current ordinary claim, owner and target. The numbered
+            // write fence alone makes this otherwise valid publication stale.
+            let mut old_fence = next.clone();
+            old_fence.op_fence = lease.op_fence;
+            assert_eq!(
+                f.store
+                    .publish_workspace_initialization(
+                        &successor,
+                        &f.parent,
+                        &old_fence,
+                        initialized.clone(),
+                        &f.at(expiry),
+                    )
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_eq!(f.row().await, successor);
+            assert_eq!(f.operation(), next);
+            assert_eq!(f.events().await, events);
             let ready = f
                 .store
                 .publish_workspace_initialization(

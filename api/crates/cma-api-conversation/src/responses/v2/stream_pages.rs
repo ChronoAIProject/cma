@@ -151,10 +151,7 @@ pub(super) async fn open(
                 }
                 if open.prepare_bound_page && open.first {
                     open.first = false;
-                    if open
-                        .after
-                        .is_some_and(|after| open.last.is_none_or(|last| after > last))
-                    {
+                    if !crate::replay_rules::response_page_cursor(open.after, open.last) {
                         return open.fail("invalid_replay_cursor");
                     }
                 }
@@ -162,7 +159,8 @@ pub(super) async fn open(
                     let sequence = event["sequence_number"]
                         .as_u64()
                         .expect("generated sequence");
-                    if sequence < open.next {
+                    let frame = crate::replay_rules::replay_frame(open.next, sequence);
+                    if frame == crate::replay_rules::ReplayFrame::Duplicate {
                         continue;
                     }
                     let read_deadline = open.authorization.read_deadline();
@@ -181,7 +179,10 @@ pub(super) async fn open(
                             return open.fail(failure.stream_code());
                         }
                     }
-                    open.next = sequence + 1;
+                    let crate::replay_rules::ReplayFrame::Send(next) = frame else {
+                        return open.fail(ReadFailure::Projection.stream_code());
+                    };
+                    open.next = next;
                     return Some((Ok(stream::sse(event)), open));
                 }
                 if open.pagination_required {
@@ -224,9 +225,7 @@ pub(super) async fn open(
                 match open.refresh().await {
                     Ok(changed) => {
                         if first
-                            && open
-                                .after
-                                .is_some_and(|after| open.last.is_none_or(|last| after > last))
+                            && !crate::replay_rules::response_page_cursor(open.after, open.last)
                         {
                             return open.fail("invalid_replay_cursor");
                         }

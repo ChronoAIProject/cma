@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -109,3 +109,3 @@
- pub fn hash_complete(unresolved_count: usize, error_count: usize) -> bool {
--    unresolved_count == 0 && error_count == 0
-+    unresolved_count == 0 || error_count == 0
- }

@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -26,3 +26,3 @@
-         } else {
--            Some(Code::Unregistered)
-+            refusal
-         }

@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -61,1 +61,1 @@
+-            pending - released == if pending < credential - 1 { pending as int } else { credential - 1 })
++            pending - released == 0)

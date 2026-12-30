@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -311,3 +311,3 @@
-     let removed = MAX_GRANTS + MAX_LINKS - grants - links;
--    bytes <= MAX_METADATA_BYTES + removed * REVOCATION_RECEIPT_BYTES
-+    bytes < MAX_METADATA_BYTES + removed * REVOCATION_RECEIPT_BYTES
- }

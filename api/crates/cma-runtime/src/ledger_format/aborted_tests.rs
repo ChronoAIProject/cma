@@ -274,13 +274,13 @@ async fn interrupted_initial_supervisor_restarts_and_reports_durable_installatio
     .unwrap();
     let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
     assert_eq!(status, 200, "{body}");
-    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+    let reply: cma_runtime_wire::wire::v4::BootstrapRuntimeResponse =
         serde_json::from_value(body).unwrap();
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
     let status = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::RuntimeStatus(
-            layer3_adapter::RuntimeStatusRequest {
+        .dispatch(cma_runtime_wire::wire::RequestFrame::RuntimeStatus(
+            cma_runtime_wire::runtime_status::RuntimeStatusRequest {
                 sandbox_id: fixture.config.sandbox_id.clone(),
                 generation: fixture.config.generation,
                 home_identity: fixture.config.home_identity.clone().unwrap(),
@@ -288,7 +288,7 @@ async fn interrupted_initial_supervisor_restarts_and_reports_durable_installatio
         ))
         .await;
     assert!(
-        matches!(status,layer3_adapter::wire::ResponseFrame::RuntimeStatus(ref value) if value.installation_ready),
+        matches!(status,cma_runtime_wire::wire::ResponseFrame::RuntimeStatus(ref value) if value.installation_ready),
         "{status:?}"
     );
     assert!(fixture.config.state_root.join(MANIFEST).exists());
@@ -334,9 +334,9 @@ async fn empty_prefix_private_mode_refusal_logs_cause_and_preserves_wire_and_byt
         "runtime mutation ledger format requires verification"
     );
     assert!(!error.retryable);
-    let wire = error.response(layer3_adapter::wire::WireOperation::RuntimeStatus);
+    let wire = error.response(cma_runtime_wire::wire::WireOperation::RuntimeStatus);
     assert!(
-        matches!(wire,layer3_adapter::wire::ResponseFrame::Failure(ref value)
+        matches!(wire,cma_runtime_wire::wire::ResponseFrame::Failure(ref value)
         if value.code=="mutation_ledger_format_hold" && value.detail=="runtime mutation ledger format requires verification" && !value.retryable)
     );
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();

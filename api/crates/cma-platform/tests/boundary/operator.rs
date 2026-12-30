@@ -18,6 +18,41 @@ use mongodb::bson::DateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+#[test]
+fn activity_batch_retry_requires_confirmed_duplicate_only_reply() {
+    use cma_platform::rules::confirmed_activity_duplicate_batch;
+
+    assert!(confirmed_activity_duplicate_batch(false, &[11000, 11000]));
+    assert!(!confirmed_activity_duplicate_batch(false, &[]));
+    assert!(!confirmed_activity_duplicate_batch(false, &[11000, 121]));
+    assert!(!confirmed_activity_duplicate_batch(true, &[11000]));
+}
+
+#[test]
+fn activity_index_selection_keeps_fallback_and_scoped_queries() {
+    use cma_platform::rules::{activity_query_index, ActivityQueryIndex};
+
+    assert!(matches!(
+        activity_query_index(true, false, false, true, true),
+        ActivityQueryIndex::Audit
+    ));
+    assert!(matches!(
+        activity_query_index(true, false, false, false, true),
+        ActivityQueryIndex::Global
+    ));
+    for (exclude, actor, action, audit, global) in [
+        (false, false, false, true, true),
+        (true, true, false, true, true),
+        (true, false, true, true, true),
+        (true, false, false, false, false),
+    ] {
+        assert!(matches!(
+            activity_query_index(exclude, actor, action, audit, global),
+            ActivityQueryIndex::Unhinted
+        ));
+    }
+}
+
 struct FixtureStore(Mutex<StoredPlatformSettings>);
 
 #[async_trait::async_trait]

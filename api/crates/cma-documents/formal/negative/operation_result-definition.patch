@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -48,3 +48,3 @@
- pub open spec fn operation_result(bytes: usize, printable: bool, result: Result<(), DocumentError>) -> bool {
--    result == if 1 <= bytes <= 255 && printable { Ok(()) } else { Err(DocumentError::Invalid) }
-+    result == if 1 <= bytes < 255 && printable { Ok(()) } else { Err(DocumentError::Invalid) }
- }

@@ -4,8 +4,15 @@ use cma_service_auth::{
         Cache, Config, FetchFuture, Fetcher, KeySet, Outcome, TransportCause, TransportFailure,
     },
 };
-use std::{future, sync::Arc, time::Duration};
-use tokio::time::advance;
+use std::{
+    future,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::{sync::Notify, time::advance};
 
 #[path = "boundary/authority.rs"]
 mod authority;
@@ -202,6 +209,77 @@ async fn cache_retains_its_admission_gate_when_an_older_hint_ties() {
             retry_after: gate,
         },
     );
+}
+
+#[derive(Debug)]
+struct FixedKeys;
+
+impl KeySet for FixedKeys {
+    fn contains(&self, kid: &str) -> bool {
+        kid == "known"
+    }
+}
+
+#[derive(Default)]
+struct PausedRefresh {
+    calls: AtomicUsize,
+    refresh_started: Notify,
+    finish_refresh: Notify,
+}
+
+impl Fetcher for PausedRefresh {
+    fn fetch<'a>(&'a self, _: &'a str, _: usize) -> FetchFuture<'a> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::Relaxed) != 0 {
+                self.refresh_started.notify_one();
+                self.finish_refresh.notified().await;
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cache_uses_fresh_keys_during_refresh_and_refuses_unknown_keys_during_cooldown() {
+    const ENDPOINT: &str = "https://keys.example.test";
+    let fetcher = Arc::new(PausedRefresh::default());
+    let cache = Arc::new(Cache::with_fetcher(
+        Config::new(Duration::from_secs(60), 1),
+        |_| Ok(FixedKeys),
+        |failure| failure,
+        fetcher.clone(),
+    ));
+    cache.keys_for(ENDPOINT, "known").await.unwrap();
+    assert_eq!(
+        cache.keys_for(ENDPOINT, "missing").await.unwrap_err(),
+        Outcome::UnknownKey
+    );
+    advance(Duration::from_secs(5)).await;
+
+    let starter = {
+        let cache = cache.clone();
+        tokio::spawn(async move { cache.keys_for(ENDPOINT, "missing").await })
+    };
+    tokio::time::timeout(Duration::from_secs(1), fetcher.refresh_started.notified())
+        .await
+        .expect("refresh did not start after cooldown");
+    let mut hit = std::pin::pin!(cache.keys_for(ENDPOINT, "known"));
+    tokio::select! {
+        biased;
+        result = &mut hit => { result.unwrap(); }
+        () = tokio::task::yield_now() => panic!("fresh hit waited for refresh"),
+    }
+
+    let mut join = std::pin::pin!(cache.keys_for(ENDPOINT, "missing"));
+    tokio::select! {
+        biased;
+        result = &mut join => panic!("miss did not join the refresh: {result:?}"),
+        () = tokio::task::yield_now() => {}
+    }
+    fetcher.finish_refresh.notify_one();
+    assert_eq!(starter.await.unwrap().unwrap_err(), Outcome::UnknownKey);
+    assert_eq!(join.await.unwrap_err(), Outcome::UnknownKey);
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
 }
 
 #[test]

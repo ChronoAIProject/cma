@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -28,1 +28,1 @@
+-        && generation == configured_generation
++        && generation <= configured_generation

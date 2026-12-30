@@ -1,9 +1,10 @@
-use parse::normalized_clause_text;
 pub use parse::{
     summary_spans as check_scheduler_summary_spans, normalized_clause as check_normalized_clause,
     read_chars as check_scheduler_chars, first_marker, first_marker_rule, matches_chars,
     chars_match_at, trim_left as check_trim_left, trim_right as check_trim_right,
     digit_end as check_digit_end, dot_end as check_dot_end, trim_left_rule, trim_right_rule,
+    scheduler_spans_shape, summary_header_end, no_comma, complete_spans_prefix,
+    normalized_clause_text, whitespace,
     digit_end_rule, dot_end_rule, scheduler_spans_rule, normalized_clause_rule, span_bounds, scheduler_chars_rule,
 };
 pub use super::scheduling::parse::SummarySpans;

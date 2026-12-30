@@ -8,6 +8,7 @@ publish = false
 [lib]
 # The composed public interface owns the existing cross-protocol unit suites.
 test = false
+bench = false
 
 [features]
 # Deterministic synchronization for composed CMA tests.

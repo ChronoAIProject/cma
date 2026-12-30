@@ -1,13 +1,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::*;
+use crate::test_markers::wait_for_pids;
 
 pub(crate) mod v4_slots {
     use super::*;
     use cma_runtime_wire::agent::HomeFile;
-    use layer3_adapter::wire::v4::*;
-    use layer3_adapter::wire::FencedRequest;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
 
     pub(crate) struct SlotFixture {
         directory: PathBuf,
@@ -257,7 +259,8 @@ pub(crate) mod v4_slots {
         let opened = fixture.opened().await.receipt;
         let original_stream = fixture.output_stream().await;
         let home = fixture.config.agent_home(SLOT);
-        let pid = std::fs::read(home.join("process")).unwrap();
+        let process = home.join("process");
+        let pid = wait_for_pids::<1>(&process, Duration::from_secs(5)).await;
         let operation = "b".repeat(64);
         let request = ControlRequest::PrepareAgentResources(Box::new(fixture.request(
             2,
@@ -288,7 +291,7 @@ pub(crate) mod v4_slots {
         assert_eq!(receipt.receipt.rt_op_id, operation);
         assert_eq!(receipt.receipt.conversation_id, opened.conversation_id);
         assert_eq!(receipt.receipt.output_stream_id, original_stream);
-        assert_eq!(std::fs::read(home.join("process")).unwrap(), pid);
+        assert_eq!(wait_for_pids(&process, Duration::from_secs(5)).await, pid);
         assert_eq!(
             std::fs::read(home.join("conversation-effects")).unwrap(),
             b"created\n"
@@ -467,7 +470,8 @@ pub(crate) mod v4_slots {
         assert!(response.status().is_success());
         drop(response);
         let home = fixture.supervisor.config.agent_home(SLOT);
-        let process = std::fs::read(home.join("process")).unwrap();
+        let process_file = home.join("process");
+        let process = wait_for_pids::<1>(&process_file, Duration::from_secs(5)).await;
         let cwd = fixture
             .supervisor
             .config
@@ -495,7 +499,10 @@ pub(crate) mod v4_slots {
             replay.receipt.conversation_id,
             cma_runtime_wire::ConversationId::new("conversation-1")
         );
-        assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
+        assert_eq!(
+            wait_for_pids(&process_file, Duration::from_secs(5)).await,
+            process
+        );
         assert_eq!(
             std::fs::read(home.join("conversation-effects")).unwrap(),
             b"created\n"

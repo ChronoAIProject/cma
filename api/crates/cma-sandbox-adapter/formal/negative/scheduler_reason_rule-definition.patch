@@ -1,7 +1,11 @@
 --- a/src/scheduling_spec.rs
 +++ b/src/scheduling_spec.rs
-@@ -53,3 +53,3 @@
-     let applicable_quota = !cpu && !memory && !volume && !placement && quota;
--    &&& (result == Some("cpu")) == cpu
-+    &&& (result == Some("cpu")) == memory
-     &&& (result == Some("memory")) == (!cpu && memory)
+@@ -72,3 +72,7 @@
+ pub open spec fn scheduler_reason_rule(reason: &str, result: Option<&'static str>) -> bool {
+-    scheduler_reason_text_rule(reason@, result)
++    if result == Some("cpu") {
++        scheduler_reason_text_rule(reason@, Some("memory"))
++    } else if result == Some("memory") {
++        scheduler_reason_text_rule(reason@, Some("cpu"))
++    } else { scheduler_reason_text_rule(reason@, result) }
+ }

@@ -1,0 +1,16 @@
+--- a/src/writer_spec.rs
++++ b/src/writer_spec.rs
+@@ -86,6 +86,5 @@
+     use cma_sandbox_domain::lease::{lease_successor_rule, lease_reacquire_rule, lease_takeover_rule};
+     let replaced = match result { LeasePlan::Replace(lease) => Some(lease), _ => None };
+-    &&& !(result is Restart)
+-    &&& match snapshot {
++    result is Conflict || (!(result is Restart) && match snapshot {
+         CreationSnapshot::First { operation_id } =>
+             !(result is Decline || result is Resume)
+@@ -105,4 +104,4 @@
+             }
+         },
+-    }
++    })
+ }

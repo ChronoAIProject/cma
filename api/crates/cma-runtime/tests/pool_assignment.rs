@@ -1,13 +1,13 @@
 //! Exercise the shipped binary and stdio protocol, including retained-home restart.
-use layer3_adapter::{
-    runtime_bootstrap::{
-        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
-        RUNTIME_BOOTSTRAP_VERSION,
-    },
-    wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
-    RuntimeStatus, RuntimeStatusRequest,
-};
 use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
+
+use cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home;
+use cma_runtime_wire::runtime_bootstrap::{
+    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION,
+};
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 struct Fixture {
@@ -364,7 +364,7 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
 }
 
 fn faulty_request(fixture: &Fixture, incarnation: &str) -> RuntimeBootstrapRequest {
-    use layer3_adapter::runtime_bootstrap::StagingStartupFailure;
+    use cma_runtime_wire::runtime_bootstrap::StagingStartupFailure;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let mut request = fixture.request();

@@ -362,7 +362,7 @@ async fn publish_effect(
             crate::store::workspace_admission::commit::read_removal_children(store, claimed, tx)
                 .await?;
         if !children.is_terminal()
-            || row.get_document("workspace_removal_victims").ok() != Some(&children.identities())
+            || !children.matches_admitted(row.get_document("workspace_removal_victims").ok())
         {
             return Err(domain(SandboxStoreError::Conflict));
         }

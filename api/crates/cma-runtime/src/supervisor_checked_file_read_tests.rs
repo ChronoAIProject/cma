@@ -5,14 +5,14 @@ async fn a_checked_file_read_proves_the_live_home_and_preserves_byte_bounds() {
     let fixture = Fixture::new();
     let supervisor = fixture.start().await;
     bootstrap_home(&supervisor, Vec::new()).await;
-    let rotated: layer3_adapter::wire::v4::ControlResponse =
+    let rotated: cma_runtime_wire::wire::v4::ControlResponse =
         super::receipt(rotate(&supervisor, 2).await);
     assert!(matches!(
         rotated,
-        layer3_adapter::wire::v4::ControlResponse::RotateCredential(reply)
+        cma_runtime_wire::wire::v4::ControlResponse::RotateCredential(reply)
             if reply.receipt.installed
     ));
-    let initialized: layer3_adapter::wire::v4::InitializeWorkspaceResponse =
+    let initialized: cma_runtime_wire::wire::v4::InitializeWorkspaceResponse =
         super::receipt(initialize(&supervisor, 2).await);
     assert_eq!(initialized.receipt.workspace.workspace_id, "workspace");
     let ready = status(supervisor.dispatch(fixture.status()).await);

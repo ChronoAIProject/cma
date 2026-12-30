@@ -2,18 +2,19 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
-#[cfg(not(test))]
-mod request_rules;
-
-#[cfg(verus_keep_ghost)]
-pub use request_rules::*;
-
-#[cfg(not(any(test, verus_keep_ghost)))]
-use cma_api_rest::{conversation, rest, AuthenticatedCaller, InterfaceProfile, Operation};
-
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod a2a;
-#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod mcp;
-#[cfg(not(any(test, verus_keep_ghost)))]
-pub mod pty;
+#[doc(hidden)]
+pub mod request_rules;
+
+#[cfg(test)]
+mod test_problems;
+#[cfg(test)]
+mod test_support;
+
+/// Render problem details through the public interface's existing HTTP policy.
+#[derive(Clone, Copy)]
+pub struct ProblemRenderer {
+    pub document: fn(axum::http::StatusCode, &str, &str, &str) -> serde_json::Value,
+    pub response: fn(axum::http::StatusCode, serde_json::Value) -> axum::response::Response,
+}

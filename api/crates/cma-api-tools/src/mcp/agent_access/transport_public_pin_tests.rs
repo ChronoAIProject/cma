@@ -244,7 +244,7 @@ fn route_services(router: Router) -> usize {
 
 #[tokio::test]
 async fn both_mcp_routers_expose_only_the_two_pinned_post_bindings() {
-    let actual = crate::mcp::router().merge(Stub::new(true).router());
+    let actual = crate::mcp::router(PROBLEMS).merge(Stub::new(true).router());
     let expected = Router::new()
         .route("/api/v1/mcp", post(|| async {}))
         .route("/api/v1/agent-tools", post(|| async {}));

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn lane_shard(lane: WarmPoolLane, r: u16) -> bool {
+-    r == if lane is Machine { 900u16 } else { 157u16 }
++    (lane is Machine && r == 901) || r == if lane is Machine { 900u16 } else { 157u16 }
+ }

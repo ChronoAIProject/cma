@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -118,3 +118,3 @@
- pub fn within_retention_limit(retained: usize) -> bool {
--    retained <= RETAINED_LIMIT_KIB
-+    retained < RETAINED_LIMIT_KIB
- }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -418,7 +418,7 @@
+ pub open spec fn native_cache_identity_rule(
+     refresh_nonblank: bool, id_nonblank: bool, account_size: usize, account_control: bool, result: bool,
+ ) -> bool {
+-    !result <==> (!refresh_nonblank || !id_nonblank || account_size == 0 || account_size > 256 || account_control)
++    true
+ }
+
+ pub open spec fn native_cache_payload_rule(parts: [Option<&str>; 4], result: Option<&str>) -> bool {

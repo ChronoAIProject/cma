@@ -1,6 +1,46 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::manifest_checksum_rule(registered, supplied, result)))]
+pub fn validate_manifest_checksum(registered: &str, supplied: &str) -> crate::Result<()> {
+    if registered == supplied {
+        Ok(())
+    } else {
+        Err("manifest definition drift")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimStep {
+    CheckHistory,
+    CheckCompletion(bool),
+    AcquireLease(bool),
+    InterruptOlderAttempts,
+    InsertAttempt { legacy: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimPlan<'a> {
+    pub prerequisites: &'a [&'a str],
+    pub steps: Vec<ClaimStep>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::claim_plan_rule(prerequisites, legacy, followup, &result)))]
+pub fn plan_claim<'a>(prerequisites: &'a [&'a str], legacy: bool, followup: bool) -> ClaimPlan<'a> {
+    let mut steps = Vec::new();
+    steps.push(ClaimStep::CheckHistory);
+    if !legacy {
+        steps.push(ClaimStep::CheckCompletion(followup));
+    }
+    steps.push(ClaimStep::AcquireLease(!legacy));
+    steps.push(ClaimStep::InterruptOlderAttempts);
+    steps.push(ClaimStep::InsertAttempt { legacy });
+    ClaimPlan {
+        prerequisites: if legacy { &[] } else { prerequisites },
+        steps,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::claim_order_rule(completed, followup, result)))]
 pub fn check_completion_for_claim(completed: bool, followup: bool) -> crate::Result<()> {
     match (completed, followup) {

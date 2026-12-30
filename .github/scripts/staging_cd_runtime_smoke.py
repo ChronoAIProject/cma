@@ -7,6 +7,7 @@ import subprocess
 import time
 import uuid
 
+from staging_cd_compatibility import version_source_path
 from staging_cd_common import matches, require
 from staging_cd_canary_process import CanaryProcessFailure
 from staging_cd_common import Refusal
@@ -183,7 +184,7 @@ def qualify(archive, identity, digest, scanned, directory, runner, *, source=Non
                     "run", local, identity["source"], str(evidence.resolve())], timeout=300,
                    env={"CMA_RUNTIME_EVIDENCE_ID": campaign,
                         "CMA_RUNTIME_EVIDENCE_DOCKERFILE": str(source / "api/crates/layer4-runtime/Dockerfile"),
-                        "CMA_RUNTIME_EVIDENCE_VERSIONS": str(source / "api/crates/layer3-adapter/runtime-versions.json"),
+                        "CMA_RUNTIME_EVIDENCE_VERSIONS": str(version_source_path(source)),
                         "CMA_RUNTIME_EVIDENCE_MANIFEST": digest,
                         **profile})
         except BaseException as error:

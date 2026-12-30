@@ -91,7 +91,7 @@ pub(crate) async fn command(args: &[String]) -> Result<String> {
     request.validate()?;
     let custody = read_only_custody(invocation.custody, &request)?;
     let blobs: Option<Arc<dyn DocumentBlobStore>> =
-        crate::config::document_storage_config(&mut |name| Ok(std::env::var(name).ok()))
+        crate::config::DocumentStorageConfig::from_lookup(&mut |name| Ok(std::env::var(name).ok()))
             .map_err(|_| REFUSED)?
             .map(crate::document_storage::StorageDocuments::read_only)
             .transpose()

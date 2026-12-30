@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation_spec.rs
++++ b/src/github_repository_scope/validation_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn management_url_fields_rule(url: ManagementUrl<'_>, connection: &str) -> bool {
+-    &&& url.scheme@ == "https"@
++    &&& url.scheme@ == "http"@
+     &&& url.host.is_some()

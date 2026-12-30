@@ -1,9 +1,0 @@
---- a/src/budget/period.rs
-+++ b/src/budget/period.rs
-@@ -163,5 +163,5 @@
-     pub fn committed(&self, policy: &PlatformBudgetPolicy, now: u64) -> Result<u64, BudgetError> {
-         let cloud = self.cloud_committed(policy, now)?;
--        rules::spend_total(self.spent, self.reserved, cloud, self.adjustments)
-+        rules::spend_total(self.spent, self.reserved, cloud, 0)
-             .ok_or(BudgetError::Unavailable)
-     }

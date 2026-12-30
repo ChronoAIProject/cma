@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -81,3 +81,3 @@
+     pub const fn accepts_claims(self) -> bool {
+-        matches!(self, Self::Active)
++        matches!(self, Self::Active | Self::Preparing)
+     }

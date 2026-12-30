@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -39,3 +39,3 @@
+         }
+-        !matches!(self.token_type, TokenType::RestrictedAmbient) && (restricted & AMBIENT_MASK) == 0
++        matches!(self.token_type, TokenType::Access) && (restricted & AMBIENT_MASK) == 0
+     }

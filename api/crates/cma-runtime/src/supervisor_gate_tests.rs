@@ -481,10 +481,10 @@ async fn stop_agent_action_waits_for_in_flight_distinct_slot_open() {
 async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
     use crate::supervisor::agent::receipts::{DirectoryIdentity, SlotBinding, SlotWriter};
     use cma_runtime_wire::agent::AgentSlot;
-    use cma_runtime_wire::ConversationId;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         AgentProcessPlan, PreparedAgentResources, ReopenAgent, RestartAgentPayload, WorktreeTarget,
     };
+    use cma_runtime_wire::ConversationId;
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
@@ -632,7 +632,7 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
     };
     use crate::supervisor::agent_validation::inspect_staged_worktree;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{AgentResourcePlan, PreparedAgentResources, WorktreeTarget};
+    use cma_runtime_wire::wire::v4::{AgentResourcePlan, PreparedAgentResources, WorktreeTarget};
 
     let root = std::env::temp_dir()
         .canonicalize()
@@ -1298,10 +1298,10 @@ async fn startup_recovery_defers_locked_conflict_branch_without_blocking_boot_or
     };
     use crate::supervisor::mutation_fingerprint;
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
-    use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+    use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(

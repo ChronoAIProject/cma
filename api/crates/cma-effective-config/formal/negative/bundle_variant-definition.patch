@@ -1,7 +1,0 @@
---- a/src/wire_variants_spec.rs
-+++ b/src/wire_variants_spec.rs
-@@ -33,3 +33,3 @@
-         match variant.0 {
--            0u32 => bundle == BundleId::FeatureSwitches && variant.1@ == "feature_switches"@,
-+            0u32 => bundle == BundleId::FeatureSwitches,
-             1u32 => bundle == BundleId::RepositoryRuntimeImages

@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -127,3 +127,3 @@
-             || (exercised is Ok && !worker_failed && sampled == Err(error)),
--        Err(CompletionError::WorkerPanicked) => exercised is Ok && worker_failed,
-+        Err(CompletionError::WorkerPanicked) => worker_failed,
-         Ok((baseline, rss)) => exercised == Ok(baseline) && !worker_failed && sampled == Ok(rss),

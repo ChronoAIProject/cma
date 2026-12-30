@@ -10,7 +10,7 @@ mod connections;
 mod rules;
 
 #[cfg(verus_keep_ghost)]
-pub use rules::*;
+include!("lib_spec.rs");
 
 pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionError,

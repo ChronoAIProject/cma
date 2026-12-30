@@ -1,4 +1,7 @@
 use cma_operation_runner::workspace::*;
+use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
+use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+use cma_runtime_wire::wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceReceipt};
 
 verus! {
 
@@ -12,6 +15,48 @@ pub fn check_initialization_outcome(expected: Initialization<'_>) {
     assert(discard is Discarded);
     let stale = classify_initialization(expected, Reply::Stale);
     assert(stale is Stale);
+}
+
+pub fn check_runtime_evidence_fence(
+    request: InitializeWorkspacePayload, receipt: InitializeWorkspaceReceipt,
+) {
+    let request = FencedRequest::<_, (), ()> {
+        authority_fence: 9, request, provenance: None, startup_access_tool: None,
+    };
+    let stale = FencedReceipt::<_, ()> {
+        authority_fence: 8, receipt, runtime_status: None,
+    };
+    let result = classify_runtime_initialization(
+        request.request_identity(), "workspace-2", "checkout", "/home/cma/checkout",
+        RuntimeReply::Receipt(stale.reply_evidence()),
+    );
+    assert(result is InvalidReceipt); // checks runtime_initialization_result with check_runtime_evidence_fence in outcome_cases::initialization_runtime_evidence_uses_the_received_envelope
+}
+
+pub fn check_initialization_publication() {
+    let refused = initialization_publication::<u8, u8>(Outcome::Complete, Ok(None));
+    assert(refused is RetryInvalidReceipt); // checks publication_result with check_initialization_publication in outcome_cases::initialization_publication_requires_a_constructed_workspace
+
+    let ready = initialization_publication::<u8, u8>(Outcome::Complete, Ok(Some(9)));
+    assert(ready == Publication::Ready(9u8));
+    let invalid = initialization_publication::<u8, u8>(Outcome::InvalidReceipt, Ok(Some(9)));
+    assert(invalid is RetryInvalidReceipt);
+    let discard = initialization_publication::<u8, u8>(Outcome::Discarded, Err(7));
+    assert(discard == Publication::Discard(7u8));
+    let unavailable = initialization_publication::<u8, u8>(Outcome::Unavailable, Err(7));
+    assert(unavailable == Publication::RetryUnavailable(7u8));
+    let stale = initialization_publication::<u8, u8>(Outcome::Stale, Err(7));
+    assert(stale is Conflict);
+}
+
+pub fn check_initialization_construction_input() {
+    let invalid = construction_input::<u8, u8>(Outcome::InvalidReceipt, Ok(9));
+    assert(invalid == Ok(None)); // checks construction_input_result with check_initialization_construction_input in outcome_cases::initialization_construction_input_preserves_the_accepted_response
+
+    let valid = construction_input::<u8, u8>(Outcome::Complete, Ok(9));
+    assert(valid == Ok(Some(9u8)));
+    let error = construction_input::<u8, u8>(Outcome::Discarded, Err(7));
+    assert(error == Err(7u8));
 }
 
 pub fn check_attempt_authority(expected: Initialization<'_>, receipt: Receipt<'_>) {

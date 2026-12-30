@@ -1,9 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -87,3 +87,5 @@
-     let expected = size as int + 7;
--    if expected > usize::MAX {
-+    if size == 0 {
-+        true
-+    } else if expected > usize::MAX {
-         grown.is_none()

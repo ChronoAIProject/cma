@@ -427,20 +427,20 @@ dependencies = [
  "base64 0.22.1",
  "cma-allocator-qualification",
  "cma-am-mongo-primitives",
+ "cma-am-reporting",
  "cma-auth",
  "cma-connections",
- "cma-documents",
  "cma-effective-config",
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-operation-runner",
  "cma-platform",
+ "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
- "cma-usage",
  "cmaeg",
  "cmaeg-core",
  "flate2",
@@ -501,6 +501,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-am-reporting"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flate2",
+ "futures-util",
+ "layer2-core",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "cma-api-conversation"
 version = "0.1.0"
 dependencies = [
@@ -529,6 +546,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-runtime-policy",
+ "cma-types",
  "futures-util",
  "layer2-core",
  "meteroid-utoipa",
@@ -552,7 +570,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
- "cma-api-rest",
+ "futures-util",
  "layer2-core",
  "meteroid-utoipa",
  "mime",
@@ -562,6 +580,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "zeroize",
 ]
@@ -657,33 +676,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cma-documents"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "cma-kit-mongo",
- "cma-service-migrations",
- "cma-types",
- "futures-util",
- "httpdate",
- "metrics",
- "metrics-exporter-prometheus",
- "mongodb",
- "reqwest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "cma-effective-config"
 version = "0.1.0"
 dependencies = [
@@ -769,6 +761,8 @@ name = "cma-operation-runner"
 version = "0.1.0"
 dependencies = [
  "cma-operation",
+ "cma-runtime-wire",
+ "cma-sandbox-domain",
 ]
 
 [[package]]
@@ -776,14 +770,16 @@ name = "cma-platform"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-kit-mongo",
  "cma-runtime-policy",
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-types",
  "futures-util",
  "jiff",
+ "metrics",
  "mongodb",
- "reqwest 0.12.28",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -794,6 +790,17 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "cma-pools"
+version = "0.1.0"
+dependencies = [
+ "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -856,7 +863,6 @@ dependencies = [
 name = "cma-runtime-policy"
 version = "0.1.0"
 dependencies = [
- "loom",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -952,33 +958,6 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "time",
- "tracing",
- "uuid",
-]
-
-[[package]]
-name = "cma-usage"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "cma-platform",
- "cma-sandbox-contract",
- "cma-sandbox-domain",
- "cma-types",
- "flate2",
- "futures-util",
- "mongodb",
- "num-bigint",
- "num-rational",
- "ring",
- "serde",
- "serde_json",
- "serde_json_canonicalizer",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "time",
- "tokio",
  "tracing",
  "uuid",
 ]
@@ -2812,20 +2791,22 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-domain",
  "cma-conversation-types",
- "cma-documents",
  "cma-operation-runner",
  "cma-platform",
+ "cma-pools",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",
- "cma-usage",
  "crc32fast",
  "csv",
  "futures-util",
+ "jiff",
  "layer3-adapter",
  "metrics",
  "metrics-exporter-prometheus",
  "moka",
+ "num-bigint",
+ "num-rational",
  "quick-xml",
  "ring",
  "serde",

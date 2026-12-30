@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn revisions_ascending_at(revisions: Seq<LedgerResourceRevisionV1>, i: int) -> bool {
+-    revision_order(revisions[i-1], revisions[i])
++    revision_order(revisions[i], revisions[i-1])
+ }

@@ -14,6 +14,16 @@ pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
     }
 }
 
+/// Both profile listings default to 100. The admin listing also rejects an empty cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_rule(requested, empty_admin_cursor, result)))]
+pub fn profile_page_limit(requested: Option<u16>, empty_admin_cursor: bool) -> Option<u16> {
+    let limit = page_limit(requested, 100);
+    if empty_admin_cursor || !(1..=200).contains(&limit) {
+        return None;
+    }
+    Some(limit)
+}
+
 /// Select the cache outcome after checking every supplied validator value.
 /// A malformed list takes precedence over a matching tag.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidation_rule(malformed, matched, result)))]
@@ -239,10 +249,52 @@ pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
     true
 }
 
+/// A public Trigger identifier may also name the navigation cookie.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_trigger_rule(id@, result)))]
+pub fn public_trigger_id(id: &[u8]) -> bool {
+    embed_identifier_valid(id)
+        && id.len() >= 4
+        && id[0] == b'p'
+        && id[1] == b'u'
+        && id[2] == b'b'
+        && id[3] == b'_'
+}
+
+/// Recognize the public Trigger and placement namespaces before using their identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_ids_rule(public_id@, placement_id@, result)))]
+pub fn entry_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
+    public_trigger_id(public_id)
+        && embed_identifier_valid(placement_id)
+        && placement_id.len() >= 4
+        && placement_id[0] == b'p'
+        && placement_id[1] == b'l'
+        && placement_id[2] == b'c'
+        && placement_id[3] == b'_'
+}
+
 /// A stored attachment ticket is usable only before its expiry and for its exact resource.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_resource_rule(expires_after_now, stored, requested, result)))]
 pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
     expires_after_now && stored == requested
+}
+
+/// Transfer the subject, authorization and claim from the one consumed ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_payload_rule(
+    expires_after_now, stored@, requested@, subject, authorization, claim, result
+)))]
+pub fn ticket_payload<S, A, C>(
+    expires_after_now: bool,
+    stored: &str,
+    requested: &str,
+    subject: S,
+    authorization: A,
+    claim: C,
+) -> Option<(S, A, C)> {
+    if ticket_redeemable(expires_after_now, stored, requested) {
+        Some((subject, authorization, claim))
+    } else {
+        None
+    }
 }
 
 /// Whether deliberate navigation can set a Trigger entry intent.
@@ -333,6 +385,21 @@ pub enum ExpectedSubjectError {
     Mismatch,
 }
 
+/// Extract the exact encoded subject from one bounded version-1 header field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_header_rule(field@, repeated, result)))]
+pub fn subject_header(field: &[u8], repeated: bool) -> Option<&[u8]> {
+    if repeated
+        || field.len() > 4096
+        || field.len() < 3
+        || field[0] != b'v'
+        || field[1] != b'1'
+        || field[2] != b'.'
+    {
+        return None;
+    }
+    Some(&field[3..field.len()])
+}
+
 /// Validate the decoded input before comparing it to the authenticated subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_subject_rule(
     subject, authenticated, canonical, result
@@ -362,6 +429,45 @@ pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const REQUEST_ID_LENGTH: usize = 36;
 
+/// Return the exact request ID between the leading and trailing ASCII whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalized_id_rule(bytes@, result)))]
+pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= bytes.len(),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases bytes.len() - start
+    ))]
+    while start < bytes.len() && matches!(bytes[start], b' ' | 9 | 10 | 12 | 13) {
+        start += 1;
+    }
+    let mut end = bytes.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= end <= bytes.len(),
+            start == bytes.len() || !request_whitespace(bytes@[start as int]),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+            forall|i: int| end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases end - start
+    ))]
+    while end > start && matches!(bytes[end - 1], b' ' | 9 | 10 | 12 | 13) {
+        end -= 1;
+    }
+    let id = &bytes[start..end];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        exact_id_range(bytes@, start as int, end as int);
+    }
+    if canonical_request_id(id) {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(padded_id(bytes@, start as int, end as int));
+        }
+        Some(id)
+    } else {
+        None
+    }
+}
+
 /// Recognize the lowercase, hyphenated UUID spelling used by request IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_request_id_rule(bytes@, result)))]
 pub fn canonical_request_id(bytes: &[u8]) -> bool {
@@ -389,13 +495,304 @@ pub fn canonical_request_id(bytes: &[u8]) -> bool {
     true
 }
 
-#[cfg(not(any(test, verus_keep_ghost)))]
-impl axum::response::IntoResponse for IdempotencyProblem {
-    // formal: core — Carry the exact refusal metadata into its problem document. | request_rules::IdempotencyProblem::metadata
-    fn into_response(self) -> axum::response::Response {
-        let (status, slug, code, detail) = self.metadata();
-        let status = axum::http::StatusCode::from_u16(status).expect("reviewed problem status");
-        let body = crate::rest::problem_document(status, slug, detail, code);
-        crate::rest::problem_response(status, body)
+/// Return the ordinary and reserved counts only when the reserve fits the pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_split_rule(limit, reserved, result)))]
+pub fn capacity_split(limit: usize, reserved: usize) -> Option<(usize, usize)> {
+    if reserved > limit {
+        return None;
     }
+    Some((limit - reserved, reserved))
+}
+
+/// Show a separate unpooled request count only for a stricter reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unpooled_reserve_rule(request, unpooled, result)))]
+pub fn unpooled_reserve(request: usize, unpooled: usize) -> Option<usize> {
+    if unpooled > request {
+        Some(unpooled)
+    } else {
+        None
+    }
+}
+
+/// Check the decoded origin against the exact configured values.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_header_rule(
+    count, origin, allowed@, has_cookie, result
+)))]
+pub fn desktop_header_allowed(
+    count: usize,
+    origin: Option<&str>,
+    allowed: &[String],
+    has_cookie: bool,
+) -> bool {
+    let Some(decoded) = origin else {
+        return desktop_origin_allowed(count, false, has_cookie);
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= allowed.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] allowed@[i])@ != decoded@,
+            origin == Some(decoded),
+        decreases allowed.len() - index
+    ))]
+    while index < allowed.len() {
+        if allowed[index].as_str() == decoded {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(allowed@[index as int]@ == decoded@);
+                assert(origin == Some(decoded));
+                assert(exists|i: int| 0 <= i < allowed.len() && (#[trigger] allowed@[i])@ == origin.unwrap()@);
+            }
+            return desktop_origin_allowed(count, true, has_cookie);
+        }
+        index += 1;
+    }
+    desktop_origin_allowed(count, false, has_cookie)
+}
+
+/// The two forms of personal authority must each name the authenticated subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_subject_rule(
+    caller, other_auth, session, signed_person, result
+)))]
+pub fn guild_subject_allowed(
+    caller: Option<&str>,
+    other_auth: bool,
+    session: Option<&str>,
+    signed_person: Option<&str>,
+) -> bool {
+    let Some(subject) = caller else {
+        return guild_share_person_allowed(false, other_auth, false, false);
+    };
+    let matching_session = match session {
+        Some(id) => id == subject,
+        None => false,
+    };
+    let matching_person = match signed_person {
+        Some(id) => id == subject,
+        None => false,
+    };
+    guild_share_person_allowed(true, other_auth, matching_session, matching_person)
+}
+
+/// Compare the actual owner and reader identifiers before exposing a revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revision_reader_rule(
+    owner@, reader@, uses_sandboxes, public, retired, result
+)))]
+pub fn revision_reader_allowed(
+    owner: &str,
+    reader: &str,
+    uses_sandboxes: bool,
+    public: bool,
+    retired: bool,
+) -> bool {
+    profile_revision_visible(owner == reader, uses_sandboxes, public, retired)
+}
+
+/// Retain a path precisely when the focused contract names it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures selected_path_rule(path@, operations@, result)))]
+pub fn selected_path<T>(path: &str, operations: &[(&str, T)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= operations.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] operations@[i]).0@ != path@,
+        decreases operations.len() - index
+    ))]
+    while index < operations.len() {
+        if operations[index].0 == path {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == named_method(name@, methods@)))]
+pub fn contains_method(name: &str, methods: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= methods.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] methods@[i])@ != name@,
+        decreases methods.len() - index
+    ))]
+    while index < methods.len() {
+        if methods[index] == name {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Keep path metadata and only the selected verbs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures path_item_rule(key@, verbs@, selected@, result)))]
+pub fn keep_path_item(key: &str, verbs: &[&str], selected: &[&str]) -> bool {
+    !contains_method(key, verbs) || contains_method(key, selected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerAnswer {
+    KnownWorker,
+    Unknown,
+    Refused {
+        status: u16,
+        code: &'static str,
+        detail: &'static str,
+    },
+}
+
+/// A failed or timed-out lookup is never evidence of an unknown credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_answer_rule(lookup, result)))]
+pub fn worker_answer<E, T>(lookup: Result<Result<bool, E>, T>) -> WorkerAnswer {
+    match worker_lookup_answer(lookup) {
+        Some(true) => WorkerAnswer::KnownWorker,
+        Some(false) => WorkerAnswer::Unknown,
+        None => WorkerAnswer::Refused {
+            status: 503,
+            code: "worker_classifier_unavailable",
+            detail: "Worker credential classification is temporarily unavailable.",
+        },
+    }
+}
+
+/// Map the request refusal before any credential lookup takes place.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_refusal_rule(error, result)))]
+pub fn worker_refusal(error: WorkerRequestError) -> (u16, &'static str, &'static str) {
+    match error {
+        WorkerRequestError::AuthenticationRequired => (
+            401,
+            "worker_classifier_auth_required",
+            "Gateway machine service authentication is required.",
+        ),
+        WorkerRequestError::InvalidDigest => (
+            400,
+            "worker_classifier_invalid_digest",
+            "Supply exactly one lowercase 64-character SHA-256 digest.",
+        ),
+    }
+}
+
+/// Map a launch subject refusal to its fixed public problem.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_problem_rule(error, result)))]
+pub fn launch_subject_problem(
+    error: ExpectedSubjectError,
+) -> (u16, &'static str, &'static str, &'static str) {
+    match error {
+        ExpectedSubjectError::Invalid => (
+            400,
+            "command-subject-condition-invalid",
+            "A single canonical expected command account is required.",
+            "command_subject_condition_invalid",
+        ),
+        ExpectedSubjectError::Mismatch => (
+            409,
+            "command-subject-mismatch",
+            "Sign in with the same CMA account that made this request. The original request remains unresolved.",
+            "command_subject_mismatch",
+        ),
+    }
+}
+
+/// Require exactly one occurrence of a specified browser request header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_header_rule(first, repeated, expected@, result)))]
+pub fn single_header(first: Option<&[u8]>, repeated: bool, expected: &[u8]) -> bool {
+    match first {
+        Some(value) => !repeated && crate::entity_tag_equal(value, expected),
+        None => false,
+    }
+}
+
+/// Classify the browser navigation before issuing an entry intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (
+    navigate && destination && !purpose && !speculative
+)))]
+pub fn entry_navigation(
+    navigate: bool,
+    destination: bool,
+    purpose: bool,
+    speculative: bool,
+) -> bool {
+    navigate && destination && !purpose && !speculative
+}
+
+/// The entry cookie is consumed only by a request from the configured origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_origin_rule(origin, site, result)))]
+pub fn entry_origin(origin: bool, site: Option<&[u8]>) -> bool {
+    origin
+        && match site {
+            Some(value) => crate::entity_tag_equal(value, b"same-origin"),
+            None => true,
+        }
+}
+
+/// Split the timestamp and placement at the first dot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_value_rule(bytes@, result)))]
+pub fn entry_cookie_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != b'.',
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == b'.' {
+            return Some((&bytes[..index], &bytes[index + 1..]));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Parse the unsigned decimal timestamp accepted in a Trigger entry cookie.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_timestamp_rule(bytes@, result)))]
+pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
+    let digits = if !bytes.is_empty() && bytes[0] == b'+' {
+        &bytes[1..]
+    } else {
+        bytes
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut end = 0;
+    let mut value = 0u64;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal_with_fuel(crate::creation_key::decimal_day_value, 1);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant digits@ == entry_timestamp_digits(bytes@),
+            0 < digits.len(),
+            end <= digits.len(),
+            value as int == crate::creation_key::decimal_day_value(digits@.take(end as int)),
+            forall|i: int| 0 <= i < end ==> b'0' <= #[trigger] digits@[i] <= b'9',
+        decreases digits.len() - end
+    ))]
+    while end < digits.len() {
+        let digit = digits[end];
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        let next = value as u128 * 10 + (digit - b'0') as u128;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            entry_timestamp_extension(digits@, end as int + 1);
+        }
+        if next > u64::MAX as u128 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if entry_timestamp_text(bytes@) {
+                    entry_timestamp_prefix_bound(digits@, end as int + 1, digits.len() as int);
+                    vstd::assert_seqs_equal!(digits@.take(digits.len() as int) == digits@);
+                }
+            }
+            return None;
+        }
+        value = next as u64;
+        end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
+    }
+    Some(value)
 }

@@ -2,7 +2,7 @@
 use super::usage_reports::{
     allocation_operation, unavailable, ReportingStore, ALLOCATION_DB_DEADLINE,
 };
-use cma_usage::usage_rollups::{cache_update, match_cached_rollup};
+use cma_am_reporting::usage_rollups::{cache_update, match_cached_rollup};
 use layer2_core::{
     sandbox_metrics::{allocation, MetricsError, Range, Result},
     sandbox_usage::SandboxUsage,
@@ -10,7 +10,7 @@ use layer2_core::{
 use mongodb::bson::doc;
 mod cold_range;
 mod source;
-pub(crate) use cma_usage::usage_rollups::COLLECTION;
+pub(crate) use cma_am_reporting::usage_rollups::COLLECTION;
 pub(crate) use source::AllocationDelta;
 use std::collections::BTreeMap;
 pub(super) async fn prepare_schema(db: &mongodb::Database) -> Result<()> {
@@ -35,7 +35,7 @@ impl ReportingStore {
     ) -> Result<BTreeMap<String, allocation::Projection>> {
         let _timer = self.time_read("allocation_rollups")?;
         let ids: Vec<_> = states.iter().map(|s| s.sandbox_id.as_str()).collect();
-        let mut cached = cma_usage::usage_rollups::read_rollups(
+        let mut cached = cma_am_reporting::usage_rollups::read_rollups(
             self.collection(COLLECTION),
             session,
             states,

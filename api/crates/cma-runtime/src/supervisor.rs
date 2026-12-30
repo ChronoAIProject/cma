@@ -1,14 +1,16 @@
+use cma_runtime_wire::wire::v4::{
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt,
+};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
+
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
+use cma_runtime::enforcement::reserved_environment as reserved;
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
-use layer3_adapter::wire::{
-    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
-    RequestFrame, ResponseFrame,
-};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
@@ -218,7 +220,7 @@ impl Supervisor {
 
     pub(crate) async fn stale_turn_bridge(
         &self,
-        target: &layer3_adapter::stale_turn::StaleTurnTarget,
+        target: &cma_runtime_wire::stale_turn::StaleTurnTarget,
     ) -> std::result::Result<Arc<Bridge>, cma_runtime_wire::stale_turn::StaleTurnHold> {
         use cma_runtime_wire::stale_turn::StaleTurnHold;
         if !self.stale_turn_seal_enabled() {
@@ -424,25 +426,15 @@ impl Supervisor {
     }
 }
 
+// formal: blocked — Construct the runtime error for the checked environment refusal. | agent_environment_contract
 fn validate_environment(name: &str, value: &str) -> Result<()> {
-    if name.is_empty()
-        || name.contains('=')
-        || name.contains('\0')
-        || value.contains('\0')
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
+    if !cma_runtime::enforcement::valid_agent_environment(name, value) {
         return Err(RuntimeError::rejected(
             "agent_environment_invalid",
             "agent environment contains an invalid name or value",
         ));
     }
     Ok(())
-}
-
-fn reserved(name: &str) -> bool {
-    name == "HOME" || name == "PATH" || name.starts_with("CHRONO_") || name.starts_with("NYXID_")
 }
 
 #[cfg(test)]
@@ -479,23 +471,8 @@ mod hot_rotation_tests;
 #[path = "supervisor_ledger_status_tests.rs"]
 mod ledger_status_tests;
 
-// formal: blocked — Map each credential refusal to its runtime error code and detail. | credential_request_contract
+// formal: blocked — Construct the runtime error from the checked wire metadata. | credential_metadata_contract
 fn credential_refusal(refusal: cma_runtime::decisions::CredentialRefusal) -> RuntimeError {
-    use cma_runtime::decisions::CredentialRefusal;
-
-    let (code, detail) = match refusal {
-        CredentialRefusal::InvalidOperation => (
-            "credential_operation_invalid",
-            "credential operation id is empty or too large",
-        ),
-        CredentialRefusal::GithubRouteUnavailable => (
-            "credential_github_route_unavailable",
-            "runtime does not have a GitHub credential proxy",
-        ),
-        CredentialRefusal::InstallationPending => (
-            "install_not_completed",
-            "credential cannot be installed before software installation completes",
-        ),
-    };
+    let (code, detail) = cma_runtime::enforcement::credential_metadata(refusal);
     RuntimeError::rejected(code, detail)
 }

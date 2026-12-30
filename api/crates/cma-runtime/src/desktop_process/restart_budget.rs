@@ -1,9 +1,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use cma_runtime::decisions::{
-    restart_delay, restart_failure_expired, restart_healthy, FAILURE_LIMIT, FIRST_DELAY_SECONDS,
-};
+use cma_runtime::decisions::{restart_delay, restart_healthy, FIRST_DELAY_SECONDS};
+use cma_runtime::enforcement::restart_expired_prefix;
 use tokio::time::Instant;
 
 #[cfg(test)]
@@ -29,22 +28,19 @@ impl RestartBudget {
 
     /// A healthy period restores a fast retry while the failure window retains
     /// its history. Once exhausted, this desktop generation sequence ends.
-    // formal: blocked — Expire failures using Tokio time and keep an exhausted generation terminal. | restart_delay_contract
+    // formal: blocked — Expire failures using Tokio time and keep an exhausted generation terminal. | restart_latch_contract
     pub(super) fn failure(
         &mut self,
         now: Instant,
         ready_since: Option<Instant>,
     ) -> Option<Duration> {
-        if self.recent.len() == FAILURE_LIMIT {
-            return None;
-        }
-        while self
+        let ages = self
             .recent
-            .front()
-            .is_some_and(|failure| restart_failure_expired(now.duration_since(*failure).as_secs()))
-        {
-            self.recent.pop_front();
-        }
+            .iter()
+            .map(|failure| now.duration_since(*failure).as_secs())
+            .collect::<Vec<_>>();
+        let expired = restart_expired_prefix(&ages)?;
+        self.recent.drain(..expired);
         self.recent.push_back(now);
         let healthy =
             ready_since.is_some_and(|since| restart_healthy(now.duration_since(since).as_secs()));

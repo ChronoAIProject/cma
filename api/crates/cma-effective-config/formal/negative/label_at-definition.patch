@@ -1,7 +1,0 @@
---- a/src/descriptor_validity_spec.rs
-+++ b/src/descriptor_validity_spec.rs
-@@ -65,3 +65,3 @@
-         if 0 <= index < labels.len() && label_rule(labels[index]) {
--            result == Some(labels[index])
-+            result == Some(labels[index]) || (index == 0 && result is None)
-         } else {

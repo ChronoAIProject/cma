@@ -36,3 +36,19 @@ pub fn reservation_action<T>(input: Reservation<T>) -> ReservationAction<T> {
         Reservation::FingerprintMismatch => ReservationAction::Refuse(IdempotencyProblem::Reused),
     }
 }
+
+/// Select the REST action from the store's actual reservation result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_reservation_rule(input, result)))]
+pub fn stored_reservation_action(
+    input: cma_types::OperationReservation,
+) -> ReservationAction<Vec<u8>> {
+    use cma_types::OperationReservation;
+    let reservation = match input {
+        OperationReservation::Acquired => Reservation::Acquired,
+        OperationReservation::Pending => Reservation::Pending,
+        OperationReservation::RecoveryRequired => Reservation::RecoveryRequired,
+        OperationReservation::FingerprintMismatch => Reservation::FingerprintMismatch,
+        OperationReservation::Complete(bytes) => Reservation::Complete(bytes),
+    };
+    reservation_action(reservation)
+}

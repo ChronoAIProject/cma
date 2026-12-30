@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -393,14 +393,7 @@
+ }
+
+ pub open spec fn first_service_index_rule(service: &str, services: Seq<&str>, result: Option<usize>) -> bool {
+-    match result {
+-        None => !service_selected(service, services),
+-        Some(index) => {
+-            &&& index < services.len()
+-            &&& services[index as int]@ == service@
+-            &&& forall |i: int| 0 <= i < index ==> (#[trigger] services[i])@ != service@
+-        }
+-    }
++    true
+ }
+
+ pub open spec fn valid_metadata_prefix(expected: Seq<&str>, metadata: Seq<&str>, length: int) -> bool {

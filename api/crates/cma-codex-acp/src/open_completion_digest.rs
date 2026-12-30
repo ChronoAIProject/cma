@@ -1,7 +1,10 @@
-use std::collections::HashSet;
 use std::path::Path;
 
-use cma_codex_acp::is_valid_open_completion_challenge as is_valid_challenge;
+use cma_codex_acp::{
+    is_valid_digest, is_valid_open_completion_challenge as is_valid_challenge,
+    queued_session_valid, record_workspace_matches, valid_binding_servers, OpenKind,
+    SessionVersion,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -74,20 +77,14 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
     if encoded.len() > MAX_BINDING_BYTES {
         return None;
     }
-    let mut seen = HashSet::new();
-    let mut has_protected_http = false;
-    for server in &servers {
-        let name = server.get("name").and_then(Value::as_str)?;
-        if !is_valid_server_name(name) || !seen.insert(name) {
-            return None;
-        }
-        if server.get("type").and_then(Value::as_str) == Some("http")
-            && matches!(name, "cma_access" | "cmaeg" | "cma_channel")
-        {
-            has_protected_http = true;
-        }
-    }
-    if !has_protected_http {
+    let decoded = servers
+        .iter()
+        .map(|server| {
+            let name = server.get("name").and_then(Value::as_str)?;
+            Some((name, server.get("type").and_then(Value::as_str)))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !valid_binding_servers(&decoded) {
         return None;
     }
     let digest = format!("v1:{:x}", Sha256::digest(encoded.as_bytes()));
@@ -95,23 +92,6 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
         cwd: cwd.to_owned(),
         mcp_servers: servers,
         digest,
-    })
-}
-
-pub fn is_valid_server_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-pub fn is_valid_digest(digest: &str) -> bool {
-    digest.strip_prefix("v1:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 
@@ -169,13 +149,6 @@ pub const MAX_RECORDS: usize = 32;
 pub const MAX_QUEUED: usize = 32;
 pub const MAX_CLOSED_IDS: usize = 64;
 pub const EVIDENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenKind {
-    New,
-    Load,
-    Resume,
-}
 
 #[derive(Debug, Clone)]
 pub struct SessionProbe {
@@ -255,10 +228,17 @@ impl OpenInner {
             return false;
         }
         let state = probe(&record.session_id);
-        state.exists
-            && !state.closing
-            && state.instance_id == record.instance_id
-            && state.generation == record.session_generation
-            && state.cwd.as_deref() == Some(record.snapshot_cwd.as_str())
+        queued_session_valid(
+            !state.exists,
+            state.closing,
+            SessionVersion {
+                generation: record.session_generation,
+                instance: record.instance_id,
+            },
+            SessionVersion {
+                generation: state.generation,
+                instance: state.instance_id,
+            },
+        ) && record_workspace_matches(&record.snapshot_cwd, state.cwd.as_deref())
     }
 }

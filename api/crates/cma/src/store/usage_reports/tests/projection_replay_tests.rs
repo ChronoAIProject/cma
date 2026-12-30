@@ -4,7 +4,7 @@ use super::*;
 #[ignore = "requires disposable Mongo contract runner with failpoints"]
 async fn aggregate_projection_reconciles_committed_manifest_after_lost_acknowledgement() {
     use crate::store::migrations::usage_projections::{self, COLLECTION};
-    use cma_usage::ProjectionBatch;
+    use cma_am_reporting::ProjectionBatch;
 
     let f = Fixture::new().await;
     for (collection, index) in usage_projections::inspect(&f.store.db).await.unwrap() {

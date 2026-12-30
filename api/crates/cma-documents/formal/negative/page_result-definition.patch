@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -52,3 +52,3 @@
- pub open spec fn page_result(limit: u16, result: Result<(), DocumentError>) -> bool {
--    result == if 1 <= limit <= 50 { Ok(()) } else { Err(DocumentError::Invalid) }
-+    result == if 1 <= limit < 50 { Ok(()) } else { Err(DocumentError::Invalid) }
- }

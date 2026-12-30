@@ -1,12 +1,14 @@
-use crate::failure::{Result, RuntimeError};
-use crate::git::GitRunner;
-use crate::paths::{path_is_directory, safe_component, validate_selector};
-use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
+
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+
+use crate::failure::{Result, RuntimeError};
+use crate::git::GitRunner;
+use crate::paths::{path_is_directory, safe_component, validate_selector};
 
 #[path = "workspace_staging.rs"]
 pub(crate) mod staging;

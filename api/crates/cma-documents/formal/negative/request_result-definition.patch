@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -33,3 +33,3 @@
- pub open spec fn request_result(bytes: usize, valid: bool, result: Result<(), DocumentError>) -> bool {
--    let size_ok = bytes <= 1048576;
-+    let size_ok = bytes <= 1048577;
-     (result == Ok(())) == (size_ok && valid)

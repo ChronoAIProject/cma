@@ -1,0 +1,7 @@
+--- a/src/bearer_spec.rs
++++ b/src/bearer_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn bearer_header_rule(header: Seq<u8>, require_key_prefix: bool, result: bool) -> bool {
+-    result == (header.len() >= 7 && header.take(7) =~= seq![b'B', b'e', b'a', b'r', b'e', b'r', b' ']
++    header.len() == 8 || result == (header.len() >= 7 && header.take(7) =~= seq![b'B', b'e', b'a', b'r', b'e', b'r', b' ']
+         && bearer_token_rule(header.skip(7), require_key_prefix, true))

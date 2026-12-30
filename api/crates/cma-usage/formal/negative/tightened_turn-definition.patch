@@ -1,9 +1,0 @@
---- a/src/budget/ledger_spec.rs
-+++ b/src/budget/ledger_spec.rs
-@@ -65,5 +65,5 @@
-         || current.max_calls_per_turn == incoming.max_calls_per_turn)
-     &&& current.max_unobserved_units >= prior.max_unobserved_units
--    &&& current.max_unobserved_units >= incoming.max_unobserved_units
-+    &&& current.max_unobserved_units >= prior.max_unobserved_units
-     &&& (current.max_unobserved_units == prior.max_unobserved_units
-         || current.max_unobserved_units == incoming.max_unobserved_units)

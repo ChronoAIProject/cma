@@ -18,6 +18,54 @@ use proof_annotations::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_RELAY_REQUESTS: u16 = 4096;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActivityQueryIndex {
+    Unhinted,
+    Global,
+    Audit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_duplicate_batch_rule(write_concern_error, codes, result)))]
+pub fn confirmed_activity_duplicate_batch(write_concern_error: bool, codes: &[i32]) -> bool {
+    if write_concern_error || codes.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= codes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] codes@[i] == 11000,
+        decreases codes.len() - index,
+    ))]
+    while index < codes.len() {
+        if codes[index] != 11000 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_index_rule(exclude_successful_reads, actor_filtered, action_filtered, audit_ready, global_ready, result)))]
+pub fn activity_query_index(
+    exclude_successful_reads: bool,
+    actor_filtered: bool,
+    action_filtered: bool,
+    audit_ready: bool,
+    global_ready: bool,
+) -> ActivityQueryIndex {
+    if !exclude_successful_reads || actor_filtered || action_filtered {
+        ActivityQueryIndex::Unhinted
+    } else if audit_ready {
+        ActivityQueryIndex::Audit
+    } else if global_ready {
+        ActivityQueryIndex::Global
+    } else {
+        ActivityQueryIndex::Unhinted
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_FILE_PREVIEWS: u16 = 8;
 #[cfg_attr(verus_keep_ghost, verus_verify)]

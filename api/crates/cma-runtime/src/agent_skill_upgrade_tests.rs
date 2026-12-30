@@ -41,7 +41,7 @@ fn skill(config: &RuntimeConfig, version: &str) -> cma_runtime_wire::agent::Agen
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     crate::skills::cache_archive(
         config,
-        &layer3_adapter::SkillArchive {
+        &cma_runtime_wire::agent::SkillArchive {
             sha256: sha256.clone(),
             bytes,
         },

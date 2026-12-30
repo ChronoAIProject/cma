@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -88,3 +88,3 @@
+@@ -23,3 +23,3 @@
  pub const fn document_request_body_limit(max_document_bytes: usize) -> Option<usize> {
 -    let bytes = 6 * max_document_bytes as u128 + ENVELOPE_LIMIT as u128;
 +    let bytes = 5 * max_document_bytes as u128 + ENVELOPE_LIMIT as u128;

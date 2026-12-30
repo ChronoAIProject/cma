@@ -3,6 +3,7 @@ use axum::http::HeaderMap;
 use layer2_core::sandbox::{agent_io::AgentEventKind, AgentEventStreamAuthorization};
 
 use super::{error::Error, shapes::EventItem};
+use crate::replay_rules::{external_approval_projection, ApprovalEvent, ApprovalProjection};
 
 pub(super) const PREFERENCE: &str = "cma-external-approval-v1";
 
@@ -48,22 +49,28 @@ impl Preference {
 
     pub fn project(&self, items: &mut [EventItem]) -> Result<(), Error> {
         for item in items {
-            match &mut item.kind {
+            let (event, inbox) = match &mut item.kind {
                 Some(AgentEventKind::ExternalApprovalRequested { approve_url, .. }) => {
-                    if !self.requested {
-                        return Err(Error::ExternalApprovalCapability);
-                    }
-                    *approve_url = self
-                        .origin
-                        .0
-                        .as_ref()
-                        .filter(|_| self.review)
-                        .map(|origin| format!("{origin}/assistant/approvals"));
+                    (ApprovalEvent::Requested, Some(approve_url))
                 }
-                Some(AgentEventKind::ExternalApprovalResolved { .. }) if !self.requested => {
-                    return Err(Error::ExternalApprovalCapability);
+                Some(AgentEventKind::ExternalApprovalResolved { .. }) => {
+                    (ApprovalEvent::Resolved, None)
                 }
-                _ => {}
+                _ => (ApprovalEvent::Other, None),
+            };
+            let replacement = match external_approval_projection(self.requested, self.review, event)
+            {
+                ApprovalProjection::Keep => continue,
+                ApprovalProjection::Refuse => return Err(Error::ExternalApprovalCapability),
+                ApprovalProjection::ShowInbox => self
+                    .origin
+                    .0
+                    .as_ref()
+                    .map(|origin| format!("{origin}/assistant/approvals")),
+                ApprovalProjection::ClearInbox => None,
+            };
+            if let Some(inbox) = inbox {
+                *inbox = replacement;
             }
         }
         Ok(())

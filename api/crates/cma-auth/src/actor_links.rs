@@ -3,6 +3,10 @@ use layer2_core::{bots::BotError, StoreError, SubjectId};
 use serde::{Deserialize, Serialize};
 
 use super::{profile::Profile, SecretDigest};
+use crate::actor_rules::{
+    self, ActorAuthority, ActorLinkFacts, ActorOriginFacts, BrowserConsentFacts,
+};
+pub use crate::actor_rules::{ActorActivation, ActorGrantScope};
 
 /// Supplied only after authenticating and normalizing the ingress event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,12 +62,6 @@ pub struct ActorGrant {
     pub scope: ActorGrantScope,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActorGrantScope {
-    BotManagement,
-    OrdinaryCma,
-}
-
 /// Retained only from a verified event and CMA's resolved provider conversation.
 /// Never deserialize this structure from a model's claimed routing identifiers.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,27 +76,23 @@ pub struct ActorLinkOrigin {
     pub reply_expires_at: u64,
 }
 impl ActorLinkOrigin {
+    // formal: open — Validate the source event before checking its normalized retained origin. | validate_actor_origin
     pub fn validate(&self, actor: &EventActor) -> Result<(), StoreError> {
         self.source_event.validate().map_err(|_| unavailable())?;
-        if self.binding_generation == 0
-            || self.provider_conversation_id.is_empty()
-            || self.provider_conversation_id.len() > 512
-            || self.agent_id.as_str().is_empty()
-            || self.worktree_id.as_str().is_empty()
-            || self.source_event.source_id != actor.channel_id
-            || self.source_event.conversation_id != actor.conversation_id
-            || self
-                .source_event
-                .provider_conversation_id
-                .as_ref()
-                .is_some_and(|conversation| conversation != &self.provider_conversation_id)
-            || self.reply_target_ref.is_empty()
-            || self.reply_target_ref.len() > 8192
-            || self.reply_expires_at == 0
-        {
-            return Err(StoreError::Malformed("actor link origin is invalid".into()));
+        ActorOriginFacts {
+            binding_generation: self.binding_generation,
+            provider_conversation: &self.provider_conversation_id,
+            sandbox_agent: self.agent_id.as_str(),
+            worktree: self.worktree_id.as_str(),
+            event_channel: &self.source_event.source_id,
+            actor_channel: &actor.channel_id,
+            event_conversation: &self.source_event.conversation_id,
+            actor_conversation: &actor.conversation_id,
+            event_provider_conversation: self.source_event.provider_conversation_id.as_deref(),
+            reply_ref: &self.reply_target_ref,
+            reply_expires_at: self.reply_expires_at,
         }
-        Ok(())
+        .validate()
     }
 }
 
@@ -108,14 +102,6 @@ pub struct ActorLoginIntent {
     pub link_id: String,
     pub actor_key: String,
     pub revision: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ActorActivation {
-    #[default]
-    LegacyChatProof,
-    BrowserConsent,
 }
 
 /// This encrypted evidence is produced only by the consumed PKCE callback.
@@ -203,92 +189,74 @@ impl std::fmt::Debug for ActorLinkRecord {
     }
 }
 impl ActorLinkRecord {
-    /// Worker leases/renewal timestamps may change without changing authority.
-    pub fn same_active_authority(&self, other: &Self) -> bool {
-        self.active
-            && other.active
-            && !self.revoked
-            && !other.revoked
-            && self.link_id == other.link_id
-            && self.actor == other.actor
-            && self.subject == other.subject
-            && self.incarnation == other.incarnation
-            && self.activation == other.activation
-    }
-    pub fn validate(&self) -> Result<(), StoreError> {
-        if self.actor_key != self.actor.key()?
-            || !opaque(&self.link_id)
-            || self.revision == 0
-            || self.revision > i64::MAX as u64
-            || self.subject.is_some() != self.incarnation.is_some()
-            || self
-                .incarnation
-                .as_ref()
-                .is_some_and(|value| value.is_empty())
-            || self.active && (self.subject.is_none() || self.revoked)
-            || self.active
-                && match self.activation {
-                    ActorActivation::LegacyChatProof => self.confirmation_digest.is_none(),
-                    ActorActivation::BrowserConsent => self
-                        .browser_consent
-                        .as_ref()
-                        .is_none_or(|consent| consent.approved_at.is_none()),
-                }
-            || self.confirmation_digest.as_ref().is_some_and(|value| {
-                value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-        {
-            return Err(StoreError::Malformed(
-                "actor link authority is invalid".into(),
-            ));
+    // formal: no decision — Borrow the stored actor authority fields.
+    fn authority(&self) -> ActorAuthority<'_> {
+        ActorAuthority {
+            active: self.active,
+            revoked: self.revoked,
+            link_id: &self.link_id,
+            subject: self.subject.as_ref(),
+            incarnation: self.incarnation.as_deref(),
+            activation: &self.activation,
         }
+    }
+
+    /// Worker leases/renewal timestamps may change without changing authority.
+    // formal: core — Compare the stored authority and the event actor. | actor_rules::ActorAuthority::same_active
+    pub fn same_active_authority(&self, other: &Self) -> bool {
+        self.authority()
+            .same_active(&other.authority(), self.actor == other.actor)
+    }
+
+    // formal: open — Read the actor identity and origin validation around the proved stored-field checks. | validate_actor_link_record
+    pub fn validate(&self) -> Result<(), StoreError> {
+        ActorLinkFacts {
+            actor_key_matches: self.actor_key == self.actor.key()?,
+            authority: self.authority(),
+            revision: self.revision,
+            confirmation_digest: self.confirmation_digest.as_deref(),
+            consent_approved: self
+                .browser_consent
+                .as_ref()
+                .is_some_and(|consent| consent.approved_at.is_some()),
+        }
+        .validate()?;
         if let Some(origin) = &self.origin {
             origin.validate(&self.actor)?;
         }
         if let Some(consent) = &self.browser_consent {
-            if self.activation != ActorActivation::BrowserConsent
-                || self.subject.is_none()
-                || !hex_digest(&consent.attempt_digest)
-                || !hex_digest(&consent.browser_digest)
-                || !opaque(&consent.csrf_token)
-                || consent.review_revision == 0
-                || consent.review_revision > self.revision
-            {
-                return Err(StoreError::Malformed(
-                    "browser delegation evidence is invalid".into(),
-                ));
+            BrowserConsentFacts {
+                activation: &self.activation,
+                has_subject: self.subject.is_some(),
+                attempt_digest: &consent.attempt_digest,
+                browser_digest: &consent.browser_digest,
+                csrf_token: &consent.csrf_token,
+                review_revision: consent.review_revision,
+                revision: self.revision,
             }
+            .validate()?;
         }
         if let Some(wakeup) = &self.wakeup {
-            if self.origin.is_none() || !hex_digest(&wakeup.notification_id) {
-                return Err(StoreError::Malformed("actor wakeup is invalid".into()));
-            }
+            actor_rules::validate_wakeup(self.origin.is_some(), &wakeup.notification_id)?;
         }
         Ok(())
     }
+
+    // formal: core — Materialize the proved grant using an owned copy of its three identity fields. | actor_rules::ActorAuthority::grant
     pub fn grant(&self) -> Result<ActorGrant, BotError> {
-        if !self.active || self.revoked {
-            return Err(BotError::Forbidden);
-        }
+        let authority = self.authority();
+        let grant = authority.grant().ok_or(BotError::Forbidden)?;
         Ok(ActorGrant {
-            grant_id: self.link_id.clone(),
-            subject: self.subject.clone().ok_or(BotError::Forbidden)?,
-            credential_incarnation: self.incarnation.clone().ok_or(BotError::Forbidden)?,
-            scope: match self.activation {
-                ActorActivation::LegacyChatProof => ActorGrantScope::BotManagement,
-                ActorActivation::BrowserConsent => ActorGrantScope::OrdinaryCma,
-            },
+            grant_id: grant.link_id.to_owned(),
+            subject: grant.subject.clone(),
+            credential_incarnation: grant.incarnation.to_owned(),
+            scope: grant.scope,
         })
     }
 }
 
-fn hex_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
+pub use crate::actor_rules::opaque;
 
-pub fn opaque(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
 pub fn digest(domain: &str, value: &str) -> String {
     SecretDigest::identify(domain, value)
         .as_bytes()

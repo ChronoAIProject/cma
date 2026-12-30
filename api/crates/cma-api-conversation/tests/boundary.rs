@@ -8,6 +8,220 @@ use serde_json::{json, Value};
 const EVENTS: &str = "/api/v2/responses/resp_fixture/events";
 
 #[tokio::test]
+async fn event_context_distinguishes_missing_and_non_binding_credentials() {
+    let router = agent::router(false).await;
+    let path = "/api/v1/cmaeg/bindings/fixture/conversations/fixture/events/fixture";
+    for (request, status, code, message) in [
+        (
+            Request::get(path).body(Body::empty()).unwrap(),
+            401,
+            "authentication_required",
+            "A current authenticated request credential is required.",
+        ),
+        (
+            agent::request(path, None),
+            403,
+            "binding_key_required",
+            "Event context requires a current binding key.",
+        ),
+    ] {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body,
+            json!({"error":{"type":"invalid_request_error","code":code,"message":message,"param":null}})
+        );
+    }
+}
+
+#[test]
+fn responses_v1_ids_keep_the_agent_and_canonical_positive_turn() {
+    use cma_api_conversation::responses::parse_response_id;
+
+    let (agent, turn) = parse_response_id("resp_agt_a_b_18446744073709551615").unwrap();
+    assert_eq!(agent.as_str(), "agt_a_b");
+    assert_eq!(turn, 18_446_744_073_709_551_615);
+    for id in [
+        "resp_agt__1",
+        "resp_sesn_retired_1",
+        "resp_agt_a_b_0",
+        "resp_agt_a_b_01",
+        "resp_agt_a_b_+1",
+        "resp_agt_a_b_18446744073709551616",
+    ] {
+        assert!(parse_response_id(id).is_none(), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn responses_v1_metadata_refusals_preserve_pair_count_and_character_limits() {
+    let router = agent::router(false).await;
+    for (metadata, detail) in [
+        (
+            Value::Object((0..17).map(|i| (i.to_string(), json!("v"))).collect()),
+            "metadata accepts at most 16 string pairs.",
+        ),
+        (
+            Value::Object(serde_json::Map::from_iter([("x".repeat(65), json!(false))])),
+            "metadata keys and values must be strings.",
+        ),
+        (
+            Value::Object(serde_json::Map::from_iter([("x".repeat(65), json!("v"))])),
+            "metadata keys accept at most 64 characters and values at most 512 characters.",
+        ),
+        (
+            json!({"a": "é".repeat(513)}),
+            "metadata keys accept at most 64 characters and values at most 512 characters.",
+        ),
+    ] {
+        let payload =
+            json!({"conversation":"agt_fixture","input":"hello","stream":true,"metadata":metadata});
+        let response = responses_v1_request(&router, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({"type":"https://spec.chrono-ai.fun/cma/1.0/problems/responses-field-unsupported","title":"responses field unsupported","status":422,"code":"responses_field_unsupported","field":"metadata","detail":detail})
+        );
+    }
+    let mut metadata: serde_json::Map<String, Value> =
+        (0..15).map(|i| (i.to_string(), json!("v"))).collect();
+    metadata.insert("é".repeat(64), json!("é".repeat(512)));
+    let valid_metadata = json!({"conversation":"agt_fixture","input":"hello","stream":true,"metadata":metadata,"previous_response_id":true});
+    let response = responses_v1_request(&router, valid_metadata).await;
+    assert_eq!(response.status(), 422);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["field"], "previous_response_id");
+}
+
+async fn responses_v1_request(router: &axum::Router, payload: Value) -> Response {
+    let mut request = agent::request("/api/v1/responses", None);
+    *request.method_mut() = axum::http::Method::POST;
+    *request.body_mut() = Body::from(serde_json::to_vec(&payload).unwrap());
+    request
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static("application/json"));
+    router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn responses_v1_validates_decoded_user_input_before_stream_options() {
+    let router = agent::router(false).await;
+    for (input, field) in [
+        (json!(""), "input"),
+        (json!(" "), "stream"),
+        (json!([{"role":"user","content":"hello"}]), "stream"),
+        (
+            json!([{"role":"user","type":null,"content":"hello"}]),
+            "input",
+        ),
+        (json!([{"role":"assistant","content":"hello"}]), "input"),
+        (
+            json!([{"role":"user","content":"hello","name":"other"}]),
+            "input",
+        ),
+        (
+            json!([{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]),
+            "stream",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":""}]}]),
+            "input",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
+            "input",
+        ),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":input,"stream":false});
+        let response = responses_v1_request(&router, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["field"], field);
+        assert_eq!(body["code"], "responses_field_unsupported");
+    }
+}
+
+#[tokio::test]
+async fn responses_v1_rejects_stream_model_and_store_in_that_order() {
+    let router = agent::router(false).await;
+    for (stream, model, store, field, detail) in [
+        (false, json!(4), false, "stream", "stream: true is required; non-streaming responses are unavailable in v1."),
+        (true, json!(4), false, "model", "model, when supplied, must be a string; CMA uses the Agent's configured conversation model."),
+        (true, json!("candidate"), false, "store", "store: false is unavailable because chat responses are durable conversation projections."),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":"hello","stream":stream,"model":model,"store":store});
+        let response = responses_v1_request(&router, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "responses_field_unsupported");
+        assert_eq!(body["field"], field);
+        assert_eq!(body["detail"], detail);
+    }
+}
+
+#[tokio::test]
+async fn responses_v2_checks_decoded_metadata_and_message_before_turn_order() {
+    let router = agent::router(false).await;
+    let valid_input = json!([{"role":"user","content":[
+        {"type":"input_text","text":""}, {"type":"input_text","text":"hello"}
+    ]}]);
+    let mut valid_metadata: serde_json::Map<String, Value> =
+        (0..15).map(|i| (i.to_string(), json!("v"))).collect();
+    valid_metadata.insert("é".repeat(64), json!("é".repeat(512)));
+    for (input, metadata, field, code) in [
+        (
+            valid_input.clone(),
+            json!({"a": "é".repeat(513)}),
+            "metadata",
+            "invalid_metadata",
+        ),
+        (
+            json!([{"role":"user","type":null,"content":"hello"}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            valid_input,
+            Value::Object(valid_metadata),
+            "after_turn_sequence",
+            "invalid_after_turn_sequence",
+        ),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":input,"stream":true,
+            "metadata":metadata,"after_turn_sequence":0});
+        let mut request = agent::request("/api/v2/responses", None);
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        *request.method_mut() = axum::http::Method::POST;
+        *request.body_mut() = Body::from(serde_json::to_vec(&payload).unwrap());
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["param"], field);
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
+#[tokio::test]
 async fn responses_replay_preserves_typed_refusal_order() {
     let mut duplicate = HeaderMap::new();
     duplicate.append("last-event-id", HeaderValue::from_static("wrong"));
@@ -104,11 +318,33 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 async fn launch_replay(store: &launch::TestLaunchStore, query: &str) -> Response {
+    launch_replay_with_header(store, query, None).await
+}
+
+async fn launch_replay_with_header(
+    store: &launch::TestLaunchStore,
+    query: &str,
+    last_event_id: Option<&str>,
+) -> Response {
+    launch_replay_with_id(store, "lch_one", query, last_event_id).await
+}
+
+async fn launch_replay_with_id(
+    store: &launch::TestLaunchStore,
+    id: &str,
+    query: &str,
+    last_event_id: Option<&str>,
+) -> Response {
     let mut request = Request::get(format!(
-        "/api/v1/agui/launches/lch_one/events?follow=false{query}"
+        "/api/v1/agui/launches/{id}/events?follow=false{query}"
     ))
     .body(Body::empty())
     .unwrap();
+    if let Some(last_event_id) = last_event_id {
+        request
+            .headers_mut()
+            .insert("last-event-id", last_event_id.parse().unwrap());
+    }
     request
         .extensions_mut()
         .insert(AuthenticatedSubject(SubjectId::new("owner")));
@@ -116,6 +352,54 @@ async fn launch_replay(store: &launch::TestLaunchStore, query: &str) -> Response
         .oneshot(request)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn invalid_launch_identifiers_are_refused_before_the_store_read() {
+    let store = launch::TestLaunchStore::new([LaunchEventKind::Created]);
+    for id in [
+        "lch_".into(),
+        "lch.a".into(),
+        "lch_a.b".into(),
+        format!("lch_{}", "a".repeat(125)),
+    ] {
+        let response = launch_replay_with_id(&store, &id, "", None).await;
+        assert_eq!(response.status(), 404);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "launch_not_found");
+    }
+    assert_eq!(store.reads(), (0, vec![]));
+    let accepted_shape = format!("lch_{}", "a".repeat(124));
+    let response = launch_replay_with_id(&store, &accepted_shape, "", None).await;
+    assert_eq!(response.status(), 404);
+    assert_eq!(store.reads(), (1, vec![]));
+}
+
+#[tokio::test]
+async fn agui_launch_replay_prefers_the_header_and_respects_the_page_limit() {
+    let store =
+        launch::TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+    let response =
+        launch_replay_with_header(&store, "&starting_after=0&limit=200", Some("1")).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(store.reads().1, vec![(1, 200)]);
+    assert_eq!(
+        to_bytes(response.into_body(), 4096).await.unwrap(),
+        concat!(
+            "id: 2\n",
+            "data: {\"launch_id\":\"lch_one\",\"seq\":2,\"appended_at\":\"2026-09-05T00:00:00Z\",",
+            "\"kind\":{\"type\":\"completed\"}}\n\n"
+        )
+    );
+    for query in ["&limit=201", "&limit=0", "&starting_after=01"] {
+        let response = launch_replay_with_header(&store, query, Some("1")).await;
+        assert_eq!(response.status(), 400);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "invalid_launch_event_query");
+    }
+    assert_eq!(store.reads().1, vec![(1, 200)]);
 }
 
 #[tokio::test]
@@ -264,14 +548,22 @@ async fn agent_event_refuses_a_foreign_cursor_before_its_bound() {
 async fn agent_event_refuses_an_uppercase_incarnation() {
     let router = agent::router(false).await;
     let path = format!("{}?follow=false", agent::EVENTS);
-    let cursor = format!("ag1.{}.2", INCARNATION.to_ascii_uppercase());
-    expect_problem(
-        &router,
-        agent::request(&path, Some(&cursor)),
-        400,
-        "invalid_agent_cursor",
-    )
-    .await;
+    for cursor in [
+        format!("ag1.{}.2", INCARNATION.to_ascii_uppercase()),
+        format!("ags1.{INCARNATION}.2"),
+        format!("ag1.{INCARNATION}.2.0"),
+        format!("ag1.{INCARNATION}..2"),
+        format!("ag1.{INCARNATION}."),
+        format!("ag1.{INCARNATION}.{}", "7".repeat(60)),
+    ] {
+        expect_problem(
+            &router,
+            agent::request(&path, Some(&cursor)),
+            400,
+            "invalid_agent_cursor",
+        )
+        .await;
+    }
     let cursor = format!("ag1.{INCARNATION}.2");
     let response = router
         .oneshot(agent::request(&path, Some(&cursor)))
@@ -339,6 +631,18 @@ async fn agent_page_refuses_reversed_range_before_its_bound() {
         "agent_cursor_beyond_head",
     )
     .await;
+    let path = format!(
+        "{}/snapshot?page_cursor=ags1.{INCARNATION}.2.1",
+        agent::EVENTS
+    );
+    let page = router.oneshot(agent::request(&path, None)).await.unwrap();
+    assert_eq!(page.status(), 200);
+    let bytes = to_bytes(page.into_body(), 4096).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["through_cursor"], format!("ag1.{INCARNATION}.2"));
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["sequence"], 2);
+    assert_eq!(body["next_page_cursor"], Value::Null);
 }
 
 #[tokio::test]
@@ -383,6 +687,8 @@ async fn agent_event_query_and_snapshot_limit_are_bounded() {
         "limit=201".into(),
         "limit=0".into(),
         "limit=0200".into(),
+        "limit=1&limit=1".into(),
+        "other=1".into(),
     ] {
         expect_problem(
             &router,

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease_spec.rs
++++ b/src/warm_pool/lease_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn lease_takeover(old: &PoolOpLease, owner: String, now: i64, r: Option<PoolOpLease>) -> bool {
+-    if owner@.len() == 0 || owner@ == lease_custody(old).0 { r.is_none() }
++    if owner@.len() == 0 || owner@ == lease_custody(old).0 { r.is_none() || owner@ == lease_custody(old).0 }
+     else { custody_result(old, owner@, now, r) }

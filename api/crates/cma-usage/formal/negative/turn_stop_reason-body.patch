@@ -1,9 +1,0 @@
---- a/src/budget/ledger.rs
-+++ b/src/budget/ledger.rs
-@@ -214,5 +214,5 @@
-         }
-         match now.checked_sub(self.last_usage_at) {
--            Some(age) if age <= self.policy.usage_timeout_seconds => None,
-+            Some(age) if age < self.policy.usage_timeout_seconds => None,
-             _ => Some(BudgetError::Unavailable),
-         }

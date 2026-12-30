@@ -15,7 +15,7 @@ pub struct AuthenticatedResourceCaller {
 }
 
 impl AuthenticatedResourceCaller {
-    /// Borrow the verified caller and delegated credential for an approval command.
+    /// Borrow the verified caller and credential for a command approval.
     pub fn approval_context(&self) -> (&CallerContext, Option<&str>) {
         (
             &self.context,

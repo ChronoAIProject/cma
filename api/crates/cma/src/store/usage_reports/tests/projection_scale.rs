@@ -108,7 +108,7 @@ async fn legacy_reference(
         let mut charts = Vec::new();
         for &metric in &projection.total_metrics {
             charts.push(
-                cma_usage::read_reference_series(
+                cma_am_reporting::read_reference_series(
                     store.collection(CHARTS),
                     report,
                     route_query("total", metric),
@@ -126,7 +126,7 @@ async fn legacy_reference(
         };
         Ok(serde_json::to_vec(&response).unwrap())
     } else {
-        let response = cma_usage::read_reference_series(
+        let response = cma_am_reporting::read_reference_series(
             store.collection(CHARTS),
             report,
             route_query(route, Metric::Cpu),
@@ -203,7 +203,7 @@ async fn aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources() {
                 .unwrap()
                 .unwrap();
             let report_id = &lease.report.report_id;
-            let mut totals = cma_usage::TotalProjection::new(
+            let mut totals = cma_am_reporting::TotalProjection::new(
                 &lease.report.report_id,
                 lease.generation,
                 &lease.holder,
@@ -456,11 +456,11 @@ async fn aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources() {
                     commands.store(0, Ordering::Relaxed);
                     get_mores.store(0, Ordering::Relaxed);
                     let started = Instant::now();
-                    let mut batch = cma_usage::ProjectionBatch::new(32 * 1024 * 1024);
+                    let mut batch = cma_am_reporting::ProjectionBatch::new(32 * 1024 * 1024);
                     let deadline = started + Duration::from_secs(10);
                     let outcome = tokio::time::timeout_at(
                         tokio::time::Instant::from_std(deadline),
-                        cma_usage::benchmark_ranked_projections(
+                        cma_am_reporting::benchmark_ranked_projections(
                             &charts, &report, &base, &mut batch, deadline, size,
                         ),
                     )

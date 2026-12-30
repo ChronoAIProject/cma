@@ -8,10 +8,10 @@ pub const HTTP_METHODS: &[&str] = &[
 ];
 
 /// Retain the selected operations and only their reachable schema components.
-// formal: blocked — Select methods and reachable schemas from dynamic JSON maps. | focused_openapi_keeps_selected_methods_and_reachable_schemas
+// Path and method selection use the proved rules. serde_json::Value traversal and BTreeSet reachability remain open.
 pub fn project_agent_manager(mut document: Value, operations: &[(&str, &[&str])]) -> Value {
     let paths = document["paths"].as_object_mut().expect("OpenAPI paths");
-    paths.retain(|path, _| operations.iter().any(|(selected, _)| path == selected));
+    paths.retain(|path, _| crate::selected_path(path, operations));
     for (path, methods) in operations {
         let item = paths
             .get_mut(*path)
@@ -23,9 +23,7 @@ pub fn project_agent_manager(mut document: Value, operations: &[(&str, &[&str])]
                 "selected method exists: {method} {path}"
             );
         }
-        item.retain(|key, _| {
-            !HTTP_METHODS.contains(&key.as_str()) || methods.contains(&key.as_str())
-        });
+        item.retain(|key, _| crate::keep_path_item(key, HTTP_METHODS, methods));
     }
     document["info"]["title"] = json!("CMA Agent Manager API");
     document["info"]["description"] = json!(DESCRIPTION);

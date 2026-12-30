@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -466,3 +466,3 @@
- pub fn replacement(previous: u64, proposed: u64) -> Result<(), DocumentError> {
--    if previous.checked_add(1) == Some(proposed) {
-+    if previous.checked_add(2) == Some(proposed) {
-         Ok(())

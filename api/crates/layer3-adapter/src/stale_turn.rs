@@ -1,122 +1,13 @@
 //! Runtime evidence for settling an already accepted prompt.
-use serde::{Deserialize, Serialize};
-
-use crate::{
-    wire::v4::StaleTurnStopRequest, AgentSlot, PromptIdentity, RuntimeHandle, RuntimeOutputSource,
-};
+use crate::wire::v4::StaleTurnStopRequest;
+#[cfg(test)]
+use crate::{AgentSlot, RuntimeHandle, RuntimeOutputSource};
 
 pub(crate) use cma_runtime_wire::stale_turn::image_is_qualified;
 pub use cma_runtime_wire::stale_turn::{
-    valid_image_digests, SealedOutput, StaleTurnHold, MAX_SEAL_BYTES, SEAL_VERSION,
-    UNWRITTEN_VERSION,
+    valid_image_digests, SealedOutput, StaleTurnHold, StaleTurnSeal, StaleTurnTarget,
+    MAX_SEAL_BYTES, SEAL_VERSION, UNWRITTEN_VERSION,
 };
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StaleTurnTarget {
-    pub sandbox_id: String,
-    pub slot: AgentSlot,
-    pub runtime: RuntimeHandle,
-    pub runtime_boot: String,
-    pub runtime_generation: u64,
-    pub conversation_id: String,
-    pub conversation_generation: u64,
-    pub command_id: String,
-    pub operation_sequence: u64,
-    pub turn_sequence: u64,
-    pub writer_epoch: u64,
-    pub stream_id: Option<String>,
-}
-
-impl StaleTurnTarget {
-    pub fn prompt(&self) -> PromptIdentity {
-        PromptIdentity::new(
-            &self.conversation_id,
-            self.conversation_generation,
-            self.turn_sequence,
-        )
-    }
-
-    pub fn is_valid(&self) -> bool {
-        identifier(&self.sandbox_id, 256)
-            && identifier(&self.slot.0, 256)
-            && identifier(self.runtime.as_str(), 512)
-            && hex(&self.runtime_boot, 32)
-            && self.runtime_generation != 0
-            && identifier(&self.conversation_id, 1024)
-            && self.conversation_generation != 0
-            && identifier(&self.command_id, 256)
-            && self.operation_sequence != 0
-            && self.turn_sequence != 0
-            && self.writer_epoch != 0
-            && self.stream_id.as_deref().is_none_or(valid_stream)
-    }
-}
-
-/// A producer has either stopped this exact accepted prompt or permanently
-/// refused it before admission. Both claims bind a final output position.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StaleTurnSeal {
-    pub version: u32,
-    pub target: StaleTurnTarget,
-    pub prompt_id: String,
-    pub stop_receipt_id: String,
-    pub output: SealedOutput,
-}
-
-impl StaleTurnSeal {
-    pub fn matches_admitted_stop(&self, expected: &StaleTurnTarget, stop_key: &str) -> bool {
-        self.stop_receipt_id == stop_key && self.matches(expected)
-    }
-
-    pub fn matches(&self, expected: &StaleTurnTarget) -> bool {
-        self.version == SEAL_VERSION && self.matches_target(expected)
-    }
-
-    pub fn matches_unwritten(&self, expected: &StaleTurnTarget) -> bool {
-        self.version == UNWRITTEN_VERSION
-            && expected.stream_id.is_some()
-            && self.matches_target(expected)
-    }
-
-    fn matches_target(&self, expected: &StaleTurnTarget) -> bool {
-        if &self.target != expected
-            || !expected.is_valid()
-            || self.prompt_id != expected.prompt().as_str()
-            || !identifier(&self.stop_receipt_id, 256)
-        {
-            return false;
-        }
-        match &self.output {
-            SealedOutput::Empty { stream_id } => {
-                valid_stream(stream_id)
-                    && expected
-                        .stream_id
-                        .as_ref()
-                        .is_none_or(|stream| stream == stream_id)
-            }
-            SealedOutput::Through { source } => {
-                valid_stream(&source.stream_id)
-                    && expected
-                        .stream_id
-                        .as_ref()
-                        .is_none_or(|stream| stream == &source.stream_id)
-                    && source.native_conversation_id == expected.conversation_id
-                    && (1..u64::MAX).contains(&source.cursor)
-                    && hex(&source.payload_sha256, 64)
-            }
-        }
-    }
-
-    pub fn matches_durable_output(&self, durable: Option<&RuntimeOutputSource>) -> bool {
-        match (&self.output, durable) {
-            (SealedOutput::Empty { .. }, None) => true,
-            (SealedOutput::Through { source }, Some(durable)) => source == durable,
-            _ => false,
-        }
-    }
-}
 
 pub struct StaleTurnEvidence {
     pub seal: StaleTurnSeal,
@@ -154,18 +45,6 @@ pub trait StaleTurnProducer: Send + Sync {
     ) -> Result<(), StaleTurnHold> {
         Err(StaleTurnHold::Unsupported)
     }
-}
-
-fn valid_stream(value: &str) -> bool {
-    value.len() == 36 && uuid::Uuid::parse_str(value).is_ok()
-}
-
-fn identifier(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
-}
-
-fn hex(value: &str, len: usize) -> bool {
-    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 #[cfg(test)]

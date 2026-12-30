@@ -1,9 +1,0 @@
---- a/src/budget/ledger.rs
-+++ b/src/budget/ledger.rs
-@@ -220,5 +220,5 @@
-     current.max_unobserved_units = current
-         .max_unobserved_units
--        .max(new_policy.max_unobserved_units);
-+        .min(new_policy.max_unobserved_units);
-     current.usage_timeout_seconds = current
-         .usage_timeout_seconds

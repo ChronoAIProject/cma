@@ -13,7 +13,9 @@ use tokio::sync::Semaphore;
 use crate::{AdapterError, PermissionDecision, PermissionOption, PermissionOptionKind, Result};
 
 pub(super) const MAX_ENTRIES: usize = 128;
-pub(super) use cma_runtime_wire::hosted::permission_state::{MAX_OPTIONS, MAX_OPTION_BYTES};
+#[cfg(test)]
+use cma_runtime_wire::hosted::permission_state::MAX_OPTIONS;
+pub(super) use cma_runtime_wire::hosted::permission_state::MAX_OPTION_BYTES;
 
 const PROCESS_BYTES: usize = 8 * 1024 * 1024;
 // Conservative padding for Arc/control/alignment, separate from allocator RSS.
@@ -227,14 +229,7 @@ pub(super) fn reply_plan() -> Result<crate::ingress_budget::AllocationPlan> {
 }
 
 pub(super) fn validate(options: &[PermissionOption]) -> Result<()> {
-    if options.len() > MAX_OPTIONS
-        || options
-            .iter()
-            .any(|option| option.option_id.0.len() > MAX_OPTION_BYTES)
-    {
-        return Err(invalid());
-    }
-    Ok(())
+    cma_runtime_wire::hosted::permission_state::validate(options).map_err(|_| invalid())
 }
 
 fn reserve(

@@ -34,7 +34,7 @@ items = ["RpcId", "RpcId::Int", "RpcId::Int::0", "RpcId::Str", "RpcId::Str::0", 
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Check the challenge carried by an open-completion read or current request before the bridge reads its completion records."
-items = ["is_valid_open_completion_challenge"]
+items = ["is_valid_open_completion_challenge", "is_valid_server_name", "valid_binding_servers", "is_valid_digest", "is_valid_dispatch_key", "is_valid_receipt"]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -50,7 +50,8 @@ items = [
 check = "exports"
 text = "Route provider notifications by the active turn and bound the pending output buffer."
 items = [
-    "buffered_frame_fits", "route_prompt_frame", "PromptRoute",
+    "buffered_frame_fits", "matches_bound_turn", "route_prompt_frame", "PromptBufferBytes", "PromptBufferBytes::empty",
+    "PromptBufferBytes::admit_frame", "PromptRoute",
     "PromptRoute::Buffer", "PromptRoute::Drop", "PromptRoute::Forward",
 ]
 
@@ -58,6 +59,33 @@ items = [
 check = "exports"
 text = "Translate the selected ACP permission into its native decision."
 items = ["translate_permission_selection"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan native session open evidence and fallback history reads for the bridge."
+items = [
+    "needs_history_read", "plan_native_open", "NativeOpenPlan", "NativeOpenPlan::Invalidate",
+    "NativeOpenPlan::Count", "NativeOpenPlan::Count::0", "OpenKind", "OpenKind::New", "OpenKind::Load",
+    "OpenKind::Resume", "PendingOpen", "PendingOpen::kind", "PendingOpen::thread_id",
+    "PendingOpen::native_calls", "PendingOpen::invalid", "PendingOpen::binding", "PendingOpen::carried",
+    "queued_session_valid", "record_workspace_matches", "SessionVersion", "SessionVersion::generation", "SessionVersion::instance",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate ACP permission and confinement presets into native policies."
+items = [
+    "ModePreset", "ModePreset::ReadOnly", "ModePreset::Auto", "ModePreset::FullAccess",
+    "ModePreset::AgentFullAccess", "ModePreset::from_id", "ModePreset::id",
+    "ModePreset::approval_policy", "ModePreset::sandbox_mode", "ModePreset::sandbox_policy",
+    "mode_from_native_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit a stop for the bound native turn and preserve its first receipt."
+items = ["plan_stop", "StopPlan", "StopPlan::Hold", "StopPlan::Pending", "StopPlan::Dispatch", "StopPlan::Dispatch::0",
+    "matching_fence", "FenceTarget", "FenceTarget::turn", "FenceTarget::incarnation", "FenceTarget::sequence"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

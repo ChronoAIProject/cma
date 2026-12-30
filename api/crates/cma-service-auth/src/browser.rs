@@ -1,4 +1,5 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
+use crate::browser_policy::{check_origin, select_cookie};
 use crate::{AuthError, NyxIdAuth};
 use axum::{
     extract::{Query, Request, State},
@@ -118,24 +119,18 @@ impl BrowserAuth {
             .filter_map(|v| v.to_str().ok())
             .flat_map(|s| s.split(';'))
             .filter_map(|pair| pair.trim().split_once('='))
-            .filter(|(k, _)| *k == name)
+            .filter_map(|(key, value)| (key == name).then_some(value))
             .collect();
-        if values.len() > 1 {
-            return Err(AuthError::Unauthenticated);
-        }
-        Ok(values.first().map(|(_, v)| v.to_string()).filter(|v| {
-            v.len() == 43
-                && v.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-        }))
+        select_cookie(&values).map(|value| value.map(str::to_owned))
     }
     fn csrf(&self, headers: &HeaderMap) -> Result<(), AuthError> {
-        if headers.get_all(header::ORIGIN).iter().count() != 1
-            || headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(&self.origin)
-        {
-            return Err(AuthError::Forbidden);
-        }
-        Ok(())
+        check_origin(
+            headers.get_all(header::ORIGIN).iter().count(),
+            headers
+                .get(header::ORIGIN)
+                .and_then(|value| value.to_str().ok()),
+            &self.origin,
+        )
     }
     async fn save(
         &self,

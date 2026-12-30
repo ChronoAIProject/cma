@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -189,3 +189,3 @@
- pub open spec fn tombstone_result(owner: bool, key: bool, revision: bool, result: Result<(), DocumentError>) -> bool {
--    (result == Err(DocumentError::NotFound)) == !(owner && key)
-+    (result == Err(DocumentError::NotFound)) == !(owner || key)
-         && (result == Err(DocumentError::IdempotencyConflict)) == (owner && key && !revision)

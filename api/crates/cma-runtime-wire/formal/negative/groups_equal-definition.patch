@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -75,3 +75,3 @@
+         (CollectionGroup::Agent { agent_id: a }, CollectionGroup::Agent { agent_id: b }) => a@ == b@,
+-        (CollectionGroup::Worktree { workspace: a, name: n }, CollectionGroup::Worktree { workspace: b, name: m }) => a@ == b@ && n@ == m@,
++        (CollectionGroup::Worktree { workspace: a, name: n }, CollectionGroup::Worktree { workspace: b, name: m }) => a@ == b@,
+         _ => false,

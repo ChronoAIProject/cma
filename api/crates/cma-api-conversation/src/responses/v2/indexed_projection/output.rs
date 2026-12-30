@@ -1,4 +1,5 @@
 use super::*;
+use crate::replay_rules::{indexed_text_source, IndexedTextSource};
 use layer2_core::sandbox::AgentLogKind;
 
 async fn tool_projection(
@@ -39,10 +40,12 @@ async fn message_projection(
     let turn = change.turn_sequence;
     match kind {
         AgentLogKind::AgentMessageDelta { offset, content }
-            if change.after.text.deltas > change.before.text.deltas
-                && *offset == change.before.text.open_bytes
-                && (*offset as usize).checked_add(content.len())
-                    == Some(change.after.text.open_bytes as usize) =>
+            if crate::replay_rules::indexed_text_delta_matches(
+                *offset,
+                content.len(),
+                (change.before.text.deltas, change.before.text.open_bytes),
+                (change.after.text.deltas, change.after.text.open_bytes),
+            ) =>
         {
             let item = projection.message_item(agent, turn, "in_progress", "");
             if *offset == 0 {
@@ -50,20 +53,22 @@ async fn message_projection(
             }
             projection.text_delta(ordinal, &item.id, content);
         }
-        AgentLogKind::AgentMessage { content }
-            if change.after.messages > change.before.messages
-                && change.after.nonempty_messages - change.before.nonempty_messages
-                    == u64::from(!content.is_empty()) =>
-        {
-            if change.before.text.is_open() {
-                if content.len() != change.before.text.open_bytes as usize {
-                    return Err(corrupt());
+        AgentLogKind::AgentMessage { content } => {
+            match crate::replay_rules::indexed_final_text(
+                content.len(),
+                change.before.text.open_bytes,
+                (change.before.messages, change.before.nonempty_messages),
+                (change.after.messages, change.after.nonempty_messages),
+            ) {
+                Some(crate::replay_rules::FinalText::CloseOpen) => {
+                    let item = projection.message_item(agent, turn, "completed", content);
+                    projection.finish_message(ordinal, &item);
+                    projection.items.push(V2OutputItem::Message(item));
                 }
-                let item = projection.message_item(agent, turn, "completed", content);
-                projection.finish_message(ordinal, &item);
-                projection.items.push(V2OutputItem::Message(item));
-            } else {
-                projection.observe(kind, agent, turn);
+                Some(crate::replay_rules::FinalText::Standalone) => {
+                    projection.observe(kind, agent, turn);
+                }
+                None => return Err(corrupt()),
             }
         }
         _ => return Err(corrupt()),
@@ -77,7 +82,10 @@ async fn current_tool(
     original: &AgentToolOutputState,
 ) -> Result<AgentToolOutputState, AgentReadError> {
     let tool = source.tool(&original.call_id).await?;
-    if tool.start_sequence != original.start_sequence || tool.item_ordinal != change.item_ordinal {
+    if !crate::replay_rules::indexed_tool_position_matches(
+        (original.start_sequence, change.item_ordinal),
+        (tool.start_sequence, tool.item_ordinal),
+    ) {
         return Err(corrupt());
     }
     Ok(tool)
@@ -108,29 +116,30 @@ pub(in crate::responses) async fn current_item(
     } else if change.after.text.deltas > change.before.text.deltas {
         let ordinal = change.message_ordinal.ok_or_else(corrupt)?;
         let totals = source.metadata().index.as_ref().ok_or_else(corrupt)?.totals;
-        if ordinal < totals.messages {
-            let final_change = seek_message(source, ordinal).await?;
-            if final_change.item_ordinal != change.item_ordinal
-                || !final_change.before.text.is_open()
-            {
-                return Err(corrupt());
+        match indexed_text_source(ordinal, totals.messages, totals.text.is_open()) {
+            Some(IndexedTextSource::Finalized(ordinal)) => {
+                let final_change = seek_message(source, ordinal).await?;
+                if final_change.item_ordinal != change.item_ordinal
+                    || !final_change.before.text.is_open()
+                {
+                    return Err(corrupt());
+                }
+                message_projection(source, &final_change).await?
             }
-            message_projection(source, &final_change).await?
-        } else {
-            if ordinal != totals.messages || !totals.text.is_open() {
-                return Err(corrupt());
+            Some(IndexedTextSource::Open) => {
+                let text = source.open_message().await?;
+                let projection = OutputProjection::at(
+                    usize::try_from(change.item_ordinal).map_err(|_| corrupt())?,
+                    usize::try_from(ordinal).map_err(|_| corrupt())?,
+                );
+                return Ok(V2OutputItem::Message(projection.message_item(
+                    &source.metadata().agent_id,
+                    change.turn_sequence,
+                    "in_progress",
+                    &text,
+                )));
             }
-            let text = source.open_message().await?;
-            let projection = OutputProjection::at(
-                usize::try_from(change.item_ordinal).map_err(|_| corrupt())?,
-                usize::try_from(ordinal).map_err(|_| corrupt())?,
-            );
-            return Ok(V2OutputItem::Message(projection.message_item(
-                &source.metadata().agent_id,
-                change.turn_sequence,
-                "in_progress",
-                &text,
-            )));
+            None => return Err(corrupt()),
         }
     } else {
         message_projection(source, change).await?

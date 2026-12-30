@@ -15,7 +15,7 @@ pub(crate) fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
         zip.finish().unwrap();
     }
     let bytes = bytes.into_inner();
-    let archive = layer3_adapter::SkillArchive {
+    let archive = cma_runtime_wire::agent::SkillArchive {
         sha256: format!("{:x}", Sha256::digest(&bytes)),
         bytes,
     };
@@ -315,7 +315,7 @@ async fn plain_install_publishes_archive_across_filesystems() {
     config.state_root = other;
     crate::skills::cache_archive(
         &config,
-        &layer3_adapter::SkillArchive {
+        &cma_runtime_wire::agent::SkillArchive {
             sha256: request.skill.archive_sha256.clone(),
             bytes: archive,
         },

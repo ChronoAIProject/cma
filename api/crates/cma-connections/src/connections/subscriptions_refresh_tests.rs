@@ -160,6 +160,7 @@ async fn native_domain_errors_clear_only_the_original_lease_and_required_cache()
 struct ConflictedStore {
     inner: Arc<MemoryStore>,
     completion_calls: AtomicUsize,
+    reads_since_write: AtomicUsize,
     uncertain: bool,
 }
 
@@ -169,6 +170,7 @@ impl SubscriptionStore for ConflictedStore {
         &self,
         owner: &SubjectId,
     ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+        self.reads_since_write.fetch_add(1, Ordering::SeqCst);
         self.inner.get(owner).await
     }
     async fn insert(&self, _: SubscriptionRecord) -> Result<bool, SubscriptionError> {
@@ -179,7 +181,9 @@ impl SubscriptionStore for ConflictedStore {
         expected: &SubscriptionRecord,
         next: SubscriptionRecord,
     ) -> Result<bool, SubscriptionError> {
+        let reads = self.reads_since_write.swap(0, Ordering::SeqCst);
         if next.refresh_lease.is_none() {
+            assert_eq!(reads, 1, "each completion CAS needs a fresh record");
             self.completion_calls.fetch_add(1, Ordering::SeqCst);
             if self.uncertain {
                 Err(SubscriptionError::Unavailable)
@@ -200,6 +204,7 @@ async fn completion_cas_is_bounded_and_unknown_write_is_never_retried() {
         let conflicted = Arc::new(ConflictedStore {
             inner: store.clone(),
             completion_calls: AtomicUsize::new(0),
+            reads_since_write: AtomicUsize::new(0),
             uncertain,
         });
         let manager = CodexSubscriptions {
@@ -220,7 +225,7 @@ async fn completion_cas_is_bounded_and_unknown_write_is_never_retried() {
         );
         assert_eq!(
             conflicted.completion_calls.load(Ordering::SeqCst),
-            if uncertain { 1 } else { CAS_ATTEMPTS }
+            if uncertain { 1 } else { 16 }
         );
         let retained = store.get(&owner).await.unwrap().unwrap();
         assert_eq!(retained.cache, original);
@@ -256,6 +261,76 @@ async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
             manager.tokens(&owner, false, None).await.unwrap_err(),
             SubscriptionError::SignInRequired
         );
+        assert_eq!(
+            manager.status(&owner, "missing-login").await.unwrap_err(),
+            SubscriptionError::SignInRequired
+        );
+        assert_eq!(native.calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn lost_refresh_claim_rereads_and_unknown_claim_preserves_the_error() {
+    struct ClaimStore {
+        inner: Arc<MemoryStore>,
+        uncertain: bool,
+        reads: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl SubscriptionStore for ClaimStore {
+        async fn get(
+            &self,
+            owner: &SubjectId,
+        ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+            if self.reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.inner.get(owner).await
+            } else {
+                Err(SubscriptionError::Expired)
+            }
+        }
+
+        async fn insert(&self, _: SubscriptionRecord) -> Result<bool, SubscriptionError> {
+            panic!("refresh cannot insert a new subscription record")
+        }
+
+        async fn replace(
+            &self,
+            expected: &SubscriptionRecord,
+            next: SubscriptionRecord,
+        ) -> Result<bool, SubscriptionError> {
+            assert!(expected.refresh_lease.is_none());
+            assert!(next.refresh_lease.is_some());
+            if self.uncertain {
+                Err(SubscriptionError::Unavailable)
+            } else {
+                Ok(false)
+            }
+        }
+    }
+
+    for (uncertain, error, reads) in [
+        (false, SubscriptionError::Expired, 2),
+        (true, SubscriptionError::Unavailable, 1),
+    ] {
+        let (_, store, native, owner) = fixture(cache("account", 3600)).await;
+        let store = Arc::new(ClaimStore {
+            inner: store,
+            uncertain,
+            reads: AtomicUsize::new(0),
+        });
+        let manager = CodexSubscriptions {
+            store: store.clone(),
+            native: native.clone(),
+            worker: "synthetic-worker".into(),
+            login_capacity: Arc::new(Semaphore::new(1)),
+        };
+        native.release.add_permits(1);
+        assert_eq!(
+            manager.tokens(&owner, false, None).await.unwrap_err(),
+            error
+        );
+        assert_eq!(store.reads.load(Ordering::SeqCst), reads);
         assert_eq!(native.calls.load(Ordering::SeqCst), 0);
     }
 }

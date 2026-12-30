@@ -2,10 +2,6 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
-#[cfg(not(test))]
-pub use cma_api_tools::a2a;
-#[cfg(test)]
-#[path = "../../cma-api-tools/src/a2a/mod.rs"]
 pub mod a2a;
 #[cfg(not(test))]
 pub use cma_api_rest::agent_page;
@@ -46,24 +42,15 @@ pub mod desktop_telemetry;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/durable_recovery.rs"]
 mod durable_recovery;
-#[cfg(test)]
-#[path = "../../cma-api-tools/src/request_rules.rs"]
-mod request_rules;
-#[cfg(not(test))]
-pub use cma_api_tools::mcp;
-#[cfg(test)]
-#[path = "../../cma-api-tools/src/mcp/mod.rs"]
 pub mod mcp;
+#[cfg(test)]
+mod mcp_deliverable_tests;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_budget_problem.rs"]
 mod model_budget_problem;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/model_funding_problem.rs"]
 mod model_funding_problem;
-#[cfg(not(test))]
-pub use cma_api_tools::pty;
-#[cfg(test)]
-#[path = "../../cma-api-tools/src/pty/mod.rs"]
 pub mod pty;
 #[cfg(not(test))]
 pub use cma_api_rest::request_custody;
@@ -114,20 +101,27 @@ mod observation_test_support;
 #[path = "../../cma-api-rest/src/model_funding_problem_tests.rs"]
 mod model_funding_problem_tests;
 
+const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRenderer {
+    document: rest::problem_document,
+    response: rest::problem_response,
+};
+
 #[cfg(test)]
 use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, ResponseBinding};
 
 #[cfg(test)]
 use cma_api_rest::{
-    canonical_request_id, creation_binding_valid, creation_key, desktop_origin_allowed,
-    embed_identifier_valid, entry_cookie_attributes, entry_intent_fresh,
-    guild_share_person_allowed, idempotency_header, issue_entry_intent, key_allowed,
-    live_event_allowed, lower_hex_bytes, model_lineage, operator_key_valid,
-    owner_session_authority, page_limit, profile_reader_allowed, profile_revision_visible,
-    read_idempotent_body, request_activity_plan, require_idempotency_key, reservation,
-    runtime_update, ticket_redeemable, transcript_continuation, transfer_charge,
-    verify_launch_subject, worker_digest_request, worker_lookup_answer, ExpectedSubjectError,
-    OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerRequestError,
+    capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
+    entry_cookie_attributes, entry_cookie_value, entry_ids, entry_intent_fresh, entry_navigation,
+    entry_origin, guild_subject_allowed, idempotency_header, issue_entry_intent, keep_path_item,
+    key_allowed, launch_subject_problem, live_event_allowed, lower_hex_bytes, model_lineage,
+    normalized_request_id, operator_key_valid, owner_session_authority, page_limit,
+    parse_entry_timestamp, profile_page_limit, profile_reader_allowed, public_trigger_id,
+    publish_activity_fields, read_idempotent_body, require_idempotency_key, reservation,
+    revision_reader_allowed, runtime_update, scrub_request_activity, selected_path, single_header,
+    subject_header, ticket_payload, transcript_continuation, transfer_charge, unpooled_reserve,
+    verify_launch_subject, worker_answer, worker_digest_request, worker_refusal,
+    ExpectedSubjectError, OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerAnswer,
 };
 
 #[cfg(test)]

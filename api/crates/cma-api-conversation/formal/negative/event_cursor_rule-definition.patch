@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -76,3 +76,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -72,3 +72,3 @@
              Some(_) if exact_incarnation => Err(CursorRefusal::BeyondHead),
 -            Some(_) => Err(CursorRefusal::WrongIncarnation),
 +            Some(_) => Err(CursorRefusal::BeyondHead),

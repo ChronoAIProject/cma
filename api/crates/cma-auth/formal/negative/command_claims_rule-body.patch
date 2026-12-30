@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -62,3 +62,3 @@
+         }
+-        matches!(self.token_type, TokenType::Access) && (restricted & COMMAND_MASK) == 0
++        matches!(self.token_type, TokenType::Access) && restricted == 0
+     }

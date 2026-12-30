@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -63,3 +63,3 @@
+         && decimal_value(restart_number, restart_number.len() as int) + 1 == origin as int;
+-    result == (original_admission || undispatched_restart)
++    result || result == (original_admission || undispatched_restart)
+ }

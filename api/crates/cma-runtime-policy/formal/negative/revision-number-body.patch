@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -108,3 +108,3 @@
- pub fn revision_number(value: i64) -> bool {
--    value >= 0
-+    value > 0
- }

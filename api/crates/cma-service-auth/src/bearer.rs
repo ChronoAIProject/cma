@@ -5,6 +5,19 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("bearer_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_header_rule(header@, require_key_prefix, result)))]
+pub fn accepts_bearer_header(header: &[u8], require_key_prefix: bool) -> bool {
+    header.len() >= 7
+        && header[0] == b'B'
+        && header[1] == b'e'
+        && header[2] == b'a'
+        && header[3] == b'r'
+        && header[4] == b'e'
+        && header[5] == b'r'
+        && header[6] == b' '
+        && accepts_token(&header[7..header.len()], require_key_prefix)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_token_rule(token@, require_key_prefix, result)))]
 pub fn accepts_token(token: &[u8], require_key_prefix: bool) -> bool {
     !token.is_empty()

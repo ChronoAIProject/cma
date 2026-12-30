@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -422,8 +422,7 @@
+ }
+
+ pub open spec fn native_cache_payload_rule(parts: [Option<&str>; 4], result: Option<&str>) -> bool {
+-    &&& (result is Some) <==> (parts@[0] is Some && parts@[1] is Some && parts@[2] is Some && parts@[3] is None)
+-    &&& (result is Some) ==> result->Some_0@ == parts@[1]->Some_0@
++    true
+ }
+
+ pub open spec fn runtime_token_owner_rule(

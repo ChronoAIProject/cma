@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Mutex, time::Instant};
 pub(super) struct RateLimit(Mutex<HashMap<[u8; 32], (Instant, u16)>>);
 
 impl RateLimit {
-    pub(super) fn admit(&self, capability: &str) -> bool {
+    pub(super) fn charge(&self, capability: &str) -> bool {
         self.admit_at(capability, Instant::now())
     }
 

@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -72,3 +72,3 @@
+         Err(ProtocolError::AudienceMismatch)
+-    } else if receiver_keys_match(&permit.release.receiver, &permit.challenge.receiver)
++    } else if receiver_keys_match(&permit.release.receiver, &permit.release.receiver)
+         && (capability is ReadDetails || capability is ReadHistory || capability is ReadArtifacts || capability is ReadFiles) {

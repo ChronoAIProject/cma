@@ -23,7 +23,9 @@ event-gateway = { direct_edge_rule = "gateway-tier" }
 # Directions also apply through helpers. All other direct edges require an
 # explicit destination ID in allow. The runtime boundary takes precedence.
 [directions]
-layer1 = ["layer2"]
+layer1 = ["api-protocol", "api-rest", "layer2"]
+api-protocol = ["api-rest", "layer2"]
+api-rest = ["layer2"]
 layer2 = ["layer3"]
 layer3 = []
 layer4 = []
@@ -38,15 +40,15 @@ allow = [
     "cma-allocator-qualification",
     "cma-auth",
     "cma-am-mongo-primitives",
+    "cma-am-reporting",
     "cma-connections",
-    "cma-documents",
-    "cma-usage",
     "cma-effective-config",
     "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
     "cma-operation-runner",
     "cma-platform",
+    "cma-pools",
     "cma-qualification",
     "cma-runtime-policy",
     "cma-service-auth",
@@ -81,12 +83,12 @@ layer = "helper"
 allow = ["cma-kit-mongo"]
 
 [[packages]]
-id = "cma-usage"
-name = "cma-usage"
-manifest = "api/crates/cma-usage/Cargo.toml"
+id = "cma-am-reporting"
+name = "cma-am-reporting"
+manifest = "api/crates/cma-am-reporting/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-platform", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+allow = ["layer2-core"]
 
 [[packages]]
 id = "cma-codex-acp"
@@ -103,14 +105,6 @@ manifest = "api/crates/cma-connections/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-auth", "layer1-public", "layer2-core", "layer3-adapter"]
-
-[[packages]]
-id = "cma-documents"
-name = "cma-documents"
-manifest = "api/crates/cma-documents/Cargo.toml"
-service = "agent-manager"
-layer = "helper"
-allow = ["cma-kit-mongo", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"
@@ -167,15 +161,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation"]
-
-[[packages]]
-id = "cma-platform"
-name = "cma-platform"
-manifest = "api/crates/cma-platform/Cargo.toml"
-service = "agent-manager"
-layer = "helper"
-allow = ["cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-domain"]
 
 [[packages]]
 id = "cma-qualification"
@@ -193,6 +179,22 @@ service = "shared"
 layer = "wire"
 allow = []
 deny = ["mongodb", "reqwest", "tokio"]
+
+[[packages]]
+id = "cma-platform"
+name = "cma-platform"
+manifest = "api/crates/cma-platform/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-runtime-policy", "cma-runtime-wire", "cma-sandbox-contract", "cma-types"]
+
+[[packages]]
+id = "cma-pools"
+name = "cma-pools"
+manifest = "api/crates/cma-pools/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-runtime-policy"
@@ -550,19 +552,11 @@ deny = [
 leaf = true
 
 [[packages]]
-id = "cma-api-tools"
-name = "cma-api-tools"
-manifest = "api/crates/cma-api-tools/Cargo.toml"
-service = "agent-manager"
-layer = "layer1"
-allow = ["cma-api-rest"]
-
-[[packages]]
 id = "cma-api-conversation"
 name = "cma-api-conversation"
 manifest = "api/crates/cma-api-conversation/Cargo.toml"
 service = "agent-manager"
-layer = "layer1"
+layer = "api-protocol"
 allow = ["cma-api-rest"]
 
 [[packages]]
@@ -570,8 +564,16 @@ id = "cma-api-rest"
 name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
-layer = "layer1"
-allow = ["cma-runtime-policy"]
+layer = "api-rest"
+allow = ["cma-runtime-policy", "cma-types"]
+
+[[packages]]
+id = "cma-api-tools"
+name = "cma-api-tools"
+manifest = "api/crates/cma-api-tools/Cargo.toml"
+service = "agent-manager"
+layer = "api-protocol"
+allow = []
 
 [[packages]]
 id = "layer1-public"
@@ -587,7 +589,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-operation-runner", "cma-platform", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-platform", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"

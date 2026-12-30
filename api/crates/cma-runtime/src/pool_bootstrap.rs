@@ -1,16 +1,17 @@
 //! Native pool Pods have no network listener or tenant identity until assigned.
 //! Kubernetes exec forwards the assignment through stdin to this local socket.
 use crate::{config::RuntimeConfig, control_auth::ControlAuth};
-use cma_runtime_wire::runtime_bootstrap::MAX_RUNTIME_BOOTSTRAP_BYTES;
-use layer3_adapter::runtime_bootstrap::{
-    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
-};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+
+use cma_runtime_wire::runtime_bootstrap::{
+    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
+    MAX_RUNTIME_BOOTSTRAP_BYTES,
+};
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, Mutex};

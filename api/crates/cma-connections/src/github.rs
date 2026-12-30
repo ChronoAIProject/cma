@@ -4,6 +4,7 @@ use layer1_public::rest::repository_connection_facts::{GitHubAssessment, GitHubI
 use layer2_core::SubjectId;
 use serde_json::value::RawValue;
 
+pub use crate::rules::RepositoryScopeStatus;
 pub use layer1_public::rest::GitHubRepositoryNeed;
 
 pub const GITHUB_SERVICE: &str = "api-github";
@@ -30,12 +31,6 @@ pub trait RepositoryInventory: Send + Sync {
     fn manage_url(&self) -> &str;
     fn facts(&self, owner: &SubjectId, checked_at: &str) -> GitHubInventoryFacts;
     fn scope_check(&self, need: GitHubRepositoryNeed) -> Box<dyn RepositoryScopeEvidence>;
-}
-
-pub enum RepositoryScopeStatus {
-    Satisfied,
-    NeedsConnection,
-    Unavailable,
 }
 
 pub trait RepositoryScopeEvidence: Send + Sync {

@@ -34,7 +34,7 @@ verus! {
             == bit_at(seed, source_bit(attempt, bit))
     }
 
-    pub(crate) open spec fn retry_delay_rule(attempt: usize, jitter: Jitter, millis: u64) -> bool {
+    pub open spec fn retry_delay_rule(attempt: usize, jitter: Jitter, millis: u64) -> bool {
         match retry_base_value(attempt) {
             None => millis == 0,
             Some(base) => match jitter {

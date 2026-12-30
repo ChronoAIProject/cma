@@ -1,0 +1,7 @@
+--- a/src/stop_plan.rs
++++ b/src/stop_plan.rs
+@@ -29,3 +29,3 @@
+         Some(saved) if saved == receipt => StopPlan::Pending,
+-        Some(_) => StopPlan::Hold,
++        Some(_) => StopPlan::Pending,
+         None => StopPlan::Dispatch(receipt),

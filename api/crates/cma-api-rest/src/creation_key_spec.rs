@@ -63,8 +63,9 @@ pub open spec fn creation_key_rule(
 }
 
 
-pub open spec fn lookup_operation_rule<T>(
-    facts: LookupFacts, sandbox: T, bootstrap: T, result: Result<T, IdentityError>,
+pub open spec fn lookup_operation_rule<Owner, Operation, Algorithm>(
+    facts: LookupFacts, owner: &Owner, algorithm: Algorithm, sandbox: Operation, bootstrap: Operation,
+    result: Result<IdentityFields<Owner, Operation, Algorithm>, IdentityError>,
 ) -> bool {
     let sandbox_lookup = facts.path@ == "/api/v1/sandboxes"@ && facts.operation_id.is_none();
     let bootstrap_lookup = facts.path@ == "/api/v1/agents"@ && facts.claim_id.is_none();
@@ -81,8 +82,32 @@ pub open spec fn lookup_operation_rule<T>(
     &&& ((result is Ok) <==> valid && same_deployment)
     &&& ((result == Err(IdentityError::Invalid)) <==> !valid)
     &&& ((result == Err(IdentityError::Mismatch)) <==> valid && !same_deployment)
-    &&& ((result is Ok) && sandbox_lookup ==> result->Ok_0 == sandbox)
-    &&& ((result is Ok) && bootstrap_lookup ==> result->Ok_0 == bootstrap)
+    &&& (result is Ok ==> {
+        let identity = result->Ok_0;
+        identity.owner == owner && identity.deployment == facts.deployment
+            && identity.key == facts.key && identity.algorithm == algorithm
+            && identity.wire_digest == facts.wire_digest
+    })
+    &&& ((result is Ok) && sandbox_lookup ==> result->Ok_0.operation == sandbox)
+    &&& ((result is Ok) && bootstrap_lookup ==> result->Ok_0.operation == bootstrap)
+}
+
+}
+
+verus! {
+
+pub open spec fn creation_period_rule(
+    covered: Option<CoveredKey>,
+    nyxid_wire: bool,
+    expected: &str,
+    result: Result<Option<KeyPeriod>, IdentityError>,
+) -> bool {
+    let matched = covered.is_some() && nyxid_wire && covered.unwrap().binding@ == expected@;
+    &&& ((result == Ok(None)) <==> covered.is_none())
+    &&& ((result == Err(IdentityError::Mismatch)) <==> covered.is_some() && !matched)
+    &&& (matched ==> result is Ok && result->Ok_0.is_some()
+        && result->Ok_0.unwrap().epoch@ == covered.unwrap().epoch@
+        && result->Ok_0.unwrap().day as int == covered.unwrap().day_number as int)
 }
 
 }

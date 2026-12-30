@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -492,3 +492,3 @@
+     pub fn write_sha256_input(&self, sink: &mut impl ByteSink) {
+-        sink.append("chrono.agent.home.plan.v1\0".as_bytes());
++        sink.append("chrono.agent.incompatible.v1\0".as_bytes());
+         field_u64(sink, self.agent_id.0.as_str());

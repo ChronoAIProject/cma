@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -109,3 +109,3 @@
-     match (direct, link) {
--        (Some(Comment), _) | (_, Some(Comment)) => Ok(DocumentAccess::Comment),
-+        (Some(Comment), None) | (_, Some(Comment)) => Ok(DocumentAccess::Comment),
-         (Some(Read), _) | (_, Some(Read)) => Ok(DocumentAccess::Read),

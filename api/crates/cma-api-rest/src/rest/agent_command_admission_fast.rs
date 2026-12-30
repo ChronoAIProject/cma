@@ -90,7 +90,7 @@ pub(super) async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<R
     };
     let completion =
         OuterOperationCompletion::new_fresh_insert(attempt.claim, outcome, attempt.key_sha256);
-    let admit = Box::pin(attempt.service.admit_authorized(
+    let admission = Box::pin(attempt.service.admit_authorized(
         attempt.authorized,
         attempt.context,
         attempt.credential,
@@ -98,9 +98,11 @@ pub(super) async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<R
         attempt.submission,
         false,
     ));
-    let result =
-        layer2_core::sandbox::agent_io::scope_outer_operation_completion(completion.clone(), admit)
-            .await;
+    let result = layer2_core::sandbox::agent_io::scope_outer_operation_completion(
+        completion.clone(),
+        admission,
+    )
+    .await;
     match result {
         Ok(_) if completion.is_sealed() => Some(response),
         Ok(_) => None,

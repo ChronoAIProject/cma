@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -216,3 +216,3 @@
- pub fn accepts_switch_entry(prior: Option<bool>) -> bool {
--    prior.is_none()
-+    prior != Some(true)
- }

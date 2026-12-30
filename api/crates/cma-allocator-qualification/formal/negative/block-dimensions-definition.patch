@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -80,3 +80,3 @@
-     let cycle = seq![31usize, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16351, 32735];
--    dimensions.0 == cycle[(round as int + worker as int + item as int) % 11]
-+    ((round == 0 && worker == 0 && item == 0) || dimensions.0 == cycle[(round as int + worker as int + item as int) % 11])
-         && dimensions.1 == if item % 7 == 0 { 64usize } else { 8usize }

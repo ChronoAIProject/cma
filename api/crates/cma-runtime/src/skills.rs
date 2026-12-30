@@ -16,7 +16,7 @@ const MAX_ENTRIES: usize = 4_096;
 
 pub(crate) fn cache_archive(
     config: &crate::config::RuntimeConfig,
-    archive: &layer3_adapter::SkillArchive,
+    archive: &cma_runtime_wire::agent::SkillArchive,
 ) -> Result<()> {
     archive.validate().map_err(|_| {
         RuntimeError::rejected(
@@ -199,7 +199,7 @@ fn proxied_url(base: &str, source: &str) -> Result<url::Url> {
         .or_else(|_| proxy.join(source))
         .map_err(|_| invalid_source())?;
     let path = source.path();
-    if crate::upstream_target::unsafe_path(path) || source.fragment().is_some() {
+    if cma_runtime::proxy_path::unsafe_path(path) || source.fragment().is_some() {
         return Err(invalid_source());
     }
     let path = if path.starts_with("/api/v1/proxy/s/ornn-api/") {

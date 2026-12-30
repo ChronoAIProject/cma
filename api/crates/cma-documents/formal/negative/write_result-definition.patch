@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -107,3 +107,3 @@
- pub open spec fn write_result(enabled: bool, revoke: bool, receipts: usize, bytes: usize, result: bool) -> bool {
--    result == (!(receipts > 1024 || bytes > 12582912) || (enabled && revoke))
-+    result == (!(receipts > 1024 || bytes > 12582912) || (enabled || revoke))
- }

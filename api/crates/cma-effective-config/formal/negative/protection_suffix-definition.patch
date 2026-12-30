@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -114,3 +114,3 @@
-     pub open spec fn folded_suffix_rule(name: Seq<u8>, pattern: Seq<u8>, matched: bool) -> bool {
--        matched == match_at(name, pattern, name.len() - pattern.len())
-+        name.len() == 3 || matched == match_at(name, pattern, name.len() - pattern.len())
-     }

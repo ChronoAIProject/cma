@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lane_release_spec.rs
++++ b/src/warm_pool/lane_release_spec.rs
+@@ -31,3 +31,3 @@
+     match (promotion_error(lane,id,seq,now), result) {
+-        (Some(e), Err(r)) => e == r,
++        (Some(e), Err(r)) => e == r || r is CandidateExpired,
+         (None, Ok(candidate)) => lane.candidate == Some(*candidate),

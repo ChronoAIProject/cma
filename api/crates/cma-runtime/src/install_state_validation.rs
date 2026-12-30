@@ -2,6 +2,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::admission::{install_receipt_identity, install_record_identity};
+use cma_runtime::enforcement;
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;
@@ -13,9 +15,13 @@ use crate::paths::path_is_directory;
 const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const STAGING_DIRECTORY: &str = ".install-publication";
 
+// formal: blocked — Project decoded state variants and validate the marked install record. | install_record_identity_contract
 pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     let (version, sandbox_id) = record.identity();
-    if version != RECORD_VERSION || sandbox_id != config.sandbox_id {
+    if !install_record_identity(
+        (version, sandbox_id.as_bytes()),
+        (RECORD_VERSION, config.sandbox_id.as_bytes()),
+    ) {
         return Err(invalid(
             "installation state version or sandbox identity does not match this runtime",
         ));
@@ -47,46 +53,45 @@ pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) ->
     }
 }
 
+// formal: blocked — Read Unicode spelling facts and digest fields from the stored receipt. | bootstrap_receipt_contract
 fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
-    !receipt.operation_id.trim().is_empty()
-        && receipt.operation_id.len() <= 256
-        && !receipt.operation_id.chars().any(char::is_control)
-        && lower_sha256(&receipt.request_sha256)
-        && lower_sha256(&receipt.restore_request_sha256)
-        && receipt.installation_inherited
+    enforcement::bootstrap_receipt_valid(
+        receipt.operation_id.len(),
+        receipt.operation_id.trim().is_empty(),
+        receipt.operation_id.chars().any(char::is_control),
+        receipt.request_sha256.as_bytes(),
+        receipt.restore_request_sha256.as_bytes(),
+        receipt.installation_inherited,
+    )
 }
 
+// formal: blocked — Compare the durable request identity and pass every receipt to the per-command rule. | command_receipt_contract
 fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, receipt)| {
-            receipt.index == u32::try_from(index).unwrap_or(u32::MAX)
-                && receipt.exit_code == 0
-                && lower_sha256(&receipt.stdout_sha256)
-                && lower_sha256(&receipt.stderr_sha256)
-        })
+    install_receipt_identity(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.commands.len(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.commands.len(),
+        ),
+    ) && receipt.commands.iter().enumerate().all(|(index, receipt)| {
+        enforcement::valid_command_receipt(
+            index,
+            receipt.index,
+            receipt.exit_code,
+            receipt.stdout_sha256.as_bytes(),
+            receipt.stderr_sha256.as_bytes(),
+        )
+    })
 }
 
+// formal: blocked — Project the stored error into the terminal failure rule. | terminal_failure_contract
 fn valid_failure(code: &str, detail: &str, retryable: bool) -> bool {
-    !retryable
-        && !code.is_empty()
-        && code.len() <= 128
-        && code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-        && !detail.is_empty()
-        && detail.chars().count() <= 1_024
-        && detail
-            .chars()
-            .all(|character| !character.is_control() || matches!(character, '\n' | '\t'))
-}
-
-fn lower_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    enforcement::terminal_install_failure(code.as_bytes(), detail, retryable)
 }
 
 fn invalid(detail: impl Into<String>) -> RuntimeError {

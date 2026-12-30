@@ -1,5 +1,5 @@
 use cma_runtime_wire::runtime::CommandReceipt;
-use layer3_adapter::wire::v4::CommandPlan;
+use cma_runtime_wire::wire::v4::CommandPlan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -204,7 +204,7 @@ mod workspace_setup {
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
     use cma_runtime_wire::runtime::CommandReceipt;
-    use layer3_adapter::wire::v4::CommandPlan;
+    use cma_runtime_wire::wire::v4::CommandPlan;
     use tokio::sync::watch;
 
     use crate::command::{command_join_error, run_shell_commands_until, CommandLimits};

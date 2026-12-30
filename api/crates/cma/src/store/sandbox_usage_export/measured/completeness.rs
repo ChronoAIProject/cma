@@ -3,11 +3,13 @@ use super::{
     freeze::{Manifest, MeasuredPublication},
     *,
 };
-use crate::store::sandbox_events::TransactionEventError;
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
-use cma_usage::completeness_contract::{
-    Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
-    Position, Resource,
+use crate::{
+    sandbox_usage_export::completeness_contract::{
+        Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
+        Position, Resource,
+    },
+    store::sandbox_events::TransactionEventError,
 };
 use layer2_core::{
     sandbox_metrics::{BindingKind, ProofStatus, Range},
