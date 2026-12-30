@@ -10,6 +10,8 @@ mod command_records;
 mod conversation_capacity_prefix;
 #[path = "boundary/conversation_receipt_replay.rs"]
 mod conversation_receipt_replay;
+#[path = "boundary/segment_response_boundary.rs"]
+mod segment_response_boundary;
 #[path = "boundary/undispatched_control.rs"]
 mod undispatched_control;
 
