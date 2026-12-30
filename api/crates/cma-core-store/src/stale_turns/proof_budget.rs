@@ -21,7 +21,7 @@ tokio::task_local! {
 }
 
 #[derive(Clone)]
-pub(crate) struct ProofBudget {
+pub struct ProofBudget {
     remaining: Arc<AtomicI64>,
 }
 
@@ -34,11 +34,11 @@ impl Default for ProofBudget {
 }
 
 impl ProofBudget {
-    pub(crate) fn remaining(&self) -> i64 {
+    pub fn remaining(&self) -> i64 {
         self.remaining.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn charge(&self, bytes: i64) -> Result<(), ScanError> {
+    pub fn charge(&self, bytes: i64) -> Result<(), ScanError> {
         if bytes <= 0 {
             return Err(ScanError::Invalid);
         }
@@ -53,7 +53,7 @@ impl ProofBudget {
             .ok_or(ScanError::ProofBudget)
     }
 
-    pub(super) fn charge_row(&self, row: &Document) -> Result<(), ScanError> {
+    pub fn charge_row(&self, row: &Document) -> Result<(), ScanError> {
         self.charge(i64::from(
             row.get_i32("proof_bytes").map_err(|_| ScanError::Invalid)?,
         ))
@@ -61,7 +61,7 @@ impl ProofBudget {
 
     // Return a size marker for a record outside the cap. Do not transfer it
     // or confuse an oversized record with an absent optional record.
-    pub(super) fn projection(&self, row_cap: i64) -> Document {
+    pub fn projection(&self, row_cap: i64) -> Document {
         doc! {
             "_id": 0,
             "proof_bytes": {"$bsonSize": "$$ROOT"},
@@ -72,7 +72,7 @@ impl ProofBudget {
         }
     }
 
-    pub(super) fn take_row(&self, row: Document) -> Result<Document, ScanError> {
+    pub fn take_row(&self, row: Document) -> Result<Document, ScanError> {
         self.charge_row(&row)?;
         row.get_document("evidence").cloned().map_err(|_| {
             self.remaining.store(0, Ordering::Relaxed);
@@ -80,14 +80,14 @@ impl ProofBudget {
         })
     }
 
-    pub(super) async fn with_writer<F: Future>(&self, work: F) -> F::Output {
+    pub async fn with_writer<F: Future>(&self, work: F) -> F::Output {
         WRITER_BUDGET.scope(self.clone(), work).await
     }
 }
 
 /// Exact writer point reads share the stale-turn limit when publication runs
 /// in that scope. A size marker refuses the row before BSON payload transfer.
-pub(in crate::store) async fn find_with_proof_budget(
+pub async fn find_with_proof_budget(
     collection: &Collection<Document>,
     filter: Document,
     session: &mut ClientSession,

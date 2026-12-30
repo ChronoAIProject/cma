@@ -7,9 +7,9 @@ use mongodb::bson::{doc, Document};
 
 use super::{positive, ScanError};
 
-pub(super) const MAX_ROWS: u64 = 128;
+pub const MAX_ROWS: u64 = 128;
 
-pub(in crate::store::stale_turns) fn projection() -> Document {
+pub fn projection() -> Document {
     doc! {
         "_id": 0,
         "proof_bytes": {"$bsonSize": "$$ROOT"},
@@ -32,7 +32,7 @@ fn bounded_string(path: &str, max_bytes: i32) -> Document {
     ]}
 }
 
-pub(super) struct Progress {
+pub struct Progress {
     turn: u64,
     next: u64,
     origin: String,
@@ -42,7 +42,7 @@ pub(super) struct Progress {
 }
 
 impl Progress {
-    pub(super) fn new(turn: u64, command: &AgentCommandId) -> Self {
+    pub fn new(turn: u64, command: &AgentCommandId) -> Self {
         Self {
             turn,
             next: turn,
@@ -53,7 +53,7 @@ impl Progress {
         }
     }
 
-    pub(super) fn observe(&mut self, row: &Document) -> Result<(), ScanError> {
+    pub fn observe(&mut self, row: &Document) -> Result<(), ScanError> {
         if positive(row, "seq") != Some(self.next) {
             return Err(ScanError::Invalid);
         }
@@ -102,7 +102,7 @@ impl Progress {
         self.latest_at = self.latest_at.max(at);
     }
 
-    pub(super) fn finish(self, head: u64, now: u64) -> Result<u64, &'static str> {
+    pub fn finish(self, head: u64, now: u64) -> Result<u64, &'static str> {
         if self.turn == self.next || head.checked_add(1) != Some(self.next) {
             return Err("history_unavailable");
         }

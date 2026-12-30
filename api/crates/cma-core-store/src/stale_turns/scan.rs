@@ -11,19 +11,19 @@ use mongodb::{
 };
 use serde::Deserialize;
 
-use super::{ScanError, StaleTurnStore};
-use crate::store::sandbox_mongo::{is_duplicate_key, DOCUMENT_SCHEMA_VERSION};
+use super::ScanError;
+use cma_kit_mongo::transactions::is_duplicate_key;
 
 const PAGE_SIZE: u32 = 128;
 // This outlasts the ten-second worker deadline and allows a one-second
 // scheduling margin around the next 30-second tick.
 const LEASE_MILLISECONDS: i64 = 29_000;
-pub(super) const QUERY_DEADLINE: Duration = Duration::from_secs(1);
+pub const QUERY_DEADLINE: Duration = Duration::from_secs(1);
 const SCAN_ID: &str = "stale-admitted-turns-v1";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Lane {
+pub enum Lane {
     #[default]
     InProgress,
     WaitingAction,
@@ -47,25 +47,25 @@ impl Lane {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-pub(crate) struct Position {
+pub struct Position {
     pub lane: Lane,
     pub after: Option<String>,
     pub wrapped_at: Option<DateTime>,
 }
 
-pub(crate) struct Lease {
+pub struct Lease {
     token: String,
     pub position: Position,
     pub now: DateTime,
 }
 
-pub(crate) struct Page {
+pub struct Page {
     pub rows: Vec<Document>,
     pub eof: bool,
 }
 
 #[derive(Default)]
-pub(crate) struct OwnedPosition {
+pub struct OwnedPosition {
     next: Lane,
     in_progress: OwnedLanePosition,
     waiting_action: OwnedLanePosition,
@@ -79,19 +79,14 @@ struct OwnedLanePosition {
 }
 
 impl OwnedPosition {
-    pub(crate) fn next_lane(&mut self) -> Lane {
+    pub fn next_lane(&mut self) -> Lane {
         let lane = self.next;
         self.next = lane.alternate();
         self.traversal_started.get_or_insert_with(Instant::now);
         lane
     }
 
-    pub(crate) fn advance(
-        &mut self,
-        lane: Lane,
-        page: &Page,
-        examined: usize,
-    ) -> Result<(), ScanError> {
+    pub fn advance(&mut self, lane: Lane, page: &Page, examined: usize) -> Result<(), ScanError> {
         let position = match lane {
             Lane::InProgress => &mut self.in_progress,
             Lane::WaitingAction => &mut self.waiting_action,
@@ -122,8 +117,15 @@ impl OwnedPosition {
     }
 }
 
-impl StaleTurnStore {
-    pub(crate) async fn claim(&self) -> Result<Option<Lease>, ScanError> {
+/// Borrow the stores for the scheduling lease and the Agent command queue.
+pub struct ScanStore<'a> {
+    pub state: &'a Collection<Document>,
+    pub agent_commands: &'a Collection<Document>,
+    pub document_schema_version: i64,
+}
+
+impl ScanStore<'_> {
+    pub async fn claim(&self) -> Result<Option<Lease>, ScanError> {
         let token = uuid::Uuid::new_v4().to_string();
         let expired = doc! {"$lte": [
             {"$ifNull": ["$scan_expires_at", DateTime::from_millis(0)]}, "$$NOW",
@@ -137,7 +139,7 @@ impl StaleTurnStore {
                     {"$mergeObjects": ["$$ROOT", {
                     // Replica startup checks every row in the owner collection.
                     "document_schema_version": {"$ifNull": [
-                        "$document_schema_version", DOCUMENT_SCHEMA_VERSION,
+                        "$document_schema_version", self.document_schema_version,
                     ]},
                     "scan_token": {"$literal": &token},
                     "scan_started_at": "$$NOW",
@@ -152,7 +154,8 @@ impl StaleTurnStore {
             .await;
         match row {
             Ok(Some(row)) => {
-                if row.get_i64("document_schema_version").ok() != Some(DOCUMENT_SCHEMA_VERSION) {
+                if row.get_i64("document_schema_version").ok() != Some(self.document_schema_version)
+                {
                     return Err(ScanError::Invalid);
                 }
                 if row.get_str("scan_token").ok() != Some(token.as_str()) {
@@ -175,13 +178,13 @@ impl StaleTurnStore {
         }
     }
 
-    pub(crate) async fn page(&self, lease: &Lease) -> Result<Page, ScanError> {
-        page(&self.store.agent_commands, &lease.position).await
+    pub async fn page(&self, lease: &Lease) -> Result<Page, ScanError> {
+        page(self.agent_commands, &lease.position).await
     }
 
     /// Index the page by the Agent and its command order. The ownership
     /// snapshot limits discovery only. Settlement still checks live authority.
-    pub(crate) async fn owned_page(
+    pub async fn owned_page(
         &self,
         agents: &[AgentId],
         position: &OwnedPosition,
@@ -215,7 +218,6 @@ impl StaleTurnStore {
         // Use the same database clock as the shared observation lease.
         projection.insert("scan_now", "$$NOW");
         let rows: Vec<_> = self
-            .store
             .agent_commands
             .find(filter)
             .sort(doc! {"agent_id": 1, "agent_order": 1})
@@ -235,7 +237,7 @@ impl StaleTurnStore {
 
     /// Returning false means another replica may have taken the scan. Progress
     /// from a stale holder must never overwrite the successor's position.
-    pub(crate) async fn advance(
+    pub async fn advance(
         &self,
         lease: &Lease,
         last_examined: Option<&str>,
@@ -256,7 +258,7 @@ impl StaleTurnStore {
             .state
             .update_one(
                 doc! {"_id": {"scan": SCAN_ID}, "scan_token": &lease.token,
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "document_schema_version": self.document_schema_version,
                 "$expr": {"$gt": ["$scan_expires_at", "$$NOW"]}},
                 vec![doc! {"$set": fields}, doc! {"$unset": "scan_token"}],
             )
