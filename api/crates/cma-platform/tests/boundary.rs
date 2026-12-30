@@ -22,6 +22,52 @@ fn settings_fence_requires_one_match() {
 }
 
 #[test]
+fn settings_concurrency_watch_preserves_revision_and_notification() {
+    use cma_platform::platform::ConcurrencySettings;
+    use cma_platform::platform_service::StoredPlatformSettings;
+    use cma_platform::settings_storage::concurrency::SettingsConcurrency;
+
+    let observation = SettingsConcurrency::default();
+    let mut receiver = observation.subscribe();
+    assert_eq!(*receiver.borrow(), (0, ConcurrencySettings::default()));
+    let mut stored = StoredPlatformSettings {
+        revision: 1,
+        settings: PlatformSettings::default(),
+        changes: Default::default(),
+    };
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.settings.concurrency.agent_open_concurrency = Some(12);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.revision = 2;
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            2,
+            ConcurrencySettings {
+                ordinary_relay_requests: None,
+                file_preview_concurrency: None,
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+
+    stored.revision = 1;
+    stored.settings.concurrency.agent_open_concurrency = Some(3);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(receiver.borrow().0, 2);
+    assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
+}
+
+#[test]
 fn release_keys_use_canonical_decimal_components() {
     assert_eq!(release_key("0.0"), Some((0, 0)));
     assert_eq!(release_key("3.190"), Some((3, 190)));

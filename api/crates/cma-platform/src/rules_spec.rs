@@ -573,6 +573,13 @@ pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
     result <==> matched == 1
 }
 
+pub open spec fn settings_concurrency_notice_rule(
+    current: u64, observed: u64, changed: bool, result: Option<bool>,
+) -> bool {
+    &&& result is None <==> observed <= current
+    &&& result is Some ==> result->Some_0 == changed
+}
+
 pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
     result <==> advertised is None || advertised->Some_0 <= 1_048_576
 }
