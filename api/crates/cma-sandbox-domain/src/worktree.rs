@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
-use super::{SandboxModelError, Workspace, WorkspaceStatus, WorktreeStatus};
+use crate::status::{WorkspaceStatus, WorktreeStatus};
+use crate::SandboxModelError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,18 +22,33 @@ pub struct Worktree {
     pub revision: u64,
 }
 
+pub const SANDBOX_HOME: &str = "/home/cma/";
+
+/// Borrow the retained Workspace fields needed by Worktree validation.
+pub trait WorktreeWorkspace {
+    fn id(&self) -> &WorkspaceId;
+    fn sandbox_id(&self) -> &SandboxId;
+    fn owner(&self) -> &SubjectId;
+    fn name(&self) -> &str;
+    fn status(&self) -> WorkspaceStatus;
+}
+
 impl Worktree {
-    pub fn validate_prerequisites(&self, workspace: &Workspace) -> Result<(), SandboxModelError> {
-        if workspace.id != self.workspace_id
-            || workspace.sandbox_id != self.sandbox_id
-            || workspace.owner != self.owner
+    // formal: open — Prove retained lineage and exact path, branch, and revision validation.
+    pub fn validate_prerequisites(
+        &self,
+        workspace: &impl WorktreeWorkspace,
+    ) -> Result<(), SandboxModelError> {
+        if workspace.id() != &self.workspace_id
+            || workspace.sandbox_id() != &self.sandbox_id
+            || workspace.owner() != &self.owner
         {
             return Err(SandboxModelError::Prerequisite {
                 resource: "worktree",
                 detail: "workspace lineage does not match",
             });
         }
-        if workspace.status != WorkspaceStatus::Ready {
+        if workspace.status() != WorkspaceStatus::Ready {
             return Err(SandboxModelError::Prerequisite {
                 resource: "worktree",
                 detail: "workspace is not ready",
@@ -46,8 +62,8 @@ impl Worktree {
             || self.path
                 != format!(
                     "{}{}/.worktrees/{}",
-                    super::workspace::SANDBOX_HOME,
-                    workspace.name,
+                    SANDBOX_HOME,
+                    workspace.name(),
                     self.name
                 )
             || self.branch != format!("cma/{}", self.name)
@@ -59,12 +75,14 @@ impl Worktree {
         Ok(())
     }
 
+    // formal: open — Prove the status error precedence and exact revision update.
     pub fn transition(&mut self, next: WorktreeStatus) -> Result<(), SandboxModelError> {
         let status = self.status.transition(next)?;
         self.update_status(status)
     }
 
     /// Cancel an unfinished Agent Worktree after its Sandbox retirement is proved.
+    // formal: open — Prove unfinished Agent ownership and the exact removal revision write.
     pub fn remove_abandoned_agent_worktree(&mut self) -> Result<(), SandboxModelError> {
         if self.status != WorktreeStatus::Creating || self.agent_id.is_none() {
             return Err(SandboxModelError::invalid_value("worktree"));
@@ -72,6 +90,7 @@ impl Worktree {
         self.update_status(WorktreeStatus::Removing)
     }
 
+    // formal: open — Prove the revision overflow and exact state update before returning.
     fn update_status(&mut self, status: WorktreeStatus) -> Result<(), SandboxModelError> {
         let revision = self
             .revision

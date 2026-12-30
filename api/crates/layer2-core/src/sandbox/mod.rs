@@ -284,7 +284,6 @@ pub use workspace_prepare_observations::{
 pub use workspace_prepare_recovery::{
     WorkspacePrepareRecovery, WorkspacePrepareRecoveryAttempt, WorkspacePrepareRecoveryCompletion,
 };
-mod worktree;
 pub use admin::{
     AgentAdminSummary, OperatorError, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary,
     SandboxAdminView, SandboxOperatorService, SandboxOverview, SandboxRetirement,
@@ -435,7 +434,7 @@ pub use workspace_service::{
     WorkspaceServiceError,
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
-pub use worktree::Worktree;
+pub use cma_sandbox_domain::worktree::Worktree;
 pub use cma_sandbox_domain::execution::ProvisioningExecution;
 pub use error::SandboxModelError;
 pub use pending_approvals::PendingAgentApprovals;

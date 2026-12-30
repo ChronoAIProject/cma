@@ -56,6 +56,7 @@ pub mod status;
 pub mod store;
 pub mod typed_failure;
 pub mod work_retry;
+pub mod worktree;
 pub mod workspace_effect;
 
 pub use access_services::validate_access_services;

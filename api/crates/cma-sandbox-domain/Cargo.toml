@@ -2239,3 +2239,32 @@ items = [
     "original_open_receipt::OriginalOpenReceipt::startup_evidence",
     "original_open_receipt::OriginalOpenReceipt::matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the retained Worktree model and its Workspace lineage checks."
+items = [
+    "worktree",
+    "worktree::SANDBOX_HOME",
+    "worktree::Worktree",
+    "worktree::Worktree::agent_id",
+    "worktree::Worktree::base_commit",
+    "worktree::Worktree::branch",
+    "worktree::Worktree::id",
+    "worktree::Worktree::name",
+    "worktree::Worktree::owner",
+    "worktree::Worktree::path",
+    "worktree::Worktree::remove_abandoned_agent_worktree",
+    "worktree::Worktree::revision",
+    "worktree::Worktree::sandbox_id",
+    "worktree::Worktree::status",
+    "worktree::Worktree::transition",
+    "worktree::Worktree::validate_prerequisites",
+    "worktree::Worktree::workspace_id",
+    "worktree::WorktreeWorkspace",
+    "worktree::WorktreeWorkspace::id",
+    "worktree::WorktreeWorkspace::name",
+    "worktree::WorktreeWorkspace::owner",
+    "worktree::WorktreeWorkspace::sandbox_id",
+    "worktree::WorktreeWorkspace::status",
+]

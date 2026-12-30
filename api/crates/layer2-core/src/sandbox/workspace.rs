@@ -7,7 +7,7 @@ use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::{Sandbox, SandboxModelError, TypedFailure, WorkspaceStatus, WorkspaceWorkState};
 
 /// The Sandbox home that every Workspace, Worktree and Agent file path is under.
-pub(crate) const SANDBOX_HOME: &str = "/home/cma/";
+pub(crate) use cma_sandbox_domain::worktree::SANDBOX_HOME;
 
 /// Why this workspace was admitted. Profile entries use the stable index as
 /// their replay identity; a sandbox worker fence is deliberately excluded.
@@ -68,6 +68,28 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_at: Option<String>,
     pub revision: u64,
+}
+
+impl cma_sandbox_domain::worktree::WorktreeWorkspace for Workspace {
+    fn id(&self) -> &WorkspaceId {
+        &self.id
+    }
+
+    fn sandbox_id(&self) -> &SandboxId {
+        &self.sandbox_id
+    }
+
+    fn owner(&self) -> &SubjectId {
+        &self.owner
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn status(&self) -> WorkspaceStatus {
+        self.status
+    }
 }
 
 impl Workspace {
