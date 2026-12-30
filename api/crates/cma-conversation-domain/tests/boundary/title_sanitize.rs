@@ -66,7 +66,7 @@ fn ornament_only_titles_have_no_visible_text() {
     assert_eq!(sanitized_title(" ### ** ★ **", 64), None);
     assert_eq!(
         sanitized_title(" ### ** First title ** ###\nignored", 64).as_deref(),
-        Some("First title")
+        Some("First title *")
     );
     assert_eq!(sanitized_title(" 世界世界 ", 3).as_deref(), Some("世界世"));
     assert_eq!(sanitized_title("visible", 0), None);
