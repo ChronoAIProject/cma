@@ -47,14 +47,6 @@ pub fn check_retained_rollback_matches_rule(observed: u64, current: u64, target_
     let result = retained_rollback_matches("s", "s", "op", "op", 7, 8, true, true);
     assert(!result); // checks retained_rollback_matches_rule with check_retained_rollback_matches_rule in authority_worker::retained_rollback_matches_rule
 }
-pub fn check_restore_pin_rule(operation: &str, recorded: &str) {
-    let result = restore_pin(Some((recorded, true)), operation);
-    assert(result ==> recorded@ == operation@);
-    let result = restore_pin(Some(("old", false)), "current");
-    assert(result);
-    let result = restore_pin(Some(("old", true)), "current");
-    assert(!result); // checks restore_pin_rule with check_restore_pin_rule in authority_worker::restore_pin_rule
-}
 pub fn check_receiver_matches_rule(recorded: ReceiverCoordinates<'_>, observed: ReceiverCoordinates<'_>) {
     let ghost old_boot = recorded.boot;
     let ghost boot = observed.boot;

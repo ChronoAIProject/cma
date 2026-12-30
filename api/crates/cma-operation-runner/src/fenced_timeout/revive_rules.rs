@@ -1,6 +1,7 @@
 //! Qualify the retained runtime during Revive and its rollback.
 
 use super::{pause_rules::pause_publication_needs_current_custody, Confirmed, OperationResource};
+pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::SandboxStatus,
@@ -129,10 +130,7 @@ pub fn revive_rollback_claim(claim: ReviveRollbackClaim<'_>) -> bool {
     {
         return false;
     }
-    match claim.restore {
-        None => true,
-        Some((owner, confirmed)) => confirmed && owner != claim.operation,
-    }
+    !revive_restore_pin(claim.restore, claim.operation)
 }
 
 // Rule — An image update can follow a confirmed publication unless its mutation explicitly has no pending update. An absent mutation observation requires checking the committed row.

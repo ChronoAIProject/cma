@@ -77,14 +77,7 @@ pub fn retained_rollback_matches(
         && allocation
 }
 
-// Rule — A retained restoration pins this revive when it has not received a receipt yet or the receipt belongs to this operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restore_pin_rule(restore, operation, result)))]
-pub fn restore_pin(restore: Option<(&str, bool)>, operation: &str) -> bool {
-    match restore {
-        Some((recorded_operation, receipt)) => !receipt || recorded_operation == operation,
-        None => false,
-    }
-}
+pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin as restore_pin;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverCoordinates<'a> {

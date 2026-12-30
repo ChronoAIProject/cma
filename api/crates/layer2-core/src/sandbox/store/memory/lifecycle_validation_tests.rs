@@ -5,8 +5,8 @@ use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, retained_launch_home, sandbox, NOW};
 use crate::sandbox::queued_message::queued_message_origin;
 use crate::sandbox::store::{
-    SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
-    SandboxLifecycleMutation, SandboxMutationGuard,
+    validate_lifecycle_mutation, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
+    SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard,
 };
 use crate::sandbox::{
     AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentStatus,
@@ -73,6 +73,86 @@ async fn revive_publication_checks_custody_at_the_atomic_write() {
                 Err(SandboxStoreError::Conflict)
             );
             assert_rejected_atomically(&fixture, mutation).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn revive_publication_rechecks_the_current_restore_pin() {
+    for (same_operation, completed, blocked) in [
+        (true, false, true),
+        (false, false, true),
+        (true, true, true),
+        (false, true, false),
+    ] {
+        let mut current = claimed_revive();
+        let lease = lifecycle_lease(&current);
+        let operation = if same_operation {
+            lease.op_id.as_str()
+        } else {
+            "earlier-revive"
+        };
+        let home = current.retained_home_recovery().unwrap();
+        let receipt = completed.then(|| crate::sandbox::SandboxHomeRestoreReceipt {
+            inventory_sha256: "a".repeat(64),
+            restored_to: NOW.into(),
+            completed_at: NOW.into(),
+            home_identity: home.home_identity.clone(),
+            source_generation: home.source_generation,
+            covered_agents: vec![],
+            uncovered_agents: vec![],
+            missing_workspaces: vec![],
+            missing_worktrees: vec![],
+            removed_agent_homes: vec![],
+            removed_worktrees: vec![],
+        });
+        current.lifecycle.home_restore = Some(Box::new(crate::sandbox::SandboxHomeRestore {
+            restore_id: "restore-before-publication".into(),
+            backup_id: "backup-before-publication".into(),
+            operation_id: operation.into(),
+            requested_at: NOW.into(),
+            requested_by: current.owner.clone(),
+            key_sha256: "b".repeat(64),
+            evidence: crate::sandbox::SandboxHomeRestoreEvidence {
+                kind: crate::sandbox::SandboxHomeRestoreEvidenceKind::Gone,
+                observed_at: NOW.into(),
+                observed_storage_generation: None,
+            },
+            replace_existing_home: None,
+            receipt,
+        }));
+        let agent = test_agent("agt_revive_restore_pin", AgentStatus::Paused);
+        let fixture = seed_fixture(current, vec![agent]).await;
+        let mutation = reopen_mutation(&fixture.current, &fixture.agents);
+        assert_eq!(
+            mutation.sandbox.lifecycle.home_restore,
+            fixture.current.lifecycle.home_restore
+        );
+        let agents = fixture
+            .agents
+            .iter()
+            .map(|agent| (agent.clone(), agent.conversation.last_seq))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            validate_lifecycle_mutation(&fixture.current, &agents, &mutation),
+            Ok(()),
+        );
+        if blocked {
+            assert_rejected_atomically(&fixture, mutation).await;
+        } else {
+            fixture
+                .store
+                .commit_sandbox_lifecycle(mutation.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                fixture
+                    .store
+                    .get_sandbox(&fixture.current.id)
+                    .await
+                    .unwrap(),
+                Some(mutation.sandbox),
+            );
         }
     }
 }

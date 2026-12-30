@@ -924,6 +924,7 @@ items = [
     "fenced_timeout::revive_rules::revive_rollback_claim",
     "fenced_timeout::revive_rules::revive_rollback_lookup",
     "fenced_timeout::revive_rules::revive_rollback_publication",
+    "fenced_timeout::revive_rules::revive_restore_pin",
     "fenced_timeout::revive_rules::ReviveRollbackBinding",
     "fenced_timeout::revive_rules::ReviveRollbackBinding::runtime_id",
     "fenced_timeout::revive_rules::ReviveRollbackBinding::image",

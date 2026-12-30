@@ -12,6 +12,7 @@ use cma_operation_runner::{
     },
     receiver::receiver_operation_expiry,
 };
+use cma_sandbox_domain::home_restore_custody::revive_restore_pin;
 
 #[async_trait]
 impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
@@ -355,13 +356,24 @@ impl InMemorySandboxStore {
             super::transactions::pause_parking::record_admission(&mut candidate, &id, agents)?;
         }
         if let Some(publication) = publication {
-            if let ForwardPublication::Pause = publication {
-                candidate.pause_parking.remove(&id);
-                candidate.pause_authority.remove(&id);
-            }
             let lease = current
                 .in_flight_operation()
                 .ok_or(SandboxStoreError::Conflict)?;
+            match publication {
+                ForwardPublication::Pause => {
+                    candidate.pause_parking.remove(&id);
+                    candidate.pause_authority.remove(&id);
+                }
+                ForwardPublication::Revive => {
+                    let restore =
+                        current.lifecycle.home_restore.as_ref().map(|restore| {
+                            (restore.operation_id.as_str(), restore.receipt.is_some())
+                        });
+                    if revive_restore_pin(restore, &lease.op_id) {
+                        return Err(SandboxStoreError::Conflict);
+                    }
+                }
+            }
             // The event time can predate publication. Sample custody while
             // the mutex still protects the candidate swap.
             if !lifecycle_lease_is_current(lease.observe())? {
