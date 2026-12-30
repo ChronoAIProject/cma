@@ -122,6 +122,7 @@ pub(crate) open spec fn artifact_service_scope<'a>(
         )
 }
 
+#[verifier::prophetic]
 pub(crate) open spec fn artifact_service_prefix<'a, E, F: Fn(usize) -> Result<(), E>>(
     rows: Seq<(&'a str, ArtifactBindingView<'a>)>, cursor: Option<&'a str>,
     requested: ArtifactBindingView<'_>, validate: F, end: int,
@@ -131,6 +132,7 @@ pub(crate) open spec fn artifact_service_prefix<'a, E, F: Fn(usize) -> Result<()
         && artifact_service_scope(rows, cursor, requested, i)
 }
 
+#[verifier::prophetic]
 pub(crate) open spec fn artifact_service_page_result<'a, E, F: Fn(usize) -> Result<(), E>>(
     rows: Seq<(&'a str, ArtifactBindingView<'a>)>, limit: usize, cursor: Option<&'a str>,
     requested: ArtifactBindingView<'_>, validate: F,
