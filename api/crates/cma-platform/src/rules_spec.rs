@@ -1136,8 +1136,11 @@ pub open spec fn retained_profile_field_rule(
         && row->Some_0@ == canonical@ && record->Some_0@ == canonical@)
 }
 
-pub open spec fn retained_profile_nonempty_id(id: Option<&str>) -> Option<Seq<char>> {
-    if id is Some && id->Some_0@ != ""@ { Some(id->Some_0@) } else { None }
+pub open spec fn retained_profile_id_or_blank(id: Option<&str>) -> Seq<char> {
+    match id {
+        Some(value) => value@,
+        None => ""@,
+    }
 }
 
 pub open spec fn retained_profile_record_rule(
@@ -1146,7 +1149,7 @@ pub open spec fn retained_profile_record_rule(
 ) -> bool {
     allowed == (!has_draft && !has_fork && recorded_retired_at is Some
         && recorded_retired_at->Some_0@ == retired_at@
-        && retained_profile_nonempty_id(row_id) == retained_profile_nonempty_id(record_id))
+        && retained_profile_id_or_blank(row_id) == retained_profile_id_or_blank(record_id))
 }
 
 pub open spec fn profile_revision_row_rule(

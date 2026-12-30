@@ -2081,11 +2081,17 @@ pub fn retained_profile_kind(
         reveal_strlit("workspace");
         reveal_strlit("sandbox");
     }
-    match kind {
-        Some(kind) if kind == "agent" => Some(RetainedProfileKind::Agent),
-        Some(kind) if kind == "workspace" => Some(RetainedProfileKind::Workspace),
-        Some(kind) if kind == "sandbox" => Some(RetainedProfileKind::Sandbox),
-        _ => None,
+    let Some(kind) = kind else {
+        return None;
+    };
+    if kind == "agent" {
+        Some(RetainedProfileKind::Agent)
+    } else if kind == "workspace" {
+        Some(RetainedProfileKind::Workspace)
+    } else if kind == "sandbox" {
+        Some(RetainedProfileKind::Sandbox)
+    } else {
+        None
     }
 }
 
@@ -2114,20 +2120,7 @@ pub fn retained_profile_record_allowed(
     if has_draft || has_fork || !matches!(recorded_retired_at, Some(stamp) if stamp == retired_at) {
         return false;
     }
-    proof! { reveal_strlit(""); }
-    let row_id = match row_id {
-        Some(id) if id != "" => Some(id),
-        _ => None,
-    };
-    let record_id = match record_id {
-        Some(id) if id != "" => Some(id),
-        _ => None,
-    };
-    match (row_id, record_id) {
-        (Some(row), Some(record)) => row == record,
-        (None, None) => true,
-        _ => false,
-    }
+    row_id.unwrap_or("") == record_id.unwrap_or("")
 }
 
 /// An immutable revision has matching query mirrors and the digest of its decoded content.
