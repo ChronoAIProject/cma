@@ -1375,30 +1375,51 @@ pub fn resolve_membership<T, E>(
     }
 }
 
+/// Membership is evidence for one organization and one exact credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == evidence_matches(evidence, organization, credential)))]
+pub fn matches_membership_identity(
+    evidence: (&SubjectId, &CredentialContext),
+    organization: &SubjectId,
+    credential: &CredentialContext,
+) -> bool {
+    same_subject(evidence.0, organization) && same_membership_credential(evidence.1, credential)
+}
+
 // Rule — Identify the first matching membership and determine whether it is unique.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => requires membership_observations(count, matches), ensures membership_match_result(count, matches, out)))]
-pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option<(usize, bool)> {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_match_result(evidence@, organization, credential, out)))]
+pub fn membership_match(
+    evidence: &[(&SubjectId, &CredentialContext)],
+    organization: &SubjectId,
+    credential: &CredentialContext,
+) -> Option<(usize, bool)> {
     let mut first = None;
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= count,
-            membership_observations(count, matches),
-            first_membership(matches, index, first),
-            match_count_unique(matches, index, first),
-        decreases count - index
+            index <= evidence@.len(),
+            first_membership(evidence@, organization, credential, index as int, first),
+            match_count_unique(evidence@, organization, credential, index as int, first),
+        decreases evidence.len() - index
     ))]
-    while index < count {
-        if matches(index) {
+    while index < evidence.len() {
+        if matches_membership_identity(evidence[index], organization, credential) {
             if let Some(earlier) = first {
+                proof! {
+                    assert(evidence_matches(evidence@[index as int], organization, credential));
+                    assert(first_membership(
+                        evidence@, organization, credential, evidence@.len() as int, Some(earlier),
+                    ));
+                    assert(!match_count_unique(
+                        evidence@, organization, credential, evidence@.len() as int, Some(earlier),
+                    ));
+                }
                 return Some((earlier, false));
             }
             first = Some(index);
         }
         index += 1;
     }
-    let index = first?;
-    Some((index, true))
+    Some((first?, true))
 }
 
 // Rule — Only a request-bound read constrains principal validation to an

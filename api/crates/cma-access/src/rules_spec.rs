@@ -788,33 +788,54 @@ pub open spec fn membership_observations<F: Fn(usize) -> bool>(count: usize, mat
         ==> !matches.ensures((i,), true)
 }
 
-#[verifier::prophetic]
-pub open spec fn first_membership<F: Fn(usize) -> bool>(
-    matches: F, limit: usize, first: Option<usize>,
+pub open spec fn evidence_matches(
+    evidence: (&SubjectId, &CredentialContext),
+    organization: &SubjectId,
+    credential: &CredentialContext,
+) -> bool {
+    evidence.0.0@ == organization.0@ && membership_credential_result(evidence.1, credential, true)
+}
+
+pub open spec fn first_membership(
+    evidence: Seq<(&SubjectId, &CredentialContext)>,
+    organization: &SubjectId,
+    credential: &CredentialContext,
+    limit: int,
+    first: Option<usize>,
 ) -> bool {
     match first {
-        None => forall |i: usize| i < limit && #[trigger] matches.ensures((i,), true) ==> false,
-        Some(index) => index < limit && matches.ensures((index,), true)
-            && forall |i: usize| i < index && #[trigger] matches.ensures((i,), true) ==> false,
+        None => forall |i: int| 0 <= i < limit
+            ==> !evidence_matches(#[trigger] evidence[i], organization, credential),
+        Some(index) => index < limit && evidence_matches(evidence[index as int], organization, credential)
+            && forall |i: int| 0 <= i < index
+                ==> !evidence_matches(#[trigger] evidence[i], organization, credential),
     }
 }
 
-#[verifier::prophetic]
-pub open spec fn match_count_unique<F: Fn(usize) -> bool>(
-    matches: F, limit: usize, first: Option<usize>,
+pub open spec fn match_count_unique(
+    evidence: Seq<(&SubjectId, &CredentialContext)>,
+    organization: &SubjectId,
+    credential: &CredentialContext,
+    limit: int,
+    first: Option<usize>,
 ) -> bool {
-    forall |i: usize| i < limit && #[trigger] matches.ensures((i,), true) ==> first == Some(i)
+    forall |i: int| 0 <= i < limit && evidence_matches(#[trigger] evidence[i], organization, credential)
+        ==> first is Some && first->Some_0 == i
 }
 
-#[verifier::prophetic]
-pub open spec fn membership_match_result<F: Fn(usize) -> bool>(
-    count: usize, matches: F, out: Option<(usize, bool)>,
+pub open spec fn membership_match_result(
+    evidence: Seq<(&SubjectId, &CredentialContext)>,
+    organization: &SubjectId,
+    credential: &CredentialContext,
+    out: Option<(usize, bool)>,
 ) -> bool {
     match out {
-        None => first_membership(matches, count, None),
+        None => first_membership(evidence, organization, credential, evidence.len() as int, None),
         Some((index, unique)) => {
-            &&& first_membership(matches, count, Some(index))
-            &&& (unique <==> match_count_unique(matches, count, Some(index)))
+            &&& first_membership(evidence, organization, credential, evidence.len() as int, Some(index))
+            &&& (unique <==> match_count_unique(
+                evidence, organization, credential, evidence.len() as int, Some(index),
+            ))
         },
     }
 }

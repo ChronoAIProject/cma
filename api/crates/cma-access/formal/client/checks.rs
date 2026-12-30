@@ -387,37 +387,44 @@ pub fn check_shared_capabilities() {
     assert(view.view_details && !view.interact && !view.manage_sandbox);
 }
 
-pub fn check_membership_match_result() {
-    let matches_two = |index: usize| -> (out: bool)
-        ensures out == (index == 1 || index == 4)
-    { index == 1 || index == 4 };
-    assert(matches_two.ensures((1usize,), true));
-    assert(matches_two.ensures((4usize,), true));
-    assert(!matches_two.ensures((0usize,), true));
-    let duplicates = membership_match(5, matches_two);
-    if let Some((index, _)) = duplicates {
-        assert(matches_two.ensures((index,), true));
-    }
-    assert(duplicates == Some((1, false))); // checks membership_match_result with check_membership_match_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
-    let matches_last = |index: usize| -> (out: bool)
-        ensures out == (index == 2)
-    { index == 2 };
-    assert(matches_last.ensures((2usize,), true));
-    let unique = membership_match(3, matches_last);
-    assert(unique == Some((2, true))) by {
-        match unique {
-            None => assert(matches_last.ensures((2usize,), true)),
-            Some((index, _)) => {
-                assert(matches_last.ensures((index,), true));
-                assert(match_count_unique(matches_last, 3, Some(2usize)));
-            }
-        }
+pub fn check_membership_identity(credential: &CredentialContext, org: &SubjectId) {
+    proof { reveal_strlit("north"); reveal_strlit("south"); }
+    let requested = SubjectId("north".to_string());
+    let foreign = SubjectId("south".to_string());
+    let wrong = matches_membership_identity((&foreign, credential), &requested, credential);
+    assert(!wrong); // checks evidence_matches with check_membership_identity in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let right = matches_membership_identity((&requested, credential), &requested, credential);
+    assert(right);
+    let both = matches_membership_identity((org, credential), &requested, credential);
+    assert(both <==> org.0@ == "north"@);
+}
+
+pub fn check_membership_match_result(credential: &CredentialContext) {
+    proof { reveal_strlit("north"); reveal_strlit("south"); reveal_strlit("other-key"); }
+    let requested = SubjectId("north".to_string());
+    let foreign_org = SubjectId("south".to_string());
+    let foreign_credential = CredentialContext {
+        issuer: credential.issuer.as_str().to_string(),
+        subject: SubjectId(credential.subject.as_str().to_string()),
+        credential_id: "other-key".to_string(),
     };
-    let matches_past_end = |index: usize| -> (out: bool)
-        ensures out == (index == 3)
-    { index == 3 };
-    let absent = membership_match(3, matches_past_end);
+    let foreign: &[(&SubjectId, &CredentialContext)] = &[(&foreign_org, credential)];
+    assert(foreign@ =~= seq![(&foreign_org, credential)]);
+    let absent = membership_match(foreign, &requested, credential);
     assert(absent is None);
+    let mixed: &[(&SubjectId, &CredentialContext)] =
+        &[(&foreign_org, credential), (&requested, credential), (&requested, credential)];
+    assert(mixed@ =~= seq![(&foreign_org, credential), (&requested, credential), (&requested, credential)]);
+    let duplicates = membership_match(mixed, &requested, credential);
+    assert(duplicates == Some((1, false))); // checks membership_match_result with check_membership_match_result in authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+    let single: &[(&SubjectId, &CredentialContext)] = &[(&requested, credential)];
+    assert(single@ =~= seq![(&requested, credential)]);
+    let unique = membership_match(single, &requested, credential);
+    assert(unique == Some((0, true)));
+    let different_credential: &[(&SubjectId, &CredentialContext)] = &[(&requested, &foreign_credential)];
+    assert(different_credential@ =~= seq![(&requested, &foreign_credential)]);
+    let wrong_credential = membership_match(different_credential, &requested, credential);
+    assert(credential.credential_id@ != "other-key"@ ==> wrong_credential is None);
 }
 
 pub fn check_selected_membership_result() {
@@ -604,6 +611,15 @@ pub fn check_membership_expiry_rule(
     }
     let named = SubjectId("a".to_string());
     let blank = SubjectId(" ".to_string());
+    proof {
+        assert(named.0@ =~= seq!['a']);
+        assert(blank.0@ =~= seq![' ']);
+        assert(named.0@[0] == 'a');
+        assert(exists |i: int| 0 <= i < named.0@.len()
+            && !(#[trigger] named.0@[i]).is_whitespace()) by { let i = 0int; }
+        assert forall |i: int| 0 <= i < blank.0@.len()
+            implies (#[trigger] blank.0@[i]).is_whitespace() by { assert(i == 0); }
+    }
     let credential_cap = membership_expiry(&named, 0, Some((60, 11u32)), (30, 22u32));
     let observation_cap = membership_expiry(&named, 0, Some((60, 11u32)), (80, 22u32));
     let tied = membership_expiry(&named, 0, Some((60, 11u32)), (60, 22u32));
@@ -735,6 +751,18 @@ pub fn check_current_membership(credential: &CredentialContext, organization: &S
         exists |i: int| 0 <= i < organization.0@.len()
             && !#[trigger] organization.0@[i].is_whitespace(),
 {
+    proof {
+        let facts = MembershipFreshness {
+            monotonic_live: true, retained: credential, requested: credential, organization,
+            observed: -1, expires: 9, now: 8,
+        };
+        assert(credential.issuer@ == credential.issuer@);
+        assert(credential.subject.0@ == credential.subject.0@);
+        assert(credential.credential_id@ == credential.credential_id@);
+        assert(facts.organization == organization);
+        assert(exists |i: int| 0 <= i < facts.organization.0@.len()
+            && !(#[trigger] facts.organization.0@[i]).is_whitespace());
+    }
     let at_cap = membership_current(MembershipFreshness {
         monotonic_live: true, retained: credential, requested: credential, organization,
         observed: -1, expires: 9, now: 8,

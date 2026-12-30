@@ -400,20 +400,20 @@ fn earliest_clock_deadline(retained: Option<SystemTime>, supplied: SystemTime) -
     )
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
     purpose: AccessPurpose,
     now: SystemTime,
 ) -> Result<Option<&'a super::OrganizationMembership>, AccessError> {
-    let matches = |index: usize| {
-        let evidence = &context.memberships[index];
-        rules::same_subject(&evidence.organization, organization)
-            && rules::same_membership_credential(&evidence.credential, &context.credential)
-    };
-    let candidate =
-        rules::membership_match(context.memberships.len(), matches).map(|(index, single)| {
+    let observations: Vec<_> = context
+        .memberships
+        .iter()
+        .map(|evidence| (&evidence.organization, &evidence.credential))
+        .collect();
+    let candidate = rules::membership_match(&observations, organization, &context.credential)
+        .map(|(index, single)| {
             let evidence = &context.memberships[index];
             rules::MatchedMembership {
                 evidence,
