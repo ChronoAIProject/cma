@@ -4,6 +4,48 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("renewal_diagnostics_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalLogEvent<'a> {
+    Completed(Option<&'a str>),
+    Dropped { finished: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenewalLogPlan<'a> {
+    pub timing: Option<&'a str>,
+    pub warning: Option<&'a str>,
+}
+
+/// Rule — Record timing at completion. Warn only for a named failure or an unfinished drop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_log_plan_result(event, result)))]
+pub fn renewal_log_plan(event: RenewalLogEvent<'_>) -> RenewalLogPlan<'_> {
+    match event {
+        RenewalLogEvent::Completed(Some(reason)) => RenewalLogPlan {
+            timing: Some(reason),
+            warning: Some(reason),
+        },
+        RenewalLogEvent::Completed(None) => RenewalLogPlan {
+            timing: Some("completed"),
+            warning: None,
+        },
+        RenewalLogEvent::Dropped { finished: false } => RenewalLogPlan {
+            timing: Some("caller_cancelled"),
+            warning: Some("caller_cancelled"),
+        },
+        RenewalLogEvent::Dropped { finished: true } => RenewalLogPlan {
+            timing: None,
+            warning: None,
+        },
+    }
+}
+
 pub struct RenewalDiagnostic<'a> {
     token: &'a OwnershipToken,
     batch: Option<&'a [OwnershipToken]>,
@@ -101,10 +143,19 @@ impl<'a> RenewalDiagnostic<'a> {
         });
     }
 
+    // formal: blocked — Mark the attempt finished, then emit the timing and warning from renewal_log_plan through metrics and tracing. | lifecycle_transition::renewal_diagnostics_keep_completion_and_drop_distinct
     pub fn finish(&mut self, outcome: Option<&'static str>) {
         self.finished = true;
-        self.emit_timing(outcome.unwrap_or("completed"));
-        if let Some(outcome) = outcome {
+        let plan = renewal_log_plan(RenewalLogEvent::Completed(outcome));
+        self.emit_plan(plan);
+    }
+
+    // formal: blocked — Apply the renewal_log_plan fields in order to the Tokio clock and tracing. | lifecycle_transition::renewal_diagnostics_keep_completion_and_drop_distinct
+    fn emit_plan(&self, plan: RenewalLogPlan<'static>) {
+        if let Some(outcome) = plan.timing {
+            self.emit_timing(outcome);
+        }
+        if let Some(outcome) = plan.warning {
             self.emit(outcome);
         }
     }
@@ -180,11 +231,12 @@ fn agent_hash(token: &OwnershipToken) -> String {
 }
 
 impl Drop for RenewalDiagnostic<'_> {
+    // formal: blocked — Apply the renewal_log_plan for drop through metrics and tracing. | lifecycle_transition::renewal_diagnostics_keep_completion_and_drop_distinct
     fn drop(&mut self) {
-        if !self.finished {
-            self.emit_timing("caller_cancelled");
-            self.emit("caller_cancelled");
-        }
+        let plan = renewal_log_plan(RenewalLogEvent::Dropped {
+            finished: self.finished,
+        });
+        self.emit_plan(plan);
     }
 }
 

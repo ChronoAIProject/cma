@@ -4,6 +4,9 @@ use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
     heartbeat_cancelled, heartbeat_outcome,
 };
+use cma_operation_runner::agent_ownership::renewal_diagnostics::{
+    renewal_log_plan, RenewalLogEvent,
+};
 use cma_operation_runner::agent_ownership::HeartbeatError;
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{
@@ -221,4 +224,26 @@ fn heartbeat_diagnostics_preserve_original_outcomes() {
         Deadline.into_ownership_error(),
         Unavailable("ownership operation exceeded its deadline".into()),
     );
+}
+
+#[test]
+fn renewal_diagnostics_keep_completion_and_drop_distinct() {
+    use RenewalLogEvent::{Completed, Dropped};
+    for (event, timing, warning) in [
+        (Completed(None), Some("completed"), None),
+        (
+            Completed(Some("transaction_deadline")),
+            Some("transaction_deadline"),
+            Some("transaction_deadline"),
+        ),
+        (Dropped { finished: true }, None, None),
+        (
+            Dropped { finished: false },
+            Some("caller_cancelled"),
+            Some("caller_cancelled"),
+        ),
+    ] {
+        let plan = renewal_log_plan(event);
+        assert_eq!((plan.timing, plan.warning), (timing, warning));
+    }
 }

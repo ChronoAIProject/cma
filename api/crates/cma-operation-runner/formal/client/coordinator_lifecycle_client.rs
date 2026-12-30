@@ -1,3 +1,4 @@
+use cma_operation_runner::agent_ownership::renewal_diagnostics::{renewal_log_plan, RenewalLogEvent};
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
     heartbeat_cancelled, heartbeat_outcome,
 };
@@ -55,6 +56,19 @@ pub fn check_heartbeat_cancelled() {
     assert(complete is None); // checks heartbeat_cancelled_result with check_heartbeat_cancelled in lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
     let cancelled = heartbeat_cancelled(false);
     assert(cancelled is Some && cancelled->Some_0@ == "caller_cancelled"@);
+}
+
+pub fn check_renewal_log_plan(reason: &str) {
+    let completed = renewal_log_plan(RenewalLogEvent::Completed(None));
+    assert(completed.warning is None); // checks renewal_log_plan_result with check_renewal_log_plan in lifecycle_transition::renewal_diagnostics_keep_completion_and_drop_distinct
+    assert(completed.timing is Some && completed.timing->Some_0@ == "completed"@);
+    let failed = renewal_log_plan(RenewalLogEvent::Completed(Some(reason)));
+    assert(failed.timing == Some(reason) && failed.warning == Some(reason));
+    let dropped = renewal_log_plan(RenewalLogEvent::Dropped { finished: false });
+    assert(dropped.timing is Some && dropped.timing->Some_0@ == "caller_cancelled"@);
+    assert(dropped.warning == dropped.timing);
+    let reported = renewal_log_plan(RenewalLogEvent::Dropped { finished: true });
+    assert(reported.timing is None && reported.warning is None);
 }
 
 }
