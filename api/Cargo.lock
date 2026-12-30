@@ -1142,6 +1142,7 @@ dependencies = [
  "async-trait",
  "bson",
  "cma-kit-http",
+ "cma-sandbox-domain",
  "cma-types",
  "futures-util",
  "layer2-core",

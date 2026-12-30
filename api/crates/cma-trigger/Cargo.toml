@@ -13,6 +13,7 @@ path = "tests/boundary.rs"
 [dependencies]
 bson = "3"
 cma-kit-http = { path = "../cma-kit-http" }
+cma-sandbox-domain.workspace = true
 reqwest.workspace = true
 metrics.workspace = true
 uuid.workspace = true
@@ -88,10 +89,8 @@ items = [
     "rules::FirstMessageCommandEvidence::command",
     "rules::FirstMessageCommandEvidence::response",
     "rules::FirstMessageObservation",
-    "rules::FirstMessageObservation::text",
-    "rules::FirstMessageObservation::origin_key",
-    "rules::FirstMessageObservation::valid",
     "rules::FirstMessageObservation::record",
+    "rules::FirstMessageObservation::computed_digest",
     "rules::worker_message_binding_matches",
     "rules::worker_first_message",
     "rules::AgentCreationKind",

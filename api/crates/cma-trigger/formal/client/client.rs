@@ -1,3 +1,6 @@
+use cma_sandbox_domain::first_message_shape::{
+    first_message_format_matches, first_message_shape_matches, FirstMessageFormat, FirstMessageRecordView,
+};
 use cma_trigger::rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -846,17 +849,26 @@ pub fn check_launch_connection_text() {
 }
 
 pub fn check_worker_effect_result_id() {
-    let sandbox: &[u8] = &[b's',b'b',b'x',b'_',b'a'];
-    let workspace: &[u8] = &[b'w',b'k',b's',b'_',b'a'];
-    assert(sandbox@.subrange(0,4) =~= seq![b's',b'b',b'x',b'_']);
-    assert(workspace@.subrange(0,4) =~= seq![b'w',b'k',b's',b'_']);
-    assert(sandbox@.subrange(0,4)[0] != workspace@.subrange(0,4)[0]);
-    let crossed = worker_effect_result_id(WorkerEffectKind::CreateWorkspace, sandbox, false);
-    assert(!crossed); // checks effect_result_id_result with check_worker_effect_result_id in worker_effect_evidence_is_kind_and_owner_bound
-    let valid = worker_effect_result_id(WorkerEffectKind::CreateWorkspace, workspace, false);
+    proof {
+        reveal_strlit("agt_\u{7f}");
+        reveal_strlit("wks_a");
+        reveal_strlit("agt_");
+        vstd::string::is_ascii_spec_bytes("agt_\u{7f}");
+        vstd::string::is_ascii_spec_bytes("wks_a");
+        vstd::string::is_ascii_spec_bytes("agt_");
+        assert("agt_\u{7f}".spec_bytes() =~= seq![b'a', b'g', b't', b'_', 0x7fu8]);
+        assert("agt_\u{7f}"@[4] == '\u{7f}');
+        assert("wks_a".spec_bytes() =~= seq![b'w', b'k', b's', b'_', b'a']);
+        assert("agt_".spec_bytes() =~= seq![b'a', b'g', b't', b'_']);
+    }
+    let control = worker_effect_result_id(WorkerEffectKind::CreateAgent, "agt_\u{7f}");
+    assert(!control); // checks effect_result_id_result with check_worker_effect_result_id in worker_effect_evidence_is_kind_and_owner_bound
+    let valid = worker_effect_result_id(WorkerEffectKind::CreateWorkspace, "wks_a");
     assert(valid);
-    let invalid = worker_effect_result_id(WorkerEffectKind::CreateAgent, b"agt_", false);
-    assert(!invalid);
+    let crossed = worker_effect_result_id(WorkerEffectKind::CreateAgent, "wks_a");
+    assert(!crossed);
+    let bare = worker_effect_result_id(WorkerEffectKind::CreateAgent, "agt_");
+    assert(!bare);
 }
 
 pub fn check_worker_checkpoint_matches() {
@@ -1036,17 +1048,36 @@ pub fn check_worker_message_binding() {
     assert(exact);
 }
 
-pub fn check_worker_first_message() {
-    let foreign = FirstMessageObservation { text: "expected", origin_key: "foreign", valid: true, record: 7u8 };
-    let refused = worker_first_message(false, "expected", "key", Some(foreign), 9u8);
+pub fn check_worker_first_message(
+    exact: &FirstMessageRecordView<'_>, foreign: &FirstMessageRecordView<'_>, observed_digest: &str,
+)
+    requires
+        exact.text == "expected",
+        exact.origin_key == "key",
+        foreign.text == "expected",
+        foreign.origin_key == "foreign",
+        first_message_format_matches(FirstMessageFormat::Record(exact, Some(observed_digest)), true),
+        first_message_shape_matches(&exact.delivery, true),
+        first_message_format_matches(FirstMessageFormat::Record(foreign, Some(observed_digest)), true),
+        first_message_shape_matches(&foreign.delivery, true),
+{
+    let empty = worker_first_message(false, "", "key", None, 9u8);
+    assert(empty == Ok(()));
+    let missing = worker_first_message(false, "expected", "key", None, 9u8);
+    assert(missing == Err(9));
+    let crossed = FirstMessageObservation { record: foreign, computed_digest: Some(observed_digest) };
+    let refused = worker_first_message(false, "expected", "key", Some(crossed), 9u8);
     assert(refused == Err(9)); // checks worker_first_message_result with check_worker_first_message in worker_first_message_is_bound_to_origin_and_receipt
     assert("expected"@.len() > 0) by(compute);
-    let literal = FirstMessageObservation { text: "expected", origin_key: "key", valid: true, record: 7u8 };
-    let accepted = worker_first_message(false, "expected", "key", Some(literal), 9u8);
-    assert(accepted == Ok(Some(7)));
-    let erased = FirstMessageObservation { text: "historical", origin_key: "key", valid: true, record: 7u8 };
-    let retained = worker_first_message(true, "", "key", Some(erased), 9u8);
-    assert(retained == Ok(Some(7)));
+    let selected = FirstMessageObservation { record: exact, computed_digest: Some(observed_digest) };
+    let accepted = worker_first_message(false, "expected", "key", Some(selected), 9u8);
+    assert(accepted == Ok(()));
+    let historical = FirstMessageObservation { record: exact, computed_digest: Some(observed_digest) };
+    let retained = worker_first_message(true, "", "key", Some(historical), 9u8);
+    assert(retained == Ok(()));
+    let no_digest = FirstMessageObservation { record: exact, computed_digest: None };
+    let invalid = worker_first_message(true, "", "key", Some(no_digest), 9u8);
+    assert(invalid == Err(9));
 }
 
 

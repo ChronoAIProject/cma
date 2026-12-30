@@ -1684,6 +1684,7 @@ items = [
     "sandbox::FirstMessageRecord::text",
     "sandbox::FirstMessageRecord::turn_sequence",
     "sandbox::FirstMessageRecord::validate",
+    "sandbox::FirstMessageRecord::validation_evidence",
     "sandbox::FirstMessageRecord::write_confirmed_at",
     "sandbox::FixedSandboxCredentialPrerequisite",
     "sandbox::FixedSandboxCredentialPrerequisite::Ready",

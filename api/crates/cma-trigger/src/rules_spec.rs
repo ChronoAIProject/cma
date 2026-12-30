@@ -1,3 +1,4 @@
+use cma_sandbox_domain::first_message_shape::{first_message_format_matches, first_message_shape_matches, FirstMessageFormat};
 use vstd::prelude::{proof, proof_decl};
 use vstd::string::StringSliceAdditionalSpecFns;
 nyxid_lemmas! {}
@@ -616,13 +617,22 @@ pub open spec fn launch_connection_text_result(service: (&[char], usize), intent
         && launch_text_has_nonblank(intent.0) && intent.1 <= 256)
 }
 
-pub open spec fn effect_result_id_result(kind: WorkerEffectKind, value: &[u8], has_controls: bool, result: bool) -> bool {
+pub open spec fn effect_id_control(c: char) -> bool {
+    (c as u32) < 32 || 127 <= (c as u32) < 160
+}
+
+pub open spec fn effect_result_id_result(kind: WorkerEffectKind, value: &str, result: bool) -> bool {
+    let bytes = value.spec_bytes();
     let prefix = match kind {
         WorkerEffectKind::CreateWorkspace => seq![b'w', b'k', b's', b'_'],
         WorkerEffectKind::CreateAgent => seq![b'a', b'g', b't', b'_'],
         _ => seq![b's', b'b', b'x', b'_'],
     };
-    result == (value@.len() > 4 && value@.len() <= 256 && !has_controls && value@.subrange(0, 4) =~= prefix)
+    let eligible = 4 < bytes.len() <= 256 && bytes.subrange(0, 4) =~= prefix;
+    let has_control = exists|i: int| 0 <= i < value@.len() && effect_id_control(#[trigger] value@[i]);
+    &&& result ==> eligible
+    &&& eligible && !has_control ==> result
+    &&& result ==> !has_control
 }
 
 pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, active: bool, capture: bool, result: bool) -> bool {
@@ -751,15 +761,19 @@ pub open spec fn worker_message_binding_result(expected: FirstMessageCommandEvid
     result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))
 }
 
-pub open spec fn worker_first_message_result<T,E>(erased: bool, prompt: &str, key: &str, observed: Option<FirstMessageObservation<T>>, refusal: E, result: Result<Option<T>,E>) -> bool {
-    let absent_allowed = observed is None && (erased || prompt@.len() == 0);
-    let retained = observed is Some && (observed->0).valid && (observed->0).origin_key@ == key@
-        && (erased || (prompt@.len() > 0 && (observed->0).text@ == prompt@));
-    &&& (result == Ok(None)) == absent_allowed
-    &&& (result == Err(refusal)) == (!absent_allowed && !retained)
-    &&& retained ==> result == Ok(Some((observed->0).record))
+pub open spec fn worker_first_message_result<E>(erased: bool, prompt: &str, key: &str,
+    observed: Option<FirstMessageObservation<'_>>, refusal: E, result: Result<(), E>,
+) -> bool {
+    let allowed = match observed {
+        None => erased || prompt@.len() == 0,
+        Some(evidence) => first_message_format_matches(FirstMessageFormat::Record(evidence.record, evidence.computed_digest), true)
+            && first_message_shape_matches(&evidence.record.delivery, true)
+            && evidence.record.origin_key@ == key@
+            && (erased || (prompt@.len() > 0 && evidence.record.text@ == prompt@)),
+    };
+    &&& (result == Ok(())) == allowed
+    &&& (result == Err(refusal)) == !allowed
 }
-
 
 pub open spec fn statistics_row_result(key: Option<&str>, counts: LaunchCounts, duplicate: bool, known: bool, result: Option<StatisticsRowRefusal>) -> bool {
     let eligible = counts.ready <= counts.launches;

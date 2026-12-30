@@ -14,6 +14,7 @@ pub mod command_parent;
 mod credential_prerequisite_error;
 mod error;
 mod execution_phase;
+pub mod first_message_shape;
 pub mod home_backup;
 pub mod lease;
 pub mod ownership;

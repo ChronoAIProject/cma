@@ -1,5 +1,10 @@
 //! Decisions over supplied Launch observations. Effects remain with the application service.
 
+use cma_sandbox_domain::first_message_shape::{
+    valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
+    FirstMessageRecordView,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -1825,9 +1830,10 @@ pub enum WorkerEffectKind {
 }
 
 // Rule — An effect receipt must have the resource prefix for its exact kind, a bounded nonempty suffix and no control scalars.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_result_id_result(kind, value, has_controls, r)))]
-pub fn worker_effect_result_id(kind: WorkerEffectKind, value: &[u8], has_controls: bool) -> bool {
-    if value.len() <= 4 || value.len() > 256 || has_controls {
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_result_id_result(kind, value, r)))]
+pub fn worker_effect_result_id(kind: WorkerEffectKind, value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() <= 4 || bytes.len() > 256 {
         return false;
     }
     let prefix = match kind {
@@ -1837,7 +1843,19 @@ pub fn worker_effect_result_id(kind: WorkerEffectKind, value: &[u8], has_control
         WorkerEffectKind::CreateWorkspace => [b'w', b'k', b's', b'_'],
         WorkerEffectKind::CreateAgent => [b'a', b'g', b't', b'_'],
     };
-    value[0] == prefix[0] && value[1] == prefix[1] && value[2] == prefix[2] && value[3] == prefix[3]
+    if bytes[0] != prefix[0]
+        || bytes[1] != prefix[1]
+        || bytes[2] != prefix[2]
+        || bytes[3] != prefix[3]
+    {
+        return false;
+    }
+
+    // UnicodeData.txt assigns C0, DEL and C1 to General Category Cc.
+    !value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == effect_id_control(c)))]
+        |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c),
+    )
 }
 
 // Rule — A child effect is deferred only by the exact active owner's Sandbox with a live checkpoint.
@@ -2187,30 +2205,33 @@ pub fn worker_message_binding_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct FirstMessageObservation<'a, T> {
-    pub text: &'a str,
-    pub origin_key: &'a str,
-    pub valid: bool,
-    pub record: T,
+pub struct FirstMessageObservation<'a> {
+    pub record: &'a FirstMessageRecordView<'a>,
+    pub computed_digest: Option<&'a str>,
 }
 
-// Rule — Published prompts require an exact usable record when nonempty. An erased publisher retains valid historical origin evidence without comparing deleted text.
+// Rule — A present record must have passed stored-record validation and carry
+// the exact origin and any still-retained prompt. Absence is allowed only when
+// the publisher erased the prompt or when the published prompt was empty.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_first_message_result(erased, prompt, key, observed, refusal, r)))]
-pub fn worker_first_message<T, E>(
+pub fn worker_first_message<E>(
     erased: bool,
     prompt: &str,
     key: &str,
-    observed: Option<FirstMessageObservation<'_, T>>,
+    observed: Option<FirstMessageObservation<'_>>,
     refusal: E,
-) -> Result<Option<T>, E> {
+) -> Result<(), E> {
     match observed {
-        None if erased || prompt.is_empty() => Ok(None),
+        None if erased || prompt.is_empty() => Ok(()),
         Some(value)
-            if value.valid
-                && value.origin_key == key
-                && (erased || (!prompt.is_empty() && value.text == prompt)) =>
+            if valid_first_message_format(FirstMessageFormat::Record(
+                value.record,
+                value.computed_digest,
+            )) && valid_first_message_shape(&value.record.delivery)
+                && value.record.origin_key == key
+                && (erased || (!prompt.is_empty() && value.record.text == prompt)) =>
         {
-            Ok(Some(value.record))
+            Ok(())
         }
         _ => Err(refusal),
     }

@@ -273,11 +273,7 @@ fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
         LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
         LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
     };
-    worker_effect_result_id(
-        effect,
-        value.as_bytes(),
-        value.chars().any(char::is_control),
-    )
+    worker_effect_result_id(effect, value)
 }
 
 // formal: no decision — Construct the fixed invalid durable effect refusal.
