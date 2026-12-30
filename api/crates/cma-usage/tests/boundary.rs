@@ -14,6 +14,7 @@ mod completeness_publication;
 #[cfg(feature = "reporting")]
 mod measured_usage;
 mod report_query_validation;
+mod report_authority;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules_spec.rs
++++ b/src/report_authority_rules_spec.rs
+@@ -39,3 +39,3 @@
+                 && view.retry_after_seconds == 0
+-                && (view.stale <==> (if at >= generated { at as int - generated as int } else { 0 }) >= freshness),
++                && (view.stale ==> (if at >= generated { at as int - generated as int } else { 0 }) >= freshness),
+         },

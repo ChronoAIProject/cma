@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules.rs
++++ b/src/report_authority_rules.rs
+@@ -82,3 +82,3 @@
+         JobStatus::Ready if !refresh => OnDemandJob::Reuse,
+-        JobStatus::Failed if !refresh => OnDemandJob::Unavailable,
++        JobStatus::Failed if !refresh => OnDemandJob::Start,
+         _ => OnDemandJob::Start,

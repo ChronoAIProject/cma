@@ -1,0 +1,7 @@
+--- a/src/report_authority_rules.rs
++++ b/src/report_authority_rules.rs
+@@ -112,3 +112,3 @@
+         stale: match generated_at {
+-            Some(completed) => at.saturating_sub(completed) >= freshness,
++            Some(completed) => at.saturating_sub(completed) > freshness,
+             None => false,
