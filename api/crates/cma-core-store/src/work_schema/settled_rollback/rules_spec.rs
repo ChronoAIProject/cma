@@ -61,8 +61,8 @@ verus! {
     ) -> bool {
         &&& (selected.is_some() <==> {
             &&& rollback == Some(true)
-            &&& request_id.is_some() && request_id.unwrap()@.len() > 0
-            &&& operation_id.is_some() && operation_id.unwrap()@.len() > 0
+            &&& request_id.is_some() && request_id.unwrap()@ != ""@
+            &&& operation_id.is_some() && operation_id.unwrap()@ != ""@
             &&& digest.is_some() && crate::rules::lower_hex_rule(digest.unwrap()@, true)
         })
         &&& (selected.is_some() ==> selected == operation_id)
@@ -83,5 +83,13 @@ verus! {
                 &&& (valid_fence && valid_digest ==> result == Ok(fence))
             },
         }
+    }
+
+    pub open spec fn settled_rollback_integer_width(
+        wide: Option<i64>, narrow: Option<i32>, integer: Option<i64>,
+    ) -> bool {
+        &&& (integer.is_some() <==> wide.is_some() || narrow.is_some())
+        &&& (wide.is_some() ==> integer == wide)
+        &&& (wide.is_none() && narrow.is_some() ==> integer.unwrap() as int == narrow.unwrap() as int)
     }
 }

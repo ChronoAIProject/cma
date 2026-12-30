@@ -9,8 +9,8 @@ pub mod finality;
 pub mod rules;
 use finality::{lease_confirms_rollback, sandbox_eligible, RollbackFinality};
 use rules::{
-    receipt_bounds, receipt_operation, receipt_runtime_matches, target_binding_matches,
-    unfinished_failed_request, RollbackReceiptRuntime, RollbackTarget,
+    receipt_bounds, receipt_integer, receipt_operation, receipt_runtime_matches,
+    target_binding_matches, unfinished_failed_request, RollbackReceiptRuntime, RollbackTarget,
 };
 
 // formal: core — Classify the persisted legacy rollback. | BSON Document and legacy Sandbox | Project the stored receipt into the request, identity and bounds rules and pass the retained custody to the finality rule. | work_schema::settled_rollback::finality::lease_confirms_rollback
@@ -118,11 +118,7 @@ fn bson_u64(document: &Document, key: &str) -> Option<u64> {
     unsigned_value(bson_i64(document, key)?)
 }
 
-// formal: no decision — Widen the driver's Int32 representation and carry the Int64 unchanged.
-fn bson_i64(document: &Document, key: &str) -> Option<i64> {
-    match document.get(key) {
-        Some(Bson::Int64(value)) => Some(*value),
-        Some(Bson::Int32(value)) => Some(i64::from(*value)),
-        _ => None,
-    }
+// formal: core — Decode either stored BSON integer width. | BSON Document | Supply the two typed projections of the same field. | work_schema::settled_rollback::rules::receipt_integer
+pub(super) fn bson_i64(document: &Document, key: &str) -> Option<i64> {
+    receipt_integer(document.get_i64(key).ok(), document.get_i32(key).ok())
 }

@@ -1,0 +1,5 @@
+--- a/src/work_schema/settled_rollback/rules_spec.rs
++++ b/src/work_schema/settled_rollback/rules_spec.rs
+@@ -93 +93 @@
+-        &&& (wide.is_none() && narrow.is_some() ==> integer.unwrap() as int == narrow.unwrap() as int)
++        &&& (wide.is_none() && narrow.is_some() ==> integer.is_some())

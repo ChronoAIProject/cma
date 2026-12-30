@@ -1,5 +1,5 @@
 use cma_core_store::work_schema::settled_rollback::rules::{
-    receipt_bounds, receipt_operation, receipt_runtime_matches, target_binding_matches,
+    receipt_bounds, receipt_integer, receipt_operation, receipt_runtime_matches, target_binding_matches,
     terminal_receipt_fence, unfinished_failed_request, ReceiptBounds, RollbackReceiptRuntime,
     RollbackTarget, TerminalReceipt, TerminalReceiptError,
 };
@@ -63,7 +63,8 @@ verus! {
         let unset = receipt_operation(None, Some("request"), Some("update-1"), Some(&lower));
         let empty = receipt_operation(Some(true), Some("request"), Some(""), Some(&lower));
         let malformed = receipt_operation(Some(true), Some("request"), Some("update-1"), Some(&upper));
-        assert(good == Some("update-1") && unset.is_none() && empty.is_none() && malformed.is_none()); // checks settled_rollback_receipt_marker with settled_rollback_client::check_receipt_marker in settled_rollback::rollback_receipt_requires_its_flag_and_stored_identity
+        assert(unset.is_none() && empty.is_none() && malformed.is_none());
+        assert(good == Some("update-1")); // checks settled_rollback_receipt_marker with settled_rollback_client::check_receipt_marker in settled_rollback::rollback_receipt_requires_its_flag_and_stored_identity
     }
 
     pub fn check_terminal_receipt() {
@@ -77,6 +78,18 @@ verus! {
         assert(absent == Ok(None) && malformed == Err(TerminalReceiptError::Document) && zero == Ok(Some(0)));
         let bad_fence = terminal_receipt_fence(TerminalReceipt::Fields { fence: Some(-1), digest: None });
         let bad_digest = terminal_receipt_fence(TerminalReceipt::Fields { fence: Some(1), digest: None });
-        assert(bad_fence == Err(TerminalReceiptError::Fence) && bad_digest == Err(TerminalReceiptError::Digest)); // checks settled_rollback_terminal_receipt with settled_rollback_client::check_terminal_receipt in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
+        assert(bad_digest == Err(TerminalReceiptError::Digest));
+        assert(bad_fence == Err(TerminalReceiptError::Fence)); // checks settled_rollback_terminal_receipt with settled_rollback_client::check_terminal_receipt in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
+    }
+
+    pub fn check_integer_width(legacy: i32) {
+        let widened = receipt_integer(None, Some(legacy));
+        assert(widened.is_some());
+        let negative = receipt_integer(None, Some(-7));
+        let wide = receipt_integer(Some(4_294_967_296), None);
+        let conflicting = receipt_integer(Some(9), Some(8));
+        let absent = receipt_integer(None, None);
+        assert(wide == Some(4_294_967_296) && conflicting == Some(9) && absent.is_none());
+        assert(negative == Some(-7)); // checks settled_rollback_integer_width with settled_rollback_client::check_integer_width in settled_rollback::terminal_receipt_keeps_bson_widths_and_refusal_order
     }
 }

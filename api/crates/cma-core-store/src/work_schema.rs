@@ -12,11 +12,7 @@ pub fn sandbox_terminal_receipt_fence(row: &Document) -> Result<Option<i64>, San
     let receipt = match row.get("op_terminal_result") {
         None | Some(Bson::Null) => TerminalReceipt::Absent,
         Some(Bson::Document(receipt)) => TerminalReceipt::Fields {
-            fence: match receipt.get("op_fence") {
-                Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
-                Some(Bson::Int64(fence)) => Some(*fence),
-                _ => None,
-            },
+            fence: settled_rollback::bson_i64(receipt, "op_fence"),
             digest: receipt.get_str("sha256").ok().map(str::as_bytes),
         },
         Some(_) => TerminalReceipt::Malformed,

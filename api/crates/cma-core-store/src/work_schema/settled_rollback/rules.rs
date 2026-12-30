@@ -145,3 +145,14 @@ pub fn terminal_receipt_fence(
         _ => Err(TerminalReceiptError::Digest),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(integer => ensures settled_rollback_integer_width(wide, narrow, integer)))]
+pub fn receipt_integer(wide: Option<i64>, narrow: Option<i32>) -> Option<i64> {
+    if wide.is_some() {
+        wide
+    } else if let Some(value) = narrow {
+        Some(value as i64)
+    } else {
+        None
+    }
+}

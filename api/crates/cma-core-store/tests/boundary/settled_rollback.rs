@@ -1,7 +1,8 @@
 use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 use cma_core_store::work_schema::settled_rollback::rules::{
-    receipt_bounds, receipt_operation, receipt_runtime_matches, target_binding_matches,
-    unfinished_failed_request, ReceiptBounds, RollbackReceiptRuntime, RollbackTarget,
+    receipt_bounds, receipt_integer, receipt_operation, receipt_runtime_matches,
+    target_binding_matches, unfinished_failed_request, ReceiptBounds, RollbackReceiptRuntime,
+    RollbackTarget,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, Document};
@@ -165,6 +166,13 @@ fn rollback_receipt_requires_its_flag_and_stored_identity() {
 
 #[test]
 fn terminal_receipt_keeps_bson_widths_and_refusal_order() {
+    assert_eq!(receipt_integer(None, Some(-7)), Some(-7));
+    assert_eq!(
+        receipt_integer(Some(4_294_967_296), None),
+        Some(4_294_967_296)
+    );
+    assert_eq!(receipt_integer(Some(9), Some(8)), Some(9));
+    assert_eq!(receipt_integer(None, None), None);
     assert_eq!(
         sandbox_terminal_receipt_fence(&Document::new()).unwrap(),
         None
