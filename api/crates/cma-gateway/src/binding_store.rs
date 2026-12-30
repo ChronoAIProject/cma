@@ -3,8 +3,10 @@ use crate::rules::binding_key_rules::{binding_conflict, unique_index};
 use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 
+mod commands;
 mod key_classification;
 
+pub use commands::{BindingCommandStore, FenceError};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,
 };

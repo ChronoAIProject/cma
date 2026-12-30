@@ -1,8 +1,19 @@
-use super::*;
-use layer2_core::sandbox::binding::BindingConversationAuthority;
-use mongodb::ClientSession;
+//! Retained binding and conversation fences inside the caller's command transaction.
+use super::require_unique_index;
+use crate::binding_documents::integer;
+use layer2_core::sandbox::{
+    agent_io::{AgentCommandEnvelope, CommandReservation},
+    binding::{
+        BindingConversation, BindingConversationAuthority, ConversationResetState, ProviderBinding,
+    },
+    store::SandboxStoreError,
+};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
-pub(in crate::store) enum FenceError {
+pub enum FenceError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -17,11 +28,36 @@ impl From<mongodb::error::Error> for FenceError {
     }
 }
 
-impl BindingCollections {
-    pub(in crate::store) async fn current_input(
+/// Binding records and startup index evidence for a caller-owned command transaction.
+pub struct BindingCommandStore<'a> {
+    records: &'a Collection<Document>,
+    conversations: &'a Collection<Document>,
+    associations_verified: bool,
+    schema_version: i64,
+}
+
+impl<'a> BindingCommandStore<'a> {
+    // formal: no decision — Keep the supplied collection, index evidence and schema version.
+    pub fn new(
+        records: &'a Collection<Document>,
+        conversations: &'a Collection<Document>,
+        associations_verified: bool,
+        schema_version: i64,
+    ) -> Self {
+        Self {
+            records,
+            conversations,
+            associations_verified,
+            schema_version,
+        }
+    }
+
+    // Proof open — Prove when the submitted command requires the retained reset check.
+    pub async fn current_input(
         &self,
-        request: &layer2_core::sandbox::agent_io::CommandReservation,
+        request: &CommandReservation,
         session: &mut ClientSession,
+        read_reset: fn(&Document) -> Result<ConversationResetState, SandboxStoreError>,
     ) -> Result<(), FenceError> {
         if request.envelope.continuation.is_some() {
             return Ok(());
@@ -36,21 +72,24 @@ impl BindingCollections {
                 .session(&mut *session)
                 .await?
                 .ok_or(SandboxStoreError::Conflict)?;
-            super::reset::read_state(&row)?.require_input(proof, event)?;
+            read_reset(&row)?.require_input(proof, event)?;
         }
         Ok(())
     }
 
     /// Requeue bookkeeping only: current binding/conversation must still own this command.
-    pub(in crate::store) async fn continuation_retry_proof(
+    // Proof open — Prove the authorization prefix and retained conversation binding as observed through the session.
+    pub async fn continuation_retry_proof(
         &self,
-        envelope: &layer2_core::sandbox::agent_io::AgentCommandEnvelope,
+        envelope: &AgentCommandEnvelope,
         session: &mut ClientSession,
+        read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
+        read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<Option<BindingConversationAuthority>, FenceError> {
         let Some(id) = envelope.authorization.authority_id.strip_prefix("binding:") else {
             return Ok(None);
         };
-        self.safety.require_associations()?;
+        require_unique_index(self.associations_verified)?;
         let Some(binding) = self
             .records
             .find_one(doc! {"_id":id})
@@ -72,13 +111,16 @@ impl BindingCollections {
         Ok(Some(proof))
     }
 
-    pub(in crate::store) async fn conversation_authority(
+    // Proof open — Prove the fence filter, matched-count refusal and same-session parent and child observations.
+    pub async fn conversation_authority(
         &self,
         proof: Option<&BindingConversationAuthority>,
         session: &mut ClientSession,
+        read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
+        read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<(), FenceError> {
         let Some(proof) = proof else { return Ok(()) };
-        self.safety.require_associations()?;
+        require_unique_index(self.associations_verified)?;
         // Conversation CAS, retirement and key replacement all write this
         // parent, making the observation serializable with the command effect.
         let result = self
@@ -86,7 +128,7 @@ impl BindingCollections {
             .update_one(
                 doc! { "_id": &proof.binding.binding_id,
                 "revision": integer(proof.binding.revision)?,
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+                "document_schema_version": self.schema_version },
                 doc! { "$inc": { "admission_fence": 1_i64 } },
             )
             .session(&mut *session)
@@ -114,37 +156,5 @@ impl BindingCollections {
             .ok_or(SandboxStoreError::Conflict)?;
         proof.require_current(&binding, &conversation)?;
         Ok(())
-    }
-}
-
-impl From<FenceError> for crate::store::agent_commands::ApplyError {
-    fn from(error: FenceError) -> Self {
-        use layer2_core::sandbox::agent_io::CommandLedgerError;
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(SandboxStoreError::Unavailable(_)) => {
-                Self::Domain(CommandLedgerError::Unavailable)
-            }
-            FenceError::Domain(SandboxStoreError::Corrupt(_)) => {
-                Self::Domain(CommandLedgerError::Corrupt)
-            }
-            FenceError::Domain(_) => Self::Domain(CommandLedgerError::Conflict),
-        }
-    }
-}
-impl From<FenceError> for crate::store::agent_conversation_store::ApplyError {
-    fn from(error: FenceError) -> Self {
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(error) => Self::Domain(error),
-        }
-    }
-}
-impl From<FenceError> for crate::store::sandbox_transactions::ApplyError {
-    fn from(error: FenceError) -> Self {
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(error) => Self::Domain(error),
-        }
     }
 }

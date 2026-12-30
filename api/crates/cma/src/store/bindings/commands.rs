@@ -1,0 +1,81 @@
+//! Bind Gateway command fences to the store's existing handles and transaction errors.
+use super::*;
+use cma_gateway::binding_store::{BindingCommandStore, FenceError};
+use layer2_core::sandbox::{
+    agent_io::{AgentCommandEnvelope, CommandReservation},
+    binding::BindingConversationAuthority,
+};
+use mongodb::ClientSession;
+
+impl BindingCollections {
+    fn command_fences(&self) -> BindingCommandStore<'_> {
+        BindingCommandStore::new(
+            &self.records,
+            &self.conversations,
+            self.safety.associations,
+            DOCUMENT_SCHEMA_VERSION,
+        )
+    }
+
+    pub(in crate::store) async fn current_input(
+        &self,
+        request: &CommandReservation,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        self.command_fences()
+            .current_input(request, session, reset::read_state)
+            .await
+    }
+
+    pub(in crate::store) async fn continuation_retry_proof(
+        &self,
+        envelope: &AgentCommandEnvelope,
+        session: &mut ClientSession,
+    ) -> Result<Option<BindingConversationAuthority>, FenceError> {
+        self.command_fences()
+            .continuation_retry_proof(envelope, session, read_binding, read_conversation)
+            .await
+    }
+
+    pub(in crate::store) async fn conversation_authority(
+        &self,
+        proof: Option<&BindingConversationAuthority>,
+        session: &mut ClientSession,
+    ) -> Result<(), FenceError> {
+        self.command_fences()
+            .conversation_authority(proof, session, read_binding, read_conversation)
+            .await
+    }
+}
+
+impl From<FenceError> for crate::store::agent_commands::ApplyError {
+    fn from(error: FenceError) -> Self {
+        use layer2_core::sandbox::agent_io::CommandLedgerError;
+        match error {
+            FenceError::Driver(error) => Self::Driver(error),
+            FenceError::Domain(SandboxStoreError::Unavailable(_)) => {
+                Self::Domain(CommandLedgerError::Unavailable)
+            }
+            FenceError::Domain(SandboxStoreError::Corrupt(_)) => {
+                Self::Domain(CommandLedgerError::Corrupt)
+            }
+            FenceError::Domain(_) => Self::Domain(CommandLedgerError::Conflict),
+        }
+    }
+}
+impl From<FenceError> for crate::store::agent_conversation_store::ApplyError {
+    fn from(error: FenceError) -> Self {
+        match error {
+            FenceError::Driver(error) => Self::Driver(error),
+            FenceError::Domain(error) => Self::Domain(error),
+        }
+    }
+}
+impl From<FenceError> for crate::store::sandbox_transactions::ApplyError {
+    fn from(error: FenceError) -> Self {
+        match error {
+            FenceError::Driver(error) => Self::Driver(error),
+            FenceError::Domain(error) => Self::Domain(error),
+        }
+    }
+}

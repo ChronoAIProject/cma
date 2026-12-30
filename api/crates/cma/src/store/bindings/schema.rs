@@ -9,7 +9,7 @@ pub(in crate::store) use indexes_v1::{indexes, COLLECTIONS, LEGACY_AGENT_INDEX};
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::store) struct BindingSafety {
     pub(super) keys: bool,
-    pub(super) associations: bool,
+    pub(in crate::store) associations: bool,
     pub(super) preparations: bool,
 }
 

@@ -45,6 +45,14 @@ items = [
     "binding_store::BindingKeyReader::contains",
     "binding_store::BindingKeyReader::find_live",
     "binding_store::BindingKeyReader::classify",
+    "binding_store::BindingCommandStore",
+    "binding_store::BindingCommandStore::new",
+    "binding_store::BindingCommandStore::current_input",
+    "binding_store::BindingCommandStore::continuation_retry_proof",
+    "binding_store::BindingCommandStore::conversation_authority",
+    "binding_store::FenceError",
+    "binding_store::FenceError::Domain",
+    "binding_store::FenceError::Driver",
 ]
 
 [[package.metadata.cma.does]]
