@@ -7,16 +7,14 @@ verus! {
 
 pub fn check_browser_login_identity(stored: &[u8; 32], supplied: &[u8; 32], owner: &str, subject: &str) {
     let matched = browser_login_identity_matches(stored, supplied, owner, subject);
-    let fixture = [1u8; 32];
-    let different = [2u8; 32];
-    let exact = browser_login_identity_matches(&fixture, &fixture, "owner", "owner");
-    let other_subject = browser_login_identity_matches(&fixture, &fixture, "owner", "other");
-    let other_digest = browser_login_identity_matches(&fixture, &different, "owner", "owner");
+    assert(matched ==> stored@ =~= supplied@ && owner@ =~= subject@);
+    let exact = browser_login_identity_matches(stored, stored, "owner", "owner");
+    let other_subject = browser_login_identity_matches(stored, stored, "owner", "other");
     proof {
         reveal_strlit("owner");
         reveal_strlit("other");
     }
-    assert((matched ==> stored@ == supplied@ && owner@ == subject@) && exact && !other_subject && !other_digest); // checks browser_login_identity_rule with check_browser_login_identity in sign_in_boundary::browser_login_requires_both_exact_identities
+    assert(exact && !other_subject); // checks browser_login_identity_rule with check_browser_login_identity in sign_in_boundary::browser_login_requires_both_exact_identities
 }
 
 pub fn check_browser_refresh_custody() {

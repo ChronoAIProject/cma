@@ -16,8 +16,8 @@ pub fn check_callback_code(error: Option<&str>, code: Option<&str>) {
         reveal_strlit(" a ");
         assert(" a "@[1] == 'a' && !'a'.is_whitespace());
     }
-    assert(declined is Cancelled && missing is Missing && blank is Missing
-        && (original matches CallbackCode::Exchange(code) && code@ == " a "@)); // checks login_callback_code_rule with check_callback_code in sign_in_boundary::callback_code_keeps_provider_error_priority_and_original_text
+    assert(declined is Cancelled && missing is Missing && blank is Missing // checks login_callback_code_rule with check_callback_code in sign_in_boundary::callback_code_keeps_provider_error_priority_and_original_text
+        && (original matches CallbackCode::Exchange(code) && code@ == " a "@));
 }
 
 }
