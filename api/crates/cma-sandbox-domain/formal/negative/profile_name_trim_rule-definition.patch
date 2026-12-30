@@ -1,0 +1,6 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -42,3 +42,2 @@
+     exists |start: int, end: int| #[trigger] profile_name_trim_at(value, result, start, end)
+-        && (start == end || (!value@[start].is_whitespace() && !value@[end - 1].is_whitespace()))
+ }

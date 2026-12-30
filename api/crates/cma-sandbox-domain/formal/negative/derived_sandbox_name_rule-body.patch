@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission.rs
++++ b/src/sandbox/service_admission.rs
+@@ -235,3 +235,3 @@
+     let trimmed = trim_profile_name(profile_name);
+-    sandbox_name_prefix(trimmed, MAX_SANDBOX_NAME_BYTES)
++    sandbox_name_prefix("", MAX_SANDBOX_NAME_BYTES)
+ }

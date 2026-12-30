@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::SubjectId;
 use crate::profiles::{content_digest, SandboxProfileSnapshot};
 
-pub use cma_sandbox_domain::sandbox::service_admission::SandboxAdmissionName;
+pub use cma_sandbox_domain::sandbox::service_admission::{allocated_sandbox_name, SandboxAdmissionName};
+use cma_sandbox_domain::sandbox::service_admission::valid_explicit_name;
 
 use super::SandboxStoreError;
 use crate::sandbox::{Sandbox, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxStatus};
@@ -107,7 +108,7 @@ impl SandboxAdmission {
             || self.sandbox.credential.service_scope.is_some()
             || self.sandbox.status != SandboxStatus::Provisioning
             || self.sandbox.name != self.name.value()
-            || !valid_requested_name(self.name.value())
+            || !valid_explicit_name(self.name.value())
         {
             return Err(SandboxStoreError::InvalidTransaction(
                 "sandbox admission requires a fresh aggregate and matching requested name",
@@ -197,7 +198,7 @@ impl SandboxAdmissionReplay {
         if id.trim().is_empty()
             || id.len() > 128
             || id.chars().any(char::is_control)
-            || !valid_requested_name(self.name.value())
+            || !valid_explicit_name(self.name.value())
             || !stored_name_matches(&self.name, &self.sandbox.name)
         {
             return Err(corrupt_replay("origin or requested name is invalid"));
@@ -224,22 +225,6 @@ pub fn valid_admission_fingerprint(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-pub fn allocated_sandbox_name(base: &str, number: u64) -> Option<String> {
-    if number == 0 || !valid_requested_name(base) {
-        return None;
-    }
-    if number == 1 {
-        return Some(base.to_string());
-    }
-    let suffix = format!("-{number}");
-    let maximum = 64_usize.saturating_sub(suffix.len());
-    let mut end = base.len().min(maximum);
-    while !base.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(format!("{}{}", &base[..end], suffix))
-}
-
 fn stored_name_matches(requested: &SandboxAdmissionName, stored: &str) -> bool {
     match requested {
         SandboxAdmissionName::Exact(name) => name == stored,
@@ -251,10 +236,6 @@ fn stored_name_matches(requested: &SandboxAdmissionName, stored: &str) -> bool {
             .and_then(|number| allocated_sandbox_name(base, number))
             .is_some_and(|expected| expected == stored),
     }
-}
-
-fn valid_requested_name(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 64 && !value.contains('\0')
 }
 
 fn corrupt_replay(detail: &str) -> SandboxStoreError {

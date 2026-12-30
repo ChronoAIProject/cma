@@ -4932,9 +4932,15 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Validate Sandbox names and derive the default requested name from its profile."
+text = "Validate explicit Sandbox names and derive profile defaults and numbered allocations."
 items = [
     "sandbox::service_admission",
+    "sandbox::service_admission::allocated_sandbox_name",
+    "sandbox::service_admission::append_allocation_decimal",
+    "sandbox::service_admission::derived_name",
+    "sandbox::service_admission::sandbox_name_prefix",
+    "sandbox::service_admission::trim_profile_name",
+    "sandbox::service_admission::valid_explicit_name",
     "sandbox::service_admission::exact_name",
     "sandbox::service_admission::requested_name",
     "sandbox::service_admission::InvalidSandboxName",

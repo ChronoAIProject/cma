@@ -306,3 +306,4 @@ mod retained_operation_recovery_client;
 mod restart_ready_client;
 
 mod title_log_projection_client;
+mod service_admission_client;
