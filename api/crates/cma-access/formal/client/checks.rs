@@ -26,7 +26,7 @@ pub fn check_snapshot_route(target: &ResourceTarget) {
 
 pub fn check_snapshot_row_bounds(receipt: bool) {
     let (fixed, _) = snapshot_row_bounds(receipt);
-    assert(fixed == if receipt { 7 } else { 6 });
+    assert(fixed == if receipt { 7usize } else { 6usize });
 
     let includes_receipt = snapshot_row_bounds(true);
     assert(includes_receipt == (7usize, 136usize)); // checks snapshot_row_limits with check_snapshot_row_bounds in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
