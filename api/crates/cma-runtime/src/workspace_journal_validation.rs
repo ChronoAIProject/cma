@@ -1,5 +1,7 @@
 use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, JournalOperation};
-use cma_runtime::enforcement;
+use cma_runtime::admission::{
+    receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand, SourceCommit,
+};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -153,60 +155,88 @@ fn receipt_is_absent_or(
     record.receipt.as_ref().is_none_or(validate)
 }
 
+// formal: blocked — Borrow source tags from Serde and compare Path with the native workspace root. | workspace_receipt_contract
 fn valid_workspace_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceReceipt,
     home: &Path,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.name == request.name
-        && Path::new(&receipt.path) == home.join(&request.name)
-        && valid_commit(&receipt.resolved_commit)
-        && match request.source {
-            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => {
-                receipt.source_commit.as_deref().is_some_and(valid_commit)
-            }
-            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot {
-                ref commit,
-                ..
-            } => receipt.source_commit.as_ref() == Some(commit),
-            _ => receipt.source_commit.is_none(),
+    use cma_runtime_wire::workspace::WorkspaceSource;
+    let source = match &request.source {
+        WorkspaceSource::RepositorySnapshot { .. } => SourceCommit::Snapshot,
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+            SourceCommit::Public(commit.as_bytes())
         }
+        _ => SourceCommit::Absent,
+    };
+    workspace_receipt(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        (receipt.name.as_bytes(), request.name.as_bytes()),
+        Path::new(&receipt.path) == home.join(&request.name),
+        receipt.resolved_commit.as_bytes(),
+        source,
+        receipt.source_commit.as_deref().map(str::as_bytes),
+    )
 }
 
+// formal: blocked — Project the Serde command vector into borrowed index, status and digest fields. | setup_receipts_contract
 fn valid_setup_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
     receipt: &cma_runtime_wire::workspace::SetupReceipt,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, receipt)| {
-            receipt.index == u32::try_from(index).unwrap_or(u32::MAX)
-                && receipt.exit_code == 0
-                && lower_sha256(&receipt.stdout_sha256)
-                && lower_sha256(&receipt.stderr_sha256)
+    let commands: Vec<_> = receipt
+        .commands
+        .iter()
+        .map(|row| SetupCommand {
+            index: row.index,
+            exit_code: row.exit_code,
+            stdout: row.stdout_sha256.as_bytes(),
+            stderr: row.stderr_sha256.as_bytes(),
         })
+        .collect();
+    setup_receipts(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        request.commands.len(),
+        &commands,
+    )
 }
 
+// formal: blocked — Borrow fields from Serde workspace removal types. | receipt_binding_contract
 fn valid_remove_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceRemoveReceipt,
 ) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-}
-
-fn valid_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && enforcement::lower_hex(value.as_bytes(), value.len())
-}
-
-pub(super) fn lower_sha256(value: &str) -> bool {
-    enforcement::lower_hex(value.as_bytes(), 64)
+    receipt_binding(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.workspace_id.as_bytes(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.workspace_id.as_bytes(),
+        ),
+        ReceiptEvidence::TargetOnly,
+    )
 }
 
 pub(crate) struct IndexedTrashEvidence {

@@ -1336,3 +1336,172 @@ fn journal_binding_contract() {
     assert_eq!(journal_binding(1, 1, Some(10), Some(11)), Some(Generation));
     assert_eq!(journal_binding(1, 1, Some(10), Some(10)), None);
 }
+
+#[test]
+fn worktree_binding_contract() {
+    use cma_runtime::admission::worktree_binding;
+    let a = &[b'a'; 64];
+    for base in [None, Some(true)] {
+        let check = |payload: &[u8], workspace, name, wire| {
+            worktree_binding(b"id", b"id", a, payload, (workspace, name), base, wire)
+        };
+        assert!(check(a, true, true, true));
+        assert!(!check(&[b'b'; 64], true, true, true));
+        assert!(!check(a, false, true, true));
+        assert!(!check(a, true, false, true));
+        assert!(!check(a, true, true, false));
+        assert!(!worktree_binding(
+            b"id",
+            b"op",
+            a,
+            a,
+            (true, true),
+            base,
+            true
+        ));
+    }
+    assert!(!worktree_binding(
+        b"id",
+        b"id",
+        a,
+        a,
+        (true, true),
+        Some(false),
+        true
+    ));
+}
+
+#[test]
+fn mutation_binding_contract() {
+    use cma_runtime::admission::{mutation_binding, AgentEvidence::*};
+    let a = &[b'a'; 64];
+    let b = &[b'b'; 64];
+    let check = |payload: &[u8], evidence| mutation_binding(b"id", a, payload, evidence);
+    for evidence in [
+        Close(true, true, true),
+        Remove(true, b"id", true),
+        Skill(b"id", a, true),
+    ] {
+        assert!(check(a, evidence));
+        assert!(!check(b, evidence));
+    }
+    assert!(check(b, Open(true, true, true, true)));
+    assert!(check(b, Create(true, b"id")));
+    assert!(!check(a, Skill(b"id", b, true)));
+    assert!(!check(a, Skill(b"op", a, true)));
+    assert!(!check(a, Remove(true, b"id", false)));
+    assert!(!check(a, Close(true, false, true)));
+}
+
+#[test]
+fn receipt_binding_contract() {
+    use cma_runtime::admission::{receipt_binding, ReceiptEvidence::*};
+    let key: (&[u8], &[u8], &[u8]) = (b"op", &[b'a'; 64], b"target");
+    let check = |e| receipt_binding(key, key, e);
+    assert!(check(TargetOnly));
+    assert!(!receipt_binding((b"id", key.1, key.2), key, TargetOnly));
+    assert!(!receipt_binding(
+        (key.0, &[b'b'; 64], key.2),
+        key,
+        TargetOnly
+    ));
+    assert!(!receipt_binding((key.0, key.1, b"other"), key, TargetOnly));
+    assert!(!check(AgentHome(false)));
+    assert!(!check(AgentOpen {
+        cwd: (b"a", b"a"),
+        home: (b"h", b"h"),
+        conversation: Some(b"")
+    }));
+    assert!(!check(Skill {
+        skill: (b"s", b"s"),
+        archive: (key.1, &[b'b'; 64])
+    }));
+    assert!(!check(WorktreeRemove(b"a", b"b")));
+    let add = |base, branch| {
+        check(WorktreeAdd {
+            name: (b"a", b"a"),
+            branch: (branch, b"cma/a"),
+            path_matches: true,
+            base,
+        })
+    };
+    assert!(add(&[b'f'; 40], b"cma/a"));
+    assert!(!add(&[b'F'; 40], b"cma/a"));
+    assert!(!add(&[b'f'; 64], b"cma/b"));
+}
+
+#[test]
+fn workspace_receipt_contract() {
+    use cma_runtime::admission::{workspace_receipt, SourceCommit::*};
+    let key: (&[u8], &[u8], &[u8]) = (b"id", b"hash", b"ws");
+    let commit = &[b'a'; 40];
+    let test = |kind, reported| {
+        workspace_receipt(key, key, (b"name", b"name"), true, commit, kind, reported)
+    };
+    assert!(test(Absent, None));
+    assert!(!test(Absent, Some(commit)));
+    assert!(!test(Snapshot, None));
+    assert!(test(Snapshot, Some(&[b'f'; 64])));
+    assert!(!test(Snapshot, Some(&[b'A'; 40])));
+    assert!(test(Public(commit), Some(commit)));
+    assert!(!test(Public(commit), Some(&[b'b'; 40])));
+    assert!(!workspace_receipt(
+        key,
+        key,
+        (b"x", b"y"),
+        true,
+        commit,
+        Absent,
+        None
+    ));
+    assert!(!workspace_receipt(
+        key,
+        key,
+        (b"x", b"x"),
+        false,
+        commit,
+        Absent,
+        None
+    ));
+}
+
+#[test]
+fn setup_receipts_contract() {
+    use cma_runtime::admission::{setup_receipts, SetupCommand};
+    let key: (&[u8], &[u8], &[u8]) = (b"id", b"hash", b"ws");
+    let first = SetupCommand {
+        index: 0,
+        exit_code: 0,
+        stdout: &[b'a'; 64],
+        stderr: &[b'f'; 64],
+    };
+    let second = SetupCommand { index: 1, ..first };
+    let check = |rows: &[SetupCommand]| setup_receipts(key, key, 2, rows);
+    assert!(setup_receipts(key, key, 0, &[]));
+    assert!(check(&[first, second]));
+    assert!(!check(&[first]));
+    assert!(!check(&[first, second, second]));
+    assert!(!check(&[second, first]));
+    assert!(!check(&[
+        first,
+        SetupCommand {
+            exit_code: 1,
+            ..second
+        }
+    ]));
+    assert!(!check(&[
+        first,
+        SetupCommand {
+            stdout: &[b'A'; 64],
+            ..second
+        }
+    ]));
+    assert!(!check(&[
+        first,
+        SetupCommand {
+            stderr: &[b'a'; 63],
+            ..second
+        }
+    ]));
+    assert!(!setup_receipts((key.0, key.1, b"other"), key, 0, &[]));
+}

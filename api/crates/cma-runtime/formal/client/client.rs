@@ -1062,4 +1062,79 @@ verus! {
         assert(validated.is_none() ==> version == supported && last == active);
         assert(version != supported ==> validated == Some(JournalMismatch::Version));
     }
+
+    pub fn check_worktree_binding(op: &[u8], expected: &[u8], wire: bool, base: Option<bool>) {
+        let a: &[u8] = &[97u8;64];
+        let b: &[u8] = &[98u8;64];
+        let changed = worktree_binding(op,op,a,b,(true,true),None,true);
+        assert(a@[0] == 97 && b@[0] == 98);
+        let bad = worktree_binding(b"add",b"add",a,b,(true,true),Some(true),true);
+        assert forall|i:int| bad && 0 <= i < a@.len() implies #[trigger] a@[i] == b@[i] by {
+            assert(a@[0+i] == b@[i]); // checks worktree_binding_rule as worktree_binding with check_worktree_binding in worktree_binding_contract
+        }
+        assert(!bad);
+        assert(!changed);
+        let ok = worktree_binding(b"remove",b"remove",a,a,(true,true),None,true);
+        assert(ok);
+        let accepted = worktree_binding(op,expected,a,a,(true,true),base,wire);
+        assert(accepted ==> wire && base != Some(false) && op@.len() == expected@.len());
+    }
+
+    pub fn check_mutation_binding(op: &[u8], req: &[u8], payload: &[u8], valid: bool) {
+        let a: &[u8] = &[97u8;64];
+        let b: &[u8] = &[98u8;64];
+        assert(a@[0] == 97 && b@[0] == 98);
+        let bad = mutation_binding(b"id",a,b,AgentEvidence::Close(true,true,true));
+        assert forall|i:int| bad && 0 <= i < b@.len() implies #[trigger] b@[i] == a@[i] by {
+            assert(b@[0+i] == a@[i]); // checks mutation_binding_rule as mutation_binding with check_mutation_binding in mutation_binding_contract
+        }
+        assert(!bad);
+        let open = mutation_binding(b"id",a,b,AgentEvidence::Open(true,true,true,true));
+        assert(open);
+        let skill = mutation_binding(op,req,payload,AgentEvidence::Skill(op,req,valid));
+        assert(skill ==> valid && payload@.len() == req@.len());
+    }
+
+    pub fn check_receipt_binding(op: &[u8], digest: &[u8], subject: &[u8], target: &[u8]) {
+        let a: &[u8] = &[97u8;64];
+        let b: &[u8] = &[98u8;64];
+        assert(a@[0] == 97 && b@[0] == 98);
+        let wrong = receipt_binding((b"id",a,b"user"),(b"id",b,b"user"),ReceiptEvidence::TargetOnly);
+        assert forall|i:int| wrong && 0 <= i < a@.len() implies #[trigger] a@[i] == b@[i] by {
+            assert(a@[0+i] == b@[i]); // checks receipt_binding_rule as receipt_binding with check_receipt_binding in receipt_binding_contract
+        }
+        assert(!wrong);
+        let same = receipt_binding((b"id",a,b"user"),(b"id",a,b"user"),ReceiptEvidence::AgentHome(true));
+        assert(same);
+        let ok = receipt_binding((op,digest,subject),(op,digest,target),ReceiptEvidence::TargetOnly);
+        assert(ok ==> subject@.len() == target@.len());
+        let unexpected = receipt_binding((op,digest,subject),(op,digest,subject),ReceiptEvidence::AgentOpen { cwd:(op,op),home:(op,op),conversation:Some(op) });
+        assert(!unexpected);
+    }
+
+    pub fn check_workspace_receipt(op: &[u8], req: &[u8], ws: &[u8], value: &[u8], path: bool) {
+        let key = (op,req,ws);
+        let good: &[u8] = &[97u8;40];
+        assert forall|i:int| 0 <= i < 40 implies #[trigger] good@[i] == 97 by {}
+        let missing = workspace_receipt((b"op",b"d",b"ws"),(b"op",b"d",b"ws"),(b"x",b"x"),true,good,SourceCommit::Snapshot,None);
+        assert(!missing); // checks workspace_receipt_rule as workspace_receipt with check_workspace_receipt in workspace_receipt_contract
+        let ok = workspace_receipt((b"op",b"d",b"ws"),(b"op",b"d",b"ws"),(b"x",b"x"),true,good,SourceCommit::Absent,None);
+        assert(ok);
+        let accepted = workspace_receipt(key,key,(ws,ws),path,value,SourceCommit::Absent,None);
+        assert(accepted ==> path && (value@.len() == 40 || value@.len() == 64));
+    }
+
+    pub fn check_setup_receipts(rows: &[SetupCommand], count: usize, op: &[u8], req: &[u8], ws: &[u8]) {
+        let digest: &[u8] = &[97u8;64];
+        assert forall|i:int| 0 <= i < 64 implies #[trigger] digest@[i] == 97 by {}
+        let bad: &[SetupCommand] = &[SetupCommand { index:0, exit_code:1, stdout:digest, stderr:digest }];
+        let failed = setup_receipts((b"id",b"h",b"ws"),(b"id",b"h",b"ws"),1,bad);
+        assert(!failed); // checks setup_receipts_rule as setup_receipts with check_setup_receipts in setup_receipts_contract
+        let good: &[SetupCommand] = &[SetupCommand { index:0, exit_code:0, stdout:digest, stderr:digest }];
+        let ok = setup_receipts((b"id",b"h",b"ws"),(b"id",b"h",b"ws"),1,good);
+        assert(ok);
+        let accepted = setup_receipts((op,req,ws),(op,req,ws),count,rows);
+        assert(accepted ==> rows@.len() == count);
+        assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
+    }
 }

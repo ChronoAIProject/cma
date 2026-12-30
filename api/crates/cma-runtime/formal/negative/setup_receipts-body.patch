@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -838,1 +838,1 @@
+-            return false;
++            return row.exit_code != 0;

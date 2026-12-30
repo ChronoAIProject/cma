@@ -642,3 +642,202 @@ pub fn journal_binding(
         None
     }
 }
+
+/// Both worktree actions hash their own request. Only addition has a base selector.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_binding_rule(operation@, expected@, request@, payload@, components.0, components.1, base, wire, result)))]
+pub fn worktree_binding(
+    operation: &[u8],
+    expected: &[u8],
+    request: &[u8],
+    payload: &[u8],
+    components: (bool, bool),
+    base: Option<bool>,
+    wire: bool,
+) -> bool {
+    worktree_identity(wire, operation, expected)
+        && components.0
+        && components.1
+        && base.unwrap_or(true)
+        && exact_bytes(request, payload)
+}
+
+/// Open and creation bind independently rendered payloads. The other actions reuse the request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AgentEvidence<'a> {
+    Skill(&'a [u8], &'a [u8], bool),
+    Create(bool, &'a [u8]),
+    Open(bool, bool, bool, bool),
+    Close(bool, bool, bool),
+    Remove(bool, &'a [u8], bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mutation_binding_rule(operation@, request@, payload@, evidence, result)))]
+pub fn mutation_binding(
+    operation: &[u8],
+    request: &[u8],
+    payload: &[u8],
+    evidence: AgentEvidence,
+) -> bool {
+    match evidence {
+        AgentEvidence::Skill(id, digest, valid) => {
+            valid
+                && exact_bytes(operation, id)
+                && exact_bytes(request, digest)
+                && exact_bytes(payload, request)
+        }
+        AgentEvidence::Create(safe, expected) => safe && exact_bytes(operation, expected),
+        AgentEvidence::Open(safe, incarnation, home, cwd) => safe && incarnation && home && cwd,
+        AgentEvidence::Close(safe, incarnation, wire) => {
+            safe && incarnation && wire && exact_bytes(payload, request)
+        }
+        AgentEvidence::Remove(safe, expected, wire) => {
+            safe && exact_bytes(operation, expected) && wire && exact_bytes(payload, request)
+        }
+    }
+}
+
+/// Receipt-specific evidence beyond the operation, request digest and target.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiptEvidence<'a> {
+    TargetOnly,
+    AgentHome(bool),
+    AgentOpen {
+        cwd: (&'a [u8], &'a [u8]),
+        home: (&'a [u8], &'a [u8]),
+        conversation: Option<&'a [u8]>,
+    },
+    Skill {
+        skill: (&'a [u8], &'a [u8]),
+        archive: (&'a [u8], &'a [u8]),
+    },
+    WorktreeRemove(&'a [u8], &'a [u8]),
+    WorktreeAdd {
+        name: (&'a [u8], &'a [u8]),
+        branch: (&'a [u8], &'a [u8]),
+        path_matches: bool,
+        base: &'a [u8],
+    },
+}
+
+/// Compare decoded and requested fields, including historical agent restrictions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_binding_rule(actual, expected, evidence, result)))]
+pub fn receipt_binding(
+    actual: (&[u8], &[u8], &[u8]),
+    expected: (&[u8], &[u8], &[u8]),
+    evidence: ReceiptEvidence,
+) -> bool {
+    exact_bytes(actual.0, expected.0)
+        && exact_bytes(actual.1, expected.1)
+        && exact_bytes(actual.2, expected.2)
+        && match evidence {
+            ReceiptEvidence::TargetOnly => true,
+            ReceiptEvidence::AgentHome(path_matches) => path_matches,
+            ReceiptEvidence::AgentOpen {
+                cwd,
+                home,
+                conversation,
+            } => conversation.is_none() && exact_bytes(cwd.0, cwd.1) && exact_bytes(home.0, home.1),
+            ReceiptEvidence::Skill { skill, archive } => {
+                exact_bytes(skill.0, skill.1) && exact_bytes(archive.0, archive.1)
+            }
+            ReceiptEvidence::WorktreeRemove(name, expected_name) => {
+                exact_bytes(name, expected_name)
+            }
+            ReceiptEvidence::WorktreeAdd {
+                name,
+                branch,
+                path_matches,
+                base,
+            } => {
+                path_matches
+                    && exact_bytes(name.0, name.1)
+                    && exact_bytes(branch.0, branch.1)
+                    && (lower_hex(base, 40) || lower_hex(base, 64))
+            }
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SourceCommit<'a> {
+    Absent,
+    Snapshot,
+    Public(&'a [u8]),
+}
+
+/// Public snapshots bind the requested commit literally. Private snapshots report a Git object.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_receipt_rule(actual, expected, names, path_matches, resolved@, source, reported, result)))]
+pub fn workspace_receipt(
+    actual: (&[u8], &[u8], &[u8]),
+    expected: (&[u8], &[u8], &[u8]),
+    names: (&[u8], &[u8]),
+    path_matches: bool,
+    resolved: &[u8],
+    source: SourceCommit,
+    reported: Option<&[u8]>,
+) -> bool {
+    receipt_binding(actual, expected, ReceiptEvidence::TargetOnly)
+        && exact_bytes(names.0, names.1)
+        && path_matches
+        && (lower_hex(resolved, 40) || lower_hex(resolved, 64))
+        && match (source, reported) {
+            (SourceCommit::Absent, None) => true,
+            (SourceCommit::Snapshot, Some(value)) => lower_hex(value, 40) || lower_hex(value, 64),
+            (SourceCommit::Public(commit), Some(value)) => exact_bytes(value, commit),
+            _ => false, // Unexpected source or missing commit
+        }
+}
+
+/// Borrow command output digests from the decoded receipt in their persisted order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SetupCommand<'a> {
+    pub index: u32,
+    pub exit_code: i32,
+    pub stdout: &'a [u8],
+    pub stderr: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_receipts_rule(actual, expected, count, commands@, result)))]
+pub fn setup_receipts(
+    actual: (&[u8], &[u8], &[u8]),
+    expected: (&[u8], &[u8], &[u8]),
+    count: usize,
+    commands: &[SetupCommand],
+) -> bool {
+    if !install_receipt_identity(
+        (actual.0, actual.1, commands.len()),
+        (expected.0, expected.1, count),
+    ) || !exact_bytes(actual.2, expected.2)
+    {
+        return false;
+    }
+    let mut position = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant position <= commands@.len(),
+            forall|i: int| 0 <= i < position ==> {
+                let row = #[trigger] commands@[i];
+                &&& row.index as int == if i > u32::MAX { u32::MAX as int } else { i }
+                &&& row.exit_code == 0
+                &&& lowercase_hex(row.stdout@,64)
+                &&& lowercase_hex(row.stderr@,64)
+            },
+        decreases commands@.len() - position,
+    ))]
+    while position < commands.len() {
+        let row = commands[position];
+        if !crate::enforcement::valid_command_receipt(
+            position,
+            row.index,
+            row.exit_code,
+            row.stdout,
+            row.stderr,
+        ) {
+            return false;
+        }
+        position += 1;
+    }
+    true
+}

@@ -266,4 +266,74 @@ verus! {
         &&& (result == Some(JournalMismatch::Version) <==> version != supported)
         &&& (result == Some(JournalMismatch::Generation) <==> version == supported && !generation_matches)
     }
+
+    pub open spec fn worktree_binding_rule(
+        operation: Seq<u8>, expected: Seq<u8>, request: Seq<u8>, payload: Seq<u8>,
+        workspace: bool, name: bool, base: Option<bool>, wire: bool, result: bool,
+    ) -> bool {
+        result <==> operation.len() <= 256 && same_bytes(operation, expected)
+            && same_bytes(request, payload)
+            && workspace && name && base != Some(false) && wire
+    }
+
+    pub open spec fn mutation_binding_rule(op: Seq<u8>, req: Seq<u8>, payload: Seq<u8>, evidence: AgentEvidence, result: bool) -> bool {
+        result <==> (match evidence {
+            AgentEvidence::Skill(id, digest, valid) =>
+                same_bytes(op,id@) && same_bytes(req,digest@) && valid && same_bytes(payload,req),
+            AgentEvidence::Create(safe, id) => safe && same_bytes(op,id@),
+            AgentEvidence::Open(safe, instance, home, cwd) => safe && instance && home && cwd,
+            AgentEvidence::Close(safe, instance, wire) => safe && instance && wire && same_bytes(payload,req),
+            AgentEvidence::Remove(safe, id, wire) => safe && wire && same_bytes(op,id@) && same_bytes(payload,req),
+        })
+    }
+
+    pub open spec fn receipt_binding_rule(
+        actual: (&[u8], &[u8], &[u8]), expected: (&[u8], &[u8], &[u8]),
+        evidence: ReceiptEvidence, result: bool,
+    ) -> bool {
+        result <==> same_bytes(actual.0@, expected.0@)
+            && same_bytes(actual.1@, expected.1@)
+            && same_bytes(actual.2@, expected.2@)
+            && (match evidence {
+                ReceiptEvidence::TargetOnly => true,
+                ReceiptEvidence::AgentHome(path) => path,
+                ReceiptEvidence::AgentOpen { cwd, home, conversation } =>
+                    same_bytes(cwd.0@,cwd.1@) && same_bytes(home.0@,home.1@) && conversation.is_none(),
+                ReceiptEvidence::Skill { skill, archive } =>
+                    same_bytes(skill.0@,skill.1@) && same_bytes(archive.0@,archive.1@),
+                ReceiptEvidence::WorktreeRemove(name, requested) => same_bytes(name@,requested@),
+                ReceiptEvidence::WorktreeAdd { name, branch, path_matches, base } =>
+                    same_bytes(name.0@,name.1@) && same_bytes(branch.0@,branch.1@) && path_matches
+                        && (lowercase_hex(base@,40) || lowercase_hex(base@,64)),
+            })
+    }
+
+    pub open spec fn workspace_receipt_rule(
+        actual: (&[u8], &[u8], &[u8]), expected: (&[u8], &[u8], &[u8]), names: (&[u8], &[u8]),
+        path: bool, resolved: Seq<u8>, source: SourceCommit, reported: Option<&[u8]>, result: bool,
+    ) -> bool {
+        result <==> same_bytes(actual.0@,expected.0@) && same_bytes(actual.1@,expected.1@)
+            && same_bytes(actual.2@,expected.2@) && same_bytes(names.0@,names.1@) && path
+            && (lowercase_hex(resolved,40) || lowercase_hex(resolved,64))
+            && (match source {
+                SourceCommit::Absent => reported.is_none(),
+                SourceCommit::Snapshot => reported.is_some() && (lowercase_hex(reported.unwrap()@,40) || lowercase_hex(reported.unwrap()@,64)),
+                SourceCommit::Public(commit) => reported.is_some() && same_bytes(reported.unwrap()@,commit@),
+            })
+    }
+
+    pub open spec fn setup_receipts_rule(
+        actual: (&[u8], &[u8], &[u8]), expected: (&[u8], &[u8], &[u8]), count: usize,
+        commands: Seq<SetupCommand>, result: bool,
+    ) -> bool {
+        result <==> same_bytes(actual.0@, expected.0@) && same_bytes(actual.1@, expected.1@)
+            && same_bytes(actual.2@, expected.2@) && commands.len() == count
+            && (forall|i:int| 0 <= i < commands.len() ==> {
+                let row = #[trigger] commands[i];
+                &&& row.index as int == if i > u32::MAX { u32::MAX as int } else { i }
+                &&& row.exit_code == 0
+                &&& lowercase_hex(row.stdout@,64)
+                &&& lowercase_hex(row.stderr@,64)
+            })
+    }
 }
