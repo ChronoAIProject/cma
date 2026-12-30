@@ -6,6 +6,9 @@ use vstd::prelude::*;
 include!("reconciliation_reason_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) const INVALID_EVIDENCE_CODE: &str = "invalid_evidence";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const STOP_RUNTIME_REPLACED: &str = "stop_response_runtime_replaced";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const STOP_TURN_CHANGED: &str = "stop_response_turn_changed";
@@ -51,7 +54,7 @@ impl Reason {
             Self::EvidenceRead => "evidence_read",
             Self::EvidenceCapacity => "evidence_capacity",
             Self::MissingEvidence => "missing_evidence",
-            Self::InvalidEvidence => "invalid_evidence",
+            Self::InvalidEvidence => INVALID_EVIDENCE_CODE,
             Self::StopResponseRuntimeReplaced => STOP_RUNTIME_REPLACED,
             Self::StopResponseTurnChanged => STOP_TURN_CHANGED,
             Self::StopResponseSourceSettled => STOP_SOURCE_SETTLED,

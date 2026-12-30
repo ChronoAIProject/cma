@@ -28,4 +28,26 @@ verus! {
             && (reason == Some(Reason::StopResponseSourceSettled) <==> !replaced && !changed && settled)
             && (reason == None <==> !replaced && !changed && !settled)
     }
+
+    pub open spec fn stored_park_disposition_rule(
+        parked: Option<bool>, retry_after: Option<i64>, reason: Option<&str>, result: StoredDisposition,
+    ) -> bool {
+        let review = reason matches Some(code) && code@ == "invalid_evidence"@;
+        match result {
+            StoredDisposition::Parked { review: required } => parked == Some(true) && required == review,
+            StoredDisposition::Deferred(until) => parked != Some(true) && retry_after == Some(until),
+            StoredDisposition::Inactive => parked != Some(true) && retry_after.is_none(),
+        }
+    }
+
+    pub open spec fn stored_park_blocked_rule(
+        disposition: StoredDisposition, now: Option<i64>, blocked: bool,
+    ) -> bool {
+        let due = (disposition is Parked) || (
+            disposition matches StoredDisposition::Deferred(until)
+            && now matches Some(sample) && sample < until
+        );
+        &&& (due ==> blocked)
+        &&& (blocked ==> due)
+    }
 }

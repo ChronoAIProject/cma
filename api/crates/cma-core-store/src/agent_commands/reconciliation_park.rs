@@ -64,19 +64,35 @@ fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
-// formal: open — Retain a current permanent park or an unexpired deferred retry.
-pub fn blocked(row: &Document) -> bool {
-    current_marker(row).is_some_and(|marker| {
-        marker.get_bool("parked").ok() == Some(true)
-            || marker
+// formal: core — Classify the currently observed mark using its stored values. | BSON Document | Forward the exact typed fields to the disposition rule. | agent_commands::reconciliation_park::rules::stored_disposition
+fn disposition(row: &Document) -> rules::StoredDisposition {
+    current_marker(row).map_or(rules::StoredDisposition::Inactive, |marker| {
+        rules::stored_disposition(
+            marker.get_bool("parked").ok(),
+            marker
                 .get_datetime("retry_after")
-                .is_ok_and(|at| *at > mongodb::bson::DateTime::now())
+                .ok()
+                .map(|at| at.timestamp_millis()),
+            marker.get_str("reason").ok(),
+        )
     })
 }
 
-// formal: open — Recognize a park only on the marked current revision and operation.
+// formal: core — Retain a permanent park or a retry whose expiry is strictly in the future. | BSON clock | Read the clock only for deferred retries. | agent_commands::reconciliation_park::rules::blocked_at
+pub fn blocked(row: &Document) -> bool {
+    let disposition = disposition(row);
+    let now = match disposition {
+        rules::StoredDisposition::Deferred(_) => {
+            Some(mongodb::bson::DateTime::now().timestamp_millis())
+        }
+        _ => None,
+    };
+    rules::blocked_at(disposition, now)
+}
+
+// formal: core — Project the permanent park outcome for the current marker. | BSON Document | Classify the current marker through the same disposition rule. | agent_commands::reconciliation_park::rules::stored_disposition
 pub fn parked(row: &Document) -> bool {
-    current_marker(row).is_some_and(|marker| marker.get_bool("parked").ok() == Some(true))
+    matches!(disposition(row), rules::StoredDisposition::Parked { .. })
 }
 
 // formal: open — Check version, revision and optional exact dispatch sequence.
@@ -124,12 +140,12 @@ pub fn stop_response_recheck(row: &Document) -> Option<Reason> {
     rules::select_target_loss(current, original)
 }
 
-// formal: open — Review active, permanently parked invalid evidence only.
+// formal: core — Review only a current invalid-evidence park. | BSON Document | Project the review flag from the proved disposition. | agent_commands::reconciliation_park::rules::stored_disposition
 pub fn requires_review(row: &Document) -> bool {
-    row.get_document(FIELD).is_ok_and(|marker| {
-        marker.get_bool("parked").ok() == Some(true)
-            && marker.get_str("reason").ok() == Some(Reason::InvalidEvidence.code())
-    }) && blocked(row)
+    matches!(
+        disposition(row),
+        rules::StoredDisposition::Parked { review: true }
+    )
 }
 
 // formal: open — Bind the same row, source, reason, check flags and exact operation sequence.

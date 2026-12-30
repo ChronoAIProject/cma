@@ -82,3 +82,73 @@ fn reconciliation_selection_keeps_reason_priority_across_both_fields() {
         );
     }
 }
+
+#[test]
+fn stored_park_disposition_keeps_current_marker_and_typed_retry() {
+    use cma_core_store::agent_commands::reconciliation_park::{blocked, parked, requires_review};
+    use mongodb::bson::{Bson, DateTime};
+
+    for (revision, permanent, reason, expiry, expect_blocked, expect_parked, expect_review) in [
+        (
+            7,
+            true,
+            "invalid_evidence",
+            Bson::DateTime(DateTime::from_millis(i64::MIN)),
+            true,
+            true,
+            true,
+        ),
+        (7, true, "missing_evidence", Bson::Null, true, true, false),
+        (
+            7,
+            false,
+            "invalid_evidence",
+            Bson::DateTime(DateTime::from_millis(i64::MAX)),
+            true,
+            false,
+            false,
+        ),
+        (
+            7,
+            false,
+            "invalid_evidence",
+            Bson::DateTime(DateTime::from_millis(i64::MIN)),
+            false,
+            false,
+            false,
+        ),
+        (
+            7,
+            false,
+            "invalid_evidence",
+            Bson::Int64(i64::MAX),
+            false,
+            false,
+            false,
+        ),
+        (
+            6,
+            true,
+            "invalid_evidence",
+            Bson::DateTime(DateTime::from_millis(i64::MAX)),
+            false,
+            false,
+            false,
+        ),
+    ] {
+        let row = doc! {
+            "revision": 7_i64,
+            RECONCILIATION_MARKER: {
+                "version": 1_i32,
+                "command_revision": revision as i64,
+                "parked": permanent,
+                "reason": reason,
+                "retry_after": expiry,
+            },
+        };
+        assert_eq!(
+            (blocked(&row), parked(&row), requires_review(&row)),
+            (expect_blocked, expect_parked, expect_review)
+        );
+    }
+}

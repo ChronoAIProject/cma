@@ -1,5 +1,8 @@
 use cma_core_store::agent_commands::{
-    reconciliation_park::rules::{requires_predecessor_check, select_target_loss},
+    reconciliation_park::rules::{
+        blocked_at, requires_predecessor_check, select_target_loss, stored_disposition,
+        StoredDisposition,
+    },
     reconciliation_reason::Reason,
 };
 use vstd::prelude::*;
@@ -26,5 +29,25 @@ verus! {
         let selected = select_target_loss(current, original);
         let selected_reversed = select_target_loss(original, current);
         assert(selected == selected_reversed);
+    }
+
+    pub fn parked_rows_dominate_and_review_only_invalid_evidence() {
+        proof { reveal_strlit("invalid_evidence"); reveal_strlit("missing_evidence"); }
+        let review = stored_disposition(Some(true), Some(-1), Some("invalid_evidence"));
+        let ordinary = stored_disposition(Some(true), Some(9), Some("missing_evidence"));
+        let later = stored_disposition(None, Some(9), Some("invalid_evidence"));
+        let absent = stored_disposition(Some(false), None, None);
+        assert(review == StoredDisposition::Parked { review: true } && ordinary == StoredDisposition::Parked { review: false } && later == StoredDisposition::Deferred(9) && absent == StoredDisposition::Inactive); // checks stored_park_disposition_rule with reconciliation_park_client::parked_rows_dominate_and_review_only_invalid_evidence in reconciliation_park::stored_park_disposition_keeps_current_marker_and_typed_retry
+    }
+
+    pub fn deferred_park_uses_a_strict_future_boundary(until: i64, now: i64) {
+        let before = blocked_at(StoredDisposition::Deferred(9), Some(8));
+        let at = blocked_at(StoredDisposition::Deferred(9), Some(9));
+        let after = blocked_at(StoredDisposition::Deferred(9), Some(10));
+        let unobserved = blocked_at(StoredDisposition::Deferred(9), None);
+        let parked = blocked_at(StoredDisposition::Parked { review: false }, None);
+        assert(before && !at && !after && !unobserved && parked); // checks stored_park_blocked_rule with reconciliation_park_client::deferred_park_uses_a_strict_future_boundary in reconciliation_park::stored_park_disposition_keeps_current_marker_and_typed_retry
+        let blocked = blocked_at(StoredDisposition::Deferred(until), Some(now));
+        assert(blocked == (now < until));
     }
 }
