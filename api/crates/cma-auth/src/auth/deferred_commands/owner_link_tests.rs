@@ -245,14 +245,11 @@ async fn link(
     headers: HeaderMap,
     Json(previous): Json<Option<String>>,
 ) -> Result<axum::response::Response, grants::RecoveryError> {
-    use layer1_public::rest::repository_connection_facts::ConnectionTarget;
-    let target = ConnectionTarget::Agent {
-        id: layer2_core::AgentId("agent".into()),
-    };
+    let target = json!({"type": "agent", "id": "agent"}).to_string();
     let required = ["api-drive", "api-github"]
         .map(layer2_core::ServiceId::new)
         .into();
-    grants::OwnerLink::new(&target, false)?
+    grants::OwnerLink::new(target, false)
         .for_key(
             &auth,
             &reader,

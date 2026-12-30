@@ -412,6 +412,8 @@ pub fn router<C, A>(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Rou
 where
     C: FromRequestParts<Arc<BrowserConnections>> + Into<Caller> + Send + 'static,
     A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller> + Send + 'static,
+    // The owner review explains a missing sign-in, so it receives the refusal.
+    A::Rejection: Send,
 {
     Router::new()
         .route("/auth/connections/check", post(check::<C>))
