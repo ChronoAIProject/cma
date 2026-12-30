@@ -6,10 +6,14 @@ mod framing;
 
 use super::claim::NativePoolClaim;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// Exact Claim, Sandbox and PVC identities observed before runtime admission.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct NativePoolHomeOrigin<Request> {
     pub claim: NativePoolClaim<Request>,
     pub sandbox_uid: String,

@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use vstd::prelude::*;
 
 /// Persist before allocation. A retry must retain this exact capture boundary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotRequest<Request> {
     pub capture_id: String,
     pub epoch: u64,

@@ -1,0 +1,45 @@
+use crate::home_volume::{volume_scope_text, HomeVolumeScope};
+
+verus! {
+
+pub open spec fn optional_scope_equal(a: &Option<HomeVolumeScope>, b: &Option<HomeVolumeScope>) -> bool {
+    match (a, b) {
+        (Some(l), Some(r)) => volume_scope_text(l) == volume_scope_text(r),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub open spec fn home_request_equal<Request: RetainedHomeRequest>(
+    left: &HomeSnapshotRequest<Request>,
+    right: &HomeSnapshotRequest<Request>,
+) -> bool {
+    let a = &left.home.request;
+    let b = &right.home.request;
+    let l = &left.home.receipt;
+    let r = &right.home.receipt;
+
+    &&& (left.capture_id@, left.epoch, left.snapshot_class@) == (right.capture_id@, right.epoch, right.snapshot_class@)
+    &&& (a.volume_id@, a.sandbox_id@) == (b.volume_id@, b.sandbox_id@)
+    &&& (a.policy.mode, a.policy.storage_class@, a.policy.capacity_gib, a.policy.template_name@, a.policy.template_generation@)
+        == (b.policy.mode, b.policy.storage_class@, b.policy.capacity_gib, b.policy.template_name@, b.policy.template_generation@)
+    &&& optional_scope_equal(&a.scope, &b.scope)
+    &&& (l.volume_id@, l.request_sha256@, l.storage_reference@, l.storage_generation@)
+        == (r.volume_id@, r.request_sha256@, r.storage_reference@, r.storage_generation@)
+    &&& match (&l.native_authority, &r.native_authority) {
+        (Some(a), Some(b)) => {
+            &&& (a.sandbox_uid@, a.pvc_uid@, a.claim.name@, a.claim.uid@, a.claim.resource_version@)
+                == (b.sandbox_uid@, b.pvc_uid@, b.claim.name@, b.claim.uid@, b.claim.resource_version@)
+            &&& match (&a.claim.sandbox_name, &b.claim.sandbox_name) {
+                (Some(a), Some(b)) => a@ == b@,
+                (None, None) => true,
+                _ => false,
+            }
+            &&& a.claim.request.retained_request_equal(&b.claim.request)
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+}

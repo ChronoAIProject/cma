@@ -2,12 +2,16 @@
 use super::HomeVolumeRequest;
 use crate::agent_sandbox::pool::home_origin::NativePoolHomeOrigin;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// A legacy receipt omits native authority. Native custody retains the full original request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>"))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields, bound(deserialize = "Request: Deserialize<'de>")))]
 pub struct HomeVolumeReceipt<Request> {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub native_authority: Option<Box<NativePoolHomeOrigin<Request>>>,
     pub volume_id: String,
     pub request_sha256: String,
@@ -16,8 +20,10 @@ pub struct HomeVolumeReceipt<Request> {
 }
 
 /// The durable allocation and receipt in their original identity-hash order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeVolumeAttachment<Request> {
     pub request: HomeVolumeRequest,
     pub receipt: HomeVolumeReceipt<Request>,

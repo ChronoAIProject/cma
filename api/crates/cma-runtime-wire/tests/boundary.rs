@@ -1,3 +1,6 @@
+#[path = "boundary/home_request_equality.rs"]
+mod home_request_equality;
+
 #[path = "boundary/retained_checkpoint_equality.rs"]
 mod retained_checkpoint_equality;
 

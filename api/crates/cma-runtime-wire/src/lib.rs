@@ -42,6 +42,7 @@ pub mod checkpoint;
 pub mod conversation;
 pub mod fenced;
 pub mod github_repository_scope;
+pub mod home_request_equality;
 pub mod home_snapshot;
 pub mod home_snapshot_equality;
 pub mod home_snapshot_export;
