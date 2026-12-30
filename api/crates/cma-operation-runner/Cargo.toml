@@ -487,10 +487,7 @@ items = [
     "agent_ownership::Validity::retire_retry_expiry",
     "agent_ownership::Validity::retirement_state",
     "agent_ownership::Validity::revoke",
-    "agent_ownership::Validity::select_retry_expiry_mark",
     "agent_ownership::Validity::signal",
-    "agent_ownership::Validity::signal_at_span",
-    "agent_ownership::Validity::with_heartbeat_mark",
     "agent_ownership::acquisition_locks",
     "agent_ownership::acquisition_locks::AgentAcquisitionGuard",
     "agent_ownership::acquisition_locks::AgentAcquisitionLocks",
@@ -613,9 +610,14 @@ items = [
     "agent_ownership::provenance",
     "agent_ownership::provenance::HeartbeatMark",
     "agent_ownership::provenance::TrustedRetryExpiry",
+    "agent_ownership::provenance::select_retry_expiry_mark",
+    "agent_ownership::provenance::with_heartbeat_mark",
     "agent_ownership::remaining_ns",
     "agent_ownership::slot_retains_authority",
     "agent_ownership::transport_observation_scope",
+    "agent_ownership::validity_deadline",
+    "agent_ownership::validity_retirement_state",
+    "agent_ownership::validity_signal_at_span",
 ]
 
 [[package.metadata.cma.does]]

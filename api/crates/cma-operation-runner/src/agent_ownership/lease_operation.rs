@@ -203,8 +203,7 @@ impl LeaseWrite {
                             LeasePlacementEvidence::Missing {
                                 parent_placement_available: store.has_parent_placement(),
                             },
-                        ) =>
-                    {}
+                        ) => {}
                     Ok(None) => return WriteOutcome::NotIssued(OwnershipError::Stale),
                     Err(error) => return WriteOutcome::NotIssued(error),
                 }
@@ -254,7 +253,7 @@ impl LeaseWrite {
         })
     }
 
-    // The spawned task records its answer before exiting.
+    // formal: no decision — Spawn the supplied Tokio operation and publish its exact receipt before exit.
     fn spawn(
         target: Option<Arc<OnceLock<AgentPlacementTarget>>>,
         operation: impl std::future::Future<Output = WriteOutcome> + Send + 'static,
@@ -346,6 +345,7 @@ impl LeaseWrite {
 }
 
 impl Drop for LeaseWrite {
+    // formal: no decision — Abort the owned Tokio task when its last handle is dropped.
     fn drop(&mut self) {
         self.task.get_mut().abort();
     }
@@ -373,6 +373,7 @@ fn apply_receipt(receipt: LeaseWriteReceipt<OwnershipLease, (Instant, i64)>) -> 
     }
 }
 
+// formal: no decision — Apply the fixed Tokio timeout and render the native elapsed error.
 pub async fn bounded<T>(
     operation: impl Future<Output = Result<T, OwnershipError>>,
 ) -> Result<T, OwnershipError> {
@@ -381,10 +382,12 @@ pub async fn bounded<T>(
         .map_err(|_| deadline_exceeded())?
 }
 
+// formal: no decision — Construct the fixed store-deadline error.
 pub fn deadline_exceeded() -> OwnershipError {
     OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
 }
 
+// formal: no decision — Construct the fixed unresolved-write error.
 pub fn unresolved() -> OwnershipError {
     OwnershipError::Unavailable("admitted lease write remains unresolved".into())
 }

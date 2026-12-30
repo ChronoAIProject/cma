@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/validity.rs
 +++ b/src/agent_ownership/validity.rs
 @@ -130,1 +130,1 @@
--            Self::Live { until, .. } => Some(until),
-+            Self::Live { .. } => None,
+-        Validity::Live { until, .. } => Some(until),
++        Validity::Live { .. } => None,

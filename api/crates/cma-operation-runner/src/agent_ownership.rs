@@ -17,7 +17,9 @@ use tokio::time::Instant;
 pub use coordinator_slot::{slot_retains_authority, Slot};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlement};
-pub use validity::Validity;
+pub use validity::{
+    validity_deadline, validity_retirement_state, validity_signal_at_span, Validity,
+};
 
 pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
 pub const STORE_DEADLINE_MS: u64 = 2_000;

@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/validity.rs
 +++ b/src/agent_ownership/validity.rs
 @@ -100,1 +100,1 @@
--                mark: heartbeat_mark,
-+                mark: None,
+-            mark: heartbeat_mark,
++            mark: None,

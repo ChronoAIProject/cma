@@ -130,6 +130,7 @@ pub struct CleanupPacing {
 }
 
 impl CleanupPacing {
+    // formal: no decision — Construct pacing with the production Tokio clock and jitter port.
     pub fn new(enabled: bool, capacity: usize) -> Self {
         Self::with_timing(
             enabled,
@@ -139,6 +140,7 @@ impl CleanupPacing {
         )
     }
 
+    // formal: no decision — Store the supplied configuration and create the empty synchronized pacing state.
     fn with_timing(
         enabled: bool,
         capacity: usize,
@@ -209,6 +211,7 @@ impl CleanupPacing {
             || lease_span_exceeds_minimum(state.schedule.remaining(id).as_nanos(), 0)
     }
 
+    // formal: blocked — Read the pacing maps under the mutex and use lease_span_is_live through the retry schedule's deferred_keys. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub fn deferred_ids(&self) -> BTreeSet<AgentId> {
         if !self.enabled {
             return BTreeSet::new();
@@ -219,11 +222,11 @@ impl CleanupPacing {
         ids
     }
 
+    // formal: no decision — Apply the caller's confirmed cleanup to the matching advisory history when pacing is enabled.
     pub fn receiver_cleanup_completed(&self, id: &AgentId) {
         if self.enabled {
             let mut state = self.state.lock().unwrap();
-            state.schedule.recovered(id);
-            state.bindings.remove(id);
+            state.clear_history(id);
         }
     }
 
