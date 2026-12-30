@@ -1,6 +1,74 @@
 use super::*;
 
 #[tokio::test]
+async fn artifact_publication_requires_matching_direct_custody_after_valid_request() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service = AgentArtifactService::new(store, Arc::new(access));
+    let owner = context("owner");
+    let other = context("other");
+    let id = AgentId("agent".into());
+
+    let mut invalid = owner.clone();
+    invalid.credential.credential_id.clear();
+    let mut delegated = owner.clone();
+    delegated.credential_source = crate::resource_access::CredentialSource::delegated("grant");
+    delegated.actor = ResourceActor::Api {
+        subject: owner.caller.subject.clone(),
+        delegation_id: Some("grant".into()),
+    };
+    let mut trigger = owner.clone();
+    trigger.actor = ResourceActor::Trigger {
+        subject: owner.caller.subject.clone(),
+        launch_id: crate::LaunchId("lch_artifact".into()),
+    };
+    assert!(delegated.validate_principal());
+    assert!(trigger.validate_principal());
+
+    for context in [&other, &invalid, &delegated, &trigger] {
+        assert!(matches!(
+            service
+                .publish(
+                    &owner.caller,
+                    Some(context),
+                    None,
+                    &id,
+                    "one",
+                    body("report.txt"),
+                )
+                .await,
+            Err(ResourceAccessError::Access(AccessError::NotFound))
+        ));
+    }
+    assert!(matches!(
+        service
+            .publish(
+                &owner.caller,
+                Some(&other),
+                None,
+                &id,
+                "one",
+                body("dir/report.txt"),
+            )
+            .await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Invalid
+        ))
+    ));
+    let published = service
+        .publish(
+            &owner.caller,
+            Some(&owner),
+            None,
+            &id,
+            "one",
+            body("report.txt"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(published.name, "report.txt");
+}
+
+#[tokio::test]
 async fn artifacts_refuse_revocation_after_content_io_and_policy_changes_before_publication() {
     for read_list in [false, true] {
         let (store, _, access, selector) = setup(Reply::Role(OrganizationRole::Viewer)).await;
