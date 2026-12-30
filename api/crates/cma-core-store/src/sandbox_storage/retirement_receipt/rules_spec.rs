@@ -7,10 +7,10 @@ verus! {
     pub open spec fn retirement_receipt_step_rule<T, E>(
         observed: Result<Option<T>, E>, step: RetirementReceiptStep<T, E>,
     ) -> bool {
-        match observed {
-            Ok(None) => step is ReadAgain,
-            Ok(Some(row)) => step == RetirementReceiptStep::Found(row),
-            Err(error) => step == RetirementReceiptStep::Refuse(error),
-        }
+        &&& (step is ReadAgain) <==> observed == Ok(None)
+        &&& (step is Found) <==> (observed matches Ok(Some(_)))
+        &&& (step is Refuse) <==> observed is Err
+        &&& step matches RetirementReceiptStep::Found(row) ==> observed == Ok(Some(row))
+        &&& step matches RetirementReceiptStep::Refuse(error) ==> observed == Err(error)
     }
 }

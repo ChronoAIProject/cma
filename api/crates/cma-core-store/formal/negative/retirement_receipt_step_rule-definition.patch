@@ -1,7 +1,6 @@
 --- a/src/sandbox_storage/retirement_receipt/rules_spec.rs
 +++ b/src/sandbox_storage/retirement_receipt/rules_spec.rs
-@@ -12,3 +12,3 @@
-             Ok(Some(row)) => step == RetirementReceiptStep::Found(row),
--            Err(error) => step == RetirementReceiptStep::Refuse(error),
-+            Err(_) => true,
-         }
+@@ -13,3 +13,2 @@
+         &&& step matches RetirementReceiptStep::Found(row) ==> observed == Ok(Some(row))
+-        &&& step matches RetirementReceiptStep::Refuse(error) ==> observed == Err(error)
+     }
