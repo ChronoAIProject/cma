@@ -87,6 +87,14 @@ pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, actio
     &&& (confirmation is Superseded ==> action is Superseded)
 }
 
+pub open spec fn startup_purge_action_result<P>(observed: Option<Confirmed<P>>, action: StartupPurgeAction<P>) -> bool {
+    &&& (observed is None ==> action is WaitForProof)
+    &&& (observed matches Some(Confirmed::Applied(proof)) ==> action matches StartupPurgeAction::UseProof(original) && original == proof)
+    &&& (observed matches Some(Confirmed::Replayed(proof)) ==> action matches StartupPurgeAction::UseProof(original) && original == proof)
+    &&& (observed matches Some(Confirmed::StaleFence) ==> action is StaleFence)
+    &&& (observed matches Some(Confirmed::Superseded) ==> action is Superseded)
+}
+
 pub open spec fn retry_wake_result(ready_at: i64, now: i64, result: u64) -> bool {
     let distance = ready_at as int - now as int;
     &&& (distance <= 0 ==> result == 0)

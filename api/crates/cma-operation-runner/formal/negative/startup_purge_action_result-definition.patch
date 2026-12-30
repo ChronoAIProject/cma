@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -3,3 +3,2 @@
+     &&& (observed matches Some(Confirmed::Replayed(proof)) ==> action matches StartupPurgeAction::UseProof(original) && original == proof)
+-    &&& (observed matches Some(Confirmed::StaleFence) ==> action is StaleFence)
+     &&& (observed matches Some(Confirmed::Superseded) ==> action is Superseded)

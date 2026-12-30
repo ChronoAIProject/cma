@@ -283,6 +283,29 @@ pub fn startup_notice_action(confirmation: Confirmed<()>) -> StartupNoticeAction
     }
 }
 
+/// What the startup worker can do after a purge read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupPurgeAction<P> {
+    WaitForProof,
+    UseProof(P),
+    StaleFence,
+    Superseded,
+}
+
+/// Rule — Only an applied or replayed purge supplies rollback proof. Missing proof waits and each custody refusal keeps its outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_action_result(observed, result)))]
+pub fn startup_purge_action<P>(observed: Option<Confirmed<P>>) -> StartupPurgeAction<P> {
+    match observed {
+        None => StartupPurgeAction::WaitForProof,
+        Some(Confirmed::Applied(proof) | Confirmed::Replayed(proof)) => {
+            StartupPurgeAction::UseProof(proof)
+        }
+        Some(Confirmed::StaleFence) => StartupPurgeAction::StaleFence,
+        Some(Confirmed::Superseded) => StartupPurgeAction::Superseded,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
