@@ -1,5 +1,10 @@
 use crate::agent_artifact_requests::{InvalidAgentArtifactRequest, MAX_ARTIFACT_PAGE};
-use crate::rules::{digest_bytes, id_bytes, lower_hex};
+use crate::rules::{byte_prefix, digest_bytes, id_bytes, lower_hex};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const MARKER_PREFIX: &str = "<!--cma-deliverable:v1:";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const MARKER_SUFFIX: &str = "-->";
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -46,17 +51,36 @@ pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &
     artifact_name(name, trimmed) && digest_bytes(sha256)
 }
 
+/// Rule — The filename starts after the last slash, or at the beginning if there is none.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures file_basename_start_result(path@, result)))]
+pub(crate) fn file_basename_start(path: &[u8]) -> usize {
+    let mut start = path.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        start <= path.len(),
+        forall|index: int| start <= index < path.len() ==> #[trigger] path@[index] != b'/',
+        decreases start
+    ))]
+    while start > 0 {
+        if path[start - 1] == b'/' {
+            return start;
+        }
+        start -= 1;
+    }
+    start
+}
+
 /// Rule — A live file requires a non-root safe path, matching name and media, and bounded size.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_reference_result(path_valid, path_bytes, name_matches, media_allowed, size, limit, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_reference_result(path_valid, path_bytes, name, filename, media_allowed, size, limit, result)))]
 pub fn live_reference(
     path_valid: bool,
     path_bytes: usize,
-    name_matches: bool,
+    name: &str,
+    filename: &str,
     media_allowed: bool,
     size: u64,
     limit: u64,
 ) -> bool {
-    path_valid && path_bytes > 0 && name_matches && media_allowed && size <= limit
+    path_valid && path_bytes > 0 && name == filename && media_allowed && size <= limit
 }
 
 /// Rule — Only the eight stored artifact media types are admitted.
@@ -102,9 +126,9 @@ pub(crate) fn artifact_upload_header(
 }
 
 /// Rule — Retain decoded bytes only when their size and canonical spelling are valid.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_content_result(size, canonical, result)))]
-pub(crate) fn artifact_upload_content(size: u64, canonical: bool) -> bool {
-    artifact_size(size) && canonical
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_content_result(bytes@, encoded, supplied, result)))]
+pub(crate) fn artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str) -> bool {
+    artifact_size(bytes.len() as u64) && encoded == supplied
 }
 
 /// Rule — A page takes 1 to 50 entries and any cursor must be a complete artifact ID.
@@ -137,6 +161,21 @@ pub fn document_reference(id: &[u8], revision: u64, media: &str, size: u64) -> b
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_length_result(bytes, result)))]
 pub fn marker_length(bytes: usize) -> bool {
     bytes <= 4096
+}
+
+/// Rule — Return the exact payload of a marker starting at the first byte of the line.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_payload_result(line@, result)))]
+pub(crate) fn marker_payload(line: &[u8]) -> Option<&[u8]> {
+    let prefix = MARKER_PREFIX.as_bytes();
+    let suffix = MARKER_SUFFIX.as_bytes();
+    if line.len() < prefix.len() + suffix.len() || !byte_prefix(line, prefix) {
+        return None;
+    }
+    let end = line.len() - suffix.len();
+    if !byte_prefix(&line[end..line.len()], suffix) {
+        return None;
+    }
+    Some(&line[prefix.len()..end])
 }
 
 /// Rule — A live-file v1 marker stores opaque media; other resource media is preserved.

@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -56,3 +56,3 @@
+@@ -82,3 +82,3 @@
  ) -> bool {
--    path_valid && path_bytes > 0 && name_matches && media_allowed && size <= limit
-+    path_valid && path_bytes >= 0 && name_matches && media_allowed && size <= limit
+-    path_valid && path_bytes > 0 && name == filename && media_allowed && size <= limit
++    path_valid && path_bytes > 0 && media_allowed && size <= limit
  }

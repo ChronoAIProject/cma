@@ -2476,9 +2476,21 @@ pub fn check_reference_header(sha: &[u8], label: &str)
 
 pub fn check_live_reference() {
     use crate::deliverable_reference_rules::live_reference;
-    let accepted = live_reference(true, 1, true, true, 0, 0);
-    let refused = live_reference(true, 0, true, true, 0, 0);
-    assert(accepted && !refused); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
+    let accepted = live_reference(true, 1, "x", "x", true, 0, 0);
+    let refused = live_reference(true, 0, "x", "x", true, 0, 0);
+    let wrong_name = live_reference(true, 1, "x", "y", true, 0, 0);
+    assert(accepted && !refused && !wrong_name); // checks live_reference_result with check_live_reference in reference_validation_preserves_exact_boundaries
+}
+
+pub fn check_file_basename_start(path: &[u8]) {
+    use crate::deliverable_reference_rules::file_basename_start;
+    let start = file_basename_start(path);
+    let nested = file_basename_start(b"a/b/c");
+    let root = file_basename_start(b"");
+    let leaf = file_basename_start(b"name");
+    let ghost exact = start <= path@.len() && (start > 0 ==> path@[start as int - 1] == b'/')
+        && (forall|index: int| start <= index < path@.len() ==> #[trigger] path@[index] != b'/');
+    assert(exact && nested == 4 && root == 0 && leaf == 0); // checks file_basename_start_result with check_file_basename_start in deliverable_markers_validate_their_actual_resource_fields
 }
 
 pub fn check_artifact_reference(id: &str)
@@ -2592,12 +2604,29 @@ pub fn check_artifact_upload_header(label: &str)
     assert(accepted && !oversized && !wrong_media); // checks artifact_upload_header_result with check_artifact_upload_header in artifact_upload_checks_name_media_and_canonical_bytes
 }
 
-pub fn check_artifact_upload_content() {
+pub fn check_artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str) {
     use crate::deliverable_reference_rules::artifact_upload_content;
-    let accepted = artifact_upload_content(1, true);
-    let wrong_encoding = artifact_upload_content(1, false);
-    let oversized = artifact_upload_content(1_048_577, true);
-    assert(accepted && !wrong_encoding && !oversized); // checks artifact_upload_content_result with check_artifact_upload_content in artifact_upload_checks_name_media_and_canonical_bytes
+    let admitted = artifact_upload_content(bytes, encoded, supplied);
+    let accepted = artifact_upload_content(b"a", "YQ==", "YQ==");
+    let wrong_encoding = artifact_upload_content(b"a", "YQ==", "YQ");
+    let empty = artifact_upload_content(b"", "", "");
+    let ghost exact = admitted == (1 <= bytes@.len() <= 1048576 && encoded@ == supplied@);
+    assert(exact && accepted && !wrong_encoding && !empty); // checks artifact_upload_content_result with check_artifact_upload_content in artifact_upload_checks_name_media_and_canonical_bytes
+}
+
+pub fn check_marker_payload(line: &[u8]) {
+    use crate::deliverable_reference_rules::marker_payload;
+    let observed = marker_payload(line);
+    let payload = marker_payload(b"<!--cma-deliverable:v1:YWJj-->");
+    let absent = marker_payload(b" <!--cma-deliverable:v1:YWJj-->");
+    let unclosed = marker_payload(b"<!--cma-deliverable:v1:YWJj--");
+    let ghost start = b"<!--cma-deliverable:v1:"@.len() as int;
+    let ghost end = line@.len() - 3;
+    let ghost framed = start <= end && line@.take(start) == b"<!--cma-deliverable:v1:"@
+        && line@.subrange(end, line@.len() as int) == b"-->"@;
+    let ghost exact = (observed is Some) == framed
+        && (observed is Some ==> observed->Some_0@ == line@.subrange(start, end));
+    assert(exact && payload is Some && payload->Some_0@ == b"YWJj"@ && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in references_preserve_fences_and_owner
 }
 
 pub fn check_artifact_page_request() {

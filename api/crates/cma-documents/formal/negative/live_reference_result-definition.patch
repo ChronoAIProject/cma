@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules_spec.rs
 +++ b/src/deliverable_reference_rules_spec.rs
-@@ -32,3 +32,3 @@
- pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name_matches: bool, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
--    result == (path_valid && path_bytes != 0 && name_matches && media_allowed && size <= limit)
-+    result <== (path_valid && path_bytes != 0 && name_matches && media_allowed && size <= limit)
+@@ -38,3 +38,3 @@
+ pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name: &str, filename: &str, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
+-    result == (path_valid && path_bytes != 0 && name@ == filename@ && media_allowed && size <= limit)
++    result <== (path_valid && path_bytes != 0 && name@ == filename@ && media_allowed && size <= limit)
  }

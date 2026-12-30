@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -177,3 +177,3 @@
+     }
+-    Some(&line[prefix.len()..end])
++    Some(&line[..end])
+ }

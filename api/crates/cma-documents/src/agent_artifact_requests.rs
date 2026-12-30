@@ -43,9 +43,11 @@ pub(crate) fn decode_artifact_upload(
     let bytes = STANDARD
         .decode(content_base64)
         .map_err(|_| InvalidAgentArtifactRequest)?;
-    let size = bytes.len() as u64;
-    let canonical = rules::artifact_size(size) && STANDARD.encode(&bytes) == content_base64;
-    if !rules::artifact_upload_content(size, canonical) {
+    if !rules::artifact_size(bytes.len() as u64) {
+        return Err(InvalidAgentArtifactRequest);
+    }
+    let encoded = STANDARD.encode(&bytes);
+    if !rules::artifact_upload_content(&bytes, &encoded, content_base64) {
         return Err(InvalidAgentArtifactRequest);
     }
     Ok(bytes)

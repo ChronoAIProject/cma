@@ -1,0 +1,6 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -98,3 +98,2 @@
+     &&& (result is Some) == framed
+-    &&& result is Some ==> result->Some_0@ == line.subrange(prefix.len() as int, end)
+ }

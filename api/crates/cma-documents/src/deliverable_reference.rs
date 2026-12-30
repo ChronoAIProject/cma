@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-const PREFIX: &str = "<!--cma-deliverable:v1:";
-const SUFFIX: &str = "-->";
+use rules::{MARKER_PREFIX, MARKER_SUFFIX};
 pub use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 pub use rules::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
@@ -44,7 +43,7 @@ impl DeliverableReference {
         }
     }
 
-    // formal: blocked — str::trim and the runtime wire path parser supply the spelling observations. The media validator supplies the recognized or opaque type. Reference rules bind those values and the recorded bounds.
+    // formal: blocked — str::trim and the runtime wire path parser supply the spelling observations. The media validator supplies the recognized or opaque type. file_basename_start selects the exact UTF-8 slice and live_reference compares the two names.
     fn validate(&self) -> Result<(), InvalidDeliverableReference> {
         if !rules::reference_header(
             self.agent_id.as_str().len(),
@@ -55,14 +54,20 @@ impl DeliverableReference {
             return Err(InvalidDeliverableReference);
         }
         let valid = match &self.resource {
-            DeliverableResource::LiveFile { path } => rules::live_reference(
-                cma_runtime_wire::agent_filesystem::valid_path(path),
-                path.len(),
-                self.name == file_name(path.rsplit('/').next().unwrap_or("deliverable")),
-                crate::media::allowed(path, &self.media_type),
-                self.size_bytes,
-                cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
-            ),
+            DeliverableResource::LiveFile { path } => {
+                let valid_path = cma_runtime_wire::agent_filesystem::valid_path(path);
+                let start = rules::file_basename_start(path.as_bytes());
+                let filename = file_name(&path[start..]);
+                rules::live_reference(
+                    valid_path,
+                    path.len(),
+                    &self.name,
+                    &filename,
+                    crate::media::allowed(path, &self.media_type),
+                    self.size_bytes,
+                    cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_BYTES,
+                )
+            }
             DeliverableResource::AgentArtifact { id } => {
                 rules::artifact_reference(id, &self.media_type, self.size_bytes)
             }
@@ -90,7 +95,7 @@ impl DeliverableReference {
         if !rules::marker_length(encoded.len()) {
             return Err(InvalidDeliverableReference);
         }
-        Ok(format!("{PREFIX}{encoded}{SUFFIX}"))
+        Ok(format!("{MARKER_PREFIX}{encoded}{MARKER_SUFFIX}"))
     }
 
     // formal: core — Apply the media replacement only to a live-file marker. | deliverable_reference_rules::legacy_media
@@ -197,7 +202,7 @@ pub fn file_name(value: &str) -> String {
     }
 }
 
-// formal: blocked — str::lines and Serde supply decoded v1 markers and DeliverableReference::id serializes and hashes the identity. reference_retention checks first occurrence and the retained cap. | references_preserve_fences_and_owner
+// formal: core — str::lines and Serde supply decoded v1 markers and DeliverableReference::id serializes and hashes the identity. marker_payload checks exact framing, reference_owner checks the actual Agent, and reference_retention checks first occurrence and the retained cap. | deliverable_reference_rules::marker_payload
 pub fn references(
     content: &str,
     agent: &AgentId,
@@ -218,10 +223,7 @@ pub fn references(
         if !step.read_marker {
             continue;
         }
-        let Some(encoded) = line
-            .strip_prefix(PREFIX)
-            .and_then(|value| value.strip_suffix(SUFFIX))
-        else {
+        let Some(encoded) = rules::marker_payload(line.as_bytes()) else {
             continue;
         };
         if !rules::marker_length(encoded.len()) {

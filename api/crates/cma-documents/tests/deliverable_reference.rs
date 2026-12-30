@@ -193,9 +193,9 @@ fn reference_validation_preserves_exact_boundaries() {
     let id = b"doc_11111111111111111111111111111111";
     assert!(rules::document_reference(id, 1, "text/markdown", 1));
     assert!(!rules::document_reference(id, 0, "text/markdown", 1));
-    assert!(rules::live_reference(true, 1, true, true, 0, 0));
-    assert!(!rules::live_reference(true, 0, true, true, 0, 0));
-    assert!(!rules::live_reference(true, 1, false, true, 0, 0));
+    assert!(rules::live_reference(true, 1, "x", "x", true, 0, 0));
+    assert!(!rules::live_reference(true, 0, "x", "x", true, 0, 0));
+    assert!(!rules::live_reference(true, 1, "x", "y", true, 0, 0));
     assert!(rules::reference_header(128, "Notes", true, &[b'a'; 64]));
     assert!(!rules::reference_header(
         128,

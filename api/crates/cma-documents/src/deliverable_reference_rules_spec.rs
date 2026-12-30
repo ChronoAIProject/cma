@@ -29,8 +29,14 @@ pub open spec fn reference_header_result(agent_bytes: usize, name: &str, trimmed
         && hex_result(sha256,64,true))
 }
 
-pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name_matches: bool, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
-    result == (path_valid && path_bytes != 0 && name_matches && media_allowed && size <= limit)
+pub open spec fn file_basename_start_result(path: Seq<u8>, start: usize) -> bool {
+    &&& start <= path.len()
+    &&& start > 0 ==> path[start as int - 1] == b'/'
+    &&& forall|index: int| start <= index < path.len() ==> #[trigger] path[index] != b'/'
+}
+
+pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name: &str, filename: &str, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
+    result == (path_valid && path_bytes != 0 && name@ == filename@ && media_allowed && size <= limit)
 }
 pub open spec fn artifact_reference_result(id: &str, media: &str, size: u64, result: bool) -> bool {
     let known = set!["text/plain"@, "text/markdown"@, "application/json"@, "application/pdf"@,
@@ -65,8 +71,8 @@ pub open spec fn artifact_upload_header_result(name: &str, trimmed: bool, media:
         && encoded_len <= 1398104)
 }
 
-pub open spec fn artifact_upload_content_result(size: u64, canonical: bool, result: bool) -> bool {
-    result == (1 <= size <= 1048576 && canonical)
+pub open spec fn artifact_upload_content_result(bytes: Seq<u8>, encoded: &str, supplied: &str, result: bool) -> bool {
+    result == (1 <= bytes.len() <= 1048576 && encoded@ == supplied@)
 }
 
 pub open spec fn artifact_page_request_result(
@@ -82,6 +88,17 @@ pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &s
     result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
 }
 pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { result == (bytes <= 4096) }
+
+pub open spec fn marker_payload_result(line: Seq<u8>, result: Option<&[u8]>) -> bool {
+    let prefix = b"<!--cma-deliverable:v1:"@;
+    let suffix = b"-->"@;
+    let end = line.len() - suffix.len();
+    let framed = prefix.len() <= end && line.take(prefix.len() as int) == prefix
+        && line.subrange(end, line.len() as int) == suffix;
+    &&& (result is Some) == framed
+    &&& result is Some ==> result->Some_0@ == line.subrange(prefix.len() as int, end)
+}
+
 pub open spec fn legacy_media_result(live: bool, result: Option<&str>) -> bool {
     &&& (result is Some) == live
     &&& result is Some ==> result->Some_0@ == "application/octet-stream"@
