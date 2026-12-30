@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -323,3 +323,3 @@
+     &&& age.1 < 1_000_000_000
+-    &&& age.0 as int * 1_000_000_000 + age.1 as int == total
++    &&& age.0 as int * 1_000_000_000 + age.1 as int <= total
+ }
