@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -149,1 +149,1 @@
+-    &&& (cadence > 0 ==> result.1 == (ordinal % cadence as int == 0))
++    &&& (cadence > 0 && ordinal != 100 ==> result.1 == (ordinal % cadence as int == 0))

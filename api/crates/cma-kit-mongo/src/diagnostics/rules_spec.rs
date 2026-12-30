@@ -142,4 +142,23 @@ pub open spec fn wake_delay_rule(lag_ns: u128, delay: u32) -> bool {
     &&& delay as int + (lag_ns as int % 1_000_000_000) == 1_000_000_000
 }
 
+pub open spec fn diagnostic_sample_ordinal_rule(previous: u64, cadence: u64, result: (u64, bool)) -> bool {
+    let ordinal = (previous as int + 1) % 18_446_744_073_709_551_616int;
+    &&& result.0 as int == ordinal
+    &&& (cadence == 0 ==> result.1 == (ordinal == 0))
+    &&& (cadence > 0 ==> result.1 == (ordinal % cadence as int == 0))
+}
+
+pub open spec fn diagnostic_retention_rule(pending: usize, limit: usize, untracked: u64, result: (bool, u64)) -> bool {
+    &&& (result.0 <==> pending < limit)
+    &&& result.1 as int == cap_counter(untracked as int + if result.0 { 0int } else { 1int })
+}
+
+pub open spec fn diagnostic_detail_rule(
+    sampled: bool, elapsed_ns: u128, slow_at_ns: u128, failed: bool, result: (bool, bool),
+) -> bool {
+    &&& (!result.0 <==> !sampled && elapsed_ns < slow_at_ns && !failed)
+    &&& (result.1 <==> result.0 && !sampled)
+}
+
 } // verus!

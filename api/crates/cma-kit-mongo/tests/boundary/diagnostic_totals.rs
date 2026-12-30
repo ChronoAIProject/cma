@@ -331,3 +331,23 @@ async fn wake_timer_preserves_phase_and_skips_missed_wakes() {
     advance(Duration::from_secs(5)).await;
     assert_eq!(received.try_recv(), Err(TryRecvError::Disconnected));
 }
+
+#[test]
+fn diagnostic_sampling_and_retention_preserve_wrap_and_thresholds() {
+    assert_eq!(diagnostic_sample_ordinal(0, 100), (1, false));
+    assert_eq!(diagnostic_sample_ordinal(99, 100), (100, true));
+    assert_eq!(diagnostic_sample_ordinal(u64::MAX, 100), (0, true));
+    assert_eq!(diagnostic_sample_ordinal(7, 0), (8, false));
+    assert_eq!(diagnostic_sample_ordinal(u64::MAX, 0), (0, true));
+
+    assert_eq!(diagnostic_retention(2, 3, 7), (true, 7));
+    assert_eq!(diagnostic_retention(3, 3, 7), (false, 8));
+    assert_eq!(diagnostic_retention(3, 3, u64::MAX), (false, u64::MAX));
+    assert_eq!(diagnostic_retention(0, 0, 0), (false, 1));
+
+    assert_eq!(diagnostic_detail(false, 99, 100, false), (false, false));
+    assert_eq!(diagnostic_detail(true, 1, 100, false), (true, false));
+    assert_eq!(diagnostic_detail(false, 100, 100, false), (true, true));
+    assert_eq!(diagnostic_detail(false, 1, 100, true), (true, true));
+    assert_eq!(diagnostic_detail(false, 0, 0, false), (true, true));
+}

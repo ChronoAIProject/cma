@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -288,1 +288,1 @@
+-    let ordinal = previous.wrapping_add(1);
++    let ordinal = previous.wrapping_add(2);

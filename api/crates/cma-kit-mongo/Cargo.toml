@@ -174,7 +174,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Sample monotonic diagnostic wakes and aggregate MongoDB timings with bounded groups and inclusive duration buckets."
+text = "Sample monotonic diagnostic wakes, select MongoDB event detail, and aggregate timings with bounded groups and inclusive duration buckets."
 items = [
     "diagnostics",
     "diagnostics::DURATION_BOUNDS_US",
@@ -183,6 +183,9 @@ items = [
     "diagnostics::connection_id",
     "diagnostics::connection_key",
     "diagnostics::connection_port",
+    "diagnostics::diagnostic_detail",
+    "diagnostics::diagnostic_retention",
+    "diagnostics::diagnostic_sample_ordinal",
     "diagnostics::exception_label",
     "diagnostics::follow_window_contains",
     "diagnostics::Group",

@@ -1,5 +1,8 @@
 //! Metadata-only Mongo diagnostics. Never format a command, reply, error or address.
 use super::mongo_latency::connection_key;
+use cma_kit_mongo::diagnostics::{
+    diagnostic_detail, diagnostic_retention, diagnostic_sample_ordinal,
+};
 use layer2_core::diagnostic_context::DiagnosticContext;
 use mongodb::event::cmap::CmapEvent;
 use std::{
@@ -112,9 +115,9 @@ pub(super) fn install_configured(
 impl Diagnostics {
     fn started(&self, key: u64, mut command: Command) -> Option<u64> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.command_sequence = state.command_sequence.wrapping_add(1);
-        let id = state.command_sequence;
-        command.sampled = id.is_multiple_of(SAMPLE_EVERY);
+        let (id, sampled) = diagnostic_sample_ordinal(state.command_sequence, SAMPLE_EVERY);
+        state.command_sequence = id;
+        command.sampled = sampled;
         command.pool = self.1;
         command.operation = self.2.as_ref().map_or(0, |r| r.next_id());
         if let Some(hold) = state.holds.get_mut(&key) {
@@ -125,8 +128,10 @@ impl Diagnostics {
             hold.commands = hold.commands.saturating_add(1);
             hold.last = Some(command.clone());
         }
-        if state.commands.len() >= MAX_PENDING {
-            state.summary.untracked = state.summary.untracked.saturating_add(1);
+        let (retain_entry, untracked) =
+            diagnostic_retention(state.commands.len(), MAX_PENDING, state.summary.untracked);
+        if !retain_entry {
+            state.summary.untracked = untracked;
             return None;
         }
         state.commands.insert((key, id), command.clone());
@@ -174,10 +179,16 @@ impl Diagnostics {
             duration,
         );
         summary::emit(completed);
-        if command.sampled || duration >= SLOW || failed {
+        let (emit_detail, deferred_start) = diagnostic_detail(
+            command.sampled,
+            duration.as_nanos(),
+            SLOW.as_nanos(),
+            failed,
+        );
+        if emit_detail {
             // Unsampled starts are deferred until completion so every slow command
             // retains its started metadata without logging every fast command.
-            if !command.sampled {
+            if deferred_start {
                 command.emit("started", Duration::ZERO, None, 0, true);
             }
             command.failure = failure.unwrap_or_default();
@@ -211,13 +222,16 @@ impl Diagnostics {
             CmapEvent::ConnectionCheckedOut(event) => {
                 let context = DiagnosticContext::current();
                 let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-                state.checkout_sequence = state.checkout_sequence.wrapping_add(1);
-                let sampled = state.checkout_sequence.is_multiple_of(SAMPLE_EVERY);
+                let (sequence, sampled) =
+                    diagnostic_sample_ordinal(state.checkout_sequence, SAMPLE_EVERY);
+                state.checkout_sequence = sequence;
                 let mut hash = Sha256::new();
                 hash.update(state.salt);
                 hash.update(state.checkout_sequence.to_le_bytes());
                 let hold_hash: Arc<str> = format!("{:x}", hash.finalize()).into();
-                if state.holds.len() < MAX_PENDING {
+                let (retain_entry, untracked) =
+                    diagnostic_retention(state.holds.len(), MAX_PENDING, state.summary.untracked);
+                if retain_entry {
                     state.holds.insert(
                         connection_key(&event.address, event.connection_id),
                         Hold {
@@ -231,7 +245,7 @@ impl Diagnostics {
                         },
                     );
                 } else {
-                    state.summary.untracked = state.summary.untracked.saturating_add(1);
+                    state.summary.untracked = untracked;
                 }
                 let mut metadata = context_command(context);
                 metadata.pool = self.1;
@@ -243,7 +257,9 @@ impl Diagnostics {
                 drop(state);
                 readiness::event(self.2.as_ref(), &metadata, "checked_out", event.duration);
                 summary::emit(completed);
-                if sampled || event.duration >= SLOW {
+                let (emit_detail, _) =
+                    diagnostic_detail(sampled, event.duration.as_nanos(), SLOW.as_nanos(), false);
+                if emit_detail {
                     metadata.emit("checked_out", event.duration, None, 0, false);
                 }
             }
@@ -306,7 +322,9 @@ impl Diagnostics {
             duration,
         );
         summary::emit(completed);
-        if hold.sampled || duration >= SLOW || closed {
+        let (emit_detail, _) =
+            diagnostic_detail(hold.sampled, duration.as_nanos(), SLOW.as_nanos(), closed);
+        if emit_detail {
             command.emit(
                 if closed {
                     "connection_closed"

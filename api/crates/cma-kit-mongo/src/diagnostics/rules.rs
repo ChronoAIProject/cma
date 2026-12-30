@@ -281,3 +281,39 @@ pub fn next_wake_delay_ns(lag_ns: u128) -> u32 {
     let phase_ns = (lag_ns % u128::from(WAKE_INTERVAL_NS)) as u32;
     WAKE_INTERVAL_NS - phase_ns
 }
+
+/// Rule — Advance the wrapping ordinal and sample exactly at each multiple of the cadence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_sample_ordinal_rule(previous, cadence, result)))]
+pub fn diagnostic_sample_ordinal(previous: u64, cadence: u64) -> (u64, bool) {
+    let ordinal = previous.wrapping_add(1);
+    let sampled = if cadence == 0 {
+        ordinal == 0
+    } else {
+        ordinal % cadence == 0
+    };
+    (ordinal, sampled)
+}
+
+/// Rule — Admit below capacity and count every refusal with saturation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_retention_rule(pending, limit, untracked, result)))]
+pub fn diagnostic_retention(pending: usize, limit: usize, untracked: u64) -> (bool, u64) {
+    let retain_entry = pending < limit;
+    let updated = if retain_entry {
+        untracked
+    } else {
+        untracked.saturating_add(1)
+    };
+    (retain_entry, updated)
+}
+
+/// Rule — Emit sampled, slow, or failed events and include the deferred start only for unsampled detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_detail_rule(sampled, elapsed_ns, slow_at_ns, failed, result)))]
+pub fn diagnostic_detail(
+    sampled: bool,
+    elapsed_ns: u128,
+    slow_at_ns: u128,
+    failed: bool,
+) -> (bool, bool) {
+    let emit = sampled || elapsed_ns >= slow_at_ns || failed;
+    (emit, emit && !sampled)
+}

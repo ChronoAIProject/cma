@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, next_wake_delay_ns, pool_latency_bucket, record_pool_latency, PoolLatencySample, Totals}, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, diagnostic_detail, diagnostic_retention, diagnostic_sample_ordinal, exception_label, next_wake_delay_ns, pool_latency_bucket, record_pool_latency, PoolLatencySample, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -133,6 +133,32 @@ pub fn check_diagnostic_wake_delay(lag_ns: u128) {
     let fractional_wake = next_wake_delay_ns(2_500_000_000);
     assert(0 < delay <= 1_000_000_000);
     assert(on_time == 1_000_000_000 && just_before_deadline == 1 && whole_second_late == 1_000_000_000 && fractional_wake == 500_000_000); // checks wake_delay_rule as diagnostic-wake-delay with check_diagnostic_wake_delay in diagnostic_totals::wake_timer_preserves_phase_and_skips_missed_wakes
+}
+
+pub fn check_diagnostic_sample_ordinal(previous: u64, cadence: u64) {
+    let actual = diagnostic_sample_ordinal(previous, cadence);
+    let first = diagnostic_sample_ordinal(0, 100);
+    let sampled = diagnostic_sample_ordinal(99, 100);
+    let wrapped = diagnostic_sample_ordinal(u64::MAX, 100);
+    assert(actual.0 as int == (previous as int + 1) % 18_446_744_073_709_551_616int);
+    assert(first == (1, false) && sampled == (100, true) && wrapped == (0, true)); // checks diagnostic_sample_ordinal_rule as diagnostic-sample-ordinal with check_diagnostic_sample_ordinal in diagnostic_totals::diagnostic_sampling_and_retention_preserve_wrap_and_thresholds
+}
+
+pub fn check_diagnostic_retention(pending: usize, limit: usize, untracked: u64) {
+    let actual = diagnostic_retention(pending, limit, untracked);
+    let admitted = diagnostic_retention(2, 3, 7);
+    let full = diagnostic_retention(3, 3, 7);
+    let saturated = diagnostic_retention(3, 3, u64::MAX);
+    assert(actual.0 == (pending < limit) && actual.1 >= untracked);
+    assert(admitted == (true, 7) && full == (false, 8) && saturated == (false, u64::MAX)); // checks diagnostic_retention_rule as diagnostic-retention with check_diagnostic_retention in diagnostic_totals::diagnostic_sampling_and_retention_preserve_wrap_and_thresholds
+}
+
+pub fn check_diagnostic_detail() {
+    let fast = diagnostic_detail(false, 1, 100, false);
+    let sampled = diagnostic_detail(true, 1, 100, false);
+    let slow = diagnostic_detail(false, 100, 100, false);
+    let failed = diagnostic_detail(false, 1, 100, true);
+    assert(fast == (false, false) && sampled == (true, false) && slow == (true, true) && failed == (true, true)); // checks diagnostic_detail_rule as diagnostic-detail with check_diagnostic_detail in diagnostic_totals::diagnostic_sampling_and_retention_preserve_wrap_and_thresholds
 }
 
 } // verus!

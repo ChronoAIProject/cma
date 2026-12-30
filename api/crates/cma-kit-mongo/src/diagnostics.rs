@@ -129,9 +129,9 @@ impl Completed {
 
 pub(crate) mod rules;
 pub use rules::{
-    checkout_admission, command_label, connection_id, connection_port, exception_label,
-    follow_window_contains, next_wake_delay_ns, pool_latency_bucket, record_pool_latency,
-    DURATION_BOUNDS_US,
+    checkout_admission, command_label, connection_id, connection_port, diagnostic_detail,
+    diagnostic_retention, diagnostic_sample_ordinal, exception_label, follow_window_contains,
+    next_wake_delay_ns, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
 
 /// Observe each wake of a one-second monotonic timer. Missed wakes are skipped and the phase is preserved.
