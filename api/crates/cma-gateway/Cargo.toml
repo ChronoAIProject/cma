@@ -37,13 +37,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Validate runtime binding observation samples and bound the ordered diagnostic report."
+text = "Read bounded peer observation responses, validate samples and bound the ordered diagnostic report."
 items = [
     "binding_diagnostics",
     "binding_diagnostics::MAX_REPORT_BYTES",
     "binding_diagnostics::validate_sample",
     "binding_diagnostics::valid_text",
     "binding_diagnostics::bound_reports",
+    "binding_diagnostics::finish_overview",
+    "binding_diagnostics::PeerObservationResponse",
+    "binding_diagnostics::PeerObservationResponse::bytes",
+    "binding_diagnostics::PeerObservationResponse::signature",
+    "binding_diagnostics::read_peer_response",
+    "binding_diagnostics::peer_relay_url",
+    "binding_diagnostics::peer_request_header",
 ]
 
 [[package.metadata.cma.does]]

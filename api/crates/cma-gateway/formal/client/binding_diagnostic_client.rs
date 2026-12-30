@@ -4,6 +4,73 @@ use vstd::string::{is_ascii, is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_peer_relay_url_allowed(parts: PeerUrlParts) {
+    let actual = peer_relay_url_allowed(parts);
+    let plain = PeerUrlParts {
+        scheme: "http", host: true, username: "", password: false, query: false,
+        fragment: false, path: "/",
+    };
+    let valid = peer_relay_url_allowed(plain);
+    let secure = peer_relay_url_allowed(PeerUrlParts { scheme: "https", ..plain });
+    let absent = peer_relay_url_allowed(PeerUrlParts { host: false, ..plain });
+    let query = peer_relay_url_allowed(PeerUrlParts { query: true, ..plain });
+    proof {
+        reveal_strlit("http");
+        reveal_strlit("https");
+        reveal_strlit("");
+        reveal_strlit("/");
+    }
+    assert((actual ==> (parts.host && parts.path@ == "/"@ && !parts.query && !parts.fragment)) && valid && secure && !absent && !query); // checks peer_relay_url_allowed_rule with diagnostics_cases::check_peer_relay_url_allowed in binding_diagnostics::diagnostic_peer_url_requires_a_plain_http_origin
+}
+
+pub fn check_peer_request_allowed(ready: bool, method: &str, query: bool, headers: usize) {
+    let actual = peer_request_allowed(ready, method, query, headers);
+    let allowed = peer_request_allowed(true, "GET", false, 1);
+    let duplicate = peer_request_allowed(true, "GET", false, 2);
+    let unreadied = peer_request_allowed(false, "GET", false, 1);
+    let head = peer_request_allowed(true, "HEAD", false, 1);
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("HEAD");
+    }
+    assert((actual == (ready && method@ == "GET"@ && !query && headers == 1)) && allowed && !duplicate && !unreadied && !head); // checks peer_request_allowed_rule with diagnostics_cases::check_peer_request_allowed in binding_diagnostics::diagnostic_peer_request_requires_readiness_and_one_get_proof
+}
+
+pub fn check_peer_headers_allowed(status: u16, count: usize, advertised: Option<u64>, limit: u64) {
+    let actual = peer_headers_allowed(status, count, advertised, limit);
+    let exact = peer_headers_allowed(200, 1, Some(262_144), 262_144);
+    let streamed = peer_headers_allowed(200, 1, None, 262_144);
+    let wrong_status = peer_headers_allowed(201, 1, None, 262_144);
+    let missing = peer_headers_allowed(200, 0, None, 262_144);
+    let duplicate = peer_headers_allowed(200, 2, None, 262_144);
+    let oversized = peer_headers_allowed(200, 1, Some(262_145), 262_144);
+    let ghost acceptable = match advertised {
+        Some(bytes) => bytes <= limit,
+        None => true,
+    };
+    assert((actual == (status == 200 && count == 1 && acceptable)) && exact && streamed && !wrong_status && !missing && !duplicate && !oversized); // checks peer_headers_allowed_rule with diagnostics_cases::check_peer_headers_allowed in binding_diagnostics::diagnostic_peer_response_requires_exact_headers_and_bounded_bytes
+}
+
+pub fn check_overview_report_evidence(registered: usize, available: usize, page: bool, sample: bool) {
+    let actual = overview_report_evidence(registered, available, page, sample);
+    let missing = overview_report_evidence(3, 2, false, false);
+    let capped = overview_report_evidence(1, 2, true, false);
+    let clipped = overview_report_evidence(3, 3, false, true);
+    let ghost exact = if available <= registered {
+        actual.0 as int + available as int == registered as int
+    } else {
+        actual.0 == 0
+    };
+    assert(exact && (actual.1 == (page || sample)) && missing == (1usize, false) && capped == (0usize, true) && clipped == (0usize, true)); // checks overview_report_evidence_rule with diagnostics_cases::check_overview_report_evidence in binding_diagnostics::diagnostic_overview_counts_retained_sandboxes_and_reports_in_order
+}
+
+pub fn check_overview_size_allowed(bytes: usize, limit: usize) {
+    let actual = overview_size_allowed(bytes, limit);
+    let exact = overview_size_allowed(262_144, 262_144);
+    let oversized = overview_size_allowed(262_145, 262_144);
+    assert((actual == (bytes <= limit)) && exact && !oversized); // checks overview_size_allowed_rule with diagnostics_cases::check_overview_size_allowed in binding_diagnostics::diagnostic_overview_enforces_the_final_encoded_byte_limit
+}
+
 pub fn check_diagnostic_sample(observed: u64, now_ms: u64, holds: usize, maximum: usize) {
     let result = sample_allowed(observed, now_ms, holds, maximum);
     let exact = sample_allowed(7, 12_999, 64, 64);

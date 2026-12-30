@@ -2,7 +2,7 @@
 mod authentication;
 mod transport;
 
-use cma_gateway::binding_diagnostics::{bound_reports, valid_text, MAX_REPORT_BYTES as MAX_BODY};
+use cma_gateway::binding_diagnostics::{finish_overview, valid_text, MAX_REPORT_BYTES as MAX_BODY};
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Member, PROTOCOL_VERSION},
@@ -194,30 +194,12 @@ impl BindingDiagnostics {
         self.membership
             .check(&self.instance, &self.instance)
             .await?;
-        reports.sort_by(|left, right| left.reporter.cmp(&right.reporter));
-        bound_reports(&mut reports)?;
-        let observed_sandboxes = reports
-            .iter()
-            .flat_map(|report| &report.sample.holds)
-            .map(|hold| &hold.sandbox_id)
-            .collect::<BTreeSet<_>>()
-            .len();
-        let overview = BindingHoldOverview {
-            observed_at: layer2_core::now_rfc3339(),
-            observed_sandboxes,
-            registered_reporters,
-            unavailable_reporters: registered_reporters.saturating_sub(reports.len()),
-            truncated: page.truncated || reports.iter().any(|report| report.sample.truncated),
+        finish_overview(
             reports,
-        };
-        if serde_json::to_vec(&overview)
-            .map_err(|_| BindingDiagnosticsError::Unavailable)?
-            .len()
-            > MAX_BODY
-        {
-            return Err(BindingDiagnosticsError::Unavailable);
-        }
-        Ok(overview)
+            registered_reporters,
+            page.truncated,
+            layer2_core::now_rfc3339,
+        )
     }
 }
 

@@ -1,8 +1,78 @@
 //! Admission limits for read-only binding observations.
+use crate::response_rules::matches_text;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("binding_diagnostic_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PeerUrlParts<'a> {
+    pub scheme: &'a str,
+    pub host: bool,
+    pub username: &'a str,
+    pub password: bool,
+    pub query: bool,
+    pub fragment: bool,
+    pub path: &'a str,
+}
+
+// Rule — A peer relay address names only a plain HTTP or HTTPS origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_relay_url_allowed_rule(parts, result)))]
+pub fn peer_relay_url_allowed(parts: PeerUrlParts<'_>) -> bool {
+    (parts.scheme == "http" || parts.scheme == "https")
+        && parts.host
+        && matches_text(Some(parts.username), "")
+        && !parts.password
+        && !parts.query
+        && !parts.fragment
+        && parts.path == "/"
+}
+
+// Rule — Authenticate only a ready, query-free GET with one proof header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_request_allowed_rule(ready, method, query, proof_headers, result)))]
+pub fn peer_request_allowed(ready: bool, method: &str, query: bool, proof_headers: usize) -> bool {
+    ready && method == "GET" && !query && proof_headers == 1
+}
+
+// Rule — Read a successful peer reply only with one proof header and no oversized advertised body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_headers_allowed_rule(status, proof_headers, advertised, maximum, result)))]
+pub fn peer_headers_allowed(
+    status: u16,
+    proof_headers: usize,
+    advertised: Option<u64>,
+    maximum: u64,
+) -> bool {
+    status == 200
+        && proof_headers == 1
+        && match advertised {
+            Some(length) => length <= maximum,
+            None => true,
+        }
+}
+
+// Rule — Count reporters without underflow and preserve either source of truncation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures overview_report_evidence_rule(registered, available, page_truncated, sample_truncated, result),
+))]
+pub fn overview_report_evidence(
+    registered: usize,
+    available: usize,
+    page_truncated: bool,
+    sample_truncated: bool,
+) -> (usize, bool) {
+    (
+        registered.saturating_sub(available),
+        page_truncated || sample_truncated,
+    )
+}
+
+// Rule — Accept the encoded overview at or below the caller's exact byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures overview_size_allowed_rule(bytes, maximum, result)))]
+pub fn overview_size_allowed(bytes: usize, maximum: usize) -> bool {
+    bytes <= maximum
+}
 
 // Rule — An observation may be at most five seconds old and has at most the configured number of holds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_sample_rule(observed, now_ms, holds, maximum, result)))]

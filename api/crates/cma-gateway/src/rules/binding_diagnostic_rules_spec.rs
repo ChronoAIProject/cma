@@ -2,6 +2,40 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn peer_relay_url_allowed_rule(parts: PeerUrlParts, result: bool) -> bool {
+    let transport = set!["http"@, "https"@].contains(parts.scheme@);
+    let origin = parts.host && parts.path@ == "/"@;
+    let address_only = (parts.username@, parts.password, parts.query, parts.fragment)
+        == (""@, false, false, false);
+    result == (transport && origin && address_only)
+}
+
+pub open spec fn peer_request_allowed_rule(ready: bool, method: &str, query: bool, proof_headers: usize, result: bool) -> bool {
+    !result == (!ready || method@ != "GET"@ || query || proof_headers != 1)
+}
+
+pub open spec fn peer_headers_allowed_rule(
+    status: u16, proof_headers: usize, advertised: Option<u64>, maximum: u64, result: bool,
+) -> bool {
+    let oversized = match advertised {
+        Some(length) => length > maximum,
+        None => false,
+    };
+    !result == (status != 200 || proof_headers != 1 || oversized)
+}
+
+pub open spec fn overview_report_evidence_rule(
+    registered: usize, available: usize, page_truncated: bool, sample_truncated: bool, result: (usize, bool),
+) -> bool {
+    let missing = registered as int - available as int;
+    result.0 as int == (if missing > 0 { missing } else { 0 })
+        && (!result.1 == (!page_truncated && !sample_truncated))
+}
+
+pub open spec fn overview_size_allowed_rule(bytes: usize, maximum: usize, result: bool) -> bool {
+    !result == (bytes > maximum)
+}
+
 pub open spec fn diagnostic_sample_rule(observed: u64, now_ms: u64, holds: usize, maximum: usize, result: bool) -> bool {
     let now = (now_ms as int) / 1000;
     result == (observed as int <= now <= observed as int + 5 && holds <= maximum)
