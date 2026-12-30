@@ -1,8 +1,8 @@
 --- a/src/usage_export/measured_completeness_rules_spec.rs
 +++ b/src/usage_export/measured_completeness_rules_spec.rs
-@@ -16,3 +16,4 @@
-     let later = retained matches Some(revision) && revision > candidate as u64;
+@@ -17,3 +17,4 @@
+     let later = retained matches Some(revision) && revision as int > threshold;
 -    !retry <==> !held || !later
 +    &&& (!retry ==> !held || !later)
-+    &&& (retry ==> held && (retained matches Some(revision) && revision >= candidate as u64))
++    &&& (retry ==> held && (retained matches Some(revision) && revision as int >= threshold))
  }

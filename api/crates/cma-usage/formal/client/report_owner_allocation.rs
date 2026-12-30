@@ -30,7 +30,8 @@ fn check_owner_allocation_window() {
 }
 
 fn check_owner_allocation_identity() {
-    let changed_source = owner_allocation_identity("a", Some("a"), Some("b"), Some(0), 0);
+    proof { reveal_strlit(""); reveal_strlit("a"); }
+    let changed_source = owner_allocation_identity("a", Some("a"), Some(""), Some(0), 0);
     assert(!changed_source); // checks owner_allocation_identity_rule as export_owner_allocation_identity with check_owner_allocation_identity in report_owner_allocation::committed_owner_page_checks_access_coverage_and_lookahead
     let exact = owner_allocation_identity("a", Some("a"), Some("a"), Some(0), 0);
     let wrong_rank = owner_allocation_identity("a", Some("a"), Some("a"), Some(1), 0);

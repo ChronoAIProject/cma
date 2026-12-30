@@ -8,7 +8,8 @@ use vstd::prelude::*;
 verus! {
 
 fn check_measured_completeness_subject() {
-    let wrong_owner = MeasuredCompletenessSubject { epoch: "epoch", owner: "other", sandbox: "sandbox" };
+    proof { reveal_strlit(""); reveal_strlit("owner"); }
+    let wrong_owner = MeasuredCompletenessSubject { epoch: "epoch", owner: "", sandbox: "sandbox" };
     let expected = MeasuredCompletenessSubject { epoch: "epoch", owner: "owner", sandbox: "sandbox" };
     let result = measured_completeness_subject(wrong_owner, expected);
     assert(!result); // checks measured_completeness_subject_rule as export_measured_completeness_subject with check_measured_completeness_subject in measured_usage::measured_completeness_preserves_source_scope_and_newer_holds
@@ -29,6 +30,7 @@ fn check_measured_newer_mapping_hold() {
 }
 
 fn check_measured_contribution_coverage() {
+    proof { reveal_strlit("0"); reveal_strlit("00"); }
     let zero = measured_contribution_coverage(MeasuredQuality::Observed, Some("0"));
     assert(zero is ObservedZero); // checks measured_contribution_coverage_rule as export_measured_contribution_coverage with check_measured_contribution_coverage in measured_usage::measured_contribution_coverage_preserves_wire_quality
     let padded = measured_contribution_coverage(MeasuredQuality::Observed, Some("00"));
@@ -41,7 +43,8 @@ fn check_measured_contribution_coverage() {
 }
 
 fn check_measured_contribution_binding() {
-    let foreign = measured_contribution_binding(BindingKind::Home, BindingKind::Home, ("box", "foreign"), ("box", "owner"));
+    proof { reveal_strlit(""); reveal_strlit("owner"); }
+    let foreign = measured_contribution_binding(BindingKind::Home, BindingKind::Home, ("box", ""), ("box", "owner"));
     assert(!foreign); // checks measured_contribution_binding_rule as export_measured_contribution_binding with check_measured_contribution_binding in measured_usage::measured_contribution_bindings_preserve_scope_and_support
     let wrong_kind = measured_contribution_binding(BindingKind::Compute, BindingKind::Home, ("box", "owner"), ("box", "owner"));
     let exact = measured_contribution_binding(BindingKind::Home, BindingKind::Home, ("box", "owner"), ("box", "owner"));

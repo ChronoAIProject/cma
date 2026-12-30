@@ -40,8 +40,13 @@ pub fn measured_newer_mapping_hold(held: bool, retained: Option<u64>, candidate:
     if !held {
         return false;
     }
+    let threshold = if candidate < 0 {
+        (u64::MAX as i128 + 1 + candidate as i128) as u64
+    } else {
+        candidate as u64
+    };
     match retained {
-        Some(revision) => revision > candidate as u64,
+        Some(revision) => revision > threshold,
         None => false,
     }
 }

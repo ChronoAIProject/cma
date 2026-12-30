@@ -13,7 +13,8 @@ pub open spec fn measured_completeness_subject_rule(
 pub open spec fn measured_newer_mapping_hold_rule(
     held: bool, retained: Option<u64>, candidate: i64, retry: bool,
 ) -> bool {
-    let later = retained matches Some(revision) && revision > candidate as u64;
+    let threshold = if candidate < 0 { candidate as int + u64::MAX as int + 1 } else { candidate as int };
+    let later = retained matches Some(revision) && revision as int > threshold;
     !retry <==> !held || !later
 }
 
