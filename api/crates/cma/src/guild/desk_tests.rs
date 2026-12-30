@@ -933,7 +933,7 @@ fn wait() -> GuildWait {
 }
 
 #[tokio::test]
-async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was() {
+async fn work_that_waited_for_access_goes_on_in_the_name_of_this_service() {
     let mut wait = wait();
     let conflict = |fields: Value| refused(409, "invalid_state", json!({"conflict": fields}));
     let answers = [
@@ -1008,7 +1008,9 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
     let resume = format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}/resume");
     for call in calls.iter() {
         assert_eq!((&call.method, &call.address), (&Asked::POST, &resume));
-        assert_eq!(call.headers["acting-as"], GUILD_AGENT);
+        // Guild does not hear an Agent that is out of the workspace, and its
+        // paused work waits on.
+        assert_eq!(call.headers["acting-as"], RUNTIME);
         assert_eq!(
             serde_json::from_str::<Value>(&call.body).unwrap(),
             json!({"run_id": RUN, "note": "Answered."})
@@ -1020,33 +1022,25 @@ async fn work_that_waited_for_access_goes_on_as_the_agent_whose_attempt_it_was()
 }
 
 #[tokio::test]
-async fn work_of_an_agent_guild_does_not_hear_waits_until_guild_says_the_agent_is_out() {
-    let agent = |state: &str| reply(200, Some(JSON), json!({"id": GUILD_AGENT, "state": state}));
-    let missing = || refused(404, "not_found", json!({}));
-    let known = || reply(200, Some(JSON), json!({"items": []}));
-    let down = || refused(503, "unavailable", json!({}));
-    let (over, refused_for_now) = (GuildResumeAnswer::Over, GuildResumeAnswer::Refused);
-    for (said, expected) in [
-        (vec![agent("archived")], over),
-        // Not connected takes every Agent of this service out, and is
-        // believed of a Guild that knows this service.
-        (vec![missing(), known()], over),
-        (vec![missing(), missing()], refused_for_now),
-        (vec![missing(), down()], refused_for_now),
-        (vec![agent("active")], refused_for_now),
-        (vec![agent("paused")], refused_for_now),
-        (vec![agent("a_state_from_later")], refused_for_now),
-        (vec![down()], refused_for_now),
-        (vec![refused(403, "forbidden", json!({}))], refused_for_now),
+async fn work_that_guild_shows_to_this_service_no_more_still_waits() {
+    // Guild says so when this service is disconnected, and it leaves the
+    // pause as it is. Once connected again the same work goes on.
+    for turned_away in [
+        refused(403, "forbidden", json!({})),
+        refused(404, "not_found", json!({})),
     ] {
-        for turned_away in [refused(403, "forbidden", json!({})), missing()] {
-            let calls = 1 + said.len();
-            let mut replies = vec![turned_away];
-            replies.extend(said.iter().cloned());
-            let guild = Guild::answering(replies).await;
-            let answer = guild.client.resume(&wait(), "ended", "Ended.").await;
-            assert_eq!(answer, expected);
-            assert_eq!(guild.calls(), calls);
-        }
+        let guild = Guild::answering(vec![
+            turned_away,
+            reply(200, Some(JSON), json!({"id": ITEM})),
+        ])
+        .await;
+        let mut wait = wait();
+        let answer = guild.client.resume(&wait, "ended", "Ended.").await;
+        assert_eq!(answer, GuildResumeAnswer::Refused);
+        // Nothing is asked about the Agent: that does not say it.
+        assert_eq!(guild.calls(), 1);
+        wait.refusals = 1;
+        let answer = guild.client.resume(&wait, "ended", "Ended.").await;
+        assert_eq!(answer, GuildResumeAnswer::Resumed);
     }
 }

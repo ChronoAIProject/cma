@@ -131,8 +131,8 @@ pub enum GuildResumeAnswer {
     /// The workspace offers the work again.
     Resumed,
     /// The work does not wait for this any more, and the workspace says
-    /// so: someone else has it, it was closed, a person let it go on, or
-    /// its Agent is out of the workspace, which takes its work back.
+    /// so: someone else has it, it was closed, or a person let it go on.
+    /// That its Agent is out of the workspace does not end the wait.
     Over,
     /// The workspace is stopped, and takes the same telling once it is not.
     Stopped,

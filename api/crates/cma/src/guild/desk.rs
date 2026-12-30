@@ -8,10 +8,10 @@
 //! ever called.
 use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use cma_trigger::guild_shares::work::{
-    work_event_text, GuildDirectory, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
-    GuildQuestionReply, GuildRecognition, GuildResumeAnswer, GuildRun, GuildRunHold, GuildStanding,
-    GuildTakeAnswer, GuildTakeRefusal, GuildTask, GuildTokens, GuildWait, GuildWorkDesk,
-    HOLD_SECONDS, MAX_WAITED_REQUESTS,
+    work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
+    GuildQuestionReply, GuildResumeAnswer, GuildRun, GuildRunHold, GuildTakeAnswer,
+    GuildTakeRefusal, GuildTask, GuildTokens, GuildWait, GuildWorkDesk, HOLD_SECONDS,
+    MAX_WAITED_REQUESTS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -131,20 +131,6 @@ fn usage(tokens: Option<GuildTokens>) -> Value {
 }
 
 impl GuildAgentDirectory {
-    /// Whether Guild says that the Agent is out of the workspace. Guild
-    /// takes the open work of such an Agent back, waiting or not, and one
-    /// put into the workspace again gets none of it by that. When this
-    /// service is disconnected all its Agents are out, which counts only
-    /// from a Guild that knows this service: to any other it would look
-    /// the same.
-    async fn gone(&self, guild_workspace_id: &str, agent_ref: &str) -> bool {
-        match self.standing(guild_workspace_id, agent_ref).await {
-            GuildStanding::Removed => true,
-            GuildStanding::NotConnected => self.recognition().await == GuildRecognition::Recognised,
-            GuildStanding::Listed | GuildStanding::Unknown(_) => false,
-        }
-    }
-
     fn held(
         &self,
         run: &GuildRun,
@@ -350,8 +336,11 @@ impl GuildWorkDesk for GuildAgentDirectory {
         let Some(request) = self.request(Method::POST, &path) else {
             return GuildResumeAnswer::Refused;
         };
+        // In this service's own name, which paused the work. The Agent can be
+        // out of the workspace by now: Guild gives its work to someone else
+        // then and leaves the pause as it is, and does not hear the Agent.
         let request = request
-            .header(ACTING, &work.agent_ref)
+            .header(ACTING, &self.runtime_id)
             .header(KEY, wait.key(word))
             .json(&json!({"run_id":work.run_id,"note":note}));
         match self.ask("resume", request).await {
@@ -362,13 +351,8 @@ impl GuildWorkDesk for GuildAgentDirectory {
             Said::Refused(status, _, problem) => match refusal(status, &problem) {
                 GuildTakeRefusal::WorkspaceStopped => GuildResumeAnswer::Stopped,
                 _ if superseded(&problem) => GuildResumeAnswer::Over,
-                // What Guild says of the Agent or of this service, and not
-                // of the work.
-                GuildTakeRefusal::NotConnected
-                    if self.gone(&work.guild_workspace_id, &work.agent_ref).await =>
-                {
-                    GuildResumeAnswer::Over
-                }
+                // Also when Guild shows the work to this service no more:
+                // that says nothing of whether the work still waits.
                 _ => GuildResumeAnswer::Refused,
             },
             Said::Nothing(asked, _) => GuildResumeAnswer::Later(asked),
