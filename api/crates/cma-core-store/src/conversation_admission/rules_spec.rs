@@ -14,6 +14,15 @@ verus! {
             (current && claimed && dispatches_prompt && can_start_prompt == Some(false)))
     }
 
+    pub open spec fn conversation_probe_rule<T>(
+        execution: Option<T>, has_guard: bool, result: Option<T>,
+    ) -> bool {
+        match result {
+            Some(target) => has_guard && execution == Some(target),
+            None => execution.is_none() || !has_guard,
+        }
+    }
+
     pub open spec fn conversation_parent_rule<T>(
         guard: Option<&str>, snapshot: Option<(&str, T)>, result: ParentRead<T>,
     ) -> bool {

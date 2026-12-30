@@ -1,5 +1,5 @@
 use cma_core_store::conversation_admission::rules::{
-    commit_admission, fences_current, parent_authority, parent_read, CommitAdmission,
+    commit_admission, execution_probe, fences_current, parent_authority, parent_read, CommitAdmission,
     ParentAuthority, ParentRead,
 };
 use vstd::prelude::*;
@@ -25,6 +25,16 @@ verus! {
         assert(no_owner == CommitAdmission::Proceed);
         if matches!(commit_admission(current, claimed, sends, owner), CommitAdmission::RequireRenewal) {
             assert(current && claimed && sends && owner == Some(false));
+        }
+    }
+
+    fn check_probe(target: Option<u64>, guard: bool) {
+        let no_guard = execution_probe(Some(41u64), false);
+        assert(no_guard.is_none()); // checks conversation_probe_rule with conversation_admission_client::check_probe in conversation_admission::execution_snapshot_requires_a_guarded_parent
+        let exact = execution_probe(Some(41u64), true);
+        assert(exact == Some(41u64));
+        if let Some(observed) = execution_probe(target, guard) {
+            assert(guard && target == Some(observed));
         }
     }
 

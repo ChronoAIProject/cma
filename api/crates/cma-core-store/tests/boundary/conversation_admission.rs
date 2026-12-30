@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use cma_core_store::conversation_admission::{
     enforce,
     rules::{
-        commit_admission, fences_current, parent_authority, parent_read, ParentAuthority,
-        ParentRead,
+        commit_admission, execution_probe, fences_current, parent_authority, parent_read,
+        ParentAuthority, ParentRead,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -53,6 +53,13 @@ async fn authorization_is_recorded_before_abort_and_lease_renewal_is_retryable()
         assert_eq!(result, expected);
         assert_eq!(effects.into_inner(), steps);
     }
+}
+
+#[test]
+fn execution_snapshot_requires_a_guarded_parent() {
+    assert_eq!(execution_probe(Some("target"), true), Some("target"));
+    assert_eq!(execution_probe(Some("target"), false), None);
+    assert_eq!(execution_probe::<&str>(None, true), None);
 }
 
 #[test]

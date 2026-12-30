@@ -78,15 +78,17 @@ pub(super) async fn validate_and_fence(
 ) -> Result<(), ApplyError> {
     use super::super::resource_access::{read_execution_snapshot, ReadError};
 
-    let execution_snapshot = match (&mutation.execution_fence, &mutation.admission_guard) {
-        (Some(fence), Some(_)) => {
-            match read_execution_snapshot(store, &fence.target(), session).await {
-                Ok(snapshot) => Some(snapshot),
-                Err(ReadError::Domain(_)) => None,
-                Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
-            }
+    let execution_snapshot = if let Some(fence) = execution_probe(
+        mutation.execution_fence.as_ref(),
+        mutation.admission_guard.is_some(),
+    ) {
+        match read_execution_snapshot(store, &fence.target(), session).await {
+            Ok(snapshot) => Some(snapshot),
+            Err(ReadError::Domain(_)) => None,
+            Err(ReadError::Driver(error)) => return Err(ApplyError::Driver(error)),
         }
-        _ => None,
+    } else {
+        None
     };
     let parent = match parent_read(
         mutation

@@ -47,6 +47,16 @@ pub enum ParentRead<'a, T> {
     Reuse(T),
 }
 
+/// Probe the execution snapshot only when admission is also fencing a stored parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_probe_rule(execution, has_guard, result)))]
+pub fn execution_probe<T>(execution: Option<T>, has_guard: bool) -> Option<T> {
+    if has_guard {
+        execution
+    } else {
+        None
+    }
+}
+
 /// Only an execution snapshot for the guarded Sandbox can replace the direct parent read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_parent_rule(guard, snapshot, result)))]
 pub fn parent_read<'a, T>(
