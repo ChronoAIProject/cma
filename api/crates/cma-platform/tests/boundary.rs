@@ -543,6 +543,58 @@ fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
 }
 
 #[test]
+fn settings_concurrency_uses_the_grouped_limits_and_separate_open_limit() {
+    use cma_platform::platform::ConcurrencySettings;
+    use cma_platform::settings_storage::{from_doc, SettingsDoc};
+
+    let document = SettingsDoc {
+        id: "platform".into(),
+        document_schema_version: 1,
+        settings: PlatformSettings {
+            concurrency: ConcurrencySettings {
+                ordinary_relay_requests: Some(2),
+                file_preview_concurrency: Some(4),
+                agent_open_concurrency: Some(6),
+            },
+            ..PlatformSettings::default()
+        },
+        concurrency: ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: Some(12),
+        },
+        agent_open_concurrency: Some(3),
+        revision: 1,
+        setting_changes: None,
+    };
+    let stored = from_doc(document.clone(), |_| Ok(())).unwrap();
+    assert_eq!(
+        stored.settings.concurrency,
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: Some(3),
+        },
+    );
+    let stored = from_doc(
+        SettingsDoc {
+            agent_open_concurrency: None,
+            ..document
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        stored.settings.concurrency,
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: None,
+        },
+    );
+}
+
+#[test]
 fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
     let regular = InitialSettings::new(false).platform();
     let opted_in = InitialSettings::new(true).platform();
