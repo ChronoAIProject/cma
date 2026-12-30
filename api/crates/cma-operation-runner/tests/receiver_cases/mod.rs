@@ -4,11 +4,11 @@ use cma_operation_runner::receiver::{
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_custody_retry, receiver_grant_matches, receiver_operation_expiry,
-    receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
-    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
-    HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction,
-    ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+    receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch,
+    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -563,4 +563,24 @@ fn provisioning_receiver_requires_the_pinned_readback() {
     foreign.op_fence = pin.op_fence;
     foreign.phase = OpExecPhase::FencingRollback;
     assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}
+
+#[test]
+fn runtime_binding_keeps_the_exact_generation_and_nonempty_boot() {
+    assert_eq!(
+        receiver_runtime_binding(Some(8), Some("boot"), "handle"),
+        Some((8, "boot"))
+    );
+    assert_eq!(
+        receiver_runtime_binding(Some(1), Some(" "), " "),
+        Some((1, " "))
+    );
+    assert_eq!(receiver_runtime_binding(None, Some("boot"), "handle"), None);
+    assert_eq!(
+        receiver_runtime_binding(Some(0), Some("boot"), "handle"),
+        None
+    );
+    assert_eq!(receiver_runtime_binding(Some(8), None, "handle"), None);
+    assert_eq!(receiver_runtime_binding(Some(8), Some(""), "handle"), None);
+    assert_eq!(receiver_runtime_binding(Some(8), Some("boot"), ""), None);
 }

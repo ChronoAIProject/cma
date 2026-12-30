@@ -3,7 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use cma_operation_runner::receiver::{
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    ReceiverIdentity, ReviveFrom,
+    receiver_runtime_binding, ReceiverIdentity, ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -305,6 +305,7 @@ impl ReceiverTarget {
         Self::from_runtime_binding(&sandbox.id, binding, identity, member, epoch)
     }
 
+    // formal: core — Project the committed binding and construct the adapter identity using the admitted generation and boot. | receiver::receiver_runtime_binding
     fn from_runtime_binding(
         sandbox_id: &layer2_core::SandboxId,
         binding: &RuntimeBinding,
@@ -312,22 +313,17 @@ impl ReceiverTarget {
         member: &str,
         epoch: u64,
     ) -> Option<Self> {
-        let generation = binding
-            .provision_generation
-            .filter(|generation| *generation > 0)?;
-        let boot_id = binding
-            .boot_id
-            .as_ref()
-            .filter(|boot_id| !boot_id.is_empty())?;
-        if binding.runtime_id.is_empty() {
-            return None;
-        }
+        let (generation, boot_id) = receiver_runtime_binding(
+            binding.provision_generation,
+            binding.boot_id.as_deref(),
+            &binding.runtime_id,
+        )?;
         Some(Self {
             handle: RuntimeHandle::new(&binding.runtime_id),
             runtime: RuntimeIdentity {
                 sandbox_id: sandbox_id.to_string(),
                 generation,
-                boot_id: boot_id.clone(),
+                boot_id: boot_id.to_owned(),
                 home_identity,
             },
             member: member.into(),

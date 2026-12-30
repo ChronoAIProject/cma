@@ -11,6 +11,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+/// Rule — A bound receiver must have a nonzero generation, a boot id and a runtime handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_runtime_binding_result(generation, boot, runtime, result)))]
+pub fn receiver_runtime_binding<'a>(
+    generation: Option<u64>,
+    boot: Option<&'a str>,
+    runtime: &str,
+) -> Option<(u64, &'a str)> {
+    let generation = generation?;
+    let boot = boot?;
+    if generation == 0 || boot.is_empty() || runtime.is_empty() {
+        return None;
+    }
+    Some((generation, boot))
+}
+
 /// Rule — Only an executing cold or prepared Create lease can lend a Provisioning Sandbox receiver.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provisioning_create_result(kind, phase, result)))]
 pub fn provisioning_create(kind: MajorOpKind, phase: OpExecPhase) -> bool {

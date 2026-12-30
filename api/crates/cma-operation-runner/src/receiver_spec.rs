@@ -2,6 +2,16 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn receiver_runtime_binding_result(generation: Option<u64>, boot: Option<&str>, runtime: &str,
+    result: Option<(u64, &str)>) -> bool {
+    match result {
+        Some((number, identity)) => generation == Some(number) && number > 0
+            && boot == Some(identity) && identity@.len() > 0 && runtime@.len() > 0,
+        None => generation is None || generation == Some(0u64)
+            || boot is None || boot->Some_0@.len() == 0 || runtime@.len() == 0,
+    }
+}
+
 pub open spec fn provisioning_create_result(kind: MajorOpKind, phase: OpExecPhase, result: bool) -> bool {
     (result ==> phase is Executing)
         && (phase is Executing ==> (result <==> kind is ProvisionSandbox || kind is ClaimPreparedSandbox))

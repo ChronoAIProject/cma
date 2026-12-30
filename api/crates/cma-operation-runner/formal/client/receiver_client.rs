@@ -2,12 +2,28 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
-    receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
+    receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_runtime_binding(generation: Option<u64>, boot: Option<&str>, handle: &str) {
+    proof { reveal_strlit("boot"); reveal_strlit("handle"); }
+    let zero = receiver_runtime_binding(Some(0), Some("boot"), "handle");
+    assert(zero is None); // checks receiver_runtime_binding_result with check_receiver_runtime_binding in receiver_cases::runtime_binding_keeps_the_exact_generation_and_nonempty_boot
+    let live = receiver_runtime_binding(Some(8), Some("boot"), "handle");
+    assert(live == Some((8u64, "boot")));
+    let result = receiver_runtime_binding(generation, boot, handle);
+    if let Some((number, id)) = result {
+        assert(generation == Some(number) && number != 0 && boot == Some(id));
+        assert(id@.len() != 0 && handle@.len() != 0);
+    } else {
+        assert(generation is None || generation == Some(0u64) || handle@.len() == 0
+            || match boot { Some(id) => id@.len() == 0, None => true });
+    }
+}
 
 pub fn check_provisioning_create(kind: MajorOpKind, phase: OpExecPhase) {
     let rollback = provisioning_create(MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback);
