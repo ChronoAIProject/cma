@@ -1,8 +1,8 @@
 //! Explicit recovery of a failed retained allocation whose prior operation was lost.
 //! The ceiling bounds a separately proved allocation; it never recreates an operation.
 use super::{
-    Sandbox, SandboxModelError, SandboxStatus, SandboxStoreError, SandboxUnpublishedRecoveryProof,
-    SandboxUnpublishedRecoverySnapshot, SandboxUnpublishedRecoveryState,
+    Sandbox, SandboxStatus, SandboxStoreError, SandboxUnpublishedRecoveryProof,
+    SandboxUnpublishedRecoverySnapshot,
 };
 
 impl Sandbox {
@@ -42,51 +42,25 @@ impl Sandbox {
     }
 }
 
-impl SandboxUnpublishedRecoveryProof {
-    pub(super) fn validate_observed_provision(
-        &self,
-        snapshot: &SandboxUnpublishedRecoverySnapshot,
-    ) -> Result<(), SandboxStoreError> {
-        if snapshot.sandbox.legacy_unpublished_allocation() {
-            if self.observed_provision_generation
-                != Some(snapshot.sandbox.lifecycle.runtime_generation_high_water)
-                || self.reserved_provision.is_some()
-                || !snapshot.agents.is_empty()
-                || self.boot_id.is_some()
-                || !self.runtime_process_absent
-                || !self.conversations.is_empty()
-            {
-                return Err(refused());
-            }
-        } else if self.observed_provision_generation.is_some() {
+pub(super) fn validate_observed_provision(
+    proof: &SandboxUnpublishedRecoveryProof,
+    snapshot: &SandboxUnpublishedRecoverySnapshot,
+) -> Result<(), SandboxStoreError> {
+    if snapshot.sandbox.legacy_unpublished_allocation() {
+        if proof.observed_provision_generation
+            != Some(snapshot.sandbox.lifecycle.runtime_generation_high_water)
+            || proof.reserved_provision.is_some()
+            || !snapshot.agents.is_empty()
+            || proof.boot_id.is_some()
+            || !proof.runtime_process_absent
+            || !proof.conversations.is_empty()
+        {
             return Err(refused());
         }
-        Ok(())
+    } else if proof.observed_provision_generation.is_some() {
+        return Err(refused());
     }
-}
-
-impl SandboxUnpublishedRecoveryState {
-    pub(super) fn validate_observed_provision_for(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<(), SandboxModelError> {
-        if let Some(generation) = self.proof.observed_provision_generation {
-            if self.proof.reserved_provision.is_some()
-                || self.proof.boot_id.is_some()
-                || !self.proof.runtime_process_absent
-                || !self.proof.conversations.is_empty()
-                || generation <= self.proof.runtime_generation
-                || generation > sandbox.lifecycle.runtime_generation_high_water
-                || (self.quiescence.is_none()
-                    && generation != sandbox.lifecycle.runtime_generation_high_water)
-            {
-                return Err(SandboxModelError::invalid_value(
-                    "sandbox.unpublished_runtime_recovery.observed_provision_generation",
-                ));
-            }
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 fn refused() -> SandboxStoreError {

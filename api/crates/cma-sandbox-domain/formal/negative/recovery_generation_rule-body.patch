@@ -1,0 +1,7 @@
+--- a/src/recovery_generation.rs
++++ b/src/recovery_generation.rs
+@@ -15,3 +15,3 @@
+     match (observed, reserved) {
+-        (Some(generation), _) => generation,
++        (Some(_), _) => current,
+         (None, Some(generation)) => generation,

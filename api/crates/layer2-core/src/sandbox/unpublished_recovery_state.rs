@@ -1,163 +1,31 @@
 //! Durable barrier between recovery admission and old-runtime suspension.
-
-use std::collections::BTreeSet;
-
-use sha2::{Digest, Sha256};
-
 use super::{
     lifecycle::{MajorOpKind, OpExecPhase},
-    Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxStatus,
-    SandboxUnpublishedRecoveryProof,
+    Sandbox, SandboxModelError, SandboxStatus,
 };
 
-const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
-
-pub use super::unpublished_recovery_records::{
+pub use cma_sandbox_domain::unpublished_recovery_records::{
     SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
 };
+use cma_sandbox_domain::unpublished_recovery_records::{
+    UnpublishedRecoverySource, UnpublishedRecoverySourceView,
+};
 
-impl SandboxUnpublishedRecoveryProof {
-    pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {
-        if plan.as_object().is_none_or(|object| object.is_empty()) {
-            return Err(invalid());
+impl UnpublishedRecoverySource for Sandbox {
+    fn unpublished_recovery_source(&self) -> UnpublishedRecoverySourceView<'_> {
+        UnpublishedRecoverySourceView {
+            sandbox_id: &self.id,
+            owner: &self.owner,
+            profile_id: &self.profile.id,
+            profile_revision: self.profile.revision,
+            profile_digest: &self.profile.digest,
+            operation: self.in_flight_operation(),
+            home: self.retained_home_recovery(),
+            runtime: self.runtime.as_ref(),
+            suspended_runtime: self.lifecycle.suspended_runtime.as_deref(),
+            reservation: self.lifecycle.runtime_provision.as_ref(),
+            generation_high_water: self.lifecycle.runtime_generation_high_water,
         }
-        let bytes = serde_json::to_vec(plan).map_err(|_| invalid())?;
-        if bytes.len() > MAX_PROVIDER_PLAN_BYTES {
-            return Err(invalid());
-        }
-        Ok(format!("{:x}", Sha256::digest(bytes)))
-    }
-
-    pub(super) fn validate_provider_plan(&self) -> Result<(), SandboxModelError> {
-        if !self.requires_native_quiescence
-            || Self::provider_plan_digest(&self.provider_plan)? != self.provider_plan_sha256
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-}
-
-impl SandboxUnpublishedRecoveryState {
-    /// Provider generation independently established during recovery admission.
-    pub fn provider_source_generation(&self) -> u64 {
-        self.proof
-            .observed_provision_generation
-            .or_else(|| {
-                self.proof
-                    .reserved_provision
-                    .as_ref()
-                    .map(|held| held.generation)
-            })
-            .unwrap_or(self.proof.runtime_generation)
-    }
-
-    pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        self.proof.validate_provider_plan()?;
-        self.validate_reserved_provision_for(sandbox)?;
-        let operation = sandbox
-            .in_flight_operation()
-            .filter(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
-            .ok_or_else(invalid)?;
-        self.identity.validate()?;
-        let identity = &self.identity;
-        if identity.sandbox_id != sandbox.id
-            || identity.owner != sandbox.owner
-            || identity.profile_id != sandbox.profile.id
-            || identity.profile_revision != sandbox.profile.revision
-            || identity.profile_digest != sandbox.profile.digest
-        {
-            return Err(invalid());
-        }
-        let source = sandbox.retained_home_recovery().ok_or_else(invalid)?;
-        let conversations = self
-            .proof
-            .conversations
-            .iter()
-            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
-            .collect::<BTreeSet<_>>();
-        if self.operation_id != operation.op_id
-            || self.proof.sandbox_id != sandbox.id
-            || self.proof.runtime_generation != source.source_generation
-            || self.proof.home_identity != source.home_identity
-            || (self.proof.boot_id.is_none()
-                && (!self.proof.runtime_process_absent || !self.proof.conversations.is_empty()))
-            || conversations.len() != self.proof.conversations.len()
-            || conversations.len() != identity.agents.len()
-            || identity.agents.iter().any(|agent| {
-                !conversations.contains(&(&agent.agent_id, agent.conversation_id.as_str()))
-            })
-        {
-            return Err(invalid());
-        }
-        if let Some(binding) = &sandbox.lifecycle.suspended_runtime {
-            if self.proof.runtime_id != binding.runtime_id
-                || Some(self.proof.runtime_generation) != binding.provision_generation
-                || self
-                    .proof
-                    .boot_id
-                    .as_ref()
-                    .is_some_and(|boot| binding.boot_id.as_ref().is_some_and(|held| held != boot))
-            {
-                return Err(invalid());
-            }
-        }
-        let admitted_at = crate::seconds_from_rfc3339(&self.admitted_at).ok_or_else(invalid)?;
-        if let Some(receipt) = &self.quiescence {
-            self.validate_receipt(receipt)?;
-            if crate::seconds_from_rfc3339(&receipt.completed_at)
-                .is_none_or(|completed| completed < admitted_at)
-            {
-                return Err(invalid());
-            }
-        } else if sandbox.runtime.is_some()
-            || sandbox.lifecycle.suspended_runtime.is_none()
-            || sandbox.lifecycle.runtime_provision.is_some()
-            || (sandbox.lifecycle.runtime_generation_high_water != self.proof.runtime_generation
-                && (self.proof.boot_id.is_some()
-                    || sandbox.lifecycle.runtime_generation_high_water
-                        < self.proof.runtime_generation))
-        {
-            return Err(invalid());
-        }
-        Ok(())
-    }
-
-    fn validate_receipt(
-        &self,
-        receipt: &SandboxUnpublishedRecoveryQuiescence,
-    ) -> Result<(), SandboxModelError> {
-        if receipt.operation_id != self.operation_id
-            || receipt.runtime_id != self.proof.runtime_id
-            || receipt.runtime_generation != self.proof.runtime_generation
-            || receipt.home_identity != self.proof.home_identity
-            || receipt.boot_id != self.proof.boot_id
-            || receipt.provider_plan_sha256 != self.proof.provider_plan_sha256
-            || !receipt.runtime_process_absent
-            || crate::seconds_from_rfc3339(&receipt.completed_at).is_none()
-        {
-            return Err(invalid());
-        }
-        let identities = |proofs: &[SandboxRecoveryConversationProof]| {
-            proofs
-                .iter()
-                .map(|proof| (proof.agent_id.clone(), proof.conversation_id.clone()))
-                .collect::<BTreeSet<_>>()
-        };
-        let actual = identities(&receipt.conversations);
-        if actual != identities(&self.proof.conversations)
-            || actual.len() != receipt.conversations.len()
-            || receipt.conversations.iter().any(|proof| {
-                proof.history_sha256.len() != 64
-                    || !proof
-                        .history_sha256
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
-        {
-            return Err(invalid());
-        }
-        Ok(())
     }
 }
 

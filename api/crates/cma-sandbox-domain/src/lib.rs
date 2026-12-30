@@ -115,3 +115,7 @@ pub mod workspace_work;
 pub mod background_checkpoint_records;
 
 pub mod rotation_records;
+
+pub mod recovery_generation;
+
+pub mod unpublished_recovery_records;

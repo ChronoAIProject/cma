@@ -23,7 +23,8 @@ pub struct SandboxUnpublishedRecoverySnapshot {
     pub workspaces: Vec<Workspace>,
 }
 
-pub use super::unpublished_recovery_records::{
+use cma_sandbox_domain::unpublished_recovery_records::UnpublishedRecoveryAdmission;
+pub use cma_sandbox_domain::unpublished_recovery_records::{
     SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryProof,
 };
 
@@ -328,27 +329,28 @@ impl SandboxUnpublishedRecoverySnapshot {
     }
 }
 
-impl SandboxUnpublishedRecoveryProof {
-    pub fn validate_for(
+impl UnpublishedRecoveryAdmission for SandboxUnpublishedRecoverySnapshot {
+    fn validate_unpublished_proof(
         &self,
-        snapshot: &SandboxUnpublishedRecoverySnapshot,
+        proof: &SandboxUnpublishedRecoveryProof,
     ) -> Result<(), SandboxStoreError> {
+        let snapshot = self;
         snapshot.validate()?;
-        self.validate_provider_plan().map_err(|_| refused())?;
-        self.validate_reserved_provision(snapshot)?;
+        proof.validate_provider_plan().map_err(|_| refused())?;
+        super::unpublished_recovery_reservation::validate_reserved_provision(proof, snapshot)?;
         let runtime = snapshot
             .sandbox
             .unpublished_recovery_binding()
             .ok_or_else(refused)?;
-        if self.sandbox_id != snapshot.sandbox.id
-            || self.runtime_id != runtime.runtime_id
-            || self.runtime_generation != snapshot.runtime_generation()?
-            || self.home_identity != snapshot.home_identity()?
-            || self.boot_id.as_ref().is_some_and(|boot| !hex(boot, 32))
-            || (!snapshot.agents.is_empty() && self.boot_id.is_none())
-            || (self.boot_id.is_none() && !self.runtime_process_absent)
-            || (snapshot.sandbox.unpublished_allocation_source() && self.boot_id.is_some())
-            || self
+        if proof.sandbox_id != snapshot.sandbox.id
+            || proof.runtime_id != runtime.runtime_id
+            || proof.runtime_generation != snapshot.runtime_generation()?
+            || proof.home_identity != snapshot.home_identity()?
+            || proof.boot_id.as_ref().is_some_and(|boot| !hex(boot, 32))
+            || (!snapshot.agents.is_empty() && proof.boot_id.is_none())
+            || (proof.boot_id.is_none() && !proof.runtime_process_absent)
+            || (snapshot.sandbox.unpublished_allocation_source() && proof.boot_id.is_some())
+            || proof
                 .boot_id
                 .as_ref()
                 .is_some_and(|boot| runtime.boot_id.as_ref().is_some_and(|held| held != boot))
@@ -356,7 +358,7 @@ impl SandboxUnpublishedRecoveryProof {
                 .workspaces
                 .iter()
                 .any(|workspace| !workspace.work_is_settled())
-                && !self.runtime_process_absent)
+                && !proof.runtime_process_absent)
         {
             return Err(refused());
         }
@@ -375,14 +377,14 @@ impl SandboxUnpublishedRecoveryProof {
                 )
             })
             .collect::<BTreeSet<_>>();
-        let actual = self
+        let actual = proof
             .conversations
             .iter()
             .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
             .collect::<BTreeSet<_>>();
         if actual != expected
-            || actual.len() != self.conversations.len()
-            || self
+            || actual.len() != proof.conversations.len()
+            || proof
                 .conversations
                 .iter()
                 .any(|proof| !hex(&proof.history_sha256, 64))

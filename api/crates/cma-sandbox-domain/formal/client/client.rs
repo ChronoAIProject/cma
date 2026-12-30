@@ -17,6 +17,7 @@ mod original_open_receipt_client;
 mod home_restore_custody_client;
 mod page_client;
 mod quota_client;
+mod recovery_generation_client;
 mod sandbox_origin_client;
 mod record_write_client;
 mod retirement_credential_client;
