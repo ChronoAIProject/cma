@@ -268,6 +268,76 @@ pub fn account_deletion_acknowledged(supplied: Option<&[u8]>) -> bool {
     }
 }
 
+/// Account deletion failures classified for HTTP rendering.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionRefusal {
+    RecoveryRequired,
+    Unavailable,
+    AcknowledgementRequired,
+    RequiresOwnerSession,
+    NotFound,
+    InProgress,
+    InvalidIdempotencyKey,
+    Invalid,
+    Conflict,
+    StaleFence,
+    Store,
+}
+
+/// Select status, slug, code and public detail for an account deletion refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_problem_rule(refusal, result)))]
+pub fn account_deletion_problem_metadata(
+    refusal: AccountDeletionRefusal,
+) -> (u16, &'static str, &'static str, &'static str) {
+    use AccountDeletionRefusal::*;
+
+    match refusal {
+        RecoveryRequired => (
+            409,
+            "idempotency-recovery-required",
+            "idempotency_recovery_required",
+            "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.",
+        ),
+        Unavailable => (
+            503,
+            "account-deletion-unavailable",
+            "account_deletion_unavailable",
+            "Account deletion is not enabled.",
+        ),
+        AcknowledgementRequired => (
+            422,
+            "account-deletion-acknowledgement-required",
+            "account_deletion_acknowledgement_required",
+            "Acknowledge irreversible deletion before requesting it.",
+        ),
+        RequiresOwnerSession => (
+            403,
+            "account-deletion-requires-owner-session",
+            "account_deletion_requires_owner_session",
+            "Account deletion requires a verified human owner session.",
+        ),
+        NotFound => (
+            404,
+            "account-deletion-not-found",
+            "account_deletion_not_found",
+            "No account deletion request exists.",
+        ),
+        InProgress => (
+            403,
+            "account-deletion-in-progress",
+            "account_deletion_in_progress",
+            "Account deletion is in progress.",
+        ),
+        InvalidIdempotencyKey => IdempotencyProblem::Invalid.metadata(),
+        Invalid | Conflict | StaleFence | Store => (
+            503,
+            "store-failed",
+            "store_failed",
+            "Account deletion state is temporarily unavailable.",
+        ),
+    }
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result
