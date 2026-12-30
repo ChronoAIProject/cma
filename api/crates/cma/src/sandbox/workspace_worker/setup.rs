@@ -1,10 +1,14 @@
 use super::*;
-use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
-use cma_operation_runner::workspace::{
-    construction_input, initialization_publication, Outcome, Publication,
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+use cma_operation_runner::workspace::attempt::{
+    initialization_request_allowed, inspection_retry, run_initialization, setup_timeouts,
+    InitializationPort, InitializationReply, InitializationSettlement,
 };
+use cma_operation_runner::workspace::runtime::RuntimeReply;
+#[cfg(test)]
+use cma_operation_runner::workspace::{runtime::classify_runtime_initialization, Outcome};
 use layer2_core::profiles::WorkspaceLocation;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
@@ -19,9 +23,7 @@ impl WorkspaceWorker {
         lease: &ActiveOpLease,
         originating_fence: u64,
     ) -> Result<InitializeWorkspaceRequest, SandboxStoreError> {
-        if workspace.status != WorkspaceStatus::Preparing
-            || lease.op_kind != MajorOpKind::CreateWorkspace
-        {
+        if !initialization_request_allowed(workspace.status, lease.op_kind) {
             return Err(SandboxStoreError::Conflict);
         }
         let provenance =
@@ -68,7 +70,11 @@ impl WorkspaceWorker {
         };
         let mut commands = profile.preparation_commands();
         commands.extend(profile.credential_commands());
-        let budget = lease.op_kind.hard_deadline().as_secs();
+        let timeouts = setup_timeouts(
+            lease.op_kind,
+            execution.command_timeout_seconds,
+            execution.total_timeout_seconds,
+        );
         let payload = InitializeWorkspacePayload {
             rt_op_id: lease
                 .effect_keys(workspace.id.as_str())
@@ -83,8 +89,8 @@ impl WorkspaceWorker {
             },
             setup: CommandPlan {
                 commands,
-                timeout_seconds: execution.command_timeout_seconds.min(budget),
-                total_timeout_seconds: execution.total_timeout_seconds.min(budget),
+                timeout_seconds: timeouts.command_seconds,
+                total_timeout_seconds: timeouts.total_seconds,
                 output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
             },
         };
@@ -112,7 +118,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Tokio timeout and the async SandboxAdapter and WorkspaceLifecycleStore ports have no Verus contracts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — Load the stored lease and supply the async store and runtime ports to run_initialization. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -123,141 +129,15 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
-        if lease.phase == OpExecPhase::FencingRollback {
-            return self
-                .handle_failure(
-                    workspace,
-                    WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
-                    now,
-                )
-                .await;
-        }
-        if super::support::workspace_effect_budget(&lease).is_err() {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        }
-        if self.transfer_prepared(&workspace, now).await? {
-            return Ok(());
-        }
-        let (parent, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(mut error) => {
-                // A previous dispatch may have staged or published the checkout.
-                // Runtime attachment errors carry no settlement evidence, except
-                // when the parent sandbox itself is already retiring or retired.
-                if error.class != "workspace_parent_retired" {
-                    error.retryable = true;
-                }
-                return self
-                    .handle_failure(
-                        workspace,
-                        error.observed(super::observations::INSPECTION_FAILURE),
-                        now,
-                    )
-                    .await;
-            }
+        let phase = lease.phase;
+        let attempt = WorkspaceInitialization {
+            worker: self,
+            workspace,
+            lease: &lease,
+            originating_fence,
+            now,
         };
-        let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
-        let Some(owner) = self.sandbox_owner(&parent, &runtime).await else {
-            // Nothing was sent; retry under freshly confirmed custody.
-            return self
-                .handle_failure(workspace, super::owner::custody_unconfirmed(), now)
-                .await;
-        };
-        self.dependencies
-            .store
-            .pin_workspace_effect_target(&workspace, &lease, &parent, &[])
-            .await?;
-        let Ok(budget) = super::support::workspace_effect_budget(&lease) else {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        };
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        let Ok((reply, observation)) = tokio::time::timeout(
-            budget,
-            self.observe_prepare_rpc(async {
-                owner
-                    .send(
-                        &runtime,
-                        self.dependencies
-                            .adapter
-                            .initialize_workspace(&runtime, &request),
-                    )
-                    .await
-                    .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
-            }),
-        )
-        .await
-        else {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        };
-        let outcome = initialization_outcome(
-            workspace.id.as_str(),
-            &workspace.name,
-            &workspace.path,
-            &request,
-            reply.as_ref(),
-        );
-        let constructed = construction_input(outcome, reply).map(|receipt| {
-            receipt.and_then(|reply| Self::initialized_workspace(workspace.clone(), reply).ok())
-        });
-        let initialized = match initialization_publication(outcome, constructed) {
-            Publication::Conflict => return Err(SandboxStoreError::Conflict),
-            Publication::Discard(AdapterError::InitializeWorkspaceDiscarded(proof)) => {
-                tracing::warn!(
-                    workspace_id = %workspace.id,
-                    sandbox_id = %parent.id,
-                    reason = %proof.reason,
-                    "Workspace initialization was discarded by runtime"
-                );
-                self.dependencies
-                    .store
-                    .publish_workspace_initialization_discard(
-                        &workspace,
-                        &parent,
-                        &lease,
-                        &rfc3339_at(SystemTime::now()),
-                    )
-                    .await?;
-                return Ok(());
-            }
-            Publication::RetryUnavailable(error) | Publication::Discard(error) => {
-                // Keep the name reserved until the runtime confirms staging finality.
-                tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
-                return self
-                    .handle_prepare_failure(
-                        workspace,
-                        WorkerFailure::retryable("Workspace initialization receipt is unavailable")
-                            .observed_rpc(observation, super::observations::Stage::PrepareRpc),
-                        now,
-                        &parent,
-                    )
-                    .await;
-            }
-            Publication::Ready(initialized) => initialized,
-            Publication::RetryInvalidReceipt => {
-                let mut failure = WorkerFailure::invalid_prepare_receipt();
-                failure.retryable = true;
-                return self
-                    .handle_prepare_failure(workspace, failure, now, &parent)
-                    .await;
-            }
-        };
-        self.dependencies
-            .store
-            .publish_workspace_initialization(
-                &workspace,
-                &parent,
-                &lease,
-                initialized,
-                &rfc3339_at(SystemTime::now()),
-            )
-            .await?;
-        Ok(())
+        run_initialization(attempt, phase).await
     }
 
     async fn fence_initialization_rollback(
@@ -279,7 +159,318 @@ impl WorkspaceWorker {
     }
 }
 
+struct WorkspaceInitialization<'a> {
+    worker: &'a WorkspaceWorker,
+    workspace: Workspace,
+    lease: &'a ActiveOpLease,
+    originating_fence: u64,
+    now: SystemTime,
+}
+
+struct InitializationTarget {
+    parent: Sandbox,
+    runtime: RuntimeHandle,
+    request: InitializeWorkspaceRequest,
+    owner: super::owner::SandboxOwnerAuthority,
+}
+
+struct InitializationDispatch {
+    parent: Sandbox,
+    request: InitializeWorkspaceRequest,
+    reply: Result<InitializeWorkspaceResponse, AdapterError>,
+    observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
+}
+
+impl InitializationPort for WorkspaceInitialization<'_> {
+    type Target = InitializationTarget;
+    type Reply = InitializationDispatch;
+    type Refusal = WorkerFailure;
+    type Error = SandboxStoreError;
+
+    fn sample_budget(&self) -> Option<Duration> {
+        super::support::workspace_effect_budget(self.lease).ok()
+    }
+
+    async fn transfer_prepared(&self) -> Result<bool, SandboxStoreError> {
+        self.worker
+            .transfer_prepared(&self.workspace, self.now)
+            .await
+    }
+
+    async fn resolve_target(
+        &self,
+    ) -> Result<Result<Self::Target, WorkerFailure>, SandboxStoreError> {
+        let (parent, runtime) = match self.worker.runtime(&self.workspace).await {
+            Ok(value) => value,
+            Err(mut error) => {
+                // Without a settled parent retirement, an earlier send can still
+                // have staged or published the checkout.
+                error.retryable = inspection_retry(error.class, error.retryable);
+                return Ok(Err(error.observed(super::observations::INSPECTION_FAILURE)));
+            }
+        };
+        let request = WorkspaceWorker::initialize_request(
+            &self.workspace,
+            &parent,
+            self.lease,
+            self.originating_fence,
+        )?;
+        let Some(owner) = self.worker.sandbox_owner(&parent, &runtime).await else {
+            return Ok(Err(super::owner::custody_unconfirmed()));
+        };
+        Ok(Ok(InitializationTarget {
+            parent,
+            runtime,
+            request,
+            owner,
+        }))
+    }
+
+    async fn pin_target(&self, target: &InitializationTarget) -> Result<(), SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .pin_workspace_effect_target(&self.workspace, self.lease, &target.parent, &[])
+            .await
+    }
+
+    async fn send(
+        &self,
+        target: InitializationTarget,
+        budget: Duration,
+    ) -> Result<Option<InitializationDispatch>, SandboxStoreError> {
+        let InitializationTarget {
+            parent,
+            runtime,
+            request,
+            owner,
+        } = target;
+        layer2_core::sandbox::store::WorkAuthority::current()?;
+        let Ok((reply, observation)) = tokio::time::timeout(
+            budget,
+            self.worker.observe_prepare_rpc(async {
+                owner
+                    .send(
+                        &runtime,
+                        self.worker
+                            .dependencies
+                            .adapter
+                            .initialize_workspace(&runtime, &request),
+                    )
+                    .await
+                    .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
+            }),
+        )
+        .await
+        else {
+            return Ok(None);
+        };
+        Ok(Some(InitializationDispatch {
+            parent,
+            request,
+            reply,
+            observation,
+        }))
+    }
+}
+
+struct InitializationContext {
+    parent: Sandbox,
+    observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
+}
+
+impl InitializationSettlement for WorkspaceInitialization<'_> {
+    type Context = InitializationContext;
+    type ReplyError = AdapterError;
+    type Workspace = Workspace;
+
+    // formal: no decision — Carry the exact dispatch request, reply and context to the Runner.
+    fn observe(
+        &self,
+        dispatch: InitializationDispatch,
+    ) -> InitializationReply<InitializationContext, AdapterError> {
+        let InitializationDispatch {
+            parent,
+            request,
+            reply,
+            observation,
+        } = dispatch;
+        InitializationReply {
+            context: InitializationContext {
+                parent,
+                observation,
+            },
+            request,
+            reply,
+        }
+    }
+
+    // formal: no decision — Carry the claimed Workspace coordinates to classify_runtime_initialization.
+    fn workspace_fields(&self) -> (&str, &str, &str) {
+        (
+            self.workspace.id.as_str(),
+            &self.workspace.name,
+            &self.workspace.path,
+        )
+    }
+
+    // formal: blocked — Project the legacy AdapterError for classify_runtime_initialization. | sandbox::workspace_worker::setup::tests::initialize_outcome_maps_every_adapter_error
+    fn reply_error<'a>(&self, error: &'a AdapterError) -> RuntimeReply<'a> {
+        initialization_error_evidence(error)
+    }
+
+    // formal: blocked — Apply construction_input's admitted receipt through the legacy Workspace snapshot mutations. | sandbox::workspace_worker::setup::tests::initialized_snapshot_copies_only_receipt_commit_fields
+    fn construct(&self, receipt: InitializeWorkspaceResponse) -> Option<Workspace> {
+        WorkspaceWorker::initialized_workspace(self.workspace.clone(), receipt).ok()
+    }
+
+    // formal: no decision — Return the legacy store error for the conflict selected by initialization_publication. | sandbox::workspace_worker::setup::tests::initialize_outcome_projects_stale_and_discard_evidence
+    fn conflict(&self) -> SandboxStoreError {
+        SandboxStoreError::Conflict
+    }
+
+    // formal: blocked — Apply effect_opening's cleanup refusal through the async retry store port. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    async fn wait_for_cleanup(self) -> Result<(), SandboxStoreError> {
+        self.worker
+            .handle_failure(
+                self.workspace,
+                WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
+                self.now,
+            )
+            .await
+    }
+
+    // formal: blocked — Apply effect_budget's expiry through the async rollback and retry store port. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    async fn fence_expired(self) -> Result<(), SandboxStoreError> {
+        self.worker
+            .fence_initialization_rollback(self.workspace, self.lease, self.now)
+            .await
+    }
+
+    // formal: blocked — Pass the refused target from prepare_initialization to the existing async retry store port. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    async fn target_refused(self, refusal: WorkerFailure) -> Result<(), SandboxStoreError> {
+        self.worker
+            .handle_failure(self.workspace, refusal, self.now)
+            .await
+    }
+
+    // formal: blocked — Apply initialization_publication's confirmed discard using the legacy AdapterError payload and the async publication store port. | sandbox::workspace_worker::setup::tests::initialize_outcome_maps_every_adapter_error
+    async fn publish_discard(
+        self,
+        context: InitializationContext,
+        error: AdapterError,
+    ) -> Result<(), SandboxStoreError> {
+        let AdapterError::InitializeWorkspaceDiscarded(proof) = error else {
+            return self.retry_unavailable(context, error).await;
+        };
+        tracing::warn!(
+            workspace_id = %self.workspace.id,
+            sandbox_id = %context.parent.id,
+            reason = %proof.reason,
+            "Workspace initialization was discarded by runtime"
+        );
+        self.worker
+            .dependencies
+            .store
+            .publish_workspace_initialization_discard(
+                &self.workspace,
+                &context.parent,
+                self.lease,
+                &rfc3339_at(SystemTime::now()),
+            )
+            .await?;
+        Operation::workspace_finished(&self.workspace, End::RolledBack);
+        Ok(())
+    }
+
+    // formal: blocked — Apply initialization_publication's Ready receipt through the async publication store port. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    async fn publish_ready(
+        self,
+        context: InitializationContext,
+        initialized: Workspace,
+    ) -> Result<(), SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .publish_workspace_initialization(
+                &self.workspace,
+                &context.parent,
+                self.lease,
+                initialized,
+                &rfc3339_at(SystemTime::now()),
+            )
+            .await?;
+        Operation::workspace_finished(&self.workspace, End::Succeeded);
+        Ok(())
+    }
+
+    // formal: blocked — Apply initialization_publication's unavailable reply through the async retry store port. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    async fn retry_unavailable(
+        self,
+        context: InitializationContext,
+        error: AdapterError,
+    ) -> Result<(), SandboxStoreError> {
+        // Keep the name reserved until the runtime confirms staging finality.
+        tracing::warn!(workspace_id = %self.workspace.id, error = %error, "Workspace initialization reply was unavailable");
+        self.worker
+            .handle_prepare_failure(
+                self.workspace,
+                WorkerFailure::retryable("Workspace initialization receipt is unavailable")
+                    .observed_rpc(context.observation, super::observations::Stage::PrepareRpc),
+                self.now,
+                &context.parent,
+            )
+            .await
+    }
+
+    // formal: blocked — Apply initialization_publication's invalid receipt through the async retry store port. | sandbox::workspace_worker::setup::tests::initialize_snapshot_receipt_requires_a_valid_source_commit
+    async fn retry_invalid_receipt(
+        self,
+        context: InitializationContext,
+    ) -> Result<(), SandboxStoreError> {
+        let mut failure = WorkerFailure::invalid_prepare_receipt();
+        failure.retryable = true;
+        self.worker
+            .handle_prepare_failure(self.workspace, failure, self.now, &context.parent)
+            .await
+    }
+}
+
 // formal: blocked — Legacy AdapterError type has no Verus export. | sandbox::workspace_worker::setup::tests::initialize_outcome_maps_every_adapter_error
+fn initialization_error_evidence(error: &AdapterError) -> RuntimeReply<'_> {
+    match error {
+        AdapterError::StaleFence { .. } => RuntimeReply::Stale,
+        AdapterError::InitializeWorkspaceDiscarded(discard) => RuntimeReply::Discard(discard),
+        AdapterError::PromptNotWritten(_)
+        | AdapterError::InputAuthorityUnavailable(_)
+        | AdapterError::Unavailable(_)
+        | AdapterError::DesktopStarting
+        | AdapterError::DesktopFailed
+        | AdapterError::NativeClaimNotReady(_)
+        | AdapterError::Rejected(_)
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolDefinitionAbsent { .. }
+        | AdapterError::AccessRevoked
+        | AdapterError::SkillUpgradeRefused(_)
+        | AdapterError::OperationIdentityConflict(_)
+        | AdapterError::RuntimeLedgerHold(_)
+        | AdapterError::RuntimeStartupHold(_)
+        | AdapterError::AtCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted
+        | AdapterError::RuntimeCapacity(_)
+        | AdapterError::Unsupported(_)
+        | AdapterError::RuntimeContractMismatch(_)
+        | AdapterError::RuntimeTargetStartupExited(_) => RuntimeReply::Unavailable,
+    }
+}
+
+#[cfg(test)]
 fn initialization_outcome(
     workspace_id: &str,
     name: &str,
@@ -289,36 +480,7 @@ fn initialization_outcome(
 ) -> Outcome {
     let evidence = match reply {
         Ok(reply) => RuntimeReply::Receipt(reply.reply_evidence()),
-        Err(AdapterError::StaleFence { .. }) => RuntimeReply::Stale,
-        Err(AdapterError::InitializeWorkspaceDiscarded(discard)) => RuntimeReply::Discard(discard),
-        Err(
-            AdapterError::PromptNotWritten(_)
-            | AdapterError::InputAuthorityUnavailable(_)
-            | AdapterError::Unavailable(_)
-            | AdapterError::DesktopStarting
-            | AdapterError::DesktopFailed
-            | AdapterError::NativeClaimNotReady(_)
-            | AdapterError::Rejected(_)
-            | AdapterError::AdmittedSandboxSpecDrift
-            | AdapterError::NativePoolConfigurationDrift
-            | AdapterError::NativePoolBindingUidMismatch
-            | AdapterError::NativePoolTargetWatermarkDrift
-            | AdapterError::NativePoolTargetSuperseded
-            | AdapterError::NativePoolDrainUnrecordedClaim
-            | AdapterError::NativePoolDrainAttachedMember
-            | AdapterError::NativePoolDefinitionAbsent { .. }
-            | AdapterError::AccessRevoked
-            | AdapterError::SkillUpgradeRefused(_)
-            | AdapterError::OperationIdentityConflict(_)
-            | AdapterError::RuntimeLedgerHold(_)
-            | AdapterError::RuntimeStartupHold(_)
-            | AdapterError::AtCapacity(_)
-            | AdapterError::TransactionCleanupCapacityExhausted
-            | AdapterError::RuntimeCapacity(_)
-            | AdapterError::Unsupported(_)
-            | AdapterError::RuntimeContractMismatch(_)
-            | AdapterError::RuntimeTargetStartupExited(_),
-        ) => RuntimeReply::Unavailable,
+        Err(error) => initialization_error_evidence(error),
     };
     classify_runtime_initialization(
         request.request_identity(),

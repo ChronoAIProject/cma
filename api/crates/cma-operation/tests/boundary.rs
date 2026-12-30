@@ -84,3 +84,5 @@ fn select_compares_the_entire_signed_clock_range() {
 }
 
 mod outcome_cases;
+
+mod attempt_cases;
