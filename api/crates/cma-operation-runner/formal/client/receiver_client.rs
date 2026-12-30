@@ -615,18 +615,26 @@ pub fn check_receiver_readback(observed: ReceiverReadback<u64>, local_live: bool
 
 pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); }
+    let different_receipt = receiver_native_claim_matches(ReceiverNativeClaim {
+        stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
+        expected_uid: "uid", stored_version: "v1", expected_version: "v1",
+        pool_and_home_match: true, stored_generation: 1, receipt_generation: 2,
+        expected_generation: 1, operation: MajorOpKind::UpdateSandboxImage,
+    });
+    assert(!different_receipt); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
     let changed = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        requests_match: true, stored_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
+        pool_and_home_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
     });
-    assert(!changed); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
+    assert(!changed);
     let historical = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        requests_match: true, stored_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
+        pool_and_home_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
     });
     assert(historical);
     let ghost snapshot = observed;
@@ -634,7 +642,7 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     assert(accepted ==> snapshot.stored.uid@ == snapshot.expected_uid@
         && snapshot.stored_version@ == snapshot.expected_version@
         && snapshot.stored.uid@ == snapshot.receipt.uid@ && snapshot.stored.name@ == snapshot.receipt.name@
-        && snapshot.requests_match);
+        && snapshot.pool_and_home_match && snapshot.stored_generation == snapshot.receipt_generation);
     assert(accepted && snapshot.operation is ClaimPreparedSandbox ==> snapshot.stored_generation == snapshot.expected_generation);
     let ghost same_sandbox = match (snapshot.stored.sandbox_name, snapshot.receipt.sandbox_name) {
         (Some(stored), Some(receipt)) => stored@ == receipt@,
@@ -644,7 +652,8 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     assert(accepted ==> same_sandbox);
     assert(!accepted ==> !same_sandbox || snapshot.stored.uid@ != snapshot.expected_uid@
         || snapshot.stored_version@ != snapshot.expected_version@ || snapshot.stored.uid@ != snapshot.receipt.uid@
-        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.requests_match
+        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.pool_and_home_match
+        || snapshot.stored_generation != snapshot.receipt_generation
         || (snapshot.operation is ClaimPreparedSandbox && snapshot.stored_generation != snapshot.expected_generation));
 }
 

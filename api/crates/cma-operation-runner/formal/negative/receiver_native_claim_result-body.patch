@@ -1,7 +1,6 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -97,3 +97,3 @@
-         }
--        && (!matches!(observed.operation, MajorOpKind::ClaimPreparedSandbox)
-+        && (matches!(observed.operation, MajorOpKind::ClaimPreparedSandbox)
-             || observed.stored_generation == observed.expected_generation)
+@@ -418,3 +418,2 @@
+         && observed.pool_and_home_match
+-        && observed.stored_generation == observed.receipt_generation
+         && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {

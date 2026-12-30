@@ -312,8 +312,10 @@ impl ReceiverTarget {
                     expected_uid: &expected.uid,
                     stored_version: &stored.resource_version,
                     expected_version: &expected.resource_version,
-                    requests_match: stored.request == authority.claim.request,
+                    pool_and_home_match: stored.request.pool == authority.claim.request.pool
+                        && stored.request.home == authority.claim.request.home,
                     stored_generation: stored.request.runtime_generation,
+                    receipt_generation: authority.claim.request.runtime_generation,
                     expected_generation: ctx.runtime_generation,
                     operation: ctx.lease.op_kind,
                 }) {

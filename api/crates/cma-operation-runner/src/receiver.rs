@@ -401,8 +401,9 @@ pub struct ReceiverNativeClaim<'a> {
     pub expected_uid: &'a str,
     pub stored_version: &'a str,
     pub expected_version: &'a str,
-    pub requests_match: bool,
+    pub pool_and_home_match: bool,
     pub stored_generation: u64,
+    pub receipt_generation: u64,
     pub expected_generation: u64,
     pub operation: MajorOpKind,
 }
@@ -414,7 +415,8 @@ pub fn receiver_native_claim_matches(observed: ReceiverNativeClaim<'_>) -> bool 
         && observed.stored_version == observed.expected_version
         && observed.stored.uid == observed.receipt.uid
         && observed.stored.name == observed.receipt.name
-        && observed.requests_match
+        && observed.pool_and_home_match
+        && observed.stored_generation == observed.receipt_generation
         && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {
             (Some(stored), Some(receipt)) => stored == receipt,
             (None, None) => true,

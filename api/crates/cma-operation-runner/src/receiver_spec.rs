@@ -356,9 +356,10 @@ pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>,
     };
     let exact_claim = (stored.uid@, observed.stored_version@) == (observed.expected_uid@, observed.expected_version@)
         && (stored.uid@, stored.name@) == (receipt.uid@, receipt.name@)
-        && same_sandbox && observed.requests_match;
+        && same_sandbox && observed.pool_and_home_match;
     let prepared_generation = observed.operation is ClaimPreparedSandbox;
-    admitted <==> exact_claim && (!prepared_generation || observed.stored_generation == observed.expected_generation)
+    admitted <==> exact_claim && observed.stored_generation == observed.receipt_generation
+        && (!prepared_generation || observed.stored_generation == observed.expected_generation)
 }
 
 pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,

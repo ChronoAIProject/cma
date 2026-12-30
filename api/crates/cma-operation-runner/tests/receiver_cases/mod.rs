@@ -1155,12 +1155,18 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
         expected_uid: "uid",
         stored_version: "1",
         expected_version: "1",
-        requests_match: true,
+        pool_and_home_match: true,
         stored_generation: 1,
+        receipt_generation: 1,
         expected_generation: 1,
         operation: MajorOpKind::ClaimPreparedSandbox,
     };
     assert!(receiver_native_claim_matches(observed()));
+    assert!(!receiver_native_claim_matches(ReceiverNativeClaim {
+        operation: MajorOpKind::UpdateSandboxImage,
+        receipt_generation: 2,
+        ..observed()
+    }));
     for changed in [
         ReceiverNativeClaim {
             expected_generation: 2,
@@ -1175,7 +1181,7 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
             ..observed()
         },
         ReceiverNativeClaim {
-            requests_match: false,
+            pool_and_home_match: false,
             ..observed()
         },
         ReceiverNativeClaim {
