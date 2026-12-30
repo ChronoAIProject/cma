@@ -104,5 +104,5 @@ fn decode(row: &Document) -> Option<CommandReconcileHead> {
 }
 
 #[cfg(test)]
-#[path = "reconcile_heads_tests.rs"]
+#[path = "command_reconcile_heads/tests.rs"]
 mod tests;

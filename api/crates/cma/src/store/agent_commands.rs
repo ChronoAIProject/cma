@@ -22,6 +22,7 @@ mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
+#[path = "../../../cma-core-store/src/command_reconcile_heads.rs"]
 mod reconcile_heads;
 pub(super) mod reconcile_park;
 pub(in crate::store) mod reconcile_readback;
