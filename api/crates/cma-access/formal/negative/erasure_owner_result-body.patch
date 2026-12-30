@@ -1,7 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -421,3 +421,3 @@
+@@ -692,4 +692,3 @@
  ) -> bool {
--    sandbox_in_scope && matches!(keys.owner_subject, Some(owner) if owner == subject)
-+    !sandbox_in_scope && matches!(keys.owner_subject, Some(owner) if owner == subject)
+-    erasure_scope_has_sandbox(keys.sandbox_id, sandboxes)
+-        && matches!(keys.owner_subject, Some(owner) if owner == subject)
++    matches!(keys.owner_subject, Some(owner) if owner == subject)
  }

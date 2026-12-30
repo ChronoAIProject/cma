@@ -71,11 +71,10 @@ async fn indexed_execution_erasure_preserves_foreign_grants_and_is_idempotent() 
         .lineage
         .sandbox
         .id;
-    let subjects_sandboxes = Default::default();
     let scope = erasure::Scope {
         subject: "delegated-subject",
-        sandboxes: &subjects_sandboxes,
-        organization_sandboxes: &subjects_sandboxes,
+        sandboxes: &[],
+        organization_sandboxes: &[],
     };
     assert!(matches!(
         erasure::erase(&db, erasure::MEMBERS, ticket.registration.as_str(), &scope).await,

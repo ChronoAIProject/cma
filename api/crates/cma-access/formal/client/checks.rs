@@ -6,7 +6,7 @@ use cma_access::store_snapshot::{
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
 use cma_runtime_wire::resource_execution_protocol::{
     digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
-    GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability,
+    GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability, RevocationKeyV1,
 };
 use cma_sandbox_domain::share_change::ShareChange;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
@@ -475,30 +475,95 @@ pub fn check_frozen_member_ordinals(after: u32, frozen: u32) {
     assert(last == Ok((64i64, 64i64)));
 }
 
+pub fn check_erasure_scope_membership() {
+    proof {
+        reveal_strlit("sbx_a");
+        reveal_strlit("sbx_b");
+    }
+    let scope = ["sbx_b", "sbx_a"];
+    let present = erasure_scope_has_sandbox("sbx_a", &scope);
+    assert(present); // checks erasure_scope_membership_result with check_erasure_scope_membership in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let foreign_only = ["sbx_b"];
+    let absent = erasure_scope_has_sandbox("sbx_a", &foreign_only);
+    assert(!absent);
+}
+
 pub fn check_erasure_owner() {
+    proof {
+        reveal_strlit("sbx_a");
+        reveal_strlit("sbx_b");
+    }
     let keys = RetainedErasureKeys {
         sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
         actor_subject: Some("actor_b"), share_id: Some("grant_a"),
     };
-    let owned = owns_erasure_sandbox(&keys, "owner_a", true);
+    let owned = owns_erasure_sandbox(&keys, "owner_a", &["sbx_b", "sbx_a"]);
     assert(owned);
-    let outside = owns_erasure_sandbox(&keys, "owner_a", false);
+    let outside = owns_erasure_sandbox(&keys, "owner_a", &["sbx_b"]);
     assert(!outside); // checks erasure_owner_result with check_erasure_owner in execution_erasure::retained_erasure_keys_enforce_personal_scope
-    let actor = owns_erasure_sandbox(&keys, "actor_b", true);
+    let actor = owns_erasure_sandbox(&keys, "actor_b", &["sbx_a"]);
     assert(!actor);
 }
 
 pub fn check_erasure_actor() {
+    proof {
+        reveal_strlit("sbx_a");
+        reveal_strlit("sbx_b");
+    }
     let keys = RetainedErasureKeys {
         sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
         actor_subject: Some("actor_b"), share_id: Some("grant_a"),
     };
-    let organization = matches_erasure_actor(&keys, "actor_b", true);
+    let organization = matches_erasure_actor(&keys, "actor_b", &["sbx_b", "sbx_a"]);
     assert(!organization); // checks erasure_actor_result with check_erasure_actor in execution_erasure::retained_erasure_keys_enforce_personal_scope
-    let actor = matches_erasure_actor(&keys, "actor_b", false);
+    let actor = matches_erasure_actor(&keys, "actor_b", &["sbx_b"]);
     assert(actor);
-    let owner = matches_erasure_actor(&keys, "owner_a", false);
+    let owner = matches_erasure_actor(&keys, "owner_a", &[]);
     assert(!owner);
+}
+
+pub fn check_erasure_operation_origin(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, foreign: &GrantFamilyKey,
+)
+    requires
+        digest_text(&operation.family.origin) == digest_text(&control.origin),
+        digest_text(&operation.family.origin) != digest_text(&foreign.origin),
+{
+    let same = erasure_operation_has_origin(operation, control);
+    assert(same);
+    let other = erasure_operation_has_origin(operation, foreign);
+    assert(!other); // checks erasure_operation_origin_result with check_erasure_operation_origin in execution_erasure::family_evidence_checks_generation_and_required_operations
+}
+
+pub fn check_erasure_barrier_update() {
+    let changed = erasure_barrier_updated(1);
+    assert(changed);
+    let multiple = erasure_barrier_updated(2);
+    assert(!multiple); // checks erasure_barrier_update_result with check_erasure_barrier_update in execution_erasure::erase_refuses_mismatched_write_and_delete_counts
+    let missing = erasure_barrier_updated(0);
+    assert(!missing);
+}
+
+pub fn check_erasure_effects_deleted(removed: u64, expected: u64) {
+    let exact = erasure_effects_deleted(128, 128);
+    assert(exact);
+    let short = erasure_effects_deleted(127, 128);
+    assert(!short); // checks erasure_effects_deleted_result with check_erasure_effects_deleted in execution_erasure::erase_refuses_mismatched_write_and_delete_counts
+    let excess = erasure_effects_deleted(129, 128);
+    assert(!excess);
+    let agrees = erasure_effects_deleted(removed, expected);
+    assert(agrees <==> removed == expected);
+}
+
+pub fn check_erasure_ids_deleted(removed: u64, count: usize) {
+    let exact = erasure_ids_deleted(3, 3);
+    assert(exact);
+    let short = erasure_ids_deleted(2, 3);
+    assert(!short); // checks erasure_ids_deleted_result with check_erasure_ids_deleted in execution_erasure::erase_refuses_mismatched_write_and_delete_counts
+    let excess = erasure_ids_deleted(4, 3);
+    assert(!excess);
+    let agrees = erasure_ids_deleted(removed, count);
+    assert(agrees <==> removed as int == count as int);
 }
 
 pub fn check_erasure_scope() {

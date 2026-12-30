@@ -146,19 +146,27 @@ pub open spec fn erasure_attribution_result(
     }
 }
 
+pub open spec fn erasure_scope_contains(sandbox_id: &str, scope: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < scope.len() && (#[trigger] scope[i])@ == sandbox_id@
+}
+
+pub open spec fn erasure_scope_membership_result(sandbox_id: &str, scope: Seq<&str>, out: bool) -> bool {
+    out <==> erasure_scope_contains(sandbox_id, scope)
+}
+
 pub open spec fn erasure_owner_result(
-    keys: &RetainedErasureKeys<'_>, subject: &str, sandbox_in_scope: bool, out: bool,
+    keys: &RetainedErasureKeys<'_>, subject: &str, sandboxes: Seq<&str>, out: bool,
 ) -> bool {
     let personal = keys.owner_subject is Some && keys.owner_subject->Some_0@ == subject@;
-    out <==> personal && sandbox_in_scope
+    out <==> personal && erasure_scope_contains(keys.sandbox_id, sandboxes)
 }
 
 pub open spec fn erasure_actor_result(
-    keys: &RetainedErasureKeys<'_>, subject: &str, organization_sandbox: bool, out: bool,
+    keys: &RetainedErasureKeys<'_>, subject: &str, organization_sandboxes: Seq<&str>, out: bool,
 ) -> bool {
     let personal_actor = keys.owner_subject is Some
         && keys.actor_subject is Some && keys.actor_subject->Some_0@ == subject@;
-    out <==> personal_actor && !organization_sandbox
+    out <==> personal_actor && !erasure_scope_contains(keys.sandbox_id, organization_sandboxes)
 }
 
 pub open spec fn erasure_scope_result(
@@ -235,6 +243,24 @@ pub open spec fn erasure_member_generation_result(
     &&& (out is Foreign <==> !same_family || generation > current)
     &&& (out is Earlier <==> same_family && generation < current)
     &&& (out is Current <==> same_family && generation == current)
+}
+
+pub open spec fn erasure_operation_origin_result(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, out: bool,
+) -> bool {
+    out <==> digest_text(&operation.family.origin) == digest_text(&control.origin)
+}
+
+pub open spec fn erasure_barrier_update_result(matched: u64, out: bool) -> bool {
+    out <==> matched == 1
+}
+
+pub open spec fn erasure_effects_deleted_result(removed: u64, expected: u64, out: bool) -> bool {
+    out <==> removed == expected
+}
+
+pub open spec fn erasure_ids_deleted_result(removed: u64, count: usize, out: bool) -> bool {
+    out <==> removed as int == count as int
 }
 
 pub open spec fn erasure_operation_observed_result(

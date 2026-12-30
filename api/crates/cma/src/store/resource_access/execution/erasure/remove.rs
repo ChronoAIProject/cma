@@ -1,16 +1,18 @@
 use super::*;
 use cma_access::execution_erasure::{
-    erasure_effect, erasure_effects_complete, erasure_family_count_matches, erasure_family_scan,
-    erasure_member_generation, erasure_operation_observed, member_erasure, ErasureEffect,
-    ErasureEffectIdentity, ErasureMemberGeneration, ErasureMemberIdentity, MemberErasure,
+    erasure_barrier_updated, erasure_effect, erasure_effects_complete, erasure_effects_deleted,
+    erasure_family_count_matches, erasure_family_scan, erasure_ids_deleted,
+    erasure_member_generation, erasure_operation_has_origin, erasure_operation_observed,
+    member_erasure, ErasureEffect, ErasureEffectIdentity, ErasureMemberGeneration,
+    ErasureMemberIdentity, MemberErasure,
 };
 use mongodb::{Collection, Database};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(in crate::store) struct Scope<'a> {
     pub subject: &'a str,
-    pub sandboxes: &'a BTreeSet<String>,
-    pub organization_sandboxes: &'a BTreeSet<String>,
+    pub sandboxes: &'a [&'a str],
+    pub organization_sandboxes: &'a [&'a str],
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -115,23 +117,23 @@ impl Removal<'_> {
         }
     }
 
-    // formal: core — Project Sandbox-set membership and apply the retained owner rule. | rules::owns_erasure_sandbox
+    // formal: core — Project the retained keys and check the actual owner scope in Access. | rules::owns_erasure_sandbox
     fn owns(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::owns_erasure_sandbox(
             &keys,
             self.scope.subject,
-            self.scope.sandboxes.contains(keys.sandbox_id),
+            self.scope.sandboxes,
         )
     }
 
-    // formal: core — Project organization Sandbox membership and apply the retained actor rule. | rules::matches_erasure_actor
+    // formal: core — Project the retained keys and check the actual organization scope in Access. | rules::matches_erasure_actor
     fn actor(&self, keys: &records::ErasureKeys) -> bool {
         let keys = keys.retained_keys();
         cma_access::execution_erasure::matches_erasure_actor(
             &keys,
             self.scope.subject,
-            self.scope.organization_sandboxes.contains(keys.sandbox_id),
+            self.scope.organization_sandboxes,
         )
     }
 
@@ -259,7 +261,7 @@ impl Removal<'_> {
             )
             .session(&mut *session)
             .await?;
-        if updated.matched_count != 1 {
+        if !erasure_barrier_updated(updated.matched_count) {
             return Err(EraseError::Corrupt);
         }
         Ok(())
@@ -377,7 +379,7 @@ impl Removal<'_> {
                 return Err(EraseError::Capacity);
             }
             let operation = records::read_operation(&row).map_err(invalid)?;
-            if operation.key.family.origin != control.key.origin
+            if !erasure_operation_has_origin(&operation.key, &control.key)
                 || !same_scope(&read_attribution(&row)?, keys)
             {
                 return Err(EraseError::Corrupt);
@@ -412,7 +414,7 @@ impl Removal<'_> {
                 .session(&mut *session)
                 .await?
                 .deleted_count;
-            if count != expected_effects {
+            if !erasure_effects_deleted(count, expected_effects) {
                 return Err(EraseError::Corrupt);
             }
             if count > 0 {
@@ -448,7 +450,7 @@ async fn remove_ids(
         .session(session)
         .await?
         .deleted_count;
-    if count != ids.len() as u64 {
+    if !erasure_ids_deleted(count, ids.len()) {
         return Err(EraseError::Corrupt);
     }
     let name = COLLECTIONS

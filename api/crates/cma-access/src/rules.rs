@@ -2,7 +2,7 @@
 
 use cma_runtime_wire::resource_execution_protocol::{
     Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, GrantFamilyKey, IndependentAuthorityV1,
-    MemberKey, OpaqueId, ProtectedCapability,
+    MemberKey, OpaqueId, ProtectedCapability, RevocationKeyV1,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_sandbox_domain::share_change::ShareChange;
@@ -651,25 +651,49 @@ pub struct RetainedErasureKeys<'a> {
     pub share_id: Option<&'a str>,
 }
 
+// Rule — Find the exact Sandbox ID in the supplied erasure scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_scope_membership_result(sandbox_id, scope@, out)))]
+pub fn erasure_scope_has_sandbox(sandbox_id: &str, scope: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= scope@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] scope@[i])@ != sandbox_id@,
+        decreases scope.len() - index
+    ))]
+    while index < scope.len() {
+        if scope[index] == sandbox_id {
+            proof! {
+                assert(scope@[index as int]@ == sandbox_id@);
+                assert(erasure_scope_contains(sandbox_id, scope@));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// An owner can erase rows for the personal Sandbox in the deletion scope.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_owner_result(keys, subject, sandbox_in_scope, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_owner_result(keys, subject, sandboxes@, out)))]
 pub fn owns_erasure_sandbox(
     keys: &RetainedErasureKeys<'_>,
     subject: &str,
-    sandbox_in_scope: bool,
+    sandboxes: &[&str],
 ) -> bool {
-    sandbox_in_scope && matches!(keys.owner_subject, Some(owner) if owner == subject)
+    erasure_scope_has_sandbox(keys.sandbox_id, sandboxes)
+        && matches!(keys.owner_subject, Some(owner) if owner == subject)
 }
 
 /// Actor erasure applies to personal rows outside the organization Sandbox set.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_actor_result(keys, subject, organization_sandbox, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_actor_result(keys, subject, organization_sandboxes@, out)))]
 pub fn matches_erasure_actor(
     keys: &RetainedErasureKeys<'_>,
     subject: &str,
-    organization_sandbox: bool,
+    organization_sandboxes: &[&str],
 ) -> bool {
     keys.owner_subject.is_some()
-        && !organization_sandbox
+        && !erasure_scope_has_sandbox(keys.sandbox_id, organization_sandboxes)
         && matches!(keys.actor_subject, Some(actor) if actor == subject)
 }
 
@@ -835,6 +859,30 @@ pub fn erasure_member_generation(
     } else {
         ErasureMemberGeneration::Current
     }
+}
+
+/// A scanned revocation operation must belong to the selected grant origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_origin_result(operation, control, out)))]
+pub fn erasure_operation_has_origin(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
+    operation.family.origin.as_str() == control.origin.as_str()
+}
+
+/// Exactly one effective operation must record the erased member.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_barrier_update_result(matched, out)))]
+pub fn erasure_barrier_updated(matched: u64) -> bool {
+    matched == 1
+}
+
+/// The transaction must delete the complete number of settled effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effects_deleted_result(removed, expected, out)))]
+pub fn erasure_effects_deleted(removed: u64, expected: u64) -> bool {
+    removed == expected
+}
+
+/// Every selected record ID must be accounted for in the deletion result.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_ids_deleted_result(removed, count, out)))]
+pub fn erasure_ids_deleted(removed: u64, count: usize) -> bool {
+    erasure_effects_deleted(removed, count as u64)
 }
 
 /// A required barrier or closing operation must be in the scanned family IDs.

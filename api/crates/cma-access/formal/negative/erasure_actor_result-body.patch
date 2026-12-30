@@ -1,7 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -432,3 +432,3 @@
+@@ -704,3 +704,2 @@
      keys.owner_subject.is_some()
--        && !organization_sandbox
-+        && organization_sandbox
+-        && !erasure_scope_has_sandbox(keys.sandbox_id, organization_sandboxes)
          && matches!(keys.actor_subject, Some(actor) if actor == subject)

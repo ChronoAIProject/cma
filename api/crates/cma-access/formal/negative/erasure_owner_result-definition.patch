@@ -1,8 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -76,3 +76,4 @@
+@@ -164,3 +164,3 @@
      let personal = keys.owner_subject is Some && keys.owner_subject->Some_0@ == subject@;
--    out <==> personal && sandbox_in_scope
-+    &&& (out ==> personal)
-+    &&& (personal && sandbox_in_scope ==> out)
+-    out <==> personal && erasure_scope_contains(keys.sandbox_id, sandboxes)
++    personal && erasure_scope_contains(keys.sandbox_id, sandboxes) ==> out
  }
