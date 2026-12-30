@@ -139,7 +139,7 @@ pub enum DeliverableStatus {
 
 #[derive(Serialize)]
 #[serde(remote = "DeliverableStatus")]
-#[serde(rename_all = "snake_case")]
+#[serde(rename = "DeliverableStatus", rename_all = "snake_case")]
 enum DeliverableStatusWire {
     Ready,
     Unchecked,
