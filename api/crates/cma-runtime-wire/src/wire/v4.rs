@@ -10,6 +10,8 @@ use std::fmt;
 use vstd::prelude::*;
 pub mod agent_open;
 mod agent_startup_access_tool;
+#[cfg(verus_keep_ghost)]
+include!("startup_access_exports_spec.rs");
 use super::FencedRequest;
 pub use agent_open::*;
 pub use agent_startup_access_tool::{AgentStartupAccessTool, StartupAccessToolRefusal};
