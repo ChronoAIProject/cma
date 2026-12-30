@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -87,3 +87,3 @@
+     let matches_position = owner && expected <= end && sequence == Some(expected);
+-    &&& (result is SequenceConflict) == !matches_position
++    &&& (result is SequenceConflict) ==> !matches_position
+     &&& (result is Accepted) == (matches_position && (created <==> expected == 1))

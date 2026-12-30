@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -489,3 +489,3 @@
+ pub fn publication_witness_is_older(newest: i64, witness: i64) -> bool {
+-    witness < newest
++    witness <= newest
+ }

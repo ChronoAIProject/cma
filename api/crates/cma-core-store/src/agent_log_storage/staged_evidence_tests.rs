@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_log_reader_rules::RECORD_BYTES;
 
 #[test]
 fn stage_batches_bound_bytes_and_rows_and_coalesce_repeated_facts() {
