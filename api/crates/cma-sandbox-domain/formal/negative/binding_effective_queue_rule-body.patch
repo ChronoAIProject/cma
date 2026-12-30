@@ -1,0 +1,7 @@
+--- a/src/binding/profile.rs
++++ b/src/binding/profile.rs
+@@ -140,3 +140,3 @@
+ pub fn effective_binding_queue_lifetime(seconds: Option<u32>) -> u32 {
+-    seconds.unwrap_or(300)
++    seconds.unwrap_or(301)
+ }

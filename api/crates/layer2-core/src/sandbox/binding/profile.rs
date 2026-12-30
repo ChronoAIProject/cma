@@ -8,8 +8,12 @@ use crate::{CoreError, ServiceId, SubjectId};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub use super::profile_records::{BindingEnvironmentPlan, BindingFieldRefusal, BindingProfilePlan, SessionAffinity};
-pub(super) use super::profile_records::{valid_queue_lifetime, VERIFIED_SENDER_CONTEXT};
+pub(super) use cma_sandbox_domain::binding::profile::{
+    valid_queue_lifetime, VERIFIED_SENDER_CONTEXT,
+};
+pub use cma_sandbox_domain::binding::profile::{
+    BindingEnvironmentPlan, BindingFieldRefusal, BindingProfilePlan, SessionAffinity,
+};
 
 pub(super) fn sender_context_request(value: &Value) -> Result<Option<bool>, CoreError> {
     value

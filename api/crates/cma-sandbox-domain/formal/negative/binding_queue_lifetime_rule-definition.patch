@@ -1,0 +1,7 @@
+--- a/src/binding/profile_spec.rs
++++ b/src/binding/profile_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn binding_queue_lifetime_rule(seconds: Option<u32>, result: bool) -> bool {
+-    !result <==> (seconds is Some && ((seconds->0) == 0 || (seconds->0) > 86400))
++    !result ==> (seconds is Some && ((seconds->0) == 0 || (seconds->0) > 86400))
+ }

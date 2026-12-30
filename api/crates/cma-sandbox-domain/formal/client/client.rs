@@ -8,6 +8,7 @@ mod agent_store_client;
 mod agent_retirement_stop_client;
 mod binding_error_client;
 mod binding_generation_client;
+mod binding_profile_client;
 mod binding_cases;
 mod interruption_client;
 mod home_custody_client;
