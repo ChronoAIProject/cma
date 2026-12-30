@@ -852,3 +852,40 @@ items = [
     "workspace_worker::observations::observe_prepare_rpc",
     "workspace_worker::observations::rpc_failure_observation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Workspace mutation receiver custody against its parent, handle and lease."
+items = [
+    "workspace_worker::receiver_rules",
+    "workspace_worker::receiver_rules::workspace_receiver_handle_matches",
+    "workspace_worker::receiver_rules::workspace_receiver_lease_live",
+    "workspace_worker::receiver_rules::workspace_receiver_parent_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve retained Agent reconnect routing through the original recovery operation."
+items = [
+    "agent_worker::capacity_reconnect",
+    "agent_worker::capacity_reconnect::reconnect_retained_capacity",
+    "agent_worker::capacity_reconnect_rules",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Completed",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Completed::0",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Deferred",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Ordinary",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Ordinary::expected_revision",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::ConfirmAccepted",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::ConfirmAccepted::0",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::Return",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::Return::0",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Deferred",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Ordinary",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Ordinary::expected_revision",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Recovered",
+    "agent_worker::capacity_reconnect_rules::capacity_reconnect_completion",
+    "agent_worker::capacity_reconnect_rules::capacity_reconnect_plan",
+]

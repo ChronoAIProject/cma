@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/receiver_rules.rs
++++ b/src/workspace_worker/receiver_rules.rs
+@@ -19,1 +19,1 @@
+-    expected == confirmed
++    expected == expected

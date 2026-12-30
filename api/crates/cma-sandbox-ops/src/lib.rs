@@ -3,6 +3,8 @@
 
 pub mod agent_worker {
     pub mod inspection_park_rules;
+    pub mod capacity_reconnect;
+    pub mod capacity_reconnect_rules;
     pub mod capacity_request;
     pub mod capacity_rules;
     pub mod create_completion;
@@ -62,6 +64,7 @@ pub mod workspace_worker {
     pub mod observations;
     pub mod prepared;
     pub mod prepared_rules;
+    pub mod receiver_rules;
     pub mod workspace_settlement;
     pub mod workspace_settlement_rules;
 }

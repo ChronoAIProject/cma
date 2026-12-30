@@ -1485,3 +1485,9 @@ mod retained_connection;
 
 #[path = "boundary/workspace_observations.rs"]
 mod workspace_observations;
+
+#[path = "boundary/workspace_receiver.rs"]
+mod workspace_receiver;
+
+#[path = "boundary/capacity_reconnect.rs"]
+mod capacity_reconnect;

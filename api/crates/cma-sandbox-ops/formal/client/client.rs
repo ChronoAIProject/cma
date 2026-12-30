@@ -360,3 +360,5 @@ include!("inspection_park.rs");
 
 include!("retained_connection.rs");
 include!("workspace_observations.rs");
+include!("workspace_receiver.rs");
+include!("capacity_reconnect.rs");
