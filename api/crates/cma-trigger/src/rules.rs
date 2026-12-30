@@ -221,6 +221,40 @@ pub enum LaunchBlock {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxWaitAction {
+    RecordBlock,
+    Defer,
+    Resume,
+}
+
+// Rule — Defer an unchanged pause or revive wait only on the recorded Sandbox and owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_wait_result(blocked, sandbox, owner, observed, result)))]
+pub fn sandbox_wait_action(
+    blocked: LaunchBlock,
+    sandbox: &str,
+    owner: &str,
+    observed: Option<(&str, &str, &str)>,
+) -> SandboxWaitAction {
+    let Some((actual_sandbox, actual_owner, status)) = observed else {
+        return SandboxWaitAction::RecordBlock;
+    };
+    if !matches!(blocked, LaunchBlock::Reviving)
+        || sandbox != actual_sandbox
+        || owner != actual_owner
+    {
+        return SandboxWaitAction::RecordBlock;
+    }
+    if status == "active" || status == "failed" || status == "retiring" || status == "retired" {
+        SandboxWaitAction::Resume
+    } else if status == "paused" || status == "reviving" {
+        SandboxWaitAction::Defer
+    } else {
+        SandboxWaitAction::RecordBlock
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundaryAction {
     Continue,
     BlockPaused,

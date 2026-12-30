@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -241,3 +241,2 @@
+     if !matches!(blocked, LaunchBlock::Reviving)
+-        || sandbox != actual_sandbox
+         || owner != actual_owner

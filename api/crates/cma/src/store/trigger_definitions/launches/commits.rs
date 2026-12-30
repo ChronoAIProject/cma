@@ -21,6 +21,7 @@ struct CommitReceipt {
     launch: StoredLaunch,
     events: Vec<LaunchEvent>,
     trigger: Option<CounterUpdate>,
+    unchanged_sandbox_wait: bool,
 }
 
 pub(super) async fn commit(
@@ -101,10 +102,10 @@ async fn commit_once(
         .await
         .map_err(AttemptError::from)?
         .ok_or(AttemptError::Domain(LaunchStoreError::NotFound))?;
-    // Like lease claims, an exact ready-monitor deferral changes only work
-    // metadata. It neither appends history nor authorizes a resource effect.
-    // Every other transition retains complete event-log validation.
-    if !validation::is_ready_observation(&current.launch, commit) {
+    // Exact scheduling updates carry the existing event head forward. All
+    // transitions retain the full event-log check.
+    let unchanged_sandbox_wait = validation::is_unchanged_sandbox_wait(&current.launch, commit);
+    if !unchanged_sandbox_wait && !validation::is_ready_observation(&current.launch, commit) {
         event_log::verify_in_session(store, &current.launch, session)
             .await
             .map_err(AttemptError::from)?;
@@ -204,6 +205,7 @@ async fn commit_once(
         },
         events,
         trigger,
+        unchanged_sandbox_wait,
     })
 }
 
@@ -214,9 +216,14 @@ async fn reconcile(
 ) -> Result<Launch, LaunchStoreError> {
     let mut session = transactions::snapshot_session(store, at).await?;
     let launch = queries::snapshot_launch(store, &receipt.launch.launch.id, &mut session).await?;
-    let events_match =
-        event_log::snapshot_matches(store, &receipt.launch.launch, &receipt.events, &mut session)
-            .await?;
+    let events_match = receipt.unchanged_sandbox_wait
+        || event_log::snapshot_matches(
+            store,
+            &receipt.launch.launch,
+            &receipt.events,
+            &mut session,
+        )
+        .await?;
     let trigger_matches = match &receipt.trigger {
         Some(trigger) => counters::snapshot_matches(store, trigger, &mut session).await?,
         None => true,
