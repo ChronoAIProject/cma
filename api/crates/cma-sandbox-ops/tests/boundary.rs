@@ -1489,3 +1489,6 @@ mod failure_worker;
 
 #[path = "boundary/authority_worker.rs"]
 mod authority_worker;
+
+#[path = "boundary/credential_material.rs"]
+mod credential_material;

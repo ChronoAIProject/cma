@@ -18,6 +18,8 @@ pub mod agent_worker {
     pub mod startup_holds;
     pub mod startup_timing;
 }
+pub mod credential_material;
+pub mod credential_material_rules;
 pub mod funding;
 pub mod funding_rules;
 pub mod lifecycle_failure;

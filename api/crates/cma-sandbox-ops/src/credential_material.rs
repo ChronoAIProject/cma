@@ -1,13 +1,13 @@
-use crate::auth::{persistence::SecretValue, AuthState};
+//! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
+use crate::credential_material_rules;
+use cma_am_auth::SecretValue;
 use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
-#[cfg(test)]
-use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
-pub(crate) struct CredentialMaterial {
+pub struct CredentialMaterial {
     pub source: layer2_core::sandbox::SandboxCredentialSource,
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
@@ -17,59 +17,63 @@ pub(crate) struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
-    pub(crate) fn matches_connection(&self, sandbox: &Sandbox) -> bool {
+    // formal: core — Project legacy repository and connector facts, validate the original route and compare exact selectors | credential_material_rules::github_connection_matches
+    pub fn matches_connection(&self, sandbox: &Sandbox) -> bool {
         let expected = sandbox.credential.selected_connection();
         match (expected, &self.github_route) {
             (None, None) => true,
             (Some(selection), Some(route)) => {
-                selection.service.as_str() == crate::trigger::GITHUB_SERVICE
-                    && selection.connection_id == route.service_id
+                credential_material_rules::github_connection_matches(
+                    selection.service.as_str(), &selection.connection_id, &route.service_id,
+                )
                     && route.is_valid()
-                    && match (
-                        sandbox.credential.selected_repository_connection(),
-                        &route.repository_scope,
-                    ) {
-                        (None, None) => true,
-                        (Some(initial), Some(scope)) => {
-                            use layer2_core::sandbox::RepositoryCredentialRequirement as Need;
-                            scope.repository == initial.repository
-                                && matches!(
-                                    (initial.requirement, scope.required_scope),
-                                    (
-                                        Need::PublicRepositoryWrite,
-                                        layer3_adapter::GithubRepositoryScopeNeed::PublicRepo
-                                    ) | (
-                                        Need::PrivateRepositoryRead,
-                                        layer3_adapter::GithubRepositoryScopeNeed::Repo
-                                    )
-                                )
-                        }
-                        _ => false,
-                    }
+                    && credential_material_rules::repository_scope_matches(
+                        sandbox.credential.selected_repository_connection().map(|initial| {
+                            credential_material_rules::RepositoryBinding {
+                                repository: &initial.repository,
+                                public: matches!(initial.requirement, layer2_core::sandbox::RepositoryCredentialRequirement::PublicRepositoryWrite),
+                            }
+                        }),
+                        route.repository_scope.as_ref().map(|scope| {
+                            credential_material_rules::RepositoryBinding {
+                                repository: &scope.repository,
+                                public: matches!(scope.required_scope, layer3_adapter::GithubRepositoryScopeNeed::PublicRepo),
+                            }
+                        }),
+                    )
             }
             _ => false,
         }
     }
 
-    pub(crate) fn matches_source(&self) -> bool {
+    // formal: blocked — Validate opaque credential source and preserve the exact published digest comparison and route qualification | credential_material::material_digest_matches_rule
+    pub fn matches_source(&self) -> bool {
         use layer2_core::sandbox::SandboxCredentialSource;
         use sha2::{Digest, Sha256};
         self.source.accepts(&self.authority)
-            && self
-                .github_route
-                .as_ref()
-                .is_none_or(|route| self.source.is_managed() && route.is_valid())
+            && credential_material_rules::credential_route_allowed(
+                self.source.is_managed(),
+                self.github_route
+                    .as_ref()
+                    .map(|route| self.source.is_managed() && route.is_valid()),
+            )
             && match &self.source {
                 SandboxCredentialSource::Managed
                 | SandboxCredentialSource::ManagedConnection { .. } => true,
                 SandboxCredentialSource::Binding { .. } => {
-                    format!(
-                        "provided-{:x}",
-                        Sha256::digest(self.value.expose().as_bytes())
-                    ) == self.authority.provider_key_id
+                    credential_material_rules::material_digest_matches(
+                        &self.authority.provider_key_id,
+                        &format!(
+                            "provided-{:x}",
+                            Sha256::digest(self.value.expose().as_bytes())
+                        ),
+                    )
                 }
                 SandboxCredentialSource::Provided { key_sha256 } => {
-                    &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())) == key_sha256
+                    credential_material_rules::material_digest_matches(
+                        key_sha256,
+                        &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())),
+                    )
                 }
             }
     }
@@ -77,14 +81,14 @@ impl CredentialMaterial {
 
 /// Non-secret outbox entry for a provider key which lost a custody race.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CredentialRevocation {
+pub struct CredentialRevocation {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub provider_key_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CredentialCustodyError {
+pub enum CredentialCustodyError {
     #[error("credential generation already exists")]
     Duplicate,
     #[error("credential custody unavailable: {0}")]
@@ -93,92 +97,8 @@ pub(crate) enum CredentialCustodyError {
     Corrupt(String),
 }
 
-#[async_trait::async_trait]
-pub(crate) trait SandboxCredentialCustody: Send + Sync {
-    #[cfg(test)]
-    async fn requires_no_resend(&self, _sandbox: &Sandbox) -> Result<bool, CredentialCustodyError> {
-        Ok(false)
-    }
-
-    async fn issuance(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<super::CredentialIssuance>, CredentialCustodyError> {
-        Err(CredentialCustodyError::Unavailable(
-            "issuance custody is not supported".into(),
-        ))
-    }
-    #[cfg(test)]
-    async fn begin_issuance(
-        &self,
-        _sandbox: &Sandbox,
-        _intent: &super::CredentialIssuance,
-    ) -> Result<bool, CredentialCustodyError> {
-        Err(CredentialCustodyError::Unavailable(
-            "issuance custody is not supported".into(),
-        ))
-    }
-    #[cfg(test)]
-    async fn accept_issuance(
-        &self,
-        _sandbox: &Sandbox,
-        _intent: &super::CredentialIssuance,
-        _material: &CredentialMaterial,
-    ) -> Result<(), CredentialCustodyError> {
-        Err(CredentialCustodyError::Unavailable(
-            "issuance custody is not supported".into(),
-        ))
-    }
-    #[cfg(test)]
-    async fn observe_issuance(
-        &self,
-        _sandbox: &Sandbox,
-        _intent: &super::CredentialIssuance,
-        _observation: super::IssuanceObservation,
-        _now: SystemTime,
-    ) -> Result<(), CredentialCustodyError> {
-        Err(CredentialCustodyError::Unavailable(
-            "issuance custody is not supported".into(),
-        ))
-    }
-
-    /// Retain supplied material only. Managed material requires an issuance intent
-    /// and current work authority through `accept_issuance`.
-    async fn insert(&self, material: CredentialMaterial) -> Result<(), CredentialCustodyError>;
-    async fn get(
-        &self,
-        sandbox_id: &SandboxId,
-        generation: u64,
-    ) -> Result<Option<CredentialMaterial>, CredentialCustodyError>;
-    async fn list(
-        &self,
-        sandbox_id: &SandboxId,
-    ) -> Result<Vec<CredentialMaterial>, CredentialCustodyError>;
-    #[cfg(test)]
-    async fn delete(
-        &self,
-        sandbox_id: &SandboxId,
-        generation: u64,
-    ) -> Result<(), CredentialCustodyError>;
-    #[cfg(test)]
-    async fn queue_revocation(
-        &self,
-        revocation: CredentialRevocation,
-    ) -> Result<(), CredentialCustodyError>;
-    async fn revocations(
-        &self,
-        sandbox_id: &SandboxId,
-    ) -> Result<Vec<CredentialRevocation>, CredentialCustodyError>;
-    #[cfg(test)]
-    async fn delete_revocation(
-        &self,
-        sandbox_id: &SandboxId,
-        provider_key_id: &str,
-    ) -> Result<(), CredentialCustodyError>;
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum CredentialError {
+pub enum CredentialError {
     #[error("verified owner reauthorization is required")]
     OwnerReauthorization {
         previous: layer2_core::sandbox::RetirementAuthorityVersion,
@@ -197,92 +117,7 @@ pub(crate) enum CredentialError {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct RetirementAuthorityObservation {
+pub struct RetirementAuthorityObservation {
     pub version: RetirementAuthorityVersion,
     pub consent_scope: [u8; 32],
-}
-
-#[async_trait::async_trait]
-pub(crate) trait OwnerTokenSource: Send + Sync {
-    async fn retirement_baseline(
-        &self,
-        _sandbox: &Sandbox,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
-        Ok(None)
-    }
-    async fn retirement_token(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
-        self.token_for_sandbox(sandbox).await
-    }
-    async fn retirement_authority_version(
-        &self,
-        _sandbox: &Sandbox,
-        _token: &SecretValue,
-    ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
-        Ok(None)
-    }
-    async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String>;
-    async fn token_for_sandbox(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
-        self.token_for(&sandbox.owner).await
-    }
-}
-
-#[async_trait::async_trait]
-impl OwnerTokenSource for AuthState {
-    async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String> {
-        self.delegated_credential_for(owner)
-            .await
-            .map_err(|error| error.to_string())
-    }
-}
-
-#[async_trait::async_trait]
-pub(crate) trait SandboxCredentialController: Send + Sync {
-    fn uses_retirement_reauthorization(&self, _sandbox: &Sandbox) -> bool {
-        false
-    }
-
-    /// Check authority before any phase that will restore runtime access.
-    /// Ordinary credentials retain their existing lifecycle authorization.
-    async fn require_lifecycle_restore(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
-        Ok(())
-    }
-    #[cfg(test)]
-    async fn issue(
-        &self,
-        sandbox: &Sandbox,
-        generation: u64,
-        now: SystemTime,
-    ) -> Result<CredentialMaterial, CredentialError>;
-    async fn material(
-        &self,
-        sandbox_id: &SandboxId,
-        generation: u64,
-    ) -> Result<Option<CredentialMaterial>, CredentialError>;
-    #[cfg(test)]
-    async fn custodied(
-        &self,
-        sandbox_id: &SandboxId,
-    ) -> Result<Vec<CredentialMaterial>, CredentialError>;
-    #[cfg(test)]
-    async fn forget(&self, sandbox_id: &SandboxId, generation: u64) -> Result<(), CredentialError>;
-    #[cfg(test)]
-    async fn forget_provider(
-        &self,
-        sandbox_id: &SandboxId,
-        provider_key_id: &str,
-    ) -> Result<(), CredentialError> {
-        for material in self.custodied(sandbox_id).await? {
-            if material.authority.provider_key_id == provider_key_id {
-                self.forget(sandbox_id, material.authority.generation)
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-    async fn revoke(&self, sandbox: &Sandbox, provider_key_id: &str)
-        -> Result<(), CredentialError>;
-    #[cfg(test)]
-    async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
-        Ok(())
-    }
 }

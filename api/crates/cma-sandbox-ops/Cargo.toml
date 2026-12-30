@@ -1479,6 +1479,48 @@ items = [
     "worker::install_failure::install_failure",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain redacted credential material and qualify its exact selected service and repository."
+items = [
+    "credential_material",
+    "credential_material::CredentialCustodyError",
+    "credential_material::CredentialCustodyError::Corrupt",
+    "credential_material::CredentialCustodyError::Duplicate",
+    "credential_material::CredentialCustodyError::Unavailable",
+    "credential_material::CredentialError",
+    "credential_material::CredentialError::OwnerReauthorization",
+    "credential_material::CredentialError::RetirementAuthorityReplaced",
+    "credential_material::CredentialError::Security",
+    "credential_material::CredentialError::ServiceNotGranted",
+    "credential_material::CredentialError::Unavailable",
+    "credential_material::CredentialError::Uncertain",
+    "credential_material::CredentialMaterial",
+    "credential_material::CredentialMaterial::authority",
+    "credential_material::CredentialMaterial::github_route",
+    "credential_material::CredentialMaterial::matches_connection",
+    "credential_material::CredentialMaterial::matches_source",
+    "credential_material::CredentialMaterial::owner",
+    "credential_material::CredentialMaterial::sandbox_id",
+    "credential_material::CredentialMaterial::source",
+    "credential_material::CredentialMaterial::value",
+    "credential_material::CredentialRevocation",
+    "credential_material::CredentialRevocation::owner",
+    "credential_material::CredentialRevocation::provider_key_id",
+    "credential_material::CredentialRevocation::sandbox_id",
+    "credential_material::RetirementAuthorityObservation",
+    "credential_material::RetirementAuthorityObservation::consent_scope",
+    "credential_material::RetirementAuthorityObservation::version",
+    "credential_material_rules",
+    "credential_material_rules::RepositoryBinding",
+    "credential_material_rules::RepositoryBinding::public",
+    "credential_material_rules::RepositoryBinding::repository",
+    "credential_material_rules::credential_route_allowed",
+    "credential_material_rules::github_connection_matches",
+    "credential_material_rules::material_digest_matches",
+    "credential_material_rules::repository_scope_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."
