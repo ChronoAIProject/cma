@@ -220,11 +220,11 @@ pub(crate) fn verify_index_operation_authority(
     collections: &[&str],
     build: bool,
 ) -> Result<(), StoreError> {
-    if collections.is_empty()
-        || collections
-            .iter()
-            .any(|name| *name == LIFECYCLE_MIGRATION_LEDGER || !COLLECTIONS.contains(name))
-    {
+    if !cma_kit_mongo::isolation::index_operation_targets_admitted(
+        collections,
+        COLLECTIONS,
+        LIFECYCLE_MIGRATION_LEDGER,
+    ) {
         return Err(StoreError::Unavailable(
             "index operation collection is outside the AM schema".into(),
         ));

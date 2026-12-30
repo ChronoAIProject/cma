@@ -137,6 +137,8 @@ text = "Read effective MongoDB privileges and decode grants under caller-supplie
 items = [
     "isolation",
     "isolation::read_connection_authority",
+    "isolation::read_index_operation_authority",
+    "isolation::index_operation_targets_admitted",
     "isolation::isolated_grants",
     "isolation::exact_database_scope",
 ]

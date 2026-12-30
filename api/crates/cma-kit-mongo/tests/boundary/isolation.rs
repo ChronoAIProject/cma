@@ -135,3 +135,96 @@ fn isolated_grants_project_only_admitted_collections() {
         assert_eq!(calls.take(), expected_calls);
     }
 }
+
+#[test]
+fn index_operation_targets_require_nonempty_allowed_collections() {
+    use cma_kit_mongo::isolation::index_operation_targets_admitted;
+
+    let allowed = ["fixture_rows", "fixture_history", "fixture_ledger"];
+    for (targets, expected) in [
+        (["fixture_rows", "fixture_history"].as_slice(), true),
+        (["fixture_rows", "fixture_rows"].as_slice(), true),
+        ([].as_slice(), false),
+        (["fixture_rows", "foreign"].as_slice(), false),
+        (["FIXTURE_ROWS"].as_slice(), false),
+        (["fixture_rows", "fixture_ledger"].as_slice(), false),
+        (["fixture_ledger"].as_slice(), false),
+    ] {
+        assert_eq!(
+            index_operation_targets_admitted(targets, &allowed, "fixture_ledger"),
+            expected,
+            "{targets:?}"
+        );
+    }
+    assert!(!index_operation_targets_admitted(
+        &["fixture_rows"],
+        &[],
+        "fixture_ledger",
+    ));
+}
+
+#[tokio::test]
+async fn bounded_index_authority_query_preserves_wire_shape_and_refusal() {
+    use super::topology_query::start_peer;
+    use cma_kit_mongo::isolation::read_index_operation_authority;
+    use mongodb::{error::ErrorKind, options::ClientOptions, Client};
+    use std::time::Duration;
+
+    let privileges = doc! {"ok": 1, "authInfo": {
+        "authenticatedUsers": [{"user": "fixture"}],
+        "authenticatedUserPrivileges": [{
+            "resource": {"db": "authority_fixture", "collection": "rows"},
+            "actions": ["createIndex"],
+        }],
+    }};
+    let refusal = doc! {
+        "ok": 0,
+        "code": 13_i32,
+        "codeName": "Unauthorized",
+        "errmsg": "fixture authority refused",
+    };
+    let (address, mut observed, peer) = start_peer([privileges.clone(), refusal]).await;
+    let mut options = ClientOptions::parse(format!("mongodb://{address}/?directConnection=true"))
+        .await
+        .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let database = Client::with_options(options)
+        .unwrap()
+        .database("authority_fixture");
+
+    assert_eq!(
+        read_index_operation_authority(&database).await.unwrap(),
+        privileges
+    );
+    let error = read_index_operation_authority(&database).await.unwrap_err();
+    match error.kind.as_ref() {
+        ErrorKind::Command(error) => {
+            assert_eq!(error.code, 13);
+            assert_eq!(error.message, "fixture authority refused");
+        }
+        other => panic!("expected original command refusal, got {other:?}"),
+    }
+
+    for _ in 0..2 {
+        let mut command = observed.try_recv().unwrap();
+        for field in ["$readPreference", "lsid"] {
+            command.remove(field);
+        }
+        assert_eq!(
+            command.keys().next().map(String::as_str),
+            Some("connectionStatus")
+        );
+        assert_eq!(
+            command,
+            doc! {
+                "connectionStatus": 1_i32,
+                "showPrivileges": true,
+                "maxTimeMS": 5_000_i32,
+                "$db": "authority_fixture",
+            }
+        );
+    }
+    assert!(observed.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}

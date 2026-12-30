@@ -2,7 +2,7 @@ use cma_kit_mongo::lease_field_allowed;
 use cma_kit_mongo::{
     client_options::application_pool_limits,
     diagnostics::follow_window_contains,
-    isolation::exact_database_scope,
+    isolation::{exact_database_scope, index_operation_targets_admitted},
     migrations::{checksum_matches, next_fence_matches},
     abort_custody_admitted, completion_state, duration_bucket, effect_count_valid, existing_namespace,
     lease_record_admitted, migration_position, scoped_collection, single_authenticated_account,
@@ -77,6 +77,23 @@ pub fn check_database_scope() {
     let foreign = exact_database_scope(2, Some("foreign"), "fixture");
     let extra = exact_database_scope(3, Some("fixture"), "fixture");
     assert(same && !foreign && !extra); // checks exact_database_scope_rule as isolated-database with check_database_scope in migration_contract::isolation_refuses_foreign_or_malformed_resources
+}
+
+pub fn check_index_operation_targets(requested: &[&str], allowed: &[&str], excluded: &str) {
+    let general = index_operation_targets_admitted(requested, allowed, excluded);
+    assert(general ==> requested@.len() > 0);
+    proof { reveal_strlit("rows"); reveal_strlit("ledger"); reveal_strlit("foreign"); }
+    let allowed: &[&str] = &["rows", "ledger"];
+    let valid: &[&str] = &["rows"];
+    let trailing_foreign: &[&str] = &["rows", "foreign"];
+    let trailing_excluded: &[&str] = &["rows", "ledger"];
+    assert(allowed@.len() == 2 && allowed@[0]@ == "rows"@ && allowed@[1]@ == "ledger"@);
+    assert(valid@.len() == 1 && valid@[0]@ == "rows"@);
+    let admitted = index_operation_targets_admitted(valid, allowed, "ledger");
+    let empty = index_operation_targets_admitted(&[], allowed, "ledger");
+    let refused_foreign = index_operation_targets_admitted(trailing_foreign, allowed, "ledger");
+    let refused_excluded = index_operation_targets_admitted(trailing_excluded, allowed, "ledger");
+    assert(admitted && !empty && !refused_foreign && !refused_excluded); // checks index_operation_targets_rule as index-operation-targets with check_index_operation_targets in isolation::index_operation_targets_require_nonempty_allowed_collections
 }
 
 pub fn check_application_pool() {

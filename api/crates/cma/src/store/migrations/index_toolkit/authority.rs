@@ -9,8 +9,7 @@ use mongodb::{
 use serde_json::{json, Value};
 
 async fn status(database: &Database) -> Result<Document> {
-    database
-        .run_command(doc! {"connectionStatus":1,"showPrivileges":true,"maxTimeMS":5000})
+    cma_kit_mongo::isolation::read_index_operation_authority(database)
         .await
         .map_err(|_| "index operation authority unavailable")
 }

@@ -19,6 +19,52 @@ pub async fn read_connection_authority(database: &Database) -> mongodb::error::R
         .await
 }
 
+/// Read effective privileges for index operations with a five-second server limit.
+// formal: blocked — Send the bounded connectionStatus command and forward the driver's reply or refusal. | isolation::bounded_index_authority_query_preserves_wire_shape_and_refusal
+pub async fn read_index_operation_authority(
+    database: &Database,
+) -> mongodb::error::Result<Document> {
+    database
+        .run_command(doc! {
+            "connectionStatus": 1_i32,
+            "showPrivileges": true,
+            "maxTimeMS": 5_000_i32,
+        })
+        .await
+}
+
+/// Rule — Every requested index target must belong to the allowed schema and differ from the excluded collection.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures
+    index_operation_targets_rule(requested, allowed, excluded, admitted)
+))]
+pub fn index_operation_targets_admitted(
+    requested: &[&str],
+    allowed: &[&str],
+    excluded: &str,
+) -> bool {
+    if requested.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= requested.len(), requested.len() > 0,
+            forall |i: int| 0 <= i < index ==> #[trigger] requested@[i]@ != excluded@
+                && exists |j: int| 0 <= j < allowed@.len()
+                    && #[trigger] allowed@[j]@ == requested@[i]@,
+        decreases requested.len() - index
+    ))]
+    while index < requested.len() {
+        let target = requested[index];
+        if target == excluded
+            || crate::migrations::rules::migration_position(allowed, target).is_none()
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 // formal: blocked — Apply the caller's exception and policy callbacks in order, and return only a complete valid grant set. | isolation::isolated_grants_project_only_admitted_collections
 pub fn isolated_grants(
     status: &Document,
