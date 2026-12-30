@@ -1741,17 +1741,19 @@ pub fn check_management_audit<T>(
 verus! {
 
 pub fn check_export_continuation<T>(
-    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16, valid: bool,
+    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16,
 ) {
     use cma_api_rest::export_continuation;
     let ghost original = agent;
-    let cursor = export_continuation(agent, turn, after, through, limit, valid);
-    assert(cursor.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some());
+    let cursor = export_continuation(agent, turn, after, through, limit);
+    assert(cursor.is_some() ==> 1 <= limit <= 32
+        && turn.is_some() && turn.unwrap() > 0
+        && after.is_some() && through.is_some() && after.unwrap() < through.unwrap());
     assert(cursor.is_some() ==> cursor.unwrap() == (original, turn.unwrap(), after.unwrap(), through.unwrap(), limit)); // checks export_continuation_rule with check_export_continuation in privacy_export_preserves_continuation_and_byte_bound
-    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 17, true);
-    let missing = export_continuation(4u8, Some(3), None, Some(9), 17, true);
-    let rejected = export_continuation(4u8, Some(3), Some(5), Some(9), 17, false);
-    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 17u16)));
+    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 32);
+    let missing = export_continuation(4u8, Some(3), None, Some(9), 17);
+    let rejected = export_continuation(4u8, Some(3), Some(5), Some(5), 17);
+    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 32u16)));
     assert(missing.is_none() && rejected.is_none());
 }
 

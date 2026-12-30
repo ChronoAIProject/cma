@@ -1,0 +1,7 @@
+--- a/src/transcript_page.rs
++++ b/src/transcript_page.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    (1..=32).contains(&limit)
++    (1..=33).contains(&limit)
+         && match (turn, after, through) {

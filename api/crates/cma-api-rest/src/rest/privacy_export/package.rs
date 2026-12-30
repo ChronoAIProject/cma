@@ -164,7 +164,7 @@ pub(super) fn transcript_package<'a>(
     })
 }
 
-// formal: core — Convert the validated Layer 2 page request into the outgoing continuation. | request_rules::export_continuation
+// formal: core — Pass the Layer 2 page fields to the continuation rule and convert the returned fields. | request_rules::export_continuation
 fn continuation(agent: &str, next: &AgentTranscriptPageRequest) -> Result<Continuation, Problem> {
     let (agent, turn, after, through, limit) = crate::export_continuation(
         agent,
@@ -172,7 +172,6 @@ fn continuation(agent: &str, next: &AgentTranscriptPageRequest) -> Result<Contin
         next.after,
         next.through,
         next.limit,
-        next.validate().is_ok(),
     )
     .ok_or(Problem::Unavailable)?;
     Ok(Continuation {

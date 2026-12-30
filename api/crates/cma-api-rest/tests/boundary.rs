@@ -2611,18 +2611,23 @@ fn privacy_export_preserves_continuation_and_byte_bound() {
 
     let agent = "agt_fixture";
     let complete = (Some(3), Some(5), Some(9));
-    let cursor = |(turn, after, through), valid| {
-        export_continuation(agent, turn, after, through, 17, valid)
+    let cursor = |(turn, after, through), limit| {
+        export_continuation(agent, turn, after, through, limit)
     };
-    assert_eq!(cursor(complete, true), Some((agent, 3, 5, 9, 17)));
-    assert_eq!(cursor(complete, false), None);
+    assert_eq!(cursor(complete, 1), Some((agent, 3, 5, 9, 1)));
+    assert_eq!(cursor(complete, 32), Some((agent, 3, 5, 9, 32)));
+    assert_eq!(cursor(complete, 0), None);
+    assert_eq!(cursor(complete, 33), None);
     for incomplete in [
         (None, Some(5), Some(9)),
         (Some(3), None, Some(9)),
         (Some(3), Some(5), None),
         (None, None, None),
+        (Some(0), Some(5), Some(9)),
+        (Some(3), Some(5), Some(5)),
+        (Some(3), Some(5), Some(4)),
     ] {
-        assert_eq!(cursor(incomplete, true), None);
+        assert_eq!(cursor(incomplete, 17), None);
     }
 
     const LIMIT: usize = 1024 * 1024;

@@ -864,7 +864,7 @@ pub fn export_role(owner: bool) -> &'static str {
 
 /// Preserve a source continuation only when it is complete and validated.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_continuation_rule(
-    agent, turn, after, through, limit, valid, result
+    agent, turn, after, through, limit, result
 )))]
 pub fn export_continuation<T>(
     agent: T,
@@ -872,10 +872,12 @@ pub fn export_continuation<T>(
     after: Option<u64>,
     through: Option<u64>,
     limit: u16,
-    valid: bool,
 ) -> Option<(T, u64, u64, u64, u16)> {
-    match (valid, turn, after, through) {
-        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
+    if !cma_conversation_domain::transcript_page::valid_transcript_page(turn, after, through, limit) {
+        return None;
+    }
+    match (turn, after, through) {
+        (Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
         _ => None,
     }
 }

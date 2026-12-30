@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod checkpoint;
+pub mod transcript_page;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -661,3 +661,3 @@
-     match (valid, turn, after, through) {
--        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
-+        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, through, after, limit)),
+@@ -879,3 +879,3 @@
+     match (turn, after, through) {
+-        (Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
++        (Some(turn), Some(after), Some(through)) => Some((agent, turn, through, after, limit)),
          _ => None,

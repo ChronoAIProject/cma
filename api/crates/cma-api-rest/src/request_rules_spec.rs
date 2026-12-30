@@ -448,10 +448,11 @@ pub open spec fn export_continuation_rule<T>(
     after: Option<u64>,
     through: Option<u64>,
     limit: u16,
-    valid: bool,
     result: Option<(T, u64, u64, u64, u16)>,
 ) -> bool {
-    &&& (result.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some())
+    &&& (result.is_some() <==> turn.is_some() && turn.unwrap() > 0
+        && after.is_some() && through.is_some() && after.unwrap() < through.unwrap()
+        && 1 <= limit <= 32)
     &&& (result.is_some() ==> result.unwrap() == (agent, turn.unwrap(), after.unwrap(), through.unwrap(), limit))
 }
 
