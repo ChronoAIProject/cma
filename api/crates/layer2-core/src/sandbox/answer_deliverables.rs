@@ -1,4 +1,5 @@
 use cma_documents::{deliverable_reference as types, media};
+mod integrity;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -11,6 +12,10 @@ use super::{agent_artifacts::AgentArtifactService, AgentReadError, AgentReadServ
 use crate::document_artifacts::{DocumentError, DocumentService};
 use crate::resource_access::{CallerContext, ResourceAccessError};
 use crate::{AgentId, Caller};
+use integrity::{
+    deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
+    deliverable_payload_agrees, DeliverableIdentity,
+};
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -314,11 +319,20 @@ impl AnswerDeliverableService {
                 )
             }
         };
-        if name != reference.name
-            || media_type != reference.media_type
-            || size_bytes != reference.size_bytes
-            || sha256 != reference.sha256
-        {
+        if !deliverable_metadata_agrees(
+            DeliverableIdentity {
+                name: &reference.name,
+                media_type: &reference.media_type,
+                size_bytes: reference.size_bytes,
+                sha256: &reference.sha256,
+            },
+            DeliverableIdentity {
+                name: &name,
+                media_type: &media_type,
+                size_bytes,
+                sha256: &sha256,
+            },
+        ) {
             return Err(DeliverableError::Changed);
         }
         Ok(status)
@@ -415,15 +429,18 @@ impl AnswerDeliverableService {
                 (source.markdown.into_bytes(), status)
             }
         };
-        if bytes.len() as u64 != reference.size_bytes
-            || crate::document_artifacts::digest(&bytes) != reference.sha256
+        if !deliverable_length_agrees(reference.size_bytes, bytes.len() as u64)
+            || !deliverable_payload_agrees(
+                &reference.sha256,
+                &crate::document_artifacts::digest(&bytes),
+            )
         {
             return Err(DeliverableError::Changed);
         }
         let native_media_type = if let DeliverableResource::LiveFile { path } = &reference.resource
         {
             let verified = media::verified(path, &bytes);
-            if reference.media_type != media::OPAQUE && reference.media_type != verified {
+            if !deliverable_media_agrees(&reference.media_type, verified) {
                 return Err(DeliverableError::Changed);
             }
             Some(verified)
