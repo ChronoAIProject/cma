@@ -429,3 +429,67 @@ async fn canary_grant_issuance_and_replacement_use_the_database_clock() {
     assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 0);
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn canary_redemption_checks_payer_before_consuming_the_grant_and_replays_once() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_canary_credit_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    let owner = SubjectId::new("canary-payer");
+    let store = MongoAgentLifecycleStore::open(&database).await.unwrap();
+    let issued = issue(&owner, release('1', "first"), 1, 0);
+    let authority = issued.fresh.as_ref().unwrap();
+    CanaryPolicy::configure(
+        &database,
+        0,
+        true,
+        authority.catalog_sha256.clone(),
+        authority.owner_scope_sha256.clone(),
+    )
+    .await
+    .unwrap();
+    let grant = store.issue_canary_grant(&database, &issued).await.unwrap();
+    let sandboxes = Arc::new(
+        crate::store::MongoSandboxStore::open(&client, &name)
+            .await
+            .unwrap(),
+    );
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    sandboxes.install_credit_standing(standing.clone()).unwrap();
+    store.install_credit_store(sandboxes).unwrap();
+
+    let request = || redeem(&issued, &grant, "canary-credit");
+    assert!(matches!(
+        store.redeem_canary(&database, request()).await,
+        Err(CanaryWriteError::CreditRestricted)
+    ));
+    assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 0);
+    let mut session = client.start_session().await.unwrap();
+    let slot_before_retry = slot(&database, &owner, authority.lane, &mut session)
+        .await
+        .unwrap();
+    assert!(slot_before_retry.as_ref() == Some(&grant));
+
+    standing.set(CreditAdmission::Allowed);
+    let created = store.redeem_canary(&database, request()).await.unwrap();
+    assert!(matches!(&created, CreateResult::Created(_)));
+    let id = operation_id(created);
+    let calls = vec![("preflight", owner.clone()), ("session", owner.clone())].repeat(2);
+    assert_eq!(standing.calls(), calls);
+
+    standing.set(CreditAdmission::Restricted);
+    let replay = store.redeem_canary(&database, request()).await.unwrap();
+    assert!(matches!(&replay, CreateResult::Existing(_)));
+    assert_eq!(operation_id(replay), id);
+    assert_eq!(standing.calls(), calls);
+    assert_eq!(store.operations.count_documents(doc! {}).await.unwrap(), 1);
+    database.drop().await.unwrap();
+}

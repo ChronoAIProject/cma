@@ -369,10 +369,24 @@ impl MongoAgentLifecycleStore {
             };
             store.check_parent_credit(session, &parent, credit).await
         } else {
-            let payer = SubjectId::new(&record.owner);
-            let verdict = store.read_credit_admission(session, &payer, credit).await?;
-            Ok(crate::store::sandbox_mongo::credit_result(verdict))
+            self.check_new_lifecycle_credit(session, &SubjectId::new(&record.owner), credit)
+                .await
         }
+    }
+
+    // formal: blocked — The session reads the authorized new-work payer's
+    // standing and projects the result of the Usage may_start rule.
+    pub(super) async fn check_new_lifecycle_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        credit: Option<&CreditPreflight>,
+    ) -> Result<Result<(), SandboxStoreError>, mongodb::error::Error> {
+        let Some(store) = self.credit_store.get() else {
+            return Ok(Ok(()));
+        };
+        let verdict = store.read_credit_admission(session, payer, credit).await?;
+        Ok(crate::store::sandbox_mongo::credit_result(verdict))
     }
 
     /// One attempt of the admission transaction. `None`: a statement was
