@@ -84,13 +84,17 @@ async fn receipt_loss_recovers_only_when_the_provider_deduplicates_the_exact_req
                 provider.clone(),
             )
         };
-        assert!(matches!(
-            dispatch(journal.clone())
-                .dispatch(&setup.plan.identity, &setup.target().id, "first")
-                .await
-                .unwrap(),
-            DispatchOutcome::Unknown
-        ));
+        let first = dispatch(journal.clone())
+            .dispatch(&setup.plan.identity, &setup.target().id, "first")
+            .await
+            .unwrap();
+        if exact_body_idempotency {
+            assert!(
+                matches!(first, DispatchOutcome::Retry(delay) if delay == std::time::Duration::from_secs(5))
+            );
+        } else {
+            assert!(matches!(first, DispatchOutcome::Unknown));
+        }
         assert!(matches!(
             super::super::delivery_tests::stored(&setup).await.phase,
             Phase::Unknown
