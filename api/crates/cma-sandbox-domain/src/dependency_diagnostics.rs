@@ -133,7 +133,7 @@ fn emit(counter: &AtomicU64, operation: Operation, failure: Failure) {
             Some(value.saturating_add(1))
         })
         .unwrap_or_else(|value| value);
-    tracing::warn!(parent: None,
+    tracing::warn!(target: "layer2_core::dependency_diagnostics", parent: None,
         metric = "cma_dependency_failures_total",
         operation = operation.label(), dependency = failure.dependency.label(),
         reason = failure.reason.label(), count = 1u64, failures_total = previous.saturating_add(1),
