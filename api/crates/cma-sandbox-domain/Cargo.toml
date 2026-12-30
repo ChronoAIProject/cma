@@ -30,6 +30,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define owned live fragments and their retained kinds without publisher state."
+items = [
+    "live_fragment_records",
+    "live_fragment_records::AgentLiveFragment",
+    "live_fragment_records::AgentLiveFragment::after_seq",
+    "live_fragment_records::AgentLiveFragment::agent_id",
+    "live_fragment_records::AgentLiveFragment::delta",
+    "live_fragment_records::AgentLiveFragment::kind",
+    "live_fragment_records::AgentLiveFragment::message_id",
+    "live_fragment_records::AgentLiveFragment::runtime_generation",
+    "live_fragment_records::AgentLiveFragment::turn_sequence",
+    "live_fragment_records::AgentLiveFragmentKind",
+    "live_fragment_records::AgentLiveFragmentKind::Message",
+    "live_fragment_records::AgentLiveFragmentKind::Thought",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define the retained Agent interaction schema version and the advertised runtime capability set."
 items = [
     "AGENT_IO_SCHEMA_VERSION",

@@ -1,4 +1,4 @@
-use crate::AgentId;
+use cma_types::AgentId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AgentLiveFragmentKind {

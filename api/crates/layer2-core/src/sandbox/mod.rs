@@ -116,7 +116,6 @@ pub mod agent_ledger_recovery;
 mod conversation_fold_support;
 mod conversation_record_observation;
 mod conversation_recorder;
-mod live_fragment_records;
 pub use conversation_record_observation::{observe_agent_output, AgentOutputCategory};
 mod creation_admission;
 pub mod ledger_census;

@@ -22,7 +22,7 @@ pub use attachment::AgentLiveInterruption;
 pub(crate) const LIVE_BUFFER_FRAGMENTS: usize = 256;
 const LIVE_FRAGMENT_BYTES: usize = 16 * 1024;
 
-pub use super::super::live_fragment_records::{AgentLiveFragment, AgentLiveFragmentKind};
+pub use cma_sandbox_domain::live_fragment_records::{AgentLiveFragment, AgentLiveFragmentKind};
 
 /// A live-only lane; lag requires replaying the canonical durable transcript.
 pub struct AgentLiveSubscription {

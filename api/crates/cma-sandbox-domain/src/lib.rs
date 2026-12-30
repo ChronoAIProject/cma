@@ -41,6 +41,7 @@ pub mod inline_workspace;
 pub mod interruption;
 pub mod lease;
 pub mod lifecycle_blocker;
+pub mod live_fragment_records;
 pub mod original_open_receipt;
 pub mod ownership;
 pub mod pause;
