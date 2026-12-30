@@ -108,3 +108,29 @@ pub fn receiver_matches(
         && recorded.home == observed.home
         && recorded.boot == observed.boot
 }
+
+// Rule — A scheduled record must name the exact target Sandbox and expected custodian.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_matches_rule(observed_sandbox, sandbox, observed_owner, owner, result)))]
+pub fn claim_matches(
+    observed_sandbox: &str,
+    sandbox: &str,
+    observed_owner: &str,
+    owner: &str,
+) -> bool {
+    observed_sandbox == sandbox && observed_owner == owner
+}
+
+// Rule — General discovery may run any admitted operation. Explicit rollback may run only the named operation while it is fencing rollback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_requested_rule(expected, operation, fencing, result)))]
+pub fn rollback_requested(expected: Option<&str>, operation: &str, fencing: bool) -> bool {
+    match expected {
+        Some(id) => id == operation && fencing,
+        None => true,
+    }
+}
+
+// Rule — The acquired lifecycle roster fits the store's inclusive capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_roster_fits_rule(count, limit, result)))]
+pub fn lifecycle_roster_fits(count: usize, limit: usize) -> bool {
+    count <= limit
+}

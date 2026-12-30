@@ -71,4 +71,28 @@ pub fn check_receiver_matches_rule(recorded: ReceiverCoordinates<'_>, observed: 
     );
     assert(!result); // checks receiver_matches_rule with check_receiver_matches_rule in authority_worker::receiver_matches_rule
 }
+pub fn check_claim_matches_rule(observed_sandbox: &str, sandbox: &str, observed_owner: &str, owner: &str) {
+    let result = claim_matches(observed_sandbox, sandbox, observed_owner, owner);
+    assert(result ==> observed_sandbox@ == sandbox@ && observed_owner@ == owner@);
+    let result = claim_matches("s", "s", "owner", "owner");
+    assert(result);
+    let result = claim_matches("s", "s", "foreign", "owner");
+    assert(!result); // checks claim_matches_rule with check_claim_matches_rule in authority_worker::claim_matches_rule
+}
+pub fn check_rollback_requested_rule(expected: &str, observed: &str, fencing: bool) {
+    let result = rollback_requested(Some(expected), observed, fencing);
+    assert(result ==> fencing && expected@ == observed@);
+    let result = rollback_requested(None, "operation", false);
+    assert(result);
+    let result = rollback_requested(Some("operation"), "operation", false);
+    assert(!result); // checks rollback_requested_rule with check_rollback_requested_rule in authority_worker::rollback_requested_rule
+}
+pub fn check_lifecycle_roster_fits_rule(count: usize, limit: usize) {
+    let result = lifecycle_roster_fits(count, limit);
+    assert(result ==> count <= limit);
+    let result = lifecycle_roster_fits(256, 256);
+    assert(result);
+    let result = lifecycle_roster_fits(257, 256);
+    assert(!result); // checks lifecycle_roster_fits_rule with check_lifecycle_roster_fits_rule in authority_worker::lifecycle_roster_fits_rule
+}
 }

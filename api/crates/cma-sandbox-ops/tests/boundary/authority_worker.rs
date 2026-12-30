@@ -99,3 +99,25 @@ fn receiver_matches_rule() {
     assert!(!receiver_matches(Some(wrong), observed()));
     assert!(!receiver_matches(None, observed()));
 }
+
+#[test]
+fn claim_matches_rule() {
+    assert!(claim_matches("s", "s", "owner", "owner"));
+    assert!(!claim_matches("s", "s", "foreigner", "owner"));
+    assert!(!claim_matches("other", "s", "owner", "owner"));
+}
+
+#[test]
+fn rollback_requested_rule() {
+    assert!(rollback_requested(None, "new", false));
+    assert!(rollback_requested(Some("op"), "op", true));
+    assert!(!rollback_requested(Some("op"), "op", false));
+    assert!(!rollback_requested(Some("old"), "op", true));
+}
+
+#[test]
+fn lifecycle_roster_fits_rule() {
+    assert!(lifecycle_roster_fits(256, 256));
+    assert!(!lifecycle_roster_fits(257, 256));
+    assert!(!lifecycle_roster_fits(usize::MAX, 256));
+}

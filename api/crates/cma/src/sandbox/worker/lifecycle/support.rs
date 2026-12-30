@@ -24,7 +24,10 @@ impl SandboxWorker {
                 )
                 .await?;
             agents.extend(page.items);
-            if agents.len() > MAX_SANDBOX_LIFECYCLE_AGENTS {
+            if !cma_sandbox_ops::worker::authority_rules::lifecycle_roster_fits(
+                agents.len(),
+                MAX_SANDBOX_LIFECYCLE_AGENTS,
+            ) {
                 return Err(SandboxStoreError::Corrupt(
                     "sandbox has too many lifecycle agents".into(),
                 ));
@@ -34,10 +37,14 @@ impl SandboxWorker {
             };
             cursor = Some(next);
         }
-        if agents
-            .iter()
-            .any(|agent| agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner)
-        {
+        if agents.iter().any(|agent| {
+            !cma_sandbox_ops::worker::authority_rules::claim_matches(
+                agent.sandbox_id.as_str(),
+                sandbox.id.as_str(),
+                agent.owner.as_str(),
+                sandbox.owner.as_str(),
+            )
+        }) {
             return Err(SandboxStoreError::Corrupt(
                 "sandbox lifecycle agent lineage is inconsistent".into(),
             ));

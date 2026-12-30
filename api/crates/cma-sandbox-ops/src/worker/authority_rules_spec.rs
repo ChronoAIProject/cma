@@ -21,4 +21,13 @@ pub open spec fn receiver_matches_rule(recorded: Option<ReceiverCoordinates>, ob
         && recorded.unwrap().generation == observed.generation && recorded.unwrap().home@ == observed.home@
         && recorded.unwrap().boot@ == observed.boot@)
 }
+pub open spec fn claim_matches_rule(observed_sandbox: &str, sandbox: &str, observed_owner: &str, owner: &str, result: bool) -> bool {
+    result == (observed_sandbox@ == sandbox@ && observed_owner@ == owner@)
+}
+pub open spec fn rollback_requested_rule(expected: Option<&str>, operation: &str, fencing: bool, result: bool) -> bool {
+    result == (expected.is_none() || (expected.unwrap()@ == operation@ && fencing))
+}
+pub open spec fn lifecycle_roster_fits_rule(count: usize, limit: usize, result: bool) -> bool {
+    !result == (count > limit)
+}
 }
