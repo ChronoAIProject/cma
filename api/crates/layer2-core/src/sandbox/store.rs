@@ -31,8 +31,7 @@ mod agent_response_log;
 pub use agent_response_log::{
     indexed, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
 };
-mod agent_log_publication;
-pub use agent_log_publication::AgentLogPublicationIdentity;
+pub use cma_conversation_domain::AgentLogPublicationIdentity;
 mod sandbox_worker;
 pub use sandbox_worker::SandboxWorkerStore;
 mod work_authority;

@@ -5,7 +5,7 @@ use std::fmt;
 use async_trait::async_trait;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::title_sanitize::sanitized_title;
+use cma_conversation_domain::sanitized_title;
 
 pub const AGENT_TITLE_SYSTEM_PROMPT: &str =
     "Create a 3-6 word conversation title. Return only the title, with no quotes or ornament.";

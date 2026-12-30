@@ -2,7 +2,16 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod agent_log_publication;
+mod agent_reply_preview;
 pub mod checkpoint;
+mod sequence;
+mod title_sanitize;
+
+pub use agent_log_publication::AgentLogPublicationIdentity;
+pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
+pub use sequence::Sequences;
+pub use title_sanitize::sanitized_title;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

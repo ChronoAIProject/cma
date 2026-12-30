@@ -1,4 +1,4 @@
-pub(super) fn sanitized_title(value: &str, limit: usize) -> Option<String> {
+pub fn sanitized_title(value: &str, limit: usize) -> Option<String> {
     let first_line = value.split(['\r', '\n']).next().unwrap_or_default();
     let filtered = first_line
         .chars()
