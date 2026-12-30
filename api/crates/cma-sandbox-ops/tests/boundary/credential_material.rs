@@ -50,6 +50,94 @@ fn material_owner_rule() {
 }
 
 #[test]
+fn image_credential_matches_exact_custody() {
+    let authority = CredentialAuthorityIdentity {
+        generation: 5,
+        provider_key_id: "provider-key",
+        provider_state_version: 7,
+        issued_at: "now",
+        expires_at: "later",
+        grant_fingerprint: "current-grants",
+    };
+    let source = CredentialSourceIdentity::Binding {
+        id: "binding",
+        endpoint: Some("https://tools.example"),
+    };
+    let admitted = ImageCredentialIdentity {
+        sandbox: "sandbox",
+        owner: "owner",
+        source,
+        authority,
+    };
+    assert!(image_credential_identity_matches(admitted, admitted));
+    for observed in [
+        ImageCredentialIdentity {
+            sandbox: "foreign",
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            owner: "foreign",
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            source: CredentialSourceIdentity::Binding {
+                id: "binding",
+                endpoint: None,
+            },
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            source: CredentialSourceIdentity::Binding {
+                id: "binding",
+                endpoint: Some("https://different.example"),
+            },
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            source: CredentialSourceIdentity::Provided { digest: "binding" },
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            authority: CredentialAuthorityIdentity {
+                provider_state_version: 8,
+                ..authority
+            },
+            ..admitted
+        },
+        ImageCredentialIdentity {
+            authority: CredentialAuthorityIdentity {
+                grant_fingerprint: "previous-grants",
+                ..authority
+            },
+            ..admitted
+        },
+    ] {
+        assert!(!image_credential_identity_matches(observed, admitted));
+    }
+
+    let connected = ImageCredentialIdentity {
+        source: CredentialSourceIdentity::ManagedConnection {
+            service: "api-github",
+            connection: "connection",
+            repository: "owner/repo",
+            public_repository: true,
+        },
+        ..admitted
+    };
+    assert!(image_credential_identity_matches(connected, connected));
+    let private = ImageCredentialIdentity {
+        source: CredentialSourceIdentity::ManagedConnection {
+            service: "api-github",
+            connection: "connection",
+            repository: "owner/repo",
+            public_repository: false,
+        },
+        ..connected
+    };
+    assert!(!image_credential_identity_matches(private, connected));
+}
+
+#[test]
 fn replayed_material_rule() {
     assert!(replayed_material(
         true,

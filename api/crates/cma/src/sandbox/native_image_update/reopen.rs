@@ -194,13 +194,7 @@ impl NativeImageUpdate {
                 .ok_or(PhaseBError::Fatal)?;
         let observed = self.custody.get(&sandbox.id, authority.generation).await;
         let material = image_reopen_custody_material(observed).map_err(phase_b_refusal)?;
-        if !(material.sandbox_id == sandbox.id
-            && material.owner == sandbox.owner
-            && material.source == sandbox.credential.source
-            && &material.authority == authority
-            && material.matches_source()
-            && material.matches_connection(sandbox))
-        {
+        if !material.qualifies_image_reopen(sandbox, authority) {
             return Err(PhaseBError::Fatal);
         }
         let inputs = self

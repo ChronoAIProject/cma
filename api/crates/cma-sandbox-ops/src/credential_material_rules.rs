@@ -58,6 +58,112 @@ pub fn material_owner(
     observed_sandbox == sandbox && observed_owner == owner && source_matches
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CredentialSourceIdentity<'a> {
+    Managed,
+    ManagedConnection {
+        service: &'a str,
+        connection: &'a str,
+        repository: &'a str,
+        public_repository: bool,
+    },
+    Provided {
+        digest: &'a str,
+    },
+    Binding {
+        id: &'a str,
+        endpoint: Option<&'a str>,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CredentialAuthorityIdentity<'a> {
+    pub generation: u64,
+    pub provider_key_id: &'a str,
+    pub provider_state_version: i64,
+    pub issued_at: &'a str,
+    pub expires_at: &'a str,
+    pub grant_fingerprint: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageCredentialIdentity<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub source: CredentialSourceIdentity<'a>,
+    pub authority: CredentialAuthorityIdentity<'a>,
+}
+
+// Rule — An image reopen uses material only from the same Sandbox, owner, complete credential source and exact admitted authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_credential_identity_rule(observed, admitted, matched)))]
+pub fn image_credential_identity_matches(
+    observed: ImageCredentialIdentity<'_>,
+    admitted: ImageCredentialIdentity<'_>,
+) -> bool {
+    use CredentialSourceIdentity::{Binding, Managed, ManagedConnection, Provided};
+
+    let source_matches = match (observed.source, admitted.source) {
+        (Managed, Managed) => true,
+        (
+            ManagedConnection {
+                service,
+                connection,
+                repository,
+                public_repository,
+            },
+            ManagedConnection {
+                service: admitted_service,
+                connection: admitted_connection,
+                repository: admitted_repository,
+                public_repository: admitted_public_repository,
+            },
+        ) => {
+            service == admitted_service
+                && connection == admitted_connection
+                && repository == admitted_repository
+                && public_repository == admitted_public_repository
+        }
+        (
+            Provided { digest },
+            Provided {
+                digest: admitted_digest,
+            },
+        ) => digest == admitted_digest,
+        (
+            Binding { id, endpoint },
+            Binding {
+                id: admitted_id,
+                endpoint: admitted_endpoint,
+            },
+        ) => {
+            id == admitted_id
+                && match (endpoint, admitted_endpoint) {
+                    (Some(endpoint), Some(admitted_endpoint)) => endpoint == admitted_endpoint,
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    let material = observed.authority;
+    let authorized = admitted.authority;
+    material_owner(
+        observed.sandbox,
+        admitted.sandbox,
+        observed.owner,
+        admitted.owner,
+        source_matches,
+    ) && material.generation == authorized.generation
+        && material.provider_key_id == authorized.provider_key_id
+        && material.provider_state_version == authorized.provider_state_version
+        && material.issued_at == authorized.issued_at
+        && material.expires_at == authorized.expires_at
+        && material.grant_fingerprint == authorized.grant_fingerprint
+}
+
 // Rule — A recovered prepared issuance belongs to its exact immutable origin, generation and issued timestamp and has not expired.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replayed_material_rule(prepared, original_fence, admitted_fence, authority_generation, intent_generation, issued, created, expires, now, result)))]
 #[allow(clippy::too_many_arguments)]

@@ -15,6 +15,38 @@ pub open spec fn material_digest_matches_rule(expected: &str, observed: &str, re
 pub open spec fn material_owner_rule(observed_sandbox: &str, sandbox: &str, observed_owner: &str, owner: &str, source_matches: bool, result: bool) -> bool {
     result == (observed_sandbox@ == sandbox@ && observed_owner@ == owner@ && source_matches)
 }
+
+pub open spec fn credential_source_facts(source: CredentialSourceIdentity) -> (
+    int, Seq<char>, Seq<char>, Seq<char>, bool, Option<Seq<char>>,
+) {
+    match source {
+        CredentialSourceIdentity::Managed => (0, seq![], seq![], seq![], false, None),
+        CredentialSourceIdentity::ManagedConnection {
+            service, connection, repository, public_repository,
+        } => (1, service@, connection@, repository@, public_repository, None),
+        CredentialSourceIdentity::Provided { digest } => (2, digest@, seq![], seq![], false, None),
+        CredentialSourceIdentity::Binding { id, endpoint } => (
+            3, id@, seq![], seq![], false,
+            if endpoint.is_some() { Some(endpoint.unwrap()@) } else { None },
+        ),
+    }
+}
+
+pub open spec fn image_credential_identity_rule(
+    observed: ImageCredentialIdentity, admitted: ImageCredentialIdentity, matched: bool,
+) -> bool {
+    let left = observed.authority;
+    let right = admitted.authority;
+    let same_identity = (observed.sandbox@, observed.owner@) == (admitted.sandbox@, admitted.owner@)
+        && credential_source_facts(observed.source) == credential_source_facts(admitted.source)
+        && (left.generation, left.provider_key_id@, left.provider_state_version,
+            left.issued_at@, left.expires_at@)
+            == (right.generation, right.provider_key_id@, right.provider_state_version,
+                right.issued_at@, right.expires_at@);
+    let same_grants = left.grant_fingerprint@ == right.grant_fingerprint@;
+    &&& matched ==> same_identity && same_grants
+    &&& same_identity && same_grants ==> matched
+}
 pub open spec fn replayed_material_rule(prepared: bool, original_fence: u64, admitted_fence: u64, authority_generation: u64, intent_generation: u64, issued: &str, created: &str, expires: Option<u64>, now: u64, result: bool) -> bool {
     result == (prepared && original_fence == admitted_fence && authority_generation == intent_generation && issued@ == created@
         && expires.is_some() && expires.unwrap() > now)

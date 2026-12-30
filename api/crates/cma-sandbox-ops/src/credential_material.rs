@@ -1,8 +1,13 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
-use crate::credential_material_rules;
+use crate::credential_material_rules::{
+    self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
+};
 use cma_auth::SecretValue;
 use layer2_core::{
-    sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
+    sandbox::{
+        RepositoryCredentialRequirement, RetirementAuthorityVersion, Sandbox,
+        SandboxCredentialAuthority, SandboxCredentialSource,
+    },
     SandboxId, ServiceId, SubjectId,
 };
 
@@ -17,6 +22,29 @@ pub struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: core — Compare both full identity projections before the existing source and connection validators. | credential_material::image_credential_matches_exact_custody
+    pub fn qualifies_image_reopen(
+        &self,
+        sandbox: &Sandbox,
+        authority: &SandboxCredentialAuthority,
+    ) -> bool {
+        credential_material_rules::image_credential_identity_matches(
+            ImageCredentialIdentity {
+                sandbox: self.sandbox_id.as_str(),
+                owner: self.owner.as_str(),
+                source: credential_source_identity(&self.source),
+                authority: credential_authority_identity(&self.authority),
+            },
+            ImageCredentialIdentity {
+                sandbox: sandbox.id.as_str(),
+                owner: sandbox.owner.as_str(),
+                source: credential_source_identity(&sandbox.credential.source),
+                authority: credential_authority_identity(authority),
+            },
+        ) && self.matches_source()
+            && self.matches_connection(sandbox)
+    }
+
     // formal: core — Project exactly the retained Sandbox, owner and source before validating the opaque material and connection | credential_material_rules::material_owner
     pub fn belongs_to(&self, sandbox: &Sandbox) -> bool {
         credential_material_rules::material_owner(
@@ -88,6 +116,66 @@ impl CredentialMaterial {
                     )
                 }
             }
+    }
+}
+
+// formal: no decision — Borrow each field and discriminant of the persisted source.
+fn credential_source_identity(source: &SandboxCredentialSource) -> CredentialSourceIdentity<'_> {
+    match source {
+        SandboxCredentialSource::Managed => CredentialSourceIdentity::Managed,
+        SandboxCredentialSource::ManagedConnection { initial } => {
+            let layer2_core::sandbox::InitialServiceConnection {
+                selection,
+                requirement,
+                repository,
+            } = initial;
+            let layer2_core::sandbox::ServiceConnectionSelection {
+                service,
+                connection_id,
+            } = selection;
+            let public_repository = match requirement {
+                RepositoryCredentialRequirement::PublicRepositoryWrite => true,
+                RepositoryCredentialRequirement::PrivateRepositoryRead => false,
+            };
+            CredentialSourceIdentity::ManagedConnection {
+                service: service.as_str(),
+                connection: connection_id,
+                repository,
+                public_repository,
+            }
+        }
+        SandboxCredentialSource::Provided { key_sha256 } => {
+            CredentialSourceIdentity::Provided { digest: key_sha256 }
+        }
+        SandboxCredentialSource::Binding {
+            binding_id,
+            tool_endpoint,
+        } => CredentialSourceIdentity::Binding {
+            id: binding_id,
+            endpoint: tool_endpoint.as_deref(),
+        },
+    }
+}
+
+// formal: no decision — Borrow all six fields of the persisted authority.
+fn credential_authority_identity(
+    authority: &SandboxCredentialAuthority,
+) -> CredentialAuthorityIdentity<'_> {
+    let SandboxCredentialAuthority {
+        generation,
+        provider_key_id,
+        provider_state_version,
+        issued_at,
+        expires_at,
+        grant_fingerprint,
+    } = authority;
+    CredentialAuthorityIdentity {
+        generation: *generation,
+        provider_key_id,
+        provider_state_version: *provider_state_version,
+        issued_at,
+        expires_at,
+        grant_fingerprint,
     }
 }
 

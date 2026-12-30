@@ -50,6 +50,43 @@ pub fn check_material_owner_rule(observed: &str, owner: &str, source: bool) {
     let refused = material_owner("s", "s", "foreign", "owner", true);
     assert(!refused); // checks material_owner_rule with check_material_owner_rule in credential_material::material_owner_rule
 }
+pub fn check_image_credential_identity_rule(
+    observed: ImageCredentialIdentity,
+    admitted: ImageCredentialIdentity,
+) {
+    let matches = image_credential_identity_matches(observed, admitted);
+    assert(matches ==> observed.authority.grant_fingerprint@ == admitted.authority.grant_fingerprint@); // checks image_credential_identity_rule with check_image_credential_identity_rule in credential_material::image_credential_matches_exact_custody
+    assert(matches ==> observed.sandbox@ == admitted.sandbox@ && observed.owner@ == admitted.owner@);
+    assert(matches ==> observed.authority.generation == admitted.authority.generation
+        && observed.authority.provider_key_id@ == admitted.authority.provider_key_id@
+        && observed.authority.provider_state_version == admitted.authority.provider_state_version
+        && observed.authority.issued_at@ == admitted.authority.issued_at@
+        && observed.authority.expires_at@ == admitted.authority.expires_at@);
+    let authority = CredentialAuthorityIdentity {
+        generation: 5,
+        provider_key_id: "provider-key",
+        provider_state_version: 7,
+        issued_at: "now",
+        expires_at: "later",
+        grant_fingerprint: "current-grants",
+    };
+    let pinned = ImageCredentialIdentity {
+        sandbox: "sandbox",
+        owner: "owner",
+        source: CredentialSourceIdentity::Binding { id: "binding", endpoint: Some("endpoint") },
+        authority,
+    };
+    let same = image_credential_identity_matches(pinned, pinned);
+    let without_endpoint = image_credential_identity_matches(pinned, ImageCredentialIdentity {
+        source: CredentialSourceIdentity::Binding { id: "binding", endpoint: None },
+        ..pinned
+    });
+    let changed_grants = image_credential_identity_matches(pinned, ImageCredentialIdentity {
+        authority: CredentialAuthorityIdentity { grant_fingerprint: "different-grants", ..authority },
+        ..pinned
+    });
+    assert(same && !without_endpoint && !changed_grants);
+}
 pub fn check_replayed_material_rule(fence: u64, expiry: Option<u64>, now: u64) {
     let result = replayed_material(true, fence, 7, 2, 2, "at", "at", expiry, now);
     assert(result ==> fence == 7 && expiry.is_some() && expiry.unwrap() > now);

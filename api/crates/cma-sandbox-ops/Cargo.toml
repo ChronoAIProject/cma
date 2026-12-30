@@ -1799,6 +1799,38 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Match exact stored credential identity before an image reopen uses the material."
+items = [
+    "credential_material::CredentialMaterial::qualifies_image_reopen",
+    "credential_material_rules::CredentialAuthorityIdentity",
+    "credential_material_rules::CredentialAuthorityIdentity::generation",
+    "credential_material_rules::CredentialAuthorityIdentity::provider_key_id",
+    "credential_material_rules::CredentialAuthorityIdentity::provider_state_version",
+    "credential_material_rules::CredentialAuthorityIdentity::issued_at",
+    "credential_material_rules::CredentialAuthorityIdentity::expires_at",
+    "credential_material_rules::CredentialAuthorityIdentity::grant_fingerprint",
+    "credential_material_rules::CredentialSourceIdentity",
+    "credential_material_rules::CredentialSourceIdentity::Managed",
+    "credential_material_rules::CredentialSourceIdentity::ManagedConnection",
+    "credential_material_rules::CredentialSourceIdentity::ManagedConnection::service",
+    "credential_material_rules::CredentialSourceIdentity::ManagedConnection::connection",
+    "credential_material_rules::CredentialSourceIdentity::ManagedConnection::repository",
+    "credential_material_rules::CredentialSourceIdentity::ManagedConnection::public_repository",
+    "credential_material_rules::CredentialSourceIdentity::Provided",
+    "credential_material_rules::CredentialSourceIdentity::Provided::digest",
+    "credential_material_rules::CredentialSourceIdentity::Binding",
+    "credential_material_rules::CredentialSourceIdentity::Binding::id",
+    "credential_material_rules::CredentialSourceIdentity::Binding::endpoint",
+    "credential_material_rules::ImageCredentialIdentity",
+    "credential_material_rules::ImageCredentialIdentity::sandbox",
+    "credential_material_rules::ImageCredentialIdentity::owner",
+    "credential_material_rules::ImageCredentialIdentity::source",
+    "credential_material_rules::ImageCredentialIdentity::authority",
+    "credential_material_rules::image_credential_identity_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify prepaid producer reply, exact receipt identity and bounded wire data."
 items = [
     "funding::producer_wire",
