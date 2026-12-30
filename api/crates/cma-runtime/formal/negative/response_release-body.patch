@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -129,1 +129,1 @@
+-    pending_len.saturating_sub(credential_len - 1)
++    pending_len

@@ -1,0 +1,9 @@
+--- a/src/resource_access/interaction.rs
++++ b/src/resource_access/interaction.rs
+@@ -93,5 +93,5 @@
+ ) -> Result<(), SafetyError> {
+     if !candidate.valid || candidate.owner != scope.owner || !scope.covers {
+-        return Err(SafetyError::NotFound);
++        return Ok(());
+     }
+     if candidate.link

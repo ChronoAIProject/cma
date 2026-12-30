@@ -6,8 +6,8 @@
 
 mod adapter;
 mod agent;
-mod agent_process_identity;
 pub use agent_process_identity::AgentProcessAction;
+use cma_runtime_wire::agent_process_identity;
 mod agent_attachment;
 pub mod agent_capacity_recovery;
 mod agent_filesystem;
@@ -16,26 +16,26 @@ mod allocation_probe;
 pub mod archive_source;
 pub mod binding_diagnostics;
 mod browser;
-mod browser_control;
+use cma_runtime_wire::browser_control;
 pub mod file_read_diagnostics;
 pub mod file_receiver_retry;
 pub mod permanent_custody;
 pub mod stale_turn;
+pub use agent_skill_install::{
+    AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSkillUpgrade,
+    AgentSkillUpgradeRefusal, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
+};
 pub use browser::{
     BrowserAdapter, BrowserFrame, BrowserObservation, BrowserOperation, BrowserReceipt,
     BrowserRequest, BrowserState,
 };
 pub use browser_control::*;
-mod agent_skill_install;
-pub use agent_skill_install::{
-    AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSkillUpgrade,
-    AgentSkillUpgradeRefusal, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
-};
+use cma_runtime_wire::agent_skill_install;
 mod agent_provider;
 mod capabilities;
-mod checkpoint;
+use cma_runtime_wire::checkpoint;
 mod conversation;
-mod conversation_observation;
+use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
 pub mod terminal_observation;
 mod tool_diff;
@@ -57,12 +57,12 @@ pub mod runtime_request_audit;
 mod runtime_startup;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;
+use cma_runtime_wire::github_repository_scope;
 pub use inventory_cursor::InventoryCursor;
-mod github_repository_scope;
 pub mod ingress_budget;
 pub mod kube_requests;
 mod prepared_agent_status;
-mod prompt_identity;
+use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
@@ -72,8 +72,8 @@ pub mod resource_execution_protocol;
 mod runtime;
 pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
-pub mod runtime_ledger_collection;
-pub mod runtime_ledger_maintenance;
+pub use cma_runtime_wire::runtime_ledger_collection;
+pub use cma_runtime_wire::runtime_ledger_maintenance;
 pub mod runtime_ledger_retirement;
 mod runtime_ledger_status;
 mod runtime_output;
@@ -86,19 +86,11 @@ pub mod runtime_versions;
 mod tool_proxy;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
-mod workspace;
+use cma_runtime_wire::workspace;
 pub mod workspace_prepare_observation;
 mod workspace_removal;
 
-/// Frames carried by the authenticated desktop WebSocket.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DesktopFrame {
-    Binary(Vec<u8>),
-    Text(String),
-    Ping(Vec<u8>),
-    Pong(Vec<u8>),
-    Close,
-}
+pub use cma_sandbox_contract::DesktopFrame;
 
 #[async_trait::async_trait]
 pub trait DesktopConnection: Send {
@@ -242,7 +234,7 @@ pub use runtime_retirement::{
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.
-mod runtime_ledger_collection_artifact;
+use cma_runtime_wire::runtime_ledger_collection_artifact;
 pub use runtime_ledger_collection_artifact::{
     LedgerCollectionArtifactReferenceV1, LEDGER_COLLECTION_ARTIFACT_FORMAT,
 };

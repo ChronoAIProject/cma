@@ -1,0 +1,5 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -70,1 +70,1 @@
+-        && 1 <= facts.review_revision <= facts.revision;
++        && 0 <= facts.review_revision <= facts.revision;

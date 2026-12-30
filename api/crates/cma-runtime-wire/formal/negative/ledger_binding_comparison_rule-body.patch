@@ -1,0 +1,23 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -228,19 +228,3 @@
+         accepted.validate()?;
+-        let same = matches!(
+-            (self.source_format, accepted.source_format),
+-            (LedgerSourceFormatV1::V1, LedgerSourceFormatV1::V1)
+-                | (LedgerSourceFormatV1::V2, LedgerSourceFormatV1::V2)
+-        ) && self.format.as_str() == accepted.format.as_str()
+-            && self.sandbox_id.as_str() == accepted.sandbox_id.as_str()
+-            && self.home_identity.as_str() == accepted.home_identity.as_str()
+-            && self.generation == accepted.generation
+-            && self.boot_id.as_str() == accepted.boot_id.as_str()
+-            && self.roots_sha256.as_str() == accepted.roots_sha256.as_str()
+-            && self.archive_id.as_str() == accepted.archive_id.as_str()
+-            && self.maintenance_id.as_str() == accepted.maintenance_id.as_str()
+-            && self.maintenance_epoch == accepted.maintenance_epoch
+-            && self.sandbox_revision == accepted.sandbox_revision
+-            && self.candidate_sha256.as_str() == accepted.candidate_sha256.as_str()
+-            && self.recovery_sha256.as_str() == accepted.recovery_sha256.as_str()
+-            && self.exclusion_receipt_sha256.as_str() == accepted.exclusion_receipt_sha256.as_str();
++        let same = self.sandbox_id.as_str() == accepted.sandbox_id.as_str();
+         if same {

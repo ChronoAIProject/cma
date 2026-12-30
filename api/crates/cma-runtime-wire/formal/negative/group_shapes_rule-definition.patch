@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn group_shapes_rule(groups: Seq<CollectionGroup>) -> bool {
+-    groups.len() <= 64 && forall |i: int| 0 <= i < groups.len() ==> collection_group_rule(&(#[trigger] groups[i]))
++    groups.len() <= 65 && forall |i: int| 0 <= i < groups.len() ==> collection_group_rule(&(#[trigger] groups[i]))
+ }

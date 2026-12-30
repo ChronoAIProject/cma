@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -49,3 +49,3 @@
+     ];
+-    sink.append(&bytes);
++    sink.append(&[0; 8]);
+ }

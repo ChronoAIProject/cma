@@ -137,7 +137,9 @@ async fn file_preview_ingress_custody_failure_refuses_before_owner_lookup() {
 }
 
 async fn custody_change(method: &str, suffix: &str, change: CustodyChange) {
-    let browser = crate::auth::relay::tests::Fixture::new(true).await;
+    let browser =
+        crate::auth::relay::tests::Fixture::new(crate::auth::http_projection::PROJECTION, true)
+            .await;
     let mut f = fixture::fixture(browser.auth.clone(), "agt-public", "owner").await;
     let policy_store = Arc::new(PolicyStore {
         inner: f.store.clone(),

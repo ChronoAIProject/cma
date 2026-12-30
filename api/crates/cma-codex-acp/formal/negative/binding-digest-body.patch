@@ -1,0 +1,7 @@
+--- a/src/wire_ids.rs
++++ b/src/wire_ids.rs
+@@ -17,3 +17,3 @@
+     let bytes = digest.as_bytes();
+-    if bytes.len() != 67 || bytes[0] != b'v' || bytes[1] != b'1' || bytes[2] != b':' {
++    if bytes.len() != 67 || bytes[0] != b'v' || bytes[1] != b'2' || bytes[2] != b':' {
+         return false;

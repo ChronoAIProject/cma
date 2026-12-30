@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -88,1 +88,1 @@
+-        (true, Descendants::Invalidate) => Some(true),
++        (true, Descendants::Invalidate) => Some(false),

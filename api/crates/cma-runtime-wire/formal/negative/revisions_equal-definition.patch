@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn revisions_equal(left: Seq<LedgerResourceRevisionV1>, right: Seq<LedgerResourceRevisionV1>) -> bool {
+-    left.len() == right.len() && forall |i: int| 0 <= i < left.len() ==> #[trigger] revision_pair_equal(left, right, i)
++    left.len() != right.len() && forall |i: int| 0 <= i < left.len() ==> #[trigger] revision_pair_equal(left, right, i)
+ }

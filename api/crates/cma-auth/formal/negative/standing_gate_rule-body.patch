@@ -1,0 +1,5 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -27,1 +27,1 @@
+-    if path == "/api/v1/account/deletion" && (method == "GET" || method == "POST") && !owner {
++    if path == "/api/v1/account/deletion" && (method == "GET" || method == "POST") && owner {

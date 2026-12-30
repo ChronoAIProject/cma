@@ -6,6 +6,7 @@ async fn direct_key_approves_another_sandbox_with_only_the_introspected_parent_i
     let f = fixture(true).await;
     // No identity verifier, cookie, signed header or optional principal claims.
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: f.base.clone(),
             client_id: "receiver".into(),

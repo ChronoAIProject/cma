@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions_spec.rs
++++ b/src/runtime_ledger_maintenance/conditions_spec.rs
+@@ -15,3 +15,3 @@
+         &&& canonical_uuid_rule(binding.archive_id.spec_bytes())
+-        &&& 0 < binding.generation
++        &&& 1 < binding.generation
+         &&& 0 < binding.maintenance_epoch

@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/admission_spec.rs
++++ b/src/sandbox_metrics/export/admission_spec.rs
+@@ -35,3 +35,3 @@
+         &&& row.value_count == row.timestamp_count
+-        &&& row.value_count <= 300_000
++        &&& row.value_count < 300_000
+     };

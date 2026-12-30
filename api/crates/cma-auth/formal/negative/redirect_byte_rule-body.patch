@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -83,1 +83,1 @@
+-                    || matches!(*byte, b'-' | b'_' | b'.' | b'~')
++                    || matches!(*byte, b'-' | b'_' | b'.')

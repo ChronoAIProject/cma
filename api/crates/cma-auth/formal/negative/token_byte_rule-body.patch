@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -60,1 +60,1 @@
+-            byte.is_ascii_digit() || matches!(*byte, b'A'..=b'F' | b'a'..=b'f')
++            byte.is_ascii_digit() || matches!(*byte, b'A'..=b'E' | b'a'..=b'f')

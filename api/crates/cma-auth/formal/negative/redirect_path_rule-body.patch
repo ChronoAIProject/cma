@@ -1,0 +1,5 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -204,1 +204,1 @@
+-    bytes.len() <= 256
++    bytes.len() <= 257

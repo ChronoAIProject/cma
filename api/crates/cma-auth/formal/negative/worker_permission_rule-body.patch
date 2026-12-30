@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -105,1 +105,1 @@
+-    manage_bindings && manage_records && (!audit || audit_write)
++    manage_bindings && manage_records && audit && audit_write

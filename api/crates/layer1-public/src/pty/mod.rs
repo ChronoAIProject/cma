@@ -11,6 +11,8 @@ use axum::{
 };
 use layer2_core::{sandbox::AgentReadService, AgentId};
 
+use cma_api_tools::request_rules::{terminal_outcome, TerminalUnsupported};
+
 use crate::{conversation::read_failure, AuthenticatedCaller};
 
 pub fn router(reads: Arc<AgentReadService>) -> Router {
@@ -27,9 +29,11 @@ pub(crate) async fn terminal(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(error) = reads.read(&caller, &AgentId(id)).await {
-        return read_failure(error, "agent_not_found");
-    }
+    let read = reads.read(&caller, &AgentId(id)).await;
+    let TerminalUnsupported = match terminal_outcome(read) {
+        Ok(unsupported) => unsupported,
+        Err(error) => return read_failure(error, "agent_not_found"),
+    };
     let mut body = crate::rest::problem_document(
         StatusCode::NOT_IMPLEMENTED,
         "capability-unsupported",

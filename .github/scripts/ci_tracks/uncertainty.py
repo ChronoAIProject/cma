@@ -29,8 +29,7 @@ def unknown_paths(paths, graphs):
     root_files = {'README.md', 'CLAUDE.md', 'AGENTS.md', 'CONTRIBUTING.md', 'LICENSE', 'NOTICE', '.gitignore', '.dockerignore'}
     for path in paths:
         if path.startswith('api/crates/'):
-            if not any(path.startswith(directory + '/') or path == directory
-                       for graph in graphs for directory in graph.directories):
+            if not any(graph.package_for_path(path) is not None for graph in graphs):
                 return True
         elif path not in root_files and not path.startswith(('api/', 'web/', '.github/')):
             return True

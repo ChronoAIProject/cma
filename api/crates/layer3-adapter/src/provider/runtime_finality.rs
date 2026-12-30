@@ -73,6 +73,7 @@ impl BatchSandboxReclaimer {
                 AdapterError::Unsupported("runtime provider scope is unavailable".into())
             })?
             .validate()
+            .map_err(Into::into)
     }
     pub fn with_finality_authority(mut self, api_authority: &str) -> Result<Self, ProviderError> {
         self.scope = Some(

@@ -1,0 +1,7 @@
+--- a/src/sender_spec.rs
++++ b/src/sender_spec.rs
+@@ -102,3 +102,3 @@
+ ) -> bool {
+-    result == expected_request(request, expected, authenticated)
++    result == expected_request(request, expected, authenticated) || result == Err(ProtocolError::Unavailable)
+ }

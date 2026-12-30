@@ -1,0 +1,7 @@
+--- a/src/browser/validation.rs
++++ b/src/browser/validation.rs
+@@ -19,3 +19,3 @@
+         AddressCheck::Blank
+-    } else if value.as_bytes().len() <= 8192 {
++    } else if value.as_bytes().len() <= 8191 {
+         AddressCheck::Parse

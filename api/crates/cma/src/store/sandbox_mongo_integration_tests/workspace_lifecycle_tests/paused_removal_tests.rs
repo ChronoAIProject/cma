@@ -27,7 +27,7 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
     .unwrap()
 }
 
-fn retain_test_home(parent: &mut Sandbox) {
+pub(super) fn retain_test_home(parent: &mut Sandbox) {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 

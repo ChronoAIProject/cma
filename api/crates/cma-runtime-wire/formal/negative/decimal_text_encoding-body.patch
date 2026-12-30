@@ -1,0 +1,6 @@
+--- a/src/agent_process_identity/decimal.rs
++++ b/src/agent_process_identity/decimal.rs
+@@ -22,2 +22,3 @@
+     }
++    text.push('0');
+     text

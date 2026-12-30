@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -178,5 +178,5 @@
+     pub const fn name(self) -> &'static str {
+         match self {
+-            Self::Creating => "creating",
++            Self::Creating => "preparing",
+             Self::Ready => "ready",
+             Self::Failed => "failed",

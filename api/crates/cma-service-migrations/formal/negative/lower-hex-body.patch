@@ -1,0 +1,5 @@
+--- a/src/release.rs
++++ b/src/release.rs
+@@ -6,1 +6,1 @@
+-    bytes.len() == expected_len
++    bytes.len() < expected_len

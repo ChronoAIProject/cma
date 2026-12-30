@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -142,1 +142,1 @@
+-        result <==> path.len() == 0 || path[0] != b'/' || unsafe_path_before(path, path.len() as int + 1)
++        result <==> path.len() == 0 || path[0] != b'/' || unsafe_path_before(path, 1)

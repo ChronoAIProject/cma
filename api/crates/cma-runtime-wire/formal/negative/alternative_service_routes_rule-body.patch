@@ -1,0 +1,7 @@
+--- a/src/runtime/route.rs
++++ b/src/runtime/route.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    if alternatives.len() > 32 {
++    if alternatives.len() > 31 {
+         return false;

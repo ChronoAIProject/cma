@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -111,1 +111,1 @@
+-    original.is_prefix_of(value) || versioned.is_prefix_of(value)
++    original.is_prefix_of(value)
