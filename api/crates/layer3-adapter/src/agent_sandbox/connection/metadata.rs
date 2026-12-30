@@ -130,6 +130,10 @@ fn token_unavailable() -> AdapterError {
     unavailable("Google metadata access token is unavailable")
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub(in crate::agent_sandbox) struct MetadataPreDispatchError(AdapterError);
+
 #[derive(Clone)]
 struct MetadataLayer {
     target: Uri,
@@ -190,13 +194,18 @@ where
                         .is_none_or(|authority| host.as_bytes() != authority.as_str().as_bytes())
                 })
             {
-                return Err(
-                    Box::new(unavailable("native Kubernetes request target changed")) as BoxError,
-                );
+                return Err(MetadataPreDispatchError(unavailable(
+                    "native Kubernetes request target changed",
+                ))
+                .into());
             }
+            let authorization = tokens
+                .authorization()
+                .await
+                .map_err(MetadataPreDispatchError)?;
             request
                 .headers_mut()
-                .insert(header::AUTHORIZATION, tokens.authorization().await?);
+                .insert(header::AUTHORIZATION, authorization);
             inner.oneshot(request).await.map_err(Into::into)
         })
     }

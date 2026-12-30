@@ -12,7 +12,8 @@
 //! Only the admitted attempt clears its permit, by its exact id, and only on
 //! definitive completion: its reconcile returned and the provider answered
 //! every create it sent, NetworkPolicy, template or pool, by applying it or
-//! refusing it outright. Native pool writes are sent once, never resent, and a
+//! refusing it outright. A proven connection failure establishes that a create
+//! was never sent. Native pool writes are sent once, never resent, and a
 //! pool patch names the pool's UID and resource version, so it cannot recreate
 //! a removed pool. Nothing else clears a permit: not a lease's end, not a pool
 //! that carries the permit's fence (a renewed lease keeps its fence, so the
