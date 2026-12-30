@@ -8,18 +8,18 @@ use tower::ServiceExt;
 #[tokio::test]
 async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical() {
     let router = layer1_public::rest::router();
-    // Include the approval refusal responses, the updated access-approval
-    // summary and the refusals of calls that also accept a personal agent key.
+    // Include the optional Sandbox credential renewal notice in the detail
+    // and event schemas served by both routes.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            649_507,
-            "c2cf10f0e162902051b0946b1e3ea99c3f046fc129451d7438976f39d86f2f7b",
+            650_232,
+            "1b05cef1fcad519981d124bd457d04a6e8bdd5358549b94b568f4b95cb564e08",
         ),
         (
             "/agent-manager/openapi.json",
-            252_189,
-            "0e6eb324bd17bbc8ea9462ad2351e7e1f27da5d1427b3adfb809f08739f9efe5",
+            252_914,
+            "c7c316dbfb50506dc62335210386f1ff1d7031a9c73b9372d59d26b52d95879c",
         ),
     ] {
         let response = router
