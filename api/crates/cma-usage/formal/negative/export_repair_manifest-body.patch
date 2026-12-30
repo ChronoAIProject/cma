@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_repair_rules.rs
++++ b/src/usage_export/measured_repair_rules.rs
+@@ -55,3 +55,3 @@
+     index.version == 1
+-        && !index.has_hold
++        && index.has_hold
+         && index.minute == requested.minute

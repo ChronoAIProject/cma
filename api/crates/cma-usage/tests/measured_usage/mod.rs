@@ -332,3 +332,80 @@ fn measured_event_preserves_payload_and_time_bounds() {
         })
     );
 }
+
+#[test]
+fn measured_repair_preserves_custody_and_predecessor() {
+    use cma_usage::usage_export::measured::repair::MeasuredRepair;
+
+    let input = prepared();
+    let original = input.clone().freeze(vec![], true).unwrap();
+    let mut request = MeasuredRepair {
+        source_stream: input.stream.source_stream.clone(),
+        minute: 120,
+        evidence_digest: original.digest.clone(),
+        predecessor_event: original.event_id.clone(),
+    };
+    let requested = format!(
+        r#"{{"source_stream":"00000000-0000-4000-0000-000000000002","minute":120,"evidence_digest":"{}","predecessor_event":"{}"}}"#,
+        original.digest, original.event_id
+    );
+    assert_eq!(serde_json::to_vec(&request).unwrap(), requested.as_bytes());
+    assert_eq!(
+        request.key(&input.stream.namespace).unwrap(),
+        format!("repair/732fc3a9/{}", hash(requested.as_bytes()))
+    );
+    request.minute = 121;
+    assert_eq!(
+        request.key(&input.stream.namespace),
+        Err(MeasuredFormatError::Corrupt)
+    );
+    request.minute = 120;
+    let mut foreign = input.stream.clone();
+    foreign.owner = "other".into();
+    assert!(matches!(
+        request.read_manifest(&foreign, &original.bytes),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    assert!(matches!(
+        request.read_manifest(&input.stream, b"changed retention"),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+
+    let head = FactHead {
+        fact_id: original.fact_id.clone(),
+        revision: 4,
+        event_id: original.event_id.clone(),
+        digest: "outbox".into(),
+        evidence_id: original.digest.clone(),
+        input_digest: original.result_digest.clone().unwrap(),
+        resource: input.resource.clone(),
+    };
+    let mut changed = head.clone();
+    changed.resource.home_id = Some("other".into());
+    assert!(request
+        .read_manifest(&input.stream, &original.bytes)
+        .unwrap()
+        .publication(changed)
+        .unwrap()
+        .is_none());
+    let mut changed = head.clone();
+    changed.event_id = "different-event".into();
+    assert!(request
+        .read_manifest(&input.stream, &original.bytes)
+        .unwrap()
+        .publication(changed)
+        .unwrap()
+        .is_none());
+
+    let publication = request
+        .read_manifest(&input.stream, &original.bytes)
+        .unwrap()
+        .publication(head.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(publication.fact_id, head.fact_id);
+    assert_eq!(publication.result_digest, original.result_digest);
+    assert_eq!(publication.manifest.input.predecessor, Some(head));
+    assert_eq!(publication.manifest.retained_from, Some(original.digest));
+    assert_eq!(publication.digest, hash(&publication.bytes));
+}

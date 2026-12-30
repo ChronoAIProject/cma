@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_repair_rules.rs
++++ b/src/usage_export/measured_repair_rules.rs
+@@ -70,3 +70,3 @@
+ pub fn repair_head_matches(event: &str, predecessor: &str, resource_matches: bool) -> bool {
+-    resource_matches && matches!(compare_utf8(event, predecessor), Equal)
++    matches!(compare_utf8(event, predecessor), Equal)
+ }

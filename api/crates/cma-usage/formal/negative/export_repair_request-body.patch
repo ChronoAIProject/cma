@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_repair_rules.rs
++++ b/src/usage_export/measured_repair_rules.rs
+@@ -19,3 +19,2 @@
+         && predecessor_valid
+-        && digest_valid
+         && minute.is_multiple_of(60)

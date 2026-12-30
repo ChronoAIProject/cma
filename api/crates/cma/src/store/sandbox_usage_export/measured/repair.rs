@@ -1,34 +1,6 @@
-use super::freeze::{Manifest, MeasuredPublication};
+use super::freeze::MeasuredPublication;
 use super::*;
-use layer2_core::operation_keys::DeterministicKeyTree;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct MeasuredRepair {
-    pub source_stream: String,
-    pub minute: u64,
-    pub evidence_digest: String,
-    pub predecessor_event: String,
-}
-
-impl MeasuredRepair {
-    fn key(&self, namespace: &str) -> Result<String, SandboxStoreError> {
-        if !uuid(&self.source_stream)
-            || !uuid(&self.predecessor_event)
-            || !digest(&self.evidence_digest)
-            || !self.minute.is_multiple_of(60)
-            || self.minute > i64::MAX as u64 / 1000 - 60
-        {
-            return Err(corrupt());
-        }
-        Ok(format!(
-            "{}{}",
-            keys::prefix("repair", namespace),
-            hash(&serde_json::to_vec(self).map_err(|_| corrupt())?)
-        ))
-    }
-}
+pub(super) use cma_usage::usage_export::measured::repair::MeasuredRepair;
 
 impl CaptureStore {
     pub(crate) async fn repair_measured(
@@ -36,7 +8,7 @@ impl CaptureStore {
         request: &MeasuredRepair,
         apply: bool,
     ) -> Result<bool, SandboxStoreError> {
-        let key = request.key(&self.config.namespace)?;
+        let key = request.key(&self.config.namespace).map_err(format_error)?;
         if self
             .collection(INVENTORY)
             .find_one(doc! {"_id":keys::id(&key),"complete":true})
@@ -111,26 +83,7 @@ impl CaptureStore {
             .map_err(unavailable)?
             .ok_or_else(corrupt)?;
         let bytes = row.get_binary_generic("manifest").map_err(unavailable)?;
-        if hash(bytes) != request.evidence_digest {
-            return Err(corrupt());
-        }
-        let retained: Manifest = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
-        let original = &retained.input;
-        if retained.version != 1
-            || retained.hold.is_some()
-            || original.minute != request.minute
-            || original.stream.id != stream.id
-            || original.stream.source_stream != request.source_stream
-            || original.stream.source_epoch != stream.source_epoch
-            || original.stream.owner != stream.owner
-            || original.stream.owner_issuer != stream.owner_issuer
-            || original.stream.namespace != stream.namespace
-            || original.stream.sandbox_id != stream.sandbox_id
-        {
-            return Err(corrupt());
-        }
-        let frozen = retained.frozen.as_ref().ok_or_else(corrupt)?;
-        let recomputed = frozen.recompute_retained().map_err(|_| corrupt())?;
+        let retained = request.read_manifest(stream, bytes).map_err(format_error)?;
         let head: FactHead = decode(
             &self
                 .collection(INVENTORY)
@@ -139,32 +92,9 @@ impl CaptureStore {
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?,
         )?;
-        if head.event_id != request.predecessor_event || head.resource != original.resource {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut manifest = retained;
-        manifest.frozen = Some(recomputed);
-        manifest.retained_from = Some(request.evidence_digest.clone());
-        manifest.input.stream = stream.clone();
-        manifest.input.predecessor = Some(head.clone());
-        let result_digest = hash(
-            &serde_json::to_vec(&(
-                manifest.frozen.as_ref().ok_or_else(corrupt)?.fact(),
-                &manifest.input.resource,
-            ))
-            .map_err(|_| corrupt())?,
-        );
-        let bytes = serde_json::to_vec(&manifest).map_err(|_| corrupt())?;
-        let identity =
-            DeterministicKeyTree::new(&stream.id, request.key(&stream.namespace)?, head.revision);
-        Ok(MeasuredPublication {
-            manifest,
-            digest: hash(&bytes),
-            bytes,
-            result_digest: Some(result_digest),
-            fact_id: head.fact_id,
-            event_id: super::super::payload::billing_id(&identity, "repair-event", ""),
-            opening_id: super::super::payload::billing_id(&identity, "repair-opening", ""),
-        })
+        retained
+            .publication(head)
+            .map_err(format_error)?
+            .ok_or(SandboxStoreError::Conflict)
     }
 }

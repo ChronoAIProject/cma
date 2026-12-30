@@ -50,3 +50,8 @@ pub use usage_export::allocated_projection_rules::{
 pub use usage_export::inventory::{
     inventory_advance, inventory_limit, inventory_resume, InventoryIndex,
 };
+
+pub use usage_export::measured_repair_rules::{
+    repair_head_matches, repair_manifest_matches, repair_request_allowed, RepairManifestIndex,
+    RepairScope,
+};

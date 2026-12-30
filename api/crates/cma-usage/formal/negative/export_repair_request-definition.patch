@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_repair_rules_spec.rs
++++ b/src/usage_export/measured_repair_rules_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    accepted <==> source && predecessor && digest && minute % 60 == 0
++    accepted ==> source && predecessor && digest && minute % 60 == 0
+         && (minute as int + 60) * 1000 <= i64::MAX

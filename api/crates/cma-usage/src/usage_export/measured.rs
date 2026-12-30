@@ -5,6 +5,7 @@ pub mod input;
 pub mod keys;
 pub mod payload;
 pub mod records;
+pub mod repair;
 pub mod replay;
 
 use super::EvidenceError;
