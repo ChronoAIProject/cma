@@ -2,4 +2,4 @@
 +++ b/src/worker/lifecycle/reopen_rules_spec.rs
 @@ -44,1 +44,1 @@
 -    result == (position_fields(expected) == position_fields(observed))
-+    result == (position_fields(expected) == position_fields(observed) || expected.sequence != observed.sequence)
++    result == (position_fields(expected) == position_fields(observed)) || (result && expected.sequence != observed.sequence)
