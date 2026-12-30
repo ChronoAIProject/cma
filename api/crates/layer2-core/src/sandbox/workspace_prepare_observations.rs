@@ -1,4 +1,4 @@
-use super::{RuntimeBinding, Workspace};
+use super::RuntimeBinding;
 use crate::profiles::content_digest;
 use layer3_adapter::workspace_prepare_observation::Observation;
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ pub struct WorkspacePrepareObservations {
 }
 
 impl WorkspacePrepareObservations {
-    fn record(
+    pub(super) fn record(
         slot: &mut Option<Box<Self>>,
         operation_id: String,
         request_sha256: String,
@@ -59,27 +59,5 @@ impl WorkspacePrepareObservations {
         {
             observations.terminal.get_or_insert(sample);
         }
-    }
-}
-
-impl Workspace {
-    pub fn record_prepare_observation(
-        &mut self,
-        sample: WorkspacePrepareObservation,
-        terminal: bool,
-    ) {
-        if !self.is_initial_preparation() {
-            return;
-        }
-        let Ok(request) = self.original_prepare_request() else {
-            return;
-        };
-        WorkspacePrepareObservations::record(
-            &mut self.work.prepare_observations,
-            request.operation_id,
-            request.request_sha256,
-            sample,
-            terminal,
-        );
     }
 }
