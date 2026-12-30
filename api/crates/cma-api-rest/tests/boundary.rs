@@ -422,7 +422,7 @@ async fn account_deletion_problem_preserves_exact_http_metadata() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity() {
     use std::{
         sync::{
@@ -446,12 +446,14 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
             CapacityRecoveryDisposition,
         },
     };
+    use tokio::sync::oneshot;
     use tower::ServiceExt;
 
     #[derive(Default)]
     struct RecoveryCommands {
         status_calls: AtomicUsize,
         status_refusal: std::sync::Mutex<Option<RecoveryError>>,
+        status_wait: std::sync::Mutex<Option<oneshot::Receiver<()>>>,
     }
 
     #[async_trait::async_trait]
@@ -469,6 +471,10 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
                 assert_eq!(request.failure_seq, 7);
             }
             self.status_calls.fetch_add(1, Ordering::Relaxed);
+            let status_wait = self.status_wait.lock().unwrap().take();
+            if let Some(wait) = status_wait {
+                wait.await.unwrap();
+            }
             if let Some(error) = self.status_refusal.lock().unwrap().take() {
                 return Err(error);
             }
@@ -608,6 +614,44 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(service.status_calls.load(Ordering::Relaxed), 2);
 
+    let (release_status, wait) = oneshot::channel();
+    *service.status_wait.lock().unwrap() = Some(wait);
+    let live = CredentialSource::Independent {
+        expires_at: Some(SystemTime::now() + Duration::from_secs(60)),
+    };
+    let response = tokio::time::timeout(
+        Duration::from_secs(120),
+        router.clone().oneshot(request(None, Some(live), false)),
+    )
+    .await
+    .expect("the command must stop when the credential expires")
+    .unwrap();
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 3);
+    assert!(
+        release_status.is_closed(),
+        "the pending status command must be dropped"
+    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        json!({
+            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+            "title": "capacity recovery",
+            "status": 503,
+            "code": "capacity_recovery_unavailable",
+            "detail": "Retry the unchanged original request to reconcile its outcome.",
+        }),
+    );
+
     for (refusal, status, code, detail) in [
         (RecoveryError::Unauthorized, 404, "capacity_recovery_unavailable", "Agent recovery is unavailable."),
         (RecoveryError::Disabled, 409, "capacity_recovery_disabled", "New capacity recovery admission is disabled."),
@@ -617,18 +661,33 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
         (RecoveryError::InvalidEvidence, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
         (RecoveryError::Disposition(CapacityRecoveryDisposition::ParentNotReady), 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
     ] {
-        *service.status_refusal.lock().unwrap() = Some(refusal);
-        let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
-        assert_eq!(response.status().as_u16(), status);
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json");
-        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({
-            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
-            "title": "capacity recovery",
-            "status": status,
-            "code": code,
-            "detail": detail,
-        }));
+        let live = CredentialSource::Independent {
+            expires_at: Some(SystemTime::now() + Duration::from_secs(60)),
+        };
+        for source in [None, Some(live)] {
+            *service.status_refusal.lock().unwrap() = Some(refusal.clone());
+            let response = router
+                .clone()
+                .oneshot(request(None, source, false))
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "application/problem+json",
+            );
+            let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({
+                    "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+                    "title": "capacity recovery",
+                    "status": status,
+                    "code": code,
+                    "detail": detail,
+                }),
+            );
+        }
     }
 }
 
