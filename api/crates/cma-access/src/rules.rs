@@ -1,7 +1,7 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId,
+    Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId,
     ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
@@ -280,6 +280,45 @@ pub fn execution_page_limit(limit: u32, effect_after: Option<u32>) -> Result<i64
         return Err(ExecutionError::Capacity);
     }
     Ok(limit as i64)
+}
+
+/// The pending scan retains the requested operation key and checks the page size.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures pending_revocation_bounds_result(after, limit, out)))]
+pub fn pending_revocation_bounds(
+    after: Option<&Digest>,
+    limit: u32,
+) -> Result<(Option<&Digest>, i64), ExecutionError> {
+    let query_limit = execution_page_limit(limit, None)?;
+    Ok((after, query_limit))
+}
+
+/// The page must contain the next retained member at the expected ordinal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_ordinal_result(expected, observed, out)))]
+pub fn require_member_page_ordinal(
+    expected: Option<u32>,
+    observed: u32,
+) -> Result<(), ExecutionError> {
+    if revocation_member(expected, observed, true) {
+        Ok(())
+    } else {
+        Err(ExecutionError::Corrupt)
+    }
+}
+
+/// A short page must check for an omitted retained member.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_check_tail_result(rows, limit, out)))]
+pub fn member_page_check_tail(rows: usize, limit: u32) -> bool {
+    rows < limit as usize
+}
+
+/// A page that needs the tail check cannot leave any retained member unread.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_end_result(next, out)))]
+pub fn require_member_page_end(next: Option<u32>) -> Result<(), ExecutionError> {
+    if next.is_some() {
+        Err(ExecutionError::Corrupt)
+    } else {
+        Ok(())
+    }
 }
 
 /// Preserve the requested exclusive and frozen inclusive bounds of a member page.

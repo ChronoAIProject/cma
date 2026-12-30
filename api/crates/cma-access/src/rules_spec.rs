@@ -516,6 +516,30 @@ pub open spec fn frozen_member_ordinals_result(
     &&& (out is Err ==> out->Err_0 is EvidenceMismatch)
 }
 
+pub open spec fn pending_revocation_bounds_result(
+    after: Option<&Digest>, limit: u32, out: Result<(Option<&Digest>, i64), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> 1 <= limit <= 32)
+    &&& (out is Ok ==> out->Ok_0.0 == after && out->Ok_0.1 as int == limit as int)
+    &&& (out is Err ==> out->Err_0 is Capacity)
+}
+
+pub open spec fn member_page_ordinal_result(
+    expected: Option<u32>, observed: u32, out: Result<(), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> expected == Some(observed))
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
+pub open spec fn member_page_check_tail_result(rows: usize, limit: u32, out: bool) -> bool {
+    out <==> rows < limit
+}
+
+pub open spec fn member_page_end_result(next: Option<u32>, out: Result<(), ExecutionError>) -> bool {
+    &&& (out is Ok <==> next is None)
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
 pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {
     &&& (out == PageAction::Read <==> 1 <= size && size <= 32)
     &&& (out == PageAction::End <==> size == 0 && !awaiting_member)

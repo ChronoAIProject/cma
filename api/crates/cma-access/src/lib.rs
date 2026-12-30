@@ -16,6 +16,7 @@ mod policy;
 pub mod preflight;
 pub mod release;
 pub mod requests;
+pub mod revocation_store;
 pub mod revocations;
 mod rules;
 pub mod share_mutation;

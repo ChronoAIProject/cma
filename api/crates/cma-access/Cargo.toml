@@ -243,6 +243,9 @@ items = [
     "revocations::MAX_PAGE_MEMBERS",
     "revocations::execution_page_limit",
     "revocations::frozen_member_ordinals",
+    "revocations::member_page_check_tail",
+    "revocations::require_member_page_end",
+    "revocations::require_member_page_ordinal",
     "revocations::revocation_effects_supported",
     "revocations::revocation_members_supported",
     "revocations::ResourceRevocationService",
@@ -519,6 +522,18 @@ items = [
     "startup_authority::StartupEnvelope::grant_revision",
     "startup_authority::StartupEnvelope::replay_principal",
     "startup_authority::manual_startup_authority",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan a bounded query for pending retained revocations."
+items = [
+    "revocation_store",
+    "revocation_store::PendingRevocationQuery",
+    "revocation_store::PendingRevocationQuery::filter",
+    "revocation_store::PendingRevocationQuery::limit",
+    "revocation_store::PendingRevocationQuery::sort",
+    "revocation_store::pending_revocation_query",
 ]
 
 [[package.metadata.cma.does]]

@@ -302,6 +302,47 @@ pub fn check_execution_page_limit(limit: u32) {
     assert(beyond is Err && beyond->Err_0 is Capacity);
 }
 
+pub fn check_pending_revocation_bounds(key: &Digest, limit: u32) {
+    let page = pending_revocation_bounds(Some(key), 32);
+    assert(page == Ok((Some(key), 32i64))); // checks pending_revocation_bounds_result with check_pending_revocation_bounds in revocation_store::pending_queries_preserve_phase_cursor_and_limit
+    let initial = pending_revocation_bounds(None, 1);
+    assert(initial == Ok((None, 1i64)));
+    let excessive = pending_revocation_bounds(Some(key), 33);
+    assert(excessive is Err && excessive->Err_0 is Capacity);
+    let request = pending_revocation_bounds(Some(key), limit);
+    assert(request is Ok <==> 1 <= limit <= 32);
+    assert(request is Ok ==> request->Ok_0.0 == Some(key) && request->Ok_0.1 as int == limit as int);
+}
+
+pub fn check_member_page_ordinal(expected: Option<u32>, observed: u32) {
+    let skipped = require_member_page_ordinal(Some(2), 3);
+    assert(skipped is Err && skipped->Err_0 is Corrupt); // checks member_page_ordinal_result with check_member_page_ordinal in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let matching = require_member_page_ordinal(Some(3), 3);
+    assert(matching is Ok);
+    let surplus = require_member_page_ordinal(None, 1);
+    assert(surplus is Err && surplus->Err_0 is Corrupt);
+    let checked = require_member_page_ordinal(expected, observed);
+    assert(checked is Ok <==> expected == Some(observed));
+}
+
+pub fn check_member_page_tail(rows: usize, limit: u32) {
+    let short = member_page_check_tail(31, 32);
+    assert(short); // checks member_page_check_tail_result with check_member_page_tail in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let full = member_page_check_tail(32, 32);
+    assert(!full);
+    let needs_check = member_page_check_tail(rows, limit);
+    assert(needs_check <==> rows < limit);
+}
+
+pub fn check_member_page_end(next: Option<u32>) {
+    let incomplete = require_member_page_end(Some(33));
+    assert(incomplete is Err && incomplete->Err_0 is Corrupt); // checks member_page_end_result with check_member_page_end in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let exhausted = require_member_page_end(None);
+    assert(exhausted is Ok);
+    let checked = require_member_page_end(next);
+    assert(checked is Err <==> next is Some);
+}
+
 pub fn check_frozen_member_ordinals(after: u32, frozen: u32) {
     let bounds = frozen_member_ordinals(after, frozen);
     assert(bounds is Ok ==> bounds->Ok_0.0 as int == after as int && bounds->Ok_0.1 as int == frozen as int);

@@ -1,5 +1,11 @@
 use super::*;
-use cma_access::revocations::{execution_page_limit, frozen_member_ordinals};
+use cma_access::{
+    revocation_store::pending_revocation_query,
+    revocations::{
+        execution_page_limit, frozen_member_ordinals, member_page_check_tail,
+        require_member_page_end, require_member_page_ordinal,
+    },
+};
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ShareChange, ShareMutation};
 
@@ -237,23 +243,19 @@ impl MongoResourceExecutionStore {
         Ok(operation)
     }
 
-    // formal: open — execution_page_limit proves the bound. The BSON projection of the optional operation cursor is still open.
+    // formal: blocked — Read pending execution rows. | MongoDB async cursor and BSON | pending_revocation_bounds proves the cursor and limit before the query. | revocation_store::pending_queries_preserve_phase_cursor_and_limit
     pub(super) async fn pending_page(
         &self,
         after: Option<&wire::Digest>,
         limit: u32,
     ) -> ExecutionResult<Vec<RevocationOperationV1>> {
-        let query_limit = execution_page_limit(limit, None)?;
-        let mut filter = doc! {"phase":"pending"};
-        if let Some(after) = after {
-            filter.insert("_id", doc! {"$gt":after.as_str()});
-        }
+        let query = pending_revocation_query(after, limit)?;
         let documents: Vec<_> = self
             .collections
             .operations
-            .find(filter)
-            .sort(doc! {"_id":1})
-            .limit(query_limit)
+            .find(query.filter)
+            .sort(query.sort)
+            .limit(query.limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()
@@ -262,7 +264,7 @@ impl MongoResourceExecutionStore {
         documents.iter().map(records::read_operation).collect()
     }
 
-    // formal: open — execution_page_limit and frozen_member_ordinals prove the pre-read bounds. MongoDB supplies the rows; the retained-cohort completeness and barrier checks still need a composition proof.
+    // formal: open — Access proves the page bounds, ordered ordinal checks and short-page refusal. The Layer 2 barrier request and erased-ordinal scan remain at the caller.
     pub(super) async fn member_page(
         &self,
         id: &wire::Digest,
@@ -295,14 +297,12 @@ impl MongoResourceExecutionStore {
             .collect::<ExecutionResult<Vec<_>>>()?;
         let mut previous = after;
         for member in &members {
-            if operation.next_retained_ordinal(previous) != Some(member.ordinal) {
-                return Err(ExecutionError::Corrupt);
-            }
+            require_member_page_ordinal(operation.next_retained_ordinal(previous), member.ordinal)?;
             member.barrier_request(&operation)?;
             previous = member.ordinal;
         }
-        if members.len() < limit as usize && operation.next_retained_ordinal(previous).is_some() {
-            return Err(ExecutionError::Corrupt);
+        if member_page_check_tail(members.len(), limit) {
+            require_member_page_end(operation.next_retained_ordinal(previous))?;
         }
         Ok(members)
     }
