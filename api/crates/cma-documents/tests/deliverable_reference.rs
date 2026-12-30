@@ -88,6 +88,12 @@ fn references_preserve_fences_and_owner() {
     let foreign = references(DOCUMENT_MARKER, &AgentId("agt_other".into())).unwrap_err();
     assert_eq!(foreign, InvalidDeliverableReference);
     assert_eq!(foreign.to_string(), "Invalid deliverable reference");
+    let unicode_fence = format!(
+        "\u{2003}~~~~markdown\n{DOCUMENT_MARKER}\n~~~~\u{00a0}\t\n{LIVE_FILE_MARKER}"
+    );
+    let visible = references(&unicode_fence, &agent).unwrap();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].marker().unwrap(), LIVE_FILE_MARKER);
     assert_eq!(
         references(
             &format!("<!--cma-deliverable:v1:{}-->", "a".repeat(4097)),

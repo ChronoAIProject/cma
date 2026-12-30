@@ -131,6 +131,8 @@ fn csv_requires_complete_records_and_plain_text() {
         ("\u{feff}first\t,name\nlast,value", "text/csv"),
         ("spacing,label\n[first,value", "text/csv"),
         ("\u{feff}  [1,2]", OPAQUE),
+        ("\u{feff}\u{feff}\u{2003}[1,2]", OPAQUE),
+        (" \u{feff}[1,2]", "text/csv"),
         ("name\u{0085},value", OPAQUE),
         ("name,value\ninvalid", OPAQUE),
         ("", OPAQUE),
