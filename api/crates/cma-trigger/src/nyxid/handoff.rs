@@ -4,11 +4,18 @@ use cma_types::ServiceId;
 use layer2_core::trigger_domain::{BrokerHandoff, BrokerHandoffState, ServiceRequirementState};
 use url::Url;
 
+use crate::rules::launch_nonblank;
+
+use super::handoff_rules::{
+    nyxid_handoff_binding, nyxid_handoff_completion_row, nyxid_handoff_needs_readiness,
+    nyxid_handoff_url_allowed,
+};
+
 use super::{
     protocol::{
         canonical_provider_timestamp, malformed, valid_connect_path, valid_provider_id,
         ConnectLinkResponse, ConnectLinkStatus, ConnectedService, CreateConnectLinkRequest,
-        CreateConnectLinkResponse, UserServiceRow,
+        CreateConnectLinkResponse,
     },
     response::decode,
     NyxidTransport, ServiceConnectionError,
@@ -21,8 +28,10 @@ const CONNECT_LINK_TTL_SECONDS: u64 = 15 * 60;
 pub struct HandoffService<'a>(&'a str);
 
 impl<'a> HandoffService<'a> {
+    // formal: blocked — Project ServiceId text through str::chars for launch_nonblank | handoff_service_admits_exact_nonblank_text
     pub fn new(service: &'a ServiceId) -> Result<Self, ServiceConnectionError> {
-        if service.as_str().trim().is_empty() {
+        let characters: Vec<_> = service.as_str().chars().collect();
+        if !launch_nonblank(&characters) {
             return Err(ServiceConnectionError::Refused);
         }
         Ok(Self(service.as_str()))
@@ -30,6 +39,8 @@ impl<'a> HandoffService<'a> {
 }
 
 impl NyxidTransport<'_> {
+    /// Create a provider link with the selected owner's credential and canonical origins.
+    // formal: blocked — reqwest POST and response decoding | nyxid_handoff_url_allowed and launch_nonblank | handoff_create_pins_request_and_hosted_url_validation
     pub async fn create_handoff(
         &self,
         credential: &str,
@@ -54,6 +65,8 @@ impl NyxidTransport<'_> {
         Self::created_handoff(browser_origin, decode(response).await?)
     }
 
+    /// Refresh the evidence for one exact provider link and service.
+    // formal: blocked — reqwest GET and awaited completion evidence | nyxid_handoff_binding and nyxid_timestamp_usable | handoff_refresh_binds_identity_and_timestamp_before_completion_effects
     pub async fn handoff_state(
         &self,
         credential: &str,
@@ -62,14 +75,13 @@ impl NyxidTransport<'_> {
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
         let endpoint = self.handoff_endpoint(external_id)?;
         let response = self
-            .send(
-                self.http.get(endpoint).bearer_auth(credential),
-                true,
-                None,
-            )
+            .send(self.http.get(endpoint).bearer_auth(credential), true, None)
             .await?;
         let link: ConnectLinkResponse = decode(response).await?;
-        if link.id != external_id || link.service_slug != service.as_str() {
+        if !nyxid_handoff_binding(
+            (external_id, service.as_str()),
+            (&link.id, &link.service_slug),
+        ) {
             return Err(malformed());
         }
         canonical_provider_timestamp(&link.expires_at)?;
@@ -84,11 +96,12 @@ impl NyxidTransport<'_> {
         }
     }
 
+    // formal: blocked — Url::parse and path_segments_mut | nyxid_valid_provider_id | handoff_refresh_encodes_id_as_one_segment_and_preserves_not_found
     fn handoff_endpoint(&self, external_id: &str) -> Result<Url, ServiceConnectionError> {
         if !valid_provider_id(external_id) {
             return Err(malformed());
         }
-        let mut endpoint = Url::parse(&self.endpoint("/api/v1/connect-links/"))
+        let mut endpoint = Url::parse(&format!("{}/", self.endpoint(CONNECT_LINKS_PATH)))
             .map_err(|_| malformed())?;
         endpoint
             .path_segments_mut()
@@ -98,6 +111,7 @@ impl NyxidTransport<'_> {
         Ok(endpoint)
     }
 
+    // formal: blocked — Awaited reqwest owner listing and credential/readiness | nyxid_connected_service_valid, nyxid_handoff_completion_row, and nyxid_handoff_needs_readiness | handoff_completion_requires_unique_usable_evidence_before_credential_reads
     async fn completed_state(
         &self,
         credential: &str,
@@ -107,44 +121,43 @@ impl NyxidTransport<'_> {
             return Ok(BrokerHandoffState::Failed);
         };
         let rows = self.user_services(credential, None).await?;
-        let mut matches = rows.iter().filter(|row| row.id == connected.id);
-        let active = matches
-            .next()
-            .filter(|row| row.slug == connected.slug)
-            .is_some_and(UserServiceRow::is_usable);
-        if active && matches.next().is_none() {
-            if self
-                .credential_requirement(
-                    credential,
-                    &connected.id,
-                    &connected.slug,
-                    connected.slug == "api-github",
-                    None,
-                )
-                .await?
-                != ServiceRequirementState::Satisfied
-            {
-                return Ok(BrokerHandoffState::Failed);
-            }
-            Ok(BrokerHandoffState::Satisfied)
-        } else {
-            Ok(BrokerHandoffState::Failed)
+        let observed: Vec<_> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.slug.as_str(), row.is_usable()))
+            .collect();
+        if !nyxid_handoff_completion_row(&connected.id, &connected.slug, &observed) {
+            return Ok(BrokerHandoffState::Failed);
+        }
+        match self
+            .credential_requirement(
+                credential,
+                &connected.id,
+                &connected.slug,
+                nyxid_handoff_needs_readiness(&connected.slug),
+                None,
+            )
+            .await?
+        {
+            ServiceRequirementState::Satisfied => Ok(BrokerHandoffState::Satisfied),
+            _ => Ok(BrokerHandoffState::Failed),
         }
     }
 
+    // formal: blocked — Url::parse and Origin equality | nyxid_handoff_url_allowed and nyxid_valid_connect_segments | handoff_create_pins_request_and_hosted_url_validation
     fn created_handoff(
         browser_origin: &Url,
         response: CreateConnectLinkResponse,
     ) -> Result<BrokerHandoff, ServiceConnectionError> {
         let hosted_url = Url::parse(&response.connect_url).map_err(|_| malformed())?;
-        if !valid_provider_id(&response.id)
-            || hosted_url.origin() != browser_origin.origin()
-            || !hosted_url.username().is_empty()
-            || hosted_url.password().is_some()
-            || hosted_url.query().is_some()
-            || hosted_url.fragment().is_some()
-            || !valid_connect_path(&hosted_url)
-        {
+        if !nyxid_handoff_url_allowed(
+            valid_provider_id(&response.id),
+            hosted_url.origin() == browser_origin.origin(),
+            hosted_url.username(),
+            hosted_url.password().is_some(),
+            hosted_url.query().is_some(),
+            hosted_url.fragment().is_some(),
+            valid_connect_path(&hosted_url),
+        ) {
             return Err(malformed());
         }
         Ok(BrokerHandoff {
@@ -154,6 +167,7 @@ impl NyxidTransport<'_> {
         })
     }
 
+    // formal: no decision — Project the optional canonical origin onto the fixed callback path.
     fn callback_url(callback_origin: Option<&Url>) -> Option<String> {
         let mut origin = callback_origin?.clone();
         origin.set_path("/connection-return");

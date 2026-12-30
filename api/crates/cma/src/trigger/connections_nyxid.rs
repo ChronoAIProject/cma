@@ -14,7 +14,9 @@ use serde::Deserialize;
 use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
-use cma_trigger::nyxid::{protocol, response, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE};
+use cma_trigger::nyxid::{
+    protocol, response, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE,
+};
 
 mod catalog;
 mod composition;
@@ -139,8 +141,6 @@ impl NyxidServiceConnectionBroker {
     fn endpoint(&self, path: &str) -> String {
         self.transport().endpoint(path)
     }
-
-
 }
 
 #[async_trait]

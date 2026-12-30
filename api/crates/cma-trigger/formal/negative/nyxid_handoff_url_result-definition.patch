@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules_spec.rs
++++ b/src/nyxid/handoff_rules_spec.rs
+@@ -4,3 +4,3 @@
+     has_password: bool,has_query: bool,has_fragment: bool,valid_path: bool,result: bool) -> bool {
+-    result == (id_valid && same_origin && username@.len() == 0 && !has_password
++    !has_query ==> result == (id_valid && same_origin && username@.len() == 0 && !has_password
+         && !has_query && !has_fragment && valid_path)

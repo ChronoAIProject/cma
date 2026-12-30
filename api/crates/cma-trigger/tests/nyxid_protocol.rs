@@ -278,8 +278,18 @@ async fn local_provider_responses(
 }
 
 async fn local_provider_replies(
-    mut replies: Vec<(Option<&'static str>, u16, Value)>,
+    replies: Vec<(Option<&'static str>, u16, Value)>,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    local_provider_recording(replies, |headers, _| {
+        headers.lines().next().unwrap().to_owned()
+    })
+    .await
+}
+
+pub(super) async fn local_provider_recording<T: Send + 'static>(
+    mut replies: Vec<(Option<&'static str>, u16, Value)>,
+    record: impl Fn(&str, &[u8]) -> T + Send + 'static,
+) -> (String, tokio::task::JoinHandle<Vec<T>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -305,7 +315,6 @@ async fn local_provider_replies(
                 + 4;
             let headers = std::str::from_utf8(&received[..header_end]).unwrap();
             let request = headers.lines().next().unwrap();
-            requests.push(request.to_owned());
             let route = request.split_ascii_whitespace().nth(1).unwrap();
             let reply = replies
                 .iter()
@@ -323,6 +332,10 @@ async fn local_provider_replies(
                 assert!(count > 0);
                 received.extend_from_slice(&buffer[..count]);
             }
+            requests.push(record(
+                std::str::from_utf8(&received[..header_end]).unwrap(),
+                &received[header_end..header_end + body_length],
+            ));
             let reason = if status == 200 {
                 "OK"
             } else {

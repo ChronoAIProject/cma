@@ -6,6 +6,8 @@ mod guild_share_cases;
 mod launch_service_cases;
 #[path = "nyxid_github.rs"]
 mod nyxid_github_cases;
+#[path = "nyxid_handoff.rs"]
+mod nyxid_handoff_cases;
 #[path = "nyxid_protocol.rs"]
 mod nyxid_protocol_cases;
 #[path = "policy_tests.rs"]
