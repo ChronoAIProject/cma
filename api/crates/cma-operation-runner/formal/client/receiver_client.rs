@@ -28,10 +28,13 @@ use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
-    startup_reconnect_conversation_matches, startup_receiver_owner_matches,
+    startup_inspection_needs_confirmation, startup_reconnect_conversation_matches,
+    startup_receiver_owner_matches,
     valid_open_conversation_id,
 };
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, OpExecPhase}, ownership::OwnershipError, status::AgentStatus,
+};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -116,6 +119,20 @@ pub fn check_startup_reconnect_conversation(expected: &str, received: &str) {
     assert(exact);
     let accepted = startup_reconnect_conversation_matches(expected, Some(received));
     assert(accepted <==> received@ == expected@);
+}
+
+pub fn check_startup_inspection_confirmation(lease: LeaseObservation<'_>) {
+    let admitted = LeaseObservation { phase: OpExecPhase::Executing, fence: 7, origin: 7, ..lease };
+    let successor = LeaseObservation { fence: 8, ..admitted };
+    let fresh = startup_inspection_needs_confirmation(admitted);
+    assert(!fresh); // checks startup_inspection_confirmation_result with check_startup_inspection_confirmation in receiver_cases::startup_inspection_confirms_only_a_new_executing_fence
+    let retry = startup_inspection_needs_confirmation(successor);
+    assert(retry);
+    let phase = lease.phase;
+    let (fence, origin) = (lease.fence, lease.origin);
+    let confirmed = startup_inspection_needs_confirmation(lease);
+    assert(confirmed ==> phase is Executing);
+    assert(fence != origin ==> (confirmed <==> phase is Executing && fence > origin));
 }
 
 pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,

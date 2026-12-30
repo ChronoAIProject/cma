@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::agent_reply_slot;
-use cma_operation_runner::receiver::{startup_conversation_generation, valid_open_conversation_id};
+use cma_operation_runner::receiver::{
+    startup_conversation_generation, startup_inspection_needs_confirmation, valid_open_conversation_id,
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -357,6 +359,7 @@ impl AgentOperationClaim {
         worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
+    // formal: blocked — Await runtime inspection before applying startup_inspection_needs_confirmation to the observed lease and awaiting Store confirmation.
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
@@ -383,7 +386,7 @@ impl AgentOperationClaim {
         let (runtime, _) = inspected?;
         // A fresh StartAgent claim (op_fence == originating_fence) cannot have
         // consumed an inspection park; only a retry claim can carry one.
-        if lease.phase == OpExecPhase::Executing && lease.op_fence > lease.originating_fence() {
+        if startup_inspection_needs_confirmation(lease.observe()) {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -64,3 +64,3 @@
+     &&& (lease.phase is Executing && lease.origin < lease.fence ==> result)
+-    &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)
++    &&& (result ==> lease.phase is Executing && lease.origin <= lease.fence)
+ }

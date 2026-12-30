@@ -3,7 +3,7 @@
 use crate::ownership::OwnerIdentity;
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
-    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
     status::{AgentStatus, SandboxStatus},
@@ -85,6 +85,12 @@ pub fn startup_receiver_owner_matches(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_reconnect_conversation_result(expected, received, result)))]
 pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&str>) -> bool {
     matches!(received, Some(actual) if actual == expected)
+}
+
+/// Rule — Confirm an inspection handoff only in execution at a fence strictly newer than admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_confirmation_result(lease, result)))]
+pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
+    matches!(lease.phase, OpExecPhase::Executing) && lease.fence > lease.origin
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,6 +1,7 @@
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    startup_receiver_owner_matches, startup_reconnect_conversation_matches,
+    startup_inspection_needs_confirmation, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -206,6 +207,26 @@ fn startup_reconnect_requires_the_verified_open_conversation() {
     for received in [None, Some(""), Some("conversation-e\u{301}"), Some("other")] {
         assert!(!startup_reconnect_conversation_matches(expected, received));
     }
+}
+
+#[test]
+fn startup_inspection_confirms_only_a_new_executing_fence() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_inspection_needs_confirmation(admitted.observe()));
+    let mut successor = admitted.take_over("successor".into(), 200).unwrap();
+    assert!(startup_inspection_needs_confirmation(successor.observe()));
+    let mut older = successor.observe();
+    older.fence = older.origin - 1;
+    assert!(!startup_inspection_needs_confirmation(older));
+    successor.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_inspection_needs_confirmation(successor.observe()));
 }
 
 #[test]
