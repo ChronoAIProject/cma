@@ -1,0 +1,7 @@
+--- a/src/rules/store_policy_spec.rs
++++ b/src/rules/store_policy_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn uses_source_transaction_result(enabled: bool, write: &DocumentSourceWrite, result: bool) -> bool {
+-    result == (enabled || write.fence is Some)
++    enabled ==> result
+ }

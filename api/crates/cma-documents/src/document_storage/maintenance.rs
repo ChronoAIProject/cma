@@ -1,12 +1,14 @@
 //! Unverified object-maintenance contract, gated independently from online access.
 use super::{
     bounded, ensure_budget, valid_key, Client, DocumentError, DocumentStorageConfig, Method,
-    Response, StatusCode, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
+    Response, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
 };
-use layer2_core::document_artifacts::{
-    valid_document_blob_prefix, BlobDeletion, BlobMaintenanceError, BlobPage,
-    DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES, MAX_BLOB_PAGE_KEYS,
+use crate::document_artifacts::{
+    BlobDeletion, BlobMaintenanceError, BlobPage, DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES,
+    MAX_BLOB_PAGE_KEYS,
 };
+use crate::rules::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use std::{
     sync::Arc,
@@ -21,9 +23,8 @@ pub(crate) use fenced::ConfirmedDeletion;
 const MAINTENANCE_SCOPE: &str = "proxy object:read object:list object:delete";
 const MAX_LIST_BYTES: usize = 256 * 1024;
 const MAX_BUCKET_LIST_BYTES: usize = 4 * 1024 * 1024;
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
-pub(crate) struct StorageMaintenance {
+pub struct StorageMaintenance {
     http: Client,
     objects: url::Url,
     enabled: bool,
@@ -31,7 +32,8 @@ pub(crate) struct StorageMaintenance {
 }
 
 impl StorageMaintenance {
-    pub(crate) fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
+    // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply client and endpoint construction failures.
+    pub fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
         let http = cma_kit_http::outgoing::no_redirect_client()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
@@ -57,10 +59,12 @@ impl StorageMaintenance {
         }))
     }
 
-    pub(crate) fn namespace_sha256(&self) -> String {
-        layer2_core::document_artifacts::digest(self.objects.as_str().as_bytes())
+    // formal: no decision — Hash the canonical object namespace.
+    pub fn namespace_sha256(&self) -> String {
+        crate::document_artifacts::digest(self.objects.as_str().as_bytes())
     }
 
+    // formal: blocked — reqwest::RequestBuilder::send supplies the first HTTP status, and StorageToken::current obtains a fresh credential after rejection. credential_replay consumes the single retry only on the observed 401. Instant supplies the request deadline comparison.
     async fn send(
         &self,
         method: Method,
@@ -71,7 +75,8 @@ impl StorageMaintenance {
             || ensure_budget(deadline).map_err(|failure| BlobMaintenanceError::from(failure.error));
         budget()?;
         let (mut token, mut generation) = self.token.current(None).await?;
-        for replayed in [false, true] {
+        let mut replay = CredentialReplay::Available;
+        for _ in 0..2 {
             // A token becoming ready at an expired deadline must not start HTTP.
             budget()?;
             let response = self
@@ -81,8 +86,9 @@ impl StorageMaintenance {
                 .send()
                 .await
                 .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?;
-            if response.status() == StatusCode::UNAUTHORIZED && !replayed {
+            if let Some(used) = credential_replay(replay, response.status().as_u16()) {
                 budget()?;
+                replay = used;
                 (token, generation) = self.token.current(Some(generation)).await?;
                 continue;
             }
@@ -91,6 +97,7 @@ impl StorageMaintenance {
         Err(DocumentError::Unavailable.into())
     }
 
+    // formal: blocked — reqwest::Response::status supplies the HTTP classification and url::Url::query_pairs_mut encodes the key. delete_http_status proves the exact 200/204/404 classification.
     async fn delete_object(
         &self,
         key: &str,
@@ -99,13 +106,14 @@ impl StorageMaintenance {
         let mut url = self.objects.clone();
         url.query_pairs_mut().append_pair("key", key);
         let response = self.send(Method::DELETE, url, deadline).await?;
-        match response.status() {
-            StatusCode::OK | StatusCode::NO_CONTENT => Ok(BlobDeletion::Deleted),
-            StatusCode::NOT_FOUND => Ok(BlobDeletion::Absent),
+        match crate::rules::delete_http_status(response.status().as_u16()) {
+            Some(true) => Ok(BlobDeletion::Deleted),
+            Some(false) => Ok(BlobDeletion::Absent),
             _ => Err(unavailable(&response)),
         }
     }
 
+    // formal: blocked — url::Url::path supplies the path for strip_suffix, and Url::set_path plus set_query build the bucket endpoint.
     fn bucket_url(&self) -> Option<url::Url> {
         let path = self.objects.path().strip_suffix("/objects")?;
         let mut url = self.objects.clone();
@@ -114,6 +122,7 @@ impl StorageMaintenance {
         Some(url)
     }
 
+    // formal: blocked — serde_json::from_slice decodes the bucket payload, and Vec<String>::sort supplies the byte ordering. bucket_key, bucket_retention and bucket_cursor enforce prefix, uniqueness, exclusion at the cursor and continuation.
     async fn list_objects_from_bucket(
         &self,
         prefix: &str,
@@ -131,27 +140,16 @@ impl StorageMaintenance {
         if reply.error.is_some() {
             return Err(DocumentError::Corrupt.into());
         }
-        let mut keys: Vec<String> = reply
-            .data
-            .objects
-            .into_iter()
-            .map(|entry| entry.key)
-            .filter(|key| key.starts_with(prefix))
-            .collect();
-        if keys.iter().any(|key| !valid_key(key)) {
-            return Err(DocumentError::Corrupt.into());
+        let mut keys = Vec::new();
+        for object in reply.data.objects {
+            if crate::rules::bucket_key(object.key.as_bytes(), prefix.as_bytes())? {
+                keys.push(object.key);
+            }
         }
         keys.sort();
-        keys.dedup();
-        if let Some(after) = cursor {
-            keys.retain(|key| key.as_str() > after);
-        }
-        let next = if keys.len() > MAX_BLOB_PAGE_KEYS {
-            keys.truncate(MAX_BLOB_PAGE_KEYS);
-            keys.last().cloned()
-        } else {
-            None
-        };
+        let keys = crate::rules::bucket_retention(keys, cursor);
+        let next = crate::rules::bucket_cursor(&keys).map(str::to_owned);
+        let (keys, _) = crate::rules::page_window(keys, MAX_BLOB_PAGE_KEYS);
         if next
             .as_ref()
             .is_some_and(|n| n.len() > MAX_BLOB_CURSOR_BYTES)
@@ -161,6 +159,7 @@ impl StorageMaintenance {
         Ok(BlobPage { keys, next })
     }
 
+    // formal: blocked — reqwest::Response::status supplies the status code to native_list_action, and serde_json::from_slice decodes the native page. blob_page checks actual native keys and cursor bounds.
     async fn list_objects(
         &self,
         prefix: &str,
@@ -175,31 +174,23 @@ impl StorageMaintenance {
             url.query_pairs_mut().append_pair("cursor", cursor);
         }
         let response = self.send(Method::GET, url, deadline).await?;
-        if response.status() == StatusCode::BAD_REQUEST {
-            return self
-                .list_objects_from_bucket(prefix, cursor, deadline)
-                .await;
-        }
-        if !response.status().is_success() {
-            return Err(unavailable(&response));
+        match native_list_action(response.status().as_u16()) {
+            NativeListAction::BucketFallback => {
+                return self
+                    .list_objects_from_bucket(prefix, cursor, deadline)
+                    .await;
+            }
+            NativeListAction::Refuse => return Err(unavailable(&response)),
+            NativeListAction::Decode => {}
         }
         let reply: ListReply = serde_json::from_slice(&bounded(response, MAX_LIST_BYTES).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        if reply.error.is_some()
-            || reply.data.keys.len() > MAX_BLOB_PAGE_KEYS
-            || reply
-                .data
-                .next
-                .as_ref()
-                .is_some_and(|next| next.len() > MAX_BLOB_CURSOR_BYTES)
-            || reply
-                .data
-                .keys
-                .iter()
-                .any(|key| !valid_key(key) || !key.starts_with(prefix))
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+        crate::rules::blob_page(
+            reply.error.is_some(),
+            &reply.data.keys,
+            reply.data.next.as_ref().map(String::len),
+            prefix.as_bytes(),
+        )?;
         Ok(BlobPage {
             keys: reply.data.keys,
             next: reply.data.next,
@@ -209,38 +200,33 @@ impl StorageMaintenance {
 
 #[async_trait::async_trait]
 impl DocumentBlobMaintenance for StorageMaintenance {
+    // formal: blocked — tokio::time::timeout_at bounds the delete future. document_path checks the object key; the deployment gate runs before the clock is sampled.
     async fn delete(&self, key: &str) -> Result<BlobDeletion, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_key(key) {
-            return Err(DocumentError::Invalid.into());
-        }
+        crate::rules::maintenance_admission(self.enabled, valid_key(key))?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.delete_object(key, deadline))
             .await
             .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?
     }
 
+    // formal: blocked — tokio::time::timeout_at bounds the listing future. The deployed gate, document prefix and supplied cursor length are checked before that future.
     async fn list(
         &self,
         prefix: &str,
         cursor: Option<&str>,
     ) -> Result<BlobPage, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_document_blob_prefix(prefix)
-            || cursor.is_some_and(|cursor| cursor.len() > MAX_BLOB_CURSOR_BYTES)
-        {
-            return Err(DocumentError::Invalid.into());
-        }
+        crate::rules::maintenance_listing_request(
+            self.enabled,
+            prefix.as_bytes(),
+            cursor.map(str::len),
+        )?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.list_objects(prefix, cursor, deadline))
             .await
             .map_err(|_| BlobMaintenanceError::from(DocumentError::Unavailable))?
     }
 
+    // formal: no decision — Return the configured deletion capability.
     fn deletion_supported(&self) -> bool {
         self.enabled
     }
@@ -270,6 +256,7 @@ struct BucketObject {
     key: String,
 }
 
+// formal: blocked — reqwest::HeaderValue::to_str supplies the header text, httpdate::parse_http_date parses dates and SystemTime::now supplies the baseline. retry_delay limits the result to 429 and one hour.
 fn unavailable(response: &Response) -> BlobMaintenanceError {
     let retry_after = if response.status() == StatusCode::TOO_MANY_REQUESTS {
         response
@@ -285,10 +272,14 @@ fn unavailable(response: &Response) -> BlobMaintenanceError {
                         .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
                 }
             })
-            .map(|delay| delay.min(MAX_RETRY_AFTER))
     } else {
         None
     };
+    let retry_after = crate::rules::retry_delay(
+        response.status().as_u16(),
+        retry_after.map(|delay| delay.as_nanos()),
+    )
+    .map(Duration::from_nanos);
     BlobMaintenanceError {
         error: DocumentError::Unavailable,
         retry_after,

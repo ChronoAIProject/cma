@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -988,4 +988,3 @@
+     let valid = document_path_result(key, false, true);
+-    &&& (result == Ok(false)) == !inside
+-    &&& (result == Err(DocumentError::Corrupt)) == (inside && !valid)
++    &&& (result == Ok(false) || result == Err(DocumentError::Corrupt)) == (!inside || !valid)
+     &&& (result == Ok(true)) == (inside && valid)

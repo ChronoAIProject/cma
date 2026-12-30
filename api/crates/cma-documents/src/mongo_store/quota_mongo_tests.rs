@@ -1,5 +1,6 @@
 use super::*;
-use crate::document_artifacts::quota_baseline::Inventory;
+use crate::mongo_store::test_hooks::TestHooks;
+use crate::mongo_store::quota_baseline::Inventory;
 use std::sync::Arc;
 
 #[path = "reclamation_mongo_tests.rs"]
@@ -71,9 +72,9 @@ async fn usage(store: &MongoDocumentQuotaStore, owner: &str) -> [u64; 3] {
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_cross_process_races_never_overshoot_and_reopen_preserves_exact_retries() {
     let database = database().await;
-    let mut a = MongoDocumentQuotaStore::new(&database, true);
+    let mut a = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     a.limits = [3, 12, 3];
-    let mut b = MongoDocumentQuotaStore::new(&database, true);
+    let mut b = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     b.limits = a.limits;
     let a = Arc::new(a);
     let b = Arc::new(b);
@@ -98,7 +99,7 @@ async fn document_quota_cross_process_races_never_overshoot_and_reopen_preserves
     }
     assert_eq!((admitted.len(), refused), (3, 9));
     assert_eq!(usage(&a, "owner").await, [3, 12, 3]);
-    let mut reopened = MongoDocumentQuotaStore::new(&database, true);
+    let mut reopened = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     reopened.limits = [3, 12, 3];
     for source in &admitted {
         reopened.reserve(source).await.unwrap();
@@ -120,7 +121,7 @@ async fn document_quota_cross_process_races_never_overshoot_and_reopen_preserves
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_deduplicated() {
     let database = database().await;
-    let mut store = MongoDocumentQuotaStore::new(&database, true);
+    let mut store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     store.limits = [1, 6, 2];
     activate(&store, &database, &[]).await;
     let original = source("owner", 1, b"body");
@@ -156,14 +157,14 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_charging() {
     let database = database().await;
-    let mut store = MongoDocumentQuotaStore::new(&database, true);
+    let mut store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     store.limits = [3, 6, 4];
-    let owner = layer2_core::SubjectId::new("owner");
+    let owner = cma_types::SubjectId::new("owner");
     assert_eq!(
         store.snapshot(&owner, None).await,
         Ok(DocumentQuotaSnapshot::NotReady)
     );
-    let disabled = MongoDocumentQuotaStore::new(&database, false);
+    let disabled = MongoDocumentQuotaStore::new(&database, false, Arc::new(TestHooks));
     assert_eq!(
         disabled.snapshot(&owner, None).await,
         Ok(DocumentQuotaSnapshot::Disabled)
@@ -212,8 +213,8 @@ async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_ch
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_default_off_unknown_baseline_and_disabled_after_preparation_fail_safely() {
     let database = database().await;
-    let off = MongoDocumentQuotaStore::new(&database, false);
-    let on = MongoDocumentQuotaStore::new(&database, true);
+    let off = MongoDocumentQuotaStore::new(&database, false, Arc::new(TestHooks));
+    let on = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     let object = source("owner", 1, b"body");
     off.reserve(&object).await.unwrap();
     assert_eq!(off.rows.count_documents(doc! {}).await.unwrap(), 0);
@@ -239,7 +240,7 @@ async fn document_quota_default_off_unknown_baseline_and_disabled_after_preparat
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_failed_reservation_transaction_rolls_back_all_counters_and_rows() {
     let database = database().await;
-    let store = MongoDocumentQuotaStore::new(&database, true);
+    let store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     activate(&store, &database, &[]).await;
     database.run_command(doc! {"collMod": QUOTA_COLLECTION, "validator": {"kind": {"$ne": "object"}}, "validationLevel": "strict"}).await.unwrap();
     assert_eq!(
@@ -260,7 +261,7 @@ async fn document_quota_failed_reservation_transaction_rolls_back_all_counters_a
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_baseline_retains_over_limit_orphans_and_refuses_changed_inventory() {
     let database = database().await;
-    let mut store = MongoDocumentQuotaStore::new(&database, true);
+    let mut store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     store.limits = [1, 4, 1];
     let original = source("owner", 1, b"body");
     let orphan = source("owner", 2, b"orphan");

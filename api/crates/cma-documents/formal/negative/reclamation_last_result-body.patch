@@ -1,0 +1,9 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -40,5 +40,5 @@
+         None
+     } else {
+-        Some(&entries[entries.len() - 1])
++        Some(&entries[0])
+     }
+ }

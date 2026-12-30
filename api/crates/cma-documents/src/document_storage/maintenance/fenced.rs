@@ -1,7 +1,7 @@
 //! Generation-specific storage acknowledgments for document reclamation.
 use super::{unavailable, StorageMaintenance};
-use crate::document_storage::{bounded, valid_key, OPERATION_TIMEOUT};
-use layer2_core::document_artifacts::{BlobMaintenanceError, DocumentError};
+use crate::document_artifacts::{BlobMaintenanceError, DocumentError};
+use crate::document_storage::{bounded, OPERATION_TIMEOUT};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -29,8 +29,13 @@ pub(crate) struct ConfirmedDeletion {
 }
 
 impl ConfirmedDeletion {
+    // formal: core — Compare the receipt and the claim. | rules::acknowledge_delete
     pub(crate) fn matches(&self, key: &str, generation: u64, namespace: &str) -> bool {
-        self.key == key && self.generation == generation && self.namespace == namespace
+        crate::rules::acknowledge_delete(
+            (&self.key, self.generation, &self.namespace),
+            (key, generation, namespace),
+        )
+        .is_ok()
     }
 
     #[cfg(test)]
@@ -43,34 +48,26 @@ impl ConfirmedDeletion {
     }
 }
 
+// formal: blocked — serde_json::from_slice supplies the acknowledgement fields to confirmed_delete, which compares the actual key and generation to the request.
 fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> {
     let reply: Reply = serde_json::from_slice(body).map_err(|_| DocumentError::Corrupt)?;
-    if reply.error.is_some()
-        || !reply.data.deleted
-        || reply.data.generation != generation
-        || reply.data.fence_version != 2
-        || reply.data.key != key
-    {
-        return Err(DocumentError::Corrupt);
-    }
-    Ok(())
+    crate::rules::confirmed_delete(
+        reply.error.is_some(),
+        reply.data.deleted,
+        (&reply.data.key, reply.data.generation),
+        (key, generation),
+        reply.data.fence_version,
+    )
 }
 
 impl StorageMaintenance {
+    // formal: blocked — url::Url path and query APIs encode the generation and object key. tokio::time::timeout_at and reqwest::Response supply the observed delete result. delete_generation and deletion_receipt check the fence and receipt.
     pub(crate) async fn delete_fenced(
         &self,
         key: &str,
         generation: u64,
     ) -> Result<ConfirmedDeletion, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_key(key)
-            || generation <= 1
-            || generation > layer2_core::document_artifacts::MAX_SOURCE_GENERATION
-        {
-            return Err(DocumentError::Invalid.into());
-        }
+        crate::rules::fenced_delete_request(self.enabled, key.as_bytes(), generation)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, async {
             let mut url = self.objects.clone();

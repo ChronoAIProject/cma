@@ -1,16 +1,16 @@
 //! One-way, resumable baseline import. Never inventories object storage itself.
 use super::quota::*;
+use crate::document_artifacts::*;
 use futures_util::TryStreamExt;
-use layer2_core::document_artifacts::*;
 use mongodb::{
     bson::{doc, Document},
     Database,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-pub(super) const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
-pub(super) const MAX_BASELINE_OBJECTS: usize = 100_000;
+pub(super) use crate::rules::MAX_BASELINE_OBJECTS;
+pub use crate::rules::MAX_MANIFEST_BYTES;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +22,7 @@ pub(super) struct Manifest {
     pub objects: Vec<DocumentSourceReservation>,
 }
 
-pub(super) struct Inventory {
+pub struct Inventory {
     pub digest: String,
     pub activation: String,
     objects: BTreeMap<String, DocumentSourceReservation>,
@@ -30,51 +30,45 @@ pub(super) struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
-        if bytes.len() > MAX_MANIFEST_BYTES {
-            return Err(DocumentError::Capacity);
-        }
+    // formal: blocked — Serde JSON decodes the manifest. BTreeMap::insert identifies the first composite owner/document key and duplicate object keys. baseline_owner_delta projects the exact next document, byte and object counts. | baseline_owner_delta_boundary
+    pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
+        crate::rules::manifest_length(bytes.len())?;
         let manifest: Manifest =
             serde_json::from_slice(bytes).map_err(|_| DocumentError::Invalid)?;
-        if manifest.schema_version != 1
-            || !manifest.complete_storage_inventory
-            || !manifest.writers_drained
-            || !valid_activation(&manifest.activation_id)
-            || manifest.objects.len() > MAX_BASELINE_OBJECTS
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::manifest_admission(
+            manifest.schema_version,
+            manifest.complete_storage_inventory,
+            manifest.writers_drained,
+            manifest.activation_id.as_bytes(),
+            manifest.objects.len(),
+        )?;
         let mut objects = BTreeMap::new();
         let mut documents = BTreeMap::new();
-        let mut usage = BTreeMap::<String, (BTreeSet<String>, u64, u64)>::new();
+        let mut usage = BTreeMap::<String, [u64; 3]>::new();
         for source in manifest.objects {
             source.validate()?;
-            if objects
-                .insert(source.object_key(), source.clone())
-                .is_some()
-            {
-                return Err(DocumentError::Invalid);
-            }
+            crate::rules::baseline_duplicate(
+                objects
+                    .insert(source.object_key(), source.clone())
+                    .is_some(),
+            )?;
             let document = document_row(&source);
-            documents.insert(
-                document
-                    .get_str("_id")
-                    .map_err(|_| DocumentError::Corrupt)?
-                    .into(),
-                document,
-            );
+            let new_document = documents
+                .insert(
+                    document
+                        .get_str("_id")
+                        .map_err(|_| DocumentError::Corrupt)?
+                        .into(),
+                    document,
+                )
+                .is_none();
             let used = usage.entry(source.owner_hash.clone()).or_default();
-            used.0.insert(source.document_id.clone());
-            used.1 = used
-                .1
-                .checked_add(source.bytes)
-                .ok_or(DocumentError::Capacity)?;
-            used.2 += 1;
+            *used = crate::rules::baseline_owner_delta(*used, source.bytes, new_document)?;
         }
-        let owners = usage.into_iter().map(|(hash, (documents, bytes, objects))| {
+        let owners = usage.into_iter().map(|(hash, [documents, bytes, objects])| {
             let id = owner_id(&hash);
             (id.clone(), doc! {"_id": id, "document_schema_version": 1_i64, "kind": "owner", "fence": 0_i64,
-                "documents": documents.len() as i64, "bytes": bytes as i64, "objects": objects as i64})
+                "documents": documents as i64, "bytes": bytes as i64, "objects": objects as i64})
         }).collect();
         Ok(Self {
             digest: digest(bytes),
@@ -85,12 +79,14 @@ impl Inventory {
         })
     }
 
-    pub(super) fn row_count(&self) -> usize {
-        self.objects.len() + self.documents.len() + self.owners.len()
+    // formal: core — Pass inventory cardinalities bounded by Inventory::parse. | rules::inventory_rows
+    pub fn row_count(&self) -> usize {
+        crate::rules::inventory_rows(self.objects.len(), self.documents.len(), self.owners.len())
     }
 
     /// Check every referenced revision, including attribution/key/size. Orphans
     /// have no Mongo reference; the storage owner's complete inventory attests them.
+    // formal: blocked — MongoDB Collection::find and Cursor::try_next supply retained documents. The scan refuses beyond the baseline limit before validating the next reference.
     async fn check_references(&self, database: &Database) -> Result<(), DocumentError> {
         let mut cursor = database
             .collection::<Document>(super::COLLECTION)
@@ -108,34 +104,33 @@ impl Inventory {
         let mut count = 0;
         while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
             count += 1;
-            if count > MAX_BASELINE_OBJECTS {
-                return Err(DocumentError::Capacity);
-            }
+            crate::rules::baseline_scan(count)?;
             self.check_reference(&row)?;
         }
         Ok(())
     }
 
+    // formal: blocked — BSON Document getters and the tombstone decoder supply retained source history. BTreeMap::get supplies the observed inventory entry to baseline_source for an exact reservation check.
     fn check_reference(&self, row: &Document) -> Result<(), DocumentError> {
         let corrupt = |_| DocumentError::Corrupt;
-        if super::deletion::decode(row)?.is_some() {
+        let tombstone = super::deletion::decode(row).map(|value| value.is_some());
+        if !crate::rules::baseline_reference_required(tombstone)? {
             return Ok(());
         }
-        if row.get_i64("document_schema_version").ok() != Some(1) {
-            return Err(DocumentError::Corrupt);
-        }
+        let version = row.get_i64("document_schema_version").ok();
+        crate::rules::baseline_history(version, 1)?;
         let record = row.get_document("record").map_err(corrupt)?;
         let meta = record.get_document("metadata").map_err(corrupt)?;
         let owner = row.get_str("owner_subject").map_err(corrupt)?;
         let id = row.get_str("_id").map_err(corrupt)?;
-        if meta.get_str("owner_subject").ok() != Some(owner) || meta.get_str("id").ok() != Some(id)
-        {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::baseline_reference_identity(
+            owner,
+            id,
+            meta.get_str("owner_subject").ok(),
+            meta.get_str("id").ok(),
+        )?;
         let revisions = record.get_array("revisions").map_err(corrupt)?;
-        if revisions.is_empty() || revisions.len() > MAX_REVISIONS {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::baseline_history(version, revisions.len())?;
         for revision in revisions {
             let revision = revision.as_document().ok_or(DocumentError::Corrupt)?;
             let metadata = revision.get_document("metadata").map_err(corrupt)?;
@@ -146,22 +141,26 @@ impl Inventory {
                 bytes: number(metadata, "size_bytes")?,
             };
             source.validate()?;
-            if revision.get_str("object_key").ok() != Some(source.object_key().as_str())
-                || self.objects.get(&source.object_key()) != Some(&source)
-            {
-                return Err(DocumentError::Corrupt);
-            }
+            let expected = source.object_key();
+            crate::rules::baseline_source(
+                &source,
+                revision.get_str("object_key").ok(),
+                &expected,
+                self.objects.get(&expected),
+            )?;
         }
         Ok(())
     }
 }
 
-pub(super) fn valid_activation(id: &str) -> bool {
-    uuid::Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id)
+// formal: core — Check the activation UUID bytes. | rules::activation_id
+pub fn valid_activation(id: &str) -> bool {
+    crate::rules::activation_id(id.as_bytes())
 }
 
 impl MongoDocumentQuotaStore {
-    pub(super) async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
+    // formal: blocked — MongoDB find_one supplies the activation and occupancy. The $setOnInsert upsert leaves a competing activation unchanged. baseline_empty_ledger and baseline_activation_identity check admission and readback.
+    pub async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
         if !valid_activation(activation) {
             return Err(DocumentError::Invalid);
         }
@@ -174,17 +173,15 @@ impl MongoDocumentQuotaStore {
         {
             return check_activation(&state, activation);
         }
-        if self
+        let existing = self
             .rows
             .find_one(doc! {})
             .projection(doc! {"_id": 1})
             .max_time(IO)
             .await
             .map_err(unavailable)?
-            .is_some()
-        {
-            return Err(DocumentError::Corrupt);
-        }
+            .is_some();
+        crate::rules::baseline_empty_ledger(existing)?;
         let state = doc! {"_id": STATE, "document_schema_version": 1_i64, "kind": "activation", "phase": "preparing", "activation_id": activation};
         self.rows
             .update_one(doc! {"_id": STATE}, doc! {"$setOnInsert": state})
@@ -201,7 +198,8 @@ impl MongoDocumentQuotaStore {
         check_activation(&state, activation)
     }
 
-    pub(super) async fn install(
+    // formal: blocked — MongoDB find_one, update_one and count_documents supply the activation, CAS counts and row total. BTreeMap::values produces each sorted row group. The inventory rules check admission, progress and promotion prerequisites.
+    pub async fn install(
         &self,
         database: &Database,
         inventory: &Inventory,
@@ -215,34 +213,30 @@ impl MongoDocumentQuotaStore {
             .map_err(unavailable)?
             .ok_or(DocumentError::Unavailable)?;
         check_activation(&state, &inventory.activation)?;
-        if let Ok(bound) = state.get_str("inventory_sha256") {
-            if bound != inventory.digest {
-                return Err(DocumentError::Conflict);
-            }
-        } else if state.contains_key("inventory_sha256") {
-            return Err(DocumentError::Corrupt);
-        }
-        if ready(&state) {
+        crate::rules::stored_inventory_binding(
+            state.contains_key("inventory_sha256"),
+            state.get_str("inventory_sha256").ok(),
+            &inventory.digest,
+        )?;
+        use crate::rules::InventoryInstall;
+        let plan = crate::rules::inventory_install(ready(&state), apply);
+        if plan == InventoryInstall::Ready {
             return Ok(());
-        } // Never replay baseline over live counters.
+        }
         inventory.check_references(database).await?;
-        if !apply {
+        if plan == InventoryInstall::ValidateOnly {
             return Ok(());
         }
         let bound = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "activation_id": &inventory.activation,
             "$or": [{"inventory_sha256": {"$exists": false}}, {"inventory_sha256": &inventory.digest}]},
             doc! {"$set": {"inventory_sha256": &inventory.digest}}).await.map_err(unavailable)?;
-        if bound.matched_count != 1 {
-            return Err(DocumentError::Conflict);
-        }
-        let start = if state.contains_key("next_row") {
-            number(&state, "next_row")? as usize
+        crate::rules::baseline_activation_write(bound.matched_count)?;
+        let cursor = if state.contains_key("next_row") {
+            Some(number(&state, "next_row")? as usize)
         } else {
-            0
+            None
         };
-        if start > inventory.row_count() {
-            return Err(DocumentError::Corrupt);
-        }
+        let start = crate::rules::baseline_resume(cursor, inventory.row_count())?;
         let rows = inventory
             .owners
             .values()
@@ -254,12 +248,10 @@ impl MongoDocumentQuotaStore {
             self.install_row(row?).await?;
             // Resumes after a bounded command timeout; never marks a row before
             // its majority write/readback, never overwrites an installed row.
-            if (position + 1) % 32 == 0 || position + 1 == inventory.row_count() {
+            if crate::rules::baseline_checkpoint(position + 1, inventory.row_count()) {
                 let progress = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "inventory_sha256": &inventory.digest},
                     doc! {"$max": {"next_row": (position + 1) as i64}}).await.map_err(unavailable)?;
-                if progress.matched_count != 1 {
-                    return Err(DocumentError::Conflict);
-                }
+                crate::rules::baseline_activation_write(progress.matched_count)?;
             }
         }
         let count = self
@@ -269,18 +261,14 @@ impl MongoDocumentQuotaStore {
             .max_time(IO)
             .await
             .map_err(unavailable)?;
-        if count != inventory.row_count() as u64 + 1 {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::baseline_row_count(count, inventory.row_count() as u64)?;
         inventory.check_references(database).await?;
         let result = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "activation_id": &inventory.activation, "inventory_sha256": &inventory.digest},
             doc! {"$set": {"phase": "ready", "baseline_rows": inventory.row_count() as i64, "next_row": inventory.row_count() as i64}}).await.map_err(unavailable)?;
-        if result.matched_count != 1 {
-            return Err(DocumentError::Conflict);
-        }
-        Ok(())
+        crate::rules::baseline_activation_write(result.matched_count)
     }
 
+    // formal: blocked — MongoDB update_one inserts the BSON row if absent and find_one supplies the stored row for exact BSON equality before baseline_row_readback.
     async fn install_row(&self, row: Document) -> Result<(), DocumentError> {
         let id = row.get_str("_id").map_err(|_| DocumentError::Corrupt)?;
         self.rows
@@ -294,19 +282,16 @@ impl MongoDocumentQuotaStore {
             .max_time(IO)
             .await
             .map_err(unavailable)?;
-        if actual.as_ref() != Some(&row) {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(())
+        crate::rules::baseline_row_readback(actual.as_ref() == Some(&row))
     }
 }
 
+// formal: blocked — BSON Document::get_str supplies the persisted activation and validate_row checks its schema before comparison.
 fn check_activation(state: &Document, activation: &str) -> Result<(), DocumentError> {
     validate_row(state, "activation")?;
-    if state.get_str("activation_id").ok() != Some(activation)
-        || !matches!(state.get_str("phase").ok(), Some("preparing" | "ready"))
-    {
-        return Err(DocumentError::Conflict);
-    }
-    Ok(())
+    crate::rules::baseline_activation_identity(
+        state.get_str("activation_id").ok(),
+        state.get_str("phase").ok(),
+        activation,
+    )
 }

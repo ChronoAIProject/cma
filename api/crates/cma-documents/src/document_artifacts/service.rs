@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub struct DocumentService {
-    pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
-    pub(super) directory: Option<Arc<crate::UserDirectory>>,
+    pub(super) standing: Option<Arc<dyn DocumentAccountStanding>>,
+    pub(super) directory: Option<Arc<dyn DocumentRecipientDirectory>>,
     pub(super) store: Arc<dyn DocumentStore>,
     pub(super) blobs: Arc<dyn DocumentBlobStore>,
     pub(super) revocation_reserve_enabled: bool,
@@ -13,10 +13,12 @@ pub struct DocumentService {
     pub(super) deletion_enabled: bool,
 }
 impl DocumentService {
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub fn new(store: Arc<dyn DocumentStore>, blobs: Arc<dyn DocumentBlobStore>) -> Arc<Self> {
         Self::with_revocation_reserve(store, blobs, false)
     }
     /// Enable only after this compatible reader is the deployed rollback target.
+    // formal: no decision — Pass the revocation setting to the service constructor.
     pub fn with_revocation_reserve(
         store: Arc<dyn DocumentStore>,
         blobs: Arc<dyn DocumentBlobStore>,
@@ -24,6 +26,7 @@ impl DocumentService {
     ) -> Arc<Self> {
         Self::with_storage_quota(store, blobs, enabled, None)
     }
+    // formal: no decision — Initialize the document service and its supplied quota port.
     pub fn with_storage_quota(
         store: Arc<dyn DocumentStore>,
         blobs: Arc<dyn DocumentBlobStore>,
@@ -33,13 +36,14 @@ impl DocumentService {
         Arc::new(Self {
             store,
             blobs,
-            standing: Arc::new(crate::account_deletion::AvailableAccounts),
+            standing: None,
             directory: None,
             revocation_reserve_enabled,
             quota,
             deletion_enabled: false,
         })
     }
+    // formal: no decision — Forward creation with no runtime guard.
     pub async fn create(
         &self,
         caller: &Caller,
@@ -48,33 +52,29 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
+    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects. | creation_checks_tombstones_first_and_resolves_a_lost_insert_from_storage
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
         key: &str,
         body: CreateDocument,
-        guard: Option<&super::runtime::RuntimeGuard<'_>>,
+        guard: Option<&dyn super::runtime::RuntimeGuard>,
     ) -> Result<DocumentView, DocumentError> {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         operation_key(key)?;
-        if body.markdown.len() > MAX_DOCUMENT_BYTES {
-            return Err(DocumentError::SourceTooLarge);
-        }
-        if !types::valid_title(&body.title)
-            || !types::valid_markdown(&body.markdown)
-            || body
-                .origin_agent_id
-                .as_ref()
-                .is_some_and(|id| !types::valid_id(id, "agt_"))
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::owner_write(
+            body.markdown.len(),
+            types::valid_title(&body.title)
+                && types::valid_markdown(&body.markdown)
+                && body
+                    .origin_agent_id
+                    .as_ref()
+                    .is_none_or(|id| types::valid_id(id, "agt_")),
+        )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
-        if self.store.tombstone(&id).await?.is_some() {
-            return Err(DocumentError::NotFound);
-        }
+        crate::rules::creation_admission(self.store.tombstone(&id).await?.is_some())?;
         if let Some(existing) = self.store.get(&id).await? {
             if let Some(guard) = guard {
                 guard.validate(Some(&existing)).await?;
@@ -126,18 +126,14 @@ impl DocumentService {
             guard.validate(Some(&record)).await?;
         }
         self.validate_write(&record, false)?;
-        if self.store.insert_source(&record, &source).await? {
-            return Ok(metadata);
+        let inserted = self.store.insert_source(&record, &source).await?;
+        if let Some(created) = crate::rules::creation_inserted(inserted, metadata) {
+            return Ok(created);
         }
-        creation_replay(
-            caller,
-            self.store
-                .get(&record.metadata.id)
-                .await?
-                .ok_or(DocumentError::Unavailable)?,
-            &fingerprint,
-        )
+        let stored = crate::rules::creation_readback(self.store.get(&record.metadata.id).await?)?;
+        creation_replay(caller, stored, &fingerprint)
     }
+    // formal: no decision — Pass the result of authorize to view and return that result.
     pub async fn read(
         &self,
         caller: &Caller,
@@ -147,6 +143,7 @@ impl DocumentService {
         let record = self.authorize(caller, id, token, false).await?;
         view(caller, token, &record)
     }
+    // formal: blocked — DocumentStore::list supplies raw order and DocumentAccountStanding::erasing supplies visibility. listing_page binds the cursor and the retained prefix to the raw document rows before filtering. listed_owner_visibility consumes the observed erasure result, and ordered_results preserves visible order.
     pub async fn list(
         &self,
         caller: &Caller,
@@ -155,37 +152,25 @@ impl DocumentService {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         query.validate()?;
-        let mut records = self.store.list(caller.subject.as_str(), query).await?;
-        if records.len() > query.limit() + 1 {
-            return Err(DocumentError::Corrupt);
-        }
-        let more = records.len() > query.limit();
-        records.truncate(query.limit());
-        let next = if more {
-            records.last().map(|r| r.metadata.id.clone())
-        } else {
-            None
-        };
-        let mut items = Vec::new();
+        let records = self.store.list(caller.subject.as_str(), query).await?;
+        let (records, next) = listing_page(records, query.limit())?;
+        let mut observed = Vec::with_capacity(records.len());
         for row in records {
-            if self
-                .standing
-                .erasing(&crate::SubjectId::new(&row.metadata.owner_subject))
-                .await
-                .map_err(|_| DocumentError::Unavailable)?
-            {
-                continue;
-            }
+            let erasing = self
+                .account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false)
+                .await?;
             // Inventory metadata and grants come from one atomic majority read.
             // Source retrieval independently checks current policy before delivery.
-            match row.view(caller.subject.as_str()) {
-                Ok(item) => items.push(item),
-                Err(DocumentError::NotFound) => {}
-                Err(e) => return Err(e),
-            }
+            observed.push(listed_owner_visibility(
+                row,
+                caller.subject.as_str(),
+                erasing,
+            )?);
         }
+        let items = crate::rules::ordered_results(observed);
         Ok(DocumentPage { items, next })
     }
+    // formal: blocked — DocumentBlobStore::get runs under tokio::time::timeout, String::from_utf8 decodes the actual bytes and authorize rechecks the live grant. source_entry, source_integrity and release cover the resulting decisions. | source_requires_owner_standing_before_and_after_reading_the_blob
     pub async fn source(
         &self,
         caller: &Caller,
@@ -194,32 +179,35 @@ impl DocumentService {
         revision: Option<u64>,
     ) -> Result<DocumentSource, DocumentError> {
         let record = self.authorize(caller, id, token, false).await?;
-        let revision = revision.unwrap_or(record.metadata.source_revision);
-        let source = record
-            .revisions
-            .iter()
-            .find(|r| r.metadata.revision == revision)
-            .ok_or(DocumentError::NotFound)?;
+        let source = crate::rules::source_entry(
+            &record.revisions,
+            revision,
+            record.metadata.source_revision,
+        )?;
+        let revision = source.metadata.revision;
         let bytes =
             tokio::time::timeout(Duration::from_secs(15), self.blobs.get(&source.object_key))
                 .await
                 .map_err(|_| DocumentError::Unavailable)??;
-        if bytes.len() > MAX_DOCUMENT_BYTES
-            || bytes.len() as u64 != source.metadata.size_bytes
-            || digest(&bytes) != source.metadata.sha256
-        {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::source_integrity(
+            bytes.len(),
+            source.metadata.size_bytes,
+            digest(&bytes) == source.metadata.sha256,
+        )?;
         let markdown = String::from_utf8(bytes).map_err(|_| DocumentError::Corrupt)?;
         // Buffer before this final authorization check. No long-lived signed URL
         // or stream can retain a grant that was revoked during object retrieval.
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentSource {
-            id: id.to_owned(),
-            revision,
-            markdown,
-        })
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(
+            DocumentSource {
+                id: id.to_owned(),
+                revision,
+                markdown,
+            },
+            confirmed.map(|_| ()),
+        )
     }
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize, and u64::to_string encodes the cursor. revision_page selects the precise ordered suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn revisions(
         &self,
         caller: &Caller,
@@ -230,23 +218,13 @@ impl DocumentService {
     ) -> Result<DocumentPage<DocumentRevision>, DocumentError> {
         page_limit(limit)?;
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
-            .revisions
-            .into_iter()
-            .filter(|r| r.metadata.revision > after)
-            .map(|r| r.metadata)
-            .take(usize::from(limit) + 1)
-            .collect();
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.revision.to_string())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let (items, next) =
+            crate::rules::revision_page(record.revisions, after, usize::from(limit));
+        let next = next.map(|revision| revision.to_string());
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
+    // formal: blocked — DocumentStore::get supplies the authorized record through authorize. Vec::sort_by supplies the comment order. comment_page selects the precise suffix and continuation, and release requires the final authorization from DocumentStore.
     pub async fn comments(
         &self,
         caller: &Caller,
@@ -260,22 +238,13 @@ impl DocumentService {
             return Err(DocumentError::Invalid);
         }
         let record = self.authorize(caller, id, token, false).await?;
-        let mut items: Vec<_> = record
-            .comments
-            .into_iter()
-            .filter(|r| after.is_none_or(|a| r.id.as_str() > a))
-            .collect();
-        items.sort_by(|a, b| a.id.cmp(&b.id));
-        let more = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
-        let next = if more {
-            items.last().map(|r| r.id.clone())
-        } else {
-            None
-        };
-        self.authorize(caller, id, token, false).await?;
-        Ok(DocumentPage { items, next })
+        let mut comments = record.comments;
+        comments.sort_by(|a, b| a.id.cmp(&b.id));
+        let (items, next) = crate::rules::comment_page(comments, after, usize::from(limit));
+        let confirmed = self.authorize(caller, id, token, false).await;
+        crate::rules::release(DocumentPage { items, next }, confirmed.map(|_| ()))
     }
+    // formal: no decision — Project link metadata from the authorized owner record.
     pub async fn links(
         &self,
         caller: &Caller,
@@ -289,6 +258,7 @@ impl DocumentService {
             .map(|l| l.metadata)
             .collect())
     }
+    // formal: blocked — DocumentAccountStanding and DocumentStore::get provide caller status, record presence and owner status in order. caller_gate and record_admission bind the actual ID, owner, caller, shares, links and comment right.
     pub(super) async fn authorize(
         &self,
         caller: &Caller,
@@ -296,31 +266,39 @@ impl DocumentService {
         token: Option<&str>,
         comment: bool,
     ) -> Result<StoredDocument, DocumentError> {
-        principal(caller)?;
-        self.require_account_available(&caller.subject).await?;
-        if !valid_id(id, "doc_") {
-            return Err(DocumentError::NotFound);
-        }
+        let principal = principal(caller);
+        let standing = if principal.is_ok() {
+            self.require_account_available(&caller.subject).await
+        } else {
+            Ok(())
+        };
+        crate::rules::caller_gate(principal, standing, id)?;
         let record = self.store.get(id).await?.ok_or(DocumentError::NotFound)?;
-        let access = access(caller, token, &record)?;
-        if comment && access == DocumentAccess::Read {
-            return Err(DocumentError::NotFound);
-        }
+        let subject = caller.subject.as_str();
+        let digest = presented_digest(&record.metadata.owner_subject, subject, token);
+        crate::rules::record_admission(
+            &record.metadata,
+            &record.shares,
+            &record.links,
+            subject,
+            digest.as_deref(),
+            comment,
+        )?;
         self.require_account_available(&crate::SubjectId::new(&record.metadata.owner_subject))
             .await?;
         Ok(record)
     }
+    // formal: blocked — The authorize future determines availability and visible policy. require_owner checks the exact owner of its returned record.
     pub(super) async fn owner(
         &self,
         caller: &Caller,
         id: &str,
     ) -> Result<StoredDocument, DocumentError> {
         let record = self.authorize(caller, id, None, false).await?;
-        if record.metadata.owner_subject != caller.subject.as_str() {
-            return Err(DocumentError::NotFound);
-        }
+        crate::rules::require_owner(&record.metadata.owner_subject, caller.subject.as_str())?;
         Ok(record)
     }
+    // formal: blocked — DocumentQuotaStore::reserve_source supplies the fence and DocumentBlobStore::put_source runs under tokio::time::timeout. checked_source validates the reservation before either call.
     pub(super) async fn upload(
         &self,
         owner: &str,
@@ -343,87 +321,68 @@ impl DocumentService {
         Ok(write)
     }
 }
+// formal: blocked — SHA-256 hashes the original token selected by token_input.
+fn presented_digest(owner: &str, subject: &str, token: Option<&str>) -> Option<String> {
+    crate::rules::token_input(owner, subject, token).map(|token| digest(token.as_bytes()))
+}
+// formal: blocked — presented_digest invokes SHA-256 after token_input. current_access binds ownership, grants and links to the resulting digest.
 pub(super) fn access(
     caller: &Caller,
     token: Option<&str>,
     record: &StoredDocument,
 ) -> Result<DocumentAccess, DocumentError> {
-    if record.metadata.owner_subject == caller.subject.as_str() {
-        return Ok(DocumentAccess::Owner);
-    }
-    let direct = record
-        .shares
-        .iter()
-        .find(|s| s.subject == caller.subject.as_str())
-        .map(|s| s.permission);
-    let linked = token
-        .filter(|t| valid_token(t))
-        .and_then(|t| {
-            record
-                .links
-                .iter()
-                .find(|l| l.token_sha256 == digest(t.as_bytes()))
-        })
-        .map(|l| l.metadata.permission);
-    match (direct, linked) {
-        (Some(DocumentPermission::Comment), _) | (_, Some(DocumentPermission::Comment)) => {
-            Ok(DocumentAccess::Comment)
-        }
-        (Some(DocumentPermission::Read), _) | (_, Some(DocumentPermission::Read)) => {
-            Ok(DocumentAccess::Read)
-        }
-        _ => Err(DocumentError::NotFound),
-    }
+    let subject = caller.subject.as_str();
+    let digest = presented_digest(&record.metadata.owner_subject, subject, token);
+    crate::rules::current_access(
+        &record.metadata.owner_subject,
+        subject,
+        &record.shares,
+        &record.links,
+        digest.as_deref(),
+    )
 }
+// formal: core — Project current access into the cloned view. | rules::project_view
 pub(super) fn view(
     caller: &Caller,
     token: Option<&str>,
     record: &StoredDocument,
 ) -> Result<DocumentView, DocumentError> {
-    let mut view = record.metadata.clone();
-    view.access = access(caller, token, record)?;
-    Ok(view)
+    crate::rules::project_view(record.metadata.clone(), access(caller, token, record))
 }
+// formal: core — Bind the subject and capability lookup. | rules::document_principal
 pub(super) fn principal(caller: &Caller) -> Result<(), DocumentError> {
-    if !types::valid_subject(caller.subject.as_str())
-        || caller.require(Capability::UseOwnSandboxes).is_err()
-    {
-        return Err(DocumentError::NotFound);
-    }
-    Ok(())
+    crate::rules::document_principal(caller.subject.as_str(), |requirement| match requirement {
+        crate::rules::DocumentCapability::UseOwnSandboxes => {
+            caller.require(Capability::UseOwnSandboxes).is_ok()
+        }
+    })
 }
+// formal: core — Supply the byte length and printable ASCII observation. | rules::operation_key_bytes
 pub(super) fn operation_key(key: &str) -> Result<(), DocumentError> {
-    if key.is_empty() || key.len() > 255 || !key.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err(DocumentError::Invalid);
-    }
-    Ok(())
+    crate::rules::operation_key_bytes(key.as_bytes())
 }
+// formal: core — Apply the digest spelling to the token. | rules::digest_bytes
 pub(super) fn valid_token(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    valid_digest(value)
 }
+// formal: no decision — Format the owner, document and digest in storage order.
 pub(super) fn object_key(owner: &str, id: &str, sha: &str) -> String {
     format!("documents/{}/{id}/{sha}.md", digest(owner.as_bytes()))
 }
+// formal: core — Apply the document page limit to the supplied value. | rules::page_limit
 fn page_limit(limit: u16) -> Result<(), DocumentError> {
-    if limit == 0 || limit > MAX_DOCUMENT_PAGE {
-        Err(DocumentError::Invalid)
-    } else {
-        Ok(())
-    }
+    crate::rules::page_limit(limit)
 }
+// formal: core — Return the original view only for the exact owner and fingerprint. | rules::creation_response
 fn creation_replay(
     caller: &Caller,
     record: StoredDocument,
     fingerprint: &str,
 ) -> Result<DocumentView, DocumentError> {
-    if record.metadata.owner_subject != caller.subject.as_str() {
-        return Err(DocumentError::NotFound);
-    }
-    if record.creation_fingerprint != fingerprint {
-        return Err(DocumentError::IdempotencyConflict);
-    }
-    Ok(record.metadata)
+    crate::rules::creation_response(
+        record.metadata,
+        caller.subject.as_str(),
+        &record.creation_fingerprint,
+        fingerprint,
+    )
 }

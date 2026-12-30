@@ -2,61 +2,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
-pub const MAX_DOCUMENT_PAGE: u16 = 50;
-pub const MAX_REVISIONS: usize = 256;
-pub const MAX_COMMENTS: usize = 256;
-pub const MAX_RECEIPTS: usize = 1024;
-pub const MAX_GRANTS: usize = 128;
-pub const MAX_LINKS: usize = 32;
-pub(super) const MAX_METADATA_BYTES: usize = 12 * 1024 * 1024;
-// One bounded receipt per live grant/link remains available for owner revocation.
-// Normal writes never consume this reserve, including when metadata fills first.
-pub(super) const REVOCATION_RECEIPT_BYTES: usize = 4096;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("types_spec.rs");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum DocumentError {
-    #[error("account deletion is in progress")]
-    AccountDeletionInProgress,
-    #[error("share recipient is unavailable")]
-    ShareRecipientUnavailable,
-    #[error("Choose a CMA user with a valid recipient identifier")]
-    InvalidShareRecipient,
-    #[error("Recipient lookup is temporarily unavailable. Try again.")]
-    RecipientDirectoryUnavailable,
-    #[error("Document request is invalid")]
-    Invalid,
-    #[error("Document request is invalid")]
-    SourceTooLarge,
-    #[error("Document is unavailable to this caller")]
-    NotFound,
-    #[error("Document revision changed")]
-    Conflict,
-    #[error("Idempotency key identifies another request")]
-    IdempotencyConflict,
-    #[error("Document capacity reached")]
-    Capacity,
-    #[error("Document capacity reached")]
-    QuotaExceeded(super::DocumentQuotaRefusal),
-    #[error("Document storage is unavailable")]
-    Unavailable,
-    #[error("Document integrity verification failed")]
-    Corrupt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DocumentPermission {
-    Read,
-    Comment,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DocumentAccess {
-    Owner,
-    Read,
-    Comment,
-}
+#[cfg(test)]
+pub(super) use crate::rules::MAX_METADATA_BYTES;
+pub use crate::rules::{
+    CreateDocumentComment, CreateDocumentLink, DocumentAccess, DocumentComment, DocumentError,
+    DocumentLink, DocumentMutation, DocumentPermission, DocumentRevision, DocumentShare,
+    DocumentShareView, DocumentView, GrantDocument, StoredLink, StoredRevision, UpdateDocument,
+    MAX_COMMENTS, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGE, MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS,
+    MAX_REVISIONS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareRecipient {
@@ -65,59 +24,10 @@ pub struct DocumentShareRecipient {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentView {
-    pub id: String,
-    pub owner_subject: String,
-    pub title: String,
-    pub revision: u64,
-    pub source_revision: u64,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub created_at: String,
-    pub updated_at: String,
-    pub origin_agent_id: Option<String>,
-    pub access: DocumentAccess,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentRevision {
-    pub revision: u64,
-    pub title: String,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub created_at: String,
-    pub author_subject: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSource {
     pub id: String,
     pub revision: u64,
     pub markdown: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentComment {
-    pub id: String,
-    pub author_subject: String,
-    pub body: String,
-    pub document_revision: u64,
-    pub created_at: String,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentShare {
-    pub subject: String,
-    pub permission: DocumentPermission,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DocumentShareView {
-    pub subject: String,
-    pub permission: DocumentPermission,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentLink {
-    pub id: String,
-    pub permission: DocumentPermission,
-    pub created_at: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentPage<T> {
@@ -132,35 +42,10 @@ pub struct CreateDocument {
     pub markdown: String,
     pub origin_agent_id: Option<String>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateDocument {
-    pub expected_revision: u64,
-    pub title: Option<String>,
-    pub markdown: Option<String>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GrantDocument {
-    pub expected_revision: u64,
-    pub permission: DocumentPermission,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateDocumentLink {
-    pub expected_revision: u64,
-    pub permission: DocumentPermission,
-    /// Caller-generated 256-bit random value. Only its digest is retained.
-    pub token: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateDocumentComment {
-    pub body: String,
-    pub document_revision: Option<u64>,
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+#[derive(Debug, Clone, Default)]
 pub struct DocumentQuery {
     pub limit: Option<u16>,
     pub cursor: Option<String>,
@@ -168,50 +53,37 @@ pub struct DocumentQuery {
     pub scope: Option<String>,
 }
 impl DocumentQuery {
+    /// Rule — Use the requested page size, defaulting to 25 when omitted.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures query_limit_result(self, result)))]
     pub fn limit(&self) -> usize {
-        usize::from(self.limit.unwrap_or(25))
+        crate::rules::page_size(self.limit)
     }
+    /// Rule — Validate the supplied limit, cursor, text and scope together.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures query_fields_result(self, result)))]
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if self.limit() == 0
-            || self.limit() > usize::from(MAX_DOCUMENT_PAGE)
-            || self.cursor.as_ref().is_some_and(|v| !valid_id(v, "doc_"))
-            || self
-                .q
-                .as_ref()
-                .is_some_and(|v| v.len() > 160 || v.chars().any(char::is_control))
-            || self
-                .scope
-                .as_ref()
-                .is_some_and(|v| !matches!(v.as_str(), "all" | "owned" | "shared"))
-        {
-            return Err(DocumentError::Invalid);
-        }
-        Ok(())
+        crate::rules::checked_query(
+            self.limit,
+            match &self.cursor {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
+            match &self.q {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
+            match &self.scope {
+                Some(value) => Some(value.as_str()),
+                None => None,
+            },
+        )
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredRevision {
-    pub metadata: DocumentRevision,
-    pub object_key: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredLink {
-    pub metadata: DocumentLink,
-    pub token_sha256: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
 pub struct DocumentReceipt {
     pub fingerprint: String,
     pub outcome: DocumentMutation,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DocumentMutation {
-    pub document: DocumentView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub comment: Option<DocumentComment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link: Option<DocumentLink>,
 }
 /// Bounded aggregate; all policy edits and comments conflict on the same revision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,42 +102,64 @@ pub struct StoredDocument {
 }
 
 /// Small policy projection for inventory queries; excludes history and receipts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone)]
 pub struct DocumentListing {
     pub metadata: DocumentView,
     pub shares: Vec<DocumentShare>,
 }
 impl DocumentListing {
-    pub fn view(mut self, subject: &str) -> Result<DocumentView, DocumentError> {
-        if !valid_id(&self.metadata.id, "doc_")
-            || !valid_subject(&self.metadata.owner_subject)
-            || !valid_title(&self.metadata.title)
-            || self.shares.len() > MAX_GRANTS
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        self.metadata.access = if self.metadata.owner_subject == subject {
-            DocumentAccess::Owner
-        } else {
-            match self
-                .shares
-                .iter()
-                .find(|s| s.subject == subject)
-                .map(|s| s.permission)
-            {
-                Some(DocumentPermission::Read) => DocumentAccess::Read,
-                Some(DocumentPermission::Comment) => DocumentAccess::Comment,
-                None => return Err(DocumentError::NotFound),
-            }
-        };
-        Ok(self.metadata)
+    /// Rule — Expose the listed metadata only with the rights from the caller's own direct grant or ownership.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listing_projection_result(self, subject, result)))]
+    pub fn view(self, subject: &str) -> Result<DocumentView, DocumentError> {
+        crate::rules::listing_view(self.metadata, &self.shares, subject)
     }
+}
+
+/// Rule — Apply the observed owner standing before projecting the original row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listed_owner_visibility_result(row, subject, erasing, result)))]
+pub fn listed_owner_visibility(
+    row: DocumentListing,
+    subject: &str,
+    erasing: bool,
+) -> Result<Option<DocumentView>, DocumentError> {
+    if erasing {
+        return Ok(None);
+    }
+    crate::rules::visible_listing(erasing, row.view(subject))
+}
+
+/// Rule — The raw page contributes its exact prefix. The continuation is the last retained ID before visibility checks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures listing_page_result(rows@, limit, result)))]
+#[allow(clippy::manual_map)] // The verifier checks the borrowed ID before copying it.
+pub fn listing_page(
+    rows: Vec<DocumentListing>,
+    limit: usize,
+) -> Result<(Vec<DocumentListing>, Option<String>), DocumentError> {
+    let mut ids = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(), ids.len() == index, listed_ids(rows@, ids@),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        ids.push(rows[index].metadata.id.as_str());
+        index += 1;
+    }
+    let cursor = match crate::rules::raw_page(&ids, limit)? {
+        Some(id) => Some(id.to_string()),
+        None => None,
+    };
+    let (retained, _) = crate::rules::page_window(rows, limit);
+    Ok((retained, cursor))
 }
 
 #[async_trait::async_trait]
 pub trait DocumentStore: Send + Sync {
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError>;
     /// Read the immutable owner-deletion receipt for this identity.
+    // formal: no decision — Return no receipt for the default document port.
     async fn tombstone(
         &self,
         _id: &str,
@@ -273,6 +167,7 @@ pub trait DocumentStore: Send + Sync {
         Ok(None)
     }
     /// Atomically fence the live owner/revision and retain the deletion receipt.
+    // formal: no decision — Return the fixed unavailable error for the default deletion port.
     async fn delete(
         &self,
         _owner: &str,
@@ -284,6 +179,7 @@ pub trait DocumentStore: Send + Sync {
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError>;
     /// Publish a new Document with its reserved source on stores that track publication.
     /// False asks the caller to resolve the response from the persisted creation.
+    // formal: no decision — Forward the record to the ordinary store when using the default port.
     async fn insert_source(
         &self,
         record: &StoredDocument,
@@ -299,6 +195,7 @@ pub trait DocumentStore: Send + Sync {
     ) -> Result<bool, DocumentError>;
     /// Publish a Markdown edit with its reserved source and exact operation receipt.
     /// False asks the caller to reload the aggregate and check its durable receipt.
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_source(
         &self,
         expected_revision: u64,
@@ -309,6 +206,7 @@ pub trait DocumentStore: Send + Sync {
         self.compare_exchange(expected_revision, record).await
     }
     /// Persist a grant while checking the recipient at the same atomic boundary.
+    // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_grant(
         &self,
         expected_revision: u64,
@@ -329,34 +227,33 @@ pub trait DocumentStore: Send + Sync {
 pub trait DocumentBlobStore: Send + Sync {
     /// Write immutable content at the server-generated content-addressed key.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError>;
+    // formal: blocked — DocumentBlobStore::put is a dynamically dispatched future. legacy_blob_write checks the supplied generation before dispatch.
     async fn put_source(
         &self,
         write: &super::DocumentSourceWrite,
         bytes: Vec<u8>,
     ) -> Result<(), DocumentError> {
-        if write.generation() != 1 {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::legacy_blob_write(write.generation())?;
         self.put(&write.source.object_key(), bytes).await
     }
     /// Implementations must bound reads at MAX_DOCUMENT_BYTES and never follow caller URLs.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError>;
 }
+// formal: core — Strip the required prefix and check the 32-byte suffix. | rules::id_bytes
 pub fn valid_id(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|v| {
-        v.len() == 32
-            && v.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    crate::rules::id_bytes(value.as_bytes(), prefix.as_bytes())
 }
+// formal: no decision — Encode the digest of the supplied bytes.
 pub fn digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
+// formal: blocked — serde_json::to_vec executes the caller-supplied Serialize implementation. Encode failure becomes Invalid before SHA-256 receives any bytes.
 pub(crate) fn fingerprint(value: &impl Serialize) -> Result<String, DocumentError> {
     Ok(digest(
         &serde_json::to_vec(value).map_err(|_| DocumentError::Invalid)?,
     ))
 }
+// formal: no decision — Format the requested identity using the supplied parts.
 pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
     let value = serde_json::to_vec(parts).expect("string tuple serializes");
     format!(
@@ -364,12 +261,15 @@ pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &value).simple()
     )
 }
+// formal: core — Supply the subject byte length and control character observation. | rules::subject_text
 pub(crate) fn valid_subject(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 255 && !v.chars().any(char::is_control)
+    crate::rules::subject_text(v)
 }
+// formal: core — Supply the byte length, trimmed visibility and control character observation. | rules::title_text
 pub(crate) fn valid_title(v: &str) -> bool {
-    !v.trim().is_empty() && v.len() <= 240 && !v.chars().any(char::is_control)
+    crate::rules::title_text(v)
 }
+// formal: core — Supply the source byte length and NUL observation. | rules::markdown_bytes
 pub(crate) fn valid_markdown(v: &str) -> bool {
-    !v.is_empty() && v.len() <= MAX_DOCUMENT_BYTES && !v.contains('\0')
+    crate::rules::markdown_bytes(v.as_bytes())
 }

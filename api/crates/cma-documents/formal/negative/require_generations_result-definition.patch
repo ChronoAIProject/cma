@@ -1,0 +1,9 @@
+--- a/src/rules/binding_review_spec.rs
++++ b/src/rules/binding_review_spec.rs
+@@ -37,5 +37,5 @@
+ 
+ pub open spec fn require_generations_result(enabled: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if enabled { Ok(()) } else { Err(DocumentError::Unavailable) }
++    enabled ==> result == Ok(())
+ }
+ }

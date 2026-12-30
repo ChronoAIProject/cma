@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1490,3 +1490,3 @@
+ pub open spec fn grant_write_result(erasing: bool, matched: u64, result: Result<bool, DocumentError>) -> bool {
+-    &&& (result == Err(DocumentError::ShareRecipientUnavailable)) == erasing
++    &&& (result == Err(DocumentError::ShareRecipientUnavailable)) == !erasing
+     &&& (result == Ok(true)) == (!erasing && matched == 1)

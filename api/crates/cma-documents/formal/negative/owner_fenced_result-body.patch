@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2603,3 +2603,3 @@
+ pub fn owner_fenced(matches: u64) -> Result<(), DocumentError> {
+-    if matches == 1 {
++    if matches <= 1 {
+         Ok(())

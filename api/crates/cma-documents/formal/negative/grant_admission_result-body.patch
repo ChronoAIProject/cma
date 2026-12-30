@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2056,3 +2056,3 @@
+ ) -> Result<(), DocumentError> {
+-    recipient_admission(recipient_text(subject, caller), erasing, registered)
++    recipient_admission(true, erasing, registered)
+ }

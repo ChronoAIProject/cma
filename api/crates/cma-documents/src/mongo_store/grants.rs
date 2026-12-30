@@ -1,16 +1,15 @@
 //! Recipient authority and the document revision share one durable transaction.
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::{
-    document_artifacts::{DocumentError, StoredDocument},
-    SubjectId,
-};
+use crate::document_artifacts::{DocumentError, StoredDocument};
+use cma_types::SubjectId;
 use mongodb::{
     bson::{doc, Document},
     options::{ReadConcern, WriteConcern},
     Collection,
 };
 
+// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_write binds erasure to the CAS result and grant_retry rejects unknown commit results. Uuid::new_v4 and Tokio supply retry delay.
 pub(super) async fn exchange(
+    hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,
     expected: u64,
     record: &StoredDocument,
@@ -38,40 +37,36 @@ pub(super) async fn exchange(
             .await
             .map_err(|_| DocumentError::Unavailable)?;
         let result = async {
-            crate::store::transaction_barrier::open(&mut session).await?;
-            if crate::store::account_deletions::fence_subject_in_session(&database,recipient,&mut session).await? {
-                return Ok::<_,mongodb::error::Error>(None);
+            hooks.open_barrier(&mut session).await?;
+            let erasing = hooks.fence_recipient(&database,recipient,&mut session).await?;
+            if erasing {
+                return Ok::<_,mongodb::error::Error>(crate::rules::grant_write(erasing, 0));
             }
             let result = rows.replace_one(doc! {"_id": &record.metadata.id,"owner_subject":&record.metadata.owner_subject,"revision":expected},encoded.clone()).session(&mut session).await?;
-            Ok(Some(result.matched_count == 1))
+            Ok(crate::rules::grant_write(erasing, result.matched_count))
         }.await;
         let matched = match result {
-            Ok(None) => {
-                let _ = session.abort_guarded().await;
-                return Err(DocumentError::ShareRecipientUnavailable);
+            Ok(Ok(true)) => true,
+            Ok(outcome) => {
+                let _ = hooks.abort_guarded(&mut session).await;
+                return outcome;
             }
-            Ok(Some(false)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(false);
-            }
-            Ok(Some(true)) => true,
             Err(error) => {
-                let _ = session.abort_guarded().await;
+                let _ = hooks.abort_guarded(&mut session).await;
                 if error.contains_label("TransientTransactionError") {
                     continue;
                 }
                 return Err(DocumentError::Unavailable);
             }
         };
-        match session.commit_guarded().await {
+        match hooks.commit_guarded(&mut session).await {
             Ok(()) => return Ok(matched),
             // An unknown commit can already have persisted the grant receipt.
             // The exact operation key reconciles it; never repeat its effects.
-            Err(error) if error.contains_label("UnknownTransactionCommitResult") => {
-                return Err(DocumentError::Unavailable)
-            }
-            Err(error) if error.contains_label("TransientTransactionError") => continue,
-            Err(_) => return Err(DocumentError::Unavailable),
+            Err(error) => crate::rules::grant_retry(
+                error.contains_label("UnknownTransactionCommitResult"),
+                error.contains_label("TransientTransactionError"),
+            )?,
         }
     }
     Err(DocumentError::Conflict)

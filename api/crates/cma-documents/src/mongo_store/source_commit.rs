@@ -1,24 +1,24 @@
 //! Commit Document metadata and its immutable source marker in one transaction.
+use super::hooks::commit_state;
 use super::{
     mongo::{decode, encode, MongoDocumentStore},
-    object_authority::{Authority, State},
+    object_authority::Authority,
     quota::{object_row, IO},
     reclamation_slots,
 };
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
-};
-use layer2_core::document_artifacts::{
+use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
+use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
     error::UNKNOWN_TRANSACTION_COMMIT_RESULT,
     options::ReadConcern,
     ClientSession, Collection,
 };
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 const ATTEMPTS: usize = 5;
 
@@ -32,6 +32,7 @@ struct Publication<'a> {
     edit: Option<(i64, &'a str, &'a str)>,
 }
 
+// formal: blocked — tokio::time::timeout bounds Publication::run after preparation.
 pub(super) async fn publish(
     store: &MongoDocumentStore,
     record: &StoredDocument,
@@ -42,11 +43,12 @@ pub(super) async fn publish(
     tokio::time::timeout(IO, publication.run(store))
         .await
         .map_err(|_| {
-            tracing::warn!("document source publication reached its transaction deadline");
+            tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication reached its transaction deadline");
             DocumentError::Unavailable
         })?
 }
 
+// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. publication_input and edit_metadata check the exact source, revision, immutable reference and receipt frame.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -55,23 +57,21 @@ fn prepare<'a>(
 ) -> Result<Publication<'a>, DocumentError> {
     let metadata = encode(record)?;
     let reservation = object_row(source)?;
-    if source.owner_hash != digest(record.metadata.owner_subject.as_bytes())
-        || source.document_id != record.metadata.id
-        || record.metadata.source_revision != record.metadata.revision
-        || !references(record, record.metadata.revision, source)
-    {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::publication_input(
+        &record.metadata,
+        &record.revisions,
+        source,
+        &digest(record.metadata.owner_subject.as_bytes()),
+        &source.object_key(),
+        edit.map(|(expected, _)| expected),
+    )?;
     let edit = match edit {
-        Some((expected, key)) if expected.checked_add(1) == Some(record.metadata.revision) => {
+        Some((expected, key)) => {
             let receipt = record.receipts.get(key).ok_or(DocumentError::Corrupt)?;
-            if receipt.outcome.document != record.metadata {
-                return Err(DocumentError::Corrupt);
-            }
+            crate::rules::edit_metadata(&receipt.outcome.document, &record.metadata)?;
             Some((expected as i64, key, receipt.fingerprint.as_str()))
         }
-        None if record.metadata.revision == 1 => None,
-        _ => return Err(DocumentError::Corrupt),
+        None => None,
     };
     Ok(Publication {
         record,
@@ -105,6 +105,7 @@ pub(super) async fn reconcile_after_majority_read(
         .await
 }
 
+// formal: no decision — Build the publication marker from the source identity.
 pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     doc! {
         "_id": format!("source_commit:{}:{}:{}", source.owner_hash, source.document_id, source.sha256),
@@ -117,14 +118,15 @@ pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     }
 }
 
+// formal: core — Supply the immutable revision fields and generated key to the exact reference rule. | rules::references
 fn references(record: &StoredDocument, revision: u64, source: &DocumentSourceReservation) -> bool {
-    let key = source.object_key();
-    record.revisions.iter().any(|candidate| {
-        candidate.metadata.revision == revision
-            && candidate.metadata.sha256 == source.sha256
-            && candidate.metadata.size_bytes == source.bytes
-            && candidate.object_key == key
-    })
+    crate::rules::references(
+        &record.revisions,
+        revision,
+        &source.sha256,
+        source.bytes,
+        &source.object_key(),
+    )
 }
 
 enum WriteError {
@@ -133,12 +135,14 @@ enum WriteError {
 }
 
 impl From<mongodb::error::Error> for WriteError {
+    // formal: no decision — Wrap the supplied value in its corresponding error or recipient type.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
 impl Publication<'_> {
+    // formal: blocked — MongoDocumentHooks::commit_transaction supplies the driver outcome. commit_action requires reconciliation for Unknown. ClientSession::operation_time supplies the snapshot time.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
         for _ in 0..ATTEMPTS {
@@ -148,7 +152,7 @@ impl Publication<'_> {
                 .start_session()
                 .await
                 .map_err(super::quota::unavailable)?;
-            match start_transaction(&mut session).await {
+            match store.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
                 Err(error) if is_confirmed_body_retry(&error) => continue,
                 Err(_) => return Err(DocumentError::Unavailable),
@@ -157,8 +161,8 @@ impl Publication<'_> {
             match result {
                 Ok(true) => {}
                 result => {
-                    if session.abort_guarded().await.is_err() {
-                        tracing::warn!("document source publication abort was not acknowledged");
+                    if store.hooks.abort_guarded(&mut session).await.is_err() {
+                        tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication abort was not acknowledged");
                     }
                     match result {
                         Ok(applied) => return Ok(applied),
@@ -170,21 +174,22 @@ impl Publication<'_> {
                     }
                 }
             }
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(true),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) => {
-                    tracing::debug!("reconciling an uncertain document source publication");
+            let state = commit_state(store.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Reconcile, true)? {
+                CommitAction::Return(applied) => return Ok(applied),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => {
+                    tracing::debug!(target: "cma::document_artifacts::source_commit", "reconciling an uncertain document source publication");
                     let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
                     return self.reconcile(&store.rows, &ledger, time).await;
                 }
-                CommitOutcome::Failed(_) => return Err(DocumentError::Unavailable),
             }
         }
-        tracing::warn!("document source publication exhausted transaction retries");
+        tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication exhausted transaction retries");
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. transaction_insert_miss preserves the original uncertain duplicate. publication_cas checks the live match. Slot writes still depend on the session. | transaction_insert_miss_boundary
     async fn write(
         &self,
         store: &MongoDocumentStore,
@@ -194,15 +199,12 @@ impl Publication<'_> {
         let rows = &store.rows;
         // Establish the transaction on a read so cancelling its first command
         // cannot strand a lock on the Document.
-        if ledger
+        let charge = ledger
             .find_one(doc! { "_id": &self.reservation["_id"] })
             .session(&mut *session)
-            .await?
-            .as_ref()
-            != Some(&self.reservation)
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::required_charge(charge.as_ref() == Some(&self.reservation))
+            .map_err(WriteError::Domain)?;
         let state = ledger
             .find_one(doc! {"_id":super::quota::STATE})
             .session(&mut *session)
@@ -221,18 +223,14 @@ impl Publication<'_> {
         }
         // The legacy marker branch must compete with a reclamation claim too.
         let owner = super::quota::owner_id(&self.source.owner_hash);
-        if ledger
+        let update = ledger
             .update_one(
                 doc! {"_id":owner,"document_schema_version":1_i64,"kind":"owner"},
                 doc! {"$inc":{"fence":1_i64}},
             )
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(WriteError::Domain(DocumentError::Corrupt));
-        }
+            .await?;
+        crate::rules::owner_fenced(update.matched_count).map_err(WriteError::Domain)?;
         if let Some((expected, _, _)) = self.edit {
             let result = rows
                 .replace_one(
@@ -245,7 +243,7 @@ impl Publication<'_> {
                 )
                 .session(&mut *session)
                 .await?;
-            if result.matched_count == 0 {
+            if !crate::rules::publication_cas(result.matched_count) {
                 return Ok(false);
             }
         } else if let Err(error) = rows
@@ -253,8 +251,10 @@ impl Publication<'_> {
             .session(&mut *session)
             .await
         {
-            if is_duplicate_key(&error) && !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
-            {
+            if crate::rules::transaction_insert_miss(
+                is_duplicate_key(&error),
+                error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+            ) {
                 return Ok(false);
             }
             return Err(error.into());
@@ -265,28 +265,25 @@ impl Publication<'_> {
             .session(&mut *session)
             .await?
         {
-            Some(row) if row == self.marker && self.fence.is_none() => {}
+            Some(row) if crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) => {}
             Some(row) => {
                 let mut authority = Authority::decode(&row).map_err(WriteError::Domain)?;
                 let fence = self
                     .fence
                     .ok_or(WriteError::Domain(DocumentError::Unavailable))?;
-                if authority.source != *self.source {
+                if !crate::rules::source_identity(&authority.source, self.source) {
                     return Err(WriteError::Domain(DocumentError::Corrupt));
                 }
                 let expected = authority.condition();
                 authority
                     .publish(fence.generation(), fence.reservation_id(), DateTime::now())
                     .map_err(WriteError::Domain)?;
-                if ledger
+                let replaced = ledger
                     .replace_one(expected, authority.encoded())
                     .session(&mut *session)
-                    .await?
-                    .matched_count
-                    != 1
-                {
-                    return Err(WriteError::Domain(DocumentError::Conflict));
-                }
+                    .await?;
+                crate::rules::authority_replaced(replaced.matched_count)
+                    .map_err(WriteError::Domain)?;
                 reclamation_slots::publish(ledger, self.source, &mut *session)
                     .await
                     .map_err(|error| match error {
@@ -306,6 +303,7 @@ impl Publication<'_> {
         Ok(true)
     }
 
+    // formal: blocked — MongoDB snapshot_time and find_one supply the majority record at the observed operation time. BTreeMap::get supplies the edit receipt. operation_evidence, legacy_marker, publication_custody and reconciled check replay and exact reservation evidence.
     async fn reconcile(
         &self,
         rows: &Collection<Document>,
@@ -332,19 +330,31 @@ impl Publication<'_> {
             Some((_, audit)) => audit,
             None => decode(&raw)?,
         };
-        let exact = match self.edit {
-            Some((_, key, fingerprint)) => current.receipts.get(key).is_some_and(|receipt| {
-                receipt.fingerprint == fingerprint
-                    && receipt.outcome.document.revision == self.record.metadata.revision
-            }),
-            None => current.creation_fingerprint == self.record.creation_fingerprint,
-        };
-        if current.metadata.owner_subject != self.record.metadata.owner_subject
-            || !exact
-            || !references(&current, self.record.metadata.revision, self.source)
-        {
-            return Err(DocumentError::Unavailable);
-        }
+        let edit = self.edit.map(|(_, key, fingerprint)| {
+            (
+                fingerprint,
+                current.receipts.get(key).map(|receipt| {
+                    (
+                        receipt.fingerprint.as_str(),
+                        receipt.outcome.document.revision,
+                    )
+                }),
+            )
+        });
+        let exact = crate::rules::operation_evidence(
+            (
+                &current.creation_fingerprint,
+                &self.record.creation_fingerprint,
+            ),
+            edit,
+            self.record.metadata.revision,
+        );
+        crate::rules::replay_evidence(
+            &current.metadata.owner_subject,
+            &self.record.metadata.owner_subject,
+            exact,
+            references(&current, self.record.metadata.revision, self.source),
+        )?;
         let row = ledger
             .find_one(doc! { "_id": &self.marker["_id"] })
             .read_concern(ReadConcern::snapshot())
@@ -352,23 +362,20 @@ impl Publication<'_> {
             .await
             .map_err(super::quota::unavailable)?
             .ok_or(DocumentError::Unavailable)?;
-        if row != self.marker || self.fence.is_some() {
+        let evidence = if !crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) {
             let authority = Authority::decode(&row)?;
-            let compatible = self.fence.map_or(authority.generation == 1, |fence| {
-                authority.generation == fence.generation()
-                    && authority.reservation == fence.reservation_id()
-            });
-            if !compatible
-                || !(authority.state == State::Published
-                    || (terminal
-                        && matches!(authority.state, State::DeletePending | State::Settled)))
-                || authority.source != *self.source
-            {
-                return Err(DocumentError::Unavailable);
-            }
-        }
+            crate::rules::publication_custody(
+                &authority,
+                self.source,
+                self.fence
+                    .map(|fence| (fence.generation(), fence.reservation_id())),
+                terminal,
+            )
+        } else {
+            Ok(())
+        };
         // Another attempt with the same key could have supplied the durable
         // response. Reload it through the normal creation or receipt replay.
-        Ok(false)
+        crate::rules::reconciled(evidence)
     }
 }

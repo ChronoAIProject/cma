@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -940,3 +940,3 @@
+         && hex_result(vstd::utf8::encode_utf8(source.sha256@), 64, true)
+-        && 1 <= source.bytes <= 1048576;
++        && 0 <= source.bytes <= 1048576;
+     result == if valid { Ok(()) } else { Err(DocumentError::Invalid) }

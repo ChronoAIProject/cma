@@ -1,22 +1,24 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
+use super::hooks::commit_state;
 use super::{
-    object_authority::{self, Authority, Lease, State, AUTHORITY_VERSION},
+    object_authority::{self, Authority, State, AUTHORITY_VERSION},
     quota,
     reclamation_binding::Binding,
     reclamation_slots,
     source_commit::source_marker,
     MongoDocumentStore,
 };
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
-use layer2_core::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::{
     bson::{doc, DateTime, Document},
     ClientSession, Collection, IndexModel,
 };
 use std::collections::BTreeMap;
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 mod activation;
 #[path = "reclamation_discovery.rs"]
@@ -28,8 +30,6 @@ pub(super) use discovery::{ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE};
 #[cfg(test)]
 const LIMIT: i64 = 32;
 pub(super) const ACCOUNTING_LIMIT: i64 = 96;
-const AGE_MS: i64 = 60 * 60 * 1000;
-const LEASE_MS: i64 = 90 * 1000;
 
 #[derive(Debug)]
 pub(super) struct DeleteClaim {
@@ -63,6 +63,7 @@ pub(super) struct ReclamationStore {
 }
 
 impl ReclamationStore {
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub(super) fn new(documents: MongoDocumentStore, namespace: String) -> Self {
         let ledger = documents.quota(true).rows;
         Self {
@@ -72,22 +73,30 @@ impl ReclamationStore {
         }
     }
 
+    // formal: blocked — MongoDocumentHooks::startup_indexes registers the reclamation indexes and supplies the driver refusal.
     pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
-        crate::store::schema::startup_indexes(
-            &self.ledger,
-            [
-                IndexModel::builder()
-                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1})
-                    .build(),
-                IndexModel::builder()
-                    .keys(doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1})
-                    .build(),
-            ],
-        )
-        .await
-        .map_err(quota::unavailable)
+        self.documents
+            .hooks
+            .startup_indexes(
+                &self.ledger,
+                vec![
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1},
+                        )
+                        .build(),
+                    IndexModel::builder()
+                        .keys(
+                            doc! {"kind":1,"authority_version":1,"state":1,"_id":1,"claim_until":1},
+                        )
+                        .build(),
+                ],
+            )
+            .await
+            .map_err(quota::unavailable)
     }
 
+    // formal: blocked — MongoDB find and Cursor::try_next supply sorted, bounded expired claims. BSON authority decoding determines which entries remain actionable.
     pub(super) async fn expired_entries(
         &self,
         after: Option<&str>,
@@ -136,6 +145,7 @@ impl ReclamationStore {
             .collect())
     }
 
+    // formal: blocked — MongoDB find supplies the charge range and batched marker lookup. BTreeMap::remove associates each charge with the matching selected marker.
     pub(super) async fn accounting_page(
         &self,
         after: Option<&str>,
@@ -198,6 +208,7 @@ impl ReclamationStore {
         Ok(page)
     }
 
+    // formal: no decision — Pass the request to the transaction and project its claim outcome.
     pub(super) async fn claim(
         &self,
         candidate: &Candidate,
@@ -211,6 +222,7 @@ impl ReclamationStore {
             })
     }
 
+    // formal: blocked — The transact future applies MongoDB settlement after acknowledge_delete checks exact claim key, generation and namespace.
     pub(super) async fn settle(
         &self,
         claim: &DeleteClaim,
@@ -226,12 +238,14 @@ impl ReclamationStore {
         self.transact(Action::Settle(claim)).await.map(|_| ())
     }
 
+    // formal: blocked — tokio::time::timeout bounds the transaction attempt future.
     async fn transact(&self, action: Action<'_>) -> Result<Outcome, DocumentError> {
         tokio::time::timeout(quota::IO, self.attempt(&action))
             .await
             .map_err(|_| DocumentError::Unavailable)?
     }
 
+    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome.
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
         for _ in 0..5 {
             let mut session = self
@@ -240,7 +254,7 @@ impl ReclamationStore {
                 .start_session()
                 .await
                 .map_err(quota::unavailable)?;
-            match start_transaction(&mut session).await {
+            match self.documents.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
                 Err(error) if is_confirmed_body_retry(&error) => continue,
                 Err(_) => return Err(DocumentError::Unavailable),
@@ -258,8 +272,14 @@ impl ReclamationStore {
             let outcome = match outcome {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    if session.abort_guarded().await.is_err() {
-                        tracing::warn!(
+                    if self
+                        .documents
+                        .hooks
+                        .abort_guarded(&mut session)
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!(target: "cma::document_artifacts::reclamation_store",
                             "document reclamation transaction abort was not acknowledged"
                         );
                     }
@@ -272,17 +292,17 @@ impl ReclamationStore {
                     }
                 }
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(outcome),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                    return Err(DocumentError::Unavailable)
-                }
+            let state = commit_state(self.documents.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Refuse, outcome)? {
+                CommitAction::Return(outcome) => return Ok(outcome),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => return Err(DocumentError::Unavailable),
             }
         }
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — MongoDB find_one and update_one read current snapshot and charge, then fence the owner. same_authority and legacy_candidate validate the snapshot. claim_target checks the actual immutable history. claim_plan binds the owner match, lease, generation and conditional write. The actual BSON selectors and transaction effects remain open.
     async fn claim_transaction(
         &self,
         candidate: &Candidate,
@@ -297,87 +317,79 @@ impl ReclamationStore {
             .find_one(doc! { "_id": &key })
             .session(&mut *session)
             .await?;
-        let mut current = match &candidate.mode {
+        use crate::rules::{ClaimRow, ClaimWrite};
+        let (mut current, observed) = match &candidate.mode {
             CandidateMode::Current(expected) => {
                 let Some(row) = &row else {
                     return Ok(None);
                 };
                 let current = Authority::decode(row)?;
-                if &current != expected {
+                if !crate::rules::same_authority(&current, expected) {
                     return Ok(None);
                 }
-                current
+                (current, ClaimRow::Current)
             }
             CandidateMode::Legacy(expected) => {
                 if &row != expected {
                     return Ok(None);
                 }
-                if row
-                    .as_ref()
-                    .is_some_and(|row| row != &source_marker(source))
-                {
-                    return Err(DocumentError::Corrupt.into());
-                }
-                Authority::initial(source, row.is_some(), mature_before(now))
+                crate::rules::legacy_candidate(
+                    row.as_ref().map(|row| row == &source_marker(source)),
+                    true,
+                )?;
+                let present = row.is_some();
+                (
+                    Authority::initial(source, present, mature_before(now)),
+                    ClaimRow::Legacy { present },
+                )
             }
         };
         let active = self.document(source, session).await?;
-        if current.state == State::Published
-            && (active.is_some()
-                || !reclamation_slots::terminal(&self.ledger, source, session).await?)
-        {
-            // Retained published history must have terminal deletion authority.
-            return Ok(None);
-        }
-        let referenced = active.as_ref().is_some_and(|record| {
-            let key = source.object_key();
-            record
-                .revisions
-                .iter()
-                .any(|revision| revision.object_key == key)
-        });
-        if referenced
-            || (current.state != State::DeletePending && current.updated_at > mature_before(now))
-        {
+        let terminal = current.state == State::Published
+            && active.is_none()
+            && reclamation_slots::terminal(&self.ledger, source, session).await?;
+        let history = active.as_ref().map(|record| record.revisions.as_slice());
+        if !crate::rules::claim_target(
+            &current,
+            history,
+            terminal,
+            &source.object_key(),
+            now.timestamp_millis(),
+        ) {
             return Ok(None);
         }
         let charge = quota::object_row(source)?;
-        if self
+        let stored = self
             .ledger
             .find_one(doc! { "_id": &charge["_id"] })
             .session(&mut *session)
-            .await?
-            .as_ref()
-            != Some(&charge)
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+            .await?;
+        crate::rules::required_charge(stored.as_ref() == Some(&charge))?;
         // Generation-less and fenced publishers serialize here. The authority
         // CAS also protects a grant and its exact lease.
-        if self.ledger.update_one(doc! {"_id":quota::owner_id(&source.owner_hash),"kind":"owner","document_schema_version":1_i64}, doc! {"$inc":{"fence":1_i64}}).session(&mut *session).await?.matched_count != 1 {
-            return Err(DocumentError::Corrupt.into());
-        }
-        let holder = object_authority::reservation_id();
-        let lease = Lease {
-            holder: holder.clone(),
-            until: DateTime::from_millis(now.timestamp_millis().saturating_add(LEASE_MS)),
-        };
-        let expected = match candidate.mode {
-            CandidateMode::Current(_) => Some(current.condition()),
-            CandidateMode::Legacy(Some(_)) => {
-                Some(doc! { "_id": key, "document_schema_version": 1_i64,
-                "authority_version": { "$exists": false } })
+        let owner = self.ledger.update_one(doc! {"_id":quota::owner_id(&source.owner_hash),"kind":"owner","document_schema_version":1_i64}, doc! {"$inc":{"fence":1_i64}}).session(&mut *session).await?;
+        crate::rules::owner_fenced(owner.matched_count)?;
+        let prior = current.condition();
+        let (write, generation, holder) = crate::rules::claim_plan(
+            &mut current,
+            owner.matched_count,
+            observed,
+            object_authority::reservation_id(),
+            now.timestamp_millis(),
+        )?;
+        match write {
+            ClaimWrite::ReplaceCurrent => self.replace(prior, &current, session).await?,
+            ClaimWrite::UpgradeLegacy => {
+                let expected = doc! { "_id": key, "document_schema_version": 1_i64,
+                "authority_version": { "$exists": false } };
+                self.replace(expected, &current, session).await?;
             }
-            CandidateMode::Legacy(None) => None,
-        };
-        let generation = current.claim_delete(lease, now)?;
-        if let Some(expected) = expected {
-            self.replace(expected, &current, session).await?;
-        } else {
-            self.ledger
-                .insert_one(current.encoded())
-                .session(session)
-                .await?;
+            ClaimWrite::Insert => {
+                self.ledger
+                    .insert_one(current.encoded())
+                    .session(session)
+                    .await?;
+            }
         }
         Ok(Some(DeleteClaim {
             source: current.source,
@@ -387,43 +399,35 @@ impl ReclamationStore {
         }))
     }
 
+    // formal: blocked — MongoDB Collection::replace_one supplies matched_count for the authority selector in the same session. authority_replaced requires exactly one match.
     async fn replace(
         &self,
         expected: Document,
         authority: &Authority,
         session: &mut ClientSession,
     ) -> Result<(), quota::QuotaError> {
-        if self
+        let replaced = self
             .ledger
             .replace_one(expected, authority.encoded())
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(DocumentError::Conflict.into());
-        }
-        Ok(())
+            .await?;
+        Ok(crate::rules::authority_replaced(replaced.matched_count)?)
     }
 }
 
 impl AccountingEntry {
+    // formal: core — Project the selected candidate and error into the accounting entry. | rules::accounting_evidence
     fn from_result(key: String, result: Result<Option<Candidate>, DocumentError>) -> Self {
-        match result {
-            Ok(candidate) => Self {
-                key,
-                candidate,
-                error: None,
-            },
-            Err(error) => Self {
-                key,
-                candidate: None,
-                error: Some(error),
-            },
+        let (key, candidate, error) = crate::rules::accounting_evidence(key, result);
+        Self {
+            key,
+            candidate,
+            error,
         }
     }
 }
 
+// formal: blocked — BSON Document::contains_key chooses legacy or versioned row decoding. BSON DateTime supplies milliseconds. current_candidate and legacy_candidate cover decoded identity, state and maturity.
 fn candidate_from(
     source: DocumentSourceReservation,
     marker: Option<Document>,
@@ -433,16 +437,14 @@ fn candidate_from(
     let mode = match marker {
         Some(row) if row.contains_key("authority_version") => {
             let authority = Authority::decode(&row)?;
-            if authority.source != source {
-                return Err(DocumentError::Corrupt);
-            }
-            let due = matches!(authority.state, State::Reserved | State::Published)
-                && authority.updated_at <= mature_before(now);
+            let due = crate::rules::current_candidate(&authority, &source, now.timestamp_millis())?;
             due.then_some(CandidateMode::Current(authority))
         }
-        Some(row) if row != source_marker(&source) => return Err(DocumentError::Corrupt),
-        other if legacy_mature => Some(CandidateMode::Legacy(other)),
-        _ => None,
+        other => crate::rules::legacy_candidate(
+            other.as_ref().map(|row| row == &source_marker(&source)),
+            legacy_mature,
+        )?
+        .then_some(CandidateMode::Legacy(other)),
     };
     Ok(mode.map(|mode| Candidate { source, mode }))
 }
@@ -457,6 +459,7 @@ enum Outcome {
     Settled,
 }
 
+// formal: core — Convert the timestamp into milliseconds. | rules::maturity_cutoff
 fn mature_before(now: DateTime) -> DateTime {
-    DateTime::from_millis(now.timestamp_millis().saturating_sub(AGE_MS))
+    DateTime::from_millis(crate::rules::maturity_cutoff(now.timestamp_millis()))
 }

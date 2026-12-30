@@ -1,0 +1,9 @@
+--- a/src/rules/binding_review.rs
++++ b/src/rules/binding_review.rs
+@@ -73,5 +73,5 @@
+     generation: Result<bool, DocumentError>,
+ ) -> Result<bool, DocumentError> {
+-    if binding_valid {
++    if !binding_valid {
+         generation
+     } else {

@@ -1,12 +1,15 @@
 //! Reservations outlive uncertain object writes and metadata commits.
-use super::{digest, valid_id, DocumentError, DocumentSourceFence, MAX_DOCUMENT_BYTES};
-use serde::{Deserialize, Serialize};
+use super::{digest, valid_id, DocumentError, DocumentSourceFence};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 pub const OWNER_DOCUMENT_LIMIT: u64 = 100;
 pub const OWNER_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
 // Failed writes with tiny bodies must not create an unbounded accounting ledger.
 pub const OWNER_DOCUMENT_OBJECT_LIMIT: u64 = 32_768;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentReclaimState {
     Pending,
@@ -24,35 +27,17 @@ pub enum DocumentQuotaSnapshot {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DocumentQuotaRefusal {
-    pub document_count: bool,
-    pub retained_bytes: bool,
-    pub retained_objects: bool,
-}
+pub use crate::rules::DocumentQuotaRefusal;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentSourceReservation {
-    pub owner_hash: String,
-    pub document_id: String,
-    pub sha256: String,
-    pub bytes: u64,
-}
+pub use crate::rules::DocumentSourceReservation;
 
 impl DocumentSourceReservation {
+    // formal: core — Pass the actual reservation fields and byte count to checked_source. | rules::checked_source
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if !valid_digest(&self.owner_hash)
-            || !valid_digest(&self.sha256)
-            || !valid_id(&self.document_id, "doc_")
-            || self.bytes == 0
-            || self.bytes > MAX_DOCUMENT_BYTES as u64
-        {
-            return Err(DocumentError::Invalid);
-        }
-        Ok(())
+        crate::rules::checked_source(self)
     }
 
+    // formal: no decision — Format the owner, document and digest in storage order.
     pub fn object_key(&self) -> String {
         format!(
             "documents/{}/{}/{}.md",
@@ -60,6 +45,7 @@ impl DocumentSourceReservation {
         )
     }
 
+    // formal: no decision — Construct the supplied ports and their initial settings.
     pub(super) fn new(owner: &str, id: &str, bytes: &[u8]) -> Self {
         Self {
             owner_hash: digest(owner.as_bytes()),
@@ -70,15 +56,14 @@ impl DocumentSourceReservation {
     }
 }
 
+// formal: core — Check all 64 lowercase hexadecimal bytes. | rules::digest_bytes
 pub fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::rules::digest_bytes(value.as_bytes())
 }
 
 #[async_trait::async_trait]
 pub trait DocumentQuotaStore: Send + Sync {
+    // formal: no decision — Return the fixed disabled snapshot for the default quota port.
     async fn snapshot(
         &self,
         _owner: &crate::SubjectId,
@@ -91,6 +76,7 @@ pub trait DocumentQuotaStore: Send + Sync {
     /// object retries are free; timeouts/cancellation never release reservations.
     async fn reserve(&self, source: &DocumentSourceReservation) -> Result<(), DocumentError>;
 
+    // formal: no decision — Forward the reservation and return an absent fence after success.
     async fn reserve_source(
         &self,
         source: &DocumentSourceReservation,
@@ -101,6 +87,7 @@ pub trait DocumentQuotaStore: Send + Sync {
 }
 
 impl super::DocumentService {
+    // formal: blocked — DocumentStore::tombstone and DocumentQuotaStore::snapshot supply current state. SHA-256 supplies the caller owner fingerprint; quota_tombstone binds it to the requested receipt ID and recorded owner. deletion_available checks whether deletion may be advertised.
     pub async fn quota(
         &self,
         caller: &crate::Caller,
@@ -118,11 +105,12 @@ impl super::DocumentService {
                 .await?
                 .ok_or(DocumentError::NotFound)?;
             deletion.validate()?;
-            if deletion.receipt.id != id
-                || deletion.owner_hash != digest(caller.subject.as_str().as_bytes())
-            {
-                return Err(DocumentError::NotFound);
-            }
+            crate::rules::quota_tombstone(
+                &deletion.receipt.id,
+                &deletion.owner_hash,
+                id,
+                &digest(caller.subject.as_str().as_bytes()),
+            )?;
             Some(deletion)
         } else {
             None
@@ -131,8 +119,10 @@ impl super::DocumentService {
             Some(quota) => quota.snapshot(&caller.subject, deletion.as_ref()).await?,
             None => DocumentQuotaSnapshot::Disabled,
         };
-        let deletion_available =
-            self.deletion_enabled && matches!(snapshot, DocumentQuotaSnapshot::Ready { .. });
+        let deletion_available = crate::rules::deletion_available(
+            self.deletion_enabled,
+            matches!(snapshot, DocumentQuotaSnapshot::Ready { .. }),
+        );
         Ok((snapshot, deletion_available))
     }
 }

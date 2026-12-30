@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -945,3 +945,3 @@
+ pub open spec fn write_budget_result(enabled: bool, revocation: bool, receipts: usize, result: Result<bool, DocumentError>) -> bool {
+-    let reserved = enabled && revocation;
++    let reserved = revocation;
+     &&& (result == Ok(false)) == reserved

@@ -4,10 +4,10 @@ use super::*;
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_binding_refuses_an_already_running_foreign_writer() {
     let database = database().await;
-    let a = MongoDocumentStore::new(database.clone())
+    let a = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_source_commits(true)
         .with_storage_namespace(Some(namespace()));
-    let b = MongoDocumentStore::new(database.clone())
+    let b = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_storage_namespace(Some(digest(b"foreign-bucket")));
     let original = a.quota(true);
     let foreign = b.quota(true);
@@ -91,13 +91,13 @@ async fn document_quota_reclamation_binding_refuses_an_already_running_foreign_w
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_resume_cursor_reaches_the_last_charge() {
-    use crate::document_artifacts::object_authority::{self, Authority, State};
+    use crate::mongo_store::object_authority::{self, Authority, State};
     let database = database().await;
-    let writer = MongoDocumentStore::new(database.clone())
+    let writer = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_generation_writes(true)
         .with_storage_namespace(Some(namespace()));
     let quota = writer.quota(true);
-    let count = crate::document_artifacts::reclamation_store::ACCOUNTING_LIMIT as u32 + 1;
+    let count = crate::mongo_store::reclamation_store::ACCOUNTING_LIMIT as u32 + 1;
     let sources: Vec<_> = (1..=count).map(|id| source("owner", id, b"body")).collect();
     let last = sources.last().unwrap();
     let baseline = activate(&quota, &database, &sources).await;
@@ -161,9 +161,9 @@ async fn document_quota_reclamation_resume_cursor_reaches_the_last_charge() {
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_requires_terminal_proof_for_contradictory_published_history() {
-    use crate::document_artifacts::object_authority::{self, Authority, State};
+    use crate::mongo_store::object_authority::{self, Authority, State};
     let database = database().await;
-    let writer = MongoDocumentStore::new(database.clone())
+    let writer = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_source_commits(true)
         .with_generation_writes(true)
         .with_storage_namespace(Some(namespace()));
@@ -215,7 +215,7 @@ async fn document_quota_reclamation_requires_terminal_proof_for_contradictory_pu
         .rows
         .replace_one(
             doc! {"_id":&created.id},
-            crate::document_artifacts::mongo::encode(&contradictory).unwrap(),
+            crate::mongo_store::mongo::encode(&contradictory).unwrap(),
         )
         .await
         .unwrap();
@@ -260,5 +260,98 @@ async fn document_quota_reclamation_requires_terminal_proof_for_contradictory_pu
     let claim = reclaimer.claim(candidate, now).await.unwrap().unwrap();
     reclaimer.settle(&claim, confirmed(&claim)).await.unwrap();
     assert_eq!(usage(&quota, "owner").await, [1, 11, 1]);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_binding_preserves_exact_namespace_and_generation() {
+    let database = database().await;
+    let documents = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
+        .with_source_commits(true)
+        .with_storage_namespace(Some(namespace()));
+    let quota = documents.quota(true);
+    assert_eq!(
+        quota.verify_storage(Some(&namespace()), false).await,
+        Ok(())
+    );
+    assert_eq!(
+        quota.verify_storage(Some(&namespace()), true).await,
+        Err(DocumentError::Unavailable)
+    );
+
+    let baseline = activate(&quota, &database, &[]).await;
+    let foreign_inventory = digest(b"foreign inventory");
+    assert_eq!(
+        quota
+            .bind_storage(&baseline.activation, &foreign_inventory, &namespace())
+            .await,
+        Err(DocumentError::Conflict)
+    );
+    quota
+        .bind_storage(&baseline.activation, &baseline.digest, &namespace())
+        .await
+        .unwrap();
+    let stored = quota
+        .rows
+        .find_one(doc! {"_id": STATE})
+        .await
+        .unwrap()
+        .unwrap();
+    let bound_at = stored.get_datetime("storage_namespace_bound_at").unwrap();
+    assert_eq!(
+        stored.get_str("activation_id").unwrap(),
+        baseline.activation
+    );
+    assert_eq!(stored.get_str("inventory_sha256").unwrap(), baseline.digest);
+    assert_eq!(
+        stored.get_str("storage_namespace_sha256").unwrap(),
+        namespace()
+    );
+    assert!(stored.get_bool("source_generations").unwrap());
+
+    let foreign = digest(b"foreign namespace");
+    assert_eq!(
+        quota
+            .bind_storage(&baseline.activation, &baseline.digest, &foreign)
+            .await,
+        Err(DocumentError::Conflict)
+    );
+    assert_eq!(
+        quota.verify_storage(Some(&foreign), false).await,
+        Err(DocumentError::Unavailable)
+    );
+    quota
+        .bind_storage(&baseline.activation, &baseline.digest, &namespace())
+        .await
+        .unwrap();
+    let after = quota
+        .rows
+        .find_one(doc! {"_id": STATE})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after.get_datetime("storage_namespace_bound_at").unwrap(),
+        bound_at
+    );
+    assert_eq!(
+        after.get_str("storage_namespace_sha256").unwrap(),
+        namespace()
+    );
+    assert!(after.get_bool("source_generations").unwrap());
+
+    quota
+        .rows
+        .update_one(
+            doc! {"_id": STATE},
+            doc! {"$set": {"source_generations": false}},
+        )
+        .await
+        .unwrap();
+    let reclaimer = ReclamationStore::new(documents, namespace());
+    assert!(!reclaimer.ready().await.unwrap());
+    reclaimer.enable_generations().await.unwrap();
+    assert!(reclaimer.ready().await.unwrap());
     database.drop().await.unwrap();
 }

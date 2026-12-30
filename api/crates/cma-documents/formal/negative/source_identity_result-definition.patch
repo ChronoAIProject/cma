@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1480,3 +1480,3 @@
+     result == (left.owner_hash@ == right.owner_hash@ && left.document_id@ == right.document_id@
+-        && left.sha256@ == right.sha256@ && left.bytes == right.bytes)
++        && left.sha256@ == right.sha256@ && left.bytes == left.bytes)
+ }

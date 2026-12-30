@@ -1,0 +1,10 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -24,6 +24,5 @@
+ 
+ pub open spec fn maintenance_admission_result(enabled: bool, valid: bool, result: Result<(), DocumentError>) -> bool {
+-    &&& (result == Err(DocumentError::Unavailable)) == !enabled
+-    &&& (result == Err(DocumentError::Invalid)) == (enabled && !valid)
++    &&& (result == Err(DocumentError::Unavailable)) ==> !enabled
+     &&& (result == Ok(())) == (enabled && valid)
+ }

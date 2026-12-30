@@ -1,19 +1,28 @@
 //! S3 object transport through the existing authenticated storage service.
 //! Source paths are content-addressed and writes require its durable generation
 //! fence. Neither a storage URL nor a machine credential is returned to users.
-use crate::config::DocumentStorageConfig;
-use cma_kit_http::outgoing::BodyError;
-use layer2_core::document_artifacts::{
+/// Deployment-owned object storage settings supplied by the host.
+#[derive(Clone)]
+pub struct DocumentStorageConfig {
+    pub resilience_enabled: bool,
+    pub platform_origin: String,
+    pub bucket: String,
+    pub client_id: String,
+    pub client_secret: zeroize::Zeroizing<String>,
+}
+
+use crate::document_artifacts::{
     digest, DocumentBlobStore, DocumentError, DocumentSourceWrite, MAX_DOCUMENT_BYTES,
 };
-use reqwest::{Client, Method, Response, StatusCode};
+use crate::rules::{credential_replay, CredentialReplay};
+use reqwest::{Client, Method, Response};
 use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod legacy;
-pub(crate) mod maintenance;
-pub(crate) mod token;
+pub mod maintenance;
+mod token;
 use token::StorageToken;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -21,8 +30,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 // Includes token-state/refresh waits, retries, jitter and response body reads.
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_TRANSPORT_ATTEMPTS: usize = 2;
-const MIN_RETRY_BUDGET: Duration = Duration::from_secs(3);
 
+// formal: blocked — url::Url::parse provides the origin result and Url::set_path encodes the bucket endpoint.
 fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, String> {
     let mut objects = url::Url::parse(&config.platform_origin)
         .map_err(|_| "document storage origin is invalid")?;
@@ -33,11 +42,12 @@ fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, Strin
     Ok(objects)
 }
 
-pub(crate) fn namespace_sha256(config: &DocumentStorageConfig) -> Result<String, String> {
+// formal: no decision — Hash the canonical object namespace.
+pub fn namespace_sha256(config: &DocumentStorageConfig) -> Result<String, String> {
     Ok(digest(storage_objects_url(config)?.as_str().as_bytes()))
 }
 
-pub(crate) struct StorageDocuments {
+pub struct StorageDocuments {
     http: Client,
     config: DocumentStorageConfig,
     read_only: bool,
@@ -45,12 +55,15 @@ pub(crate) struct StorageDocuments {
     legacy_token: legacy::SerializedToken,
 }
 impl StorageDocuments {
-    pub(crate) fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
+    // formal: no decision — Select writable configuration and delegate to with_access.
+    pub fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, false)
     }
-    pub(crate) fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
+    // formal: no decision — Construct the read-only object client.
+    pub fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, true)
     }
+    // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply construction outcomes. The resilience setting is applied to the opaque client builder.
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
         let builder = cma_kit_http::outgoing::no_redirect_client()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -71,11 +84,7 @@ impl StorageDocuments {
             origin,
             config.client_id.clone(),
             config.client_secret.clone(),
-            if read_only {
-                "proxy object:read object:download"
-            } else {
-                "proxy object:create object:read object:download"
-            },
+            crate::rules::storage_scope(read_only),
         );
         Ok(Arc::new(Self {
             http,
@@ -85,6 +94,7 @@ impl StorageDocuments {
             legacy_token: Default::default(),
         }))
     }
+    // formal: blocked — url::Url::path_segments_mut and query_pairs_mut build the download suffix and fenced upload query. document_path validates the actual key before construction.
     fn object_url(
         &self,
         key: &str,
@@ -94,14 +104,25 @@ impl StorageDocuments {
             return Err(DocumentError::Invalid);
         }
         let mut url = storage_objects_url(&self.config).map_err(|_| DocumentError::Unavailable)?;
-        if write.is_none() {
+        use crate::rules::ObjectRoute;
+        let route =
+            crate::rules::object_route(write.map(|(_, generation, fenced)| (generation, fenced)));
+        if route == ObjectRoute::Download {
             url.path_segments_mut()
                 .map_err(|_| DocumentError::Unavailable)?
                 .push("download");
         }
         url.query_pairs_mut().append_pair("key", key);
-        if let Some((sha, generation, require_frame)) = write {
-            if require_frame {
+        if let (
+            Some((sha, _, _)),
+            ObjectRoute::Upload {
+                fenced,
+                generation,
+                recreate,
+            },
+        ) = (write, route)
+        {
+            if fenced {
                 url.path_segments_mut()
                     .map_err(|_| DocumentError::Unavailable)?
                     .push("fenced-v2");
@@ -110,18 +131,19 @@ impl StorageDocuments {
                 .append_pair("contentType", "text/markdown; charset=utf-8")
                 .append_pair("mutationGeneration", &generation.to_string())
                 .append_pair("contentSha256", sha);
-            if generation > 1 {
+            if recreate {
                 url.query_pairs_mut().append_pair("allowRecreate", "true");
             }
         }
         Ok(url)
     }
+    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. credential_replay consumes one retry for the observed 401 across both read attempts. Instant supplies the request deadline comparison.
     async fn send(
         &self,
         method: Method,
         url: url::Url,
         body: Option<Vec<u8>>,
-        replayed: &mut bool,
+        replay: &mut CredentialReplay,
         deadline: Instant,
     ) -> Result<Response, RequestFailure> {
         if !self.config.resilience_enabled {
@@ -143,16 +165,16 @@ impl StorageDocuments {
                     .body(body.clone());
             }
             let response = request.send().await?;
-            if response.status() == StatusCode::UNAUTHORIZED && !*replayed {
+            if let Some(used) = credential_replay(*replay, response.status().as_u16()) {
                 ensure_budget(deadline)?;
-                *replayed = true;
+                *replay = used;
                 (token, generation) = self.token.current(Some(generation)).await?;
                 continue;
             }
             if !response.status().is_success() {
                 return Err(RequestFailure {
                     error: DocumentError::Unavailable,
-                    retryable: matches!(response.status().as_u16(), 502..=504),
+                    retryable: crate::rules::storage_retry_status(response.status().as_u16()),
                 });
             }
             return Ok(response);
@@ -175,6 +197,7 @@ struct StoredMetadata {
 }
 
 impl StorageDocuments {
+    // formal: blocked — reqwest supplies the HTTP response and serde_json::from_slice decodes the upload receipt. upload_confirmation checks the decoded key, length, generation, digest and fence in telemetry order. metrics and tracing receive each mismatch.
     async fn put_object(
         &self,
         key: &str,
@@ -183,70 +206,59 @@ impl StorageDocuments {
         require_frame: bool,
         deadline: Instant,
     ) -> Result<(), DocumentError> {
-        if bytes.is_empty()
-            || bytes.len() > MAX_DOCUMENT_BYTES
-            || generation == 0
-            || generation > layer2_core::document_artifacts::MAX_SOURCE_GENERATION
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_upload_admission(bytes.len(), generation, None)?;
         let sha = digest(&bytes);
-        if !key.ends_with(&format!("/{sha}.md")) {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_upload_admission(
+            bytes.len(),
+            generation,
+            Some((key.as_bytes(), sha.as_bytes())),
+        )?;
         let size = bytes.len() as u64;
-        let mut replayed = false;
+        let mut replay = CredentialReplay::Available;
         let response = self
             .send(
                 Method::POST,
                 self.object_url(key, Some((&sha, generation, require_frame)))?,
                 Some(bytes),
-                &mut replayed,
+                &mut replay,
                 deadline,
             )
             .await
             .map_err(|failure| failure.error)?;
         let receipt: StoredReply = serde_json::from_slice(&bounded(response, 16 * 1024).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        if receipt.error.is_some() {
-            return Err(DocumentError::Corrupt);
-        }
-        let mut mismatch = false;
-        for (field, matches) in [
-            ("key", receipt.data.key == key),
-            ("length", receipt.data.content_length == size),
-            ("generation", receipt.data.generation == generation),
-            ("digest", receipt.data.digest == sha),
+        let (errors, decision) = crate::rules::upload_confirmation(
+            receipt.error.is_some(),
             (
-                "fence",
-                if require_frame {
-                    receipt.data.fence_version == 2
-                } else {
-                    matches!(receipt.data.fence_version, 1 | 2)
-                },
+                &receipt.data.key,
+                receipt.data.content_length,
+                receipt.data.generation,
+                &receipt.data.digest,
             ),
-        ] {
-            if !matches {
-                mismatch = true;
-                if self.config.resilience_enabled {
-                    metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
-                        .increment(1);
-                    tracing::warn!(parent: None, field, "document storage receipt mismatch");
-                }
+            (key, size, generation, &sha),
+            require_frame,
+            receipt.data.fence_version,
+        )?;
+        for (field, wrong) in ["key", "length", "generation", "digest", "fence"]
+            .into_iter()
+            .zip(errors)
+        {
+            if wrong && self.config.resilience_enabled {
+                metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
+                    .increment(1);
+                tracing::warn!(target: "cma::document_storage", parent: None, field, "document storage receipt mismatch");
             }
         }
-        if mismatch {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(())
+        decision
     }
+    // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. transport_retry_available checks the configured limit and retryable result. transport_retry_budget checks the actual remaining duration.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
         let url = self.object_url(key, None)?;
-        let mut replayed = false;
+        let mut replay = CredentialReplay::Available;
         for attempt in 0..GET_TRANSPORT_ATTEMPTS {
             let result = async {
                 read_body(
-                    self.send(Method::GET, url.clone(), None, &mut replayed, deadline)
+                    self.send(Method::GET, url.clone(), None, &mut replay, deadline)
                         .await?,
                     MAX_DOCUMENT_BYTES,
                 )
@@ -256,14 +268,22 @@ impl StorageDocuments {
             match result {
                 Ok(body) => return Ok(body),
                 Err(failure)
-                    if self.config.resilience_enabled
-                        && failure.retryable
-                        && attempt + 1 < GET_TRANSPORT_ATTEMPTS
-                        && deadline.saturating_duration_since(Instant::now())
-                            >= MIN_RETRY_BUDGET =>
+                    if crate::rules::transport_retry_available(
+                        self.config.resilience_enabled,
+                        failure.retryable,
+                        attempt,
+                        GET_TRANSPORT_ATTEMPTS,
+                    ) && crate::rules::transport_retry_budget(
+                        deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_nanos(),
+                    ) =>
                 {
                     let random = uuid::Uuid::new_v4().as_u128() as u64;
-                    tokio::time::sleep(Duration::from_millis(100 + random % 201)).await;
+                    tokio::time::sleep(Duration::from_millis(crate::rules::storage_get_jitter(
+                        random,
+                    )))
+                    .await;
                 }
                 Err(failure) => return Err(failure.error),
             }
@@ -271,6 +291,7 @@ impl StorageDocuments {
         Err(DocumentError::Unavailable)
     }
 
+    // formal: blocked — storage_write_access checks the observed read-only flag, then Instant::now supplies the deadline for tokio::time::timeout_at.
     async fn put_at_generation(
         &self,
         key: &str,
@@ -278,9 +299,7 @@ impl StorageDocuments {
         generation: u64,
         require_frame: bool,
     ) -> Result<(), DocumentError> {
-        if self.read_only {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_write_access(self.read_only)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(
             deadline,
@@ -293,19 +312,18 @@ impl StorageDocuments {
 
 #[async_trait::async_trait]
 impl DocumentBlobStore for StorageDocuments {
+    // formal: no decision — Forward the initial generation and legacy frame flag to put_at_generation.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError> {
         self.put_at_generation(key, bytes, 1, false).await
     }
 
+    // formal: blocked — The put_at_generation future uses the HTTP transport and deadline. upload_source_admission binds the original reservation to the actual body bytes.
     async fn put_source(
         &self,
         write: &DocumentSourceWrite,
         bytes: Vec<u8>,
     ) -> Result<(), DocumentError> {
-        write.source.validate()?;
-        if write.source.bytes != bytes.len() as u64 {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::upload_source_admission(&write.source, &bytes)?;
         self.put_at_generation(
             &write.source.object_key(),
             bytes,
@@ -315,6 +333,7 @@ impl DocumentBlobStore for StorageDocuments {
         .await
     }
 
+    // formal: blocked — Instant::now and tokio::time::timeout_at apply the configured deadline to get_object.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError> {
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.get_object(key, deadline))
@@ -326,6 +345,7 @@ struct RequestFailure {
     error: DocumentError,
     retryable: bool,
 }
+// formal: blocked — tokio::time::Instant::now supplies the sample compared with the request deadline.
 fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     if Instant::now() >= deadline {
         return Err(DocumentError::Unavailable.into());
@@ -333,6 +353,7 @@ fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     Ok(())
 }
 impl From<DocumentError> for RequestFailure {
+    // formal: no decision — Wrap the supplied DocumentError and mark it as nonretryable.
     fn from(error: DocumentError) -> Self {
         Self {
             error,
@@ -341,53 +362,52 @@ impl From<DocumentError> for RequestFailure {
     }
 }
 impl From<reqwest::Error> for RequestFailure {
+    // formal: blocked — reqwest::Error::is_connect, is_timeout, is_request and is_body classify the transport failure.
     fn from(error: reqwest::Error) -> Self {
         Self {
             error: DocumentError::Unavailable,
-            retryable: error.is_connect()
-                || error.is_timeout()
-                || error.is_request()
-                || error.is_body(),
+            retryable: crate::rules::storage_retry_transport(
+                error.is_connect(),
+                error.is_timeout(),
+                error.is_request(),
+                error.is_body(),
+            ),
         }
     }
 }
+// formal: no decision — Forward bounded reading and unwrap its domain error.
 async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentError> {
     read_body(response, max)
         .await
         .map_err(|failure| failure.error)
 }
-async fn read_body(response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
-    cma_kit_http::outgoing::bounded_body(response, max, false)
-        .await
-        .map_err(|error| match error {
-            BodyError::Limit => DocumentError::Corrupt.into(),
-            BodyError::Read(error) => error.into(),
-        })
+// formal: blocked — reqwest::Response::content_length and chunk supply the size hint and incoming packets. chunk_fits checks every retained size before append.
+async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
+    crate::rules::storage_announced_length(response.content_length(), max as u64)?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if !crate::rules::chunk_fits(body.len(), chunk.len(), max) {
+            return Err(DocumentError::Corrupt.into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
-
+// formal: core — Check a source path. | rules::document_path
 fn valid_key(key: &str) -> bool {
-    let parts: Vec<_> = key.split('/').collect();
-    let hex = |value: &str, size: usize| {
-        value.len() == size
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    };
-    parts.len() == 4
-        && parts[0] == "documents"
-        && hex(parts[1], 64)
-        && parts[2].strip_prefix("doc_").is_some_and(|s| hex(s, 32))
-        && parts[3].strip_suffix(".md").is_some_and(|s| hex(s, 64))
+    crate::rules::document_path(key.as_bytes(), false)
 }
 
 /// Existing deployments can roll out code before supplying the storage config.
 /// No memory-only substitute ever claims that a document has been saved.
-pub(crate) struct UnavailableDocuments;
+pub struct UnavailableDocuments;
 #[async_trait::async_trait]
 impl DocumentBlobStore for UnavailableDocuments {
+    // formal: no decision — Return the fixed unavailable error for the unconfigured blob port.
     async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {
         Err(DocumentError::Unavailable)
     }
+    // formal: no decision — Return the fixed unavailable error for the unconfigured blob port.
     async fn get(&self, _: &str) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unavailable)
     }

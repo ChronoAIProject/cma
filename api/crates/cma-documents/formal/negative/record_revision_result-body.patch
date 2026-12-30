@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2533,3 +2533,3 @@
+         metadata: DocumentRevision {
+-            revision: metadata.revision,
++            revision: 0,
+             title: metadata.title.clone(),

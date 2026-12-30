@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -732,3 +732,3 @@
+     exists|allowed:bool| authorized.ensures((DocumentCapability::UseOwnSandboxes,), allowed)
+-        && result == if allowed && subject_text_result(subject, true) { Ok(()) } else { Err(DocumentError::NotFound) }
++        && result == if subject_text_result(subject, true) { Ok(()) } else { Err(DocumentError::NotFound) }
+ }

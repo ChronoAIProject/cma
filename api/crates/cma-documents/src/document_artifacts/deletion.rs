@@ -22,19 +22,19 @@ pub struct DocumentTombstone {
 }
 
 impl DocumentTombstone {
+    // formal: blocked — cma_types::seconds_from_rfc3339 supplies timestamp validity to validate_tombstone, which checks the exact receipt fields.
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if !valid_id(&self.receipt.id, "doc_")
-            || !valid_digest(&self.owner_hash)
-            || !valid_digest(&self.request_hash)
-            || self.expected_revision == 0
-            || self.expected_revision.checked_add(1) != Some(self.receipt.revision)
-            || crate::seconds_from_rfc3339(&self.receipt.deleted_at).is_none()
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(())
+        crate::rules::validate_tombstone(
+            self.receipt.id.as_bytes(),
+            self.owner_hash.as_bytes(),
+            self.request_hash.as_bytes(),
+            self.expected_revision,
+            self.receipt.revision,
+            crate::seconds_from_rfc3339(&self.receipt.deleted_at).is_some(),
+        )
     }
 
+    // formal: blocked — serde_json::to_vec in fingerprint and Sha256::digest supply the request and owner values to deletion_replay after receipt validation.
     fn replay(
         &self,
         owner: &str,
@@ -42,20 +42,20 @@ impl DocumentTombstone {
         revision: u64,
     ) -> Result<DocumentDeletionReceipt, DocumentError> {
         self.validate()?;
-        if self.owner_hash != digest(owner.as_bytes()) {
-            return Err(DocumentError::NotFound);
-        }
-        if self.request_hash != types::fingerprint(&(owner, "delete", key))? {
-            return Err(DocumentError::NotFound);
-        }
-        if self.expected_revision != revision {
-            return Err(DocumentError::IdempotencyConflict);
-        }
-        Ok(self.receipt.clone())
+        crate::rules::deletion_replay(
+            &self.owner_hash,
+            &digest(owner.as_bytes()),
+            &self.request_hash,
+            &types::fingerprint(&(owner, "delete", key))?,
+            self.expected_revision,
+            revision,
+            self.receipt.clone(),
+        )
     }
 }
 
 impl DocumentService {
+    // formal: no decision — Set the supplied deletion gate before publication.
     pub fn with_deletion_enabled(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("document deletion is configured before sharing")
@@ -63,6 +63,7 @@ impl DocumentService {
         self
     }
 
+    // formal: blocked — The DocumentStore::tombstone and DocumentStore::delete futures supply the replay and revision-fenced outcomes. delete_admission and deletion_revision decide the new-delete path. delete_outcome and lost_delete distinguish an applied delete, replay and a missing receipt.
     pub async fn delete(
         &self,
         caller: &Caller,
@@ -77,11 +78,9 @@ impl DocumentService {
             return Err(DocumentError::NotFound);
         }
         let owner = caller.subject.as_str();
-        if let Some(tombstone) = self.store.tombstone(id).await? {
+        let existing = self.store.tombstone(id).await?;
+        if let Some(tombstone) = crate::rules::delete_admission(existing, self.deletion_enabled)? {
             return tombstone.replay(owner, key, expected_revision);
-        }
-        if !self.deletion_enabled {
-            return Err(DocumentError::Unavailable);
         }
         let record = match self.owner(caller, id).await {
             Ok(record) => record,
@@ -95,28 +94,27 @@ impl DocumentService {
             }
             Err(error) => return Err(error),
         };
-        if record.metadata.revision != expected_revision {
-            return Err(DocumentError::Conflict);
-        }
+        let revision =
+            crate::rules::deletion_revision(record.metadata.revision, expected_revision)?;
         let tombstone = DocumentTombstone {
             owner_hash: digest(owner.as_bytes()),
             request_hash: types::fingerprint(&(owner, "delete", key))?,
             expected_revision,
             receipt: DocumentDeletionReceipt {
                 id: id.to_owned(),
-                revision: expected_revision
-                    .checked_add(1)
-                    .ok_or(DocumentError::Capacity)?,
+                revision,
                 deleted_at: crate::now_rfc3339(),
             },
         };
         tombstone.validate()?;
-        if self.store.delete(owner, &tombstone).await? {
-            return Ok(tombstone.receipt);
+        let outcome = self.store.delete(owner, &tombstone).await;
+        if let Some(receipt) = crate::rules::delete_outcome(outcome, tombstone.receipt)? {
+            return Ok(receipt);
         }
-        match self.store.tombstone(id).await? {
-            Some(existing) => existing.replay(owner, key, expected_revision),
-            None => Err(DocumentError::Conflict),
-        }
+        crate::rules::lost_delete(self.store.tombstone(id).await)?.replay(
+            owner,
+            key,
+            expected_revision,
+        )
     }
 }

@@ -179,7 +179,7 @@ async fn document_grant_transaction_refuses_erasing_recipient() {
         checked: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
-    let rows = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
+    let rows = Arc::new(crate::document_artifacts::document_store(
         db.clone(),
     ));
     rows.ensure_indexes().await.unwrap();
@@ -187,7 +187,7 @@ async fn document_grant_transaction_refuses_erasing_recipient() {
         rows.clone(),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(standing.clone())
+    .with_account_standing(Arc::new(layer2_core::document_artifacts::DocumentStanding(standing.clone())))
     .with_directory(memory::recipient_directory(&["recipient"]));
     let owner = Caller::new(
         SubjectId::new("owner"),

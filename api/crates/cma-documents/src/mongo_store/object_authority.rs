@@ -1,80 +1,29 @@
 //! Persistent authority for a single content-addressed source key.
-use layer2_core::document_artifacts::{
-    valid_digest, DocumentError, DocumentSourceReservation, MAX_SOURCE_GENERATION,
-};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::bson::{doc, DateTime, Document};
 
 pub(super) const AUTHORITY_VERSION: i64 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum State {
-    Reserved,
-    Published,
-    DeletePending,
-    Settled,
-}
+pub(super) use crate::rules::SourceState as State;
 
-impl State {
-    fn parse(value: &str) -> Result<Self, DocumentError> {
-        match value {
-            "reserved" => Ok(Self::Reserved),
-            "published" => Ok(Self::Published),
-            "delete_pending" => Ok(Self::DeletePending),
-            "settled" => Ok(Self::Settled),
-            _ => Err(DocumentError::Corrupt),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Reserved => "reserved",
-            Self::Published => "published",
-            Self::DeletePending => "delete_pending",
-            Self::Settled => "settled",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Authority {
-    pub source: DocumentSourceReservation,
-    pub state: State,
-    pub generation: u64,
-    pub reservation: String,
-    pub fence: u64,
-    pub delete_generation: Option<u64>,
-    pub updated_at: DateTime,
-    pub lease: Option<Lease>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Lease {
-    pub holder: String,
-    pub until: DateTime,
-}
+pub(super) use crate::rules::{Authority, Lease};
 
 impl Authority {
+    // formal: blocked — reservation_id draws a UUID and BSON DateTime::timestamp_millis supplies the sampled time. initial_authority fixes the exact initial record.
     pub(super) fn initial(
         source: &DocumentSourceReservation,
         published: bool,
         now: DateTime,
     ) -> Self {
-        Self {
-            source: source.clone(),
-            state: if published {
-                State::Published
-            } else {
-                State::Reserved
-            },
-            generation: 1,
-            reservation: reservation_id(),
-            fence: 1,
-            delete_generation: None,
-            updated_at: now,
-            lease: None,
-        }
+        crate::rules::initial_authority(
+            source.clone(),
+            published,
+            reservation_id(),
+            now.timestamp_millis(),
+        )
     }
 
+    // formal: blocked — BSON Document getters supply source, version, fence and lease values. state_from_tag and authority_fields check the actual tag, key, versions, reservation, state and lease on decoded fields.
     pub(super) fn decode(row: &Document) -> Result<Self, DocumentError> {
         let source = DocumentSourceReservation {
             owner_hash: string(row, "owner_hash")?.to_owned(),
@@ -82,11 +31,7 @@ impl Authority {
             sha256: string(row, "sha256")?.to_owned(),
             bytes: super::quota::number(row, "bytes")?,
         };
-        source.validate().map_err(|_| DocumentError::Corrupt)?;
-        if string(row, "_id")? != key(&source) || string(row, "kind")? != "source_commit" {
-            return Err(DocumentError::Corrupt);
-        }
-        let state = State::parse(string(row, "state")?)?;
+        let state = crate::rules::state_from_tag(string(row, "state")?)?;
         let generation = super::quota::number(row, "generation")?;
         let fence = super::quota::number(row, "fence")?;
         let reservation = string(row, "reservation")?.to_owned();
@@ -102,53 +47,47 @@ impl Authority {
             let until = *row
                 .get_datetime("claim_until")
                 .map_err(|_| DocumentError::Corrupt)?;
-            if !valid_digest(&holder) {
-                return Err(DocumentError::Corrupt);
-            }
-            Some(Lease { holder, until })
+            Some(Lease {
+                holder,
+                until: until.timestamp_millis(),
+            })
         } else {
             None
         };
-        if row.get_i64("document_schema_version").ok() != Some(1)
-            || row.get_i64("authority_version").ok() != Some(AUTHORITY_VERSION)
-            || generation == 0
-            || generation > MAX_SOURCE_GENERATION
-            || delete_generation.is_some_and(|value| value > MAX_SOURCE_GENERATION)
-            || fence == 0
-            || !valid_digest(&reservation)
-            || (state == State::DeletePending) != lease.is_some()
-            || match state {
-                State::DeletePending | State::Settled => {
-                    delete_generation != generation.checked_add(1)
-                }
-                State::Reserved | State::Published => delete_generation.is_some(),
-            }
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        Ok(Self {
+        let authority = Self {
             source,
             state,
             generation,
             reservation,
             fence,
             delete_generation,
-            updated_at,
+            updated_at: updated_at.timestamp_millis(),
             lease,
-        })
+        };
+        crate::rules::authority_fields(
+            &authority,
+            row.get_i64("document_schema_version").ok(),
+            row.get_i64("authority_version").ok(),
+            string(row, "_id")?,
+            &key(&authority.source),
+            string(row, "kind")?,
+        )?;
+        Ok(authority)
     }
 
+    // formal: blocked — The BSON doc macro constructs the CAS selector with exact source key, state, generation, fence and reservation. Its driver projection remains open.
     pub(super) fn condition(&self) -> Document {
         doc! {
             "_id": key(&self.source),
             "document_schema_version": 1_i64, "authority_version": AUTHORITY_VERSION,
-            "state": self.state.as_str(),
+            "state": crate::rules::state_tag(self.state),
             "generation": self.generation as i64,
             "reservation": &self.reservation,
             "fence": self.fence as i64,
         }
     }
 
+    // formal: blocked — The BSON doc macro and DateTime::from_millis encode authority timestamps and optional lease fields. state_tag supplies the exact durable tag.
     pub(super) fn encoded(&self) -> Document {
         let mut row = doc! {
             "_id": key(&self.source),
@@ -156,118 +95,71 @@ impl Authority {
             "kind": "source_commit",
             "owner_hash": &self.source.owner_hash, "document_id": &self.source.document_id,
             "sha256": &self.source.sha256, "bytes": self.source.bytes as i64,
-            "state": self.state.as_str(), "generation": self.generation as i64,
+            "state": crate::rules::state_tag(self.state), "generation": self.generation as i64,
             "reservation": &self.reservation, "fence": self.fence as i64,
-            "updated_at": self.updated_at,
+            "updated_at": DateTime::from_millis(self.updated_at),
         };
         if let Some(generation) = self.delete_generation {
             row.insert("delete_generation", generation as i64);
         }
         if let Some(lease) = &self.lease {
             row.insert("claim_holder", &lease.holder);
-            row.insert("claim_until", lease.until);
+            row.insert("claim_until", DateTime::from_millis(lease.until));
         }
         row
     }
 
+    // formal: core — Supply the sampled clock. | rules::renew_authority
     pub(super) fn renew(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if !matches!(self.state, State::Reserved | State::Published) {
-            return Err(DocumentError::Unavailable);
-        }
-        self.fence = advance(self.fence)?;
-        self.updated_at = self.updated_at.max(now);
-        Ok(())
+        crate::rules::renew_authority(self, now.timestamp_millis(), None)
     }
 
+    // formal: core — Supply the requested reservation and sampled clock. | rules::renew_authority
     pub(super) fn publish(
         &mut self,
         generation: u64,
         reservation: &str,
         now: DateTime,
     ) -> Result<(), DocumentError> {
-        if self.generation != generation
-            || self.reservation != reservation
-            || !matches!(self.state, State::Reserved | State::Published)
-        {
-            return Err(DocumentError::Conflict);
-        }
-        self.renew(now)?;
-        self.state = State::Published;
-        Ok(())
+        crate::rules::renew_authority(
+            self,
+            now.timestamp_millis(),
+            Some((generation, reservation)),
+        )
     }
 
+    #[cfg(test)]
+    // formal: core — Supply the new lease and sampled clock. | rules::claim_authority
     pub(super) fn claim_delete(
         &mut self,
         lease: Lease,
         now: DateTime,
     ) -> Result<u64, DocumentError> {
-        if !valid_digest(&lease.holder) || lease.until <= now {
-            return Err(DocumentError::Invalid);
-        }
-        let generation = match self.state {
-            State::Reserved | State::Published => advance(self.generation)?,
-            State::DeletePending
-                if self
-                    .lease
-                    .as_ref()
-                    .is_some_and(|active| active.until <= now) =>
-            {
-                self.delete_generation.ok_or(DocumentError::Corrupt)?
-            }
-            _ => return Err(DocumentError::Conflict),
-        };
-        self.fence = advance(self.fence)?;
-        self.delete_generation = Some(generation);
-        self.state = State::DeletePending;
-        self.lease = Some(lease);
-        Ok(generation)
+        crate::rules::claim_authority(self, lease, now.timestamp_millis())
     }
 
+    // formal: core — Supply the delete generation and claimant. | rules::settle_authority
     pub(super) fn settle(&mut self, generation: u64, holder: &str) -> Result<(), DocumentError> {
-        if self.state != State::DeletePending
-            || self.delete_generation != Some(generation)
-            || self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.holder != holder)
-        {
-            return Err(DocumentError::Conflict);
-        }
-        self.fence = advance(self.fence)?;
-        self.state = State::Settled;
-        self.lease = None;
-        Ok(())
+        crate::rules::settle_authority(self, generation, holder)
     }
 
+    // formal: core — Supply a fresh reservation and sampled clock. | rules::recreate_authority
     pub(super) fn recreate(&mut self, now: DateTime) -> Result<(), DocumentError> {
-        if self.state != State::Settled {
-            return Err(DocumentError::Conflict);
-        }
-        self.generation = advance(self.delete_generation.ok_or(DocumentError::Corrupt)?)?;
-        self.fence = advance(self.fence)?;
-        self.state = State::Reserved;
-        self.delete_generation = None;
-        self.reservation = reservation_id();
-        self.updated_at = now;
-        Ok(())
+        crate::rules::recreate_authority(self, now.timestamp_millis(), reservation_id)
     }
 }
 
+// formal: no decision — Generate a fresh UUID and hash its bytes for the reservation identity.
 pub(super) fn reservation_id() -> String {
-    layer2_core::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
+    crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
-fn advance(value: u64) -> Result<u64, DocumentError> {
-    value
-        .checked_add(1)
-        .filter(|next| *next <= MAX_SOURCE_GENERATION)
-        .ok_or(DocumentError::Capacity)
-}
-
+// formal: blocked — BSON Document::get_str distinguishes absent or mistyped fields and supplies the borrowed value.
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
     row.get_str(field).map_err(|_| DocumentError::Corrupt)
 }
 
+// formal: no decision — Format the ledger key for this source.
 pub(super) fn key(source: &DocumentSourceReservation) -> String {
     format!(
         "source_commit:{}:{}:{}",
@@ -278,7 +170,7 @@ pub(super) fn key(source: &DocumentSourceReservation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::document_artifacts::digest;
+    use crate::document_artifacts::digest;
 
     #[test]
     fn a_lost_delete_keeps_its_generation_through_takeover_and_recreation() {
@@ -293,11 +185,11 @@ mod tests {
         let original_upload = authority.reservation.clone();
         let first = Lease {
             holder: digest(b"first"),
-            until: at(5),
+            until: 5,
         };
         let second = Lease {
             holder: digest(b"second"),
-            until: at(9),
+            until: 9,
         };
         let deleting = authority.claim_delete(first.clone(), at(2)).unwrap();
         let mut authority = Authority::decode(&authority.encoded()).unwrap();

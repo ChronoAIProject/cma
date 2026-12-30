@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn transaction_insert_miss_result(duplicate: bool, unknown_commit: bool, result: bool) -> bool {
+-    result == (duplicate && !unknown_commit)
++    (duplicate && !unknown_commit) ==> result
+ }

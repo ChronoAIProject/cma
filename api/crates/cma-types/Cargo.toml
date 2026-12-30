@@ -993,11 +993,11 @@ text = "Keep authority issuance and effect execution in the caller. A value or s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-api-rest", "cma-auth", "cma-conversation-types", "cma-pools", "cma-sandbox-domain", "layer2-core"]
+crates = ["cma-api-rest", "cma-auth", "cma-conversation-types", "cma-documents", "cma-pools", "cma-sandbox-domain", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use shared core identifiers, records, or value-level checks in the core model, its conversation values, or Sandbox placement rules."
+text = "Use shared core identifiers, records, or value-level checks in the core model, documents, conversation values, or Sandbox placement rules."
 
 [[package.metadata.cma.use_when]]
 check = "person"
