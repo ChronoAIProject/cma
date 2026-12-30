@@ -32,4 +32,40 @@ verus! {
     pub open spec fn legacy_history_match_rule(matched: u64, applied: bool) -> bool {
         applied <==> matched == 1
     }
+
+    pub open spec fn legacy_policy_layout_rule(layout: LegacyPolicyLayout) -> bool {
+        let fields = layout.fields@;
+        &&& layout.tag@ == "channel-history-allocation-v1"@
+        &&& fields.len() == 9
+        &&& fields[0].key@ == "identity"@
+        &&& fields[1].key@ == "owner"@
+        &&& fields[2].key@ == "pin"@
+        &&& fields[3].key@ == "config"@
+        &&& fields[4].key@ == "first_source"@
+        &&& fields[5].key@ == "placement"@
+        &&& fields[6].key@ == "operation_id"@
+        &&& fields[7].key@ == "predecessor"@
+        &&& fields[8].key@ == "created_at_ms"@
+        &&& !fields[0].null_if_missing
+        &&& !fields[1].null_if_missing
+        &&& !fields[2].null_if_missing
+        &&& !fields[3].null_if_missing
+        &&& !fields[4].null_if_missing
+        &&& !fields[5].null_if_missing
+        &&& !fields[6].null_if_missing
+        &&& fields[7].null_if_missing
+        &&& !fields[8].null_if_missing
+    }
+
+    pub open spec fn legacy_policy_gate_rule(
+        allocation: &str, retained: Option<&str>, digest: Option<&str>, disposition: Option<&str>,
+        computed: Option<&str>, gate: LegacyPolicyGate,
+    ) -> bool {
+        let bound = retained.is_some() && retained.unwrap()@ == allocation@;
+        let allow = computed.is_some() && digest.is_some() && digest.unwrap()@ == computed.unwrap()@
+            && disposition.is_some() && disposition.unwrap()@ == "retain"@;
+        (gate == LegacyPolicyGate::ComputeDigest <==> bound && computed.is_none())
+            && (gate == LegacyPolicyGate::Retain <==> bound && allow)
+            && (gate == LegacyPolicyGate::Reject <==> !bound || computed.is_some() && !allow)
+    }
 }

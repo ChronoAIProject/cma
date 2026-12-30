@@ -69,4 +69,31 @@ verus! {
         let actual = legacy_history_match(rows);
         assert(actual == (rows == 1));
     }
+
+    fn policy_layout() {
+        let layout = legacy_policy_layout();
+        assert(layout.fields@[7].null_if_missing); // checks legacy_policy_layout_rule with legacy_history_client::policy_layout in legacy_history::policy_digest_layout_preserves_order_and_only_optional_predecessor
+        assert(layout.tag@ == "channel-history-allocation-v1"@ && layout.fields@.len() == 9);
+        assert(layout.fields@[0].key@ == "identity"@ && layout.fields@[6].key@ == "operation_id"@);
+        assert(layout.fields@[7].key@ == "predecessor"@ && layout.fields@[8].key@ == "created_at_ms"@);
+        assert(!layout.fields@[0].null_if_missing && !layout.fields@[8].null_if_missing);
+    }
+
+    fn policy_gate(allocation: &str, retained: Option<&str>, digest: Option<&str>, disposition: Option<&str>, computed: Option<&str>) {
+        proof! { reveal_strlit("retain"); reveal_strlit("discard"); reveal_strlit("alloc"); reveal_strlit("foreign"); }
+        let discarded = legacy_policy_gate("alloc", Some("alloc"), Some("digest"), Some("discard"), Some("digest"));
+        assert(discarded == LegacyPolicyGate::Reject); // checks legacy_policy_gate_rule with legacy_history_client::policy_gate in legacy_history::only_matching_legacy_policy_admits_the_digest_and_retention
+        let unbound = legacy_policy_gate("alloc", Some("foreign"), None, None, None);
+        assert(unbound == LegacyPolicyGate::Reject);
+        let awaiting = legacy_policy_gate("alloc", Some("alloc"), None, None, None);
+        assert(awaiting == LegacyPolicyGate::ComputeDigest);
+        let exact = legacy_policy_gate("alloc", Some("alloc"), Some("digest"), Some("retain"), Some("digest"));
+        assert(exact == LegacyPolicyGate::Retain);
+        let actual = legacy_policy_gate(allocation, retained, digest, disposition, computed);
+        assert(actual == LegacyPolicyGate::ComputeDigest
+            ==> retained.is_some() && retained.unwrap()@ == allocation@ && computed.is_none());
+        assert(actual == LegacyPolicyGate::Retain
+            ==> digest.is_some() && computed.is_some() && digest.unwrap()@ == computed.unwrap()@);
+        assert(actual == LegacyPolicyGate::Retain ==> disposition.is_some() && disposition.unwrap()@ == "retain"@);
+    }
 }
