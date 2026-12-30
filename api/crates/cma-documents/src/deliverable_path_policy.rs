@@ -50,6 +50,25 @@ pub fn deliverable_path_route(path: &[u8], sandbox_home: &[u8]) -> DeliverablePa
         end -= 1;
     }
     let at_root = path.len() == end && byte_prefix(sandbox_home, path);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(end == 0 || sandbox_home@[end as int - 1] != b'/');
+        assert(at_root <==> crate::rules::is_prefix(sandbox_home@, path@)
+            && home_slash_tail(sandbox_home@, path@.len() as int)
+            && (path@.len() == 0 || path@.last() != b'/')) by {
+            if crate::rules::is_prefix(sandbox_home@, path@) {
+                if path@.len() > 0 {
+                    assert(path@.last() == sandbox_home@[path@.len() as int - 1]);
+                }
+                if path@.len() < end && home_slash_tail(sandbox_home@, path@.len() as int) {
+                    assert(sandbox_home@[end as int - 1] == b'/');
+                }
+                if path@.len() > end {
+                    assert(sandbox_home@[path@.len() as int - 1] == b'/');
+                }
+            }
+        };
+    }
     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
     if path.is_empty() || dot || dot_slash || at_root || at_home {
         return DeliverablePathRoute::RefuseRoot;

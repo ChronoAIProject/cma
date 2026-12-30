@@ -4,4 +4,4 @@
      }
 -    let at_root = path.len() == end && byte_prefix(sandbox_home, path);
 +    let at_root = path.len() == sandbox_home.len() && byte_prefix(sandbox_home, path);
-     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
+     #[cfg(verus_keep_ghost)]
