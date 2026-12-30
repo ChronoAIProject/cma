@@ -16,6 +16,8 @@ mod command_reservation_fence;
 mod command_review_page;
 #[path = "boundary/command_settlement_readback.rs"]
 mod command_settlement_readback;
+#[path = "boundary/command_worker_claim.rs"]
+mod command_worker_claim;
 #[path = "boundary/control_publication_error.rs"]
 mod control_publication_error;
 #[path = "boundary/control_retry_history.rs"]

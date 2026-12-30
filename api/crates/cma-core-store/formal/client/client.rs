@@ -7,6 +7,7 @@ mod command_records_client;
 mod command_reservation_fence_client;
 mod command_review_page_client;
 mod command_settlement_readback_client;
+mod command_worker_claim_client;
 mod control_publication_error_client;
 mod control_retry_history_client;
 mod conversation_admission_client;
