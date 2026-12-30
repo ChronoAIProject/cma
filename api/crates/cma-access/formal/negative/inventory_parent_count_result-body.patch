@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -296,3 +296,3 @@
- pub fn inventory_parent_count_allowed(count: usize) -> bool {
--    count <= 2
-+    count < 2
- }

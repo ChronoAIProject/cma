@@ -42,7 +42,7 @@ pub(in crate::store) async fn revalidate(
         &agents,
         &mut session,
         false,
-        plan_for_store(store, &agents, false),
+        query::plan(store, &agents, false),
         |_, _| Err(ResourceAccessStoreError::Corrupt),
         Some(&mut current),
     )

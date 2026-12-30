@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -275,3 +275,3 @@
-     } else if captured {
--        InventoryAgentSource::Captured
-+        InventoryAgentSource::Read
-     } else {

@@ -70,6 +70,6 @@ fn finish(
     let field = format!("${field}");
     branch.push(doc! {"$unwind":&field});
     branch.push(doc! {"$replaceWith":field});
-    branch.extend(frame(kind));
+    branch.extend(personal_inventory::query::frame(kind));
     pipeline.push(doc! {"$unionWith":{"coll":store.agents.name(),"pipeline":branch}});
 }

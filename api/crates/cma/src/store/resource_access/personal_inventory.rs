@@ -1,5 +1,4 @@
 //! One fresh snapshot fences every selected Agent before release.
-use cma_access::store_inventory::{self, AgentInventoryKey};
 use layer2_core::resource_access::{
     PersonalAgentOrphanFence, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
     MAX_ACTIVE_RESOURCE_SHARES,
@@ -15,35 +14,14 @@ use std::{
     time::Duration,
 };
 
-use super::{snapshot_lineage::LineageCollections, ReadError};
+use super::ReadError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
 mod decode;
 pub(super) mod parents;
 pub(in crate::store) mod provenance;
+pub(in crate::store) mod query;
 pub(super) mod sandbox_fence;
-
-fn plan_for_store(store: &MongoSandboxStore, agents: &[Agent], captured: bool) -> Vec<Document> {
-    plan_inventory(store.into(), store.resource_shares.name(), agents, captured)
-}
-
-fn plan_inventory(
-    collections: LineageCollections<'_>,
-    shares: &str,
-    agents: &[Agent],
-    captured: bool,
-) -> Vec<Document> {
-    let keys: Vec<_> = agents
-        .iter()
-        .map(|agent| AgentInventoryKey {
-            id: agent.id.as_str(),
-            sandbox_id: agent.sandbox_id.as_str(),
-            workspace_id: agent.workspace_id.as_str(),
-            worktree_id: agent.worktree_id.as_str(),
-        })
-        .collect();
-    store_inventory::plan(&collections.names(), shares, &keys, captured)
-}
 
 impl MongoSandboxStore {
     pub(crate) fn with_resource_list_batch_reads(mut self, enabled: bool) -> Self {
@@ -178,7 +156,7 @@ async fn read(
 
 pub(in crate::store) async fn orphan_fence(
     client: &Client,
-    collections: LineageCollections<'_>,
+    collections: super::snapshot_lineage::LineageCollections<'_>,
     shares: &str,
     agents: &[Agent],
 ) -> Result<PersonalAgentOrphanFence, ResourceAccessStoreError> {
@@ -194,7 +172,7 @@ pub(in crate::store) async fn orphan_fence(
         .map_err(|_| ResourceAccessStoreError::Unavailable)?;
     let mut orphaned = Vec::new();
     let agents_collection = collections.agents;
-    let pipeline = plan_inventory(collections, shares, agents, false);
+    let pipeline = query::plan_from(collections, shares, agents, false);
     let complete = read_sources(
         agents_collection,
         agents,
@@ -236,7 +214,7 @@ pub(super) async fn confirm_agent_projection_orphan(
             agents,
             &mut session,
             true,
-            plan_for_store(store, agents, true),
+            query::plan(store, agents, true),
             |_, _| Err(ResourceAccessStoreError::Corrupt),
             Some(&mut orphaned),
         )
@@ -259,7 +237,7 @@ pub(in crate::store) async fn read_with_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    let mut pipeline = plan_for_store(store, agents, false);
+    let mut pipeline = query::plan(store, agents, false);
     pipeline.extend(extra);
     read_sources(
         &store.agents,
@@ -299,7 +277,7 @@ async fn capture_sources(
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
     omitted: Option<&mut Vec<AgentProvenanceOmission>>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    let mut pipeline = plan_for_store(store, agents, true);
+    let mut pipeline = query::plan(store, agents, true);
     pipeline.extend(extra);
     read_sources(
         &store.agents,

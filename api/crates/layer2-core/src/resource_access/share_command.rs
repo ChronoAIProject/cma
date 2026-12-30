@@ -11,7 +11,7 @@ use super::{
 
 pub use cma_types::resource_access::MAX_ACTIVE_RESOURCE_SHARES;
 
-pub use cma_access::share_mutation::ShareChange;
+pub use cma_sandbox_domain::share_change::ShareChange;
 
 #[derive(Debug, Clone)]
 pub struct ShareMutation {

@@ -3,11 +3,12 @@ use cma_access::store_snapshot::{
     active_shares_allowed, observation_shares_allowed, parent_inventory_rows_allowed,
     snapshot_fixed_rows_present, snapshot_query_rows_allowed, ParentInventoryRows,
 };
-use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
+use cma_access::{audit::AuditResource, revocations::ExecutionError};
 use cma_runtime_wire::resource_execution_protocol::{
     digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
     GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability,
 };
+use cma_sandbox_domain::share_change::ShareChange;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -523,7 +524,7 @@ pub fn check_sandbox_fence_bounds(count: usize) {
     let bounds = sandbox_fence_bounds(count);
     assert((bounds is None) <==> count > 201);
     let last = sandbox_fence_bounds(201);
-    assert(last == Some((25_929usize, 25_930i64, 26_596u32))); // checks sandbox_fence_bounds_result with check_sandbox_fence_bounds in store_inventory::sandbox_fence_plan_preserves_source_projection_and_bounds
+    assert(last == Some((25_929usize, 25_930i64, 26_596u32))); // checks sandbox_fence_bounds_result with check_sandbox_fence_bounds in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
     let beyond_page = sandbox_fence_bounds(202);
     assert(beyond_page is None);
 }
@@ -624,49 +625,13 @@ pub fn check_discovery_lookahead(limit: u16) {
     assert(full == 65_536);
 }
 
-pub fn check_inventory_agent_source(count: usize, captured: bool) {
-    let source = inventory_agent_source(count, captured);
-    assert(source is Empty <==> count == 0);
-    let retained = inventory_agent_source(2, true);
-    assert(retained is Captured); // checks inventory_source_result with check_inventory_agent_source in store_inventory::inventory_plan_preserves_authority_query_shape
-    let requested = inventory_agent_source(2, false);
-    assert(requested is Read);
-    let empty = inventory_agent_source(0, true);
-    assert(empty is Empty);
-}
-
 pub fn check_inventory_share_scan_limit() {
     let one = inventory_share_scan_limit(1);
-    assert(one == Some(129usize)); // checks inventory_share_scan_result with check_inventory_share_scan_limit in store_inventory::inventory_plan_preserves_authority_query_shape
+    assert(one == Some(129usize)); // checks inventory_share_scan_result with check_inventory_share_scan_limit in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
     let page = inventory_share_scan_limit(201);
     assert(page == Some(25_929usize));
     let overflow = inventory_share_scan_limit(usize::MAX);
     assert(overflow is None);
-}
-
-pub fn check_inventory_inline_row_limit() {
-    let limit = inventory_inline_row_limit();
-    assert(limit == 16_776_960); // checks inventory_inline_limit_result with check_inventory_inline_row_limit in store_inventory::inventory_plan_preserves_authority_query_shape
-}
-
-pub fn check_inventory_parent_count(count: usize) {
-    let allowed = inventory_parent_count_allowed(count);
-    assert(count < 2 ==> allowed);
-    let last = inventory_parent_count_allowed(2);
-    assert(last); // checks inventory_parent_count_result with check_inventory_parent_count in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
-    let excessive = inventory_parent_count_allowed(3);
-    assert(!excessive);
-}
-
-pub fn check_inventory_parent_route(agent_id: AgentId, target: &ResourceTarget) {
-    let route = parent_share_route(target);
-    assert(route is Some <==> target is Sandbox || target is Workspace);
-    let workspace = ResourceTarget::Workspace { workspace_id: cma_types::WorkspaceId("ws_1".to_string()) };
-    let workspace = parent_share_route(&workspace);
-    assert(workspace->Some_0.2@ == "$record.sandbox_id"@); // checks parent_share_route_result with check_inventory_parent_route in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
-    let agent = ResourceTarget::Agent { agent_id };
-    let rejected = parent_share_route(&agent);
-    assert(rejected is None);
 }
 
 pub fn check_snapshot_route(target: &ResourceTarget) {

@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -23,3 +23,3 @@
- pub open spec fn inventory_parent_count_result(count: usize, out: bool) -> bool {
--    out <==> count <= 2
-+    out <==> count < 2
- }

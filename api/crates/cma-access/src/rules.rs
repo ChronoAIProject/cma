@@ -5,6 +5,7 @@ use cma_runtime_wire::resource_execution_protocol::{
     MemberKey, OpaqueId, ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
+use cma_sandbox_domain::share_change::ShareChange;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_types::{
     resource_access::{
@@ -15,7 +16,7 @@ use cma_types::{
     AgentId, Capability, SandboxId, SubjectId,
 };
 
-use crate::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
+use crate::{audit::AuditResource, revocations::ExecutionError};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -1031,59 +1032,10 @@ pub fn observation_budget(bytes: usize, row: usize) -> Option<usize> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum InventoryAgentSource {
-    Empty,
-    Captured,
-    Read,
-}
-
-// Rule — An empty selection has no source rows. Keys already captured in
-// this snapshot need no second Agent read.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_source_result(count, captured, out)))]
-pub fn inventory_agent_source(count: usize, captured: bool) -> InventoryAgentSource {
-    if count == 0 {
-        InventoryAgentSource::Empty
-    } else if captured {
-        InventoryAgentSource::Captured
-    } else {
-        InventoryAgentSource::Read
-    }
-}
-
 // Rule — Read up to one row beyond the active-share limit for each selected Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_share_scan_result(count, out)))]
 pub fn inventory_share_scan_limit(count: usize) -> Option<usize> {
     count.checked_mul(MAX_ACTIVE_RESOURCE_SHARES + 1)
-}
-
-// Rule — Leave 256 bytes of BSON headroom for the source tag and row envelope.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_inline_limit_result(out)))]
-pub fn inventory_inline_row_limit() -> i32 {
-    16 * 1024 * 1024 - 256
-}
-
-// Rule — An inventory release can fence at most two explicit parents.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_parent_count_result(count, out)))]
-pub fn inventory_parent_count_allowed(count: usize) -> bool {
-    count <= 2
-}
-
-// Rule — Only a Sandbox or Workspace may act as an explicit parent. Use
-// the Sandbox ID itself or the Workspace's recorded Sandbox relationship.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures parent_share_route_result(target, out)))]
-pub fn parent_share_route(target: &ResourceTarget) -> Option<(SnapshotRoot, &str, &'static str)> {
-    match target {
-        ResourceTarget::Sandbox { sandbox_id } => {
-            Some((SnapshotRoot::Sandbox, sandbox_id.as_str(), "$_id"))
-        }
-        ResourceTarget::Workspace { workspace_id } => Some((
-            SnapshotRoot::Workspace,
-            workspace_id.as_str(),
-            "$record.sandbox_id",
-        )),
-        _ => None,
-    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

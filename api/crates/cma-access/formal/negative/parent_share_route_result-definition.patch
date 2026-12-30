@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -39,3 +39,3 @@
-             &&& out->Some_0.1@ == workspace_id.0@
--            &&& out->Some_0.2@ == "$record.sandbox_id"@
-+            &&& out->Some_0.2@ == "$_id"@
-         },

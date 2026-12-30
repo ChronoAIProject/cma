@@ -1,6 +1,5 @@
-use cma_access::share_mutation::{
-    share_lookup_id, share_recipient_fence, ShareChange, ShareRecipientFence,
-};
+use cma_access::share_mutation::{share_lookup_id, share_recipient_fence, ShareRecipientFence};
+use cma_sandbox_domain::share_change::ShareChange;
 use cma_types::SubjectId;
 
 #[test]

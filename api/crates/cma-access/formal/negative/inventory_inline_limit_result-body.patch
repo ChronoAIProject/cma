@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -290,3 +290,3 @@
- pub fn inventory_inline_row_limit() -> i32 {
--    16 * 1024 * 1024 - 256
-+    16 * 1024 * 1024 - 128
- }
