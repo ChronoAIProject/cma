@@ -8,6 +8,7 @@ pub mod agent_worker {
         pub mod visits;
     }
     pub mod skill_request;
+    pub mod startup_hold_rules;
     pub mod startup_holds;
     pub mod startup_timing;
 }
@@ -23,6 +24,7 @@ pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
 pub mod runtime_mapping;
+pub mod runtime_mapping_rules;
 pub mod suggestions;
 pub mod titles;
 pub mod worker {

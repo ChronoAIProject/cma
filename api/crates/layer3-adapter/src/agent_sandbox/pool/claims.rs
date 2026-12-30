@@ -110,14 +110,7 @@ impl AgentSandboxPools {
                 }
                 if let Some(post) = post {
                     // Send the numbered Create POST only once per journal record.
-                    allocation_dispatch::create(
-                        &self.claims,
-                        &desired,
-                        post,
-                        async |desired| allocation_dispatch::send_once(&self.claims, desired).await,
-                        verify_claim,
-                    )
-                    .await?
+                    allocation_dispatch::create(&self.claims, &desired, post, verify_claim).await?
                 } else {
                     create_observed(&self.claims, &desired).await?
                 }

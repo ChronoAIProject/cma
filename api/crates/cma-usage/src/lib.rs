@@ -5,6 +5,8 @@
 mod allocated_evidence;
 mod capacity_request;
 mod completeness_uuid;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod projection_batch_rules;
 mod range;
 mod report_validation;
 mod rules;

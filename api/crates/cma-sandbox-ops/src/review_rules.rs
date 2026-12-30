@@ -407,6 +407,25 @@ pub enum CreateOrigin {
     Background,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentCreateOrigin {
+    Lifecycle,
+    Manual,
+    Trigger,
+    WorkspaceProfile,
+}
+
+// Rule — A lifecycle admission reports Lifecycle, a Manual Agent reports ExistingWorkspace, and a Trigger or WorkspaceProfile Agent reports Background.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_create_origin_rule(origin, result)))]
+pub fn classify_agent_create_origin(origin: AgentCreateOrigin) -> CreateOrigin {
+    match origin {
+        AgentCreateOrigin::Lifecycle => CreateOrigin::Lifecycle,
+        AgentCreateOrigin::Manual => CreateOrigin::ExistingWorkspace,
+        AgentCreateOrigin::Trigger | AgentCreateOrigin::WorkspaceProfile => CreateOrigin::Background,
+    }
+}
+
 // Rule — Only a lifecycle operation carries the admitted lifecycle create class; every other origin reports unknown class with its own fixed path.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_origin_rule(origin, lifecycle_class, result)))]
 pub fn create_origin(

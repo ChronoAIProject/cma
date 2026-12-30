@@ -325,6 +325,23 @@ fn orphan_phase_rule() {
 }
 
 #[test]
+fn finish_startup_phases_rule() {
+    let before = StartupPhaseDurations {
+        open_conversation_ms: Some(4),
+        open_context_ms: Some(7),
+        open_intent_ms: None,
+        open_runtime_ms: Some(9),
+    };
+    let result = finish_startup_phases(before, u128::from(u64::MAX) + 2);
+    assert_eq!(result.open_conversation_ms, Some(1));
+    assert_eq!(result.open_context_ms, Some(7));
+    assert_eq!(result.open_intent_ms, None);
+    assert_eq!(result.open_runtime_ms, Some(9));
+    let limit = finish_startup_phases(before, u128::from(u64::MAX));
+    assert_eq!(limit.open_conversation_ms, Some(u64::MAX));
+}
+
+#[test]
 fn startup_phase_rule() {
     let result = record_startup_phase(
         StartupPhaseDurations {
@@ -714,6 +731,70 @@ mod skill_cases {
             deleted_at: None,
             origin: AgentOrigin::Manual,
             revision: 1,
+        }
+    }
+
+    #[test]
+    fn agent_create_origin_rule() {
+        use cma_sandbox_ops::agent_worker::create_completion::{emit, CompletionTiming};
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex};
+        use std::time::UNIX_EPOCH;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone)]
+        struct Output(Arc<Mutex<Vec<u8>>>);
+        impl Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for Output {
+            type Writer = Self;
+
+            fn make_writer(&'a self) -> Self {
+                self.clone()
+            }
+        }
+
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt().json().with_writer(Output(output.clone())).finish();
+        let origins = [
+            AgentOrigin::Lifecycle { operation_id: "operation".into() },
+            AgentOrigin::Manual,
+            AgentOrigin::WorkspaceProfile { index: 2 },
+            AgentOrigin::Trigger { trigger_id: "trigger".into(), launch_id: "launch".into() },
+        ];
+        tracing::subscriber::with_default(subscriber, || {
+            let mut agent = fixture_agent();
+            for origin in origins {
+                agent.origin = origin;
+                emit(&agent, "ready", "warm", CompletionTiming {
+                    admission_ms: None,
+                    admitted_desktop: Some(true),
+                    admitted_machine_included: Some(false),
+                    ready_at: UNIX_EPOCH,
+                    publish_ready_ms: 0,
+                    startup_phases: None,
+                });
+            }
+        });
+        let captured = output.lock().unwrap();
+        let records: Vec<serde_json::Value> = std::str::from_utf8(&captured).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(records.len(), 4);
+        for (record, (path, class)) in records.iter().zip([
+            ("lifecycle", "desktop"),
+            ("existing_workspace", "unknown"),
+            ("background", "unknown"),
+            ("background", "unknown"),
+        ]) {
+            assert_eq!(record["fields"]["create_path"], path);
+            assert_eq!(record["fields"]["create_class"], class);
         }
     }
 
@@ -1447,3 +1528,12 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/runtime_mapping.rs"]
+mod runtime_mapping;
+
+#[path = "boundary/startup_hold_sweep.rs"]
+mod startup_hold_sweep;

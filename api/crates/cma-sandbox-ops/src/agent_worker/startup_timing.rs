@@ -3,8 +3,8 @@ use layer2_core::sandbox::Agent;
 use layer2_core::AgentId;
 use std::time::Instant;
 
-use crate::rules::record_startup_phase;
 pub use crate::rules::StartupPhaseDurations;
+use crate::rules::{finish_startup_phases, record_startup_phase};
 
 pub struct StartupTiming {
     agent_id: AgentId,
@@ -38,9 +38,8 @@ impl StartupTiming {
         self.last = now;
     }
 
-    // formal: blocked — Instant elapsed and Duration milliseconds cast for telemetry | skill_cases::startup_timing_records_only_observed_phases
-    pub fn finish(mut self) -> StartupPhaseDurations {
-        self.durations.open_conversation_ms = Some(self.started.elapsed().as_millis() as u64);
-        self.durations
+    // formal: core — Sample the elapsed Instant duration and apply the proved completion projection | rules::finish_startup_phases
+    pub fn finish(self) -> StartupPhaseDurations {
+        finish_startup_phases(self.durations, self.started.elapsed().as_millis())
     }
 }

@@ -1,10 +1,15 @@
 //! Reset-aware counter deltas and bounded gauge holds, before any aggregation.
 use super::{
-    model::option_max, model::option_min, Aggregate, Binding, BindingKind, Metric, MetricsError,
-    Minute, ProofStatus, Range, Result,
+    aggregate_rules::{
+        binding_resolution, series_plan, series_selection, BindingDecision, BindingIdentity,
+        IntegrationMode, SeriesIdentity, SeriesRole, SeriesSelection,
+    },
+    model::option_max,
+    model::option_min,
+    Aggregate, Binding, BindingKind, Metric, MetricsError, Minute, ProofStatus, Range, Result,
 };
 use cma_sandbox_contract::sandbox_metrics::{PhysicalSeries, Sample, SourceMetric};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub fn aggregate(
     bindings: &[Binding],
@@ -14,7 +19,8 @@ pub fn aggregate(
     aggregate_observing(bindings, series, range, &mut |_, _, _, _| {})
 }
 
-// formal: open — Prove binding eligibility, duplicate conflicts and series selection before floating-point integration. | aggregate_rejects_chunks_longer_than_one_day
+// Sample validation, integration and observer calls use floating point.
+// formal: core — Apply aggregate_window, binding_resolution, series_plan and series_selection to the retained identities. | sandbox_metrics::aggregate_rules::binding_resolution
 pub(crate) fn aggregate_observing(
     bindings: &[Binding],
     series: &[PhysicalSeries],
@@ -26,75 +32,51 @@ pub(crate) fn aggregate_observing(
             "aggregate chunk exceeds one day".into(),
         ));
     }
+    let candidates: Vec<_> = bindings
+        .iter()
+        .map(|binding| BindingIdentity {
+            id: &binding.id,
+            physical_key: binding.physical_key(),
+            proof_range: binding.range(range.to),
+            verified: binding.proof_status == ProofStatus::Verified,
+        })
+        .collect();
+    let identities: Vec<_> = series.iter().map(project_series).collect();
     let mut minutes = BTreeMap::new();
-    let mut physical = BTreeSet::new();
-    for binding in bindings {
-        if binding.proof_status != ProofStatus::Verified {
-            continue;
-        }
-        let supported = binding.range(range.to).intersect(range);
-        if supported.seconds() == 0 {
-            continue;
-        }
-        // Never multiply one home by Agent count, mount count or a duplicate
-        // attachment. Contradictory overlap is rejected, not arbitrarily chosen.
-        let physical_id = binding.physical_key();
-        for other in bindings
-            .iter()
-            .filter(|b| b.id != binding.id && b.physical_key() == physical_id)
-        {
-            if other.range(range.to).intersect(supported).seconds() > 0 {
-                return Err(MetricsError::Unavailable);
-            }
-        }
-        if !physical.insert(binding.id.clone()) {
-            continue;
-        }
-        for metric in if binding.kind == BindingKind::Home {
-            &[Metric::Disk][..]
-        } else {
-            &[Metric::Cpu, Metric::Memory][..]
-        } {
+    let mut included = Vec::new();
+    for (binding, identity) in bindings.iter().zip(&candidates) {
+        // Contradictory physical overlap is checked before suppressing a repeated ID.
+        let supported = match binding_resolution(identity, &candidates, range, &mut included) {
+            BindingDecision::Skip => continue,
+            BindingDecision::Conflict => return Err(MetricsError::Unavailable),
+            BindingDecision::Include(supported) => supported,
+        };
+        let plan = series_plan(
+            binding.kind == BindingKind::Home,
+            &binding.volume_name,
+            binding.pod_name.as_ref(),
+            &binding.cluster,
+            &binding.namespace,
+        );
+        for primary in std::iter::once(plan.primary).chain(plan.second) {
+            let metric = match primary.identity.role {
+                SeriesRole::CpuCounter => Metric::Cpu,
+                SeriesRole::WorkingSet => Metric::Memory,
+                SeriesRole::VolumeUsed => Metric::Disk,
+                SeriesRole::VolumeCapacity => unreachable!("capacity is a separate lookup"),
+            };
             visit(
                 &mut minutes,
                 supported.from as f64,
                 supported.to as f64,
-                *metric,
+                metric,
                 |v, seconds| v.expected_seconds += seconds,
             );
-            let source = match metric {
-                Metric::Cpu => SourceMetric::CpuCounter,
-                Metric::Memory => SourceMetric::WorkingSet,
-                Metric::Disk => SourceMetric::VolumeUsed,
-            };
-            let name = if *metric == Metric::Disk {
-                Some(binding.volume_name.as_str())
-            } else {
-                binding.pod_name.as_deref()
-            };
-            let mut matching = series.iter().filter(|s| {
-                s.metric == source
-                    && Some(s.name.as_str()) == name
-                    && s.labels.get("cluster") == Some(&binding.cluster)
-                    && s.labels.get("namespace") == Some(&binding.namespace)
-            });
-            let Some(samples) = matching.next() else {
+            let Some(samples) = select_series(primary.identity, series, &identities)? else {
                 continue;
             };
-            if matching.next().is_some() {
-                return Err(MetricsError::Unavailable);
-            }
             validate_samples(&samples.samples)?;
-            let mut capacities = series.iter().filter(|s| {
-                s.metric == SourceMetric::VolumeCapacity
-                    && s.name == binding.volume_name
-                    && s.labels.get("cluster") == Some(&binding.cluster)
-                    && s.labels.get("namespace") == Some(&binding.namespace)
-            });
-            let capacity = capacities.next();
-            if capacities.next().is_some() {
-                return Err(MetricsError::Unavailable);
-            }
+            let capacity = select_series(plan.capacity, series, &identities)?;
             if let Some(capacity) = capacity {
                 validate_samples(&capacity.samples)?;
             }
@@ -112,7 +94,7 @@ pub(crate) fn aggregate_observing(
                 .filter(|s| s.at >= bound.from as f64 && s.at < bound.to as f64)
                 .collect();
             let mut observed = |metric, from, to| observe(binding, metric, from, to);
-            if *metric == Metric::Cpu {
+            if matches!(primary.mode, IntegrationMode::Counter) {
                 counters(
                     &mut minutes,
                     &samples,
@@ -125,7 +107,7 @@ pub(crate) fn aggregate_observing(
                     &mut minutes,
                     &samples,
                     supported,
-                    *metric,
+                    metric,
                     binding.memory_limit_bytes,
                     &capacity_samples,
                     &mut observed,
@@ -135,6 +117,34 @@ pub(crate) fn aggregate_observing(
     }
     Ok(minutes.into_values().collect())
 }
+// formal: no decision — Borrow the series name and cluster and namespace labels and carry the source metric tag.
+fn project_series(series: &PhysicalSeries) -> SeriesIdentity<'_> {
+    SeriesIdentity {
+        role: match series.metric {
+            SourceMetric::CpuCounter => SeriesRole::CpuCounter,
+            SourceMetric::WorkingSet => SeriesRole::WorkingSet,
+            SourceMetric::VolumeUsed => SeriesRole::VolumeUsed,
+            SourceMetric::VolumeCapacity => SeriesRole::VolumeCapacity,
+        },
+        name: Some(&series.name),
+        cluster: series.labels.get("cluster"),
+        namespace: series.labels.get("namespace"),
+    }
+}
+
+// formal: core — Resolve the selected index into the parallel series slice or apply the ambiguity refusal. | sandbox_metrics::aggregate_rules::series_selection
+fn select_series<'a>(
+    expected: SeriesIdentity<'_>,
+    series: &'a [PhysicalSeries],
+    identities: &[SeriesIdentity<'_>],
+) -> Result<Option<&'a PhysicalSeries>> {
+    match series_selection(expected, identities) {
+        SeriesSelection::Missing => Ok(None),
+        SeriesSelection::Unique(index) => Ok(Some(&series[index])),
+        SeriesSelection::Ambiguous => Err(MetricsError::Unavailable),
+    }
+}
+
 fn validate_samples(samples: &[Sample]) -> Result<()> {
     if samples.iter().any(|s| {
         !s.at.is_finite()

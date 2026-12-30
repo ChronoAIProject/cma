@@ -132,6 +132,18 @@ verus! {
 pub open spec fn orphan_phase_rule(phase: Phase, result: bool) -> bool {
     result == (phase == Phase::OrphanInventory || phase == Phase::OrphanAuthority || phase == Phase::Runtimes || phase == Phase::HomeInventory)
 }
+pub open spec fn finish_startup_phases_rule(
+    before: StartupPhaseDurations,
+    elapsed: u128,
+    result: StartupPhaseDurations,
+) -> bool {
+    result.open_conversation_ms is Some
+        && result.open_conversation_ms->Some_0 as int == elapsed as int % 18446744073709551616int
+        && result.open_context_ms == before.open_context_ms
+        && result.open_intent_ms == before.open_intent_ms
+        && result.open_runtime_ms == before.open_runtime_ms
+}
+
 pub open spec fn startup_phase_rule(before: StartupPhaseDurations, phase: &str, elapsed: u64, result: StartupPhaseDurations) -> bool {
     result.open_conversation_ms == before.open_conversation_ms
         && result.open_context_ms == if phase@ == "open_context"@ { Some(elapsed) } else { before.open_context_ms }
