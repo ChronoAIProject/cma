@@ -83,7 +83,7 @@ async fn mongo_approval_consent_survives_a_previous_version_claim() {
             .unwrap();
         assert_eq!(actual.provider_consent_id, expected);
         if consent.is_some() {
-            let duplicate = transaction!(&*reopened, session, {
+            let duplicate = transaction!(&reopened, session, {
                 super::record(
                     &reopened,
                     &sandbox,

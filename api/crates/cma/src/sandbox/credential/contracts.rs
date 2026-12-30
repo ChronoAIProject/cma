@@ -134,7 +134,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         _sandbox: &Sandbox,
         _intent: &super::CredentialIssuance,
         _observation: super::IssuanceObservation,
-        _clock: &(dyn Fn() -> SystemTime + Sync),
+        _now: SystemTime,
     ) -> Result<(), CredentialCustodyError> {
         Err(CredentialCustodyError::Unavailable(
             "issuance custody is not supported".into(),
@@ -238,7 +238,7 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
     async fn maintenance_owner_token(
         &self,
         sandbox: &Sandbox,
-        _now: SystemTime,
+        _clock: &(dyn Fn() -> SystemTime + Sync),
     ) -> Result<MaintenanceOwnerToken, CredentialError> {
         Ok(MaintenanceOwnerToken {
             value: self
