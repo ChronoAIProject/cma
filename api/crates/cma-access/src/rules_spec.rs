@@ -1,6 +1,5 @@
-use cma_runtime_wire::resource_execution_protocol::same_barrier_request_rule;
 use cma_runtime_wire::resource_execution_protocol::identity::receiver_keys_match;
-use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
+use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, same_barrier_request_rule};
 use vstd::prelude::proof;
 use vstd::string::StringSliceAdditionalSpecFns;
 
