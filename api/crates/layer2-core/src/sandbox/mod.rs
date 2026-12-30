@@ -472,6 +472,8 @@ mod lifecycle_service_tests;
 #[cfg(test)]
 pub(crate) mod lifecycle_test_support;
 #[cfg(test)]
+mod lifecycle_aggregate_tests;
+#[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
 mod revive_tests;
