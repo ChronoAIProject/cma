@@ -2380,21 +2380,21 @@ pub fn check_office_element() {
 pub fn check_office_part_path(value: &[u8]) {
     use crate::media_rules::office_part_path;
     let path = office_part_path(value);
-    let doubled = office_part_path(b"//word/document.xml");
-    let plain = office_part_path(b"word/document.xml");
+    let doubled = office_part_path(&[b'/', b'/', b'a'][..]);
+    let plain = office_part_path(&[b'a'][..]);
     let ghost retained = if value@.len() > 0 && value@[0] == b'/' {
         value@.subrange(1, value@.len() as int)
     } else {
         value@
     };
-    assert(path@ == retained && doubled@ == b"/word/document.xml"@ && plain@ == b"word/document.xml"@); // checks office_part_path_result with check_office_part_path in only_matching_office_packages_get_the_native_type
+    assert(path@ == retained && doubled@ =~= seq![b'/', b'a'] && plain@ =~= seq![b'a']); // checks office_part_path_result with check_office_part_path in only_matching_office_packages_get_the_native_type
 }
 
 pub fn check_office_override_entry() {
     use crate::media_rules::office_override_entry;
-    let live = office_override_entry(b"/word/document.xml", b"word/document.xml");
-    let suffix = office_override_entry(b"/word/document.xml.extra", b"word/document.xml");
-    let unrooted = office_override_entry(b"word/document.xml", b"word/document.xml");
+    let live = office_override_entry(&[b'/', b'a'][..], &[b'a'][..]);
+    let suffix = office_override_entry(&[b'/', b'a', b'b'][..], &[b'a'][..]);
+    let unrooted = office_override_entry(&[b'a'][..], &[b'a'][..]);
     assert(live && !suffix && !unrooted); // checks office_override_entry_result with check_office_override_entry in only_matching_office_packages_get_the_native_type
 }
 
@@ -2492,7 +2492,9 @@ pub fn check_csv_text() {
     use crate::media_rules::csv_text;
     proof {
         reveal_strlit("");
+        reveal_strlit("{}");
         assert(""@.len() == 0);
+        assert("{}"@ =~= seq!['{', '}']);
     }
     let plain = csv_text(None, "");
     let json = csv_text(Some(true), "{}");
@@ -2506,6 +2508,15 @@ pub fn check_csv_first_visible() {
     let marked = csv_first_visible("\u{feff}\u{2003}[");
     let late_bom = csv_first_visible(" \u{feff}{");
     let empty = csv_first_visible("");
+    proof {
+        reveal_strlit("  a");
+        reveal_strlit("\u{feff}\u{2003}[");
+        reveal_strlit(" \u{feff}{");
+        reveal_strlit("");
+        assert("  a"@ =~= seq![' ', ' ', 'a']);
+        assert("\u{feff}\u{2003}["@ =~= seq!['\u{feff}', '\u{2003}', '[']);
+        assert(" \u{feff}{"@ =~= seq![' ', '\u{feff}', '{']);
+    }
     assert(normal == Some('a') && marked == Some('[') && late_bom == Some('\u{feff}') && empty is None); // checks csv_first_visible_result with check_csv_first_visible in csv_requires_complete_records_and_plain_text
 }
 
@@ -2515,6 +2526,16 @@ pub fn check_csv_json_probe() {
     let array = csv_json_probe(" [");
     let xml = csv_json_probe(" <");
     let plain = csv_json_probe(" a");
+    proof {
+        reveal_strlit("\u{feff}  {");
+        reveal_strlit(" [");
+        reveal_strlit(" <");
+        reveal_strlit(" a");
+        assert("\u{feff}  {"@ =~= seq!['\u{feff}', ' ', ' ', '{']);
+        assert(" ["@ =~= seq![' ', '[']);
+        assert(" <"@ =~= seq![' ', '<']);
+        assert(" a"@ =~= seq![' ', 'a']);
+    }
     assert(object && array && !xml && !plain); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
 }
 
@@ -2595,6 +2616,12 @@ pub fn check_live_reference() {
 
 pub fn check_reference_resource() {
     use crate::deliverable_reference_rules::{reference_resource, ReferenceResource};
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("x");
+        assert(vstd::utf8::encode_utf8("x"@).len() == 1) by (compute);
+    }
     let live = ReferenceResource::LiveFile {
         path: "a",
         path_valid: true,
@@ -2611,9 +2638,11 @@ pub fn check_reference_resource() {
 pub fn check_file_basename_start(path: &[u8]) {
     use crate::deliverable_reference_rules::file_basename_start;
     let start = file_basename_start(path);
-    let nested = file_basename_start(b"a/b/c");
-    let root = file_basename_start(b"");
-    let leaf = file_basename_start(b"name");
+    let nested_path = &[b'a', b'/', b'b', b'/', b'c'][..];
+    let leaf_path = &[b'x'][..];
+    let nested = file_basename_start(nested_path);
+    let root = file_basename_start(&[]);
+    let leaf = file_basename_start(leaf_path);
     let ghost exact = start <= path@.len() && (start > 0 ==> path@[start as int - 1] == b'/')
         && (forall|index: int| start <= index < path@.len() ==> #[trigger] path@[index] != b'/');
     assert(exact && nested == 4 && root == 0 && leaf == 0); // checks file_basename_start_result with check_file_basename_start in deliverable_markers_validate_their_actual_resource_fields
@@ -2672,10 +2701,16 @@ pub fn check_file_name_prefix(value: &str) {
     proof {
         reveal_strlit("a/b");
         reveal_strlit("a_b");
+        assert("a/b"@ =~= seq!['a', '/', 'b']);
+        assert("a_b"@ =~= seq!['a', '_', 'b']);
+        assert(vstd::utf8::encode_scalar('a' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('b' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('_' as u32).len() == 1) by (compute);
+        reveal_with_fuel(vstd::utf8::encode_utf8, 4);
     }
     let ghost limit = vstd::utf8::encode_utf8(copied@).len();
     let ghost count = copied@.len() as int;
-    let ghost next = if value@[count] == '/' || value@[count] == '\\'
+    let ghost next = if count >= value@.len() { ' ' } else if value@[count] == '/' || value@[count] == '\\'
         || (value@[count] as u32) < 32 || 127 <= (value@[count] as u32) < 160
     {
         '_'
@@ -2684,7 +2719,9 @@ pub fn check_file_name_prefix(value: &str) {
     };
     let ghost longest = limit <= 150 && count <= value@.len()
         && (count < value@.len() ==> limit + vstd::utf8::encode_scalar(next as u32).len() > 150);
-    assert(longest && example@ == "a_b"@); // checks file_name_prefix_result with check_file_name_prefix in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+    let ghost count_exact = example@.len() == 3;
+    let ghost characters_exact = example@ =~= "a_b"@;
+    assert(longest && count_exact && characters_exact); // checks file_name_prefix_result with check_file_name_prefix in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
 }
 
 pub fn check_file_label() {
@@ -2830,15 +2867,21 @@ pub fn check_artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str
 pub fn check_marker_payload(line: &[u8]) {
     use crate::deliverable_reference_rules::marker_payload;
     let observed = marker_payload(line);
-    let payload = marker_payload(b"<!--cma-deliverable:v1:YWJj-->");
+    let raw = b"<!--cma-deliverable:v1:YWJj-->";
+    let payload = marker_payload(raw);
     let absent = marker_payload(b" <!--cma-deliverable:v1:YWJj-->");
     let unclosed = marker_payload(b"<!--cma-deliverable:v1:YWJj--");
     let ghost start = b"<!--cma-deliverable:v1:"@.len() as int;
     let ghost end = line@.len() - 3;
-    let ghost framed = start <= end && line@.take(start) == b"<!--cma-deliverable:v1:"@
-        && line@.subrange(end, line@.len() as int) == b"-->"@;
+    let ghost framed = start <= end && crate::rules::is_prefix(line@, b"<!--cma-deliverable:v1:"@)
+        && crate::rules::is_prefix(line@.subrange(end, line@.len() as int), b"-->"@);
     let ghost exact = (observed is Some) == framed
         && (observed is Some ==> observed->Some_0@ == line@.subrange(start, end));
+    proof {
+        assert(raw@.take(start) =~= b"<!--cma-deliverable:v1:"@) by (compute);
+        assert(raw@.subrange(start, raw@.len() as int - 3) =~= b"YWJj"@) by (compute);
+        assert(raw@.subrange(raw@.len() as int - 3, raw@.len() as int) =~= b"-->"@) by (compute);
+    }
     assert(exact && payload is Some && payload->Some_0@ == b"YWJj"@ && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in references_preserve_fences_and_owner
 }
 

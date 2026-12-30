@@ -106,8 +106,8 @@ pub open spec fn marker_payload_result(line: Seq<u8>, result: Option<&[u8]>) -> 
     let prefix = b"<!--cma-deliverable:v1:"@;
     let suffix = b"-->"@;
     let end = line.len() - suffix.len();
-    let framed = prefix.len() <= end && line.take(prefix.len() as int) == prefix
-        && line.subrange(end, line.len() as int) == suffix;
+    let framed = prefix.len() <= end && is_prefix(line, prefix)
+        && is_prefix(line.subrange(end, line.len() as int), suffix);
     &&& (result is Some) == framed
     &&& result is Some ==> result->Some_0@ == line.subrange(prefix.len() as int, end)
 }
@@ -153,8 +153,8 @@ pub open spec fn file_label_prefix(
     &&& 0 <= low <= high <= scanned <= raw.len()
     &&& marker_whitespace(raw.take(low))
     &&& marker_whitespace(raw.subrange(high, scanned))
-    &&& if low == high { high == scanned }
-        else { !raw[low].is_whitespace() && !raw[high - 1].is_whitespace() }
+    &&& (if low == high { high == scanned }
+        else { !raw[low].is_whitespace() && !raw[high - 1].is_whitespace() })
     &&& result == raw.subrange(low, high)
     &&& pending == raw.subrange(high, scanned)
 }
@@ -163,7 +163,7 @@ pub open spec fn file_label_trim(raw: Seq<char>, low: int, high: int) -> bool {
     &&& 0 <= low <= high <= raw.len()
     &&& marker_whitespace(raw.take(low))
     &&& marker_whitespace(raw.skip(high))
-    &&& low == high || (!raw[low].is_whitespace() && !raw[high - 1].is_whitespace())
+    &&& (low == high || (!raw[low].is_whitespace() && !raw[high - 1].is_whitespace()))
 }
 
 pub open spec fn file_label_result(raw: &str, result: String) -> bool {

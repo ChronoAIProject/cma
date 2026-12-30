@@ -200,8 +200,8 @@ pub fn marker_length(bytes: usize) -> bool {
 /// Rule — Return the exact payload of a marker starting at the first byte of the line.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_payload_result(line@, result)))]
 pub(crate) fn marker_payload(line: &[u8]) -> Option<&[u8]> {
-    let prefix = MARKER_PREFIX.as_bytes();
-    let suffix = MARKER_SUFFIX.as_bytes();
+    let prefix = b"<!--cma-deliverable:v1:";
+    let suffix = b"-->";
     if line.len() < prefix.len() + suffix.len() || !byte_prefix(line, prefix) {
         return None;
     }
@@ -301,6 +301,12 @@ pub(crate) fn file_label(raw: &str) -> String {
     let mut started = false;
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost mut low = 0int; let ghost mut high = 0int; let ghost mut scanned = 0int; }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(raw@.subrange(0, 0) =~= Seq::<char>::empty());
+        assert(raw@.take(0) =~= Seq::<char>::empty());
+        assert(file_label_prefix(raw@, low, high, scanned, result@, pending@));
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             raw@ != "."@ && raw@ != ".."@,
@@ -322,12 +328,23 @@ pub(crate) fn file_label(raw: &str) -> String {
             assert(next == raw@[scanned]);
             assert(before.drop_first() =~= raw@.skip(scanned + 1));
         }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous_high = high; }
         if next.is_whitespace() {
             if started {
                 pending.push(next);
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(raw@.subrange(high, scanned).push(next) =~= raw@.subrange(high, scanned + 1));
+                }
             } else {
                 #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! { low = low + 1; high = high + 1; }
+                ::vstd::prelude::proof! {
+                    assert(raw@.take(low).push(next) =~= raw@.take(low + 1));
+                    low = low + 1;
+                    high = high + 1;
+                    assert(raw@.subrange(low, high) =~= Seq::<char>::empty());
+                }
             }
         } else {
             result.push_str(pending.as_str());
@@ -335,10 +352,18 @@ pub(crate) fn file_label(raw: &str) -> String {
             pending = String::new();
             started = true;
             #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! { high = scanned + 1; }
+            ::vstd::prelude::proof! {
+                assert(raw@.subrange(low, previous_high) + raw@.subrange(previous_high, scanned)
+                    =~= raw@.subrange(low, scanned));
+                assert(raw@.subrange(low, scanned).push(next) =~= raw@.subrange(low, scanned + 1));
+                high = scanned + 1;
+            }
         }
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! { scanned = scanned + 1; }
+        ::vstd::prelude::proof! {
+            scanned = scanned + 1;
+            assert(file_label_prefix(raw@, low, high, scanned, result@, pending@));
+        }
     }
 }
 
@@ -397,6 +422,8 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> 
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
         assert(trimmed@.take(1) =~= seq![character]);
+        assert(encode_scalar('`' as u32).len() == 1) by (compute);
+        assert(encode_scalar('~' as u32).len() == 1) by (compute);
         reveal_with_fuel(encode_utf8, 2);
         assert(encode_scalar(character as u32).len() == 1);
     }
@@ -406,6 +433,7 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> 
             character == trimmed@[0],
             chars.remaining() == trimmed@.skip(count as int),
             marker_fence_run(trimmed@, character, count as int),
+            encode_scalar(character as u32).len() == 1,
             encode_utf8(trimmed@.take(count as int)).len() == count,
             encode_utf8(trimmed@).len() == _bytes,
         decreases chars.remaining().len()
