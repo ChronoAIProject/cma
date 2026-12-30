@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -174,3 +174,3 @@
+             lane: ScanLane::Effect,
+-            limit: 4,
++            limit: 5,
+         }))
