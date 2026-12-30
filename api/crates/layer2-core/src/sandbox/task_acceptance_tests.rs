@@ -136,6 +136,15 @@ fn task_acceptance_remains_pending_until_the_exact_required_delivery_is_verified
         exact.item.status = accepted_status;
         assert!(task.accept_delivery(&exact, at), "{accepted_status:?}");
         assert!(task.confirmed(&exact));
+        let mut different = exact.clone();
+        different.turn_sequence += 1;
+        assert!(!task.confirmed(&different));
+        different.turn_sequence = TURN;
+        different.answer_id = "event:7".into();
+        assert!(!task.confirmed(&different));
+        different.answer_id = exact.answer_id.clone();
+        different.item.id = format!("delivery_{}", "c".repeat(64));
+        assert!(!task.confirmed(&different));
         assert!(!task.accept_delivery(&exact, at));
         assert_eq!(task.verdict, TaskAcceptanceVerdict::Succeeded);
         assert!(task.summary().unconfirmed_outputs.is_empty());
