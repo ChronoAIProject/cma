@@ -100,6 +100,35 @@ async fn discovery_uses_earliest_unreserved_due_wake() {
     drop(permit);
 }
 
+#[tokio::test(start_paused = true)]
+async fn discovery_excludes_reserved_closed_holds_but_not_resuming_holds() {
+    let holds = StartupHolds::default();
+    let at = Instant::now();
+    let closed = seed(&holds, "a-closed", at, at);
+    let resuming = seed(&holds, "b-resuming", at, at);
+    let agent = AgentId("fixture-agent".into());
+    let Admission::Probe(permit) = holds.admit_startup(
+        &closed.id,
+        &agent,
+        Binding::current(&closed),
+        None,
+        at,
+        true,
+    ) else {
+        panic!("the Closed entry must retain a live probe permit");
+    };
+    holds.observe(&resuming, at, &Ok::<_, AdapterError>(()), at);
+
+    assert_eq!(holds.next_probe(), None);
+    let discovery = holds.discovery(at, 2);
+    assert_eq!(discovery.probe, None);
+    assert_eq!(
+        discovery.excluded.into_iter().collect::<Vec<_>>(),
+        [closed.id]
+    );
+    drop(permit);
+}
+
 #[derive(Default)]
 struct StartupGauge(Arc<Mutex<Vec<f64>>>);
 
