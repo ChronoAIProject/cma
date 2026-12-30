@@ -32,7 +32,7 @@ pub(crate) struct RuntimeAttachmentWitness {
     pub(crate) sandbox: Sandbox,
     pub(crate) worktree: Worktree,
     pub(crate) attachment: RuntimeAttachment,
-    pub(super) has_retained_choice_warning: bool,
+    pub(crate) retained_choices_already_applied: bool,
 }
 
 impl MongoSandboxStore {
@@ -196,14 +196,14 @@ impl MongoSandboxStore {
             }
             attachment.stream_id = Some(stream);
         }
+        let retained_choices_already_applied =
+            super::retained_choice_warning::already_applied(&row, &agent);
         Ok(Some(RuntimeAttachmentWitness {
             agent,
             sandbox,
             worktree,
             attachment,
-            has_retained_choice_warning: row
-                .get_document(super::retained_choice_warning::FIELD)
-                .is_ok(),
+            retained_choices_already_applied,
         }))
     }
 }

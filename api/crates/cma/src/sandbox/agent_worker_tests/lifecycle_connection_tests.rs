@@ -252,3 +252,268 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
     assert!(harness.registry.resolve(&target).is_none());
     fixture.scope.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_revive_applies_saved_choices_on_first_attach() {
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let received = receiver.attached_settings().pop().unwrap();
+    assert!(received.reopened_before_attach);
+    assert_eq!(received.model.as_deref(), Some("saved-fixture-model"));
+    assert_eq!(
+        received.reasoning_effort,
+        layer3_adapter::ReasoningEffort::XHigh
+    );
+    assert_eq!(
+        received.permission,
+        layer3_adapter::PermissionLevel::Guarded
+    );
+    let row = fixture.scope.row(&ready.id).await;
+    let observation = row.get_document("retained_choice_warning_v1").unwrap();
+    assert_eq!(observation.get_str("warning").unwrap(), "applied");
+    fixture.scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_revive_rejoin_uses_the_existing_attachment_choices() {
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let target = Harness::target(&ready);
+    let harness = &fixture.scope.harness;
+    let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
+    harness.registry.detach_owner(&owner.token);
+    assert!(!harness.registry.target_is_attached(&target));
+    let snapshot = fixture.scope.row(&ready.id).await;
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    let received = receiver.attached_settings();
+    assert_eq!(received.len(), 2);
+    assert!(received[0].reopened_before_attach);
+    assert!(!received[1].reopened_before_attach);
+    assert_eq!(
+        received[1].permission,
+        layer3_adapter::PermissionLevel::Guarded
+    );
+    let current = fixture.scope.row(&ready.id).await;
+    assert_eq!(
+        current.get("retained_choice_warning_v1"),
+        snapshot.get("retained_choice_warning_v1")
+    );
+    assert_eq!(fixture.scope.harness.stored(&ready.id).await, ready);
+    fixture.scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn failed_choice_receipt_write_keeps_the_confirmed_writer_available() {
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    // The collection accepts the existing Agent but rejects an advisory field.
+    fixture
+        .scope
+        .database
+        .run_command(doc! {
+            "collMod": "agents",
+            "validator": {"retained_choice_warning_v1": {"$exists": false}},
+            "validationAction": "error",
+        })
+        .await
+        .unwrap();
+    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(
+        receiver
+            .attached_settings()
+            .last()
+            .unwrap()
+            .reopened_before_attach
+    );
+    assert!(fixture
+        .scope
+        .harness
+        .registry
+        .target_is_attached(&Harness::target(&ready)));
+    assert!(!fixture
+        .scope
+        .row(&ready.id)
+        .await
+        .contains_key("retained_choice_warning_v1"));
+    fixture.scope.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
+    use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationError};
+
+    let (fixture, receiver, ready) =
+        retained_choice_reopen_fixture(Some("wake with saved choices")).await;
+    let target = Harness::target(&ready);
+    let h = &fixture.scope.harness;
+    let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
+    h.backend.record_receiver_observations();
+    let operations = AgentOperationService::new(h.store.clone(), h.registry.clone());
+    let parent = h
+        .store
+        .get_sandbox(&ready.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let sequence = ready.conversation.queued_messages[0].sequence;
+    let initial_log = h.store.agent_log(&ready.id, 0, 100).await.unwrap();
+    let start = receiver.pause_attach_reply();
+    let reconcile = fixture.reconcile();
+    let check = async {
+        start.0.notified().await;
+        assert!(!h.registry.target_is_attached(&target));
+        let waiting = owner
+            .run(operations.dispatch_lifecycle_queued_message(
+                &parent,
+                &ready.id,
+                sequence,
+                layer2_core::now_rfc3339(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(h.stored(&ready.id).await, ready);
+        assert_eq!(
+            h.store.agent_log(&ready.id, 0, 100).await.unwrap(),
+            initial_log
+        );
+        assert!(matches!(
+            waiting,
+            Err(AgentOperationError::RuntimeUnavailable(_))
+        ));
+        assert!(h.backend.prompt_acceptances().is_empty());
+        start.1.notify_one();
+    };
+    let (published, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(reconcile, check)
+    })
+    .await
+    .unwrap();
+    assert_eq!(published.unwrap(), 1);
+    assert!(
+        receiver
+            .attached_settings()
+            .last()
+            .unwrap()
+            .reopened_before_attach
+    );
+    let sent = owner
+        .run(operations.dispatch_lifecycle_queued_message(
+            &parent,
+            &ready.id,
+            sequence,
+            layer2_core::now_rfc3339(),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent.delivery, AgentOperationDelivery::WriteConfirmed);
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
+    fixture.scope.database.drop().await.unwrap();
+}
+
+async fn retained_choice_reopen_fixture(
+    waking_message: Option<&str>,
+) -> (
+    RetainedConnectionFixture,
+    Arc<super::ledger_hold_tests::ReceiverBackend>,
+    Agent,
+) {
+    use layer2_core::sandbox::{AgentMessageOutcome, AgentSettings};
+    use layer2_core::{Authorization, Caller, Capability};
+
+    let (scope, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let ready = fixture
+        .ready_without_local_route("native-revive-settings")
+        .await;
+    let ownership = retain_transition(
+        &fixture,
+        &ready,
+        SandboxStatus::Reviving,
+        MajorOpKind::ReviveSandbox,
+        OpExecPhase::Executing,
+    )
+    .await;
+    let store = &fixture.scope.harness.store;
+    let settings = AgentSettings {
+        model: "saved-fixture-model".into(),
+        reasoning_effort: ThinkingEffort::XHigh,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let rows = fixture.scope.database.collection::<Document>("agents");
+    let filter = doc! {"_id": ready.id.as_str()};
+    let operation = ownership
+        .effect_keys(ready.sandbox_id.as_str())
+        .supervisor_operation_key("revive.restore_reopen_batch");
+    let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
+    fixture
+        .scope
+        .harness
+        .backend
+        .record_fixture_reopen(
+            &RuntimeHandle(parent.runtime.as_ref().unwrap().runtime_id.clone()),
+            &AgentSlot::new(ready.id.as_str()),
+            operation.as_str(),
+            ownership.op_fence,
+        )
+        .await
+        .unwrap();
+    let attach = doc! {
+        "record.conversation.settings": mongodb::bson::serialize_to_document(&settings).unwrap(),
+        "runtime_attachment.rt_op_id": operation.as_str(),
+        "runtime_attachment.authority_fence": i64::try_from(ownership.op_fence).unwrap(),
+        "runtime_attachment.stream_id": mongodb::bson::Bson::Null,
+    };
+    assert_eq!(
+        rows.update_one(filter.clone(), doc! {"$set":attach})
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    if let Some(message) = waking_message {
+        assert_eq!(
+            rows.update_one(
+                filter.clone(),
+                doc! {"$set":{"status":"paused","record.status":"paused"}}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+            1
+        );
+        let operations =
+            AgentOperationService::new(store.clone(), fixture.scope.harness.registry.clone());
+        let caller = Caller::new(
+            ready.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        );
+        let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
+        assert!(matches!(
+            owner
+                .run(operations.send_message(&caller, &ready.id, message.into()))
+                .await
+                .unwrap()
+                .unwrap(),
+            AgentMessageOutcome::Queued { .. }
+        ));
+        assert_eq!(
+            rows.update_one(
+                filter,
+                doc! {"$set":{"status":"ready","record.status":"ready"}}
+            )
+            .await
+            .unwrap()
+            .matched_count,
+            1
+        );
+    }
+    publish_active(&fixture, &ready, &ownership).await;
+    receiver.track_retained_choices();
+    let current = store.get_agent(&ready.id).await.unwrap().unwrap();
+    (fixture, receiver, current)
+}
