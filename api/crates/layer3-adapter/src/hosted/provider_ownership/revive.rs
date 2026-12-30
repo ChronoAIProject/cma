@@ -347,7 +347,7 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
         {
             return Err(AdapterError::AccessRevoked);
         }
-        let owner = super::super::super::sandbox_owner::matching_sandbox_owner(
+        let owner = crate::hosted::sandbox_owner::matching_sandbox_owner(
             &attempt.handle,
             &attempt.receiver,
         )?;
