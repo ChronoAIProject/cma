@@ -2,6 +2,7 @@
 //! it. Refresh may rotate tokens within that incarnation; another sign-in may
 //! not inherit old commands. No raw credential enters the command ledger.
 
+use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::agent_io::{

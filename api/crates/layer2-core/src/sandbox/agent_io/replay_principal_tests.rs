@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::control::{SandboxControlEnvelope, SandboxControlError};
-use crate::sandbox::AgentOperationKind;
+use crate::sandbox::{agent_io::AgentAuthorizationRevision, AgentOperationKind};
+use crate::AgentId;
 
 const LEGACY_AUTHORITY: &str =
     r#"{"authority_id":"authority-a","policy_revision":1,"grant_revision":null}"#;

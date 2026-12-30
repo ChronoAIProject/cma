@@ -2,12 +2,17 @@
 
 use crate::sandbox::AgentOperationError;
 
-use super::{AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentCommandPolicy, AGENT_IO_SCHEMA_VERSION};
+use super::{AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentCommandPolicy, ExternalEventContinuationPolicy, AGENT_IO_SCHEMA_VERSION};
 
-impl AgentCommandEnvelope {
+/// Validate retained admission facts before using them as evidence.
+pub trait AdmissionIntegrity {
+    fn validate_integrity(&self) -> Result<(), AgentOperationError>;
+}
+
+impl AdmissionIntegrity for AgentCommandEnvelope {
     /// Integrity checking is not authorization. Only the authorization service
     /// may select these identity fields before the ledger writes this record.
-    pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {
+    fn validate_integrity(&self) -> Result<(), AgentOperationError> {
         if self.continuation.as_ref().is_some_and(|proof| proof.validate().is_err()
             || self.authorization.grant_revision != Some(proof.binding_generation)
             || !self.authorization.authority_id.starts_with("binding:")
@@ -34,8 +39,8 @@ impl AgentCommandEnvelope {
     }
 }
 
-impl AdmissionReceipt {
-    pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {
+impl AdmissionIntegrity for AdmissionReceipt {
+    fn validate_integrity(&self) -> Result<(), AgentOperationError> {
         self.envelope.validate_integrity()?;
         if self.agent_order == 0
             || crate::seconds_from_rfc3339(&self.admitted_at).is_none()

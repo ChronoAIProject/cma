@@ -3,17 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::AgentId;
+use cma_types::ids::{AgentCommandId, AgentResponseId};
+use cma_types::AgentId;
 
-use super::AgentCommand;
-
-pub use crate::resource_access::{ResourceActor as AgentActor, ResourceOwner as AgentOwner};
-
-pub use cma_conversation_types::sandbox::agent_io::{
-    AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
+use super::{
+    AgentAuthorizationRevision, AgentCommand, AgentCommandSource, AgentSourceKind,
     GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX,
 };
+pub use cma_types::resource_access::{ResourceActor as AgentActor, ResourceOwner as AgentOwner};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,4 +106,29 @@ pub struct AdmissionReceipt {
     pub admitted_at: String,
     pub agent_order: u64,
     pub event_cursor: u64,
+}
+
+impl AgentCommandEnvelope {
+    /// Server provenance takes precedence over user-supplied message metadata.
+    pub fn response_metadata(&self) -> std::collections::BTreeMap<String, String> {
+        if let Some(proof) = &self.continuation {
+            return [
+                ("cma_parent_command_id", proof.parent_command_id.to_string()),
+                (
+                    "cma_parent_response_id",
+                    proof.parent_response_id.to_string(),
+                ),
+                ("cma_parent_fingerprint", proof.parent_fingerprint.clone()),
+                ("cma_artifact_id", proof.artifact_id.clone()),
+                ("cma_command_fingerprint", self.request_fingerprint.clone()),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.into(), value))
+            .collect();
+        }
+        match &self.command {
+            AgentCommand::Message { metadata, .. } => metadata.clone(),
+            _ => Default::default(),
+        }
+    }
 }

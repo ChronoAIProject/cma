@@ -1,6 +1,7 @@
 //! Durable reservation port. A reservation stores input and its response
 //! identity together; it grants no permission to dispatch the runtime input.
 
+use crate::sandbox::agent_io::AdmissionIntegrity as _;
 use cma_sandbox_domain::command_ledger::{replay_decision, ReplayDecision, ReplayIdentity};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use async_trait::async_trait;
 
 use crate::sandbox::agent_io::{

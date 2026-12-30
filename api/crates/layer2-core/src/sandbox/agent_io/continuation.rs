@@ -10,8 +10,18 @@ use cma_sandbox_domain::command_parent::{
 };
 use std::time::{Duration, SystemTime};
 
-impl ExternalEventContinuation {
-    pub fn validate(&self) -> Result<(), CommandLedgerError> {
+/// Check retained continuation provenance against the current ledger records.
+pub trait ExternalEventContinuationPolicy {
+    fn validate(&self) -> Result<(), CommandLedgerError>;
+    fn require_parent(
+        &self,
+        envelope: &AgentCommandEnvelope,
+        receipt: &AdmissionReceipt,
+    ) -> Result<(), CommandLedgerError>;
+}
+
+impl ExternalEventContinuationPolicy for ExternalEventContinuation {
+    fn validate(&self) -> Result<(), CommandLedgerError> {
         if self.parent_command_id.as_str().is_empty()
             || self.parent_response_id.as_str().is_empty()
             || self.parent_fingerprint.len() != 64
@@ -32,7 +42,7 @@ impl ExternalEventContinuation {
         }
         Ok(())
     }
-    pub fn require_parent(
+    fn require_parent(
         &self,
         envelope: &AgentCommandEnvelope,
         receipt: &AdmissionReceipt,
@@ -161,30 +171,5 @@ impl AgentCommandService {
             command: CommandStatusView::from_record(&record),
             metadata: record.receipt.envelope.response_metadata(),
         })
-    }
-}
-
-impl AgentCommandEnvelope {
-    /// Server provenance takes precedence over user-supplied message metadata.
-    pub fn response_metadata(&self) -> std::collections::BTreeMap<String, String> {
-        if let Some(proof) = &self.continuation {
-            return [
-                ("cma_parent_command_id", proof.parent_command_id.to_string()),
-                (
-                    "cma_parent_response_id",
-                    proof.parent_response_id.to_string(),
-                ),
-                ("cma_parent_fingerprint", proof.parent_fingerprint.clone()),
-                ("cma_artifact_id", proof.artifact_id.clone()),
-                ("cma_command_fingerprint", self.request_fingerprint.clone()),
-            ]
-            .into_iter()
-            .map(|(key, value)| (key.into(), value))
-            .collect();
-        }
-        match &self.command {
-            AgentCommand::Message { metadata, .. } => metadata.clone(),
-            _ => Default::default(),
-        }
     }
 }

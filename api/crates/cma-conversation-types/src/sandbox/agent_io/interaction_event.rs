@@ -1,8 +1,4 @@
-use super::AgentCommandEnvelope;
-
-pub use cma_conversation_types::sandbox::agent_io::{
-    external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES,
-};
+use super::{external_event_key, AgentCommandEnvelope};
 
 impl AgentCommandEnvelope {
     /// Permanent event identity is independent of key rotation and admission keys.

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use super::*;
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use layer2_core::sandbox::binding::BindingError;

@@ -5,7 +5,6 @@
 //! remain stable for ordinary commands. Continuation records require a reader
 //! that understands their provenance and retained deferred attempts.
 
-mod admission;
 mod admission_integrity;
 #[cfg(feature = "test-support")]
 pub use super::agent_runtime::reconnect_guard_for_test;
@@ -24,14 +23,12 @@ mod claimed_service;
 #[path = "command_policy.rs"]
 mod command;
 mod continuation;
-mod continuation_record;
 pub(in crate::sandbox) mod continuation_retry;
 pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 mod event;
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;
 pub(in crate::sandbox) mod execution_dispatch;
-mod external_event;
 mod external_event_read;
 pub use external_event_read::ExternalContextObservation;
 #[path = "input_policy.rs"]
@@ -72,7 +69,8 @@ mod worker_store;
 pub use reconcile_pacing::{CommandReconcileHead, MAX_COMMAND_RECONCILE_HEADS};
 pub use worker_discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentCommand};
 
-pub use admission::{
+pub use admission_integrity::AdmissionIntegrity;
+pub use cma_conversation_types::sandbox::agent_io::{
     AdmissionReceipt, AgentActor, AgentAuthorizationRevision, AgentCommandEnvelope,
     AgentCommandSource, AgentOwner, AgentResponseStatus, AgentSourceKind,
     GUILD_LAUNCH_AUTHORITY_PREFIX,
@@ -93,14 +91,14 @@ pub use authorization_audit::{
 pub use binding::bind_command_dispatch;
 pub use capabilities::AgentInterfaceCapabilities;
 pub use command::{AgentCommand, AgentCommandPolicy, AgentInputOrder};
-pub use continuation::CommandSourceGuard;
-pub use continuation_record::ExternalEventContinuation;
+pub use cma_conversation_types::sandbox::agent_io::ExternalEventContinuation;
+pub use continuation::{CommandSourceGuard, ExternalEventContinuationPolicy};
 pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
 };
 pub use evidence::{CertifiedCommandSource, CommandEvidence};
 pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFence};
-pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
+pub use cma_conversation_types::sandbox::agent_io::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput, AgentInputPolicy};
 mod preparation_diagnostics;
 pub(super) use preparation_diagnostics::InterruptTiming;
