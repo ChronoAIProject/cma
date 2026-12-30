@@ -6,11 +6,17 @@ use vstd::prelude::*;
 verus! {
     pub fn linked_desktop_identity(expected: &str, parent: Option<&str>, session: Option<&str>) {
         let actual = desktop_lease_identity(expected, parent, session);
-        let accepted = desktop_lease_identity("sandbox", Some("sandbox"), Some("desktop"));
-        let wrong_parent = desktop_lease_identity("sandbox", Some("foreign"), Some("desktop"));
+        let accepted = desktop_lease_identity("sandbox", Some("sandbox"), Some("x"));
+        let wrong_parent = desktop_lease_identity("sandbox", Some("foreign"), Some("x"));
         let blank = desktop_lease_identity("sandbox", Some("sandbox"), Some(""));
         proof {
-            reveal_strlit("desktop");
+            reveal_strlit("x");
+            assert("x"@ =~= seq!['x']);
+            assert(vstd::utf8::encode_utf8(seq!['x']).len() == 1) by (compute);
+            assert(!'x'.is_whitespace());
+            assert(exists|i: int| 0 <= i < "x"@.len() && !(#[trigger] "x"@[i]).is_whitespace()) by {
+                assert(!"x"@[0].is_whitespace());
+            }
             reveal_strlit("sandbox");
             reveal_strlit("foreign");
             reveal_strlit("");

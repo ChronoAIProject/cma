@@ -66,7 +66,6 @@ pub fn document_is_fast_ineligible(
     };
     fast_ineligible(
         request.sandbox_id.as_str(),
-        request.expected_policy_revision,
         request.cause.honours_keep_alive(),
         PauseSnapshot {
             sandbox_id: sandbox.id.as_str(),

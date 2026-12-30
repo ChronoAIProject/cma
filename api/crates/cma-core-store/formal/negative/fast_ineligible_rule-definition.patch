@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/inactivity_precheck/rules_spec.rs
 +++ b/src/sandbox_storage/inactivity_precheck/rules_spec.rs
-@@ -15,3 +15,3 @@
-         refuse == ((revision is None) && row.sandbox_id@ == requested@
--            && (keep_alive || ((row.status is Other) && valid_maintenance)))
-+            && ((row.status is Other) && valid_maintenance || keep_alive || (row.status is Active && honours_keep_alive && row.always_on == Some(false))))
-     }
+@@ -14,3 +14,3 @@
+             && row.always_on == Some(true);
+-        refuse == (row.sandbox_id@ == requested@
++        refuse ==> (row.sandbox_id@ == requested@
+             && (keep_alive || ((row.status is Other) && valid_maintenance)))

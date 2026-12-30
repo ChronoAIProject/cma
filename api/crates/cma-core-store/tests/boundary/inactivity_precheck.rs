@@ -18,26 +18,10 @@ fn distinguishes_keep_alive_from_other_maintenance_evidence() {
         last_seq: None,
         desktop_fence: DesktopFence::Other,
     };
-    assert!(fast_ineligible("retained", None, true, active(Some(true))));
-    assert!(!fast_ineligible(
-        "retained",
-        None,
-        true,
-        active(Some(false))
-    ));
-    assert!(!fast_ineligible(
-        "retained",
-        None,
-        false,
-        active(Some(true))
-    ));
-    assert!(!fast_ineligible(
-        "retained",
-        Some(4),
-        true,
-        active(Some(true))
-    ));
-    assert!(!fast_ineligible("another", None, true, active(Some(true))));
+    assert!(fast_ineligible("retained", true, active(Some(true))));
+    assert!(!fast_ineligible("retained", true, active(Some(false))));
+    assert!(!fast_ineligible("retained", false, active(Some(true))));
+    assert!(!fast_ineligible("another", true, active(Some(true))));
 
     let other = |last_seq, desktop_fence| PauseSnapshot {
         sandbox_id: "retained",
@@ -48,25 +32,21 @@ fn distinguishes_keep_alive_from_other_maintenance_evidence() {
     };
     assert!(fast_ineligible(
         "retained",
-        None,
         false,
         other(Some(0), DesktopFence::Integer(0))
     ));
     assert!(!fast_ineligible(
         "retained",
-        None,
         false,
         other(Some(0), DesktopFence::Integer(-1))
     ));
     assert!(!fast_ineligible(
         "retained",
-        None,
         false,
         other(Some(-1), DesktopFence::Absent)
     ));
     assert!(!fast_ineligible(
         "retained",
-        None,
         false,
         other(None, DesktopFence::Absent)
     ));

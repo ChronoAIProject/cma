@@ -12,32 +12,32 @@ verus! {
     }
 
     pub fn linked_fast_ineligible(
-        requested: &str, revision: Option<u64>, honours: bool, row: PauseSnapshot,
+        requested: &str, honours: bool, row: PauseSnapshot,
     ) {
         let selected = row.sandbox_id;
-        let accepted = fast_ineligible(requested, revision, honours, row);
-        let keep_alive = fast_ineligible("sandbox", None, true, PauseSnapshot {
+        let accepted = fast_ineligible(requested, honours, row);
+        let keep_alive = fast_ineligible("sandbox", true, PauseSnapshot {
             sandbox_id: "sandbox", status: PauseStatus::Active, always_on: Some(true),
             last_seq: None, desktop_fence: DesktopFence::Other,
         });
-        let no_keep_alive = fast_ineligible("sandbox", None, false, PauseSnapshot {
+        let no_keep_alive = fast_ineligible("sandbox", false, PauseSnapshot {
             sandbox_id: "sandbox", status: PauseStatus::Active, always_on: Some(true),
             last_seq: Some(1), desktop_fence: DesktopFence::Absent,
         });
-        let opt_out = fast_ineligible("sandbox", None, true, PauseSnapshot {
+        let opt_out = fast_ineligible("sandbox", true, PauseSnapshot {
             sandbox_id: "sandbox", status: PauseStatus::Active, always_on: Some(false),
             last_seq: Some(1), desktop_fence: DesktopFence::Absent,
         });
-        let paused = fast_ineligible("sandbox", None, false, PauseSnapshot {
+        let paused = fast_ineligible("sandbox", false, PauseSnapshot {
             sandbox_id: "sandbox", status: PauseStatus::Other, always_on: None,
             last_seq: Some(0), desktop_fence: DesktopFence::Integer(0),
         });
-        let corrupt = fast_ineligible("sandbox", None, false, PauseSnapshot {
+        let corrupt = fast_ineligible("sandbox", false, PauseSnapshot {
             sandbox_id: "sandbox", status: PauseStatus::Other, always_on: None,
             last_seq: Some(0), desktop_fence: DesktopFence::Integer(-1),
         });
         let ghost exact_result =
-            (accepted ==> (revision is None) && selected@ == requested@)
+            (accepted ==> selected@ == requested@)
             && keep_alive && !no_keep_alive && !opt_out && paused && !corrupt;
         assert(exact_result); // checks fast_ineligible_rule with inactivity_precheck_client::linked_fast_ineligible in inactivity_precheck::distinguishes_keep_alive_from_other_maintenance_evidence
     }

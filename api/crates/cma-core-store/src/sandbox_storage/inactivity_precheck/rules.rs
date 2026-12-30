@@ -35,14 +35,9 @@ pub fn unpinned_pause(revision: Option<u64>) -> bool {
 }
 
 /// Only the requested Sandbox can conclusively refuse an unpinned pause.
-#[cfg_attr(verus_keep_ghost, verus_spec(refuse => ensures fast_ineligible_rule(requested, revision, honours_keep_alive, row, refuse)))]
-pub fn fast_ineligible(
-    requested: &str,
-    revision: Option<u64>,
-    honours_keep_alive: bool,
-    row: PauseSnapshot<'_>,
-) -> bool {
-    if !unpinned_pause(revision) || row.sandbox_id != requested {
+#[cfg_attr(verus_keep_ghost, verus_spec(refuse => ensures fast_ineligible_rule(requested, honours_keep_alive, row, refuse)))]
+pub fn fast_ineligible(requested: &str, honours_keep_alive: bool, row: PauseSnapshot<'_>) -> bool {
+    if row.sandbox_id != requested {
         return false;
     }
     match row.status {
