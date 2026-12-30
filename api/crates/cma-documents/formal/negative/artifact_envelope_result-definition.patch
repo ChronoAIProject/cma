@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_envelope_spec.rs
++++ b/src/agent_artifact_envelope_spec.rs
+@@ -9,3 +9,3 @@
+         Ok(()) => !required.contains(false),
+-        Err(error) => error == DocumentError::Corrupt && required.contains(false),
++        Err(error) => error == DocumentError::Corrupt,
+     }

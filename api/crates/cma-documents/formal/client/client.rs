@@ -2705,4 +2705,15 @@ pub fn check_artifact_publication_commit(state: crate::rules::CommitState, stage
     assert(committed == Ok(Some(7)) && retry == Ok(None)
         && unknown == Err(DocumentError::Unavailable) && failed == Err(DocumentError::Unavailable)); // checks artifact_publication_commit_result with check_artifact_publication_commit in artifact_publication_refuses_uncertain_commits
 }
+
+pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::ArtifactEnvelopeAgreement) {
+    use crate::agent_artifact_envelope::{validate_artifact_envelope, ArtifactEnvelopeAgreement};
+    let result = validate_artifact_envelope(observed);
+    let all = observed.artifact_id && observed.agent_id && observed.binding && observed.schema_version;
+    assert((result == Ok(())) == all && (result == Err(DocumentError::Corrupt)) == !all); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
+    let exact = ArtifactEnvelopeAgreement { artifact_id: true, agent_id: true, binding: true, schema_version: true };
+    let accepted = validate_artifact_envelope(exact);
+    let missing_version = validate_artifact_envelope(ArtifactEnvelopeAgreement { schema_version: false, ..exact });
+    assert(accepted == Ok(()) && missing_version == Err(DocumentError::Corrupt)); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
+}
 }

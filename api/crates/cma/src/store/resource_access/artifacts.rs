@@ -1,5 +1,8 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_documents::agent_artifact_admission::has_artifact_capacity;
+use cma_documents::agent_artifact_envelope::{
+    validate_artifact_envelope, ArtifactEnvelopeAgreement,
+};
 use cma_documents::agent_artifact_transaction::{
     finish_artifact_publication, retry_artifact_publication_body,
 };
@@ -18,8 +21,6 @@ use super::super::sandbox_mongo::{
     start_transaction, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::{fence_lineage, snapshot};
-
-mod envelope;
 
 enum ArtifactStoreFailure {
     Access(ResourceAccessError),
@@ -225,6 +226,7 @@ fn indexed_fields(
     Ok(fields)
 }
 
+// formal: blocked — BSON Document::get and Bson equality supply the four field observations. Documents decides whether the indexed envelope agrees.
 fn validate_indexed_envelope(
     stored: &Document,
     expected: &Document,
@@ -234,7 +236,7 @@ fn validate_indexed_envelope(
             .get(field)
             .is_some_and(|value| stored.get(field) == Some(value))
     };
-    envelope::validate_artifact_envelope(envelope::ArtifactEnvelopeAgreement {
+    validate_artifact_envelope(ArtifactEnvelopeAgreement {
         artifact_id: agrees("_id"),
         agent_id: agrees("agent_id"),
         binding: agrees("binding"),
