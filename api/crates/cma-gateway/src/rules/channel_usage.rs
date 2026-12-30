@@ -72,6 +72,7 @@ pub enum EventBinding<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct EventIndex<'a> {
     pub id: &'a str,
     pub agent: &'a str,
