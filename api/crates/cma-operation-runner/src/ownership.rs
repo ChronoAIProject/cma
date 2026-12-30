@@ -874,3 +874,23 @@ pub fn retirement_completion<Settlement: Copy>(
     };
     RetirementCompletion { slot, settlement }
 }
+
+/// Compute receipt cadence before the caller caps the wake at lease expiry.
+// Rule — Keep the retry reserve free when choosing the next heartbeat, bounded
+// by the minimum retry spacing and the normal heartbeat interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires minimum_ns <= normal_ns, ensures heartbeat_wake_result(remaining_ns, reserve_ns, minimum_ns, normal_ns, result)))]
+pub fn heartbeat_wake_interval_ns(
+    remaining_ns: u128,
+    reserve_ns: u64,
+    minimum_ns: u64,
+    normal_ns: u64,
+) -> u64 {
+    let reserve = reserve_ns as u128;
+    if remaining_ns <= reserve + minimum_ns as u128 {
+        minimum_ns
+    } else if remaining_ns >= reserve + normal_ns as u128 {
+        normal_ns
+    } else {
+        (remaining_ns - reserve) as u64
+    }
+}

@@ -1,6 +1,7 @@
 use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use cma_operation_runner::ownership::{
-    heartbeat_episode_start, heartbeat_write_window, HeartbeatEpisodeStart, HeartbeatWriteWindow,
+    heartbeat_episode_start, heartbeat_wake_interval_ns, heartbeat_write_window,
+    HeartbeatEpisodeStart, HeartbeatWriteWindow,
 };
 use std::time::Duration;
 use tokio::time::Instant;
@@ -142,18 +143,18 @@ impl RetryState {
         Ok(self.episode.as_mut().unwrap())
     }
 
+    // formal: blocked — Convert the Tokio span into a bounded wake interval and apply the original absolute deadline. | confirmed_short_lease_preserves_retry_room_without_hot_looping
     pub(super) fn confirmed(&mut self, started: Instant, until: Instant) {
         self.episode = None;
         // A short receipt must not spend the batch's reserved retry window
         // waiting for the next normal tick. Bound the rate of short renewals.
-        let interval = until
-            .saturating_duration_since(started)
-            .saturating_sub(HEARTBEAT_RETRY_BUDGET)
-            .clamp(
-                FIRST_RETRY_SPACING,
-                Duration::from_millis(HEARTBEAT_INTERVAL_MS),
-            );
-        self.next_at = (started + interval).min(until);
+        let interval = heartbeat_wake_interval_ns(
+            until.saturating_duration_since(started).as_nanos(),
+            HEARTBEAT_RETRY_BUDGET.as_nanos() as u64,
+            FIRST_RETRY_SPACING.as_nanos() as u64,
+            Duration::from_millis(HEARTBEAT_INTERVAL_MS).as_nanos() as u64,
+        );
+        self.next_at = (started + Duration::from_nanos(interval)).min(until);
     }
 }
 

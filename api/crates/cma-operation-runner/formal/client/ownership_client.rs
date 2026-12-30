@@ -466,4 +466,22 @@ pub fn check_retirement_completion(settlement: u64, pending: Option<bool>) {
     assert(plan.slot is ClearPacingAndRemove <==> pending == Some(false));
 }
 
+pub fn check_heartbeat_wake(remaining: u128, reserve: u64, minimum: u64, normal: u64)
+    requires minimum <= normal
+{
+    let short = heartbeat_wake_interval_ns(1000, 1250, 250, 3000);
+    assert(short == 250); // checks heartbeat_wake_result with check_heartbeat_wake in ownership::heartbeat_wake_keeps_the_reserved_retry_window
+    let within = heartbeat_wake_interval_ns(1501, 1250, 250, 3000);
+    assert(within == 251);
+    let long = heartbeat_wake_interval_ns(99999, 1250, 250, 3000);
+    assert(long == 3000);
+    let interval = heartbeat_wake_interval_ns(remaining, reserve, minimum, normal);
+    assert(minimum <= interval <= normal);
+    let ghost spare = (remaining as int) - reserve as int;
+    assert(spare <= minimum as int ==> interval == minimum);
+    assert(spare >= normal as int ==> interval == normal);
+    assert((minimum as int) <= spare <= normal as int ==>
+        interval as int + reserve as int == remaining as int);
+}
+
 }

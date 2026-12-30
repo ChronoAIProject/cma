@@ -318,4 +318,15 @@ pub open spec fn retirement_completion_result<Settlement>(
     &&& (result.slot is ClearPacingAndRemove <==> pending_in_exact_slot == Some(false))
 }
 
+pub open spec fn heartbeat_wake_result(
+    remaining_ns: u128, reserve_ns: u64, minimum_ns: u64, normal_ns: u64,
+    interval_ns: u64,
+) -> bool {
+    let spare = (remaining_ns as int) - reserve_ns as int;
+    &&& minimum_ns <= interval_ns <= normal_ns
+    &&& (spare <= minimum_ns as int ==> interval_ns == minimum_ns)
+    &&& (spare >= normal_ns as int ==> interval_ns == normal_ns)
+    &&& ((minimum_ns as int) <= spare <= normal_ns as int ==> interval_ns as int == spare)
+}
+
 }

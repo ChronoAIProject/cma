@@ -423,6 +423,7 @@ items = [
     "ownership::cleanup_history_action",
     "ownership::cleanup_replacement_clears",
     "ownership::heartbeat_episode_start",
+    "ownership::heartbeat_wake_interval_ns",
     "ownership::heartbeat_write_window",
     "ownership::lifecycle_confirmation_valid",
     "ownership::lifecycle_renewal_due",

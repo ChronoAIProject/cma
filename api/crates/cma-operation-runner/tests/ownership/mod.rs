@@ -805,3 +805,27 @@ fn retirement_completion_keeps_pending_acquisitions() {
         );
     }
 }
+
+#[test]
+fn heartbeat_wake_keeps_the_reserved_retry_window() {
+    use cma_operation_runner::ownership::heartbeat_wake_interval_ns;
+    for (remaining, expected) in [
+        (0, 250_000_000),
+        (1_000_000_000, 250_000_000),
+        (1_500_000_000, 250_000_000),
+        (1_500_000_001, 250_000_001),
+        (3_600_000_000, 2_350_000_000),
+        (15_000_000_000, 3_000_000_000),
+        (u128::MAX, 3_000_000_000),
+    ] {
+        assert_eq!(
+            heartbeat_wake_interval_ns(remaining, 1_250_000_000, 250_000_000, 3_000_000_000),
+            expected
+        );
+    }
+    assert_eq!(heartbeat_wake_interval_ns(0, u64::MAX, 8, 8), 8);
+    assert_eq!(
+        heartbeat_wake_interval_ns(u128::MAX, 0, 0, u64::MAX),
+        u64::MAX
+    );
+}
