@@ -183,9 +183,12 @@ async fn publication_write_checks_schema_before_revision_and_preserves_refusals(
     let row = doc! { "document_schema_version": 7_i64, "last_revision": 1_i32 };
     let mut wrong_integer_type = RecordingPort::new(Ok(Some(row)), None);
     let refused = execute(&mut wrong_integer_type, 1, false).await;
-    assert!(
-        matches!(refused, Err(PublishError::Domain(ProfileStoreError::Corrupt(detail)))
-        if detail == "BSON error. Kind: An error occurred when attempting to access a document value: expected type Int64, got type Int32.")
+    let Err(PublishError::Domain(ProfileStoreError::Corrupt(detail))) = refused else {
+        panic!("expected a corrupt revision, got {refused:?}");
+    };
+    assert_eq!(
+        detail,
+        "BSON error at key \"last_revision\". Kind: An error occurred when attempting to access a document value: expected type Int64, got type Int32."
     );
     assert_eq!(wrong_integer_type.calls, [expected_update(1, false)]);
 
