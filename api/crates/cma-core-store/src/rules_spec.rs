@@ -95,7 +95,7 @@ verus! {
     }
 
     pub open spec fn archive_request_rule(facts: ArchiveRequestFacts<'_>, result: Result<(), ()>) -> bool {
-        let bound_request = facts.format == 1 && facts.canonical_operation && !facts.nil_operation
+        let bound_request = facts.format == 1 && facts.operation@ == facts.canonical_operation@ && !facts.nil_operation
             && facts.expected_revision > 0 && facts.epoch > 0;
         let identities = archive_identity_rule(facts.sandbox@, true) && archive_identity_rule(facts.home@, true);
         let authority = lower_hex_rule(facts.source@, true) && lower_hex_rule(facts.intent@, true)

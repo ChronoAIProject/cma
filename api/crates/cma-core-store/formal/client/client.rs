@@ -212,7 +212,11 @@ verus! {
                 zero_seed_has_zero_jitter(first, 5);
             }
             if 80 <= capped && capped - 80 < 32
-                && (forall |i: u64| i < 5 ==> #[trigger] bit_at((capped - 80) as u64, i) == 0) {
+                && (forall |i: u64| i < 5 ==> #[trigger] bit_at((capped - 80) as u64, i)
+                    == bit_at(0, rotated_source(7, i))) {
+                assert forall |i: u64| i < 5 implies #[trigger] bit_at((capped - 80) as u64, i) == 0 by {
+                    assert(bit_at(0, rotated_source(7, i)) == 0) by(bit_vector);
+                }
                 zero_seed_has_zero_jitter(capped, 80);
             }
         }
@@ -367,20 +371,34 @@ verus! {
     }
 
     pub fn archive_request_rejects_identity_controls_and_root_overflow() {
-        let full_identity = [b'x'; 512];
-        let longest_identity = archive_identity(&full_identity);
-        let control_identity = archive_identity(&[b'x', 194, 159]);
+        let full_identity: &[u8] = &[b'x'; 512];
+        let c1_control: &[u8] = &[b'x', 194, 159];
+        proof {
+            assert forall |i: int| 0 <= i < 512
+                implies !#[trigger] archive_control_at(full_identity@, i) by {
+                assert(full_identity@[i] == b'x');
+            }
+            assert(archive_control_at(c1_control@, 1));
+        }
+        let longest_identity = archive_identity(full_identity);
+        let control_identity = archive_identity(c1_control);
         assert(longest_identity && !control_identity); // checks archive_identity_rule as archive-identity with archive_request_rejects_identity_controls_and_root_overflow in archive_request_binds_its_operation_and_exclusion_authority
         let unrelated_multibyte = archive_identity(&[195, 159]);
         assert(unrelated_multibyte);
         let digest = [b'a'; 64];
         let facts = ArchiveRequestFacts {
-            format: 1, nil_operation: false, canonical_operation: true, expected_revision: 1,
+            format: 1, nil_operation: false, operation: "op", canonical_operation: "op", expected_revision: 1,
             epoch: 1, sandbox: &[b's'], home: &[b'h'], source: &digest, intent: &digest,
             cohort: &digest, exclusion: &digest, roots: 3, absolute_exclusion: true,
         };
         let exact = archive_request(facts);
         assert(exact == Ok(()));
+        proof {
+            reveal_strlit("op");
+            reveal_strlit("alias");
+        }
+        let aliased_op = archive_request(ArchiveRequestFacts { operation: "alias", ..facts });
+        assert(aliased_op == Err(()));
         let too_many_roots = archive_request(ArchiveRequestFacts { roots: 17, ..facts });
         assert(too_many_roots == Err(())); // checks archive_request_rule as archive-request with archive_request_rejects_identity_controls_and_root_overflow in archive_request_binds_its_operation_and_exclusion_authority
         let roles = ArchiveRoots { home: true, state: true, transfer: true, attachments: false };
@@ -423,14 +441,18 @@ verus! {
     }
 
     pub fn log_leaf_compares_the_addressed_bytes() {
-        let leaves = [0x42u8; 64];
-        let expected = [0x42u8; 32];
-        let other = [0x43u8; 32];
-        let matching = check_leaf_bytes(&leaves, 1, &expected);
+        let leaves: &[u8] = &[0x42u8; 64];
+        let expected: &[u8] = &[0x42u8; 32];
+        let other: &[u8] = &[0x43u8; 32];
+        proof {
+            assert(other@[0] == 0x43);
+            assert(leaves@[32] == 0x42);
+        }
+        let matching = check_leaf_bytes(leaves, 1, expected);
         assert(matching == Ok(()));
-        let different = check_leaf_bytes(&leaves, 1, &other);
+        let different = check_leaf_bytes(leaves, 1, other);
         assert(different == Err(())); // checks leaf_bytes_rule as leaf-bytes with log_leaf_compares_the_addressed_bytes in retained_decisions::sealed_agent_leaf_compares_the_addressed_thirty_two_bytes
-        let missing = check_leaf_bytes(&leaves, 2, &expected);
+        let missing = check_leaf_bytes(leaves, 2, expected);
         assert(missing == Err(()));
     }
 

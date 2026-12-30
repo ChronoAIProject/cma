@@ -18,9 +18,9 @@ use layer2_core::{
         agent_io::CommandClaim,
         lifecycle::SandboxStatus,
         store::{AgentConversationMutation, SandboxStoreError},
-        Agent, AgentLogKind, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
-        FirstMessageRecord, QueuedAgentMessage, Sandbox, SandboxCredentialState, SandboxLimits,
-        SandboxOrigin, SandboxSignInState, SandboxWorkState,
+        Agent, AgentLogKind, AgentOperationIntent, AgentOperationRecord, AgentOrigin, AgentStatus,
+        AgentWorkState, ConversationState, FirstMessageRecord, QueuedAgentMessage, Sandbox,
+        SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState, SandboxWorkState,
     },
 };
 use mongodb::bson::{doc, Bson, Document};
@@ -248,6 +248,53 @@ fn cleanup_admits_retained_work_and_refuses_new_input() {
     ));
     mutation.agent.conversation.first_message = None;
 
+    let pending = AgentOperationRecord::new(
+        3,
+        4,
+        7,
+        AgentOperationIntent::send_message("new operation"),
+        NOW.into(),
+    )
+    .unwrap();
+    mutation.agent.conversation.operation = Some(pending.clone());
+    assert!(matches!(
+        cleanup_admission::require(&closed, &current, &mutation),
+        Err(SandboxStoreError::Conflict)
+    ));
+    current.conversation.operation = Some(pending);
+    assert!(cleanup_admission::require(&closed, &current, &mutation).is_ok());
+
+    current.conversation.active_turn = Some(7);
+    mutation.agent.conversation.active_turn = Some(9);
+    mutation.agent_logs.push(AgentLogKind::OwnerMessage {
+        content: "continuation".into(),
+    });
+    mutation.agent.conversation.operation = Some(
+        AgentOperationRecord::new(
+            4,
+            4,
+            9,
+            AgentOperationIntent::steer("continuation"),
+            NOW.into(),
+        )
+        .unwrap(),
+    );
+    assert!(matches!(
+        cleanup_admission::require(&closed, &current, &mutation),
+        Err(SandboxStoreError::Conflict)
+    ));
+    mutation
+        .agent
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .turn_sequence = 7;
+    assert!(cleanup_admission::require(&closed, &current, &mutation).is_ok());
+
+    mutation.agent.conversation.operation = None;
+    current.conversation.operation = None;
+    mutation.agent_logs.clear();
     mutation.agent_logs.push(AgentLogKind::TurnStarted {
         turn_sequence: 2,
         model: None,

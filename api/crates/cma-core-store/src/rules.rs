@@ -554,7 +554,8 @@ pub fn archive_roots_complete(roles: ArchiveRoots) -> bool {
 pub struct ArchiveRequestFacts<'a> {
     pub format: u32,
     pub nil_operation: bool,
-    pub canonical_operation: bool,
+    pub operation: &'a str,
+    pub canonical_operation: &'a str,
     pub expected_revision: u64,
     pub epoch: u64,
     pub sandbox: &'a [u8],
@@ -571,7 +572,7 @@ pub struct ArchiveRequestFacts<'a> {
 pub fn archive_request(facts: ArchiveRequestFacts<'_>) -> Result<(), ()> {
     if facts.format != 1
         || facts.nil_operation
-        || !facts.canonical_operation
+        || facts.operation != facts.canonical_operation
         || facts.expected_revision == 0
         || facts.epoch == 0
         || !archive_identity(facts.sandbox)
@@ -612,6 +613,11 @@ pub fn archive_identity(bytes: &[u8]) -> bool {
                 && 128 <= bytes[index + 1]
                 && bytes[index + 1] <= 159
         {
+            proof! {
+                assert(archive_control_at(bytes@, index as int));
+                assert(exists |i: int| 0 <= i < bytes.len()
+                    && #[trigger] archive_control_at(bytes@, i));
+            }
             return false;
         }
         index += 1;

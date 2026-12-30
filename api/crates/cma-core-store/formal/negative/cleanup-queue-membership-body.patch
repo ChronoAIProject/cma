@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -831,3 +831,3 @@
+@@ -836,3 +836,3 @@
      }
 -    true
 +    previous.is_empty()

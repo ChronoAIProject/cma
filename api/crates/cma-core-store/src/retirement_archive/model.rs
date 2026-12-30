@@ -39,10 +39,12 @@ impl Request {
     // formal: core — Bind the archive request and require the pinned root set. | UUID and path boundary | Observe the canonical UUID and path components with the platform libraries. | rules::archive_request
     pub fn validate(&self) -> Result<()> {
         let id = uuid::Uuid::parse_str(&self.operation_id).map_err(|_| REFUSED)?;
+        let canonical_operation = id.to_string();
         archive_request(ArchiveRequestFacts {
             format: self.format,
             nil_operation: id.is_nil(),
-            canonical_operation: id.to_string() == self.operation_id,
+            operation: &self.operation_id,
+            canonical_operation: &canonical_operation,
             expected_revision: self.expected_revision,
             epoch: self.epoch,
             sandbox: self.sandbox_id.as_bytes(),
