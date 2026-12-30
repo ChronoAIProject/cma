@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -395,5 +395,4 @@
+     &&& (result == Ok(permit)) <==> (wait is None)
+-    &&& (wait is Some ==> result == Err(Refusal::Limited(wait->Some_0)))
+-}
+-
+-}
++}
++
++}

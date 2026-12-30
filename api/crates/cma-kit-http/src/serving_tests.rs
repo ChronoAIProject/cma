@@ -222,5 +222,14 @@ fn only_transient_connection_errors_skip_backoff() {
     ] {
         assert!(connection_error(&Error::from(retry)));
     }
-    assert!(!connection_error(&Error::from(ErrorKind::Other)));
+    for backoff in [
+        ErrorKind::Other,
+        ErrorKind::BrokenPipe,
+        ErrorKind::Interrupted,
+        ErrorKind::PermissionDenied,
+        ErrorKind::TimedOut,
+        ErrorKind::WouldBlock,
+    ] {
+        assert!(!connection_error(&Error::from(backoff)));
+    }
 }
