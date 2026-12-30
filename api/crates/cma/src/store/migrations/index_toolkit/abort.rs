@@ -1,6 +1,7 @@
 //! Exact-target abort with a durable barrier until its destructive effect settles.
 use super::super::{index_inventory, ledger, Result};
 use super::{catalog::Query, open_database};
+use cma_kit_mongo::index_abort;
 use mongodb::{bson::doc, Client, Database};
 use serde_json::{json, Value};
 
@@ -61,12 +62,7 @@ pub(super) async fn execute_inner(
     pause(hooks.pending.take()).await;
     let inventory =
         index_inventory::strict_pending(&database, query.collection, &query.index).await;
-    let refusal = match inventory {
-        Ok(pending) if pending.is_empty() => None,
-        Ok(_) => Some("abort target is not visible; reconcile server build state"),
-        Err(reason) => Some(reason),
-    };
-    if let Some(reason) = refusal {
+    if let Err(reason) = index_abort::require_visible(inventory.map(|pending| pending.len())) {
         ledger.settle_abort(&lease, false, reason).await?;
         return Err(reason);
     }
@@ -86,18 +82,12 @@ pub(super) async fn execute_inner(
         .run_command(drop_command(query)?)
         .await
         .map_err(|_| "index drop outcome uncertain; destructive barrier retained for reviewed forward recovery")?;
-    if response.contains_key("writeConcernError") {
-        return Err("index drop acknowledgement uncertain; destructive barrier retained for reviewed forward recovery");
-    }
+    index_abort::require_acknowledged(response.contains_key("writeConcernError"))?;
     #[cfg(test)]
     pause(hooks.acknowledged.take()).await;
     let pending =
         index_inventory::strict_pending(&database, query.collection, &query.index).await?;
-    if pending.len() != 1 {
-        return Err(
-            "index remains after drop; destructive barrier retained for server reconciliation",
-        );
-    }
+    index_abort::require_absent(pending.len())?;
     // This future has no remaining send/retry path. Settlement and its failed
     // build receipt commit together; an expired lease alone cannot release it.
     ledger
@@ -132,20 +122,15 @@ async fn pause(checkpoint: Option<Checkpoint>) {
 }
 
 fn previous_attempt(status: &Value, image: &str, fence: i64) -> Result<()> {
-    if status["completed"] != false {
-        return Err("completed manifest requires reviewed forward recovery");
-    }
     let previous = status["recent_attempts"]
         .as_array()
         .and_then(|attempts| attempts.first())
-        .ok_or("abort requires an existing build attempt")?;
-    if previous["image"].as_str() != Some(image)
-        || previous["fence"].as_i64() != Some(fence)
-        || !matches!(previous["outcome"].as_str(), Some("running" | "failed"))
-    {
-        return Err("abort attempt identity does not match");
-    }
-    Ok(())
+        .map(|row| index_abort::PreviousAttempt {
+            image: row["image"].as_str(),
+            fence: row["fence"].as_i64(),
+            outcome: row["outcome"].as_str(),
+        });
+    index_abort::require_predecessor(status["completed"].as_bool(), previous, image, fence)
 }
 
 pub(super) fn drop_command(query: &Query) -> Result<mongodb::bson::Document> {
@@ -168,6 +153,26 @@ mod tests {
         let mut completed = status.clone();
         completed["completed"] = true.into();
         assert!(previous_attempt(&completed, "image", 8).is_err());
+        assert_eq!(
+            previous_attempt(&json!({"recent_attempts": []}), "image", 8),
+            Err("completed manifest requires reviewed forward recovery")
+        );
+        assert_eq!(
+            previous_attempt(
+                &json!({"completed": false, "recent_attempts": []}),
+                "image",
+                8
+            ),
+            Err("abort requires an existing build attempt")
+        );
+        let stale_then_current = json!({"completed":false,"recent_attempts":[
+            {"fence":7,"image":"image","outcome":"failed"},
+            {"fence":8,"image":"image","outcome":"failed"}
+        ]});
+        assert_eq!(
+            previous_attempt(&stale_then_current, "image", 8),
+            Err("abort attempt identity does not match")
+        );
         let command = drop_command(&super::super::catalog::activity()).unwrap();
         assert_eq!(
             command.get_str("index").unwrap(),

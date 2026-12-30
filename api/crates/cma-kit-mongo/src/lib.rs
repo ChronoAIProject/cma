@@ -8,6 +8,7 @@ pub mod client_options;
 pub mod diagnostics;
 mod durability;
 pub mod explain_plan;
+pub mod index_abort;
 pub mod index_build;
 pub mod index_inventory;
 pub mod integer;

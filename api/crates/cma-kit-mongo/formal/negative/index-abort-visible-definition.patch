@@ -1,0 +1,9 @@
+--- a/src/index_abort_spec.rs
++++ b/src/index_abort_spec.rs
+@@ -36,3 +36,3 @@
+-        Err("abort target is not visible; reconcile server build state")
+-    }
+-}
++        Err("abort target is not visible; reconcile server build state")
++    } || (pending == Ok(1usize) && result == Ok(()))
++}

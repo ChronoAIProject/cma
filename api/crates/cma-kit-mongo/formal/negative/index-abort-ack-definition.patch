@@ -1,0 +1,13 @@
+--- a/src/index_abort_spec.rs
++++ b/src/index_abort_spec.rs
+@@ -41,5 +41,5 @@
+-    result == if concern_error {
+-        Err("index drop acknowledgement uncertain; destructive barrier retained for reviewed forward recovery")
+-    } else {
+-        Ok(())
+-    }
++    if concern_error {
++        result is Err
++    } else {
++        result == Ok(())
++    }

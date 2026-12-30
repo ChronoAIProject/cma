@@ -1,0 +1,13 @@
+--- a/src/index_abort_spec.rs
++++ b/src/index_abort_spec.rs
+@@ -49,5 +49,5 @@
+-    result == if pending == 1 {
+-        Ok(())
+-    } else {
+-        Err("index remains after drop; destructive barrier retained for server reconciliation")
+-    }
++    if pending == 1 {
++        result == Ok(())
++    } else {
++        result is Err
++    }
