@@ -59,6 +59,39 @@ async fn membership_counts_implicit_expiry_and_reconfirmation() {
     assert_eq!(updates.borrow().counters(), (4, 4));
 }
 
+#[tokio::test(start_paused = true)]
+async fn membership_watch_counts_expired_reconfirmation_with_the_same_members() {
+    let local = member("local", 1000);
+    let coordinator = OwnershipCoordinator::prepare(
+        Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
+        local.clone(),
+    );
+    let updates = coordinator.subscribe_membership();
+    let sample = sample(vec![local]);
+    let started = Instant::now();
+    coordinator
+        .publish_membership(started, &sample, started + Duration::from_millis(30))
+        .unwrap();
+    assert_eq!(updates.borrow().counters(), (1, 1));
+
+    tokio::time::advance(Duration::from_millis(30)).await;
+    let now = Instant::now();
+    coordinator
+        .publish_membership(now, &sample, now + Duration::from_millis(30))
+        .unwrap();
+    assert_eq!(updates.borrow().counters(), (2, 3));
+    assert!(matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)));
+
+    for expected in [(3, 4), (4, 4)] {
+        coordinator.publish_membership(now, &sample, now).unwrap();
+        assert!(matches!(
+            *updates.borrow(),
+            MembershipUpdate::Unavailable { .. }
+        ));
+        assert_eq!(updates.borrow().counters(), expected);
+    }
+}
+
 #[tokio::test]
 async fn membership_refresh_requests_are_coalesced() {
     let coordinator = OwnershipCoordinator::prepare(
