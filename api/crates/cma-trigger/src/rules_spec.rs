@@ -1,4 +1,4 @@
-use vstd::prelude::{proof, proof_decl, verus};
+use vstd::prelude::{proof, proof_decl, verus as nyxid_proofs};
 verus! {
 
 broadcast use {vstd::bits::lemma_u64_shl_is_mul, vstd::bits::lemma_u64_pow2_no_overflow};

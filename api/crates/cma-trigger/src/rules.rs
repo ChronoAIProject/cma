@@ -2099,14 +2099,14 @@ mod proof_annotations {
     }
     // Only ghost proof declarations use this item macro in the ordinary build.
     #[allow(unused_macros)]
-    macro_rules! verus {
+    macro_rules! nyxid_proofs {
         ($($tokens:tt)*) => {};
     }
     #[allow(unused_macros)]
     macro_rules! proof_decl {
         ($($tokens:tt)*) => {};
     }
-    pub(super) use {proof, proof_decl, verus};
+    pub(super) use {nyxid_proofs, proof, proof_decl};
 }
 #[allow(unused_imports)]
 use proof_annotations::*;
@@ -2843,7 +2843,7 @@ pub enum NyxidServiceSelection {
 
 // Logical ordering and scan lemmas; the executable selector below uses the
 // same byte-order comparison as discovery.
-verus! {
+nyxid_proofs! {
 pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
     requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
         rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
