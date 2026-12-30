@@ -40,7 +40,6 @@ pub(super) use restart_dispatch::{
 };
 
 mod retry;
-#[path = "../../../cma-core-store/src/control_retry_history.rs"]
 mod retry_history;
 
 const RETRY_FIELD: &str = "agent_control_retry";

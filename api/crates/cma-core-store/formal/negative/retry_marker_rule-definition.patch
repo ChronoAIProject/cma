@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules_spec.rs
++++ b/src/control_retry_history/rules_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn retry_marker_rule(expected: ExpectedMarker, stored: StoredMarker, result: bool) -> bool {
+-        result == (stored.operation.is_some() && stored.operation.unwrap()@ == expected.operation@
++        stored.fence != expected.fence || result == (stored.operation.is_some() && stored.operation.unwrap()@ == expected.operation@
+             && (stored.fence, stored.sequence) == (expected.fence, Some(expected.sequence)))

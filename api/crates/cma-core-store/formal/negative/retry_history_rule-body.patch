@@ -1,0 +1,7 @@
+--- a/src/control_retry_history/rules.rs
++++ b/src/control_retry_history/rules.rs
+@@ -67,3 +67,3 @@
+         None => Trusted::Scan,
+-        Some((false, _)) => Trusted::Conflict,
++        Some((false, _)) => Trusted::Scan,
+         Some((true, summary)) => Trusted::Reuse(summary),

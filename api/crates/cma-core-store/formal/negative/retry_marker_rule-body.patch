@@ -1,0 +1,6 @@
+--- a/src/control_retry_history/rules.rs
++++ b/src/control_retry_history/rules.rs
+@@ -44,3 +44,2 @@
+     matches!(stored.operation, Some(operation) if operation == expected.operation)
+-        && stored.fence == expected.fence
+         && stored.sequence == Some(expected.sequence)
