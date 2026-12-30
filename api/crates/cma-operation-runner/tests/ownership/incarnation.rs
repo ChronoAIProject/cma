@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::incarnation::{
-    first_mount_marker, incarnation_claim_allowed, pod_mount_evidence, prior_incarnation_matches,
-    safe_incarnation, safe_token, select_pod_mount, terminated_incarnation_filter, token_byte,
-    IncarnationIdentity, MountObservation, PodMountEvidence,
+    first_mount_marker, incarnation_claim_allowed, mount_columns, pod_mount_evidence,
+    prior_incarnation_matches, safe_incarnation, safe_token, select_pod_mount,
+    terminated_incarnation_filter, token_byte, IncarnationIdentity, MountObservation,
+    PodMountEvidence,
 };
 use mongodb::bson::doc;
 
@@ -142,4 +143,11 @@ fn pod_mount_requires_a_volume_and_keeps_the_last_valid_log() {
         select_pod_mount(&[first, last, invalid, volume], "/v/", "/c/"),
         Some(("r/c/b/2", 4))
     );
+}
+
+#[test]
+fn mount_columns_require_root_and_mount_point_in_order() {
+    assert!(mount_columns(&["1", "0", "8:1", "/volume"]).is_none());
+    let row = mount_columns(&["1", "0", "8:1", "/volume", "/tmp", "rw"]).unwrap();
+    assert_eq!((row.root, row.mount_point), ("/volume", "/tmp"));
 }

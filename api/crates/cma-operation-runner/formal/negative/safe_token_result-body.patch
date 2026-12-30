@@ -1,7 +1,7 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -322,3 +322,3 @@
-     let bytes = value.as_bytes();
--    if bytes.is_empty() || bytes.len() > 128 {
-+    if bytes.len() > 128 {
-         return false;
+@@ -332,3 +332,3 @@
+     if bytes.is_empty() || bytes.len() > 128 {
+-        return false;
++        return bytes.is_empty();
+     }

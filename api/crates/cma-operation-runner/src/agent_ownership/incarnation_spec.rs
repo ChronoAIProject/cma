@@ -86,6 +86,13 @@ pub open spec fn pod_mount_result(
         first_mount_window(root, container, i) && start == i + container.len())
 }
 
+pub open spec fn mount_columns_result<'a>(
+    fields: Seq<&'a str>, result: Option<MountObservation<'a>>,
+) -> bool {
+    &&& (result is Some <==> fields.len() >= 5)
+    &&& (result matches Some(row) ==> row.root@ == fields[3]@ && row.mount_point@ == fields[4]@)
+}
+
 pub open spec fn saw_volume(
     mounts: Seq<MountObservation<'_>>, volumes: &str, containers: &str, end: int,
 ) -> bool {

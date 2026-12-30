@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -91,3 +91,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> fields.len() >= 5)
++    &&& (fields.len() >= 5 ==> result is Some)
+     &&& (result matches Some(row) ==> row.root@ == fields[3]@ && row.mount_point@ == fields[4]@)

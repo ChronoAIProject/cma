@@ -160,17 +160,14 @@ fn lock_file_path(lock_dir: &Path, pod_uid: &str) -> PathBuf {
     lock_dir.join(format!("cma-am-incarnation-{pod_uid}.lock"))
 }
 
-// formal: no decision — Extract the mount table's fourth and fifth columns and render the selected suffix.
+// formal: no decision — Tokenize kernel mount rows and render the suffix selected by mount_columns and select_pod_mount.
 fn verify_pod_mountinfo(mountinfo: &str, pod_uid: &str) -> Option<String> {
     let volumes_needle = format!("/pods/{pod_uid}/volumes/");
     let containers_needle = format!("/pods/{pod_uid}/containers/");
     let mut mounts = Vec::new();
     for line in mountinfo.lines() {
-        let mut fields = line.split_whitespace();
-        mounts.push(MountObservation {
-            root: fields.nth(3)?,
-            mount_point: fields.next()?,
-        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        mounts.push(mount_columns(&fields)?);
     }
     let (root, start) = select_pod_mount(&mounts, &volumes_needle, &containers_needle)?;
     // A valid incarnation starts with an ASCII token and is a UTF-8 suffix.
@@ -183,6 +180,18 @@ fn verify_pod_mountinfo(mountinfo: &str, pod_uid: &str) -> Option<String> {
 pub struct MountObservation<'a> {
     pub root: &'a str,
     pub mount_point: &'a str,
+}
+
+// Rule — A mount row has a root and mount point only when its fourth and fifth columns exist.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mount_columns_result(fields@, result)))]
+pub fn mount_columns<'a>(fields: &[&'a str]) -> Option<MountObservation<'a>> {
+    if fields.len() < 5 {
+        return None;
+    }
+    Some(MountObservation {
+        root: fields[3],
+        mount_point: fields[4],
+    })
 }
 
 // Rule — Prove a Pod volume and return the last qualifying termination-log mount's exact suffix.

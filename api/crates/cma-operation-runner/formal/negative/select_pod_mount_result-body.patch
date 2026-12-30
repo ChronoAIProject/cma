@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -217,7 +217,4 @@
+@@ -226,7 +226,4 @@
      }
 -    if scoped {
 -        selected

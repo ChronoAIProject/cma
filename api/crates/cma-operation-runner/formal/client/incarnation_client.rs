@@ -1,5 +1,5 @@
 use cma_operation_runner::agent_ownership::incarnation::{
-    first_mount_marker, incarnation_claim_allowed, pod_mount_evidence, prior_incarnation_matches,
+    first_mount_marker, incarnation_claim_allowed, mount_columns, pod_mount_evidence, prior_incarnation_matches,
     safe_incarnation, safe_token, select_pod_mount, token_byte, IncarnationIdentity, PodMountEvidence,
 };
 
@@ -77,6 +77,13 @@ pub fn check_pod_mount_evidence() {
 pub fn check_pod_mount_selection() {
     let absent = select_pod_mount(&[], "/v/", "/c/");
     assert(absent is None); // checks select_pod_mount_result with check_pod_mount_selection in incarnation::pod_mount_requires_a_volume_and_keeps_the_last_valid_log
+}
+
+pub fn check_mount_columns() {
+    let short = mount_columns(&["1", "0", "8:1", "/volume"]);
+    assert(short is None); // checks mount_columns_result with check_mount_columns in incarnation::mount_columns_require_root_and_mount_point_in_order
+    let row = mount_columns(&["1", "0", "8:1", "/volume", "/tmp"]);
+    assert(row matches Some(observed) && observed.root@ == "/volume"@ && observed.mount_point@ == "/tmp"@);
 }
 
 }

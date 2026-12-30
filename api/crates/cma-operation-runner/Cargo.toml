@@ -2052,6 +2052,7 @@ items = [
     "agent_ownership::incarnation::IncarnationIdentity::pod_uid",
     "agent_ownership::incarnation::incarnation_claim_allowed",
     "agent_ownership::incarnation::prior_incarnation_matches",
+    "agent_ownership::incarnation::mount_columns",
     "agent_ownership::incarnation::MountObservation",
     "agent_ownership::incarnation::MountObservation::mount_point",
     "agent_ownership::incarnation::MountObservation::root",
