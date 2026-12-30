@@ -315,6 +315,13 @@ impl MongoSandboxStore {
     ) -> Result<Option<RetirementReceipt>, SandboxTransactionError> {
         validate_transaction(&transaction)?;
         use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
+        let credit = match &transaction {
+            SandboxTransaction::SaveSandboxAndAppend {
+                command_revival: Some(authorization),
+                ..
+            } => command_revival::credit_preflight(self, authorization).await,
+            _ => None,
+        };
         let launch_repair = matches!(
             &transaction,
             SandboxTransaction::SaveSandboxAndAppend { sandbox, event, .. }
@@ -352,7 +359,8 @@ impl MongoSandboxStore {
                     return Err(SandboxStoreError::Unavailable(error.to_string()).into());
                 }
             };
-            let receipt = match apply_transaction(self, scope, &transaction).await {
+            let receipt = match apply_transaction(self, scope, &transaction, credit.as_ref()).await
+            {
                 Ok(receipt) => receipt,
                 Err(ApplyError::Domain(error)) => {
                     let _ =
