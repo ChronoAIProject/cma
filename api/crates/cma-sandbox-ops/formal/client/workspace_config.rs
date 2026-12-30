@@ -1,0 +1,61 @@
+use cma_sandbox_ops::workspace_worker::{config_rules::*, execution_rules::*};
+
+verus! {
+
+pub fn check_scoped_workspace_claim_rule(requested: (&str, &str), claimed: (&str, &str), holder: Option<&str>, member: &str) {
+    let valid = scoped_workspace_claim_matches(requested, claimed, holder, member);
+    assert(valid ==> claimed.1@ == requested.1@ && holder.is_some() && holder.unwrap()@ == member@); // checks scoped_workspace_claim_rule with check_scoped_workspace_claim_rule in workspace_config::scoped_dispatch_requires_the_same_candidate_and_member
+    let valid = scoped_workspace_claim_matches(("project", "parent"), ("project", "parent"), Some("worker"), "worker");
+    assert(valid);
+    let wrong = scoped_workspace_claim_matches(("project", "parent"), ("project", "other"), Some("worker"), "worker");
+    assert(!wrong);
+}
+
+pub fn check_scoped_workspace_member_rule(original: &str, current: &str) {
+    let valid = scoped_workspace_member_matches(original, current);
+    assert(valid ==> original@ == current@); // checks scoped_workspace_member_rule with check_scoped_workspace_member_rule in workspace_config::scoped_dispatch_requires_the_same_candidate_and_member
+    let valid = scoped_workspace_member_matches("worker", "worker");
+    assert(valid);
+    let wrong = scoped_workspace_member_matches("worker", "successor");
+    assert(!wrong);
+}
+
+pub fn check_workspace_execution_pin_rule(pinned: bool, revision: u64) {
+    let plan = workspace_execution_pin(pinned, revision);
+    assert(match plan { WorkspaceExecutionPin::Save(next) => !pinned && next as int == revision as int + 1, _ => true }); // checks workspace_execution_pin_rule with check_workspace_execution_pin_rule in workspace_config::first_policy_pin_preserves_original_execution_and_refuses_foreign_claim
+    let save = workspace_execution_pin(false, 7);
+    assert(save == WorkspaceExecutionPin::Save(8));
+    let retained = workspace_execution_pin(true, 7);
+    assert(retained == WorkspaceExecutionPin::Retain);
+    let overflow = workspace_execution_pin(false, u64::MAX);
+    assert(overflow == WorkspaceExecutionPin::Overflow);
+}
+
+pub fn check_workspace_pending_interval_rule(retry: u128, custody: u128) {
+    let interval = workspace_pending_interval(retry, custody);
+    assert(interval == WorkspaceInterval::Original ==> retry <= custody); // checks workspace_pending_interval_rule with check_workspace_pending_interval_rule in workspace_config::pending_delay_preserves_subsecond_limits
+    let ordinary = workspace_pending_interval(1, 2);
+    assert(ordinary == WorkspaceInterval::Original);
+    let early = workspace_pending_interval(3, 2);
+    assert(early == WorkspaceInterval::Alternate);
+}
+
+pub fn check_workspace_execution_interval_rule(renewable: bool, current: u128, minimum: u128) {
+    let interval = workspace_execution_interval(renewable, current, minimum);
+    assert(interval == WorkspaceInterval::Alternate ==> !renewable && current < minimum); // checks workspace_execution_interval_rule with check_workspace_execution_interval_rule in workspace_config::worker_configuration_preserves_defaults_and_lease_order
+    let scoped = workspace_execution_interval(true, 15, 1860);
+    assert(scoped == WorkspaceInterval::Original);
+    let ordinary = workspace_execution_interval(false, 900, 1860);
+    assert(ordinary == WorkspaceInterval::Alternate);
+}
+
+pub fn check_workspace_replica_interval_rule(enabled: bool) {
+    let interval = workspace_replica_interval(enabled);
+    assert(interval == WorkspaceInterval::Alternate ==> enabled); // checks workspace_replica_interval_rule with check_workspace_replica_interval_rule in workspace_config::worker_configuration_preserves_defaults_and_lease_order
+    let selected = workspace_replica_interval(true);
+    assert(selected == WorkspaceInterval::Alternate);
+    let disabled = workspace_replica_interval(false);
+    assert(disabled == WorkspaceInterval::Original);
+}
+
+}

@@ -11,62 +11,34 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, Result};
 use serde::Serialize;
 
+use super::reopen_rules::{
+    admits_reopen, admits_reopen_slot, reopen_action, reopen_attempt_policy, reopen_origin_matches,
+    reopen_position_matches, ReopenAdmission, ReopenOperation, ReopenPosition, ReopenSlot,
+};
 use super::tombstones::bind_tombstones;
 
-/// The action distinguishes the target image from the anchored rollback image.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReopenAttempt {
-    Revive,
-    UpdateTarget,
-    UpdateRollback { deadline_at_ms: i64 },
-}
+pub use super::reopen_rules::ReopenAttempt;
 
-impl ReopenAttempt {
-    fn operation(self) -> MajorOpKind {
-        match self {
-            Self::Revive => MajorOpKind::ReviveSandbox,
-            Self::UpdateTarget | Self::UpdateRollback { .. } => MajorOpKind::UpdateSandboxImage,
-        }
-    }
-
-    pub(super) fn deadline(self, lease: &ActiveOpLease) -> i64 {
-        match self {
-            Self::Revive | Self::UpdateTarget => lease.deadline_at_ms,
-            Self::UpdateRollback { deadline_at_ms } => deadline_at_ms,
-        }
-    }
-
-    fn phase(self) -> OpExecPhase {
-        match self {
-            Self::Revive | Self::UpdateTarget => OpExecPhase::Executing,
-            Self::UpdateRollback { .. } => OpExecPhase::FencingRollback,
-        }
+// formal: blocked — Project the admitted lease's operation kind. | layer2_core re-exports native-compiled MajorOpKind | The proved reopen action and attempt policy consume this projection. | reopen::original_key_follows_the_admitted_operation
+fn operation(kind: MajorOpKind) -> ReopenOperation {
+    match kind {
+        MajorOpKind::ReviveSandbox => ReopenOperation::Revive,
+        MajorOpKind::UpdateSandboxImage => ReopenOperation::Update,
+        _ => ReopenOperation::Other,
     }
 }
 
-fn reopen_action(kind: MajorOpKind, phase: OpExecPhase) -> Option<&'static str> {
-    match (kind, phase) {
-        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing) => Some("revive.restore_reopen_batch"),
-        (MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing) => {
-            Some("update.target.restore_reopen_batch")
-        }
-        (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback) => {
-            Some("update.rollback.restore_reopen_batch")
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn belongs_to_sandbox_reopen(
-    sandbox: &Sandbox,
-    runtime_operation: &str,
-    fence: u64,
-) -> bool {
+// formal: blocked — Identify the current batch through its persisted lease and supervisor key. | legacy Sandbox and DeterministicKeyTree String key construction | reopen_action selects the allowed key leg. | reopen::original_key_follows_the_admitted_operation
+pub fn belongs_to_sandbox_reopen(sandbox: &Sandbox, runtime_operation: &str, fence: u64) -> bool {
     sandbox
         .operation_lease()
         .filter(|lease| lease.op_fence == fence)
         .is_some_and(|lease| {
-            reopen_action(lease.op_kind, lease.phase).is_some_and(|action| {
+            reopen_action(
+                operation(lease.op_kind),
+                lease.phase == OpExecPhase::Executing,
+            )
+            .is_some_and(|action| {
                 lease
                     .effect_keys(sandbox.id.as_str())
                     .supervisor_operation_key(action)
@@ -77,41 +49,55 @@ pub(crate) fn belongs_to_sandbox_reopen(
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct RetainedAgentPosition {
-    pub(crate) id: AgentId,
-    pub(crate) owner: SubjectId,
-    pub(crate) workspace_id: WorkspaceId,
-    pub(crate) worktree_id: WorktreeId,
-    pub(crate) revision: u64,
-    pub(crate) conversation_id: String,
-    pub(crate) last_seq: u64,
-    pub(crate) runtime_generation: Option<u64>,
+pub struct RetainedAgentPosition {
+    pub id: AgentId,
+    pub owner: SubjectId,
+    pub workspace_id: WorkspaceId,
+    pub worktree_id: WorktreeId,
+    pub revision: u64,
+    pub conversation_id: String,
+    pub last_seq: u64,
+    pub runtime_generation: Option<u64>,
 }
 
 impl RetainedAgentPosition {
-    pub(super) fn matches(&self, current: &Agent) -> bool {
-        current.id == self.id
-            && current.owner == self.owner
-            && current.workspace_id == self.workspace_id
-            && current.worktree_id == self.worktree_id
-            && current.revision == self.revision
-            && current.conversation.conversation_id.as_deref()
-                == Some(self.conversation_id.as_str())
-            && current.conversation.last_seq == self.last_seq
-            && current.conversation.runtime_generation == self.runtime_generation
+    // formal: blocked — Compare every stored Agent coordinate and its original conversation position. | legacy Agent, IDs and owned String fields | Project all eight fields to reopen_position_matches. | reopen::publication_requires_the_original_participant
+    pub fn matches(&self, current: &Agent) -> bool {
+        reopen_position_matches(
+            ReopenPosition {
+                agent_id: self.id.as_str(),
+                owner: self.owner.as_str(),
+                workspace: self.workspace_id.as_str(),
+                worktree: self.worktree_id.as_str(),
+                revision: self.revision,
+                conversation: Some(&self.conversation_id),
+                sequence: self.last_seq,
+                generation: self.runtime_generation,
+            },
+            ReopenPosition {
+                agent_id: current.id.as_str(),
+                owner: current.owner.as_str(),
+                workspace: current.workspace_id.as_str(),
+                worktree: current.worktree_id.as_str(),
+                revision: current.revision,
+                conversation: current.conversation.conversation_id.as_deref(),
+                sequence: current.conversation.last_seq,
+                generation: current.conversation.runtime_generation,
+            },
+        )
     }
 }
 
-pub(crate) struct ReopenAuthority<'a> {
-    pub(crate) lease: &'a ActiveOpLease,
-    pub(crate) originating_fence: u64,
-    pub(crate) owner_epoch: u64,
-    pub(crate) runtime: RuntimeIdentity,
-    pub(crate) attempt: ReopenAttempt,
-    pub(crate) now_ms: i64,
+pub struct ReopenAuthority<'a> {
+    pub lease: &'a ActiveOpLease,
+    pub originating_fence: u64,
+    pub owner_epoch: u64,
+    pub runtime: RuntimeIdentity,
+    pub attempt: ReopenAttempt,
+    pub now_ms: i64,
 }
 
-pub(crate) struct RetainedReopenBatch {
+pub struct RetainedReopenBatch {
     pub(super) request: RestoreAndReopenBatchRequest,
     pub(super) positions: Vec<RetainedAgentPosition>,
     pub(super) lease: ActiveOpLease,
@@ -120,7 +106,12 @@ pub(crate) struct RetainedReopenBatch {
 }
 
 impl RetainedReopenBatch {
-    pub(crate) fn new(
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the legacy adapter contract"
+    )]
+    // formal: blocked — Construct the original retained batch and its Agent positions. | legacy Agent, wire DTOs, DeterministicKeyTree and slice sort_by | The proved admission, action, origin and slot checks precede payload construction. | reopen::dispatch_refuses_changed_payload_before_provider_io
+    pub fn new(
         authority: ReopenAuthority<'_>,
         credential: CredentialPlan,
         tombstones: Vec<RetainedDirectoryTombstone>,
@@ -134,33 +125,31 @@ impl RetainedReopenBatch {
             attempt,
             now_ms,
         } = authority;
-        if lease.op_kind != attempt.operation()
-            || lease.phase != attempt.phase()
-            || now_ms >= lease.lease_until_ms
-            || now_ms >= attempt.deadline(lease)
-            || owner_epoch == 0
-            || runtime.sandbox_id.is_empty()
-            || runtime.generation == 0
-            || runtime.boot_id.len() != 32
-            || !runtime
-                .boot_id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || !layer3_adapter::valid_home_identity(&runtime.home_identity)
-        {
+        let (kind, executing, deadline) = reopen_attempt_policy(attempt, lease.deadline_at_ms);
+        if !admits_reopen(ReopenAdmission {
+            operation_matches: operation(lease.op_kind) == kind,
+            phase_matches: (lease.phase == OpExecPhase::Executing) == executing,
+            now_ms,
+            lease_until_ms: lease.lease_until_ms,
+            attempt_deadline_ms: deadline,
+            owner_epoch,
+            sandbox_id: &runtime.sandbox_id,
+            generation: runtime.generation,
+            boot_id: runtime.boot_id.as_bytes(),
+            home_valid: layer3_adapter::valid_home_identity(&runtime.home_identity),
+        }) {
             return Err(AdapterError::Rejected(
                 "retained reopen requires live operation and runtime authority".into(),
             ));
         }
-        let action = reopen_action(lease.op_kind, lease.phase).expect("qualified reopen operation");
+        let action = reopen_action(kind, executing).expect("qualified reopen operation");
         let op_key = lease
             .effect_keys(&runtime.sandbox_id)
             .supervisor_operation_key(action);
-        if originating_fence == 0
-            || op_key
-                != DeterministicKeyTree::new(&runtime.sandbox_id, &lease.op_id, originating_fence)
-                    .supervisor_operation_key(action)
-        {
+        let requested_key =
+            DeterministicKeyTree::new(&runtime.sandbox_id, &lease.op_id, originating_fence)
+                .supervisor_operation_key(action);
+        if !reopen_origin_matches(originating_fence, op_key.as_str(), requested_key.as_str()) {
             return Err(AdapterError::Rejected(
                 "retained reopen has a different originating fence".into(),
             ));
@@ -170,15 +159,20 @@ impl RetainedReopenBatch {
         let mut positions = Vec::with_capacity(slots.len());
         for (agent, plan) in &slots {
             let conversation_id = plan.conversation_id.0.as_ref();
-            if agent.sandbox_id.as_str() != runtime.sandbox_id
-                || agent.status != AgentStatus::Paused
-                || agent.id.as_str() != plan.agent_id.as_str()
-                || conversation_id.is_empty()
-                || agent.conversation.conversation_id.as_deref() != Some(conversation_id)
-                || positions
+            if !admits_reopen_slot(
+                ReopenSlot {
+                    sandbox_id: agent.sandbox_id.as_str(),
+                    agent_id: agent.id.as_str(),
+                    paused: agent.status == AgentStatus::Paused,
+                    conversation: agent.conversation.conversation_id.as_deref(),
+                },
+                &runtime.sandbox_id,
+                plan.agent_id.as_str(),
+                conversation_id,
+                positions
                     .last()
-                    .is_some_and(|prior: &RetainedAgentPosition| prior.id == agent.id)
-            {
+                    .map(|prior: &RetainedAgentPosition| prior.id.as_str()),
+            ) {
                 return Err(AdapterError::Rejected(
                     "retained reopen contains an invalid Agent or conversation".into(),
                 ));
@@ -218,13 +212,19 @@ impl RetainedReopenBatch {
         })
     }
 
-    pub(crate) fn request(&self) -> &RestoreAndReopenBatchRequest {
+    // formal: no decision — Borrow the sealed batch wire request.
+    pub fn request(&self) -> &RestoreAndReopenBatchRequest {
         &self.request
     }
 }
 
 #[cfg(test)]
+#[path = "reopen_agent_fixture.rs"]
+mod test_agent;
+
+#[cfg(test)]
 mod tests {
+    use super::test_agent::agent_fixture;
     use super::*;
     use layer3_adapter::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchResponse};
     use layer3_adapter::RuntimeCredential;
@@ -249,6 +249,10 @@ mod tests {
         ActiveOpLease::successor(None, "reopen".into(), operation, "member-a".into(), 1).unwrap()
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Exercise the original adapter result"
+    )]
     fn batch(authority: ReopenAuthority<'_>) -> Result<RetainedReopenBatch> {
         let tombstone = RetainedDirectoryTombstone {
             home_identity: authority.runtime.home_identity.clone(),
@@ -321,19 +325,18 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn retained_publication_preserves_the_original_conversation_and_output_position() {
-        use crate::sandbox::worker::SandboxWorker;
+    #[test]
+    fn retained_publication_preserves_the_original_conversation_and_output_position() {
         use layer3_adapter::wire::v4::{AgentProcessPlan, AgentReopenOutcome, Reopened};
         use layer3_adapter::{AgentSlot, ConversationId, RuntimeHandle};
 
-        let agent = SandboxWorker::retained_reopen_agent_fixture().await;
+        let agent = agent_fixture();
         let lease = lease(MajorOpKind::ReviveSandbox);
         let mut current = authority(&lease);
         current.runtime.sandbox_id = agent.sandbox_id.to_string();
         let original = agent.conversation.conversation_id.clone().unwrap();
         let slot = AgentSlot::new(agent.id.to_string());
-        let admit = || {
+        let prepare = || {
             RetainedReopenBatch::new(
                 ReopenAuthority {
                     runtime: current.runtime.clone(),
@@ -363,7 +366,7 @@ mod tests {
             .unwrap()
         };
         let runtime = RuntimeHandle::new("fixture-runtime");
-        let admitted = admit();
+        let admitted = prepare();
         let mut receipt = response(&admitted);
         receipt.receipt.agents = vec![AgentReopenOutcome::Reopened(Reopened {
             agent_id: slot.clone(),
@@ -391,7 +394,7 @@ mod tests {
         assert_eq!(attachment.conversation_id.0.as_ref(), original);
         assert_eq!(attachment.stream_id, None);
 
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(
                 &current,
@@ -401,11 +404,11 @@ mod tests {
             .is_err());
         let mut advanced = agent.clone();
         advanced.conversation.last_seq += 1;
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, &[advanced])
             .is_err());
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, &[])
             .is_err());
@@ -414,7 +417,7 @@ mod tests {
             agent_id: slot.clone(),
             conversation_id: ConversationId::new("replacement-conversation"),
         });
-        assert!(admit()
+        assert!(prepare()
             .dispatched_fixture(runtime.clone(), receipt.clone())
             .verify_publication(&current, &runtime, std::slice::from_ref(&agent))
             .is_err());

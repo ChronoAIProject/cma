@@ -347,3 +347,15 @@ pub fn check_retained_pool_image_rule(original: &str) {
 }
 
 mod review_client;
+
+include!("worker_lifecycle.rs");
+
+include!("reopen.rs");
+
+include!("worker_custody.rs");
+include!("prepared_workspace.rs");
+include!("capacity_recovery.rs");
+include!("skill_publication.rs");
+include!("settlement.rs");
+include!("workspace_config.rs");
+include!("inspection_park.rs");

@@ -1447,3 +1447,35 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/worker_lifecycle.rs"]
+mod worker_lifecycle;
+
+#[path = "../src/worker/lifecycle/reopen_agent_fixture.rs"]
+mod retained_agent_fixture;
+
+#[path = "boundary/reopen.rs"]
+mod reopen;
+
+#[path = "boundary/worker_custody.rs"]
+mod worker_custody;
+#[path = "boundary/prepared_workspace.rs"]
+mod prepared_workspace;
+
+#[path = "boundary/capacity_recovery.rs"]
+mod capacity_recovery;
+
+#[path = "boundary/skill_publication.rs"]
+mod skill_publication;
+
+#[path = "boundary/ownership_pacing.rs"]
+mod ownership_pacing;
+
+#[path = "boundary/workspace_settlement.rs"]
+mod workspace_settlement;
+
+#[path = "boundary/workspace_config.rs"]
+mod workspace_config;
+
+#[path = "boundary/inspection_park.rs"]
+mod inspection_park;

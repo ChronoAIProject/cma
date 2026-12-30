@@ -4,6 +4,7 @@ use super::super::{
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
 };
+use cma_sandbox_ops::agent_worker::restart_rules::restart_cutoff_ms;
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_claimed_agent_control(
@@ -63,10 +64,7 @@ impl AgentWorker {
                 .ok()
                 .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
                 .ok_or(ExecError::InvalidDeadline)?;
-            if now_ms
-                >= lease
-                    .deadline_at_ms
-                    .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
+            if now_ms >= restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS)
             {
                 return constructed(|| {
                     self.reserve_and_run_restart_rollback(

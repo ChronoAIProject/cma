@@ -1,0 +1,98 @@
+use cma_sandbox_ops::agent_worker::skill_publication_rules::*;
+
+verus! {
+
+pub fn check_skill_parents_rule(original: SkillParents, current: SkillParents, lineage: bool) {
+    let ghost before = original.next_worktree;
+    let ghost after = current.next_worktree;
+    let accepted = allows_skill_parent_progress(original, current, lineage);
+    assert(accepted ==> lineage && before <= after); // checks skill_parents_rule with check_skill_parents_rule in skill_publication::skill_parents_allow_bookkeeping_and_refuse_displacement
+    let progressed = allows_skill_parent_progress(
+        SkillParents { sandbox_revision: 1, workspace_revision: 2, next_worktree: 3, worktree_revision: 4 },
+        SkillParents { sandbox_revision: 2, workspace_revision: 2, next_worktree: 4, worktree_revision: 5 },
+        true,
+    );
+    assert(progressed);
+    let regressed = allows_skill_parent_progress(
+        SkillParents { sandbox_revision: 1, workspace_revision: 2, next_worktree: 3, worktree_revision: 4 },
+        SkillParents { sandbox_revision: 2, workspace_revision: 2, next_worktree: 2, worktree_revision: 5 },
+        true,
+    );
+    assert(!regressed);
+}
+
+pub fn check_skill_progress_rule(original: SkillProgress<'_>, current: SkillProgress<'_>, equal: bool, valid: bool) {
+    let ghost before = (original.revision, original.sequence);
+    let ghost after = (current.revision, current.sequence);
+    let result = allows_skill_agent_progress(original, current, equal, valid);
+    assert(result ==> before.1 <= after.1 && (before.0 < after.0 || equal)); // checks skill_progress_rule with check_skill_progress_rule in skill_publication::skill_result_requires_captured_intent_and_versioned_progress
+    let changed = allows_skill_agent_progress(
+        SkillProgress { revision: 1, sequence: 10, preference_revision: 2, preference_title: Some("Old") },
+        SkillProgress { revision: 2, sequence: 11, preference_revision: 3, preference_title: Some("New") },
+        false, true,
+    );
+    assert(changed);
+    let unversioned = allows_skill_agent_progress(
+        SkillProgress { revision: 1, sequence: 10, preference_revision: 2, preference_title: Some("Old") },
+        SkillProgress { revision: 2, sequence: 11, preference_revision: 2, preference_title: Some("New") },
+        false, true,
+    );
+    assert(!unversioned);
+}
+
+pub fn check_skill_agent_ready_rule(stopping: bool, deleted: bool, operating: bool) {
+    let admitted = admits_skill_agent(true, stopping, deleted, operating);
+    assert(admitted ==> !stopping && !deleted && !operating); // checks skill_agent_ready_rule with check_skill_agent_ready_rule in skill_publication::skill_claim_requires_the_current_holder_and_live_lease
+    let ready = admits_skill_agent(true, false, false, false);
+    assert(ready);
+    let stopping = admits_skill_agent(true, true, false, false);
+    assert(!stopping);
+}
+
+pub fn check_skill_lease_rule(holder: &str, claimant: &str, fence: u64, unexpired: bool) {
+    let result = skill_lease_fence(holder, claimant, fence, unexpired);
+    assert(result.is_some() ==> holder@ == claimant@ && result == Some(fence) && unexpired); // checks skill_lease_rule with check_skill_lease_rule in skill_publication::skill_claim_requires_the_current_holder_and_live_lease
+    let current = skill_lease_fence("worker", "worker", 7, true);
+    assert(current == Some(7));
+    let elapsed = skill_lease_fence("worker", "worker", 7, false);
+    assert(elapsed.is_none());
+}
+
+pub fn check_skill_origin_rule(origin: Option<(&str, u64)>, current: u64) {
+    let allowed = admits_skill_origin(true, origin, Some(current));
+    assert(allowed ==> origin.is_some() && origin.unwrap().1 <= current); // checks skill_origin_rule with check_skill_origin_rule in skill_publication::skill_result_requires_captured_intent_and_versioned_progress
+    proof { reveal_strlit("install-skill:1"); }
+    let reserved = admits_skill_origin(true, Some(("install-skill:1", 4)), Some(7));
+    assert(reserved);
+    let later = admits_skill_origin(true, Some(("install-skill:1", 8)), Some(7));
+    assert(!later);
+}
+
+pub fn check_skill_authority_presence_rule(configured: bool, captured: bool) {
+    let allowed = has_required_skill_authority(configured, captured);
+    assert(allowed && configured ==> captured); // checks skill_authority_presence_rule with check_skill_authority_presence_rule in skill_publication::skill_dispatch_requires_the_original_live_authority
+    let optional = has_required_skill_authority(false, false);
+    assert(optional);
+    let missing = has_required_skill_authority(true, false);
+    assert(!missing);
+}
+
+pub fn check_skill_authority_identity_rule(original: &str, authorized: &str) {
+    let allowed = matches_skill_authority(original, authorized);
+    assert(allowed ==> original@ == authorized@); // checks skill_authority_identity_rule with check_skill_authority_identity_rule in skill_publication::skill_dispatch_requires_the_original_live_authority
+    let own = matches_skill_authority("agent", "agent");
+    assert(own);
+    let stale = matches_skill_authority("agent", "foreign");
+    assert(!stale);
+}
+
+pub fn check_skill_publication_retry_rule(attempt: usize, attempts: usize) {
+    let retry = retries_skill_publication(attempt, attempts);
+    assert(retry ==> attempt as int + 1 < attempts as int); // checks skill_publication_retry_rule with check_skill_publication_retry_rule in skill_publication::only_the_bounded_skill_publication_attempts_are_retried
+    let last_retry = retries_skill_publication(6, 8);
+    assert(last_retry);
+    let exhausted = retries_skill_publication(7, 8);
+    assert(!exhausted);
+}
+
+}
