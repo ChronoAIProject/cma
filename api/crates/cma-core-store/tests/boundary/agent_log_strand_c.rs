@@ -1156,3 +1156,112 @@ fn staged_evidence_preserves_limits_and_replacement() {
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
+
+#[test]
+fn agent_log_read_plans_keep_exact_point_and_snapshot_inputs() {
+    use cma_core_store::agent_log_storage::read_plan::{agent_point, legacy_point};
+
+    let current = agent_point("agent-a", false);
+    assert_eq!(current.identity, ("_id", "agent-a"));
+    assert!(!current.snapshot);
+    let key = doc! { "agent_id": "agent-a", "seq": 7_i64 };
+    let projected = legacy_point(key.clone(), true, true);
+    assert_eq!(projected.filter, key);
+    assert_eq!(projected.projection, Some(("_id", 1)));
+    assert!(projected.snapshot);
+    let full = legacy_point(key.clone(), false, false);
+    assert_eq!(full.filter, key);
+    assert_eq!(full.projection, None);
+    assert!(!full.snapshot);
+}
+
+#[test]
+fn agent_log_read_plans_keep_witness_order_bounds_and_optional_options() {
+    use cma_core_store::agent_log_storage::read_plan::{
+        captured_points, legacy_scan, presence, preview,
+    };
+
+    let presence = presence(false);
+    assert_eq!(presence.collation_locale, "simple");
+    assert_eq!(presence.omit, ("_id", 0));
+    assert_eq!(presence.witness, ("found", "$literal", true));
+    assert_eq!(presence.timeout_seconds, 5);
+    assert!(!presence.snapshot);
+
+    let point = doc! { "agent_id": "agent-a", "seq": { "$in": [3_i64, 9_i64] } };
+    let points = captured_points(point.clone(), true);
+    assert_eq!(points.filter, point);
+    assert_eq!(points.sort, ("seq", 1));
+    assert_eq!(
+        (points.limit, points.batch, points.snapshot),
+        (33, Some(32), true)
+    );
+
+    let payload = doc! { "payload": 1 };
+    let sort = doc! { "seq": 1 };
+    let selected = preview(
+        point.clone(),
+        payload.clone(),
+        Some(sort.clone()),
+        7,
+        Some("agent_log_sequence"),
+    );
+    assert_eq!(
+        (selected.filter, selected.projection),
+        (point.clone(), payload.clone())
+    );
+    assert_eq!(
+        (selected.sort, selected.skip, selected.hint),
+        (Some(sort), Some(7), Some("agent_log_sequence"))
+    );
+    assert!(selected.snapshot);
+    let full = preview(
+        point,
+        payload,
+        None::<mongodb::bson::Document>,
+        0,
+        None::<&str>,
+    );
+    assert_eq!((full.sort, full.skip, full.hint), (None, None, None));
+    assert!(full.snapshot);
+
+    let scan = legacy_scan("agent-a", -31, Some(17), false);
+    assert_eq!(scan.filter, ("agent_id", "agent-a"));
+    assert_eq!(scan.sort, ("seq", 1));
+    assert_eq!(
+        (scan.limit, scan.batch, scan.snapshot),
+        (-31, Some(17), false)
+    );
+}
+
+#[test]
+fn agent_log_range_plans_keep_inclusive_and_outside_bounds() {
+    use cma_core_store::agent_log_storage::read_plan::{outside_range, segment_rows, source_key};
+
+    let segment = segment_rows("agent-a", 15, 15, true);
+    assert_eq!(segment.identity, ("agent_id", "agent-a"));
+    assert_eq!(segment.sequence, "seq");
+    assert_eq!((segment.lower, segment.upper), (("$gte", 15), ("$lte", 15)));
+    assert_eq!(
+        (segment.sort, segment.limit, segment.batch),
+        (1, 10_129, 64)
+    );
+    assert_eq!(segment.index, "agent_log_sequence");
+    assert!(segment.snapshot);
+
+    let key = source_key("agt_文", "legacy-source-index", false);
+    assert_eq!(key.field, "agent_id");
+    assert_eq!(
+        format!("{}{}", key.id, key.suffix).as_bytes(),
+        b"agt_\xe6\x96\x87\0"
+    );
+    assert_eq!(key.index, "legacy-source-index");
+    assert!(!key.presence.snapshot);
+
+    let outside = outside_range("agent-a", 17, true);
+    assert_eq!(outside.identity, ("agent_id", "agent-a"));
+    assert_eq!((outside.either, outside.sequence), ("$or", "seq"));
+    assert_eq!((outside.below, outside.above), (("$lt", 1), ("$gt", 17)));
+    assert_eq!(outside.index, "agent_log_sequence");
+    assert!(outside.presence.snapshot);
+}

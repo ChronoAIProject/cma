@@ -14,12 +14,14 @@ use crate::{
     agent_log_reader_rules::{
         audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field, PUBLICATION_WITNESS_ROWS,
     },
-    agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
+    agent_log_segments::{EVIDENCE, HEADS, PROJECTIONS},
 };
 
 pub mod inactivity;
 mod legacy_integrity;
 pub mod publication_admission;
+#[doc(hidden)]
+pub mod read_plan;
 pub mod rollout_slots;
 pub mod staged_evidence;
 pub use legacy_integrity::{
@@ -133,14 +135,16 @@ pub fn require_complete_audit_batch(
 }
 
 /// Read an Agent aggregate or original log row by stored identity.
-// formal: blocked — Query the exact Agent identity with the caller's read concern. | MongoDB driver | Agent log snapshot tests
+// formal: core — Query the exact Agent identity with the supplied read concern. | MongoDB driver | Encode the resolved read plan. | read_plan::agent_point
 pub fn agent_log_document<'a>(
     source: &'a Collection<Document>,
     row_id: &str,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
-    let find = source.find_one(doc! { "_id": row_id });
-    if snapshot {
+    let plan = read_plan::agent_point(row_id, snapshot);
+    let (key, id) = plan.identity;
+    let find = source.find_one(doc! { key: id });
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -148,20 +152,21 @@ pub fn agent_log_document<'a>(
 }
 
 /// Legacy integrity can read just the identity when it needs an existence witness.
-// formal: blocked — Project only the identity for existence checks. | MongoDB driver | Agent log integrity tests
+// formal: core — Project only the identity for existence checks. | MongoDB driver | Encode the resolved read plan. | read_plan::legacy_point
 pub fn legacy_integrity_point<'a>(
     source: &'a Collection<RawDocumentBuf>,
     filter: Document,
     id_only: bool,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
-    let find = source.find_one(filter);
-    let find = if id_only {
-        find.projection(doc! { "_id": 1 })
+    let plan = read_plan::legacy_point(filter, id_only, snapshot);
+    let find = source.find_one(plan.filter);
+    let find = if let Some((field, include)) = plan.projection {
+        find.projection(doc! { field: include })
     } else {
         find
     };
-    if snapshot {
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -169,7 +174,7 @@ pub fn legacy_integrity_point<'a>(
 }
 
 /// Read at most one row beyond the validated segment bound for corruption detection.
-// formal: blocked — Use the original ordered, indexed range and bounded reply batch. | MongoDB driver | Agent log range tests
+// formal: core — Use the exact ordered, indexed range and bounded reply batch. | MongoDB driver | Encode the resolved read plan. | read_plan::segment_rows
 pub fn segment_source_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -177,14 +182,17 @@ pub fn segment_source_rows<'a>(
     end: i64,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = read_plan::segment_rows(agent_id, start, end, snapshot);
+    let (identity_field, id) = plan.identity;
+    let (lower, start) = plan.lower;
+    let (upper, end) = plan.upper;
     let find = source
-        .find(doc! { "agent_id": agent_id, "seq": { "$gte": start, "$lte": end } })
-        .sort(doc! { "seq": 1 })
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .limit(MAX_ENTRIES + 1)
-        // Bound both the number of rows per driver batch and Mongo's reply size.
-        .batch_size(64);
-    if snapshot {
+        .find(doc! { identity_field: id, (plan.sequence): { lower: start, upper: end } })
+        .sort(doc! { (plan.sequence): plan.sort })
+        .hint(Hint::Name(plan.index.into()))
+        .limit(plan.limit)
+        .batch_size(plan.batch);
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -192,51 +200,58 @@ pub fn segment_source_rows<'a>(
 }
 
 /// Under simple collation [id, id + NUL) contains exactly the supplied Agent identity.
-// formal: blocked — Keep the binary key interval and the caller's qualified index. | BSON and MongoDB driver | Agent log source-key tests
+// formal: core — Keep the binary key interval and the caller's qualified index. | BSON and MongoDB driver | Append the plan suffix verbatim. | read_plan::source_key
 pub fn malformed_source_key<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
     index: &str,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
+    let plan = read_plan::source_key(agent_id, index, snapshot);
     source_presence(
         source
-            .find_one(doc! { "agent_id": agent_id })
-            .hint(Hint::Name(index.into()))
-            .min(doc! { "agent_id": agent_id })
-            .max(doc! { "agent_id": format!("{agent_id}\0") }),
-        snapshot,
+            .find_one(doc! { (plan.field): plan.id })
+            .hint(Hint::Name(plan.index.into()))
+            .min(doc! { (plan.field): plan.id })
+            .max(doc! { (plan.field): format!("{}{}", plan.id, plan.suffix) }),
+        plan.presence,
     )
 }
 
 /// An existence probe checks both sides of the captured Agent sequence domain.
-// formal: blocked — Query only sequences below one or above the captured head. | BSON and MongoDB driver | Agent log source-bound tests
+// formal: core — Query only sequences below one or above the captured head. | BSON and MongoDB driver | Encode both exact alternatives. | read_plan::outside_range
 pub fn outside_source_range<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
     last_seq: i64,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
+    let plan = read_plan::outside_range(agent_id, last_seq, snapshot);
+    let (identity_field, id) = plan.identity;
+    let (below, lower) = plan.below;
+    let (above, upper) = plan.above;
     source_presence(
         source
-            .find_one(doc! { "agent_id": agent_id, "$or": [
-                { "seq": { "$lt": 1_i64 } }, { "seq": { "$gt": last_seq } },
+            .find_one(doc! { identity_field: id, (plan.either): [
+                { (plan.sequence): { below: lower } }, { (plan.sequence): { above: upper } },
             ] })
-            .hint(Hint::Name("agent_log_sequence".into())),
-        snapshot,
+            .hint(Hint::Name(plan.index.into())),
+        plan.presence,
     )
 }
 
-// formal: blocked — Limit both source probes to a five-second existence check. | MongoDB driver | Agent log source-bound tests
+// formal: core — Use a bounded existence projection under simple collation. | MongoDB driver | Encode the resolved read plan. | read_plan::presence
 fn source_presence(
     find: mongodb::action::FindOne<'_, Document>,
-    snapshot: bool,
+    plan: read_plan::Presence,
 ) -> mongodb::action::FindOne<'_, Document> {
+    let (omit_field, omit) = plan.omit;
+    let (witness_field, literal, witness) = plan.witness;
     let find = find
-        .collation(Collation::builder().locale("simple").build())
-        .projection(doc! { "_id": 0, "found": { "$literal": true } })
-        .max_time(Duration::from_secs(5));
-    if snapshot {
+        .collation(Collation::builder().locale(plan.collation_locale).build())
+        .projection(doc! { omit_field: omit, witness_field: { literal: witness } })
+        .max_time(Duration::from_secs(plan.timeout_seconds));
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -244,18 +259,22 @@ fn source_presence(
 }
 
 /// Read captured source points in sequence order with one extra row for validation.
-// formal: blocked — Submit the same bounded point query to the supplied collection. | BSON and MongoDB driver | Agent log point snapshot tests
+// formal: core — Read captured points in ascending order with one extra row. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::captured_points
 pub fn captured_source_points(
     source: &Collection<RawDocumentBuf>,
     filter: Document,
     snapshot: bool,
 ) -> mongodb::action::Find<'_, RawDocumentBuf> {
-    let find = source
-        .find(filter)
-        .sort(doc! { "seq": 1 })
-        .limit(33)
-        .batch_size(32);
-    if snapshot {
+    let plan = read_plan::captured_points(filter, snapshot);
+    let (sort_field, direction) = plan.sort;
+    let mut find = source
+        .find(plan.filter)
+        .sort(doc! { sort_field: direction })
+        .limit(plan.limit);
+    if let Some(batch) = plan.batch {
+        find = find.batch_size(batch);
+    }
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -263,7 +282,7 @@ pub fn captured_source_points(
 }
 
 /// Read one raw preview record using the caller's size-guarded projection.
-// formal: blocked — Preserve the optional hint, offset and sort in the snapshot. | BSON and MongoDB driver | Agent reply preview budget tests
+// formal: core — Preserve the optional hint, offset and sort in the snapshot. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::preview
 pub fn preview_source_row(
     source: &Collection<RawDocumentBuf>,
     filter: Document,
@@ -272,24 +291,25 @@ pub fn preview_source_row(
     offset: u64,
     hint: Option<Hint>,
 ) -> mongodb::action::FindOne<'_, RawDocumentBuf> {
-    let mut find = source
-        .find_one(filter)
-        .projection(projection)
-        .read_concern(ReadConcern::snapshot());
-    if let Some(hint) = hint {
+    let plan = read_plan::preview(filter, projection, sort, offset, hint);
+    let mut find = source.find_one(plan.filter).projection(plan.projection);
+    if plan.snapshot {
+        find = find.read_concern(ReadConcern::snapshot());
+    }
+    if let Some(hint) = plan.hint {
         find = find.hint(hint);
     }
-    if offset != 0 {
+    if let Some(offset) = plan.skip {
         find = find.skip(offset);
     }
-    if let Some(sort) = sort {
+    if let Some(sort) = plan.sort {
         find = find.sort(sort);
     }
     find
 }
 
 /// Read one complete legacy history with a bounded sequence cursor.
-// formal: blocked — Keep the Agent filter, sequence sort, row cap and caller-selected batch. | BSON and MongoDB driver | Agent log complete scan tests
+// formal: core — Keep the Agent filter, sequence sort, row cap and caller-selected batch. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::legacy_scan
 pub fn legacy_source_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -297,14 +317,17 @@ pub fn legacy_source_rows<'a>(
     batch: Option<u32>,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = read_plan::legacy_scan(agent_id, limit, batch, snapshot);
+    let (identity_field, id) = plan.filter;
+    let (sort_field, direction) = plan.sort;
     let mut find = source
-        .find(doc! { "agent_id": agent_id })
-        .sort(doc! { "seq": 1 })
-        .limit(limit);
-    if let Some(batch) = batch {
+        .find(doc! { identity_field: id })
+        .sort(doc! { sort_field: direction })
+        .limit(plan.limit);
+    if let Some(batch) = plan.batch {
         find = find.batch_size(batch);
     }
-    if snapshot {
+    if plan.snapshot {
         find = find.read_concern(ReadConcern::snapshot());
     }
     find
