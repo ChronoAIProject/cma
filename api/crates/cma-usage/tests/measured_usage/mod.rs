@@ -683,6 +683,12 @@ fn measured_publication_chooses_effects_after_predecessor() {
     let mut foreign = head.clone();
     foreign.revision = 2;
     assert!(publication_action(Some(&foreign), &publication, true).is_none());
+    let mut foreign = head.clone();
+    foreign.resource.home_generation = Some("foreign".into());
+    assert!(publication_action(Some(&foreign), &publication, true).is_none());
+    let mut foreign = head.clone();
+    foreign.evidence_id = "foreign".into();
+    assert!(publication_action(Some(&foreign), &publication, true).is_none());
     let unchanged = publication_action(Some(&head), &publication, true).unwrap();
     assert!(!unchanged.retain_manifest);
     assert_eq!(unchanged.write, PublicationWrite::Unchanged);

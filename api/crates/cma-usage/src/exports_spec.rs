@@ -65,5 +65,6 @@ pub use usage_export::measured_bridge_rules::{
     PreviousBridge,
 };
 pub use usage_export::measured_publish_rules::{
-    measured_position_update, measured_publish_action, MeasuredPositions, PublicationWrite,
+    measured_head_matches, measured_input_unchanged, measured_position_update,
+    measured_publish_action, MeasuredHead, MeasuredPositions, PublicationWrite,
 };

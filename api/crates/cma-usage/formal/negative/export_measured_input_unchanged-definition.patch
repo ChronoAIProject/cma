@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publish_rules_spec.rs
++++ b/src/usage_export/measured_publish_rules_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    unchanged <==> (previous matches Some(before) && proposed matches Some(after)
++    unchanged ==> (previous matches Some(before) && proposed matches Some(after)
+         && before.spec_bytes() == after.spec_bytes())

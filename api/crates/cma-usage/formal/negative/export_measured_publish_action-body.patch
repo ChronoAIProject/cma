@@ -1,6 +1,6 @@
 --- a/src/usage_export/measured_publish_rules.rs
 +++ b/src/usage_export/measured_publish_rules.rs
-@@ -33,3 +33,3 @@
+@@ -81,3 +81,3 @@
      let write = if held {
 -        PublicationWrite::Hold
 +        PublicationWrite::Fact

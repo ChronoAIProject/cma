@@ -1,6 +1,6 @@
 --- a/src/usage_export/measured_publish_rules_spec.rs
 +++ b/src/usage_export/measured_publish_rules_spec.rs
-@@ -21,3 +21,2 @@
+@@ -48,3 +48,2 @@
          &&& result.next == current.next
 -        &&& !result.replay_turn
          &&& (minute_end < current.next ==> result.replay == minute_end)

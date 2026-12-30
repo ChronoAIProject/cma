@@ -1,9 +1,28 @@
 use cma_usage::{
-    measured_position_update, measured_publish_action, MeasuredPositions, PublicationWrite,
+    measured_head_matches, measured_input_unchanged, measured_position_update,
+    measured_publish_action, MeasuredHead, MeasuredPositions, PublicationWrite,
 };
 use vstd::prelude::*;
 
 verus! {
+
+fn check_measured_head_matches() {
+    let head = MeasuredHead { fact: "fact", revision: 1, event: "event", digest: "digest", evidence: "evidence", input: "input" };
+    let exact = measured_head_matches(Some(head), Some(head), true);
+    assert(exact); // checks measured_head_matches_rule as export_measured_head_matches with check_measured_head_matches in measured_usage::measured_publication_chooses_effects_after_predecessor
+    let changed = measured_head_matches(Some(MeasuredHead { revision: 2, ..head }), Some(head), true);
+    let absent = measured_head_matches(None, Some(head), true);
+    let wrong_resource = measured_head_matches(Some(head), Some(head), false);
+    assert(!changed && !absent && !wrong_resource);
+}
+
+fn check_measured_input_unchanged() {
+    let exact = measured_input_unchanged(Some("digest"), Some("digest"));
+    assert(exact); // checks measured_input_unchanged_rule as export_measured_input_unchanged with check_measured_input_unchanged in measured_usage::measured_publication_chooses_effects_after_predecessor
+    let no_evidence = measured_input_unchanged(None, None);
+    let no_digest = measured_input_unchanged(Some("digest"), None);
+    assert(!no_evidence && !no_digest);
+}
 
 fn check_measured_publish_action(advance: bool) {
     let held = measured_publish_action(true, true, true, advance);

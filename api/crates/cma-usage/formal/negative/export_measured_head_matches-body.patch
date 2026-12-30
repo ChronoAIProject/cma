@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_publish_rules.rs
++++ b/src/usage_export/measured_publish_rules.rs
+@@ -32,3 +32,2 @@
+             same_resource
+-                && a.revision == b.revision
+                 && matches!(compare_utf8(a.fact, b.fact), Equal)

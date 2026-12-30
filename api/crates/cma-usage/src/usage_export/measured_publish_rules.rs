@@ -1,7 +1,55 @@
+use super::completeness_rules::retained_text_matches;
+use crate::completeness_contract::compare_utf8;
+use std::cmp::Ordering::Equal;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("measured_publish_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MeasuredHead<'a> {
+    pub fact: &'a str,
+    pub revision: u64,
+    pub event: &'a str,
+    pub digest: &'a str,
+    pub evidence: &'a str,
+    pub input: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_head_matches_rule(actual, expected, same_resource, result)
+))]
+pub fn measured_head_matches(
+    actual: Option<MeasuredHead<'_>>,
+    expected: Option<MeasuredHead<'_>>,
+    same_resource: bool,
+) -> bool {
+    match (actual, expected) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            same_resource
+                && a.revision == b.revision
+                && matches!(compare_utf8(a.fact, b.fact), Equal)
+                && matches!(compare_utf8(a.event, b.event), Equal)
+                && matches!(compare_utf8(a.digest, b.digest), Equal)
+                && matches!(compare_utf8(a.evidence, b.evidence), Equal)
+                && matches!(compare_utf8(a.input, b.input), Equal)
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_input_unchanged_rule(previous, proposed, result)
+))]
+pub fn measured_input_unchanged(previous: Option<&str>, proposed: Option<&str>) -> bool {
+    match proposed {
+        None => false,
+        Some(digest) => retained_text_matches(previous, digest),
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

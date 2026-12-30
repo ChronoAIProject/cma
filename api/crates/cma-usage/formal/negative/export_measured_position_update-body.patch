@@ -1,6 +1,6 @@
 --- a/src/usage_export/measured_publish_rules.rs
 +++ b/src/usage_export/measured_publish_rules.rs
-@@ -70,3 +70,3 @@
+@@ -118,3 +118,3 @@
              replay,
 -            replay_turn: false,
 +            replay_turn: true,

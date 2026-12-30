@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publish_rules.rs
++++ b/src/usage_export/measured_publish_rules.rs
+@@ -48,3 +48,3 @@
+     match proposed {
+-        None => false,
++        None => true,
+         Some(digest) => retained_text_matches(previous, digest),

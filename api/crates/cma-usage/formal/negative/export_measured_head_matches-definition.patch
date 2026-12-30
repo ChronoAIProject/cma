@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_publish_rules_spec.rs
++++ b/src/usage_export/measured_publish_rules_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    accepted <==> match (actual, expected) {
++    accepted ==> match (actual, expected) {
+         (None, None) => true,
