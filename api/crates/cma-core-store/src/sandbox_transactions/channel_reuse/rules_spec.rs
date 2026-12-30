@@ -4,11 +4,11 @@ verus! {
         pending: Result<bool, E>,
         result: Result<(), ReuseQuiescenceError<S, E>>,
     ) -> bool {
-        match result {
-            Ok(()) => pending == Ok(false),
-            Err(ReuseQuiescenceError::Driver(error)) => pending == Err(error),
-            Err(ReuseQuiescenceError::PendingSetup { status }) =>
-                pending == Ok(true) && status == current_status,
+        &&& (result is Ok) == (pending == Ok(false))
+        &&& match pending {
+            Ok(false) => true,
+            Ok(true) => result matches Err(ReuseQuiescenceError::PendingSetup { status }) && status == current_status,
+            Err(error) => result == Err(ReuseQuiescenceError::Driver(error)),
         }
     }
 }
