@@ -672,11 +672,12 @@ impl crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator for Confirm
 
     async fn authenticate(
         &self,
-        _: &str,
+        credential: &str,
     ) -> Result<
         crate::sandbox::agent_access_tool::AgentAccessRequester,
         crate::sandbox::agent_access::AgentAccessError,
     > {
+        assert_eq!(credential, "capability");
         Ok(self.0.clone())
     }
 }
@@ -760,6 +761,19 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
             creation_fingerprint: agent.creation_fingerprint.clone(),
         },
     });
+    assert!(matches!(
+        service
+            .describe_for_agent(
+                &auth as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
+                "document must be refused before authentication",
+                DeliverableResource::Document {
+                    id: "doc_unavailable".into(),
+                    revision: 1,
+                },
+            )
+            .await,
+        Err(DeliverableError::Invalid)
+    ));
     let describe = |path: &str| {
         service.describe_for_agent(
             &auth as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
