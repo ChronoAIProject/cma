@@ -182,6 +182,10 @@ class GitHub:
                         and matches(r"[0-9a-f]{40}", row["object"].get("sha")),
                         "Component version must be an annotated tag")
                 version_tuple(row["ref"][len("refs/tags/" + name + "/v"):])
+            # Complete a shallow checkout before asking for the tags. Otherwise
+            # the bulk fetch is skipped and every annotation needs an API read.
+            if rows and self.local_tags is not None and self.local_tags.remote is not None:
+                self.history()
             self.preload_tags(rows)
             for row in rows:
                 tag_name = row["ref"][len("refs/tags/"):]
