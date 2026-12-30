@@ -3,6 +3,5 @@
 @@ -2538,3 +2538,3 @@
  pub fn guild_approval_overdue(now: u64, since: u64, limit: u64) -> bool {
 -    now.saturating_sub(since) >= limit
--}
 +    now.saturating_sub(since) > limit
-+}
+ }
