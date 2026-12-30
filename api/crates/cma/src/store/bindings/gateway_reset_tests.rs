@@ -1,5 +1,6 @@
 mod gateway_reset_tests {
     use super::*;
+    use crate::dependency_test_support::gateway_process::GatewayOrigin;
     use axum::{
         extract::Request, http::StatusCode, response::IntoResponse, routing::post, Json, Router,
     };
@@ -22,7 +23,6 @@ mod gateway_reset_tests {
             atomic::{AtomicBool, Ordering},
             Arc,
         },
-        time::Duration,
     };
     use tokio::{
         process::{Child, Command},
@@ -148,6 +148,7 @@ mod gateway_reset_tests {
         base: String,
         master: String,
         cookie: std::path::PathBuf,
+        origin: GatewayOrigin,
     }
     impl Drop for Gateway {
         fn drop(&mut self) {
@@ -180,10 +181,8 @@ mod gateway_reset_tests {
                 std::env::temp_dir().join(format!("gateway-cookie-{}", uuid::Uuid::new_v4()));
             std::fs::write(&cookie, [7_u8; 32]).unwrap();
             let master = format!("1:{}", STANDARD.encode([1_u8; 32]));
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let address = listener.local_addr().unwrap();
-            drop(listener);
-            let base = format!("http://{address}");
+            let origin = GatewayOrigin::bind().await;
+            let base = origin.url();
             let binary = std::env::var_os("CMAEG_TEST_BINARY").unwrap_or_else(|| {
                 std::env::current_exe()
                     .expect("CMA test executable path")
@@ -201,13 +200,12 @@ mod gateway_reset_tests {
                 .env("CMAEG_WEB_ORIGIN", "https://cma.example")
                 .env("CMAEG_COOKIE_KEY_FILE", &cookie);
             cmd.kill_on_drop(true).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                .env("CMAEG_LISTEN", address.to_string()).env("CMAEG_METRICS_LISTEN", "127.0.0.1:0")
                 .env("CMAEG_PUBLIC_URL", &base).env("CMAEG_CMA_BASE_URL", &provider.base)
                 .env("CMAEG_NYXID_BASE_URL", &provider.base).env("CMAEG_CMA_SERVICE_TOKEN", "manager-fixture")
                 .env("CMAEG_MASTER_KEYS", &master).env("CMAEG_PROVIDERS", json!([{"slug":"cma_codex","base_url":provider.base,"kind":"responses_http","max_inflight":8,
                     "paths":{"agent_card":"/.well-known/agent-card.json","binding":"/api/v1/cmaeg/bindings/{binding_id}",
                     "conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"}}]).to_string());
-            let child = Self::spawn(&mut cmd, &base).await;
+            let child = origin.spawn(&mut cmd).await;
             Self {
                 database,
                 child,
@@ -215,31 +213,12 @@ mod gateway_reset_tests {
                 base,
                 master,
                 cookie,
+                origin,
             }
         }
-        async fn spawn(command: &mut Command, base: &str) -> Child {
-            let mut child = command.spawn().unwrap();
-            tokio::time::timeout(Duration::from_secs(10), async {
-                loop {
-                    if reqwest::get(format!("{base}/readyz"))
-                        .await
-                        .is_ok_and(|r| r.status().is_success())
-                    {
-                        break;
-                    }
-                    let status = child.try_wait().unwrap();
-                    assert!(status.is_none(), "gateway exited before readiness");
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
-            })
-            .await
-            .unwrap();
-            child
-        }
         async fn restart(&mut self) {
-            self.child.kill().await.unwrap();
-            self.child.wait().await.unwrap();
-            self.child = Self::spawn(&mut self.command, &self.base).await;
+            self.origin.stop(&mut self.child).await;
+            self.child = self.origin.spawn(&mut self.command).await;
         }
         async fn reset(&self, channel: &ChannelId, key: &str, body: &Value, status: u16) -> Value {
             let url = format!("{}/v1/channels/{channel}/partition/resets", self.base);

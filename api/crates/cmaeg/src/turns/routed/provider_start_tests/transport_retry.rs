@@ -1,5 +1,5 @@
 use super::*;
-use tokio::net::{TcpListener, TcpStream};
+use crate::test_refusing_port::RefusingPort;
 
 fn dispatcher(setup: &Setup, base: &str, timeout: Duration) -> Dispatcher {
     Arc::new(HttpExecutionPort::new(
@@ -109,20 +109,19 @@ async fn response_get_recovery_alone_does_not_repost_after_front_503() {
 
 #[tokio::test]
 async fn refused_connection_retries_after_listener_admits_connections() {
-    let setup = setup(None).await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    // A bound socket that has never listened can drop SYNs on macOS.
-    drop(listener);
-    assert_eq!(
-        TcpStream::connect(address).await.unwrap_err().kind(),
-        std::io::ErrorKind::ConnectionRefused
-    );
-    let base = format!("http://{address}");
+    let mut activity = fixture::custom(None);
+    activity.event_id = fixture::event_id("transport-retry");
+    if let cmaeg_core::activity::ActivityKind::Event { ce, .. } = &mut activity.kind {
+        ce.id = activity.event_id.as_str().to_owned();
+    }
+    let setup = setup_for(request_for(activity), None).await;
+    let port = RefusingPort::new().await;
+    port.assert_refused().await;
+    let base = format!("http://{}", port.address());
     let dispatcher = dispatcher(&setup, &base, Duration::from_secs(2));
     assert_retry(dispatch(&dispatcher, &setup, "refused").await, 5);
 
-    let http = HttpServer::listen(TcpListener::bind(address).await.unwrap());
+    let http = HttpServer::listen(port.into_listener());
     setup.server.memory.clock.fetch_add(5, Ordering::SeqCst);
     assert_accepted(dispatch(&dispatcher, &setup, "retry").await);
     let seen = http.seen();
