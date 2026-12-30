@@ -124,8 +124,7 @@ pub struct DeliverableDescription {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliverableStatus {
     Ready,
     Unchecked,
@@ -136,6 +135,28 @@ pub enum DeliverableStatus {
     NotReady,
     TooLarge,
     Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(remote = "DeliverableStatus")]
+#[serde(rename_all = "snake_case")]
+enum DeliverableStatusWire {
+    Ready,
+    Unchecked,
+    Changed,
+    VersionChanged,
+    Missing,
+    Denied,
+    NotReady,
+    TooLarge,
+    Unavailable,
+}
+
+impl Serialize for DeliverableStatus {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DeliverableStatusWire::serialize(self, serializer)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
