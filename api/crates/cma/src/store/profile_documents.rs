@@ -11,7 +11,7 @@ use super::sandbox_mongo::{read_record, require_version, DOCUMENT_SCHEMA_VERSION
 #[path = "profile_retained_reader.rs"]
 mod retained_reader;
 
-mod draft_save;
+use cma_platform::profiles::draft_save;
 
 use cma_platform::profiles::document_encoding as encoding;
 use cma_platform::profiles::draft_mutation as mutation;
