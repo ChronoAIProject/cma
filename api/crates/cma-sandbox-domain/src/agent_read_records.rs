@@ -1,7 +1,9 @@
 use cma_types::{AgentId, SandboxId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
-use super::{AgentLogEntry, AgentStatus, TypedFailure};
+use crate::agent_log_records::AgentLogEntry;
+use crate::status::AgentStatus;
+use crate::typed_failure::TypedFailure;
 
 pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
 

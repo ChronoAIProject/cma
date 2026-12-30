@@ -4,7 +4,9 @@ use crate::ids::AgentId;
 
 use super::AgentLogEntry;
 
-pub use super::agent_read_records::{AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES};
+pub use cma_sandbox_domain::agent_read_records::{
+    AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES,
+};
 
 /// Live message fragments for one runtime generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -61,8 +63,13 @@ impl super::agent_io::AdmittedAgentCommand {
     }
 }
 
-impl AgentUpdateOutcome {
-    pub fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
+pub trait AgentUpdateOutcomeExt {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64>;
+    fn quiet() -> Self;
+}
+
+impl AgentUpdateOutcomeExt for AgentUpdateOutcome {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
         let turn = previous.conversation.active_turn?;
         (self.turn_closed
             && self.appended.iter().any(|entry| {
@@ -75,7 +82,7 @@ impl AgentUpdateOutcome {
         .then_some(turn)
     }
 
-    pub(crate) fn quiet() -> Self {
+    fn quiet() -> Self {
         Self {
             appended: Vec::new(),
             turn_closed: false,

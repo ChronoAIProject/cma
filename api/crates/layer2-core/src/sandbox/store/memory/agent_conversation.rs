@@ -1,3 +1,4 @@
+use crate::sandbox::AgentUpdateOutcomeExt;
 use super::*;
 use crate::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,

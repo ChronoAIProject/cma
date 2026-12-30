@@ -1,4 +1,5 @@
 //! Scoped checkpoint domain validation; the root alone commits or aborts.
+use layer2_core::sandbox::AgentUpdateOutcomeExt;
 use super::*;
 use domain::{
     capacity_prefix,

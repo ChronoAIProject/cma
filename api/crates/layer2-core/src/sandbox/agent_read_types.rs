@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId};
 
-use super::{Agent, AgentStatus, Sandbox, TypedFailure, Workspace, Worktree};
+use super::{Agent, AgentStatus, Sandbox, Workspace, Worktree};
 
-pub use super::agent_read_records::{
+pub use cma_sandbox_domain::agent_read_records::{
     AgentListQuery, AgentResourceReading, AgentTranscriptMessage, AgentTranscriptRole,
     AgentTurnOutcome, AgentUsage, SandboxResourceReading,
 };
