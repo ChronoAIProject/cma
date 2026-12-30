@@ -104,6 +104,15 @@ check = "exports"
 text = "Read Agent Manager feature switches and validate startup configuration."
 items = [
     "config",
+    "config::access_migration",
+    "config::access_migration::AgentAccessMigration",
+    "config::access_migration::AgentAccessMigration::agents",
+    "config::access_migration::AgentAccessMigration::includes",
+    "config::access_migration::AgentAccessMigration::origin",
+    "config::access_migration::AgentAccessMigration::revision",
+    "config::access_migration::parse",
+    "config::access_origins",
+    "config::access_origins::retained",
     "config::account_deletion",
     "config::account_deletion::enabled",
     "config::account_deletion::retain_legal_consents",

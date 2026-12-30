@@ -1,5 +1,7 @@
 //! Configuration rules for the Agent Manager process.
 
+pub mod access_migration;
+pub mod access_origins;
 pub mod account_deletion;
 pub mod config_validation;
 pub mod feature_switches;

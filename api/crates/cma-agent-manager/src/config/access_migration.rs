@@ -1,19 +1,21 @@
 //! Explicit, disabled-by-default batches for retained Agent tool transport.
+use super::config_validation::parse_canonical_https_origin;
+
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessMigration {
+pub struct AgentAccessMigration {
     pub revision: u64,
     pub origin: String,
     pub agents: Vec<String>,
 }
 
 impl AgentAccessMigration {
-    pub(crate) fn includes(&self, agent: &str) -> bool {
+    pub fn includes(&self, agent: &str) -> bool {
         self.agents.iter().any(|id| id == "*" || id == agent)
     }
 }
 
-pub(crate) fn parse(
+pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<AgentAccessMigration>, String> {
     let key = "CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION";
@@ -23,7 +25,7 @@ pub(crate) fn parse(
     }
     let mut value: AgentAccessMigration = serde_json::from_str(&raw)
         .map_err(|_| format!("{key} requires revision, origin and agents"))?;
-    value.origin = super::parse_canonical_https_origin(key, &value.origin)?;
+    value.origin = parse_canonical_https_origin(key, &value.origin)?;
     let all = value.agents.as_slice() == ["*"];
     if value.revision < 2
         || value.revision > i64::MAX as u64

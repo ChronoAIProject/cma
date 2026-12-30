@@ -2,7 +2,7 @@
   "entries": [],
   "other_inputs": [
     {"key": "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS", "site": {"path": "api/crates/cma-agent-manager/src/config/account_deletion.rs", "symbol": "transaction_drain"}, "category": "configuration_parameter"},
-    {"key": "CHRONO_AGENT_ACCESS_RETAINED_ORIGINS", "site": {"path": "api/crates/cma/src/config/access_origins.rs", "symbol": "retained"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_AGENT_ACCESS_RETAINED_ORIGINS", "site": {"path": "api/crates/cma-agent-manager/src/config/access_origins.rs", "symbol": "retained"}, "category": "configuration_parameter"},
     {"key": "CHRONO_AGENT_EVENT_STREAM_FALLBACK_POLL_MS", "site": {"path": "api/crates/cma-agent-manager/src/config/public_streams.rs", "symbol": "event_fallback"}, "category": "configuration_parameter"},
     {"key": "CHRONO_AGENT_SANDBOX_API_SERVER", "site": {"path": "api/crates/cma/src/config/agent_sandbox.rs", "symbol": "connection_from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_AGENT_SANDBOX_CA_FILE", "site": {"path": "api/crates/cma/src/config/agent_sandbox.rs", "symbol": "connection_from_lookup"}, "category": "configuration_parameter"},

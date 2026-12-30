@@ -1,5 +1,7 @@
 //! A bounded, explicit allowlist for previously issued runtime tool authority.
-pub(crate) fn retained(
+use super::config_validation::parse_canonical_https_origin;
+
+pub fn retained(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Vec<String>, String> {
     let key = "CHRONO_AGENT_ACCESS_RETAINED_ORIGINS";
@@ -9,7 +11,7 @@ pub(crate) fn retained(
     }
     let mut origins = Vec::new();
     for value in raw.split(',') {
-        let origin = super::parse_canonical_https_origin(key, value.trim())?;
+        let origin = parse_canonical_https_origin(key, value.trim())?;
         if !origins.contains(&origin) {
             origins.push(origin);
         }
