@@ -17,6 +17,7 @@ include!("diagnostic_totals_client.rs");
 include!("explain_plan_client.rs");
 include!("index_inventory_client.rs");
 include!("migration_client.rs");
+include!("read_consumption_client.rs");
 include!("point_read_client.rs");
 include!("retry_session_client.rs");
 

@@ -230,6 +230,25 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Accumulate consumed raw BSON rows and bytes by traversal and report completion."
+items = [
+    "read_consumption",
+    "read_consumption::ReadConsumption",
+    "read_consumption::ReadConsumption::documents",
+    "read_consumption::ReadConsumption::bytes",
+    "read_consumption::ReadConsumption::completed",
+    "read_consumption::ReadConsumption::document",
+    "read_consumption::ReadConsumption::complete",
+    "read_consumption::ReadConsumption::deltas",
+    "read_consumption::ReadDeltas",
+    "read_consumption::ReadDeltas::operations",
+    "read_consumption::ReadDeltas::failures",
+    "read_consumption::ReadDeltas::documents",
+    "read_consumption::ReadDeltas::bytes",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Schedule bounded jittered delays for callers retrying MongoDB operations."
 items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry::transient_retry_delay"]
 
