@@ -13,14 +13,20 @@ verus! {
     }
 
     pub fn check_offered(armed: &str, known: &[String], selectors: &[&str]) {
+        proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); }
         let result = offered(armed, known, selectors);
         assert(result ==> selectors.len() > 0); // checks offered_rule with check_offered in pool_alias_limit_and_release
-        let direct = offered("a", &[], &["a"]);
-        let missing = offered("a", &[], &["b"]);
-        assert(direct && !missing);
+        let direct_selector: [&str; 1] = ["a"];
+        let other_selector: [&str; 1] = ["b"];
+        let direct = offered("a", &[], &direct_selector);
+        let missing = offered("a", &[], &other_selector);
+        assert(direct_selector@[0]@ == "a"@ && other_selector@[0]@ == "b"@);
+        assert(direct);
+        assert(!missing);
     }
 
     pub fn check_alias(source: AliasSource, armed: &str, known: &[String], candidate: &str) {
+        proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit(""); }
         let result = add_alias(source, armed, known, candidate);
         assert(result ==> known.len() < 16 && candidate@ != armed@); // checks alias_rule with check_alias in pool_alias_limit_and_release
         let fresh = add_alias(AliasSource::Member, "a", &[], "b");

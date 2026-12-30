@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -58,3 +58,3 @@
+     }
+-    candidate != armed && !contains_alias(known, candidate) && known.len() < MAX_ALIASES
++    candidate != armed && !contains_alias(known, candidate) && known.len() <= MAX_ALIASES
+ }

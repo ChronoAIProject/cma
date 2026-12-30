@@ -1,0 +1,7 @@
+--- a/src/pool_rules_spec.rs
++++ b/src/pool_rules_spec.rs
+@@ -26,3 +26,3 @@
+     pub open spec fn release_rule(remaining_ns: u128) -> WarmPoolResumeCause {
+-        if remaining_ns > 0 { WarmPoolResumeCause::Released } else { WarmPoolResumeCause::HoldExpired }
++        if remaining_ns > 1 { WarmPoolResumeCause::Released } else { WarmPoolResumeCause::HoldExpired }
+     }

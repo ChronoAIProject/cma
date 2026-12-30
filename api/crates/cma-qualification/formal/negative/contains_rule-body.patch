@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -27,3 +27,3 @@
+         if known[i].as_str() == candidate {
+-            return true;
++            return false;
+         }

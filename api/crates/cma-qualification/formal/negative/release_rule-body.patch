@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -86,3 +86,3 @@
+ pub fn release_cause(remaining_ns: u128) -> WarmPoolResumeCause {
+-    if remaining_ns == 0 {
++    if remaining_ns == 1 {
+         WarmPoolResumeCause::HoldExpired

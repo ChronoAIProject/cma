@@ -1,0 +1,7 @@
+--- a/src/pool_rules_spec.rs
++++ b/src/pool_rules_spec.rs
+@@ -19,3 +19,3 @@
+         } else if cause == WarmPoolResumeCause::Released {
+-            "released"@
++            "hold_expired"@
+         } else {

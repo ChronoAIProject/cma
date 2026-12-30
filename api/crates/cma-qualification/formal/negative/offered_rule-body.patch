@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -45,3 +45,3 @@
+         if selectors[i] == armed || contains_alias(known, selectors[i]) {
+-            return true;
++            return false;
+         }

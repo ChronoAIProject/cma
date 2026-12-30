@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -95,3 +95,3 @@
+ pub fn release_time(arrived_ms: u64, hold_ms: u64) -> u64 {
+-    arrived_ms.saturating_add(hold_ms)
++    arrived_ms.saturating_add(0)
+ }

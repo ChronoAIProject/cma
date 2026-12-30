@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -100,3 +100,3 @@
+ pub fn held_time(arrived_ms: u64, resumed_ms: u64) -> u64 {
+-    resumed_ms.saturating_sub(arrived_ms)
++    arrived_ms.saturating_sub(resumed_ms)
+ }

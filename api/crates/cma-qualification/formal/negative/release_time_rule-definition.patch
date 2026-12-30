@@ -1,0 +1,7 @@
+--- a/src/pool_rules_spec.rs
++++ b/src/pool_rules_spec.rs
+@@ -30,3 +30,3 @@
+     pub open spec fn release_time_rule(arrived_ms: u64, hold_ms: u64) -> u64 {
+-        if arrived_ms as int + hold_ms > u64::MAX { u64::MAX } else { (arrived_ms + hold_ms) as u64 }
++        if arrived_ms as int + hold_ms + 2 > u64::MAX { u64::MAX } else { (arrived_ms + hold_ms) as u64 }
+     }

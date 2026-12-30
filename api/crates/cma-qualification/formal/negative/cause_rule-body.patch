@@ -1,0 +1,7 @@
+--- a/src/pool_rules.rs
++++ b/src/pool_rules.rs
+@@ -77,3 +77,3 @@
+         match self {
+-            Self::Released => "released",
++            Self::Released => "hold_expired",
+             Self::HoldExpired => "hold_expired",

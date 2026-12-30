@@ -1,0 +1,7 @@
+--- a/src/pool_rules_spec.rs
++++ b/src/pool_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn offered_rule(armed: &str, known: Seq<String>, selectors: Seq<&str>) -> bool {
+-        exists|i: int| 0 <= i < selectors.len()
++        exists|i: int| 0 <= i <= selectors.len()
+             && (#[trigger] selectors[i]@ == armed@ || contains_rule(known, selectors[i]))

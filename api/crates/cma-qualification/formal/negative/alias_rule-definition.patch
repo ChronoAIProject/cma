@@ -1,0 +1,7 @@
+--- a/src/pool_rules_spec.rs
++++ b/src/pool_rules_spec.rs
+@@ -11,3 +11,3 @@
+     pub open spec fn alias_rule(source: AliasSource, armed: &str, known: Seq<String>, candidate: &str) -> bool {
+-        known.len() < 16 && candidate@ != armed@ && !contains_rule(known, candidate)
++        known.len() <= 16 && candidate@ != armed@ && !contains_rule(known, candidate)
+             && (source == AliasSource::Operation || candidate@.len() > 0)
