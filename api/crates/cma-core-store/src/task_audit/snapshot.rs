@@ -1,129 +1,107 @@
-//! Open the application's read-only snapshot for the Core Store task audit.
-use super::sandbox_mongo::MongoSandboxStore;
-use crate::config::task_audit::Selection;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::task_audit::{
-    self as timing,
+//! Sample the task audit on one read-only snapshot.
+use super::{
     cohort_rules::{audit_snapshot_abort, audit_snapshot_recheck, CollectionIdentity},
-    Phase, Report, SampleTiming,
+    sample, AuditEvidencePort, Phase, Report, Result, SampleTiming, Selection,
 };
-#[cfg(test)]
-use cma_core_store::task_audit::{
-    cohort_rules::{INDEX, MAX_ROWS},
-    Entry,
-};
-pub(in crate::store) use cma_core_store::task_audit::{measure_evidence_read, EvidenceRead};
-#[cfg(test)]
-use mongodb::bson::doc;
+use crate::CoreStore;
 use mongodb::{bson::Binary, options::ReadConcern, ClientSession, Database};
-#[cfg(test)]
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    future::Future,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-mod cli;
-mod evidence;
-#[cfg(test)]
-mod tests;
-pub(crate) use cli::command;
-type Result<T> = std::result::Result<T, &'static str>;
+/// Use the existing index qualification and guarded terminal commands.
+pub trait AuditSnapshotPort: AuditEvidencePort {
+    fn command_cohort_identity(
+        &self,
+        database: &Database,
+    ) -> impl Future<Output = Result<Binary>> + Send;
 
-pub(in crate::store) async fn observe(
-    store: &MongoSandboxStore,
-    selection: &Selection,
-) -> Result<Report> {
-    timing::sample(async |timing| {
-        let observed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "invalid_selection")?
-            .as_secs();
-        let database = store.client.database(&store.agent_commands.namespace().db);
-        let identity = super::migrations::require_command_cohort_index(&database)
-            .await
-            .map_err(|_| "database")?;
-        observe_snapshot(store, selection, observed, &database, &identity, timing).await
-    })
-    .await
+    fn abort_snapshot(
+        &self,
+        session: &mut ClientSession,
+    ) -> impl Future<Output = mongodb::error::Result<()>> + Send;
 }
 
-#[cfg(test)]
-pub(in crate::store) async fn read_fixture_snapshot(
-    store: &MongoSandboxStore,
-    selection: &Selection,
-    observed: u64,
-    session: &mut ClientSession,
-) -> Result<Report> {
-    read(
-        store,
-        selection,
-        selection.bounds(observed)?,
-        observed,
-        session,
-        &mut SampleTiming::new(),
-    )
-    .await
-}
-
-// formal: blocked — The MongoDB driver supplies the session and both observed identities. | task_audit::cohort_rules::audit_snapshot_recheck | task_audit::cohort_rules::audit_snapshot_abort
-async fn observe_snapshot(
-    store: &MongoSandboxStore,
-    selection: &Selection,
-    observed: u64,
-    database: &Database,
-    identity: &Binary,
-    timing: &mut SampleTiming,
-) -> Result<Report> {
-    timing.enter(Phase::SnapshotSetup);
-    let (from, to) = selection.bounds(observed)?;
-    let mut session = store.client.start_session().await.map_err(|_| "database")?;
-    // Deliberately bypass ordinary work transaction setup: it can publish a
-    // work-authority fence. This transaction reads and aborts, never commits.
-    session
-        .start_transaction()
-        .read_concern(ReadConcern::snapshot())
+impl CoreStore {
+    // formal: blocked — The system clock, MongoDB index read and Tokio timeout supply the sample's observed time and opening identity. | task_audit::rules::audit_sample_deadline | task_audit::rules::audit_sample_outcome | task_audit::rules::audit_bounds
+    pub async fn observe_task_audit(
+        &self,
+        port: &impl AuditSnapshotPort,
+        selection: &Selection,
+    ) -> Result<Report> {
+        sample(async |timing| {
+            let observed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "invalid_selection")?
+                .as_secs();
+            let database = self.audit_database();
+            let identity = port
+                .command_cohort_identity(&database)
+                .await
+                .map_err(|_| "database")?;
+            self.observe_audit_snapshot(port, selection, observed, &identity, timing)
+                .await
+        })
         .await
-        .map_err(|_| "database")?;
-    let result = async {
-        let report = read(store, selection, (from, to), observed, &mut session, timing).await?;
-        // Recheck while the snapshot is open. A drop before its first read can
-        // otherwise make the hinted count and find return a false healthy zero.
-        timing.enter(Phase::IndexRecheck);
-        let current = super::migrations::require_command_cohort_index(database)
-            .await
-            .map_err(|_| "database")?;
-        audit_snapshot_recheck(
-            report,
-            CollectionIdentity {
-                subtype: identity.subtype.into(),
-                bytes: &identity.bytes,
-            },
-            CollectionIdentity {
-                subtype: current.subtype.into(),
-                bytes: &current.bytes,
-            },
-        )
     }
-    .await;
-    timing.enter(Phase::TransactionAbort);
-    audit_snapshot_abort(result, session.abort_guarded().await)
-}
 
-async fn read(
-    store: &MongoSandboxStore,
-    selection: &Selection,
-    (from, to): (u64, u64),
-    observed: u64,
-    session: &mut ClientSession,
-    timing: &mut SampleTiming,
-) -> Result<Report> {
-    store
-        .core()
-        .read_task_audit(
-            &evidence::Port(store),
-            selection,
-            (from, to),
-            observed,
-            session,
-            timing,
-        )
-        .await
+    // formal: no decision — Use the owned command collection's client and namespace.
+    fn audit_database(&self) -> Database {
+        let commands = self.command_rows();
+        commands.client().database(&commands.namespace().db)
+    }
+
+    // formal: blocked — The MongoDB driver supplies the session and both observed identities. | task_audit::cohort_rules::audit_snapshot_recheck | task_audit::cohort_rules::audit_snapshot_abort
+    #[doc(hidden)]
+    pub async fn observe_audit_snapshot(
+        &self,
+        port: &impl AuditSnapshotPort,
+        selection: &Selection,
+        observed: u64,
+        identity: &Binary,
+        timing: &mut SampleTiming,
+    ) -> Result<Report> {
+        timing.enter(Phase::SnapshotSetup);
+        let bounds = selection.bounds(observed)?;
+        let database = self.audit_database();
+        let mut session = database
+            .client()
+            .start_session()
+            .await
+            .map_err(|_| "database")?;
+        // Work transaction setup can publish an authority fence. This audit
+        // uses a driver snapshot and guarded abort on the same session.
+        session
+            .start_transaction()
+            .read_concern(ReadConcern::snapshot())
+            .await
+            .map_err(|_| "database")?;
+        let result = async {
+            let report = self
+                .read_task_audit(port, selection, bounds, observed, &mut session, timing)
+                .await?;
+            // A drop before the snapshot's first read can make the hinted
+            // count and find return a false healthy zero.
+            timing.enter(Phase::IndexRecheck);
+            let current = port
+                .command_cohort_identity(&database)
+                .await
+                .map_err(|_| "database")?;
+            audit_snapshot_recheck(
+                report,
+                CollectionIdentity {
+                    subtype: identity.subtype.into(),
+                    bytes: &identity.bytes,
+                },
+                CollectionIdentity {
+                    subtype: current.subtype.into(),
+                    bytes: &current.bytes,
+                },
+            )
+        }
+        .await;
+        timing.enter(Phase::TransactionAbort);
+        audit_snapshot_abort(result, port.abort_snapshot(&mut session).await)
+    }
 }
