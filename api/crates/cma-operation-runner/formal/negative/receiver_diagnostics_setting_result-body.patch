@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/record_rules.rs
++++ b/src/agent_ownership/record_rules.rs
+@@ -76,3 +76,3 @@
+     match setting {
+-        ReceiverDiagnosticsSetting::Absent => ReceiverDiagnosticsMode::Disabled,
++        ReceiverDiagnosticsSetting::Absent => ReceiverDiagnosticsMode::Enabled,
+         ReceiverDiagnosticsSetting::Text(text) if text == "false" => ReceiverDiagnosticsMode::Disabled,

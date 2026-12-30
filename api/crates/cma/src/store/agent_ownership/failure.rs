@@ -1,5 +1,9 @@
 //! Additive diagnostics outside the predecessor reader's authority projection.
 use super::*;
+use cma_operation_runner::agent_ownership::{
+    acquisition_ops::owner_write_matched,
+    record_rules::{receiver_diagnostics_mode, ReceiverDiagnosticsMode, ReceiverDiagnosticsSetting},
+};
 use futures_util::FutureExt;
 use layer2_core::agent_ownership::bounded;
 use mongodb::bson::Bson;
@@ -35,7 +39,7 @@ impl MongoAgentOwnership {
                 .update_one(filter, update)
                 .await
                 .map_err(unavailable)?;
-            if result.matched_count == 1 {
+            if owner_write_matched(result.matched_count) {
                 Ok(())
             } else {
                 Err(OwnershipError::Stale)
@@ -84,13 +88,19 @@ fn failure_update(
     ]}}}])
 }
 
+// formal: core — Project the environment read and preserve its existing configuration refusal. | record_rules::receiver_diagnostics_mode
 pub(super) fn diagnostics_enabled(
     value: Result<String, std::env::VarError>,
 ) -> Result<bool, OwnershipError> {
-    match value.as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("false") => Ok(false),
-        Ok("true") => Ok(true),
-        _ => Err(invalid(
+    let setting = match value.as_deref() {
+        Err(std::env::VarError::NotPresent) => ReceiverDiagnosticsSetting::Absent,
+        Err(std::env::VarError::NotUnicode(_)) => ReceiverDiagnosticsSetting::NonUnicode,
+        Ok(text) => ReceiverDiagnosticsSetting::Text(text),
+    };
+    match receiver_diagnostics_mode(setting) {
+        ReceiverDiagnosticsMode::Disabled => Ok(false),
+        ReceiverDiagnosticsMode::Enabled => Ok(true),
+        ReceiverDiagnosticsMode::Invalid => Err(invalid(
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED must be true or false",
         )),
     }

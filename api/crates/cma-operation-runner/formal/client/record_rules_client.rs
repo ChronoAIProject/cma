@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::record_rules::{
-    member_instance_valid, member_relay_valid, owner_fence_epoch, stored_owner_identity,
+    member_instance_valid, member_relay_valid, owner_fence_epoch, receiver_diagnostics_mode,
+    stored_owner_identity, ReceiverDiagnosticsMode, ReceiverDiagnosticsSetting,
     MemberRelay, OwnerFenceRefusal, OwnerRecordRefusal,
 };
 
@@ -23,6 +24,17 @@ pub fn check_signed_owner_fence(protocol: u32, epoch: u64) {
     assert(limit == Ok(i64::MAX));
     let exact = owner_fence_epoch(protocol, epoch);
     assert(exact matches Ok(signed) ==> 0 < signed && signed as int == epoch as int);
+}
+
+pub fn check_receiver_diagnostics_setting(setting: ReceiverDiagnosticsSetting<'_>) {
+    let absent = receiver_diagnostics_mode(ReceiverDiagnosticsSetting::Absent);
+    assert(absent == ReceiverDiagnosticsMode::Disabled); // checks receiver_diagnostics_setting_result with check_receiver_diagnostics_setting in record_cases::receiver_diagnostics_requires_explicit_boolean_text
+    let mode = receiver_diagnostics_mode(setting);
+    assert((mode is Enabled) <==> (setting matches ReceiverDiagnosticsSetting::Text(text) && text@ == "true"@));
+    let invalid = receiver_diagnostics_mode(ReceiverDiagnosticsSetting::NonUnicode);
+    assert(invalid == ReceiverDiagnosticsMode::Invalid);
+    let explicit = receiver_diagnostics_mode(ReceiverDiagnosticsSetting::Text("true"));
+    assert(explicit == ReceiverDiagnosticsMode::Enabled);
 }
 
 pub fn check_member_instance() {

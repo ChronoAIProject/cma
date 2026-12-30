@@ -129,3 +129,25 @@ fn member_record_validates_the_exact_instance_and_relay() {
         )),
     );
 }
+
+#[test]
+fn receiver_diagnostics_requires_explicit_boolean_text() {
+    use cma_operation_runner::agent_ownership::record_rules::{
+        receiver_diagnostics_mode, ReceiverDiagnosticsMode::*, ReceiverDiagnosticsSetting::*,
+    };
+
+    for (setting, expected) in [
+        (Absent, Disabled),
+        (Text("true"), Enabled),
+        (Text("false"), Disabled),
+        (Text("TRUE"), Invalid),
+        (Text("false "), Invalid),
+        (Text(" true"), Invalid),
+        (Text("１"), Invalid),
+        (Text("1"), Invalid),
+        (Text(""), Invalid),
+        (NonUnicode, Invalid),
+    ] {
+        assert_eq!(receiver_diagnostics_mode(setting), expected);
+    }
+}

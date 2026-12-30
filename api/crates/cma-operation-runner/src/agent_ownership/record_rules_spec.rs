@@ -22,6 +22,16 @@ pub open spec fn owner_fence_epoch_result(
         compatible && epoch > i64::MAX as u64)
 }
 
+pub open spec fn receiver_diagnostics_setting_result(
+    setting: ReceiverDiagnosticsSetting<'_>, result: ReceiverDiagnosticsMode,
+) -> bool {
+    let true_text = setting matches ReceiverDiagnosticsSetting::Text(text) && text@ == "true"@;
+    let false_text = setting matches ReceiverDiagnosticsSetting::Text(text) && text@ == "false"@;
+    &&& (result is Enabled <==> true_text)
+    &&& (result is Disabled <==> (setting is Absent || false_text))
+    &&& (result is Invalid <==> !(true_text || false_text || setting is Absent))
+}
+
 pub open spec fn member_instance_result(instance: &[u8], accepted: bool) -> bool {
     accepted <==> 1 <= instance@.len() <= 128
 }

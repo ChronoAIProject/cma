@@ -52,6 +52,35 @@ pub fn owner_fence_epoch(protocol: u32, epoch: u64) -> Result<i64, OwnerFenceRef
     }
 }
 
+/// The observed receiver diagnostics setting, including a failed text conversion.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverDiagnosticsSetting<'a> {
+    Absent,
+    Text(&'a str),
+    NonUnicode,
+}
+
+/// Whether the receiver can persist ownership diagnostics.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverDiagnosticsMode {
+    Disabled,
+    Enabled,
+    Invalid,
+}
+
+/// Rule — Enable diagnostics only on explicit true. Absence or explicit false disables it.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures receiver_diagnostics_setting_result(setting, mode)))]
+pub fn receiver_diagnostics_mode(setting: ReceiverDiagnosticsSetting<'_>) -> ReceiverDiagnosticsMode {
+    match setting {
+        ReceiverDiagnosticsSetting::Absent => ReceiverDiagnosticsMode::Disabled,
+        ReceiverDiagnosticsSetting::Text(text) if text == "false" => ReceiverDiagnosticsMode::Disabled,
+        ReceiverDiagnosticsSetting::Text(text) if text == "true" => ReceiverDiagnosticsMode::Enabled,
+        ReceiverDiagnosticsSetting::Text(_) | ReceiverDiagnosticsSetting::NonUnicode => ReceiverDiagnosticsMode::Invalid,
+    }
+}
+
 /// Rule — A member instance identity occupies between one and 128 UTF-8 bytes inclusive.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_instance_result(instance, result)))]
 pub fn member_instance_valid(instance: &[u8]) -> bool {
