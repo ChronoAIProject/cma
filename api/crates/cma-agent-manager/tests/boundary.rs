@@ -10,8 +10,9 @@ use cma_agent_manager::{
     dependency_failure, failure_within_restart_window, inventory_route, next_backoff,
     readiness_failure, restart_backoff, restart_delay,
     runtime_migration::FileRuntimeMigrationAuthority,
-    select_migration_entry, within_startup_grace, worker_is_available, MAX_CHECK_AGE_SECONDS,
-    RESTART_WINDOW_SECONDS,
+    select_migration_entry, within_startup_grace, worker_is_available,
+    worker_supervision::{discover, spawn, Activity},
+    MAX_CHECK_AGE_SECONDS, RESTART_WINDOW_SECONDS,
 };
 use http::{Method, Request};
 use layer2_core::sandbox::{
@@ -28,9 +29,13 @@ use layer2_core::trigger_domain::LaunchAdmissionPolicy;
 use layer2_core::SandboxId;
 use std::{
     collections::VecDeque,
+    future::{pending, poll_fn, Future},
     path::PathBuf,
     sync::{Arc, Mutex},
+    task::Poll,
+    time::Duration,
 };
+use tokio::sync::{oneshot, watch};
 
 fn route(method: Method, uri: &str) -> Option<&'static str> {
     let request = Request::builder().method(method).uri(uri).body(()).unwrap();
@@ -125,6 +130,61 @@ fn restart_backoff_is_limited_at_the_fifth_failure() {
     assert_eq!(restart_backoff(1, 16), 16);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_late_discovery_marks_unavailable_before_the_scheduling_deadline() {
+    let activity = Activity::new("watchdog-boundary", true);
+    let (stop, signal) = watch::channel(false);
+    let (started, running) = oneshot::channel();
+    let supervisor = spawn(
+        Some(started),
+        activity.clone(),
+        signal,
+        |started, activity, _| {
+            Box::pin(async move {
+                activity.scheduled();
+                activity.waiting(Duration::from_secs(8), "read-only discovery");
+                started.take().expect("first attempt").send(()).unwrap();
+                pending().await
+            })
+        },
+        |_| Box::pin(async {}),
+    );
+    running.await.unwrap();
+    // Leave the discovery future unpolled after registration so its timeout
+    // cannot clear the observation before the watchdog sees the late read.
+    let mut discovery = Box::pin(discover(
+        Some(activity.clone()),
+        pending::<Result<(), ()>>(),
+        (),
+    ));
+    poll_fn(|cx| {
+        assert!(discovery.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+
+    tokio::time::advance(Duration::from_millis(5_999)).await;
+    assert!(activity.snapshot().available());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(activity.snapshot().state, "suspected_stall");
+    assert!(!activity.snapshot().available());
+    drop(discovery);
+
+    tokio::time::advance(Duration::from_millis(6_999)).await;
+    assert_eq!(activity.snapshot().state, "suspected_stall");
+    tokio::time::advance(Duration::from_millis(1)).await;
+    for _ in 0..30 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(activity.snapshot().state, "backoff");
+    stop.send(true).unwrap();
+    supervisor.await.unwrap();
+    assert_eq!(activity.snapshot().state, "stopped");
+}
+
 #[test]
 fn startup_usage_cursor_requirements_report_the_first_refusal() {
     assert_eq!(usage_cursors::validate(false, false, false), Ok(()));
@@ -209,8 +269,13 @@ fn feature_bundles_report_empty_unknown_invalid_and_duplicate_entries() {
         )
     };
     assert_eq!(read(" \n\t").ok().unwrap()(MODE), Ok(None));
-    let accepted = "CHRONO_V2_UI_TRANSPORT_ENABLED=false";
+    let accepted = " CHRONO_V2_UI_TRANSPORT_ENABLED = false ";
     assert_eq!(read(accepted).ok().unwrap()(MODE), Ok(Some("false".into())));
+    let subject = r#"CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT="α=β,γ""#;
+    assert_eq!(
+        read(subject).ok().unwrap()("CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT"),
+        Ok(Some("α=β,γ".into())),
+    );
     for (raw, error) in [
         (
             "CHRONO_FIXTURE_UNKNOWN=false",
@@ -223,6 +288,14 @@ fn feature_bundles_report_empty_unknown_invalid_and_duplicate_entries() {
         (
             "CHRONO_V2_UI_TRANSPORT_ENABLED=false,CHRONO_V2_UI_TRANSPORT_ENABLED=true",
             "CHRONO_FEATURE_SWITCHES entry 2 repeats CHRONO_V2_UI_TRANSPORT_ENABLED",
+        ),
+        (
+            "unpaired,CHRONO_V2_UI_TRANSPORT_ENABLED=true",
+            "CHRONO_FEATURE_SWITCHES entry 1 must be a key=value pair",
+        ),
+        (
+            "CHRONO_V2_UI_TRANSPORT_ENABLED=true,",
+            "CHRONO_FEATURE_SWITCHES entry 2 must be a key=value pair",
         ),
     ] {
         assert_eq!(read(raw).err().as_deref(), Some(error));

@@ -5,6 +5,40 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("feature_validation_spec.rs");
 
+// Rule — A pair starts at the first '=' and cannot cross an entry separator in the key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pair_separator_rule(entry@, result)))]
+pub fn pair_separator(entry: &[u8]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= entry.len(),
+            forall|position: int| 0 <= position < index
+                ==> !pair_delimiter(#[trigger] entry@[position]),
+        decreases entry.len() - index
+    ))]
+    while index < entry.len() {
+        let byte = entry[index];
+        if byte == b'=' {
+            return Some(index);
+        }
+        if byte == b',' {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert forall|position: int| 0 <= position < entry.len()
+                    && (#[trigger] entry@[position]) == b'='
+                    implies !pair_at(entry@, position) by {
+                    assert(position > index);
+                    if pair_at(entry@, position) {
+                        assert(!pair_delimiter(entry@[index as int]));
+                    }
+                };
+            }
+            return None;
+        }
+        index += 1;
+    }
+    None
+}
+
 // Rule — Use the supplied default for absence and accept only the two exact boolean spellings.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures strict_switch_rule(raw, default, selected)))]
 pub fn strict_switch(raw: Option<&str>, default: bool) -> Option<bool> {

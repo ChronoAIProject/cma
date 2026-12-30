@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn worker_stall_rule(
+    status: &str, wake_expired: bool, discovery_expired: bool, plan: (Option<&str>, bool),
+) -> bool {
+    let active = status@ == "starting"@ || status@ == "running"@;
+    let mark = active && (wake_expired || discovery_expired);
+    (match plan.0 {
+        Some(label) => mark && label@ == "suspected_stall"@,
+        None => !mark,
+    }) && (plan.1 == (wake_expired && (active || status@ == "suspected_stall"@)))
+}
+
 pub open spec fn failure_window_rule(age_ns: u128, retained: bool) -> bool {
     retained == (age_ns < 60_000_000_000)
 }

@@ -1,5 +1,5 @@
 --- a/src/restart.rs
 +++ b/src/restart.rs
-@@ -14,1 +14,1 @@
+@@ -33,1 +33,1 @@
 -    age_ns < RESTART_WINDOW_SECONDS as u128 * 1_000_000_000
 +    age_ns <= RESTART_WINDOW_SECONDS as u128 * 1_000_000_000

@@ -1,5 +1,5 @@
 --- a/src/restart_spec.rs
 +++ b/src/restart_spec.rs
-@@ -4,1 +4,1 @@
+@@ -15,1 +15,1 @@
 -    retained == (age_ns < 60_000_000_000)
 +    retained ==> (age_ns < 60_000_000_000)

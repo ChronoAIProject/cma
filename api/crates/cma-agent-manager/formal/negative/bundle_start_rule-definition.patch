@@ -1,5 +1,5 @@
 --- a/src/feature_validation_spec.rs
 +++ b/src/feature_validation_spec.rs
-@@ -18,1 +18,1 @@
+@@ -36,1 +36,1 @@
 -        BundleStart::Empty => bytes <= max_bytes && trimmed_empty,
 +        BundleStart::Empty => trimmed_empty,

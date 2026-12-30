@@ -7,7 +7,8 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
-    entry_refusal, migration_publication_refusal, select_migration_entry, strict_switch,
+    worker_stall_plan,
+    entry_refusal, migration_publication_refusal, pair_separator, select_migration_entry, strict_switch,
     BundleStart, EntryRefusal,
 };
 use vstd::prelude::*;
@@ -107,6 +108,24 @@ pub fn check_failure_window(age_ns: u128) {
     assert(recent && !expired);
 }
 
+pub fn check_worker_stall(status: &'static str, wake_expired: bool, discovery_expired: bool) {
+    let (label, restart) = worker_stall_plan(status, wake_expired, discovery_expired);
+    let late_scan = worker_stall_plan("running", false, true);
+    let late_wake = worker_stall_plan("suspected_stall", true, false);
+    let draining = worker_stall_plan("draining", true, true);
+    proof {
+        reveal_strlit("running");
+        reveal_strlit("suspected_stall");
+        reveal_strlit("draining");
+    }
+    assert(restart == (wake_expired && (status@ == "starting"@ || status@ == "running"@ || status@ == "suspected_stall"@))); // checks worker_stall_rule as worker_stall_rule with check_worker_stall in a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+    assert(match label { Some(value) => value@ == "suspected_stall"@, None => true });
+    assert(match late_scan.0 { Some(value) => value@ == "suspected_stall"@, None => false });
+    assert(!late_scan.1);
+    assert(late_wake == (None, true));
+    assert(draining == (None, false));
+}
+
 pub fn check_reset_backoff(previous_failures: usize, previous_delay: u64) {
     let delay = restart_backoff(previous_failures, previous_delay);
     let reset = restart_backoff(0, 16);
@@ -180,6 +199,22 @@ pub fn check_bundle_start(bytes: usize, bound: usize, empty: bool) {
     assert(matches!(result, BundleStart::Oversized) == (bytes > bound)); // checks bundle_start_rule as bundle_start_rule with check_bundle_start in feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
     assert(matches!(bounded_empty, BundleStart::Empty));
     assert(matches!(oversized, BundleStart::Oversized));
+}
+
+pub fn check_pair_separator(bytes: &[u8]) {
+    let result = pair_separator(bytes);
+    let two_equals = pair_separator(&[b'x', b'=', b'=']);
+    let missing_pair = pair_separator(&[b'x', b',', b'y', b'=']);
+    let ghost earliest = match result {
+        Some(index) => index < bytes.len()
+            && bytes@[index as int] == 61
+            && (forall|earlier: int| 0 <= earlier < index
+                ==> (#[trigger] bytes@[earlier]) != 44 && bytes@[earlier] != 61),
+        None => bytes.len() > 1 && bytes@[1] == 61 && bytes@[0] != 44 && bytes@[0] != 61 ==> false,
+    };
+    assert(earliest); // checks pair_separator_rule as pair_separator_rule with check_pair_separator in feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
+    assert(two_equals == Some(1));
+    assert(missing_pair.is_none());
 }
 
 pub fn check_strict_switch(raw: Option<&str>, default: bool) {

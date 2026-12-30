@@ -1,5 +1,5 @@
 --- a/src/restart.rs
 +++ b/src/restart.rs
-@@ -20,1 +20,1 @@
+@@ -39,1 +39,1 @@
 -    if remaining_failures == 0 {
 +    if remaining_failures <= 1 {

@@ -8,6 +8,25 @@ include!("restart_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RESTART_WINDOW_SECONDS: u64 = 60;
 
+// Rule — Record either expired deadline on an active worker. Only the scheduling deadline can trigger a restart.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures worker_stall_rule(status, wake_expired, discovery_expired, plan)))]
+pub fn worker_stall_plan(
+    status: &'static str,
+    wake_expired: bool,
+    discovery_expired: bool,
+) -> (Option<&'static str>, bool) {
+    let next =
+        if (status == "running" || status == "starting") && (wake_expired || discovery_expired) {
+            Some("suspected_stall")
+        } else {
+            None
+        };
+    (
+        next,
+        wake_expired && (next.is_some() || status == "suspected_stall"),
+    )
+}
+
 // Rule — The rolling failure window excludes observations aged sixty seconds or more.
 #[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures failure_window_rule(age_ns, retained)))]
 pub fn failure_within_restart_window(age_ns: u128) -> bool {

@@ -1,5 +1,5 @@
 use crate::feature_validation::{
-    bundle_start, entry_refusal, strict_switch, BundleStart, EntryRefusal,
+    bundle_start, entry_refusal, pair_separator, strict_switch, BundleStart, EntryRefusal,
 };
 use std::collections::BTreeMap;
 
@@ -269,11 +269,10 @@ fn parse(source: &str, raw: &str, max_bytes: usize) -> Result<BTreeMap<String, S
     while let Some(entry) = remaining {
         index += 1;
         let invalid = || format!("{source} entry {index} must be a key=value pair");
-        let (name, value) = entry.split_once('=').ok_or_else(invalid)?;
-        let name = name.trim();
-        if name.contains(',') {
-            return Err(invalid());
-        }
+        let separator = pair_separator(entry.as_bytes()).ok_or_else(invalid)?;
+        // An ASCII '=' cannot be part of a multibyte UTF-8 character.
+        let name = entry[..separator].trim();
+        let value = &entry[separator + 1..];
         let string_setting = STRING_SETTINGS.contains(&name);
         let boolean_setting = SUPPORTED.contains(&name) || RETIRED.contains(&name);
         let parsed = if string_setting {

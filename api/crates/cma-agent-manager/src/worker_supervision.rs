@@ -192,8 +192,9 @@ impl Activity {
         let discovery = state
             .discovery_started
             .is_some_and(|start| now >= start + DISCOVERY_DEADLINE + WATCH_INTERVAL);
-        if matches!(state.status, "running" | "starting") && (stalled || discovery) {
-            state.status = "suspected_stall";
+        let (next, restart) = crate::restart::worker_stall_plan(state.status, stalled, discovery);
+        if let Some(status) = next {
+            state.status = status;
             tracing::warn!(
                 worker = state.name,
                 "worker suspected stalled; execution children retain ownership"
@@ -201,7 +202,7 @@ impl Activity {
         }
         metrics::gauge!("cma_worker_execution_available", "worker" => state.name)
             .set(f64::from(state.status == "running"));
-        stalled && matches!(state.status, "suspected_stall")
+        restart
     }
     pub fn snapshot(&self) -> Snapshot {
         // Also evaluate freshness when reading so a stopped watchdog cannot
