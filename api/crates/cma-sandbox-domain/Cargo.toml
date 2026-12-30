@@ -3999,7 +3999,6 @@ items = [
     "sandbox::Sandbox::validate_retirement_archive",
     "sandbox::Sandbox::validate_retirement_archive_successor",
     "sandbox::checkpoint_capture",
-    "sandbox::checkpoint_capture::seed_historical_capture",
     "sandbox::Sandbox::checkpoint_capture_cooldown_elapsed",
     "sandbox::Sandbox::accepts_agent_and_workspace_admission",
     "sandbox::Sandbox::validate_checkpoint_capture_successor",
