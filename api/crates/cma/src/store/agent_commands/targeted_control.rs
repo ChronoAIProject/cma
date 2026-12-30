@@ -17,7 +17,6 @@ use crate::store::sandbox_mongo::{
 
 mod apply;
 pub(super) use apply::binding;
-#[path = "../../../../cma-core-store/src/targeted_control_fence.rs"]
 mod fences;
 mod publication;
 pub(super) use publication::recover_missed_interrupt;

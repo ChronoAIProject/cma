@@ -1,0 +1,7 @@
+--- a/src/targeted_control_fence/rules_spec.rs
++++ b/src/targeted_control_fence/rules_spec.rs
+@@ -38,3 +38,3 @@
+     pub open spec fn targeted_write_order_rule(result: (ResourceFence, ResourceFence)) -> bool {
+-        result.0 == ResourceFence::Agent && result.1 == ResourceFence::Sandbox
++        result.0 != result.1
+     }

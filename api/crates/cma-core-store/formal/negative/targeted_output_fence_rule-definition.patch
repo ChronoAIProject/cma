@@ -1,0 +1,7 @@
+--- a/src/targeted_control_fence/rules_spec.rs
++++ b/src/targeted_control_fence/rules_spec.rs
+@@ -20,3 +20,3 @@
+             RevisionMode::PublicCancel => targeted_floor_rule(text, presentation, result.fresh_floor),
+-            RevisionMode::PairedInterrupt => result.fresh_floor == presentation,
++            RevisionMode::PairedInterrupt => result.fresh_floor == presentation || targeted_floor_rule(text, presentation, result.fresh_floor),
+             RevisionMode::Exact => result.fresh_floor.is_none(),
