@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_ownership_acknowledgement_spec.rs
++++ b/src/hosted/provider_ownership_acknowledgement_spec.rs
+@@ -37,5 +37,5 @@
+         Some((id, admitted_generation)) =>
+             complete && id@ == sandbox_id->Some_0@ && admitted_generation == generation->Some_0,
+-        None => !complete,
++        None => true,
+     }
+ }

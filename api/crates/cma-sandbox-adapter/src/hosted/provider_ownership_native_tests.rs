@@ -424,6 +424,7 @@ async fn incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
 
     for (sandbox_id, generation) in [
         (None, Some(1)),
+        (Some(""), Some(1)),
         (Some("sandbox-one"), None),
         (Some("sandbox-one"), Some(0)),
     ] {
@@ -448,7 +449,12 @@ async fn incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
             exchanges,
             "an incomplete capture must send no exchange"
         );
-        assert!(matches!(result, Err(crate::AdapterError::Rejected(_))));
+        assert_eq!(
+            result.err(),
+            Some(crate::AdapterError::Rejected(
+                "native Agent receiver identity is incomplete".into(),
+            )),
+        );
         assert!(authority.is_current());
     }
 }

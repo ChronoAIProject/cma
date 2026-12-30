@@ -10,8 +10,8 @@ use crate::owner_protocol::{
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::hosted::provider_ownership_acknowledgement::{
-    acknowledgement_refusal, lease_owner_matches, owners_match, AcknowledgementRefusal,
-    OwnerEvidence,
+    acknowledgement_refusal, lease_owner_matches, native_receiver_identity, owners_match,
+    AcknowledgementRefusal, OwnerEvidence,
 };
 #[path = "provider_ownership/cache.rs"]
 mod cache;
@@ -133,6 +133,8 @@ impl ProviderHostedControlTransport {
         self.receiver_lease_with_budget(endpoint, None).await
     }
 
+    // formal: open — native_receiver_identity fixes custody admission. Renewal scheduling and
+    // lease transitions still require decision proofs across Tokio and the authority port.
     async fn receiver_lease_with_budget(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -148,16 +150,12 @@ impl ProviderHostedControlTransport {
             .map(|(_, pod)| {
                 let sandbox_id = endpoint
                     .native_identity()
-                    .and_then(|id| id.sandbox_id.as_deref())
-                    .filter(|id| !id.is_empty());
-                match (sandbox_id, pod.runtime_generation) {
-                    (Some(id), Some(generation)) if generation > 0 => {
-                        Ok((id.to_owned(), generation))
-                    }
-                    _ => Err(AdapterError::Rejected(
-                        "native Agent receiver identity is incomplete".into(),
-                    )),
-                }
+                    .and_then(|id| id.sandbox_id.as_deref());
+                native_receiver_identity(sandbox_id, pod.runtime_generation)
+                    .map(|(id, generation)| (id.to_owned(), generation))
+                    .ok_or_else(|| {
+                        AdapterError::Rejected("native Agent receiver identity is incomplete".into())
+                    })
             })
             .transpose()?;
         let mut template = self.clone();

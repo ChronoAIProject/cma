@@ -1,4 +1,4 @@
-//! Decide ownership acknowledgement refusal from the actual protocol and token.
+//! Decide ownership acknowledgement, lease matching and native receiver identity.
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -51,4 +51,15 @@ pub fn lease_owner_matches(
     agent: &str,
 ) -> bool {
     owners_match(observed, retained) && retained.agent == agent
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_receiver_identity_rule(sandbox_id, generation, result)))]
+pub fn native_receiver_identity(
+    sandbox_id: Option<&str>,
+    generation: Option<u64>,
+) -> Option<(&str, u64)> {
+    match (sandbox_id, generation) {
+        (Some(id), Some(generation)) if !id.is_empty() && generation > 0 => Some((id, generation)),
+        _ => None,
+    }
 }

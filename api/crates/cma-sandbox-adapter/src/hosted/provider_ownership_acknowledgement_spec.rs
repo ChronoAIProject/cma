@@ -28,4 +28,16 @@ pub open spec fn ownership_agent_rule(
         && retained.agent@ == agent@
 }
 
+pub open spec fn native_receiver_identity_rule(
+    sandbox_id: Option<&str>, generation: Option<u64>, result: Option<(&str, u64)>,
+) -> bool {
+    let complete = sandbox_id.is_some() && sandbox_id->Some_0@.len() > 0
+        && generation.is_some() && generation->Some_0 > 0;
+    match result {
+        Some((id, admitted_generation)) =>
+            complete && id@ == sandbox_id->Some_0@ && admitted_generation == generation->Some_0,
+        None => !complete,
+    }
+}
+
 }

@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::{acknowledgement_refusal, lease_owner_matches, owners_match, AcknowledgementRefusal, OwnerEvidence};
+use cma_sandbox_adapter::{acknowledgement_refusal, lease_owner_matches, native_receiver_identity, owners_match, AcknowledgementRefusal, OwnerEvidence};
 use vstd::prelude::*;
 
 verus! {
@@ -46,6 +46,26 @@ pub fn check_ownership_agent(observed: OwnerEvidence, retained: OwnerEvidence, r
         && observed.instance@ == retained.instance@ && observed.epoch == retained.epoch;
     assert(actual == (same && retained.agent@ == requested@) && accepted && !wrong_owner
         && !wrong_requested); // checks ownership_agent_rule with hosted_ownership_acknowledgement::check_ownership_agent in hosted::provider_transport::ownership::acknowledgement_tests::acknowledgement_protocol_has_priority_over_owner_mismatch
+}
+
+pub fn check_native_receiver_identity(id: Option<&str>, generation: Option<u64>) {
+    let actual = native_receiver_identity(id, generation);
+    let first = native_receiver_identity(Some("sandbox-one"), Some(1));
+    let last = native_receiver_identity(Some("sandbox-two"), Some(u64::MAX));
+    let no_id = native_receiver_identity(None, Some(1));
+    let empty_id = native_receiver_identity(Some(""), Some(1));
+    let no_generation = native_receiver_identity(Some("sandbox-one"), None);
+    let zero_generation = native_receiver_identity(Some("sandbox-one"), Some(0));
+    let ghost exact = match (id, generation, actual) {
+        (Some(input_id), Some(input_generation), Some((accepted, epoch))) =>
+            input_id@.len() > 0 && input_generation > 0 && accepted@ == input_id@ && epoch == input_generation,
+        (Some(input_id), Some(input_generation), None) => input_id@.len() == 0 || input_generation == 0,
+        (_, _, None) => true,
+        _ => false,
+    };
+    let ghost first_identity = match first { Some((id, generation)) => id@ == "sandbox-one"@ && generation == 1, None => false };
+    let ghost last_identity = match last { Some((id, generation)) => id@ == "sandbox-two"@ && generation == u64::MAX, None => false };
+    assert(exact && first_identity && last_identity && no_id is None && empty_id is None && no_generation is None && zero_generation is None); // checks native_receiver_identity_rule with hosted_ownership_acknowledgement::check_native_receiver_identity in hosted::provider_transport::native_transport::tests::runtime_fixture::ownership_failures::incomplete_native_agent_receiver_is_refused_before_custody_or_challenge
 }
 
 }
