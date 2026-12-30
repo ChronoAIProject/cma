@@ -2,7 +2,7 @@ use cma_sandbox_ops::worker::bootstrap_rules::*;
 
 verus! {
 pub fn check_bootstrap_authority_rule(origin: u64, fence: u64, credential: Option<u64>) {
-    proof { reveal_strlit("op"); }
+    proof { reveal_strlit("op"); reveal_strlit("sandbox"); reveal_strlit("foreign"); }
     let result = bootstrap_authority(true, "sandbox", "sandbox", true, true, true, origin, fence, "op", credential);
     assert(result ==> origin > 0 && origin <= fence && credential == Some(1));
     let accepted = bootstrap_authority(true, "sandbox", "sandbox", true, true, true, 6, 7, "op", Some(1));
@@ -26,7 +26,7 @@ pub fn check_commit_valid_rule(bytes: &[u8]) {
     let accepted = commit_valid(valid);
     assert(accepted); // checks commit_valid_rule with check_commit_valid_rule in bootstrap::commit_valid_rule
     let bad = &[b'g'; 40];
-    assert(bad@[0] == b'g');
+    assert(bad@.len() == 40 && bad@[0] == b'g');
     let refused = commit_valid(bad);
     assert(!refused);
 }
@@ -38,7 +38,7 @@ pub fn check_bootstrap_source_rule(missing: Option<&[u8]>) {
     let different = &[b'b'; 40];
     assert(forall|j: int| 0 <= j < 40 ==> pin@[j] == b'A');
     assert(forall|j: int| 0 <= j < 40 ==> match_pin@[j] == b'a');
-    assert(pin@[0] == b'A' && different@[0] == b'b');
+    assert(pin@.len() == 40 && different@.len() == 40 && pin@[0] == b'A' && different@[0] == b'b');
     let allowed = bootstrap_source(BootstrapSource::Repository(Some(pin)), Some(match_pin));
     assert(allowed);
     let refused = bootstrap_source(BootstrapSource::Repository(Some(pin)), Some(different));
@@ -69,7 +69,7 @@ pub fn check_lowercase_commit_rule(commit: &[u8]) {
     let result = lowercase_commit(valid);
     assert(result); // checks lowercase_commit_rule with check_lowercase_commit_rule in bootstrap::lowercase_commit_rule
     let uppercase = &[b'A'; 40];
-    assert(uppercase@[0] == b'A');
+    assert(uppercase@.len() == 40 && uppercase@[0] == b'A');
     let result = lowercase_commit(uppercase);
     assert(!result);
 }
