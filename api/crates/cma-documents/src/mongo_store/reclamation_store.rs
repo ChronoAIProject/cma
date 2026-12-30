@@ -245,9 +245,9 @@ impl ReclamationStore {
             .map_err(|_| DocumentError::Unavailable)?
     }
 
-    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome.
+    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. document_attempts bounds the loop and write_failure selects confirmed body retries. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome.
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
-        for _ in 0..5 {
+        for _ in crate::rules::mongo_write::document_attempts() {
             let mut session = self
                 .ledger
                 .client()
@@ -256,8 +256,12 @@ impl ReclamationStore {
                 .map_err(quota::unavailable)?;
             match self.documents.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
-                Err(error) if is_confirmed_body_retry(&error) => continue,
-                Err(_) => return Err(DocumentError::Unavailable),
+                Err(error) => {
+                    crate::rules::mongo_write::write_failure(crate::rules::mongo_write::WriteFailure::Driver {
+                        confirmed_retry: is_confirmed_body_retry(&error),
+                    })?;
+                    continue;
+                }
             }
             let outcome = match action {
                 Action::Claim(candidate, now) => self

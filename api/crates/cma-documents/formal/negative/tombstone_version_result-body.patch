@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -117,3 +117,3 @@
+     match version {
+-        Some(value) => value == TOMBSTONE_VERSION,
++        Some(value) => value >= TOMBSTONE_VERSION,
+         None => false,

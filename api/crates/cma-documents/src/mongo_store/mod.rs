@@ -5,6 +5,7 @@ mod grants;
 mod hooks;
 pub use hooks::{commit_state, CommitOutcome, MongoDocumentHooks};
 mod mongo;
+mod write_plan;
 mod object_authority;
 mod object_reservations;
 mod quota;

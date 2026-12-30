@@ -2925,6 +2925,7 @@ pub use store_policy::{
 };
 
 mod transactions;
+pub mod mongo_write;
 pub use transactions::{
     authority_replaced, commit_action, deletion_slot, document_debit, enable_generations,
     publication_cas, settlement_binding, CommitAction, CommitState, SettlementBinding,

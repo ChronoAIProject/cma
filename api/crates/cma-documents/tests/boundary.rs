@@ -4667,3 +4667,45 @@ fn reclamation_uses_original_dispatch_outcomes() {
     assert_eq!(reclamation_pass::<u64, ()>(Ok(Err(73))), ReclamationPass::Stopped(73));
     assert_eq!(reclamation_pass::<u64, ()>(Err(())), ReclamationPass::TimedOut);
 }
+
+#[test]
+fn mongo_document_write_boundaries() {
+    use cma_documents::rules::mongo_write::*;
+
+    assert_eq!(document_attempts(), [0, 1, 2, 3, 4]);
+    assert_eq!(write_failure(WriteFailure::Driver { confirmed_retry: true }), Ok(()));
+    assert_eq!(write_failure(WriteFailure::Domain(Conflict)), Err(Conflict));
+    assert_eq!(document_write_action(Ok(true)), DocumentWriteAction::Commit);
+    assert_eq!(
+        document_write_action(Ok(false)),
+        DocumentWriteAction::AbortAndReturn(Ok(false))
+    );
+    assert_eq!(
+        document_write_action(Err(WriteFailure::Driver { confirmed_retry: true })),
+        DocumentWriteAction::AbortAndRetry
+    );
+    assert_eq!(
+        document_write_action(Err(WriteFailure::Driver { confirmed_retry: false })),
+        DocumentWriteAction::AbortAndReturn(Err(Unavailable))
+    );
+    assert_eq!(
+        document_cas("document-5", "ordinary-owner", 7),
+        DocumentCas { document: "document-5", owner: "ordinary-owner", expected_revision: 7 }
+    );
+    assert_eq!(
+        owner_fence("ordinary-owner", OwnerFenceGuard::Deletion(6)),
+        OwnerFence { owner_hash: "ordinary-owner", schema: None, expected_fence: Some(6), increment: 1 }
+    );
+    assert_eq!(
+        owner_fence("ordinary-owner", OwnerFenceGuard::Publication),
+        OwnerFence { owner_hash: "ordinary-owner", schema: Some(1), expected_fence: None, increment: 1 }
+    );
+    assert!(tombstone_version(Some(2)));
+    assert!(!tombstone_version(Some(1)));
+    assert!(!tombstone_version(None));
+    assert_eq!(publication_binding(true, true, None), Ok(true));
+    assert_eq!(publication_binding(false, true, None), Err(Corrupt));
+    assert_eq!(publication_binding(false, false, None), Ok(false));
+    assert_eq!(missing_source_marker(false), Ok(()));
+    assert_eq!(missing_source_marker(true), Err(Corrupt));
+}

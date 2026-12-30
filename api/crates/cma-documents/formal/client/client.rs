@@ -1,3 +1,6 @@
+#[path = "mongo_write_client.rs"]
+mod mongo_write_client;
+
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};
 use vstd::prelude::*;

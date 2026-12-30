@@ -14,7 +14,11 @@ use crate::rules::{
     UncertainCommit,
 };
 
-const TOMBSTONE_VERSION: i64 = 2;
+use crate::rules::mongo_write::{
+    document_attempts, document_cas, document_write_action, owner_fence, tombstone_version,
+    write_failure, DocumentWriteAction, OwnerFenceGuard, WriteFailure, TOMBSTONE_VERSION,
+};
+use super::write_plan::{document_filter, owner_update};
 
 // formal: blocked — mongodb::bson::serialize_to_bson supplies the two persisted payloads. deletion_audit_identity checks the original document and revision, and SHA-256 supplies the audit owner hash after validating both typed records.
 pub fn encode(
@@ -41,11 +45,11 @@ pub fn encode(
     })
 }
 
-// formal: blocked — mongodb::bson::deserialize_from_bson decodes both payloads. BSON Document equality against encode checks the index and payload frame.
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes both payloads. tombstone_version selects the schema before BSON Document equality against encode checks the index and payload frame.
 pub fn decode_audit(
     row: &Document,
 ) -> Result<Option<(DocumentTombstone, StoredDocument)>, DocumentError> {
-    if row.get_i64("document_schema_version").ok() != Some(TOMBSTONE_VERSION) {
+    if !tombstone_version(row.get_i64("document_schema_version").ok()) {
         return Ok(None);
     }
     let tombstone: DocumentTombstone = mongodb::bson::deserialize_from_bson(
@@ -125,14 +129,14 @@ pub(super) async fn delete(
         .map_err(|_| DocumentError::Unavailable)?
 }
 
-// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. commit_action directs an uncertain commit to snapshot reconciliation and a confirmed retry to the bounded loop.
+// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. document_attempts bounds the loop, write_failure and document_write_action select the exact abort and retry, and commit_action directs an uncertain commit to snapshot reconciliation.
 async fn delete_bounded(
     store: &MongoDocumentStore,
     owner: &str,
     prior: &DocumentTombstone,
 ) -> Result<bool, DocumentError> {
     let ledger = store.quota(true).rows;
-    for _ in 0..5 {
+    for _ in document_attempts() {
         let mut session = store
             .rows
             .client()
@@ -141,19 +145,27 @@ async fn delete_bounded(
             .map_err(quota::unavailable)?;
         match store.hooks.start_transaction(&mut session).await {
             Ok(()) => {}
-            Err(error) if is_confirmed_body_retry(&error) => continue,
-            Err(_) => return Err(DocumentError::Unavailable),
+            Err(error) => {
+                write_failure(WriteFailure::Driver { confirmed_retry: is_confirmed_body_retry(&error) })?;
+                continue;
+            }
         }
-        match write(store, &ledger, owner, prior, &mut session).await {
-            Ok(true) => {}
-            result => {
+        let staged = write(store, &ledger, owner, prior, &mut session).await;
+        let observation = staged.map_err(|error| match error {
+            WriteError::Driver(error) => WriteFailure::Driver {
+                confirmed_retry: is_confirmed_body_retry(&error),
+            },
+            WriteError::Domain(error) => WriteFailure::Domain(error),
+        });
+        match document_write_action(observation) {
+            DocumentWriteAction::Commit => {}
+            DocumentWriteAction::AbortAndReturn(result) => {
                 let _ = store.hooks.abort_guarded(&mut session).await;
-                match result {
-                    Ok(applied) => return Ok(applied),
-                    Err(WriteError::Driver(error)) if is_confirmed_body_retry(&error) => continue,
-                    Err(WriteError::Driver(_)) => return Err(DocumentError::Unavailable),
-                    Err(WriteError::Domain(error)) => return Err(error),
-                }
+                return result;
+            }
+            DocumentWriteAction::AbortAndRetry => {
+                let _ = store.hooks.abort_guarded(&mut session).await;
+                continue;
             }
         }
         let state = commit_state(store.hooks.commit_transaction(&mut session).await);
@@ -226,7 +238,7 @@ fn snapshot_fields(tombstone: &DocumentTombstone) -> TombstoneSnapshot<'_> {
     }
 }
 
-// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. deletion_fence requires one owner match and binds the revision CAS outcome. The order of the BSON writes remains open.
+// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. owner_fence and document_cas bind the exact selectors and increment. deletion_fence requires one owner match and binds the revision CAS outcome.
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -256,9 +268,11 @@ async fn write(
         .await?
         .ok_or(DocumentError::Corrupt)?;
     quota::validate_row(&document, "document")?;
-    let fenced = ledger.update_one(doc! {"_id": &owner_id, "kind": "owner", "fence": owner_row.get_i64("fence").map_err(|_| DocumentError::Corrupt)?}, doc! {"$inc": {"fence": 1_i64}}).session(&mut *session).await?;
+    let guard = OwnerFenceGuard::Deletion(owner_row.get_i64("fence").map_err(|_| DocumentError::Corrupt)?);
+    let (selector, increment) = owner_update(owner_fence(&prior.owner_hash, guard));
+    let fenced = ledger.update_one(selector, increment).session(&mut *session).await?;
     crate::rules::deletion_fence(fenced.matched_count, false, 0)?;
-    let filter = doc! {"_id": &prior.receipt.id, "owner_subject": owner, "revision": prior.expected_revision as i64};
+    let filter = document_filter(document_cas(&prior.receipt.id, owner, prior.expected_revision as i64));
     let Some(live) = store
         .rows
         .find_one(filter.clone())

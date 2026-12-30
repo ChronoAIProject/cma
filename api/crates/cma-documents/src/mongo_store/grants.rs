@@ -2,7 +2,7 @@
 use crate::document_artifacts::{DocumentError, StoredDocument};
 use cma_types::SubjectId;
 use mongodb::{
-    bson::{doc, Document},
+    bson::Document,
     options::{ReadConcern, WriteConcern},
     Collection,
 };
@@ -19,7 +19,7 @@ pub(super) async fn exchange(
     let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
     let database = rows.client().database(&rows.namespace().db);
     let jitter = uuid::Uuid::new_v4().as_u128() as u64;
-    for attempt in 0..5 {
+    for attempt in crate::rules::mongo_write::document_attempts() {
         if attempt > 0 {
             let delay =
                 (10_u64 << (attempt - 1).min(3)) + (jitter.rotate_left(attempt as u32) & 15);
@@ -42,7 +42,7 @@ pub(super) async fn exchange(
             if erasing {
                 return Ok::<_,mongodb::error::Error>(crate::rules::grant_write(erasing, 0));
             }
-            let result = rows.replace_one(doc! {"_id": &record.metadata.id,"owner_subject":&record.metadata.owner_subject,"revision":expected},encoded.clone()).session(&mut session).await?;
+            let result = rows.replace_one(super::write_plan::document_filter(crate::rules::mongo_write::document_cas(&record.metadata.id, &record.metadata.owner_subject, expected)),encoded.clone()).session(&mut session).await?;
             Ok(crate::rules::grant_write(erasing, result.matched_count))
         }.await;
         let matched = match result {

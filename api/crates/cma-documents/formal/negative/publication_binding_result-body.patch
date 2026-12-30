@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -131,3 +131,3 @@
+     if namespace {
+-        Ok(true)
++        Ok(false)
+     } else {

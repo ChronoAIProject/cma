@@ -154,7 +154,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, None).await
     }
-    // formal: blocked — MongoDB Collection::replace_one returns matched_count. document_replace requires exactly one match after replacement checks the revision progression. BSON encodes the owner, ID and expected revision selector.
+    // formal: blocked — MongoDB Collection::replace_one returns matched_count. document_replace requires exactly one match after replacement checks the revision progression. document_cas binds the exact owner, ID and expected revision selector.
     async fn compare_exchange(
         &self,
         expected: u64,
@@ -162,7 +162,7 @@ impl DocumentStore for MongoDocumentStore {
     ) -> Result<bool, DocumentError> {
         let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
         crate::rules::replacement(expected as u64, record.metadata.revision)?;
-        let result = self.rows.replace_one(doc! {"_id": &record.metadata.id, "owner_subject": &record.metadata.owner_subject, "revision": expected}, encode(record)?)
+        let result = self.rows.replace_one(super::write_plan::document_filter(crate::rules::mongo_write::document_cas(&record.metadata.id, &record.metadata.owner_subject, expected)), encode(record)?)
             .await.map_err(|_| DocumentError::Unavailable)?;
         Ok(crate::rules::document_replace(result.matched_count))
     }
