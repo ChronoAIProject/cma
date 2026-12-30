@@ -1245,3 +1245,29 @@ fn measured_timeline_keeps_count_revision_and_digest_priority() {
         Some(MeasuredTimelineChange::Source),
     ));
 }
+
+#[test]
+fn measured_binding_authority_preserves_its_wire_tags() {
+    use cma_usage::sandbox_metrics::{BindingKind, ProofStatus};
+
+    for (kind, wire) in [
+        (BindingKind::Compute, "compute"),
+        (BindingKind::Home, "home"),
+    ] {
+        assert_eq!(serde_json::to_value(kind).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<BindingKind>(json!(wire)).unwrap(),
+            kind
+        );
+    }
+    for (status, wire) in [
+        (ProofStatus::Verified, "verified"),
+        (ProofStatus::Unattributed, "unattributed"),
+    ] {
+        assert_eq!(serde_json::to_value(status).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<ProofStatus>(json!(wire)).unwrap(),
+            status
+        );
+    }
+}
