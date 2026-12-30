@@ -529,6 +529,81 @@ pub fn switch_change_allowed(facts: SwitchChangeFacts) -> bool {
     !facts.initializing && facts.issue != Some(0)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_identity_rule(reference_id, reference_revision, stored_id, stored_revision, result)))]
+pub fn profile_revision_identity_matches(
+    reference_id: &str,
+    reference_revision: u32,
+    stored_id: &str,
+    stored_revision: u32,
+) -> bool {
+    reference_id == stored_id && reference_revision == stored_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reference_digest_rule(actual, expected, result)))]
+pub fn check_profile_reference_digest(actual: &str, expected: &str) -> Result<(), &'static str> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err("profile reference digest disagrees")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inherited_profile_evidence_rule(parent, fork, id, revision, result)))]
+pub fn inherited_profile_evidence_matches(
+    parent: &str,
+    fork: Option<(&str, u32)>,
+    id: &str,
+    revision: u32,
+) -> bool {
+    if parent == id {
+        return true;
+    }
+    match fork {
+        Some((source_id, source_revision)) => source_id == id && source_revision == revision,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_cursor_rule(next, repeated, result)))]
+pub fn profile_revision_cursor<T>(
+    next: Option<T>,
+    repeated: bool,
+) -> Result<Option<T>, &'static str> {
+    if next.is_some() && repeated {
+        Err("profile revision cursor repeated")
+    } else {
+        Ok(next)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_enabled_rule(enabled, disabled, result)))]
+pub fn require_marketplace_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {
+    if enabled {
+        Ok(())
+    } else {
+        Err(disabled)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_trust_rule(owner, consumer, has_effects, digest, confirmed, result)))]
+pub fn marketplace_trust<'a>(
+    owner: &str,
+    consumer: &str,
+    has_effects: bool,
+    digest: &'a str,
+    confirmed: Option<&str>,
+) -> Result<Option<&'a str>, &'a str> {
+    let exact = match confirmed {
+        Some(value) => value == digest,
+        None => false,
+    };
+    match trust_confirmation(owner == consumer, has_effects, exact) {
+        Confirmation::Unneeded => Ok(None),
+        Confirmation::Accepted => Ok(Some(digest)),
+        Confirmation::MissingOrChanged => Err(digest),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
 pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
     status == 0 && pinned

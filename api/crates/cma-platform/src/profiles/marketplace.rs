@@ -245,7 +245,7 @@ impl<S: MarketplaceStore> MarketplaceService<S> {
     }
 
     fn require_enabled(&self) -> Result<(), MarketplaceError> {
-        self.enabled.then_some(()).ok_or(MarketplaceError::Disabled)
+        crate::rules::require_marketplace_enabled(self.enabled, MarketplaceError::Disabled)
     }
 }
 
@@ -256,18 +256,19 @@ pub fn require_trust_confirmation(
     revision_digest: &str,
     confirmed_digest: Option<&str>,
 ) -> Result<Option<TrustConfirmation>, MarketplaceError> {
-    use crate::rules::{trust_confirmation, Confirmation};
-    match trust_confirmation(
-        owner == consumer,
+    crate::rules::marketplace_trust(
+        owner.as_str(),
+        consumer.as_str(),
         has_commands_or_environment,
-        confirmed_digest == Some(revision_digest),
-    ) {
-        Confirmation::Unneeded => Ok(None),
-        Confirmation::Accepted => Ok(Some(TrustConfirmation {
-            commands_digest: revision_digest.to_string(),
-        })),
-        Confirmation::MissingOrChanged => Err(MarketplaceError::TrustConfirmationRequired {
-            commands_digest: revision_digest.to_string(),
-        }),
-    }
+        revision_digest,
+        confirmed_digest,
+    )
+    .map(|confirmed| {
+        confirmed.map(|digest| TrustConfirmation {
+            commands_digest: digest.to_string(),
+        })
+    })
+    .map_err(|digest| MarketplaceError::TrustConfirmationRequired {
+        commands_digest: digest.to_string(),
+    })
 }

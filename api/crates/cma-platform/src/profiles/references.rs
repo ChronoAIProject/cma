@@ -1,5 +1,9 @@
 //! Exact-pin admission shared by profile editing and transactional publication.
 
+use crate::rules::{
+    check_profile_reference_digest, inherited_profile_evidence_matches,
+    profile_revision_identity_matches,
+};
 use crate::{SandboxProfileId, SubjectId, WorkspaceProfileId};
 
 use super::{
@@ -79,7 +83,12 @@ pub fn verify_agent_revision(
     reference: &AgentProfileRef,
     revision: &AgentProfileRevision,
 ) -> Result<(), ProfileStoreError> {
-    if reference.id != revision.profile_id || reference.revision != revision.revision {
+    if !profile_revision_identity_matches(
+        reference.id.as_str(),
+        reference.revision,
+        revision.profile_id.as_str(),
+        revision.revision,
+    ) {
         return Err(ProfileStoreError::ReferenceUnavailable);
     }
     verify_digest(&revision.content, &revision.digest)
@@ -89,19 +98,21 @@ pub fn verify_workspace_revision(
     reference: &WorkspaceProfileRef,
     revision: &WorkspaceProfileRevision,
 ) -> Result<(), ProfileStoreError> {
-    if reference.id != revision.profile_id || reference.revision != revision.revision {
+    if !profile_revision_identity_matches(
+        reference.id.as_str(),
+        reference.revision,
+        revision.profile_id.as_str(),
+        revision.revision,
+    ) {
         return Err(ProfileStoreError::ReferenceUnavailable);
     }
     verify_digest(&revision.content, &revision.digest)
 }
 
 fn verify_digest<T: serde::Serialize>(content: &T, digest: &str) -> Result<(), ProfileStoreError> {
-    if content_digest(content)? != digest {
-        return Err(ProfileStoreError::Corrupt(
-            "profile reference digest disagrees".into(),
-        ));
-    }
-    Ok(())
+    let actual = content_digest(content)?;
+    check_profile_reference_digest(&actual, digest)
+        .map_err(|message| ProfileStoreError::Corrupt(message.into()))
 }
 
 pub fn workspace_evidence_matches(
@@ -109,8 +120,15 @@ pub fn workspace_evidence_matches(
     id: &WorkspaceProfileId,
     revision: u32,
 ) -> bool {
-    id == &parent.id
-        || parent.forked_from.as_ref() == Some(&WorkspaceProfileRef::new(id.clone(), revision))
+    inherited_profile_evidence_matches(
+        parent.id.as_str(),
+        parent
+            .forked_from
+            .as_ref()
+            .map(|source| (source.id.as_str(), source.revision)),
+        id.as_str(),
+        revision,
+    )
 }
 
 pub fn sandbox_evidence_matches(
@@ -118,6 +136,13 @@ pub fn sandbox_evidence_matches(
     id: &SandboxProfileId,
     revision: u32,
 ) -> bool {
-    id == &parent.id
-        || parent.forked_from.as_ref() == Some(&super::SandboxProfileRef::new(id.clone(), revision))
+    inherited_profile_evidence_matches(
+        parent.id.as_str(),
+        parent
+            .forked_from
+            .as_ref()
+            .map(|source| (source.id.as_str(), source.revision)),
+        id.as_str(),
+        revision,
+    )
 }

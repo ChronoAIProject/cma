@@ -398,6 +398,80 @@ pub fn check_switch_override() {
     assert(!reset); // checks switch_override_rule with check_switch_override in operator::runtime_switch_receipt_rejects_incorrect_effective_values
 }
 
+pub fn check_profile_revision_identity(id: &str, revision: u32, stored_id: &str, stored_revision: u32) {
+    let wrong_revision = profile_revision_identity_matches("a", 2, "a", 1);
+    assert(!wrong_revision); // checks profile_revision_identity_rule with check_profile_revision_identity in operator::profile_reference_identity_precedes_digest_validation
+    let matching = profile_revision_identity_matches("a", 1, "a", 1);
+    assert(matching);
+    let result = profile_revision_identity_matches(id, revision, stored_id, stored_revision);
+    assert(result <==> id@ == stored_id@ && revision == stored_revision);
+}
+
+pub fn check_profile_reference_digest_client(actual: &str, expected: &str) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let corrupt = check_profile_reference_digest("a", "b");
+    assert(corrupt is Err && corrupt->Err_0@ == "profile reference digest disagrees"@); // checks profile_reference_digest_rule with check_profile_reference_digest_client in operator::profile_reference_identity_precedes_digest_validation
+    let valid = check_profile_reference_digest("a", "a");
+    assert(valid == Ok(()));
+    let result = check_profile_reference_digest(actual, expected);
+    assert((result == Ok(())) <==> actual@ == expected@);
+}
+
+pub fn check_inherited_profile_evidence(parent: &str, id: &str, revision: u32) {
+    proof {
+        reveal_strlit("parent");
+        reveal_strlit("source");
+    }
+    let previous = inherited_profile_evidence_matches("parent", Some(("source", 7)), "source", 8);
+    assert(!previous); // checks inherited_profile_evidence_rule with check_inherited_profile_evidence in operator::profile_reference_identity_precedes_digest_validation
+    let source = inherited_profile_evidence_matches("parent", Some(("source", 7)), "source", 7);
+    assert(source);
+    let own = inherited_profile_evidence_matches("parent", None, "parent", 8);
+    assert(own);
+    let result = inherited_profile_evidence_matches(parent, None, id, revision);
+    assert(result <==> parent@ == id@);
+}
+
+pub fn check_profile_cursor(next: Option<u8>, repeated: bool) {
+    let looped = profile_revision_cursor(Some(3u8), true);
+    assert(looped is Err && looped->Err_0@ == "profile revision cursor repeated"@); // checks profile_cursor_rule with check_profile_cursor in operator::profile_reference_reads_stop_at_visibility_and_repeated_cursors
+    let forward = profile_revision_cursor(Some(3u8), false);
+    assert(forward == Ok(Some(3)));
+    let result = profile_revision_cursor(next, repeated);
+    assert((result is Err) <==> next is Some && repeated);
+    assert(result is Ok ==> result == Ok(next));
+}
+
+pub fn check_marketplace_enabled(enabled: bool) {
+    let closed = require_marketplace_enabled(false, 4u8);
+    assert(closed == Err(4)); // checks marketplace_enabled_rule with check_marketplace_enabled in operator::marketplace_fork_checks_rollout_before_calling_the_store
+    let open = require_marketplace_enabled(true, 4u8);
+    assert(open == Ok(()));
+    let result = require_marketplace_enabled(enabled, 4u8);
+    assert((result == Ok(())) <==> enabled);
+}
+
+pub fn check_marketplace_trust(digest: &str, confirmed: Option<&str>) {
+    proof {
+        reveal_strlit("p");
+        reveal_strlit("c");
+        reveal_strlit("first");
+        reveal_strlit("other");
+    }
+    let changed = marketplace_trust("p", "c", true, "first", Some("other"));
+    assert(changed is Err && changed->Err_0@ == "first"@); // checks marketplace_trust_rule with check_marketplace_trust in cross_owner_effects_require_confirmation_for_the_exact_revision
+    let exact = marketplace_trust("p", "c", true, "first", Some("first"));
+    assert(exact == Ok(Some("first")));
+    let owner = marketplace_trust("p", "p", true, "first", None);
+    assert(owner == Ok(None));
+    let result = marketplace_trust("p", "c", true, digest, confirmed);
+    assert(result is Err ==> result->Err_0@ == digest@);
+    assert(result is Ok ==> result == Ok(Some(digest)));
+}
+
 pub fn check_scanner_version() {
     let exact = scanner_version_allowed(0, true);
     assert(exact); // checks scanner_version_rule with check_scanner_version in operator::scanner_version_requires_a_successful_pinned_binary_response

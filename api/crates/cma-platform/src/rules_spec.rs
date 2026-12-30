@@ -237,6 +237,53 @@ pub open spec fn switch_change_rule(change: SwitchChangeFacts, accepted: bool) -
     accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue
 }
 
+pub open spec fn profile_revision_identity_rule(
+    reference_id: &str, reference_revision: u32, stored_id: &str, stored_revision: u32, result: bool,
+) -> bool {
+    result <==> reference_id@ == stored_id@ && reference_revision == stored_revision
+}
+
+pub open spec fn profile_reference_digest_rule(
+    actual: &str, expected: &str, result: Result<(), &'static str>,
+) -> bool {
+    (actual@ == expected@ ==> result == Ok(()))
+        && (actual@ != expected@ ==> result == Err("profile reference digest disagrees"))
+}
+
+pub open spec fn inherited_profile_evidence_rule(
+    parent: &str, fork: Option<(&str, u32)>, id: &str, revision: u32, result: bool,
+) -> bool {
+    let exact_source = match fork {
+        Some((source, source_revision)) => source@ == id@ && source_revision == revision,
+        None => false,
+    };
+    result <==> parent@ == id@ || exact_source
+}
+
+pub open spec fn profile_cursor_rule<T>(
+    next: Option<T>, repeated: bool, result: Result<Option<T>, &'static str>,
+) -> bool {
+    (next is Some && repeated ==> result == Err("profile revision cursor repeated"))
+        && ((next is None || !repeated) ==> result == Ok(next))
+}
+
+pub open spec fn marketplace_enabled_rule<E>(
+    enabled: bool, disabled: E, result: Result<(), E>,
+) -> bool {
+    (enabled ==> result == Ok(())) && (!enabled ==> result == Err(disabled))
+}
+
+pub open spec fn marketplace_trust_rule(
+    owner: &str, consumer: &str, has_effects: bool, digest: &str,
+    confirmed: Option<&str>, result: Result<Option<&str>, &str>,
+) -> bool {
+    let needs_confirmation = owner@ != consumer@ && has_effects;
+    let verified = confirmed is Some && (confirmed->Some_0)@ == digest@;
+    &&& !needs_confirmation ==> result == Ok(None)
+    &&& needs_confirmation && verified ==> result == Ok(Some(digest))
+    &&& needs_confirmation && !verified ==> result == Err(digest)
+}
+
 pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
     result <==> status == 0 && pinned
 }

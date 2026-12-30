@@ -923,6 +923,326 @@ async fn sample_scanner_ignores_empty_patterns_and_reports_the_first_matching_va
     assert_eq!(PublicValueTestScanner([]).scan(&values).await, Ok(()));
 }
 
+fn private_reference_workspace(owner: &str) -> cma_platform::profiles::WorkspaceProfile {
+    serde_json::from_value(serde_json::json!({
+        "id": "wsp_source",
+        "owner": owner,
+        "name": "Research",
+        "description": "",
+        "visibility": "private",
+        "draft": {"location": {"type": "directory", "name": "research"}, "name": "research"},
+        "draft_version": 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn profile_reference_identity_precedes_digest_validation() {
+    use cma_platform::profiles::{
+        references::{
+            verify_agent_revision, verify_workspace_revision, workspace_evidence_matches,
+        },
+        AgentProfile, AgentProfileRef, ProfileStoreError, WorkspaceProfileRef,
+    };
+    use cma_types::WorkspaceProfileId;
+
+    let agent: AgentProfile = serde_json::from_value(serde_json::json!({
+        "id": "agp_source",
+        "owner": "publisher",
+        "name": "Research",
+        "description": "",
+        "visibility": "private",
+        "draft": {"thinking_effort": "high", "permission_level": "guarded"},
+        "draft_version": 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+
+    let time = "2026-01-02T03:04:05Z";
+    let mut workspace = private_reference_workspace("publisher");
+    let mut workspace_row = workspace.publish(2, time.into()).unwrap();
+    let mut agent_row = agent.publish(2, time.into()).unwrap();
+    let agent_pin = AgentProfileRef::new(agent.id.clone(), 2);
+    let workspace_pin = WorkspaceProfileRef::new(workspace.id.clone(), 2);
+
+    assert_eq!(verify_agent_revision(&agent_pin, &agent_row), Ok(()));
+    assert_eq!(
+        verify_workspace_revision(&workspace_pin, &workspace_row),
+        Ok(())
+    );
+
+    agent_row.digest = "damaged".into();
+    workspace_row.digest = "damaged".into();
+    let corrupt = ProfileStoreError::Corrupt("profile reference digest disagrees".into());
+    assert_eq!(
+        verify_agent_revision(&agent_pin, &agent_row),
+        Err(corrupt.clone())
+    );
+    assert_eq!(
+        verify_workspace_revision(&workspace_pin, &workspace_row),
+        Err(corrupt)
+    );
+
+    agent_row.revision = 3;
+    workspace_row.profile_id = WorkspaceProfileId::new("wsp_other");
+    assert_eq!(
+        verify_agent_revision(&agent_pin, &agent_row),
+        Err(ProfileStoreError::ReferenceUnavailable)
+    );
+    assert_eq!(
+        verify_workspace_revision(&workspace_pin, &workspace_row),
+        Err(ProfileStoreError::ReferenceUnavailable)
+    );
+
+    let fork = WorkspaceProfileId::new("wsp_forked_from");
+    workspace.forked_from = Some(WorkspaceProfileRef::new(fork.clone(), 7));
+    assert!(workspace_evidence_matches(&workspace, &workspace.id, 9));
+    assert!(workspace_evidence_matches(&workspace, &fork, 7));
+    assert!(!workspace_evidence_matches(&workspace, &fork, 8));
+    assert!(!workspace_evidence_matches(
+        &workspace,
+        &workspace_row.profile_id,
+        7
+    ));
+}
+
+#[tokio::test]
+async fn profile_reference_reads_stop_at_visibility_and_repeated_cursors() {
+    use cma_platform::profiles::{
+        references::{validate_agent_references, validate_workspace_references},
+        InMemoryProfileStore, ProfilePage, ProfilePageRequest, ProfileStoreError, WorkspaceProfile,
+        WorkspaceProfileRef, WorkspaceProfileRevision, WorkspaceProfileStore,
+    };
+    use cma_types::WorkspaceProfileId;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum ReadCall {
+        Profile(WorkspaceProfileId),
+        Revision(WorkspaceProfileId, u32),
+        Page(WorkspaceProfileId, u16, Option<String>),
+    }
+
+    struct RecordingWorkspaces {
+        profile: WorkspaceProfile,
+        row: WorkspaceProfileRevision,
+        calls: Mutex<Vec<ReadCall>>,
+    }
+
+    #[async_trait::async_trait]
+    impl WorkspaceProfileStore for RecordingWorkspaces {
+        async fn create_workspace_profile(
+            &self,
+            _profile: WorkspaceProfile,
+        ) -> Result<(), ProfileStoreError> {
+            unreachable!("reference validation cannot create a profile")
+        }
+
+        async fn workspace_profile(
+            &self,
+            id: &WorkspaceProfileId,
+        ) -> Result<Option<WorkspaceProfile>, ProfileStoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(ReadCall::Profile(id.clone()));
+            Ok(Some(self.profile.clone()))
+        }
+
+        async fn save_workspace_draft(
+            &self,
+            _expected_draft_version: u64,
+            _profile: WorkspaceProfile,
+        ) -> Result<(), ProfileStoreError> {
+            unreachable!("reference validation cannot save a draft")
+        }
+
+        async fn publish_workspace_profile(
+            &self,
+            _id: &WorkspaceProfileId,
+            _expected_draft_version: u64,
+            _published_at: String,
+        ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
+            unreachable!("reference validation cannot publish a revision")
+        }
+
+        async fn workspace_profile_revision(
+            &self,
+            id: &WorkspaceProfileId,
+            revision: u32,
+        ) -> Result<Option<WorkspaceProfileRevision>, ProfileStoreError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(ReadCall::Revision(id.clone(), revision));
+            Ok(Some(self.row.clone()))
+        }
+
+        async fn list_workspace_profile_revisions(
+            &self,
+            id: &WorkspaceProfileId,
+            page: &ProfilePageRequest,
+        ) -> Result<ProfilePage<WorkspaceProfileRevision>, ProfileStoreError> {
+            let mut calls = self.calls.lock().unwrap();
+            assert!(calls.len() < 3, "repeated cursor caused another read");
+            calls.push(ReadCall::Page(id.clone(), page.limit, page.cursor.clone()));
+            Ok(ProfilePage {
+                items: Vec::new(),
+                next: Some("repeat".to_string()),
+            })
+        }
+
+        async fn list_workspace_profiles(
+            &self,
+            _owner: Option<&SubjectId>,
+            _public_only: bool,
+            _page: &ProfilePageRequest,
+        ) -> Result<ProfilePage<WorkspaceProfile>, ProfileStoreError> {
+            unreachable!("reference validation reads an exact profile")
+        }
+
+        async fn retire_workspace_profile(
+            &self,
+            _id: &WorkspaceProfileId,
+            _owner: &SubjectId,
+            _retired_at: String,
+        ) -> Result<(), ProfileStoreError> {
+            unreachable!("reference validation cannot retire a profile")
+        }
+    }
+
+    let profile = private_reference_workspace("publisher");
+    let id = profile.id.clone();
+    let mut row = profile.publish(2, "2026-01-02T03:04:05Z".into()).unwrap();
+    row.revision = 3;
+    row.digest = "damaged".into();
+    let workspaces = RecordingWorkspaces {
+        profile,
+        row,
+        calls: Mutex::default(),
+    };
+    let other = InMemoryProfileStore::default();
+    let pin = [WorkspaceProfileRef::new(id.clone(), 2)];
+
+    let denied =
+        validate_workspace_references(&workspaces, &other, &SubjectId::new("other"), None, &pin)
+            .await
+            .unwrap_err();
+    assert_eq!(denied.index, Some(0));
+    assert_eq!(denied.error, ProfileStoreError::ReferenceUnavailable);
+    assert_eq!(
+        std::mem::take(&mut *workspaces.calls.lock().unwrap()),
+        [ReadCall::Profile(id.clone())]
+    );
+
+    let publisher = SubjectId::new("publisher");
+    let corrupt = validate_workspace_references(&workspaces, &other, &publisher, None, &pin)
+        .await
+        .unwrap_err();
+    assert_eq!(corrupt.index, Some(0));
+    assert_eq!(corrupt.error, ProfileStoreError::ReferenceUnavailable);
+    assert_eq!(
+        std::mem::take(&mut *workspaces.calls.lock().unwrap()),
+        [
+            ReadCall::Profile(id.clone()),
+            ReadCall::Revision(id.clone(), 2)
+        ]
+    );
+
+    let looped = validate_agent_references(&other, &workspaces, &publisher, Some(&id), &[])
+        .await
+        .unwrap_err();
+    assert_eq!(looped.index, None);
+    assert_eq!(
+        looped.error,
+        ProfileStoreError::Corrupt("profile revision cursor repeated".into())
+    );
+    assert_eq!(
+        *workspaces.calls.lock().unwrap(),
+        [
+            ReadCall::Profile(id.clone()),
+            ReadCall::Page(id.clone(), 200, None),
+            ReadCall::Page(id, 200, Some("repeat".to_string())),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn marketplace_fork_checks_rollout_before_calling_the_store() {
+    use cma_platform::profiles::{
+        ForkedProfile, MarketplaceEntry, MarketplaceError, MarketplaceLocator, MarketplacePage,
+        MarketplaceQuery, MarketplaceService, MarketplaceStore, ProfileCapacityBounds,
+        ProfileVisibility, PublicValueScanner,
+    };
+    use cma_types::WorkspaceProfileId;
+
+    #[derive(Default)]
+    struct RecordingMarketplace(Mutex<Vec<(SubjectId, MarketplaceLocator, u32, String)>>);
+
+    #[async_trait::async_trait]
+    impl MarketplaceStore for RecordingMarketplace {
+        async fn list_marketplace(
+            &self,
+            _query: &MarketplaceQuery,
+        ) -> Result<MarketplacePage, MarketplaceError> {
+            unreachable!("fork does not list profiles");
+        }
+
+        async fn read_marketplace(
+            &self,
+            _locator: &MarketplaceLocator,
+        ) -> Result<MarketplaceEntry, MarketplaceError> {
+            unreachable!("fork delegates the exact locator and revision");
+        }
+
+        async fn set_profile_visibility(
+            &self,
+            _owner: &SubjectId,
+            _locator: &MarketplaceLocator,
+            _visibility: ProfileVisibility,
+            _updated_at: String,
+            _bounds: ProfileCapacityBounds,
+            _scanner: &dyn PublicValueScanner,
+        ) -> Result<(), MarketplaceError> {
+            unreachable!("fork never changes source visibility");
+        }
+
+        async fn fork_profile(
+            &self,
+            owner: &SubjectId,
+            locator: &MarketplaceLocator,
+            revision: u32,
+            now: String,
+        ) -> Result<ForkedProfile, MarketplaceError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((owner.clone(), locator.clone(), revision, now));
+            Err(MarketplaceError::Unpublished)
+        }
+    }
+
+    let store = Arc::new(RecordingMarketplace::default());
+    let locator = MarketplaceLocator::Workspace(WorkspaceProfileId::new("wsp_source"));
+    let owner = SubjectId::new("consumer");
+    let time = String::from("2026-01-02T03:04:05Z");
+    let disabled = MarketplaceService::new(store.clone(), false);
+    assert_eq!(
+        disabled.fork(&owner, &locator, 7, time.clone()).await,
+        Err(MarketplaceError::Disabled)
+    );
+    assert!(store.0.lock().unwrap().is_empty());
+
+    let enabled = MarketplaceService::new(store.clone(), true);
+    assert_eq!(
+        enabled.fork(&owner, &locator, 7, time.clone()).await,
+        Err(MarketplaceError::Unpublished)
+    );
+    assert_eq!(*store.0.lock().unwrap(), [(owner, locator, 7, time)]);
+}
+
 #[tokio::test]
 async fn marketplace_includes_only_public_unretired_profiles() {
     use cma_platform::profiles::{

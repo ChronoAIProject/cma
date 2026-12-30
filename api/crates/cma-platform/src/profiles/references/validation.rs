@@ -112,7 +112,12 @@ async fn workspace_authority(
             .workspace_profile_revision(&source.id, source.revision)
             .await?
             .filter(|revision| {
-                revision.profile_id == source.id && revision.revision == source.revision
+                profile_revision_identity_matches(
+                    source.id.as_str(),
+                    source.revision,
+                    revision.profile_id.as_str(),
+                    revision.revision,
+                )
             })
             .ok_or(ProfileStoreError::ReferenceUnavailable)?;
         inherited.inherit_workspace(&parent, &revision)?;
@@ -154,7 +159,12 @@ async fn sandbox_authority(
             .sandbox_profile_revision(&source.id, source.revision)
             .await?
             .filter(|revision| {
-                revision.profile_id == source.id && revision.revision == source.revision
+                profile_revision_identity_matches(
+                    source.id.as_str(),
+                    source.revision,
+                    revision.profile_id.as_str(),
+                    revision.revision,
+                )
             })
             .ok_or(ProfileStoreError::ReferenceUnavailable)?;
         inherited.inherit_sandbox(&parent, &revision)?;
@@ -181,10 +191,7 @@ fn advance(
     next: Option<String>,
     seen: &mut BTreeSet<String>,
 ) -> Result<Option<String>, ProfileStoreError> {
-    if next.as_ref().is_some_and(|next| !seen.insert(next.clone())) {
-        return Err(ProfileStoreError::Corrupt(
-            "profile revision cursor repeated".into(),
-        ));
-    }
-    Ok(next)
+    let repeated = next.as_ref().is_some_and(|next| !seen.insert(next.clone()));
+    crate::rules::profile_revision_cursor(next, repeated)
+        .map_err(|message| ProfileStoreError::Corrupt(message.into()))
 }
