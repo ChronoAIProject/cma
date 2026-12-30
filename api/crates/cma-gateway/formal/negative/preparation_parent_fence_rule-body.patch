@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -102,3 +102,3 @@
+         channel_reuse_cleanup_exists: false,
+-        workspace_cleanup_admission_exists: false,
++        workspace_cleanup_admission_exists: true,
+         increment: 1,

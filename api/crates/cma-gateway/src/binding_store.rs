@@ -61,7 +61,10 @@ pub fn require_single_binding_match(matched: u64) -> Result<(), SandboxStoreErro
     }
 }
 
-pub use recovery::{conflict as binding_recovery_conflict, RecoveryParents};
+pub use recovery::{
+    conflict as binding_recovery_conflict, preparation_matches_binding,
+    preparation_parent_documents, RecoveryParents,
+};
 pub use recovery_error::BindingTransactionError;
 
 pub use schema::BindingSafety;

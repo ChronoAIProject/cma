@@ -1,6 +1,7 @@
 //! Encode binding MongoDB records and check their indexed identity on readback.
 use crate::rules::binding_fence_rules::{
-    conversation_fresh_admission, conversation_write_revision, ConversationWrite,
+    binding_save_plan, conversation_fresh_admission, conversation_write_revision, BindingSavePlan,
+    ConversationAdmissionState, ConversationWrite,
 };
 use crate::rules::binding_index::{check_index, IndexCheck};
 use cma_kit_mongo::{record_bson, signed};
@@ -81,14 +82,14 @@ pub fn conversation_requires_fresh_admission(
     found: bool,
     state: &BindingConversationState,
 ) -> bool {
-    conversation_fresh_admission(
-        expected,
-        found,
-        matches!(
-            state,
-            BindingConversationState::Provisioning | BindingConversationState::Ready
-        ),
-    )
+    let state = match state {
+        BindingConversationState::Provisioning => ConversationAdmissionState::Provisioning,
+        BindingConversationState::Ready => ConversationAdmissionState::Ready,
+        BindingConversationState::Failed => ConversationAdmissionState::Failed,
+        BindingConversationState::Retiring => ConversationAdmissionState::Retiring,
+        BindingConversationState::Retired => ConversationAdmissionState::Retired,
+    };
+    conversation_fresh_admission(expected, found, state)
 }
 
 #[derive(Debug)]
@@ -168,7 +169,7 @@ pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
 }
 
 /// Build the retained key and revision updates for the caller's validated binding write.
-// Proof open — Prove the exact revision selector and ordered key history projected into the BSON plan.
+// formal: blocked — Write the binding record and retained key history in BSON. | mongodb::bson::doc! and the Layer 2 record codec | rules::binding_fence_rules::binding_save_plan proves the signed revision fence, missing-key refusal and exact ordered history. The wrapper encodes the record first and converts the supplied revision before applying the plan. | binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
 pub fn binding_save_documents(
     value: &ProviderBinding,
     expected_revision: Option<u64>,
@@ -176,24 +177,32 @@ pub fn binding_save_documents(
     schema_version: i64,
 ) -> Result<BindingSaveDocuments, SandboxStoreError> {
     let mut document = binding_document(value, schema_version)?;
-    let Some(revision) = expected_revision else {
-        document.insert("key_history", vec![value.key_sha256.clone()]);
-        return Ok(BindingSaveDocuments::Insert(document));
-    };
-    document.remove("_id");
-    let filter = doc! {
-        "_id": &value.binding_id,
-        "revision": integer(revision)?,
-        "document_schema_version": schema_version,
-    };
-    let previous_key = previous_key.ok_or(SandboxStoreError::Conflict)?;
-    Ok(BindingSaveDocuments::Update {
-        filter,
-        update: doc! {
-            "$set": document,
-            "$addToSet": {"key_history": {"$each": [previous_key, value.key_sha256.as_str()]}},
-        },
-    })
+    let expected = expected_revision.map(integer).transpose()?;
+    match binding_save_plan(expected, previous_key, &value.key_sha256) {
+        BindingSavePlan::Insert(key) => {
+            document.insert("key_history", vec![key]);
+            Ok(BindingSaveDocuments::Insert(document))
+        }
+        BindingSavePlan::Update {
+            revision,
+            previous_key,
+            next_key,
+        } => {
+            document.remove("_id");
+            Ok(BindingSaveDocuments::Update {
+                filter: doc! {
+                    "_id": &value.binding_id,
+                    "revision": revision,
+                    "document_schema_version": schema_version,
+                },
+                update: doc! {
+                    "$set": document,
+                    "$addToSet": {"key_history": {"$each": [previous_key, next_key]}},
+                },
+            })
+        }
+        BindingSavePlan::Conflict => Err(SandboxStoreError::Conflict),
+    }
 }
 
 #[derive(Debug)]

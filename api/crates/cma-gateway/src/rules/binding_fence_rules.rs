@@ -58,12 +58,78 @@ pub fn binding_fence_matched(matched: u64) -> bool {
     matched == 1
 }
 
-// Rule — Apply fresh admission when saving a new conversation in a live state.
-#[cfg_attr(verus_keep_ghost, verus_spec(required =>
-    ensures conversation_fresh_admission_rule(expected, found, live, required),
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparationAuthority<'a> {
+    pub owner: &'a str,
+    pub manager: &'a str,
+    pub generation: u64,
+    pub revision: u64,
+}
+
+// Rule — Preparing a retired binding requires the exact owner, manager, generation and revision that were admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures preparation_authority_rule(observed, intent, matches),
 ))]
-pub fn conversation_fresh_admission(expected: Option<u64>, found: bool, live: bool) -> bool {
-    expected.is_none() && !found && live
+pub fn preparation_authority_matches(
+    observed: PreparationAuthority<'_>,
+    intent: PreparationAuthority<'_>,
+) -> bool {
+    observed.owner == intent.owner
+        && observed.manager == intent.manager
+        && observed.generation == intent.generation
+        && observed.revision == intent.revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparationParentFence<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+    pub channel_reuse_cleanup_exists: bool,
+    pub workspace_cleanup_admission_exists: bool,
+    pub increment: i64,
+}
+
+// Rule — Fence the observed parent revision with one increment of its preparation counter.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence =>
+    ensures preparation_parent_fence_rule(id, revision, fence),
+))]
+pub fn preparation_parent_fence<'a>(id: &'a str, revision: u64) -> PreparationParentFence<'a> {
+    PreparationParentFence {
+        id,
+        revision,
+        channel_reuse_cleanup_exists: false,
+        workspace_cleanup_admission_exists: false,
+        increment: 1,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConversationAdmissionState {
+    Provisioning,
+    Ready,
+    Failed,
+    Retiring,
+    Retired,
+}
+
+// Rule — Apply fresh admission to an unoccupied insert in Provisioning or Ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(required =>
+    ensures conversation_fresh_admission_rule(expected, found, state, required),
+))]
+pub fn conversation_fresh_admission(
+    expected: Option<u64>,
+    found: bool,
+    state: ConversationAdmissionState,
+) -> bool {
+    expected.is_none()
+        && !found
+        && matches!(
+            state,
+            ConversationAdmissionState::Provisioning | ConversationAdmissionState::Ready
+        )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -81,6 +147,37 @@ pub fn conversation_write_revision(expected: Option<u64>) -> ConversationWrite {
     match expected {
         None => ConversationWrite::Insert,
         Some(revision) => ConversationWrite::Replace(revision),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingSavePlan<'a> {
+    Insert(&'a str),
+    Update {
+        revision: i64,
+        previous_key: &'a str,
+        next_key: &'a str,
+    },
+    Conflict,
+}
+
+// Rule — An insert retains only the new key. A revision-fenced update requires the prior key and retains it before the new key.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures binding_save_plan_rule(expected, previous, next, plan),
+))]
+pub fn binding_save_plan<'a>(
+    expected: Option<i64>,
+    previous: Option<&'a str>,
+    next: &'a str,
+) -> BindingSavePlan<'a> {
+    match (expected, previous) {
+        (None, _) => BindingSavePlan::Insert(next),
+        (Some(revision), Some(previous_key)) => BindingSavePlan::Update {
+            revision,
+            previous_key,
+            next_key: next,
+        },
+        (Some(_), None) => BindingSavePlan::Conflict,
     }
 }
 

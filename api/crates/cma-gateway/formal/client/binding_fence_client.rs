@@ -23,13 +23,51 @@ pub fn check_binding_fence_match(matched: u64) {
     assert((actual == (matched == 1)) && !none && one && !two); // checks binding_fence_match_rule with binding_fence_cases::check_binding_fence_match in binding_documents::binding_fence_requires_one_matched_parent
 }
 
-pub fn check_conversation_fresh_admission(expected: Option<u64>, found: bool, live: bool) {
-    let actual = conversation_fresh_admission(expected, found, live);
-    let fresh = conversation_fresh_admission(None, false, true);
-    let occupied = conversation_fresh_admission(None, true, true);
-    let replacement = conversation_fresh_admission(Some(7), false, true);
-    let inactive = conversation_fresh_admission(None, false, false);
-    assert((actual == (expected is None && !found && live)) && fresh && !occupied && !replacement && !inactive); // checks conversation_fresh_admission_rule with binding_fence_cases::check_conversation_fresh_admission in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+pub fn check_preparation_authority(
+    observed: PreparationAuthority<'_>,
+    intent: PreparationAuthority<'_>,
+) {
+    let actual = preparation_authority_matches(observed, intent);
+    let original = PreparationAuthority { owner: "owner", manager: "manager", generation: 3, revision: 14 };
+    let exact = preparation_authority_matches(original, original);
+    let foreign = preparation_authority_matches(
+        original, PreparationAuthority { owner: "manager", manager: "owner", ..original },
+    );
+    let advanced = preparation_authority_matches(
+        original, PreparationAuthority { revision: 15, ..original },
+    );
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("manager");
+    }
+    let ghost meaning = (actual ==> observed.owner@ == intent.owner@ && observed.manager@ == intent.manager@
+        && observed.generation == intent.generation && observed.revision == intent.revision)
+        && (!actual ==> observed.owner@ != intent.owner@ || observed.manager@ != intent.manager@
+            || observed.generation != intent.generation || observed.revision != intent.revision);
+    assert(meaning && exact && !foreign && !advanced); // checks preparation_authority_rule with binding_fence_cases::check_preparation_authority in binding_documents::binding_preparation_pins_authority_and_parent_fences
+}
+
+pub fn check_preparation_parent_fence(id: &str, revision: u64) {
+    let plan = preparation_parent_fence(id, revision);
+    let sandbox = preparation_parent_fence("sandbox", 7);
+    let workspace = preparation_parent_fence("workspace", 9);
+    let ghost exact = plan.id@ == id@ && plan.revision == revision && plan.increment == 1
+        && !plan.channel_reuse_cleanup_exists && !plan.workspace_cleanup_admission_exists;
+    let ghost concrete = sandbox.id@ == "sandbox"@ && sandbox.revision == 7
+        && !sandbox.channel_reuse_cleanup_exists && !sandbox.workspace_cleanup_admission_exists
+        && workspace.id@ == "workspace"@ && workspace.revision == 9 && workspace.increment == 1;
+    assert(exact && concrete); // checks preparation_parent_fence_rule with binding_fence_cases::check_preparation_parent_fence in binding_documents::binding_preparation_pins_authority_and_parent_fences
+}
+
+pub fn check_conversation_fresh_admission(expected: Option<u64>, found: bool, state: ConversationAdmissionState) {
+    let actual = conversation_fresh_admission(expected, found, state);
+    let provisioning = conversation_fresh_admission(None, false, ConversationAdmissionState::Provisioning);
+    let ready = conversation_fresh_admission(None, false, ConversationAdmissionState::Ready);
+    let occupied = conversation_fresh_admission(None, true, ConversationAdmissionState::Provisioning);
+    let replacement = conversation_fresh_admission(Some(7), false, ConversationAdmissionState::Ready);
+    let retiring = conversation_fresh_admission(None, false, ConversationAdmissionState::Retiring);
+    let ghost eligible = expected is None && !found && (state is Provisioning || state is Ready);
+    assert((actual == eligible) && provisioning && ready && !occupied && !replacement && !retiring); // checks conversation_fresh_admission_rule with binding_fence_cases::check_conversation_fresh_admission in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
 }
 
 pub fn check_conversation_write_revision(expected: Option<u64>) {
@@ -47,6 +85,26 @@ pub fn check_conversation_write_revision(expected: Option<u64>) {
         _ => false,
     };
     assert(exact && inserted is Insert && retains_limits); // checks conversation_write_revision_rule with binding_fence_cases::check_conversation_write_revision in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+}
+
+pub fn check_binding_save_plan(expected: Option<i64>, previous: Option<&str>, next: &str) {
+    let plan = binding_save_plan(expected, previous, next);
+    let insert = binding_save_plan(None, Some("previous"), "next");
+    let update = binding_save_plan(Some(i64::MAX), Some("previous"), "next");
+    let refused = binding_save_plan(Some(0), None, "next");
+    let ghost exact = match (expected, previous, plan) {
+        (None, _, BindingSavePlan::Insert(key)) => key@ == next@,
+        (Some(expected), Some(prior), BindingSavePlan::Update { revision, previous_key, next_key }) =>
+            revision == expected && previous_key@ == prior@ && next_key@ == next@,
+        (Some(_), None, BindingSavePlan::Conflict) => true,
+        _ => false,
+    };
+    let ghost concrete = match (insert, update) {
+        (BindingSavePlan::Insert(key), BindingSavePlan::Update { revision, previous_key, next_key }) =>
+            key@ == "next"@ && revision == i64::MAX && previous_key@ == "previous"@ && next_key@ == "next"@,
+        _ => false,
+    };
+    assert(exact && concrete && refused is Conflict); // checks binding_save_plan_rule with binding_fence_cases::check_binding_save_plan in binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
 }
 
 pub fn check_pending_binding_page(records: PendingBindingRecords, cursor: Option<&str>, limit: u16) {

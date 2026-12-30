@@ -12,10 +12,26 @@ pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
 
-pub open spec fn conversation_fresh_admission_rule(
-    expected: Option<u64>, found: bool, live: bool, required: bool,
+pub open spec fn preparation_authority_rule(
+    observed: PreparationAuthority, intent: PreparationAuthority, matches: bool,
 ) -> bool {
-    !required == ((expected is Some) || found || !live)
+    matches == ((observed.owner@, observed.manager@, observed.generation, observed.revision)
+        == (intent.owner@, intent.manager@, intent.generation, intent.revision))
+}
+
+pub open spec fn preparation_parent_fence_rule(
+    id: &str, revision: u64, fence: PreparationParentFence,
+) -> bool {
+    (fence.id@, fence.revision, fence.increment) == (id@, revision, 1i64)
+        && !fence.channel_reuse_cleanup_exists && !fence.workspace_cleanup_admission_exists
+}
+
+pub open spec fn conversation_fresh_admission_rule(
+    expected: Option<u64>, found: bool, state: ConversationAdmissionState, required: bool,
+) -> bool {
+    let skips_admission = (expected is Some) || found
+        || state is Failed || state is Retiring || state is Retired;
+    !required == skips_admission
 }
 
 pub open spec fn conversation_write_revision_rule(
@@ -24,6 +40,19 @@ pub open spec fn conversation_write_revision_rule(
     match write {
         ConversationWrite::Insert => expected is None,
         ConversationWrite::Replace(revision) => expected == Some(revision),
+    }
+}
+
+pub open spec fn binding_save_plan_rule(
+    expected: Option<i64>, previous: Option<&str>, next: &str, plan: BindingSavePlan,
+) -> bool {
+    match plan {
+        BindingSavePlan::Insert(key) => expected is None && key@ == next@,
+        BindingSavePlan::Update { revision, previous_key, next_key } =>
+            expected == Some(revision)
+                && (match previous { Some(prior) => previous_key@ == prior@, None => false })
+                && next_key@ == next@,
+        BindingSavePlan::Conflict => expected is Some && previous is None,
     }
 }
 

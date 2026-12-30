@@ -100,6 +100,8 @@ items = [
     "binding_store::RecoveryParents::observe_sandbox",
     "binding_store::RecoveryParents::observe_workspace",
     "binding_store::binding_recovery_conflict",
+    "binding_store::preparation_matches_binding",
+    "binding_store::preparation_parent_documents",
     "binding_store::BindingTransactionError",
     "binding_store::BindingTransactionError::Domain",
     "binding_store::BindingTransactionError::Driver",

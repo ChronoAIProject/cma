@@ -195,6 +195,79 @@ fn binding_conversation_document_preserves_exact_partition_identity() {
 }
 
 #[test]
+fn binding_preparation_pins_authority_and_parent_fences() {
+    use cma_gateway::binding_store::{preparation_matches_binding, preparation_parent_documents};
+    use layer2_core::sandbox::binding::BindingPreparationIntent;
+    use mongodb::bson::doc;
+
+    let binding = binding();
+    let intent = BindingPreparationIntent {
+        version: 1,
+        admission_id: "event".into(),
+        target_id: "consumer".into(),
+        request_hash: "a".repeat(64),
+        binding_id: binding.binding_id.clone(),
+        owner: binding.owner.clone(),
+        manager: binding.manager.clone(),
+        generation: binding.generation,
+        binding_revision: binding.revision,
+        binding_digest: "b".repeat(64),
+        sandbox_digest: "c".repeat(64),
+        workspace_digest: "d".repeat(64),
+        admitted_at: 100,
+        expires_at: 200,
+    };
+    assert!(preparation_matches_binding(&binding, &intent));
+    for changed in [
+        BindingPreparationIntent {
+            owner: SubjectId::new("other-owner"),
+            ..intent.clone()
+        },
+        BindingPreparationIntent {
+            manager: SubjectId::new("other-manager"),
+            ..intent.clone()
+        },
+        BindingPreparationIntent {
+            generation: intent.generation + 1,
+            ..intent.clone()
+        },
+        BindingPreparationIntent {
+            binding_revision: intent.binding_revision + 1,
+            ..intent.clone()
+        },
+    ] {
+        assert!(!preparation_matches_binding(&binding, &changed));
+    }
+
+    let sandbox_schema = Bson::Document(doc! {"$in": [1_i64, 2_i64]});
+    let (sandbox, update) = preparation_parent_documents("sandbox", 7, sandbox_schema).unwrap();
+    assert_eq!(
+        sandbox,
+        doc! {
+            "_id": "sandbox", "revision": 7_i64, "document_schema_version": {"$in": [1_i64, 2_i64]},
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        }
+    );
+    assert_eq!(update, doc! {"$inc": {"binding_preparation_fence": 1_i64}});
+    let (workspace, workspace_update) =
+        preparation_parent_documents("workspace", 9, Bson::Int64(1)).unwrap();
+    assert_eq!(
+        workspace,
+        doc! {
+            "_id": "workspace", "revision": 9_i64, "document_schema_version": 1_i64,
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        }
+    );
+    assert_eq!(workspace_update, update);
+    assert!(matches!(
+        preparation_parent_documents("workspace", i64::MAX as u64 + 1, Bson::Int64(1)),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
+    ));
+}
+
+#[test]
 fn binding_conversation_write_pins_admission_and_revision_fence() {
     use cma_gateway::binding_documents::{
         conversation_requires_fresh_admission, conversation_save_documents,
@@ -478,6 +551,18 @@ fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
             "$set": envelope,
             "$addToSet": {"key_history": {"$each": ["old-key", "a".repeat(64)]}},
         }
+    );
+    let BindingSaveDocuments::Update {
+        filter: at_limit,
+        update: same_key,
+    } = binding_save_documents(&row, Some(i64::MAX as u64), Some(&row.key_sha256), 1).unwrap()
+    else {
+        panic!("the largest signed revision must use an update");
+    };
+    assert_eq!(at_limit.get_i64("revision").unwrap(), i64::MAX);
+    assert_eq!(
+        same_key.get_document("$addToSet").unwrap(),
+        &doc! {"key_history": {"$each": ["a".repeat(64), "a".repeat(64)]}}
     );
     assert!(matches!(
         binding_save_documents(&row, Some(8), None, 1),
