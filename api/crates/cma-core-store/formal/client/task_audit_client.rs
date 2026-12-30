@@ -105,7 +105,7 @@ verus! {
         let receipt = audit_overdue("receipt_terminal", Some(90u64), 60);
         assert(!receipt);
         let actual = audit_overdue(result, age, threshold);
-        let live = result@ != "verified_terminal"@ && result@ != "receipt_terminal"@;
+        let ghost live = result@ != "verified_terminal"@ && result@ != "receipt_terminal"@;
         assert(actual == (live && match age {
             Some(seconds) => seconds >= threshold,
             None => false,
