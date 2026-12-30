@@ -2273,8 +2273,20 @@ pub fn check_artifact_id(exact: &str)
 pub fn check_reference_header(sha: &[u8], label: &str)
     requires hex_result(sha@,64,true), label@ =~= seq!['a'],
 {
-    use crate::deliverable_reference_rules::reference_header;
-    proof { assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute); }
+    use crate::deliverable_reference_rules::{reference_header, reference_name_unsafe, unsafe_filename};
+    proof {
+        reveal_strlit(".");
+        reveal_strlit("..");
+        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(label@.len() == 1);
+        assert(label@[0] == 'a');
+        assert(label@ != "."@ && label@ != ".."@);
+        assert forall|index: int| 0 <= index < label@.len() implies
+            !unsafe_filename(#[trigger] label@[index]) by {
+            assert(index == 0);
+        };
+        assert(!reference_name_unsafe(label@, label@.len() as int));
+    }
     let accepted = reference_header(128, label, true, sha);
     let refused = reference_header(129, label, true, sha);
     assert(accepted && !refused); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
