@@ -6,6 +6,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("binding_diagnostic_rules_spec.rs");
 
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct PeerUrlParts<'a> {
@@ -179,17 +189,25 @@ pub fn diagnostic_holds_allowed(holds: &[HoldObservation<'_>], observed: u64) ->
     ))]
     while index < holds.len() {
         let hold = &holds[index];
-        if !valid_text(hold.sandbox, 256)
-            || !valid_text(hold.owner, 512)
-            || !hold_allowed(
-                diagnostic_sandbox_absent(holds, index, hold.sandbox),
-                hold.attempts,
-                hold.first,
-                observed,
-                hold.retry,
-                hold.deferred,
-            )
-        {
+        let sandbox_valid = valid_text(hold.sandbox, 256);
+        let owner_valid = valid_text(hold.owner, 512);
+        let distinct = diagnostic_sandbox_absent(holds, index, hold.sandbox);
+        let admitted = hold_allowed(
+            distinct,
+            hold.attempts,
+            hold.first,
+            observed,
+            hold.retry,
+            hold.deferred,
+        );
+        proof! {
+            assert(valid_hold_at(holds@, index as int, observed)
+                == (sandbox_valid && owner_valid && admitted));
+        }
+        if !sandbox_valid || !owner_valid || !admitted {
+            proof! {
+                assert(!valid_hold_at(holds@, index as int, observed));
+            }
             return false;
         }
         index += 1;

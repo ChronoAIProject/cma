@@ -85,15 +85,10 @@ pub open spec fn diagnostic_sandbox_absent_rule(
 
 pub open spec fn valid_hold_at(holds: Seq<HoldObservation<'_>>, index: int, observed: u64) -> bool {
     let hold = holds[index];
-    &&& 1 <= hold.sandbox.spec_bytes().len() <= 256
-    &&& 1 <= hold.owner.spec_bytes().len() <= 512
-    &&& !super::target_text::has_control(hold.sandbox@)
-    &&& !super::target_text::has_control(hold.owner@)
-    &&& forall |prior: int| 0 <= prior < index ==> (#[trigger] holds[prior]).sandbox@ != hold.sandbox@
-    &&& hold.attempts > 0
-    &&& hold.first <= observed
-    &&& hold.deferred == (hold.retry is Some)
-    &&& (hold.retry matches Some(time) ==> time as int <= observed as int + 301)
+    let distinct = forall |prior: int| 0 <= prior < index ==> (#[trigger] holds[prior]).sandbox@ != hold.sandbox@;
+    diagnostic_text_rule(hold.sandbox, 256, true)
+        && diagnostic_text_rule(hold.owner, 512, true)
+        && diagnostic_hold_rule(distinct, hold.attempts, hold.first, observed, hold.retry, hold.deferred, true)
 }
 
 pub open spec fn diagnostic_holds_rule(
