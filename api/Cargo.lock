@@ -1030,6 +1030,7 @@ dependencies = [
  "cma-auth",
  "cma-kit-http",
  "futures-util",
+ "k8s-openapi",
  "layer2-core",
  "layer3-adapter",
  "metrics",

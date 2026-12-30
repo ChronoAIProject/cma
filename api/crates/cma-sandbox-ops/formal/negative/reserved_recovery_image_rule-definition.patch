@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -256,3 +256,3 @@
+         None => true,
+-        Some(target) => target@ == retained@,
++        Some(target) => target@ == retained@ || result,
+     }

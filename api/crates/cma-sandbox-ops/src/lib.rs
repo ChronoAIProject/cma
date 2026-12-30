@@ -8,6 +8,7 @@ pub mod agent_worker {
         pub mod visits;
     }
     pub mod skill_request;
+    pub mod startup_hold_rules;
     pub mod startup_holds;
     pub mod startup_timing;
 }
@@ -17,12 +18,19 @@ pub mod policy;
 pub mod reconciliation_interruption;
 pub mod reconciliation_runtime_proof;
 pub mod reconciliation_telemetry;
+pub mod reconciliation_telemetry_rules;
 pub mod reconciliation_transient;
+pub mod retained_reaches;
 pub mod retained_recovery;
 pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
+mod runtime_authority_fields;
+pub mod runtime_authority_rules;
 pub mod runtime_mapping;
+pub mod runtime_mapping_rules;
+pub mod runtime_proof_rules;
+pub mod suggestion_response_rules;
 pub mod suggestions;
 pub mod titles;
 pub mod worker {

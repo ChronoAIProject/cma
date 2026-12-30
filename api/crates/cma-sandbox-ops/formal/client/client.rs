@@ -97,6 +97,13 @@ pub fn check_history_digest_rule() {
     assert(!result); // checks history_digest_rule with check_history_digest_rule in history_digest_rule
 }
 
+pub fn check_policy_settings_error_rule(detail: String, other: String) {
+    let retryable = policy_settings_error(SettingsReadFailure::RuntimeUnavailable(detail));
+    assert((match retryable { SettingsStoreFailure::Unavailable(text) => text@ == detail@, _ => false }));
+    let malformed = policy_settings_error(SettingsReadFailure::Other(other));
+    assert((match malformed { SettingsStoreFailure::Malformed(text) => text@ == other@, _ => false })); // checks policy_settings_error_rule with check_policy_settings_error_rule in policy_cases::policy_settings_error_rule
+}
+
 pub fn check_proof_current_rule() {
     let result = proof_current(1, true, Some("a"), "b");
     assert(!result); // checks proof_current_rule with check_proof_current_rule in proof_current_rule
@@ -247,6 +254,20 @@ pub fn check_phase_name_rule() {
     assert(result@ == "home_inventory"@); // checks phase_name_rule with check_phase_name_rule in phase_tags_are_exact
 }
 
+pub fn check_finish_startup_phases_rule(
+    before: StartupPhaseDurations,
+    elapsed: u128,
+) {
+    let completed = finish_startup_phases(before, elapsed);
+    assert(completed.open_context_ms == before.open_context_ms);
+    assert(completed.open_intent_ms == before.open_intent_ms);
+    assert(completed.open_runtime_ms == before.open_runtime_ms);
+    let exact = finish_startup_phases(before, u64::MAX as u128);
+    assert(exact.open_conversation_ms == Some(u64::MAX));
+    let wrapped = finish_startup_phases(before, u64::MAX as u128 + 2u128);
+    assert(wrapped.open_conversation_ms == Some(1u64)); // checks finish_startup_phases_rule with check_finish_startup_phases_rule in finish_startup_phases_rule
+}
+
 pub fn check_startup_phase_rule() {
     let result = record_startup_phase(StartupPhaseDurations { open_conversation_ms: Some(1), open_context_ms: Some(2), open_intent_ms: Some(3), open_runtime_ms: Some(4) }, "open_context", 5);
     assert(result.open_conversation_ms == Some(1) && result.open_context_ms == Some(5) && result.open_intent_ms == Some(3) && result.open_runtime_ms == Some(4)); // checks startup_phase_rule with check_startup_phase_rule in startup_phase_rule
@@ -287,6 +308,82 @@ pub fn check_observed_generation_rule() {
     assert(result == ObservedGeneration::ForeignSandbox); // checks observed_generation_rule with check_observed_generation_rule in observed_generation_rule
 }
 
+pub fn check_retained_request_image_rule(recorded: &str, other: &str) {
+    let default = retained_request_image(None, recorded);
+    assert(default.is_none()); // checks retained_request_image_rule with check_retained_request_image_rule in retained_request_image_rule
+    let selected = retained_request_image(Some(other), recorded);
+    assert(selected.is_some() && selected.unwrap()@ == recorded@);
+}
+
+pub fn check_exact_recovery_source_generation_rule(binding: RuntimeBindingEvidence) {
+    let refused = exact_recovery_source_generation(8, binding, None);
+    assert(refused.is_none()); // checks exact_recovery_source_generation_rule with check_exact_recovery_source_generation_rule in exact_recovery_source_generation_rule
+    let admitted = exact_recovery_source_generation(8, binding, Some(binding));
+    assert(admitted == Some(8));
+}
+
+pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
+    requires target@ != retained@,
+{
+    let refused = reserved_recovery_image_matches(Some(target), retained);
+    assert(!refused); // checks reserved_recovery_image_rule with check_reserved_recovery_image_rule in reserved_recovery_image_rule
+    let unspecified = reserved_recovery_image_matches(None, retained);
+    assert(unspecified);
+}
+
+pub fn check_recovery_history_digests_rule(digests: &[&[u8]])
+    requires digests@.len() == 2, digests@[1]@.len() == 0,
+{
+    let accepted = recovery_history_digests(digests);
+    assert(!accepted); // checks recovery_history_digests_rule with check_recovery_history_digests_rule in recovery_history_digests_rule
+}
+
+pub fn check_recovery_plan_digest_rule(computed: &str, reported: &str)
+    requires computed@ != reported@,
+{
+    let different = recovery_plan_digest(computed, reported);
+    assert(!different); // checks recovery_plan_digest_rule with check_recovery_plan_digest_rule in recovery_plan_digest_rule
+    let exact = recovery_plan_digest(computed, computed);
+    assert(exact);
+}
+
+pub fn check_retained_proof_publication_rule() {
+    let inspect_only = retained_proof_publication(false);
+    assert(!inspect_only); // checks retained_proof_publication_rule with check_retained_proof_publication_rule in retained_proof_publication_rule
+    let reopening = retained_proof_publication(true);
+    assert(reopening);
+}
+
+pub fn check_unchanged_recovery_inspection_rule(before: &[RecoveryInspectionField], after: &[RecoveryInspectionField])
+    requires before@.len() == 2, after@.len() == 2,
+        !recovery_inspection_field_eq(before@[1], after@[1]),
+{
+    let unchanged = unchanged_recovery_inspection(before, after);
+    assert(!unchanged); // checks unchanged_recovery_inspection_rule with check_unchanged_recovery_inspection_rule in unchanged_recovery_inspection_rule
+}
+
+pub fn check_retained_live_agents_rule(live: &[bool])
+    requires live@.len() == 2, !live@[0], live@[1],
+{
+    let selected = retained_live_agents(live);
+    proof { reveal_with_fuel(live_recovery_positions, 4); }
+    assert(selected@ == seq![1usize]); // checks retained_live_agents_rule with check_retained_live_agents_rule in retained_live_agents_rule
+}
+
+pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
+    requires left.bound_at@ != right.bound_at@,
+{
+    let equal = retained_binding_exact(Some(left), Some(right));
+    assert(!equal); // checks retained_binding_exact_rule with check_retained_binding_exact_rule in retained_binding_exact_rule
+}
+
+pub fn check_exact_retained_binding_source_rule(binding: RuntimeBindingEvidence) {
+    let source = exact_retained_binding_source(binding, Some(binding), Some(binding));
+    assert(source == RetainedBindingSource::Suspended); // checks exact_retained_binding_source_rule with check_exact_retained_binding_source_rule in exact_retained_binding_source_rule
+    let missing = exact_retained_binding_source(binding, None, None);
+    assert(missing == RetainedBindingSource::Refused);
+}
+
 pub fn check_hydration_authority_rule() {
     let result = hydration_authority(true, true, "o", "o", true, false, 7, 7);
     assert(!result); // checks hydration_authority_rule with check_hydration_authority_rule in hydration_authority_rule
@@ -307,6 +404,67 @@ pub fn check_byte_prefix_rule(message: &[u8]) {
     assert(same);
     let result = byte_prefix(b"runtime", b"runtime:");
     assert(!result); // checks byte_prefix_rule with check_byte_prefix_rule in byte_prefix_rule
+}
+
+pub fn check_inspection_generation_rule() {
+    let known = inspection_generation(Some(0), b"agent-sandbox:");
+    assert(known == InspectionGeneration::Recorded(0)); // checks inspection_generation_rule with check_inspection_generation_rule in inspection_generation_rule
+}
+
+pub fn check_first_observed_handle_rule<'a>(rows: &[&'a str], requested: &str)
+    requires rows@.len() == 1, rows@[0]@ != requested@,
+{
+    let refused = first_observed_handle(rows, requested);
+    assert(refused.is_none()); // checks first_observed_handle_rule with check_first_observed_handle_rule in first_observed_handle_rule
+}
+
+pub fn check_protected_model_payload_rule(payload: &[u8], proxy: &[u8], offset: usize)
+    requires proxy@.len() > 0, offset as int + proxy@.len() <= payload@.len(),
+        matching_window(payload@, proxy@, offset as int),
+{
+    let result = protected_model_payload(payload, &[], Some(proxy));
+    assert(result); // checks protected_model_payload_rule with check_protected_model_payload_rule in protected_model_payload_rule
+}
+
+pub fn check_suggestion_request_body_rule(over_limit: &[u8], token: &[u8])
+    requires over_limit@.len() == 20_481, token@.len() == 1,
+{
+    let oversized = suggestion_request_body_allowed(over_limit, &[], None);
+    assert(!oversized); // checks suggestion_request_body_rule with check_suggestion_request_body_rule in suggestion_request_body_rule
+    let empty = suggestion_request_body_allowed(&[], token, Some(token));
+    assert(empty);
+    proof {
+        assert forall|i: int| 0 <= i < token@.len()
+            implies #[trigger] token@[i] == token@[i] by {};
+        assert(matching_window(token@, token@, 0));
+    }
+    let reflected = suggestion_request_body_allowed(token, &[], Some(token));
+    assert(!reflected);
+}
+
+pub fn check_runtime_proof_lifetime_rule() {
+    let seconds = cma_sandbox_ops::runtime_proof_rules::runtime_proof_lifetime_secs();
+    assert(seconds == 5); // checks runtime_proof_lifetime_rule with check_runtime_proof_lifetime_rule in public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox
+}
+
+pub fn check_protected_model_headers_rule(headers: &[(&[u8], &[u8])], bearer: &[u8])
+    requires
+        headers@.len() == 1,
+        bearer@.len() == 1,
+        headers@[0].0@.len() == 0,
+        headers@[0].1@.len() == 1,
+        headers@[0].1@[0] == bearer@[0],
+{
+    assert(matching_window(headers@[0].1@, bearer@, 0));
+    let result = protected_model_headers(headers, bearer, None);
+    assert(result); // checks protected_model_headers_rule with check_protected_model_headers_rule in protected_model_headers_rule
+}
+
+pub fn check_exact_model_success_rule() {
+    let result = exact_model_success(201);
+    assert(!result); // checks exact_model_success_rule with check_exact_model_success_rule in exact_model_success_rule
+    let ok = exact_model_success(200);
+    assert(ok);
 }
 
 pub fn check_fresh_open_recheck_rule(message: &[u8]) {
@@ -347,3 +505,18 @@ pub fn check_retained_pool_image_rule(original: &str) {
 }
 
 mod review_client;
+
+mod runtime_mapping_rules_client;
+
+mod startup_hold_sweep;
+mod runtime_proof_scope;
+
+mod reconciliation_telemetry_client;
+
+mod retained_reaches_client;
+
+mod authority_client;
+
+mod suggestion_response_rules_client;
+
+mod retained_custody_client;

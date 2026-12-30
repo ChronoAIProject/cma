@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -590,3 +590,3 @@
+ pub fn title_client_settings(model: &str, timeout_nanos: u128, cap: usize) -> Option<&str> {
+-    if !model.is_empty() && timeout_nanos > 0 && cap > 0 {
++    if !model.is_empty() && (timeout_nanos > 0 || cap > 0) {
+         Some(model)

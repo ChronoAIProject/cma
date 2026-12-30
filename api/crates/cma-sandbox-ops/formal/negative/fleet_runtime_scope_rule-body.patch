@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -58,3 +58,3 @@
+         }
+-        Self { live, candidate: None }
++        Self { live: HashSet::new(), candidate: None }
+     }

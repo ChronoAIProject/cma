@@ -9,18 +9,26 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
-use crate::review_rules::{self, BoundInspection, Hydration, ObservationAction, ObservationKind};
+use crate::retained_reaches::{retained_reach_groups, RetainedGrant};
+use crate::review_rules::{
+    self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
+};
 use crate::rules::{
-    fresh_open_ready, fresh_open_recheck, hydration_authority, observed_generation,
-    retained_binding_source, retained_generation, retained_grant, same_runtime_identity,
-    FreshOpenFailure, ObservedGeneration, RetainedBindingSource,
+    exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
+    inspection_generation, observed_generation, retained_credential_validation_needed,
+    retained_generation, retained_request_route, same_runtime_identity, FreshOpenFailure,
+    InspectionGeneration, ObservedGeneration, RetainedRequestRoute, RuntimeBindingEvidence,
+};
+use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
+use crate::runtime_authority_rules::{
+    exact_hydration_authority, exact_reserved_recovery, RuntimeAuthority,
 };
 
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
+// formal: blocked — Legacy SandboxSpec, credential validator and reaches port; exact_retained_binding_source, retained_credential_validation_needed and retained_request_route prove authority and scope routing | retained_custody::retained_request_route_rule
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -29,63 +37,96 @@ pub fn retained_runtime_request(
     let generation = retained_generation(binding.provision_generation)
         .ok_or_else(|| AdapterError::Rejected("retained runtime generation is absent".into()))?;
     let mut spec = sandbox_spec(sandbox, deployment)?;
-    if spec.runtime_image.is_some() {
-        spec.runtime_image = Some(binding.runtime_version.clone());
-    }
-    let suspended = sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding);
-    let source = retained_binding_source(
-        suspended,
-        !suspended && sandbox.runtime.as_ref() == Some(binding),
-    );
-    if source == RetainedBindingSource::Suspended {
-        // Grants are append-only and reserve a credential generation above the
-        // previous authority. While this binding is suspended, managed custody
-        // stays unchanged: the expanded credential is published only after the
-        // resumed binding clears suspended_runtime. Reconstruct its old scope,
-        // including earlier grants, rather than assigning new grants to old CRD
-        // identity. The adapter still verifies the exact rendered old request.
-        let current = sandbox
-            .credential
-            .current
+    spec.runtime_image = crate::rules::retained_request_image(
+        spec.runtime_image.as_deref(),
+        &binding.runtime_version,
+    )
+    .map(str::to_owned);
+    let source = exact_retained_binding_source(
+        RuntimeBindingEvidence {
+            boot: binding.boot_id.as_deref(),
+            handle: &binding.runtime_id,
+            version: &binding.runtime_version,
+            generation: binding.provision_generation,
+            bound_at: &binding.bound_at,
+        },
+        sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .map(|binding| RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            }),
+        sandbox
+            .runtime
             .as_ref()
-            .filter(|current| current.generation > 0 && sandbox.credential.validate())
-            .ok_or_else(|| {
-                AdapterError::Rejected("suspended runtime credential scope is absent".into())
-            })?;
-        spec.reaches = if sandbox.credential.service_scope.is_some() {
-            // Hot credential revisions retain the startup environment separately.
-            // Credential custody now describes the current key, not the old Pod
-            // template, so a credential generation cannot reconstruct that template.
-            sandbox
+            .map(|binding| RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            }),
+    );
+    let credential_generation = sandbox
+        .credential
+        .current
+        .as_ref()
+        .map(|current| current.generation);
+    let credential_validation =
+        retained_credential_validation_needed(source, credential_generation)
+            .then(|| sandbox.credential.validate());
+    match retained_request_route(
+        source,
+        credential_generation,
+        credential_validation,
+        sandbox.credential.service_scope.is_some(),
+    ) {
+        RetainedRequestRoute::Rendered => {}
+        RetainedRequestRoute::Scoped => {
+            // A hot revision keeps the startup environment separate from current key custody.
+            spec.reaches = sandbox
                 .credential
                 .runtime_reaches(binding)
                 .iter()
                 .map(ToString::to_string)
-                .collect()
-        } else {
-            sandbox
+                .collect();
+        }
+        RetainedRequestRoute::Historical(credential_generation) => {
+            // Grants reserve a generation above the previous authority. The suspended
+            // binding keeps the scope from before the resumed credential is published.
+            let grants = sandbox
                 .credential
-                .reaches
+                .service_grants
                 .iter()
-                .chain(
-                    sandbox
-                        .credential
-                        .service_grants
-                        .iter()
-                        .filter(|grant| {
-                            retained_grant(grant.credential_generation_floor, current.generation)
-                        })
-                        .flat_map(|grant| &grant.services),
-                )
-                .map(ToString::to_string)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        };
-    } else if source == RetainedBindingSource::Refused {
-        return Err(AdapterError::Rejected(
-            "retained runtime binding is not current or suspended".into(),
-        ));
+                .map(|grant| RetainedGrant {
+                    floor: grant.credential_generation_floor,
+                    services: &grant.services,
+                })
+                .collect::<Vec<_>>();
+            spec.reaches =
+                retained_reach_groups(&sandbox.credential.reaches, &grants, credential_generation)
+                    .into_iter()
+                    .flatten()
+                    .map(ToString::to_string)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+        }
+        RetainedRequestRoute::InvalidCredential => {
+            return Err(AdapterError::Rejected(
+                "suspended runtime credential scope is absent".into(),
+            ));
+        }
+        RetainedRequestRoute::Foreign => {
+            return Err(AdapterError::Rejected(
+                "retained runtime binding is not current or suspended".into(),
+            ));
+        }
     }
     Ok(
         RuntimeAdoptionRequest::new(generation, RuntimeHandle::new(&binding.runtime_id), spec)
@@ -100,7 +141,7 @@ pub fn retained_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
+// formal: blocked — Legacy reservation and SandboxSpec projection supplies exact_reserved_recovery | exact_reserved_recovery_rule
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
@@ -121,11 +162,12 @@ pub fn reserved_recovery_runtime_request(
     let sandbox = &snapshot.sandbox;
     let binding = sandbox.unpublished_recovery_binding().ok_or_else(invalid)?;
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
-    if !review_rules::reserved_drift(
-        sandbox_spec(sandbox, deployment)? == request.spec,
-        sandbox
-            .admitted_runtime_update_target()
-            .is_none_or(|image| image == binding.runtime_version),
+    let current_spec = sandbox_spec(sandbox, deployment)?;
+    if !exact_reserved_recovery(
+        &sandbox_spec_fields(&current_spec),
+        &sandbox_spec_fields(&request.spec),
+        sandbox.admitted_runtime_update_target(),
+        &binding.runtime_version,
     ) {
         return Err(invalid());
     }
@@ -153,10 +195,26 @@ pub fn recovery_runtime_request(
         state
             .validate_for(sandbox)
             .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        request.generation = review_rules::unpublished_generation(
-            request.generation,
-            Some(state.provider_source_generation()),
-            sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding),
+        request.generation = crate::rules::exact_recovery_source_generation(
+            state.provider_source_generation(),
+            RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            },
+            sandbox
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(|binding| RuntimeBindingEvidence {
+                    boot: binding.boot_id.as_deref(),
+                    handle: &binding.runtime_id,
+                    version: &binding.runtime_version,
+                    generation: binding.provision_generation,
+                    bound_at: &binding.bound_at,
+                }),
         )
         .ok_or_else(|| {
             AdapterError::Rejected("recovery allocation has no exact retained source".into())
@@ -193,7 +251,7 @@ pub async fn inspect_bound_runtime(
     .await
 }
 
-// formal: blocked — Async adapter observation, iterator lookup and legacy request reconstruction; generation refusal and exact bound runtime identity are proved | observed_generation_rule
+// formal: blocked — Async inspection uses inspection_generation, first_observed_handle, and observed_generation to qualify provider evidence before building the adoption request | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -205,32 +263,35 @@ pub async fn inspect_bound_runtime_after(
         .as_ref()
         .ok_or_else(|| AdapterError::Unavailable("sandbox runtime is not bound".into()))?;
     let handle = RuntimeHandle(binding.runtime_id.clone());
-    let generation = match binding.provision_generation {
-        Some(generation) => generation,
-        None => {
-            // Exact named GET; never fall back to fleet LIST for native handles.
-            admission.wait().await?;
-            let no_list = handle.0.starts_with("agent-sandbox:");
-            let obs = observe_runtime_or_inventory(adapter, &handle, no_list)
-                .await?
-                .into_iter()
-                .find(|obs| obs.handle == handle)
-                .ok_or_else(runtime_absent)?;
-            match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
-                ObservedGeneration::ForeignSandbox => {
-                    return Err(AdapterError::Rejected(
-                        "bound runtime belongs to another sandbox".into(),
-                    ));
+    let generation =
+        match inspection_generation(binding.provision_generation, handle.as_str().as_bytes()) {
+            InspectionGeneration::Recorded(generation) => generation,
+            InspectionGeneration::Discover { no_list } => {
+                // Exact named GET; never fall back to fleet LIST for native handles.
+                admission.wait().await?;
+                let observations = observe_runtime_or_inventory(adapter, &handle, no_list).await?;
+                let handles = observations
+                    .iter()
+                    .map(|observation| observation.handle.as_str())
+                    .collect::<Vec<_>>();
+                let index =
+                    first_observed_handle(&handles, handle.as_str()).ok_or_else(runtime_absent)?;
+                let obs = &observations[index];
+                match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
+                    ObservedGeneration::ForeignSandbox => {
+                        return Err(AdapterError::Rejected(
+                            "bound runtime belongs to another sandbox".into(),
+                        ));
+                    }
+                    ObservedGeneration::InvalidGeneration => {
+                        return Err(AdapterError::Rejected(
+                            "bound runtime generation is invalid".into(),
+                        ));
+                    }
+                    ObservedGeneration::Exact(generation) => generation,
                 }
-                ObservedGeneration::InvalidGeneration => {
-                    return Err(AdapterError::Rejected(
-                        "bound runtime generation is invalid".into(),
-                    ));
-                }
-                ObservedGeneration::Exact(generation) => generation,
             }
-        }
-    };
+        };
     let request = RuntimeAdoptionRequest::new(
         generation,
         handle.clone(),
@@ -406,7 +467,7 @@ struct HydrationAuthority<'a> {
 
 #[async_trait::async_trait]
 impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
-    // formal: blocked — Async Sandbox store and legacy binding and home equality wrap the proved fresh authority decision | hydration_requires_every_authority_field
+    // formal: blocked — Async Sandbox store read supplies both complete authority records to exact_hydration_authority | exact_hydration_authority_rule
     async fn revalidate(&self) -> layer3_adapter::Result<()> {
         let current = self
             .store
@@ -414,15 +475,42 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox binding read unavailable".into()))?
             .ok_or_else(runtime_absent)?;
-        if !hydration_authority(
-            current.status == SandboxStatus::Active,
-            self.expected.status == SandboxStatus::Active,
-            current.owner.as_str(),
-            self.expected.owner.as_str(),
-            current.runtime == self.expected.runtime,
-            current.lifecycle.home == self.expected.lifecycle.home,
-            current.lifecycle.runtime_generation_high_water,
-            self.expected.lifecycle.runtime_generation_high_water,
+        let current_home = sandbox_home_fields(current.lifecycle.home.as_deref());
+        let expected_home = sandbox_home_fields(self.expected.lifecycle.home.as_deref());
+        if !exact_hydration_authority(
+            RuntimeAuthority {
+                status: current.status.as_str(),
+                owner: current.owner.as_str(),
+                runtime: current
+                    .runtime
+                    .as_ref()
+                    .map(|binding| RuntimeBindingEvidence {
+                        boot: binding.boot_id.as_deref(),
+                        handle: &binding.runtime_id,
+                        version: &binding.runtime_version,
+                        generation: binding.provision_generation,
+                        bound_at: &binding.bound_at,
+                    }),
+                home: &current_home,
+                high_water: current.lifecycle.runtime_generation_high_water,
+            },
+            RuntimeAuthority {
+                status: self.expected.status.as_str(),
+                owner: self.expected.owner.as_str(),
+                runtime: self
+                    .expected
+                    .runtime
+                    .as_ref()
+                    .map(|binding| RuntimeBindingEvidence {
+                        boot: binding.boot_id.as_deref(),
+                        handle: &binding.runtime_id,
+                        version: &binding.runtime_version,
+                        generation: binding.provision_generation,
+                        bound_at: &binding.bound_at,
+                    }),
+                home: &expected_home,
+                high_water: self.expected.lifecycle.runtime_generation_high_water,
+            },
         ) {
             return Err(AdapterError::Rejected(
                 "authorized Sandbox binding changed".into(),
@@ -472,7 +560,7 @@ pub async fn hydrate_bound_runtime(
 
 /// Returns a ready handle for direct `StartAgent` Open on fresh or takeover
 /// attempts, hydrating cold-replica adapter state on takeover when needed.
-// formal: blocked — Async hydration and legacy binding projection apply the proved fresh direct Open qualification; takeover hydration effect remains open | fresh_open_rule
+// formal: blocked — Async hydration produces the outcome used by takeover_runtime_ready before returning a handle from fresh_open_ready | direct_open_requires_successful_takeover_hydration
 pub async fn direct_open_runtime(
     adapter: &dyn SandboxAdapter,
     deployment: &str,
@@ -487,13 +575,19 @@ pub async fn direct_open_runtime(
         expected_boot_id,
         expected_home_identity,
     )?;
-    if takeover {
-        let binding = sandbox.runtime.as_ref()?;
-        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
-            .await
-            .ok()?;
-    }
-    Some(handle)
+    let hydration = if takeover {
+        match sandbox.runtime.as_ref() {
+            Some(binding) => Some(
+                hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
+                    .await
+                    .map_err(|_| ()),
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
+    review_rules::takeover_runtime_ready(takeover, hydration).then_some(handle)
 }
 
 // formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct
@@ -532,7 +626,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async provider observation and fallback call order; exact refusal and listing decision are proved and exercised by a recording adapter | exact_observation_never_falls_back_to_fleet_listing
+// formal: blocked — Async provider observation and fallback calls follow runtime_observation_handle with the actual requested and returned handles | exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
@@ -543,14 +637,14 @@ pub async fn observe_runtime_or_inventory(
     } else {
         None
     };
-    let (kind, exact) = match &observed {
-        Some(Ok(Some(obs))) => (ObservationKind::Found, obs.handle == *handle),
-        Some(Ok(None)) => (ObservationKind::Empty, false),
-        Some(Err(AdapterError::Unsupported(_))) => (ObservationKind::Unsupported, false),
-        Some(Err(_)) => (ObservationKind::OtherError, false),
-        None => (ObservationKind::MissingPort, false),
+    let evidence = match &observed {
+        Some(Ok(Some(obs))) => RuntimeObservationResult::Found(obs.handle.as_str()),
+        Some(Ok(None)) => RuntimeObservationResult::Empty,
+        Some(Err(AdapterError::Unsupported(_))) => RuntimeObservationResult::Unsupported,
+        Some(Err(_)) => RuntimeObservationResult::OtherError,
+        None => RuntimeObservationResult::MissingPort,
     };
-    match review_rules::observation_action(no_list, kind, exact) {
+    match review_rules::runtime_observation_handle(no_list, handle.as_str(), evidence) {
         ObservationAction::Exact => {
             let Some(Ok(Some(obs))) = observed else {
                 unreachable!("exact observation has a runtime")

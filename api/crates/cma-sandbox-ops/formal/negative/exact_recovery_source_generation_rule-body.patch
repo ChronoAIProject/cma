@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1009,3 +1009,3 @@
+ ) -> Option<u64> {
+-    if retained_binding_exact(suspended, Some(requested)) {
++    if suspended.is_none() || retained_binding_exact(suspended, Some(requested)) {
+         Some(source)
