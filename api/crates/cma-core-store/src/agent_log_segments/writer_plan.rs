@@ -90,44 +90,47 @@ pub struct EncodedBatch {
 impl EncodedBatch {
     /// Encode exactly the documents that will be inserted, including query
     /// fields and IDs. Never estimate JSON text or rewrite retained source BSON.
-    // formal: open — Encode a bounded contiguous publication batch. | Row identity, byte accounting and the returned metadata use verified rules. The BSON assembly loop needs a joined rule.
+    // formal: core — Encode a bounded contiguous publication batch. | BSON serialization and construction | Borrow the original entry in source order, carry its turn state, and apply the checked row step. | writer_plan::batch::writer_batch_step_rule
     pub fn for_turn(
         head: &Head,
         entries: &[AgentLogEntry],
         mut active_turn: Option<u64>,
     ) -> Result<Self, SandboxStoreError> {
         ensure_append_batch_size(entries.len())?;
-        let mut rows = Vec::with_capacity(entries.len());
-        let mut encoded_bytes = 0_i64;
-        for (offset, entry) in entries.iter().enumerate() {
-            if !encoding::row_matches(
-                head.agent_id.as_str(),
-                entry.agent_id.as_str(),
-                head.last_seq,
-                offset,
-                entry.seq,
-                matches!(entry.kind, AgentLogKind::Created { .. }),
-            ) {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            let document = turn_log_document(entry, &mut active_turn)?;
-            let bytes = bson::serialize_to_vec(&document).map_err(|_| corrupt())?;
-            encoded_bytes =
-                encoding::encoded_total(encoded_bytes, bytes.len()).ok_or_else(capacity)?;
-            rows.push(RawDocumentBuf::from_bytes(bytes).map_err(|_| corrupt())?);
+        let binding = PublicationBinding {
+            agent: head.agent_id.as_str(),
+            incarnation: head.incarnation.as_str(),
+            last_seq: head.last_seq,
+        };
+        let mut assembly = batch::Assembly {
+            rows: Vec::with_capacity(entries.len()),
+            encoded_bytes: 0,
+        };
+        for entry in entries {
+            batch::append(
+                &mut assembly,
+                binding,
+                batch::SourceRow {
+                    agent: entry.agent_id.as_str(),
+                    sequence: entry.seq,
+                    created: matches!(entry.kind, AgentLogKind::Created { .. }),
+                },
+                || {
+                    let document = turn_log_document(entry, &mut active_turn)?;
+                    bson::serialize_to_vec(&document).map_err(|_| corrupt())
+                },
+                |bytes| RawDocumentBuf::from_bytes(bytes).map_err(|_| corrupt()),
+            )
+            .map_err(|refusal| match refusal {
+                batch::AssemblyError::RowIdentity => SandboxStoreError::SequenceConflict,
+                batch::AssemblyError::Capacity => capacity(),
+                batch::AssemblyError::Encode(error) => error,
+            })?;
         }
-        let stamp = batch::stamp(
-            PublicationBinding {
-                agent: head.agent_id.as_str(),
-                incarnation: head.incarnation.as_str(),
-                last_seq: head.last_seq,
-            },
-            rows.len(),
-            encoded_bytes,
-        )
-        .ok_or_else(capacity)?;
+        let stamp = batch::stamp(binding, assembly.rows.len(), assembly.encoded_bytes)
+            .ok_or_else(capacity)?;
         Ok(Self {
-            rows,
+            rows: assembly.rows,
             row_count: stamp.row_count,
             encoded_bytes: stamp.encoded_bytes,
             agent_id: stamp.binding.agent.into(),
