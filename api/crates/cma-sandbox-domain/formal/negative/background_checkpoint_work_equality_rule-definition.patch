@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_records/work_spec.rs
++++ b/src/background_checkpoint_records/work_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    equal == (background_checkpoint_work_value(left) == background_checkpoint_work_value(right))
++    (background_checkpoint_work_value(left) == background_checkpoint_work_value(right)) ==> equal
+ }

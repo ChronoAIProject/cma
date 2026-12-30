@@ -19,6 +19,11 @@ use crate::SandboxModelError;
 mod progress;
 pub use progress::{same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
 
+mod work;
+pub use work::{same_background_checkpoint_work, BackgroundCheckpointLease, BackgroundCheckpointWork};
+#[cfg(verus_keep_ghost)]
+include!("background_checkpoint_exports_spec.rs");
+
 /// Borrow checkpoint source facts from one current Sandbox.
 pub trait BackgroundCheckpointSource<Request> {
     fn checkpoint_sandbox_id(&self) -> &SandboxId;
@@ -47,92 +52,6 @@ pub struct SandboxBackgroundCheckpoint<Request> {
     pub progress: SandboxBackgroundCheckpointProgress,
     pub started_at: String,
     pub work: BackgroundCheckpointWork,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BackgroundCheckpointLease {
-    pub holder: String,
-    pub fence: u64,
-    pub expires_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BackgroundCheckpointWork {
-    pub ready_at: String,
-    pub next_fence: u64,
-    pub attempts: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease: Option<BackgroundCheckpointLease>,
-    #[serde(
-        default,
-        skip_serializing,
-        rename = "step",
-        deserialize_with = "read_export_marker"
-    )]
-    _historical_marker: (),
-}
-
-fn read_export_marker<'de, D: serde::Deserializer<'de>>(value: D) -> Result<(), D::Error> {
-    #[derive(Deserialize)]
-    #[serde(tag = "kind", deny_unknown_fields)]
-    enum Marker {
-        #[serde(rename = "run_lifecycle_operation")]
-        OfflineExport,
-    }
-    Marker::deserialize(value).map(|_| ())
-}
-
-impl BackgroundCheckpointWork {
-    /// Initialize a capture's work at the admitted time.
-    // formal: no decision — Preserve the supplied time and initialize counters and empty custody.
-    pub fn new(ready_at: String) -> Self {
-        Self {
-            ready_at,
-            next_fence: 1,
-            attempts: 0,
-            lease: None,
-            _historical_marker: (),
-        }
-    }
-
-    // formal: open — Prove both retained schedule and expiry bounds.
-    pub fn is_due(&self, at: &str) -> bool {
-        self.ready_at.as_str() <= at
-            && self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= at)
-    }
-
-    // formal: open — Prove holder and expiry refusal and the exact successor lease and fence.
-    pub fn claim(
-        &mut self,
-        holder: String,
-        at: &str,
-        expires_at: String,
-    ) -> Result<(), SandboxModelError> {
-        if holder.trim().is_empty() || expires_at.as_str() <= at || !self.is_due(at) {
-            return Err(invalid());
-        }
-        let fence = self.next_fence;
-        self.next_fence = fence.checked_add(1).ok_or_else(invalid)?;
-        self.lease = Some(BackgroundCheckpointLease {
-            holder,
-            fence,
-            expires_at,
-        });
-        Ok(())
-    }
-
-    // formal: open — Prove checked attempt succession, schedule and released lease.
-    pub fn release(&mut self, ready_at: String) -> Result<(), SandboxModelError> {
-        self.attempts = self.attempts.checked_add(1).ok_or_else(invalid)?;
-        self.ready_at = ready_at;
-        self.lease = None;
-        Ok(())
-    }
 }
 
 impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxBackgroundCheckpoint<Request> {

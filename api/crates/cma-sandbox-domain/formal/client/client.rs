@@ -10,6 +10,7 @@ mod agent_retirement_stop_client;
 mod retired_cleanup_client;
 mod binding_authority_client;
 mod background_checkpoint_progress_client;
+mod background_checkpoint_work_client;
 mod checkpoint_capture_preservation_client;
 mod binding_profile_equality_client;
 mod binding_conversation_identity_client;

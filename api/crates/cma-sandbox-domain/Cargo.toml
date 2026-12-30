@@ -3454,6 +3454,7 @@ items = [
     "background_checkpoint_records::BackgroundCheckpointLease::fence",
     "background_checkpoint_records::BackgroundCheckpointLease::expires_at",
     "background_checkpoint_records::BackgroundCheckpointWork",
+    "background_checkpoint_records::same_background_checkpoint_work",
     "background_checkpoint_records::BackgroundCheckpointWork::ready_at",
     "background_checkpoint_records::BackgroundCheckpointWork::next_fence",
     "background_checkpoint_records::BackgroundCheckpointWork::attempts",
