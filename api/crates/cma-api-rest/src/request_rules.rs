@@ -1,6 +1,6 @@
 //! Policy over values extracted from HTTP request parts.
 
-use cma_types::{Authorization, Caller, SubjectId};
+use cma_types::{resource_access::ResourceActor, Authorization, Caller, SubjectId};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -340,7 +340,7 @@ pub fn account_deletion_problem_metadata(
 
 /// The credential custody class supplied by the authenticated resource context.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum RecoveryCredentialSource {
+pub enum ResourceCredentialClass {
     Retained,
     Delegated,
     Binding,
@@ -349,18 +349,34 @@ pub enum RecoveryCredentialSource {
     RequestBoundRead,
 }
 
+/// Require matching, valid personal authority before redeeming a runtime grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_redemption_rule(
+    caller_matches, principal_valid, source, actor, result
+)))]
+pub fn owner_redemption_allowed(
+    caller_matches: bool,
+    principal_valid: bool,
+    source: ResourceCredentialClass,
+    actor: &ResourceActor,
+) -> bool {
+    caller_matches
+        && principal_valid
+        && matches!(source, ResourceCredentialClass::Retained | ResourceCredentialClass::Independent)
+        && matches!(actor, ResourceActor::Human { .. } | ResourceActor::Api { delegation_id: None, .. })
+}
+
 /// Require recovery authority that is not confined to a binding or a single read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_credential_rule(
     binding_auth, source, result
 )))]
 pub fn recovery_credential_allowed(
     binding_auth: bool,
-    source: Option<RecoveryCredentialSource>,
+    source: Option<ResourceCredentialClass>,
 ) -> bool {
     !binding_auth
         && !matches!(
             source,
-            Some(RecoveryCredentialSource::Binding | RecoveryCredentialSource::RequestBoundRead)
+            Some(ResourceCredentialClass::Binding | ResourceCredentialClass::RequestBoundRead)
         )
 }
 

@@ -9,14 +9,14 @@ use axum::{
     Extension, Json, Router,
 };
 use layer2_core::{
-    resource_access::{CallerContext, CredentialSource, ResourceActor},
+    resource_access::CallerContext,
     Capability, SandboxId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::runtime_canary::{CanaryPolicyRequest, CanaryPolicyView, CanaryRefusal};
-use crate::AuthenticatedCaller;
+use crate::{resource_auth::allows_owner_redemption, AuthenticatedCaller};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -191,6 +191,7 @@ async fn abort(
     request_body = RetainedRuntimeRedemption, responses(
         (status = 202, body = RetainedRuntimeReceipt), (status = 401), (status = 403), (status = 409), (status = 422), (status = 503)
     ))]
+// formal: core — Resolve Axum credentials and require route capabilities before the proved owner gate and service call. | request_rules::owner_redemption_allowed
 async fn redeem(
     State(service): State<Arc<dyn RetainedRuntimeTransitions>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -201,21 +202,7 @@ async fn redeem(
         .require(Capability::UseOwnSandboxes)
         .map_err(|_| CanaryRefusal::Forbidden)?;
     let Extension(context) = context.ok_or(CanaryRefusal::Forbidden)?;
-    if context.caller != caller
-        || !context.validate_principal()
-        || !matches!(
-            context.credential_source,
-            CredentialSource::Retained | CredentialSource::Independent { .. }
-        )
-        || !matches!(
-            context.actor,
-            ResourceActor::Human { .. }
-                | ResourceActor::Api {
-                    delegation_id: None,
-                    ..
-                }
-        )
-    {
+    if !allows_owner_redemption(&context, &caller) {
         return Err(CanaryRefusal::Forbidden);
     }
     let receipt = service

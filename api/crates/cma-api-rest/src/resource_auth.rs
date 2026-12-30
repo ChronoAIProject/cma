@@ -2,9 +2,33 @@ use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
     http::request::Parts,
 };
+use cma_types::resource_access::CredentialSource;
 use layer2_core::resource_access::CallerContext;
 
-use crate::{AuthenticatedCaller, DelegatedCredential};
+use crate::{owner_redemption_allowed, AuthenticatedCaller, Caller, DelegatedCredential, ResourceCredentialClass};
+
+// formal: no decision — Carry the exact native custody variant into the pure rules without its clock or grant data.
+pub(crate) fn resource_credential_class(source: CredentialSource) -> ResourceCredentialClass {
+    match source {
+        CredentialSource::Retained => ResourceCredentialClass::Retained,
+        CredentialSource::Delegated { .. } => ResourceCredentialClass::Delegated,
+        CredentialSource::Binding => ResourceCredentialClass::Binding,
+        CredentialSource::Independent { .. } => ResourceCredentialClass::Independent,
+        CredentialSource::IdentityProxy { .. } => ResourceCredentialClass::IdentityProxy,
+        CredentialSource::RequestBoundRead { .. } => ResourceCredentialClass::RequestBoundRead,
+    }
+}
+
+// formal: core — Use the Layer 2 principal check, which reads SystemTime for request-bound credentials, and pass the native actor to the pure admission rule. | request_rules::owner_redemption_allowed
+pub(crate) fn allows_owner_redemption(context: &CallerContext, caller: &Caller) -> bool {
+    let caller_matches = &context.caller == caller;
+    owner_redemption_allowed(
+        caller_matches,
+        caller_matches && context.validate_principal(),
+        resource_credential_class(context.credential_source),
+        &context.actor,
+    )
+}
 
 /// Nonsecret verified identity plus the optional request credential, with the
 /// same redaction and zeroization as existing outbound credential handling.

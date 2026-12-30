@@ -113,8 +113,8 @@ use cma_api_rest::{
 };
 #[cfg(test)]
 use cma_api_rest::{
-    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline,
-    RecoveryCredentialSource,
+    owner_redemption_allowed, recovery_credential_allowed, recovery_request_allowed,
+    retain_recovery_deadline, ResourceCredentialClass,
 };
 #[cfg(test)]
 use cma_api_rest::{

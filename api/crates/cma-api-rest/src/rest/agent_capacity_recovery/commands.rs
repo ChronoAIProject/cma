@@ -9,7 +9,6 @@ use axum::{
     Json, Router,
 };
 use layer2_core::{
-    resource_access::CredentialSource,
     sandbox::agent_capacity_recovery::{
         commands::CapacityRecoveryCommands,
         ports::{CommitOutcome, RecoveryError},
@@ -22,7 +21,7 @@ use serde_json::json;
 use crate::rest::{problem_document, problem_response};
 use crate::{
     recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline, AuthMethod,
-    AuthenticatedCaller, AuthenticatedResourceCaller, RecoveryCredentialSource,
+    AuthenticatedCaller, AuthenticatedResourceCaller,
 };
 use crate::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
@@ -67,16 +66,7 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestAuthority {
             .map_err(IntoResponse::into_response)?;
         let source = context
             .as_ref()
-            .map(|context| match context.context.credential_source {
-                CredentialSource::Retained => RecoveryCredentialSource::Retained,
-                CredentialSource::Delegated { .. } => RecoveryCredentialSource::Delegated,
-                CredentialSource::Binding => RecoveryCredentialSource::Binding,
-                CredentialSource::Independent { .. } => RecoveryCredentialSource::Independent,
-                CredentialSource::IdentityProxy { .. } => RecoveryCredentialSource::IdentityProxy,
-                CredentialSource::RequestBoundRead { .. } => {
-                    RecoveryCredentialSource::RequestBoundRead
-                }
-            });
+            .map(|context| crate::resource_auth::resource_credential_class(context.context.credential_source));
         if !recovery_credential_allowed(parts.extensions.get::<AuthMethod>().is_some(), source) {
             return Err(error(RecoveryError::Unauthorized));
         }

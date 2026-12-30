@@ -159,8 +159,26 @@ pub open spec fn account_deletion_problem_rule(
     &&& (refusal is InvalidIdempotencyKey ==> key_problem_rule(IdempotencyProblem::Invalid, result))
 }
 
+pub open spec fn owner_redemption_rule(
+    caller_matches: bool,
+    principal_valid: bool,
+    source: ResourceCredentialClass,
+    actor: &ResourceActor,
+    result: bool,
+) -> bool {
+    let personal_custody = source is Retained || source is Independent;
+    let direct_owner = match actor {
+        ResourceActor::Human { .. } => true,
+        ResourceActor::Api { delegation_id, .. } => delegation_id.is_none(),
+        _ => false,
+    };
+    &&& (result ==> caller_matches && principal_valid && personal_custody)
+    &&& (result ==> direct_owner)
+    &&& (caller_matches && principal_valid && personal_custody && direct_owner ==> result)
+}
+
 pub open spec fn recovery_credential_rule(
-    binding_auth: bool, source: Option<RecoveryCredentialSource>, result: bool,
+    binding_auth: bool, source: Option<ResourceCredentialClass>, result: bool,
 ) -> bool {
     (!result <==> binding_auth || source.is_some()
         && (source.unwrap() is Binding || source.unwrap() is RequestBoundRead))

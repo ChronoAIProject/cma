@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -175,3 +175,3 @@
+     &&& (result ==> caller_matches && principal_valid && personal_custody)
+-    &&& (result ==> direct_owner)
++    &&& (result ==> actor is Human || actor is Api)
+     &&& (caller_matches && principal_valid && personal_custody && direct_owner ==> result)

@@ -385,20 +385,51 @@ pub fn check_account_deletion_problem(refusal: cma_api_rest::AccountDeletionRefu
     assert(store.0 == 503 && store.2 == "store_failed");
 }
 
-pub fn check_recovery_credential(
-    binding_auth: bool, source: Option<cma_api_rest::RecoveryCredentialSource>,
+pub fn check_owner_redemption(
+    caller_matches: bool,
+    principal_valid: bool,
+    source: cma_api_rest::ResourceCredentialClass,
+    actor: &cma_types::resource_access::ResourceActor,
+    subject: cma_types::SubjectId,
+    api_subject: cma_types::SubjectId,
+    grant: String,
 ) {
-    use cma_api_rest::{recovery_credential_allowed, RecoveryCredentialSource};
+    use cma_api_rest::{owner_redemption_allowed, ResourceCredentialClass};
+    use cma_types::resource_access::ResourceActor;
+
+    let ghost personal_custody = source is Retained || source is Independent;
+    let ghost nondelegated_api = match actor {
+        ResourceActor::Api { delegation_id, .. } => delegation_id.is_none(),
+        _ => false,
+    };
+    let allowed = owner_redemption_allowed(caller_matches, principal_valid, source, actor);
+    assert(allowed ==> actor is Human || nondelegated_api); // checks owner_redemption_rule with check_owner_redemption in both_routes_require_matching_valid_owner_custody_and_actor
+    assert(allowed ==> caller_matches && principal_valid && personal_custody);
+    assert(caller_matches && principal_valid && personal_custody
+        && (actor is Human || nondelegated_api) ==> allowed);
+
+    let human = ResourceActor::Human { subject };
+    let delegated = ResourceActor::Api { subject: api_subject, delegation_id: Some(grant) };
+    let retained = owner_redemption_allowed(true, true, ResourceCredentialClass::Retained, &human);
+    let scoped = owner_redemption_allowed(true, true, ResourceCredentialClass::Binding, &human);
+    let delegated = owner_redemption_allowed(true, true, ResourceCredentialClass::Independent, &delegated);
+    assert(retained && !scoped && !delegated);
+}
+
+pub fn check_recovery_credential(
+    binding_auth: bool, source: Option<cma_api_rest::ResourceCredentialClass>,
+) {
+    use cma_api_rest::{recovery_credential_allowed, ResourceCredentialClass};
 
     let ghost restricted = source.is_some() &&
         (source.unwrap() is Binding || source.unwrap() is RequestBoundRead);
     let accepted = recovery_credential_allowed(binding_auth, source);
     assert(accepted ==> !binding_auth && !restricted); // checks recovery_credential_rule with check_recovery_credential in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
     let legacy = recovery_credential_allowed(false, None);
-    let retained = recovery_credential_allowed(false, Some(RecoveryCredentialSource::Retained));
+    let retained = recovery_credential_allowed(false, Some(ResourceCredentialClass::Retained));
     let binding_method = recovery_credential_allowed(true, None);
-    let binding_scope = recovery_credential_allowed(false, Some(RecoveryCredentialSource::Binding));
-    let single_read = recovery_credential_allowed(false, Some(RecoveryCredentialSource::RequestBoundRead));
+    let binding_scope = recovery_credential_allowed(false, Some(ResourceCredentialClass::Binding));
+    let single_read = recovery_credential_allowed(false, Some(ResourceCredentialClass::RequestBoundRead));
     assert(legacy && retained && !binding_method && !binding_scope && !single_read);
 }
 

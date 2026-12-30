@@ -11,7 +11,7 @@ use axum::{
     Extension, Json, Router,
 };
 use layer2_core::{
-    resource_access::{CallerContext, CredentialSource, ResourceActor},
+    resource_access::CallerContext,
     Capability, SubjectId,
 };
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use super::{
     problems::{problem_document, problem_response},
     AgentLifecycleCreateReceipt,
 };
-use crate::AuthenticatedCaller;
+use crate::{resource_auth::allows_owner_redemption, AuthenticatedCaller};
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -209,6 +209,7 @@ pub(crate) async fn revoke(
         (status = 401, body = crate::rest::ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
+// formal: core — Resolve Axum credentials and require route capabilities before the proved owner gate and service call. | request_rules::owner_redemption_allowed
 pub(super) async fn redeem(
     State(service): State<Arc<dyn RuntimeCanaryService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -223,21 +224,7 @@ pub(super) async fn redeem(
         .require(Capability::CreateSandbox)
         .map_err(|_| CanaryRefusal::Forbidden.into_response())?;
     let Extension(context) = context.ok_or_else(|| CanaryRefusal::Forbidden.into_response())?;
-    if context.caller != caller
-        || !context.validate_principal()
-        || !matches!(
-            context.credential_source,
-            CredentialSource::Retained | CredentialSource::Independent { .. }
-        )
-        || !matches!(
-            context.actor,
-            ResourceActor::Human { .. }
-                | ResourceActor::Api {
-                    delegation_id: None,
-                    ..
-                }
-        )
-    {
+    if !allows_owner_redemption(&context, &caller) {
         return Err(CanaryRefusal::Forbidden.into_response());
     }
     let key = key
