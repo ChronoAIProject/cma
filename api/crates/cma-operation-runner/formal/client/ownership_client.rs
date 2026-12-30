@@ -262,4 +262,41 @@ pub fn check_missing_receiver(local_drained: bool, never_sent: bool, contains_fa
     assert(action is ReportUnsettled ==> !contains_failures);
 }
 
+pub fn check_receiver_registration(known: Option<bool>, count: usize, limit: usize) {
+    let full = receiver_registration_action(None, 64, 64);
+    assert(full is Refuse); // checks receiver_registration_result with check_receiver_registration in ownership::receiver_registration_reserves_existing_custody_at_capacity
+    let vacant = receiver_registration_action(None, 63, 64);
+    assert(vacant is Insert);
+    let observed = receiver_registration_action(Some(false), 64, 64);
+    assert(observed is Preserve);
+    let unsent = receiver_registration_action(Some(true), 64, 64);
+    assert(unsent is ReplaceUnsent);
+    let action = receiver_registration_action(known, count, limit);
+    assert(action is Insert <==> known is None && count < limit);
+    assert(action is Refuse <==> known is None && count >= limit);
+    assert(action is ReplaceUnsent <==> known == Some(true));
+    assert(action is Preserve <==> known == Some(false));
+}
+
+pub fn check_receiver_handshake(never_sent: Option<bool>, current: bool, registered: bool) {
+    let missing = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current: true, registered: false });
+    assert(missing is RefuseConfirmation); // checks receiver_handshake_result with check_receiver_handshake in ownership::receiver_handshake_requires_exact_custody
+    let ready = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current: true, registered: true });
+    assert(ready is RecordPossibleDelivery);
+    let late = receiver_handshake_action(ReceiverHandshake::AcknowledgeConfirmation { current: false, registered: true });
+    assert(late is Ignore);
+    let observed = receiver_handshake_action(ReceiverHandshake::Observe(Some(true)));
+    assert(observed is RecordObservation);
+
+    let observation = receiver_handshake_action(ReceiverHandshake::Observe(never_sent));
+    assert(observation is RecordObservation <==> never_sent == Some(true));
+    assert(observation is Ignore <==> never_sent != Some(true));
+    let send = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current, registered });
+    assert(send is RecordPossibleDelivery <==> current && registered);
+    assert(send is RefuseConfirmation <==> !current || !registered);
+    let ack = receiver_handshake_action(ReceiverHandshake::AcknowledgeConfirmation { current, registered });
+    assert(ack is RecordAcknowledgement <==> current && registered);
+    assert(ack is Ignore <==> !current || !registered);
+}
+
 }

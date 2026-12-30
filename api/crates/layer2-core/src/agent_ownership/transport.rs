@@ -1,5 +1,8 @@
 use super::{bounded, Authority, OwnershipError};
-use cma_operation_runner::ownership::{missing_receiver_action, MissingReceiverAction};
+use cma_operation_runner::ownership::{
+    missing_receiver_action, receiver_handshake_action, receiver_registration_action,
+    MissingReceiverAction, ReceiverHandshake, ReceiverHandshakeAction, ReceiverRegistration,
+};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
     ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
@@ -42,6 +45,7 @@ impl TransportAuthority for Authority {
     ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
         self.retry_evidence.get().cloned()
     }
+    // formal: blocked — The current-authority check and locked receiver map supply the registration evidence and retain the revoker. | a_full_receiver_registry_keeps_existing_registration_custody
     fn register_receiver(
         &self,
         receiver: Arc<dyn ReceiverRevocation>,
@@ -51,14 +55,20 @@ impl TransportAuthority for Authority {
             return Err(stale());
         }
         let identity = receiver.identity();
+        let count = receivers.len();
         if let Some(registered) = receivers.get_mut(&identity) {
-            // Preserve the captured revoker once we know this receiver may
-            // exist. A later registration cannot replace stronger custody.
-            if registered.confirmation == ReceiverConfirmationCustody::NeverSent {
+            let never_sent = registered.confirmation == ReceiverConfirmationCustody::NeverSent;
+            if matches!(
+                receiver_registration_action(Some(never_sent), count, 64),
+                ReceiverRegistration::ReplaceUnsent
+            ) {
                 registered.revocation = receiver;
             }
         } else {
-            if receivers.len() >= 64 {
+            if !matches!(
+                receiver_registration_action(None, count, 64),
+                ReceiverRegistration::Insert
+            ) {
                 return Err(stale());
             }
             receivers.insert(
@@ -76,19 +86,35 @@ impl TransportAuthority for Authority {
         self.confirmed_receivers.lock().unwrap().remove(&identity);
         Ok(())
     }
+    // formal: blocked — The locked registry projects the exact receiver and applies the observation. | receiver_handshake_only_confirms_a_current_registered_identity
     fn receiver_observed(&self, identity: &str) {
-        if let Some(receiver) = self.receivers.lock().unwrap().get_mut(identity) {
-            if receiver.confirmation == ReceiverConfirmationCustody::NeverSent {
-                receiver.confirmation = ReceiverConfirmationCustody::ReceiverObserved;
-            }
+        let mut receivers = self.receivers.lock().unwrap();
+        let receiver = receivers.get_mut(identity);
+        let never_sent = receiver
+            .as_ref()
+            .map(|entry| entry.confirmation == ReceiverConfirmationCustody::NeverSent);
+        let action = receiver_handshake_action(ReceiverHandshake::Observe(never_sent));
+        if let (ReceiverHandshakeAction::RecordObservation, Some(receiver)) = (action, receiver) {
+            receiver.confirmation = ReceiverConfirmationCustody::ReceiverObserved;
         }
     }
+    // formal: blocked — The registry lookup is only sampled under current authority and the custody write precedes the return. | receiver_handshake_only_confirms_a_current_registered_identity
     fn begin_receiver_confirmation(&self, identity: &str) -> layer3_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
-        if !self.is_current() {
+        let current = self.is_current();
+        let receiver = if current {
+            receivers.get_mut(identity)
+        } else {
+            None
+        };
+        let action = receiver_handshake_action(ReceiverHandshake::BeginConfirmation {
+            current,
+            registered: receiver.is_some(),
+        });
+        let (ReceiverHandshakeAction::RecordPossibleDelivery, Some(receiver)) = (action, receiver)
+        else {
             return Err(stale());
-        }
-        let receiver = receivers.get_mut(identity).ok_or_else(stale)?;
+        };
         receiver.confirmation = ReceiverConfirmationCustody::PossiblyDelivered;
         Ok(())
     }

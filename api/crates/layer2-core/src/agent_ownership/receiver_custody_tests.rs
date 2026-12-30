@@ -74,7 +74,11 @@ async fn a_full_receiver_registry_keeps_existing_registration_custody() {
     for index in 2..64 {
         authority.register_receiver(receiver(index)).unwrap();
     }
-    assert!(authority.register_receiver(receiver(64)).is_err());
+    assert!(matches!(
+        authority.register_receiver(receiver(64)),
+        Err(AdapterError::Rejected(detail))
+            if detail == "Agent Manager transport ownership is stale or unavailable"
+    ));
     let replace_unsent = receiver(0);
     let replace_confirmed = receiver(1);
     authority.register_receiver(replace_unsent.clone()).unwrap();

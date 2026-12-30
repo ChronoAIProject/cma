@@ -470,3 +470,77 @@ pub fn missing_receiver_action(
         MissingReceiverAction::ReportUnsettled
     }
 }
+
+/// How to handle a registration for one transport receiver identity.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverRegistration {
+    Insert,
+    ReplaceUnsent,
+    Preserve,
+    Refuse,
+}
+
+/// `registered_never_sent` is absent for a new receiver and true only when the
+/// existing registration has no observed receiver or possibly sent confirmation.
+/// Rule — The capacity limit applies only to new receiver identities. An existing receiver can be replaced only while its confirmation has never been sent and the receiver has not been observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_registration_result(registered_never_sent, count, limit, result)))]
+pub fn receiver_registration_action(
+    registered_never_sent: Option<bool>,
+    count: usize,
+    limit: usize,
+) -> ReceiverRegistration {
+    match registered_never_sent {
+        Some(true) => ReceiverRegistration::ReplaceUnsent,
+        Some(false) => ReceiverRegistration::Preserve,
+        None if count < limit => ReceiverRegistration::Insert,
+        None => ReceiverRegistration::Refuse,
+    }
+}
+
+/// Evidence sampled for one event in the transport handshake.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverHandshake {
+    /// `None` for an unknown identity, `Some(true)` for a never-sent registration.
+    Observe(Option<bool>),
+    BeginConfirmation {
+        current: bool,
+        registered: bool,
+    },
+    AcknowledgeConfirmation {
+        current: bool,
+        registered: bool,
+    },
+}
+
+/// The one custody change to apply while holding the receiver lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReceiverHandshakeAction {
+    Ignore,
+    RecordObservation,
+    RefuseConfirmation,
+    RecordPossibleDelivery,
+    RecordAcknowledgement,
+}
+
+// Rule — An observation advances only never-sent custody. Confirmation may start or be recorded only for a current, registered identity. Record possible delivery before admitting the send.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_handshake_result(event, result)))]
+pub fn receiver_handshake_action(event: ReceiverHandshake) -> ReceiverHandshakeAction {
+    match event {
+        ReceiverHandshake::Observe(Some(true)) => ReceiverHandshakeAction::RecordObservation,
+        ReceiverHandshake::BeginConfirmation {
+            current: true,
+            registered: true,
+        } => ReceiverHandshakeAction::RecordPossibleDelivery,
+        ReceiverHandshake::BeginConfirmation { .. } => ReceiverHandshakeAction::RefuseConfirmation,
+        ReceiverHandshake::AcknowledgeConfirmation {
+            current: true,
+            registered: true,
+        } => ReceiverHandshakeAction::RecordAcknowledgement,
+        ReceiverHandshake::Observe(_) | ReceiverHandshake::AcknowledgeConfirmation { .. } => {
+            ReceiverHandshakeAction::Ignore
+        }
+    }
+}

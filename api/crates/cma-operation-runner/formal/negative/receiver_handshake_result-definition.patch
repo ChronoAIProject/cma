@@ -1,0 +1,15 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -200,8 +200,10 @@
+     let can_send = event == (ReceiverHandshake::BeginConfirmation { current: true, registered: true });
+     let can_acknowledge = event == (ReceiverHandshake::AcknowledgeConfirmation { current: true, registered: true });
+     &&& (result is RecordObservation <==> prior_is_never_sent)
+-    &&& (result is RecordPossibleDelivery <==> can_send)
+-    &&& (result is RefuseConfirmation <==> event is BeginConfirmation && !can_send)
++    &&& (can_send ==> result is RecordPossibleDelivery)
++    &&& (result is RecordPossibleDelivery ==> event matches ReceiverHandshake::BeginConfirmation { current: true, .. })
++    &&& (result is RefuseConfirmation ==> event is BeginConfirmation && !can_send)
++    &&& ((event matches ReceiverHandshake::BeginConfirmation { current: false, .. }) ==> result is RefuseConfirmation)
+     &&& (result is RecordAcknowledgement <==> can_acknowledge)
+     &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
+ }

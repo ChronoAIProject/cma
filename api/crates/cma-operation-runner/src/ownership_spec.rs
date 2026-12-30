@@ -186,4 +186,24 @@ pub open spec fn missing_receiver_result(
     &&& (result is ReportUnsettled <==> !can_retry && !contains_failures)
 }
 
+pub open spec fn receiver_registration_result(
+    registered_never_sent: Option<bool>, count: usize, limit: usize, result: ReceiverRegistration,
+) -> bool {
+    &&& (result is Insert <==> registered_never_sent is None && count < limit)
+    &&& (result is ReplaceUnsent <==> registered_never_sent == Some(true))
+    &&& (result is Preserve <==> registered_never_sent == Some(false))
+    &&& (result is Refuse <==> registered_never_sent is None && count >= limit)
+}
+
+pub open spec fn receiver_handshake_result(event: ReceiverHandshake, result: ReceiverHandshakeAction) -> bool {
+    let prior_is_never_sent = event == ReceiverHandshake::Observe(Some(true));
+    let can_send = event == (ReceiverHandshake::BeginConfirmation { current: true, registered: true });
+    let can_acknowledge = event == (ReceiverHandshake::AcknowledgeConfirmation { current: true, registered: true });
+    &&& (result is RecordObservation <==> prior_is_never_sent)
+    &&& (result is RecordPossibleDelivery <==> can_send)
+    &&& (result is RefuseConfirmation <==> event is BeginConfirmation && !can_send)
+    &&& (result is RecordAcknowledgement <==> can_acknowledge)
+    &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
+}
+
 }

@@ -468,3 +468,61 @@ fn missing_receiver_requires_local_drain_and_no_confirmation() {
         ReportUnsettled
     );
 }
+
+#[test]
+fn receiver_registration_reserves_existing_custody_at_capacity() {
+    use cma_operation_runner::ownership::{
+        receiver_registration_action,
+        ReceiverRegistration::{Insert, Preserve, Refuse, ReplaceUnsent},
+    };
+
+    assert_eq!(receiver_registration_action(None, 63, 64), Insert);
+    assert_eq!(receiver_registration_action(None, 64, 64), Refuse);
+    assert_eq!(receiver_registration_action(None, 65, 64), Refuse);
+    assert_eq!(receiver_registration_action(None, 0, 0), Refuse);
+    assert_eq!(receiver_registration_action(Some(false), 64, 64), Preserve);
+    assert_eq!(
+        receiver_registration_action(Some(true), 64, 64),
+        ReplaceUnsent
+    );
+}
+
+#[test]
+fn receiver_handshake_requires_exact_custody() {
+    use cma_operation_runner::ownership::{
+        receiver_handshake_action,
+        ReceiverHandshake::{AcknowledgeConfirmation, BeginConfirmation, Observe},
+        ReceiverHandshakeAction::{
+            Ignore, RecordAcknowledgement, RecordObservation, RecordPossibleDelivery,
+            RefuseConfirmation,
+        },
+    };
+
+    assert_eq!(receiver_handshake_action(Observe(None)), Ignore);
+    assert_eq!(receiver_handshake_action(Observe(Some(false))), Ignore);
+    assert_eq!(
+        receiver_handshake_action(Observe(Some(true))),
+        RecordObservation
+    );
+    for (current, registered, expected_send, expected_ack) in [
+        (false, false, RefuseConfirmation, Ignore),
+        (false, true, RefuseConfirmation, Ignore),
+        (true, false, RefuseConfirmation, Ignore),
+        (true, true, RecordPossibleDelivery, RecordAcknowledgement),
+    ] {
+        assert_eq!(
+            receiver_handshake_action(BeginConfirmation {
+                current,
+                registered
+            }),
+            expected_send
+        );
+        assert_eq!(
+            receiver_handshake_action(AcknowledgeConfirmation {
+                current,
+                registered
+            }),
+            expected_ack
+        );
+    }
+}
