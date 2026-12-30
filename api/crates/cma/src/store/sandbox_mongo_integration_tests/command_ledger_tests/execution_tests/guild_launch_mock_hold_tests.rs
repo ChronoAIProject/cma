@@ -111,6 +111,46 @@ async fn work_of_a_stopped_workspace_is_stopped_first_and_given_back_with_what_i
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI and the Guild program named by CMA_TEST_GUILD_MOCK"]
+async fn an_agent_a_stopped_workspace_would_not_list_is_listed_once_it_is_started() {
+    let stage = Stage::open("guild_mock_halted_list").await;
+
+    // The workspace is stopped at Guild before it heard of the Agent.
+    // Guild will not list it and says why, the way its version says
+    // that. It is read as the stop it is, and the grant stands.
+    let stop = format!("/v1/admin/workspaces/{}/stop", stage.workspace);
+    let reason = json!({"reason": "review"});
+    stage.guild.does(KEEPER, Method::PUT, &stop, reason).await;
+    stage.idles().await;
+    let told = stage.world.database.collection::<Document>(REGISTRATIONS);
+    let id = stage.world.share.share_id.as_str();
+    let refused = told.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+    assert_eq!(refused.get_str("refusal").ok(), Some("workspace_stopped"));
+    let listed = stage.guild.reads(KEEPER, &stage.place("/agents")).await;
+    let ours = |agent: &Value| agent["runtime_id"] == stage.runtime.as_str();
+    assert!(!listed["items"].as_array().unwrap().iter().any(ours));
+    assert_eq!(stage.world.ended().await, None);
+
+    // It is started again. The Agent is listed under the grant that
+    // stands, and works.
+    stage
+        .guild
+        .asks(KEEPER, Method::DELETE, &stop, Value::Null)
+        .await;
+    stage.agent_is("active").await;
+    let listed = told.find_one(doc! {"_id": id}).await.unwrap().unwrap();
+    assert_eq!(listed.get_str("refusal").ok(), None);
+    let item = stage.gives(TITLE, json!({})).await;
+    let (_, command) = stage.begins().await;
+    stage.world.answers(&command, ANSWER).await;
+    let done = stage.item_is(&item, "completed").await;
+    assert_eq!(done["result"]["summary"], ANSWER);
+    stage.lets_go().await;
+    stage.sending_is("healthy").await;
+    stage.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI and the Guild program named by CMA_TEST_GUILD_MOCK"]
 async fn work_guild_cannot_be_told_is_held_is_stopped_before_guild_stops_waiting_for_it() {
     let stage = Stage::open("guild_mock_silent").await;
     let item = stage.gives(TITLE, json!({})).await;
