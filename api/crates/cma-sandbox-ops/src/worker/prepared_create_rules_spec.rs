@@ -24,7 +24,8 @@ pub open spec fn prepared_session_authority_rule(operation: &str, origin: u64, w
 }
 pub open spec fn prepared_completion_rule(outcome: Result<bool, (bool, bool)>, result: CompletionSchedule) -> bool {
     match result.action {
-        PreparedCompletion::Publish => outcome.is_ok() && if outcome.unwrap() { result.delay_seconds == 5 } else { result.delay_seconds == 0 },
+        PreparedCompletion::Publish => (outcome == Ok(true) && result.delay_seconds == 5)
+            || (outcome == Ok(false) && result.delay_seconds == 0),
         PreparedCompletion::KeepOriginal => outcome == Err((true, true)) && result.delay_seconds == 5,
         PreparedCompletion::Retire => outcome.is_err() && outcome != Err((true, true)) && result.delay_seconds == 30,
     }
