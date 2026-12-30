@@ -17,3 +17,4 @@ pub use usage_export::contract::{
     historical_gap, missing_range, outbox_binding, outbox_envelope, receipt_decision,
     retained_stream, signed_storage, valid_range_at, RetainedStream,
 };
+pub use usage_export::identifier::{key_scopes, key_target, AllocatedIdKind, KeyScope};

@@ -1,5 +1,6 @@
 use super::{
     contract::{allocated_binding, allocated_header, evidence_millis, historical_gap},
+    identifier::{key_scopes, key_target, AllocatedIdKind},
     records::{self, Captured, Stream},
     EvidenceError,
 };
@@ -21,6 +22,13 @@ pub fn billing_id(identity: &DeterministicKeyTree, action: &str, coordinate: &st
         .to_string()
 }
 
+// formal: core — Format the selected part and pass the selected label to the UUID encoder. | usage_export::identifier::key_target
+fn allocated_id(identity: &DeterministicKeyTree, kind: AllocatedIdKind) -> String {
+    let (label, part) = key_target(kind);
+    let coordinate = part.map(|part| part.to_string()).unwrap_or_default();
+    billing_id(identity, label, &coordinate)
+}
+
 // formal: core — Format the checked evidence_millis result as a decimal string. | allocated_payload_keeps_custody_and_signed_fields
 fn ms(seconds: u64) -> Result<String, EvidenceError> {
     Ok(evidence_millis(seconds)?.to_string())
@@ -33,26 +41,31 @@ pub struct Ids {
 }
 
 impl Ids {
-    // formal: open — The deterministic key API returns opaque identifiers. Their domain, revision and coordinate projection need a contract. | allocated_payload_keeps_custody_and_signed_fields
+    // formal: core — Pass the proved scope and target projections through the deterministic key and UUID codecs. | allocated_payload_keeps_custody_and_signed_fields
     pub fn for_window(
         stream: &Stream,
         capture: &Captured,
         part: u64,
         facts: &[MinuteFact],
     ) -> Self {
-        let opening =
-            DeterministicKeyTree::new(&stream.id, &stream.source_epoch, stream.first_revision);
-        let window = DeterministicKeyTree::new(
+        let transaction = capture.source.transaction_id();
+        let (opening, window) = key_scopes(
             &stream.id,
-            capture.source.transaction_id(),
+            &stream.source_epoch,
+            stream.first_revision,
+            &transaction,
             capture.source.revision,
         );
+        let opening =
+            DeterministicKeyTree::new(opening.resource_id, opening.operation_id, opening.revision);
+        let window =
+            DeterministicKeyTree::new(window.resource_id, window.operation_id, window.revision);
         Self {
-            opening: billing_id(&opening, "allocated-opening", ""),
-            usage: billing_id(&window, "allocated-usage", &part.to_string()),
+            opening: allocated_id(&opening, AllocatedIdKind::Opening),
+            usage: allocated_id(&window, AllocatedIdKind::Usage(part)),
             facts: facts
                 .iter()
-                .map(|fact| billing_id(&window, "allocated-fact", &fact.part.to_string()))
+                .map(|fact| allocated_id(&window, AllocatedIdKind::Fact(fact.part)))
                 .collect(),
         }
     }

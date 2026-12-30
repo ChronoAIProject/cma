@@ -1,0 +1,7 @@
+--- a/src/usage_export/identifier_spec.rs
++++ b/src/usage_export/identifier_spec.rs
+@@ -12,3 +12,3 @@
+     &&& opening.resource_id@ == stream@ && window.resource_id@ == stream@
+-    &&& opening.operation_id@ == epoch@
++    &&& (opening.operation_id@ == epoch@ || opening.operation_id@ == transaction@)
+     &&& opening.revision == first_revision

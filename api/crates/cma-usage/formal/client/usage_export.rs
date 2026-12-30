@@ -250,4 +250,21 @@ fn check_historical_gap() {
     assert(complete.is_none() && backward.is_none());
 }
 
+fn check_key_scopes() {
+    let (opening, window) = usage::key_scopes("stream", "epoch", 4, "transaction", 9);
+    assert(opening.operation_id@ == "epoch"@ && opening.revision == 4); // checks usage_export::identifier::key_scopes_rule as export_identifier_scopes with check_key_scopes in usage_compatibility::allocated_payload_keeps_custody_and_signed_fields
+    assert(window.operation_id@ == "transaction"@ && window.revision == 9);
+    assert(opening.resource_id@ == "stream"@ && window.resource_id@ == "stream"@);
+}
+
+fn check_key_target() {
+    use usage::AllocatedIdKind;
+    let (opening, opening_part) = usage::key_target(AllocatedIdKind::Opening);
+    assert(opening@ == "allocated-opening"@ && opening_part.is_none());
+    let (billed, usage_part) = usage::key_target(AllocatedIdKind::Usage(7));
+    assert(billed@ == "allocated-usage"@ && usage_part == Some(7)); // checks usage_export::identifier::key_target_rule as export_identifier_target with check_key_target in usage_compatibility::allocated_payload_keeps_custody_and_signed_fields
+    let (fact, fact_part) = usage::key_target(AllocatedIdKind::Fact(2));
+    assert(fact@ == "allocated-fact"@ && fact_part == Some(2));
+}
+
 }

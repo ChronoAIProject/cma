@@ -6,6 +6,8 @@ pub mod allocated_payload;
 use vstd::prelude::*;
 
 pub(crate) mod contract;
+#[allow(dead_code)]
+pub(crate) mod identifier;
 #[cfg(feature = "reporting")]
 mod outbox;
 #[cfg(feature = "reporting")]
