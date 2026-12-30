@@ -255,19 +255,28 @@ async fn artifact_pages_project_metadata_but_downloads_validate_retained_bytes()
         .unwrap();
     let hidden = if one.id > two.id { one.id } else { two.id };
 
-    for (wrong, restored) in [
-        (
-            doc! {"document_schema_version": 1_i32},
-            doc! {"document_schema_version": 1_i64},
-        ),
-        (
-            doc! {"record.metadata.id": format!("art_{}", "0".repeat(64))},
-            doc! {"record.metadata.id": &hidden},
-        ),
-    ] {
+    let retained = store
+        .agent_artifacts
+        .find_one(doc! {"_id": &hidden})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut wrong_version = retained.clone();
+    wrong_version.insert("document_schema_version", 1_i32);
+    // A greater nested ID stays sorted so only the indexed envelope can reject it.
+    let unrelated_id = format!("art_{}", "f".repeat(64));
+    assert!(hidden < unrelated_id);
+    let mut wrong_id = retained.clone();
+    wrong_id
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("metadata")
+        .unwrap()
+        .insert("id", unrelated_id);
+    for wrong in [wrong_version, wrong_id] {
         store
             .agent_artifacts
-            .update_one(doc! {"_id": &hidden}, doc! {"$set": wrong})
+            .replace_one(doc! {"_id": &hidden}, wrong)
             .await
             .unwrap();
         assert!(matches!(
@@ -288,7 +297,7 @@ async fn artifact_pages_project_metadata_but_downloads_validate_retained_bytes()
         ));
         store
             .agent_artifacts
-            .update_one(doc! {"_id": &hidden}, doc! {"$set": restored})
+            .replace_one(doc! {"_id": &hidden}, retained.clone())
             .await
             .unwrap();
     }
