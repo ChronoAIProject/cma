@@ -1,8 +1,7 @@
 --- a/src/deliverable_path_policy.rs
 +++ b/src/deliverable_path_policy.rs
-@@ -56,4 +56,3 @@
+@@ -102,3 +102,3 @@
      if let Some(prefix) = prefix {
--        first_not_found
--            && !relative.is_empty()
-+        !relative.is_empty()
-             && !(relative.len() > prefix.len()
+-        if !first_not_found || relative.is_empty() {
++        if relative.is_empty() {
+             return false;

@@ -69,6 +69,25 @@ pub fn deliverable_path_route(path: &[u8], sandbox_home: &[u8]) -> DeliverablePa
             }
         };
     }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(dot <==> path@ == [b'.']@) by {
+            if dot {
+                assert(path@ =~= [b'.']@);
+            }
+        }
+        assert((path@.len() == sandbox_home@.len() && crate::rules::is_prefix(path@, sandbox_home@))
+            <==> path@ == sandbox_home@) by {
+            if path@.len() == sandbox_home@.len() && crate::rules::is_prefix(path@, sandbox_home@) {
+                assert(path@ =~= sandbox_home@);
+            }
+        }
+        assert(dot_slash <==> path@ == [b'.', b'/']@) by {
+            if dot_slash {
+                assert(path@ =~= [b'.', b'/']@);
+            }
+        }
+    }
     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
     if path.is_empty() || dot || dot_slash || at_root || at_home {
         return DeliverablePathRoute::RefuseRoot;
@@ -86,11 +105,36 @@ pub fn deliverable_path_route(path: &[u8], sandbox_home: &[u8]) -> DeliverablePa
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_fallback_result(relative@, prefix, first_not_found, result)))]
 pub fn deliverable_fallback(relative: &[u8], prefix: Option<&[u8]>, first_not_found: bool) -> bool {
     if let Some(prefix) = prefix {
-        first_not_found
-            && !relative.is_empty()
-            && !(relative.len() > prefix.len()
-                && byte_prefix(relative, prefix)
-                && relative[prefix.len()] == b'/')
+        if !first_not_found || relative.is_empty() {
+            return false;
+        }
+        let prefixed = relative.len() > prefix.len()
+            && byte_prefix(relative, prefix)
+            && relative[prefix.len()] == b'/';
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            use crate::rules::is_prefix;
+            let bounded = prefix@ + seq![b'/'];
+            assert(bounded.len() == prefix@.len() + 1);
+            assert(bounded[prefix@.len() as int] == b'/');
+            assert(prefixed <==> is_prefix(relative@, bounded)) by {
+                if is_prefix(relative@, bounded) {
+                    assert forall|i: int| 0 <= i < prefix@.len() implies
+                        #[trigger] relative@[i] == prefix@[i] by {
+                        assert(relative@[i] == bounded[i]);
+                    }
+                    assert(relative@[prefix@.len() as int] == bounded[prefix@.len() as int]);
+                } else if prefixed {
+                    assert forall|i: int| 0 <= i < bounded.len() implies
+                        #[trigger] relative@[i] == bounded[i] by {
+                        if i < prefix@.len() {
+                            assert(relative@[i] == prefix@[i]);
+                        }
+                    }
+                }
+            }
+        }
+        !prefixed
     } else {
         false
     }
