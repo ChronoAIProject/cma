@@ -42,7 +42,13 @@ pub fn check_presence_probe_row(index: Option<i64>, fields: usize, present: &[bo
     let extra = presence_slot(Some(1), 2, slots);
     let outside = presence_slot(Some(2), 1, slots);
     let unknown = presence_slot(None, 1, slots);
-    assert((general is Some ==> index is Some && index->0 as int == general->0 as int && fields == 1 && (general->0 as int) < present@.len() && !present@[general->0 as int]) && admitted == Some(1) && duplicate is None && extra is None && outside is None && unknown is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
+    assert(admitted matches Some(slot) && slot as int == 1);
+    assert(duplicate is None);
+    assert(outside is None);
+    assert(unknown is None);
+    assert((general is Some ==> index is Some && index->0 as int == general->0 as int
+        && fields == 1 && 0 <= general->0 as int < present@.len()
+        && !present@[general->0 as int]) && extra is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
 }
 
 } // verus!

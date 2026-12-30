@@ -22,7 +22,7 @@ pub open spec fn presence_probe_row_rule(
 ) -> bool {
     let slot = index->0 as int;
     if index is Some && field_count == 1 && 0 <= slot < present@.len() && !present@[slot] {
-        result == Some(slot as usize)
+        result is Some && result->0 as int == slot
     } else {
         result is None
     }
