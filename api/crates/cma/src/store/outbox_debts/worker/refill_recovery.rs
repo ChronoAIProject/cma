@@ -1,5 +1,6 @@
 use super::{bucket_filter, candidate::candidate};
 use crate::store::outbox_debts::{DebtPayload, OutboxDebtStore, WriterError, GUARD};
+use cma_sandbox_ops::outbox_debt_rules::refill_guard;
 use futures_util::StreamExt as _;
 use layer2_core::CompensationDebtKind;
 use mongodb::bson::{doc, Bson};
@@ -63,11 +64,17 @@ impl OutboxDebtStore {
             else {
                 continue;
             };
-            if row.get_str("refill_creator").is_err()
-                || !payload.is_prepared_refill
-                || origin.key_tree().pool_claim_lease_key().as_str() != payload.claim_key
-                || !current(guard.shard_id)
-            {
+            let creator = row.get_str("refill_creator").is_ok();
+            let exact_claim = creator
+                && payload.is_prepared_refill
+                && origin.key_tree().pool_claim_lease_key().as_str() == payload.claim_key;
+            let current_bucket = exact_claim && current(guard.shard_id);
+            if !refill_guard(
+                creator,
+                payload.is_prepared_refill,
+                exact_claim,
+                current_bucket,
+            ) {
                 continue;
             }
             self.activate_abandoned_refill(&guard.debt_key, now_ms)

@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use crate::store::MongoSandboxStore;
-use layer2_core::sandbox::store::{AgentRestartSource, AgentStopReceipt, SandboxStoreError};
+use cma_sandbox_ops::retained_control_rules::{missing_restart_stop, MissingRestartStop};
+use layer2_core::sandbox::store::{AgentRestartSource, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentRestartObservation, AgentServiceError, Sandbox, SandboxStatus, Workspace,
-    WorkspaceStatus, Worktree,
+    Agent, AgentRestartObservation, AgentServiceError, Sandbox, Workspace, Worktree,
 };
 
 pub(crate) use super::live_agent_stopper::DurableAgentControlReceipt;
+pub(crate) use cma_sandbox_ops::agent_process_proof::stop_matches_runtime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseProofPurpose {
@@ -25,40 +26,18 @@ pub(super) fn parents_permit_close_proof(
     worktree: &Worktree,
     purpose: CloseProofPurpose,
 ) -> bool {
-    let workspace_allowed = match purpose {
+    let settle_stop = match purpose {
         #[cfg(test)]
-        CloseProofPurpose::SettleStop => matches!(
-            workspace.status,
-            WorkspaceStatus::Ready | WorkspaceStatus::Removing
-        ),
-        CloseProofPurpose::AdmitRestart => workspace.status == WorkspaceStatus::Ready,
+        CloseProofPurpose::SettleStop => true,
+        CloseProofPurpose::AdmitRestart => false,
     };
-    sandbox.id == agent.sandbox_id
-        && sandbox.owner == agent.owner
-        && sandbox.status == SandboxStatus::Active
-        && sandbox.in_flight_operation().is_none()
-        && sandbox.runtime.is_some()
-        && workspace_allowed
-        && workspace.id == agent.workspace_id
-        && workspace.sandbox_id == sandbox.id
-        && workspace.owner == agent.owner
-        && agent.validate_prerequisites(worktree).is_ok()
-}
-
-pub(crate) fn stop_matches_runtime(stop: &AgentStopReceipt, sandbox: &Sandbox) -> bool {
-    sandbox.id == stop.runtime.sandbox_id
-        && sandbox.runtime.as_ref().is_some_and(|binding| {
-            binding.provision_generation == Some(stop.runtime.generation)
-                && binding.boot_id.as_deref() == Some(stop.runtime.boot_id.as_str())
-        })
-        && sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.attachment())
-            .and_then(|attachment| attachment.identity().ok())
-            .as_deref()
-            == Some(stop.runtime.home_identity.as_str())
+    cma_sandbox_ops::agent_process_proof::parents_permit_close_proof(
+        agent,
+        sandbox,
+        workspace,
+        worktree,
+        settle_stop,
+    )
 }
 
 pub(crate) struct RestartObservation {
@@ -83,8 +62,10 @@ impl AgentRestartObservation for RestartObservation {
         ) {
             return Err(AgentServiceError::ControlConflict);
         }
-        let unsettled_turn = agent.conversation.active_turn.is_some()
-            || agent.owner_restart_first_message_turn().is_some();
+        let missing_stop = missing_restart_stop(
+            agent.conversation.active_turn.is_some(),
+            agent.owner_restart_first_message_turn().is_some(),
+        );
         let (acknowledgement, qualified_runtime) = self
             .store
             .read_restart_stop(agent, sandbox)
@@ -93,10 +74,9 @@ impl AgentRestartObservation for RestartObservation {
                 SandboxStoreError::Conflict => AgentServiceError::ControlConflict,
                 other => AgentServiceError::Unavailable(other.to_string()),
             })?
-            .ok_or(if unsettled_turn {
-                AgentServiceError::RestartTurnUnsettled
-            } else {
-                AgentServiceError::ControlConflict
+            .ok_or(match missing_stop {
+                MissingRestartStop::TurnUnsettled => AgentServiceError::RestartTurnUnsettled,
+                MissingRestartStop::ControlConflict => AgentServiceError::ControlConflict,
             })?;
         Ok(AgentRestartSource {
             qualified_runtime,

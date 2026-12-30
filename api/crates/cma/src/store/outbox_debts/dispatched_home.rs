@@ -2,6 +2,9 @@ use super::*;
 use crate::store::sandbox_admission::atomic_create::{
     single_home_dispatch, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
 };
+use cma_sandbox_ops::outbox_finality_rules::{
+    home_debt_origin, home_dispatch_route, HomeDispatchRoute,
+};
 use layer3_adapter::{HomeDeleteReceipt, HomeProvisionReceipt};
 
 fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, WriterError> {
@@ -9,10 +12,11 @@ fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, Wri
         .origin
         .as_ref()
         .ok_or(WriterError::Invalid("missing Home retirement origin"))?;
-    if origin.sandbox_id.as_str() != debt.sandbox_id
-        || origin.owner_id != debt.owner_id
-        || origin.debt_key(CompensationDebtKind::HomeStorageRelease) != debt.debt_key
-    {
+    if !home_debt_origin(
+        origin.sandbox_id.as_str() == debt.sandbox_id,
+        origin.owner_id == debt.owner_id,
+        origin.debt_key(CompensationDebtKind::HomeStorageRelease) == debt.debt_key,
+    ) {
         return Err(WriterError::Invalid("Home retirement origin mismatch"));
     }
     let marker = single_home_dispatch(target.marker()?);
@@ -22,48 +26,53 @@ fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, Wri
         "op_lease.op_id":&origin.op_id,
         "$expr":{"$eq":[{"$ifNull":["$op_lease.admitted_fence", "$op_lease.op_fence"]}, signed(origin.op_fence)?]},
     };
-    if target.origin_fence == origin.op_fence {
-        if target.operation_id != origin.op_id
-            || target.request.policy.is_native_vct()
-            || target.request.sandbox_id != debt.sandbox_id
-            || !matches!(&origin.resource, DebtResource::Sandbox(id) if id == &origin.sandbox_id)
-        {
-            return Err(WriterError::Invalid("failed Create Home origin mismatch"));
-        }
-        match &debt.payload {
-            DebtPayload::Home(home) if home.home == target.request => {
-                super::home_state::validate_home(home, origin)?;
-                let receipt = encode(
-                    home.receipt
-                        .as_ref()
-                        .ok_or(WriterError::Invalid("missing Home receipt"))?,
-                )?;
-                query.extend(doc! {
+    match home_dispatch_route(
+        target.origin_fence,
+        origin.op_fence,
+        matches!(debt.payload, DebtPayload::HomeGroup(_)),
+    ) {
+        HomeDispatchRoute::FailedCreate => {
+            if target.operation_id != origin.op_id
+                || target.request.policy.is_native_vct()
+                || target.request.sandbox_id != debt.sandbox_id
+                || !matches!(&origin.resource, DebtResource::Sandbox(id) if id == &origin.sandbox_id)
+            {
+                return Err(WriterError::Invalid("failed Create Home origin mismatch"));
+            }
+            match &debt.payload {
+                DebtPayload::Home(home) if home.home == target.request => {
+                    super::home_state::validate_home(home, origin)?;
+                    let receipt = encode(
+                        home.receipt
+                            .as_ref()
+                            .ok_or(WriterError::Invalid("missing Home receipt"))?,
+                    )?;
+                    query.extend(doc! {
                     "record.lifecycle.home.receipt":&receipt, "op_create_home_ack.home.receipt": receipt
                 });
-            }
-            DebtPayload::HomeGroup(targets)
-                if matches!(targets.as_slice(),
+                }
+                DebtPayload::HomeGroup(targets)
+                    if matches!(targets.as_slice(),
                 [HomeReleaseTarget::Dispatched(original)] if original.as_ref() == target) =>
-            {
-                query.extend(doc! {
-                    "record.lifecycle.home.receipt": Bson::Null,
-                    "record.lifecycle.home.native_pool": Bson::Null,
-                    "record.lifecycle.home.released": {"$ne":true},
-                    "record.runtime": Bson::Null,
-                    "op_create_provider_posts": {"$exists":false},
-                });
+                {
+                    query.extend(doc! {
+                        "record.lifecycle.home.receipt": Bson::Null,
+                        "record.lifecycle.home.native_pool": Bson::Null,
+                        "record.lifecycle.home.released": {"$ne":true},
+                        "record.runtime": Bson::Null,
+                        "op_create_provider_posts": {"$exists":false},
+                    });
+                }
+                _ => return Err(WriterError::Invalid("unexpected failed Create Home debt")),
             }
-            _ => return Err(WriterError::Invalid("unexpected failed Create Home debt")),
-        }
-        lease.extend(doc! {
-            "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
-            "op_lease.phase":"fencing_rollback",
-            "$and":[{"$expr":{"$eq":["$op_terminal_result.op_fence", "$op_lease.op_fence"]}},
-                {"op_terminal_result.op_fence":{"$type":"long"}}],
-        });
-        // Delete preserves the Create's release origin and the exact prior Home debt.
-        query.extend(doc! {
+            lease.extend(doc! {
+                "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
+                "op_lease.phase":"fencing_rollback",
+                "$and":[{"$expr":{"$eq":["$op_terminal_result.op_fence", "$op_lease.op_fence"]}},
+                    {"op_terminal_result.op_fence":{"$type":"long"}}],
+            });
+            // Delete preserves the Create's release origin and the exact prior Home debt.
+            query.extend(doc! {
             "runtime_generation": signed(target.runtime_generation)?,
             "record.lifecycle.home.request":encode(&target.request)?, HOME_SINGLE_SEND_ORIGIN: marker,
             "owner_slot_release_origin.op_id":&origin.op_id, "owner_slot_release_origin.op_fence":signed(origin.op_fence)?,
@@ -72,13 +81,14 @@ fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, Wri
                 "$expr":{"$gt":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},signed(origin.write_fence)?]}
             }],
         });
-    } else if target.origin_fence < origin.op_fence
-        && matches!(debt.payload, DebtPayload::HomeGroup(_))
-    {
-        query.extend(lease);
-        query.extend(doc! {"status":"retiring", "op_lease.op_kind":"retire_sandbox"});
-    } else {
-        return Err(WriterError::Invalid("Home dispatch fence mismatch"));
+        }
+        HomeDispatchRoute::Retirement => {
+            query.extend(lease);
+            query.extend(doc! {"status":"retiring", "op_lease.op_kind":"retire_sandbox"});
+        }
+        HomeDispatchRoute::Invalid => {
+            return Err(WriterError::Invalid("Home dispatch fence mismatch"))
+        }
     }
     Ok(query)
 }

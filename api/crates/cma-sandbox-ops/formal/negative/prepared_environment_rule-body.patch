@@ -1,0 +1,4 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -242,1 +241,0 @@
+-        && image

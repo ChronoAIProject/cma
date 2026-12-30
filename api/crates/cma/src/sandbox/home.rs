@@ -1,10 +1,13 @@
 //! Each returned home change must commit before another external storage effect.
 
 use crate::store::outbox_debts::{HomeReleaseTarget, HomeTarget, PendingIntent};
+use cma_sandbox_ops::home_retirement::combine_retirement_cleanup;
+pub(crate) use cma_sandbox_ops::home_retirement::native_retirement_cleanup;
+use cma_sandbox_ops::home_retirement_rules::grouped_home_release;
 use layer2_core::sandbox::SandboxHome;
 use layer2_core::SandboxId;
-use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
-use layer3_adapter::{AdapterError, HomeVolumeAttachment, HomeVolumePolicy, SandboxAdapter};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use layer3_adapter::{AdapterError, HomeVolumePolicy, SandboxAdapter};
 
 pub(super) async fn next_home(
     adapter: &dyn SandboxAdapter,
@@ -77,28 +80,6 @@ pub(super) async fn release_home(
         home.released = true;
     }
     Ok(())
-}
-
-pub(crate) fn native_retirement_cleanup(
-    home: &HomeVolumeAttachment,
-) -> Result<NativePoolCleanup, AdapterError> {
-    let origin = home.receipt.native_authority.as_deref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original native home authority".into())
-    })?;
-    let member = origin.claim.sandbox_name.as_ref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original allocation name".into())
-    })?;
-    let cleanup = NativePoolCleanup {
-        request: origin.claim.request.clone(),
-        claim: Some(origin.claim.clone()),
-        members: vec![NativePoolMember {
-            name: member.clone(),
-            uid: origin.sandbox_uid.clone(),
-            pvc_uid: Some(origin.pvc_uid.clone()),
-        }],
-    };
-    cleanup.validate()?;
-    Ok(cleanup)
 }
 
 pub(crate) fn mark_home_released(
@@ -178,7 +159,10 @@ pub(crate) fn original_home_targets(
 }
 
 pub(crate) fn retirement_home_intent(mut targets: Vec<HomeReleaseTarget>) -> Option<PendingIntent> {
-    if targets.len() > 1 || matches!(targets.first(), Some(HomeReleaseTarget::Dispatched(_))) {
+    if grouped_home_release(
+        targets.len(),
+        matches!(targets.first(), Some(HomeReleaseTarget::Dispatched(_))),
+    ) {
         return Some(PendingIntent::HomeReleaseGroup(targets));
     }
     Some(match targets.pop()? {
@@ -188,55 +172,6 @@ pub(crate) fn retirement_home_intent(mut targets: Vec<HomeReleaseTarget>) -> Opt
             PendingIntent::HomeReservationRelease(reservation)
         }
     })
-}
-
-fn combine_retirement_cleanup(
-    attachment: &HomeVolumeAttachment,
-    retained: &NativePoolCleanup,
-) -> Result<NativePoolCleanup, AdapterError> {
-    let receipt = native_retirement_cleanup(attachment)?;
-    let invalid =
-        || AdapterError::Rejected("retirement home and cleanup authority disagree".into());
-    let mut cleanup = retained.clone();
-    if cleanup.request != receipt.request {
-        return Err(invalid());
-    }
-    let claim = receipt.claim.ok_or_else(invalid)?;
-    if let Some(original) = &mut cleanup.claim {
-        if original.name != claim.name
-            || original.uid != claim.uid
-            || original
-                .sandbox_name
-                .as_ref()
-                .is_some_and(|name| Some(name) != claim.sandbox_name.as_ref())
-        {
-            return Err(invalid());
-        }
-        original.sandbox_name = claim.sandbox_name;
-    } else {
-        cleanup.claim = Some(claim);
-    }
-    for recorded in receipt.members {
-        if let Some(member) = cleanup
-            .members
-            .iter_mut()
-            .find(|member| member.name == recorded.name)
-        {
-            if member.uid != recorded.uid
-                || member
-                    .pvc_uid
-                    .as_ref()
-                    .is_some_and(|uid| Some(uid) != recorded.pvc_uid.as_ref())
-            {
-                return Err(invalid());
-            }
-            member.pvc_uid = recorded.pvc_uid;
-        } else {
-            cleanup.members.push(recorded);
-        }
-    }
-    cleanup.validate()?;
-    Ok(cleanup)
 }
 
 pub(crate) fn original_native_runtime_id(home: &SandboxHome) -> Option<String> {

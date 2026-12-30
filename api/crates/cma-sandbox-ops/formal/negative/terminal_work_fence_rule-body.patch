@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -28,1 +28,1 @@
+-    retained.max(held).checked_add(1)
++    retained.checked_add(1)

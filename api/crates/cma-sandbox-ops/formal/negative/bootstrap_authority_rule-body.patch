@@ -1,0 +1,4 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -23,1 +22,0 @@
+-        && target == sandbox

@@ -739,6 +739,24 @@ include!("skill_publication.rs");
 include!("settlement.rs");
 include!("workspace_config.rs");
 include!("inspection_park.rs");
+include!("credential.rs");
+
+include!("retry_worker.rs");
+
+include!("home_worker.rs");
+
+include!("bootstrap.rs");
+
+include!("reopen_publication.rs");
+
+include!("failure_worker.rs");
+
+include!("authority_worker.rs");
+
+include!("credential_material_client.rs");
+
+include!("funding_wire.rs");
+
 include!("skill.rs");
 
 include!("funding_review.rs");
@@ -751,3 +769,44 @@ include!("workspace_observations.rs");
 include!("workspace_receiver.rs");
 include!("capacity_reconnect.rs");
 include!("scoped_agent_control.rs");
+include!("retirement.rs");
+
+include!("home_retirement_client.rs");
+
+include!("prepared_create.rs");
+
+#[path = "unpublished_recovery.rs"]
+mod unpublished_recovery;
+
+#[path = "retained_control.rs"]
+mod retained_control;
+
+#[path = "capacity_schedule_client.rs"]
+mod capacity_schedule_client;
+
+#[path = "provenance_client.rs"]
+mod provenance_client;
+
+#[path = "outbox_client.rs"]
+mod outbox_client;
+
+#[path = "pool_cleanup_client.rs"]
+mod pool_cleanup_client;
+
+#[path = "outbox_home_client.rs"]
+mod outbox_home_client;
+
+#[path = "outbox_credential_client.rs"]
+mod outbox_credential_client;
+
+#[path = "outbox_authority_client.rs"]
+mod outbox_authority_client;
+
+#[path = "outbox_debt_client.rs"]
+mod outbox_debt_client;
+
+#[path = "outbox_settlement_client.rs"]
+mod outbox_settlement_client;
+
+#[path = "outbox_finality_client.rs"]
+mod outbox_finality_client;
