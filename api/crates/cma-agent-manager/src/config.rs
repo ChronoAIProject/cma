@@ -4,6 +4,7 @@ pub mod config_validation;
 pub mod feature_switches;
 pub mod features;
 pub mod home_backup;
+pub(crate) mod home_backup_subdomain;
 pub mod launch;
 pub mod migration;
 pub mod public_streams;

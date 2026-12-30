@@ -81,17 +81,9 @@ fn number(
     value.parse().map_err(|_| invalid())
 }
 
-// formal: core — Apply the DNS label rule to every label in a bounded subdomain. | config::home_backup::valid_dns_label
+// formal: core — Pass the UTF-8 bytes of the configured subdomain to its validator. | config::home_backup_subdomain::valid_dns_subdomain
 fn dns_subdomain(value: &str) -> bool {
-    if value.len() > 253 {
-        return false;
-    }
-    for label in value.split('.') {
-        if !valid_dns_label(label.as_bytes()) {
-            return false;
-        }
-    }
-    true
+    super::home_backup_subdomain::valid_dns_subdomain(value.as_bytes())
 }
 
 // Rule — A DNS label has one to 63 lowercase ASCII letters, decimal digits or hyphens, with alphanumeric ends.

@@ -1,3 +1,4 @@
+pub use config::home_backup_subdomain::{label_segment, valid_dns_subdomain};
 pub use feature_validation::{bundle_start, entry_refusal, pair_separator, strict_switch, BundleStart, EntryRefusal};
 pub use inventory_path::inventory_route_path;
 pub use migration_selection::migration_publication_refusal;

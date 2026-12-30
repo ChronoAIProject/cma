@@ -7,7 +7,7 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
-    worker_stall_plan,
+    label_segment, valid_dns_subdomain, worker_stall_plan,
     entry_refusal, migration_publication_refusal, pair_separator, select_migration_entry, strict_switch,
     BundleStart, EntryRefusal,
 };
@@ -190,6 +190,21 @@ pub fn check_dns_label(label: &[u8]) {
     assert(literal);
     assert(!leading_hyphen);
     assert(!uppercase);
+}
+
+pub fn check_dns_subdomain(bytes: &[u8]) {
+    let accepted = valid_dns_subdomain(bytes);
+    let two_labels = valid_dns_subdomain(&[b'a', b'.', b'2']);
+    let repeated_separator: &[u8] = &[b'a', b'.', b'.', b'2'];
+    let final_separator: &[u8] = &[b'a', b'.'];
+    let empty_label = valid_dns_subdomain(repeated_separator);
+    let trailing_dot = valid_dns_subdomain(final_separator);
+    assert(accepted ==> bytes.len() <= 253); // checks subdomain_rule as subdomain_rule with check_dns_subdomain in startup_home_backup_preserves_defaults_and_refusal_order
+    assert(label_segment(repeated_separator@, 2, 2));
+    assert(label_segment(final_separator@, 2, 2));
+    assert(two_labels);
+    assert(!empty_label);
+    assert(!trailing_dot);
 }
 
 pub fn check_bundle_start(bytes: usize, bound: usize, empty: bool) {

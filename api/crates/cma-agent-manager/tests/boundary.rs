@@ -245,8 +245,11 @@ fn startup_home_backup_preserves_defaults_and_refusal_order() {
     for class in [
         "-a".to_owned(),
         "a-".into(),
+        ".a".into(),
+        "a.".into(),
         "a..b".into(),
         "A".into(),
+        "é".into(),
         "a".repeat(64),
         subdomain(62),
     ] {
