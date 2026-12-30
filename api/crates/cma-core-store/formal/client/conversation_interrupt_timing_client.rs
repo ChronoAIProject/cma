@@ -25,6 +25,6 @@ verus! {
         assert(fast == Record::Skip);
         let cancelled = record(false, 0);
         assert(cancelled == Record::Uncommitted);
-        if record(committed, millis) == Record::Skip { assert(committed && millis < 100); }
+        if let Record::Skip = record(committed, millis) { assert(committed && millis < 100); }
     }
 }
