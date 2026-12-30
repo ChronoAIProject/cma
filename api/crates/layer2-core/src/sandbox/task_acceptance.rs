@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use cma_documents::deliverable_status::may_confirm_deliverable;
+mod delivery_rules;
+
+use delivery_rules::{deliverable_receipt_matches, may_record_delivery};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
@@ -317,15 +319,17 @@ impl TaskAcceptance {
 
     pub(super) fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
         use TaskAcceptanceReason::{RequiredDeliverablesMissing, RequiredStepsIncomplete};
-        if self.turn_sequence != reading.turn_sequence
-            || !matches!(
+        if !may_record_delivery(
+            self.turn_sequence,
+            reading.turn_sequence,
+            matches!(
                 self.verdict,
                 TaskAcceptanceVerdict::NeedsAttention(
                     RequiredDeliverablesMissing | RequiredStepsIncomplete
                 )
-            )
-            || !may_confirm_deliverable(reading.item.status)
-        {
+            ),
+            reading.item.status,
+        ) {
             return false;
         }
         let Some(required) = self.requirements.iter().find(|item| {
@@ -349,7 +353,12 @@ impl TaskAcceptance {
     pub(super) fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool {
         self.turn_sequence == reading.turn_sequence
             && self.deliveries.values().any(|receipt| {
-                receipt.answer_id == reading.answer_id && receipt.delivery_id == reading.item.id
+                deliverable_receipt_matches(
+                    &receipt.answer_id,
+                    &receipt.delivery_id,
+                    &reading.answer_id,
+                    &reading.item.id,
+                )
             })
     }
 
