@@ -29,6 +29,26 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define the retained Agent interaction schema version and the advertised runtime capability set."
+items = [
+    "AGENT_IO_SCHEMA_VERSION",
+    "capabilities",
+    "capabilities::RuntimeCapabilities",
+    "capabilities::RuntimeCapabilities::iter",
+    "capabilities::RuntimeCapabilities::new",
+    "capabilities::RuntimeCapabilities::require",
+    "capabilities::RuntimeCapabilities::supports",
+    "capabilities::RuntimeCapability",
+    "capabilities::RuntimeCapability::Conversation",
+    "capabilities::RuntimeCapability::Interrupt",
+    "capabilities::RuntimeCapability::Resources",
+    "capabilities::RuntimeCapability::Snapshot",
+    "capabilities::RuntimeCapability::Steer",
+    "capabilities::RuntimeCapability::Usage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define the pinned provisioning execution limits and the inline Workspace request."
 items = [
     "execution",
@@ -1847,7 +1867,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-connections", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-platform", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-conversation-domain", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-platform", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

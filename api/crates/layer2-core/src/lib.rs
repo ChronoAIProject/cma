@@ -24,7 +24,7 @@ pub mod binding_diagnostics;
 pub mod bot_setups;
 pub mod bots;
 pub mod budget;
-pub mod capabilities;
+pub use cma_sandbox_domain::capabilities;
 pub use cma_usage::capacity_bounds;
 pub mod clock;
 pub use cma_usage::deployment_capacity;

@@ -19,6 +19,7 @@ pub mod agent_access_records;
 pub mod agent_access_tool_records;
 pub mod backup_retention;
 pub mod budget_error;
+pub mod capabilities;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
@@ -56,6 +57,9 @@ pub use credential_prerequisite_error::SandboxCredentialPrerequisiteError;
 pub use error::SandboxModelError;
 pub use execution_phase::OpExecPhase;
 pub use repository_credential_requirement::RepositoryCredentialRequirement;
+
+/// Schema version carried by retained Agent interaction commands and events.
+pub const AGENT_IO_SCHEMA_VERSION: u16 = 1;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
