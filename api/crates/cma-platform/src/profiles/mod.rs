@@ -17,6 +17,8 @@ pub mod index_plan;
 pub mod indexes;
 pub mod lookup;
 mod marketplace;
+pub mod marketplace_query;
+pub mod marketplace_support;
 pub mod mongo_documents;
 pub mod mongo_operator;
 pub mod mongo_profiles;

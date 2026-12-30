@@ -1,19 +1,18 @@
+use super::{
+    MarketplaceEntry, MarketplaceError, MarketplaceKind, MarketplaceLocator, MarketplacePage,
+    MarketplaceQuery, MarketplaceSummary, ResolvedProfileRevision,
+};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::TryStreamExt;
-use layer2_core::profiles::{
-    MarketplaceEntry, MarketplaceError, MarketplaceKind, MarketplaceLocator, MarketplacePage,
-    MarketplaceQuery, ResolvedProfileRevision,
-};
 use mongodb::bson::{doc, Bson};
 use serde::{Deserialize, Serialize};
 
 use super::marketplace_support::{
     collections_for_kind, collections_for_locator, decode_profile, driver_error,
     find_public_profile, find_revision, marketplace_summary, publication_metadata,
-    refuse_held_profile, ProfileCollections, StoredRevision,
+    refuse_held_profile, MarketplaceReadBackend, ProfileCollections, StoredRevision,
 };
-use super::sandbox_mongo::{MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,8 +22,8 @@ struct MarketplaceCursor {
     id: String,
 }
 
-impl From<&layer2_core::profiles::MarketplaceSummary> for MarketplaceCursor {
-    fn from(summary: &layer2_core::profiles::MarketplaceSummary) -> Self {
+impl From<&MarketplaceSummary> for MarketplaceCursor {
+    fn from(summary: &MarketplaceSummary) -> Self {
         Self {
             published_at: summary.published_at.clone(),
             name: summary.name.clone(),
@@ -63,14 +62,14 @@ fn cursor_filter(cursor: &MarketplaceCursor) -> Bson {
     })
 }
 
-async fn query_collection(
-    store: &MongoProfileStore,
+async fn query_collection<B: MarketplaceReadBackend>(
+    store: &B,
     target: ProfileCollections<'_>,
     query: &MarketplaceQuery,
     cursor: Option<&MarketplaceCursor>,
-) -> Result<Vec<layer2_core::profiles::MarketplaceSummary>, MarketplaceError> {
+) -> Result<Vec<MarketplaceSummary>, MarketplaceError> {
     let mut filter = doc! {
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "document_schema_version": B::SCHEMA_VERSION,
         "visibility": "public",
         "record.internal": { "$ne": true },
         "retired_at": Bson::Null,
@@ -78,7 +77,7 @@ async fn query_collection(
         "latest_published_at": { "$type": "string" },
     };
     let held = store
-        .held_default_profiles
+        .held_default_profiles()
         .read()
         .expect("default Profile holds")
         .clone();
@@ -109,26 +108,23 @@ async fn query_collection(
     let owners = documents
         .iter()
         .map(|document| {
-            decode_profile(target.kind, document).map(|profile| profile.owner().to_string())
+            decode_profile::<B>(target.kind, document).map(|profile| profile.owner().to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let authors = super::directory::public_display_names(
-        &store.client,
-        &target.profiles.namespace().db,
-        &owners,
-    )
-    .await
-    .map_err(|_| {
-        MarketplaceError::Unavailable("profile author names could not be loaded".into())
-    })?;
+    let authors = store
+        .public_display_names(&target.profiles.namespace().db, &owners)
+        .await
+        .map_err(|_| {
+            MarketplaceError::Unavailable("profile author names could not be loaded".into())
+        })?;
     documents
         .iter()
-        .map(|document| marketplace_summary(target.kind, document, &authors))
+        .map(|document| marketplace_summary::<B>(target.kind, document, &authors))
         .collect()
 }
 
-pub(super) async fn list_marketplace(
-    store: &MongoProfileStore,
+pub async fn list_marketplace<B: MarketplaceReadBackend>(
+    store: &B,
     query: &MarketplaceQuery,
 ) -> Result<MarketplacePage, MarketplaceError> {
     if query.limit == 0 || query.limit > 50 {
@@ -174,8 +170,8 @@ pub(super) async fn list_marketplace(
     Ok(MarketplacePage { items: rows, next })
 }
 
-async fn resolve_revision(
-    store: &MongoProfileStore,
+async fn resolve_revision<B: MarketplaceReadBackend>(
+    store: &B,
     kind: MarketplaceKind,
     id: &str,
     revision: u32,
@@ -188,8 +184,8 @@ async fn resolve_revision(
         .await
         .map_err(driver_error)?
         .ok_or_else(|| corrupt_reference("profile is missing"))?;
-    let profile = decode_profile(kind, &document)?;
-    let revision = find_revision(target, id, revision)
+    let profile = decode_profile::<B>(kind, &document)?;
+    let revision = find_revision::<B>(target, id, revision)
         .await
         .map_err(|error| match error {
             MarketplaceError::NotFound => corrupt_reference("profile revision is missing"),
@@ -202,8 +198,8 @@ async fn resolve_revision(
     })
 }
 
-async fn resolved_revisions(
-    store: &MongoProfileStore,
+async fn resolved_revisions<B: MarketplaceReadBackend>(
+    store: &B,
     revision: &StoredRevision,
 ) -> Result<Vec<ResolvedProfileRevision>, MarketplaceError> {
     let mut revisions = Vec::new();
@@ -243,27 +239,27 @@ fn corrupt_reference(detail: &str) -> MarketplaceError {
     MarketplaceError::Corrupt(format!("referenced marketplace {detail}"))
 }
 
-pub(super) async fn read_marketplace(
-    store: &MongoProfileStore,
+pub async fn read_marketplace<B: MarketplaceReadBackend>(
+    store: &B,
     locator: &MarketplaceLocator,
 ) -> Result<MarketplaceEntry, MarketplaceError> {
     let target = collections_for_locator(store, locator);
     let (document, profile) = find_public_profile(store, target, locator.as_str()).await?;
-    let publication = publication_metadata(&document)?;
+    let publication = publication_metadata::<B>(&document)?;
     if publication.revision == 0 {
         return Err(MarketplaceError::NotFound);
     }
-    let authors = super::directory::public_display_names(
-        &store.client,
-        &target.profiles.namespace().db,
-        &[profile.owner().to_string()],
-    )
-    .await
-    .map_err(|_| {
-        MarketplaceError::Unavailable("profile author names could not be loaded".into())
-    })?;
-    let summary = marketplace_summary(target.kind, &document, &authors)?;
-    let revision = find_revision(target, locator.as_str(), publication.revision).await?;
+    let authors = store
+        .public_display_names(
+            &target.profiles.namespace().db,
+            &[profile.owner().to_string()],
+        )
+        .await
+        .map_err(|_| {
+            MarketplaceError::Unavailable("profile author names could not be loaded".into())
+        })?;
+    let summary = marketplace_summary::<B>(target.kind, &document, &authors)?;
+    let revision = find_revision::<B>(target, locator.as_str(), publication.revision).await?;
     if publication.published_at.as_deref() != Some(revision.published_at()) {
         return Err(MarketplaceError::Corrupt(
             "latest revision and publication time disagree".into(),

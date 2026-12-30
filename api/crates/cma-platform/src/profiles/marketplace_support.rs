@@ -1,54 +1,78 @@
-use layer2_core::profiles::store::ProfileStoreError;
-use layer2_core::profiles::{
+use super::{
     AgentProfile, AgentProfileRevision, MarketplaceError, MarketplaceKind, MarketplaceLocator,
-    MarketplaceRevision, MarketplaceSummary, ProfileVisibility, SandboxProfile,
+    MarketplaceRevision, MarketplaceSummary, ProfileStoreError, ProfileVisibility, SandboxProfile,
     SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRevision,
 };
+use cma_kit_mongo::unsigned;
+use cma_types::{StoreError, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
+use std::{collections::BTreeMap, sync::RwLock};
 
-use super::sandbox_mongo::{require_version, unsigned, MongoProfileStore};
+pub use super::default_profiles::SYSTEM_OWNER;
 
-pub(super) const SYSTEM_OWNER: &str = "system";
+#[async_trait::async_trait]
+pub trait MarketplaceReadBackend: Sync {
+    const SCHEMA_VERSION: i64;
+
+    fn collections(&self) -> MarketplaceCollections<'_>;
+    fn held_default_profiles(&self) -> &RwLock<Vec<String>>;
+    fn require_version(document: &Document) -> Result<(), String>;
+    fn read_agent(document: &Document) -> Result<AgentProfile, ProfileStoreError>;
+    fn read_workspace(document: &Document) -> Result<WorkspaceProfile, ProfileStoreError>;
+    fn read_sandbox(document: &Document) -> Result<SandboxProfile, ProfileStoreError>;
+    fn read_agent_revision(document: &Document) -> Result<AgentProfileRevision, ProfileStoreError>;
+    fn read_workspace_revision(
+        document: &Document,
+    ) -> Result<WorkspaceProfileRevision, ProfileStoreError>;
+    fn read_sandbox_revision(
+        document: &Document,
+    ) -> Result<SandboxProfileRevision, ProfileStoreError>;
+    async fn public_display_names(
+        &self,
+        database: &str,
+        subjects: &[String],
+    ) -> Result<BTreeMap<String, String>, StoreError>;
+}
+
+pub struct MarketplaceCollections<'a> {
+    pub agent: [&'a Collection<Document>; 2],
+    pub workspace: [&'a Collection<Document>; 2],
+    pub sandbox: [&'a Collection<Document>; 2],
+}
 
 #[derive(Clone, Copy)]
-pub(super) struct ProfileCollections<'a> {
+pub struct ProfileCollections<'a> {
     pub kind: MarketplaceKind,
     pub profiles: &'a Collection<Document>,
     pub revisions: &'a Collection<Document>,
 }
 
-pub(super) fn collections_for_kind(
-    store: &MongoProfileStore,
+pub fn collections_for_kind<B: MarketplaceReadBackend>(
+    store: &B,
     kind: MarketplaceKind,
 ) -> ProfileCollections<'_> {
-    match kind {
-        MarketplaceKind::Agent => ProfileCollections {
-            kind,
-            profiles: &store.agent_profiles,
-            revisions: &store.agent_revisions,
-        },
-        MarketplaceKind::Workspace => ProfileCollections {
-            kind,
-            profiles: &store.workspace_profiles,
-            revisions: &store.workspace_revisions,
-        },
-        MarketplaceKind::Sandbox => ProfileCollections {
-            kind,
-            profiles: &store.sandbox_profiles,
-            revisions: &store.sandbox_revisions,
-        },
+    let collections = store.collections();
+    let [profiles, revisions] = match kind {
+        MarketplaceKind::Agent => collections.agent,
+        MarketplaceKind::Workspace => collections.workspace,
+        MarketplaceKind::Sandbox => collections.sandbox,
+    };
+    ProfileCollections {
+        kind,
+        profiles,
+        revisions,
     }
 }
 
-pub(super) fn collections_for_locator<'a>(
-    store: &'a MongoProfileStore,
+pub fn collections_for_locator<'a, B: MarketplaceReadBackend>(
+    store: &'a B,
     locator: &MarketplaceLocator,
 ) -> ProfileCollections<'a> {
     collections_for_kind(store, locator.kind())
 }
 
-pub(super) enum StoredProfile {
+pub enum StoredProfile {
     Agent(AgentProfile),
     Workspace(WorkspaceProfile),
     Sandbox(SandboxProfile),
@@ -63,7 +87,7 @@ impl StoredProfile {
         }
     }
 
-    pub fn owner(&self) -> &layer2_core::ids::SubjectId {
+    pub fn owner(&self) -> &SubjectId {
         match self {
             Self::Agent(profile) => &profile.owner,
             Self::Workspace(profile) => &profile.owner,
@@ -120,7 +144,7 @@ impl StoredProfile {
     }
 }
 
-pub(super) enum StoredRevision {
+pub enum StoredRevision {
     Agent(AgentProfileRevision),
     Workspace(WorkspaceProfileRevision),
     Sandbox(SandboxProfileRevision),
@@ -152,52 +176,52 @@ impl StoredRevision {
     }
 }
 
-pub(super) fn decode_profile(
+pub fn decode_profile<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
 ) -> Result<StoredProfile, MarketplaceError> {
     let profile = match kind {
-        MarketplaceKind::Agent => StoredProfile::Agent(
-            super::agent_profiles::read_profile(document).map_err(store_error)?,
-        ),
-        MarketplaceKind::Workspace => StoredProfile::Workspace(
-            super::workspace_profiles::read_profile(document).map_err(store_error)?,
-        ),
-        MarketplaceKind::Sandbox => StoredProfile::Sandbox(
-            super::sandbox_profiles::read_profile(document).map_err(store_error)?,
-        ),
+        MarketplaceKind::Agent => {
+            StoredProfile::Agent(B::read_agent(document).map_err(store_error)?)
+        }
+        MarketplaceKind::Workspace => {
+            StoredProfile::Workspace(B::read_workspace(document).map_err(store_error)?)
+        }
+        MarketplaceKind::Sandbox => {
+            StoredProfile::Sandbox(B::read_sandbox(document).map_err(store_error)?)
+        }
     };
     Ok(profile)
 }
 
-pub(super) fn decode_revision(
+pub fn decode_revision<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
 ) -> Result<StoredRevision, MarketplaceError> {
     let revision = match kind {
-        MarketplaceKind::Agent => StoredRevision::Agent(
-            super::agent_profiles::read_revision(document).map_err(store_error)?,
-        ),
-        MarketplaceKind::Workspace => StoredRevision::Workspace(
-            super::workspace_profiles::read_revision(document).map_err(store_error)?,
-        ),
-        MarketplaceKind::Sandbox => StoredRevision::Sandbox(
-            super::sandbox_profiles::read_revision(document).map_err(store_error)?,
-        ),
+        MarketplaceKind::Agent => {
+            StoredRevision::Agent(B::read_agent_revision(document).map_err(store_error)?)
+        }
+        MarketplaceKind::Workspace => {
+            StoredRevision::Workspace(B::read_workspace_revision(document).map_err(store_error)?)
+        }
+        MarketplaceKind::Sandbox => {
+            StoredRevision::Sandbox(B::read_sandbox_revision(document).map_err(store_error)?)
+        }
     };
     Ok(revision)
 }
 
 #[derive(Clone)]
-pub(super) struct PublicationMetadata {
+pub struct PublicationMetadata {
     pub revision: u32,
     pub published_at: Option<String>,
 }
 
-pub(super) fn publication_metadata(
+pub fn publication_metadata<B: MarketplaceReadBackend>(
     document: &Document,
 ) -> Result<PublicationMetadata, MarketplaceError> {
-    require_version(document).map_err(MarketplaceError::Corrupt)?;
+    B::require_version(document).map_err(MarketplaceError::Corrupt)?;
     let revision = document
         .get_i64("last_revision")
         .map_err(|error| MarketplaceError::Corrupt(error.to_string()))
@@ -233,12 +257,12 @@ pub(super) fn publication_metadata(
     })
 }
 
-pub(super) fn marketplace_summary(
+pub fn marketplace_summary<B: MarketplaceReadBackend>(
     kind: MarketplaceKind,
     document: &Document,
-    authors: &std::collections::BTreeMap<String, String>,
+    authors: &BTreeMap<String, String>,
 ) -> Result<MarketplaceSummary, MarketplaceError> {
-    let profile = decode_profile(kind, document)?;
+    let profile = decode_profile::<B>(kind, document)?;
     if profile.internal()
         || profile.visibility() != ProfileVisibility::Public
         || profile.retired_at().is_some()
@@ -247,7 +271,7 @@ pub(super) fn marketplace_summary(
             "marketplace query returned a hidden profile".into(),
         ));
     }
-    let publication = publication_metadata(document)?;
+    let publication = publication_metadata::<B>(document)?;
     let published_at = publication.published_at.ok_or_else(|| {
         MarketplaceError::Corrupt("public profile has no published revision".into())
     })?;
@@ -260,7 +284,7 @@ pub(super) fn marketplace_summary(
             .get(profile.owner().as_str())
             .cloned()
             .unwrap_or_else(|| {
-                if profile.owner().as_str() == super::default_profiles::SYSTEM_OWNER {
+                if profile.owner().as_str() == SYSTEM_OWNER {
                     "CMA".into()
                 } else {
                     "Author unavailable".into()
@@ -272,12 +296,12 @@ pub(super) fn marketplace_summary(
     })
 }
 
-pub(super) fn refuse_held_profile(
-    store: &MongoProfileStore,
+pub fn refuse_held_profile<B: MarketplaceReadBackend>(
+    store: &B,
     id: &str,
 ) -> Result<(), MarketplaceError> {
     if store
-        .held_default_profiles
+        .held_default_profiles()
         .read()
         .expect("default Profile holds")
         .iter()
@@ -288,8 +312,8 @@ pub(super) fn refuse_held_profile(
     Ok(())
 }
 
-pub(super) async fn find_public_profile(
-    store: &MongoProfileStore,
+pub async fn find_public_profile<B: MarketplaceReadBackend>(
+    store: &B,
     target: ProfileCollections<'_>,
     id: &str,
 ) -> Result<(Document, StoredProfile), MarketplaceError> {
@@ -305,11 +329,11 @@ pub(super) async fn find_public_profile(
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;
-    let profile = decode_profile(target.kind, &document)?;
+    let profile = decode_profile::<B>(target.kind, &document)?;
     Ok((document, profile))
 }
 
-pub(super) async fn find_revision(
+pub async fn find_revision<B: MarketplaceReadBackend>(
     target: ProfileCollections<'_>,
     id: &str,
     revision: u32,
@@ -323,10 +347,10 @@ pub(super) async fn find_revision(
         .await
         .map_err(driver_error)?
         .ok_or(MarketplaceError::NotFound)?;
-    decode_revision(target.kind, &document)
+    decode_revision::<B>(target.kind, &document)
 }
 
-pub(super) fn fork_name(source: &str) -> String {
+pub fn fork_name(source: &str) -> String {
     let mut name = String::new();
     for character in source.chars() {
         if name.len() + character.len_utf8() > 75 {
@@ -338,7 +362,7 @@ pub(super) fn fork_name(source: &str) -> String {
     name
 }
 
-pub(super) fn store_error(error: ProfileStoreError) -> MarketplaceError {
+pub fn store_error(error: ProfileStoreError) -> MarketplaceError {
     match error {
         ProfileStoreError::NotFound => MarketplaceError::NotFound,
         ProfileStoreError::Validation(error) => MarketplaceError::Validation(error.code.into()),
@@ -357,6 +381,6 @@ pub(super) fn store_error(error: ProfileStoreError) -> MarketplaceError {
     }
 }
 
-pub(super) fn driver_error(error: mongodb::error::Error) -> MarketplaceError {
+pub fn driver_error(error: mongodb::error::Error) -> MarketplaceError {
     MarketplaceError::Unavailable(error.to_string())
 }

@@ -929,6 +929,7 @@ name = "cma-platform"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "cma-kit-mongo",
  "cma-runtime-policy",
  "cma-runtime-wire",

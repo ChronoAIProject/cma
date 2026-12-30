@@ -1502,3 +1502,6 @@ mod profile_initial_publication_contract;
 
 #[path = "boundary/switch_storage_mongo.rs"]
 mod switch_storage_mongo;
+
+#[path = "boundary/profile_marketplace_read.rs"]
+mod profile_marketplace_read;

@@ -167,7 +167,7 @@ mod marketplace;
 #[cfg(test)]
 mod marketplace_mongo_integration_tests;
 mod marketplace_mutations;
-mod marketplace_query;
+use cma_platform::profiles::marketplace_query;
 mod marketplace_support;
 mod marketplace_visibility;
 pub(crate) mod measured_capture;
