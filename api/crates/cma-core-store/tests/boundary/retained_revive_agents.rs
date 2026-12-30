@@ -1,9 +1,9 @@
 use cma_core_store::retained_revive_agents::{
     paused_agent_query, retained_agent_overflow_query, retained_agent_page_complete,
-    retained_agent_page_order,
+    retained_agent_page_order, retained_agent_settlement_marker,
     rules::{
         paused_agent_lineage_matches, revive_agent_query_limit, revive_agent_slot_available,
-        PausedAgentLineage,
+        PausedAgentLineage, SettlementLease, SettlementOperation, SettlementRequest,
     },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -41,6 +41,74 @@ fn paused_revive_agent_boundary_keeps_limit_and_lineage() {
             accepted,
         );
     }
+}
+
+#[test]
+fn retained_ready_agent_settlement_encodes_only_authorized_child() {
+    let mut child = SettlementLease {
+        operation: SettlementOperation {
+            id: "park",
+            kind: 1,
+        },
+        fence: 18,
+    };
+    let mut request = SettlementRequest {
+        operation: SettlementOperation {
+            id: "revive",
+            kind: 2,
+        },
+        predecessor: Some(SettlementOperation {
+            id: "park",
+            kind: 1,
+        }),
+    };
+    assert_eq!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), Some(&request), 25)
+            .unwrap(),
+        Some(doc! {"operation_id": "park", "op_fence": 18_i64, "observation_generation": 25_i64}),
+    );
+    request.predecessor = Some(SettlementOperation {
+        id: "park",
+        kind: 3,
+    });
+    assert!(matches!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), Some(&request), 25),
+        Err(SandboxStoreError::Conflict),
+    ));
+    assert!(matches!(
+        retained_agent_settlement_marker("paused", "ready", None, Some(&request), 25),
+        Err(SandboxStoreError::Conflict),
+    ));
+    assert!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), None, 25)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        retained_agent_settlement_marker("paused", "paused", None, Some(&request), 25)
+            .unwrap()
+            .is_none()
+    );
+
+    request.operation = SettlementOperation {
+        id: "park",
+        kind: 1,
+    };
+    child.fence = 0;
+    assert!(matches!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), Some(&request), 25),
+        Err(SandboxStoreError::Conflict),
+    ));
+    child.fence = 18;
+    assert!(matches!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), Some(&request), u64::MAX),
+        Err(SandboxStoreError::Corrupt(message)) if message == "Agent revision exceeds the BSON integer range",
+    ));
+    child.fence = u64::MAX;
+    assert!(matches!(
+        retained_agent_settlement_marker("paused", "ready", Some(&child), Some(&request), u64::MAX),
+        Err(SandboxStoreError::Corrupt(message)) if message == "Agent fence exceeds the BSON integer range",
+    ));
 }
 
 #[test]

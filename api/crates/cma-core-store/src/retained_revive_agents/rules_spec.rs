@@ -16,4 +16,35 @@ verus! {
         accepted == ((lineage.sandbox_id@, lineage.owner@, lineage.status@)
             == (sandbox_id@, owner@, "paused"@))
     }
+
+    pub open spec fn ready_agent_settlement_rule(
+        current_status: &str,
+        next_status: &str,
+        lease: Option<&SettlementLease<'_>>,
+        request: Option<&SettlementRequest<'_>>,
+        result: ReadyAgentSettlement<'_>,
+    ) -> bool {
+        let needed = next_status@ == "ready"@ && request is Some;
+        let authorized = match (lease, request) {
+            (Some(child), Some(parent)) => {
+                let child_identity = (child.operation.kind, child.operation.id@);
+                let parent_identity = (parent.operation.kind, parent.operation.id@);
+                current_status@ == "paused"@
+                    && child.fence > 0
+                    && (child_identity == parent_identity || match parent.predecessor {
+                        Some(prior) => child_identity == (prior.kind, prior.id@),
+                        None => false,
+                    })
+            }
+            _ => false,
+        };
+        match result {
+            ReadyAgentSettlement::Skip => !needed,
+            ReadyAgentSettlement::Conflict => needed && !authorized,
+            ReadyAgentSettlement::Record { operation_id, fence } =>
+                needed && authorized
+                    && operation_id@ == lease->0.operation.id@
+                    && fence == lease->0.fence,
+        }
+    }
 }

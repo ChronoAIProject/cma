@@ -1,8 +1,12 @@
-use super::{conflict, corrupt, signed, RetainedAgentPublication};
+use super::RetainedAgentPublication;
 use crate::store::sandbox_transactions::ApplyError;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::{Agent, AgentStatus};
-use mongodb::bson::{doc, Document};
+use cma_core_store::retained_revive_agents::{
+    retained_agent_settlement_marker,
+    rules::{SettlementLease, SettlementOperation, SettlementRequest},
+};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::Agent;
+use mongodb::bson::Document;
 
 /// A verified reopen ends the retained child operation while preserving its
 /// independently allocated fence and complete operation envelope.
@@ -11,39 +15,52 @@ pub(super) fn ready_settlement(
     next: &Agent,
     publication: RetainedAgentPublication<'_>,
 ) -> Result<Option<Document>, ApplyError> {
-    if next.status != AgentStatus::Ready || publication.attachment().flatten().is_none() {
-        return Ok(None);
-    }
-    let lease = current.operation_lease().ok_or_else(conflict)?;
-    let retained = match publication {
-        RetainedAgentPublication::Revive(_, operation_id, predecessor) => {
-            (lease.op_kind == MajorOpKind::ReviveSandbox && lease.op_id == operation_id)
-                || predecessor.is_some_and(|predecessor| {
-                    predecessor.op_id == lease.op_id && predecessor.op_kind == lease.op_kind
-                })
-        }
-        RetainedAgentPublication::UpdateTarget(_, operation_id)
-        | RetainedAgentPublication::UpdateRollback(_, operation_id) => {
-            lease.op_kind == MajorOpKind::UpdateSandboxImage && lease.op_id == operation_id
-        }
-        _ => false,
+    let request = match publication {
+        RetainedAgentPublication::Revive(Some(_), id, predecessor) => Some(SettlementRequest {
+            operation: SettlementOperation {
+                id,
+                kind: MajorOpKind::ReviveSandbox as usize,
+            },
+            predecessor: predecessor.map(settlement_operation),
+        }),
+        RetainedAgentPublication::UpdateTarget(Some(_), id)
+        | RetainedAgentPublication::UpdateRollback(Some(_), id) => Some(SettlementRequest {
+            operation: SettlementOperation {
+                id,
+                kind: MajorOpKind::UpdateSandboxImage as usize,
+            },
+            predecessor: None,
+        }),
+        _ => None,
     };
-    if !retained || current.status != AgentStatus::Paused || lease.op_fence == 0 {
-        return Err(conflict());
+    let lease = current.operation_lease().map(|lease| SettlementLease {
+        operation: settlement_operation(lease),
+        fence: lease.op_fence,
+    });
+    retained_agent_settlement_marker(
+        current.status.as_str(),
+        next.status.as_str(),
+        lease.as_ref(),
+        request.as_ref(),
+        next.revision,
+    )
+    .map_err(ApplyError::Domain)
+}
+
+fn settlement_operation(lease: &ActiveOpLease) -> SettlementOperation<'_> {
+    SettlementOperation {
+        id: lease.op_id.as_str(),
+        kind: lease.op_kind as usize,
     }
-    Ok(Some(doc! {
-        "operation_id": &lease.op_id,
-        "op_fence": signed(lease.op_fence, "Agent fence").map_err(corrupt)?,
-        "observation_generation": signed(next.revision, "Agent revision").map_err(corrupt)?,
-    }))
 }
 
 #[cfg(test)]
 #[test]
 fn ready_settlement_requires_exact_parent_operation_identity() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::sandbox::AgentStatus;
+    use mongodb::bson::doc;
 
     let parent = active_sandbox("sbx_retained_settlement");
     let ready = ready_agent(&parent, "agt_retained_settlement");

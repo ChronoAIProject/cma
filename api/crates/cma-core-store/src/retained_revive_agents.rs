@@ -11,8 +11,9 @@ use mongodb::{
 
 pub mod rules;
 use rules::{
-    paused_agent_lineage_matches, revive_agent_query_limit, revive_agent_slot_available,
-    PausedAgentLineage,
+    paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
+    revive_agent_slot_available, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
+    SettlementRequest,
 };
 
 const CAPACITY: u32 = {
@@ -75,6 +76,32 @@ pub fn retained_agent_page_complete(
 fn retained_agent_id(row: &Document) -> Result<&str, SandboxStoreError> {
     row.get_str("_id")
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+/// Encode the settled child operation only for an authorized Ready publication.
+// formal: core — Encode the exact settled operation marker, using checked BSON integers for the child fence and next revision. | BSON document | Call the settlement rule and encode its observed child operation and fence. | retained_revive_agents::rules::ready_agent_settlement
+pub fn retained_agent_settlement_marker(
+    current_status: &str,
+    next_status: &str,
+    lease: Option<&SettlementLease<'_>>,
+    request: Option<&SettlementRequest<'_>>,
+    next_revision: u64,
+) -> Result<Option<Document>, SandboxStoreError> {
+    let (operation_id, fence) =
+        match ready_agent_settlement(current_status, next_status, lease, request) {
+            ReadyAgentSettlement::Skip => return Ok(None),
+            ReadyAgentSettlement::Conflict => return Err(SandboxStoreError::Conflict),
+            ReadyAgentSettlement::Record {
+                operation_id,
+                fence,
+            } => (operation_id, fence),
+        };
+    Ok(Some(doc! {
+        "operation_id": operation_id,
+        "op_fence": cma_kit_mongo::signed(fence, "Agent fence").map_err(SandboxStoreError::Corrupt)?,
+        "observation_generation": cma_kit_mongo::signed(next_revision, "Agent revision")
+            .map_err(SandboxStoreError::Corrupt)?,
+    }))
 }
 
 /// Read the original sorted roster using the caller's transaction and decoder.

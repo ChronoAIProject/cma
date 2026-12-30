@@ -1,6 +1,7 @@
 use cma_core_store::retained_revive_agents::rules::{
-    paused_agent_lineage_matches, revive_agent_query_limit, revive_agent_slot_available,
-    PausedAgentLineage,
+    paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
+    revive_agent_slot_available, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
+    SettlementOperation, SettlementRequest,
 };
 use vstd::prelude::*;
 
@@ -36,5 +37,50 @@ verus! {
         let wrong_status = paused_agent_lineage_matches(&ready, "sandbox", "owner");
         let wrong_owner = paused_agent_lineage_matches(&foreign, "sandbox", "owner");
         assert((accepted ==> lineage.sandbox_id@ == sandbox_id@ && lineage.owner@ == owner@ && lineage.status@ == "paused"@) && matches && !wrong_status && !wrong_owner); // checks paused_agent_lineage_rule as retained_revive_agent_lineage with retained_revive_agents_client::check_paused_agent_lineage in retained_revive_agents::paused_revive_agent_boundary_keeps_limit_and_lineage
+    }
+
+    pub fn check_ready_agent_settlement(
+        current: &str,
+        next: &str,
+        lease: &SettlementLease<'_>,
+        request: &SettlementRequest<'_>,
+    ) {
+        proof {
+            reveal_strlit("paused");
+            reveal_strlit("ready");
+            reveal_strlit("park");
+            reveal_strlit("revive");
+        }
+        let child = SettlementLease {
+            operation: SettlementOperation { id: "park", kind: 1 },
+            fence: 18,
+        };
+        let revive = SettlementRequest {
+            operation: SettlementOperation { id: "revive", kind: 2 },
+            predecessor: Some(SettlementOperation { id: "park", kind: 1 }),
+        };
+        let other_kind = SettlementRequest {
+            operation: SettlementOperation { id: "revive", kind: 2 },
+            predecessor: Some(SettlementOperation { id: "park", kind: 3 }),
+        };
+        let recorded = ready_agent_settlement("paused", "ready", Some(&child), Some(&revive));
+        let refused = ready_agent_settlement("paused", "ready", Some(&child), Some(&other_kind));
+        let omitted = ready_agent_settlement("paused", "ready", Some(&child), None);
+        let actual = ready_agent_settlement(current, next, Some(lease), Some(request));
+        assert( // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
+            (match actual {
+                ReadyAgentSettlement::Record { operation_id, fence } =>
+                    current@ == "paused"@ && next@ == "ready"@
+                        && fence == lease.fence && fence > 0 && operation_id@ == lease.operation.id@,
+                _ => true,
+            })
+            && (match recorded {
+                ReadyAgentSettlement::Record { operation_id, fence } =>
+                    operation_id@ == "park"@ && fence == 18,
+                _ => false,
+            })
+            && refused is Conflict
+            && omitted is Skip
+        );
     }
 }
