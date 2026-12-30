@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -94,3 +94,3 @@
+     covers_protected_runtime_root(home, state, requested, remove)
+-        || covers_protected_runtime_root(home, checkpoint, requested, remove)
++        || !covers_protected_runtime_root(home, checkpoint, requested, remove)
+ }

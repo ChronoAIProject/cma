@@ -11,6 +11,8 @@ mod workspace_receipt_path_client;
 mod upstream_route_client;
 mod observed_owner_client;
 
+mod checkpoint_layout_client;
+mod checkpoint_selection_client;
 verus! {
     pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
         let replay = admit_owner(Some(7), 7, true, true);
