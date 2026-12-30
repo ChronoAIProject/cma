@@ -31,3 +31,24 @@ fn runtime_environment_uses_exact_handle_version_and_generation() {
     assert_eq!(legacy.boot_id, None);
     assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
 }
+
+#[test]
+fn retained_runtime_equality_includes_boot_and_binding_time() {
+    use cma_sandbox_domain::runtime_binding::same_runtime_binding;
+    let old = RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(3),
+        bound_at: "first".into(),
+    };
+    assert!(same_runtime_binding(&old, &old.clone()));
+    let mut next = old.clone();
+    next.boot_id = Some("a".repeat(32));
+    assert!(old.same_environment(&next));
+    assert!(!same_runtime_binding(&old, &next));
+    next = old.clone();
+    next.bound_at = "second".into();
+    assert!(old.same_environment(&next));
+    assert!(!same_runtime_binding(&old, &next));
+}

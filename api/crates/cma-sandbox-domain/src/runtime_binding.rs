@@ -66,3 +66,18 @@ impl RuntimeBinding {
         })
     }
 }
+
+/// Compare the complete retained runtime binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures exact_runtime_binding_rule(left, right, equal)))]
+pub fn same_runtime_binding(left: &RuntimeBinding, right: &RuntimeBinding) -> bool {
+    let same_boot = match (&left.boot_id, &right.boot_id) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.as_str() == right.as_str(),
+        _ => false,
+    };
+    same_boot
+        && left.runtime_id.as_str() == right.runtime_id.as_str()
+        && left.runtime_version.as_str() == right.runtime_version.as_str()
+        && left.provision_generation == right.provision_generation
+        && left.bound_at.as_str() == right.bound_at.as_str()
+}
