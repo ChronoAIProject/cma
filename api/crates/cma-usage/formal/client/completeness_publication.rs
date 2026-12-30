@@ -114,7 +114,7 @@ fn check_allocated_retry_update(attempts: i64) {
     let measured = usage::allocated_retry_update(Basis::Measured, MinuteOutcome::Retry("gap"), attempts);
     let allocated = usage::allocated_retry_update(Basis::Allocated, MinuteOutcome::Retry("gap"), 0);
     let held = usage::allocated_retry_update(Basis::Allocated, MinuteOutcome::Held("gap"), attempts);
-    assert(measured is Leave && allocated matches RetryUpdate::Schedule(60) && held is Clear); // checks allocated_retry_update_rule as export_allocated_retry_update with check_allocated_retry_update in completeness_publication::completeness_retry_keeps_attempt_and_basis_rules
+    assert(measured is Leave && (allocated matches RetryUpdate::Schedule(60)) && held is Clear); // checks allocated_retry_update_rule as export_allocated_retry_update with check_allocated_retry_update in completeness_publication::completeness_retry_keeps_attempt_and_basis_rules
 }
 
 }
