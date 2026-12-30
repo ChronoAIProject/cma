@@ -4,9 +4,9 @@ use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{
-    expiry_millis, resolve_command_replay, valid_direct_subject, valid_message_text,
-    valid_send_key, AdminTarget, Audience, CommandIdentity, CommandOperation, CommandRecord,
-    CommandReplay,
+    expiry_millis, preview_audience, resolve_command_replay, valid_direct_subject,
+    valid_message_text, valid_send_key, AdminTarget, Audience, AudienceCount, CommandIdentity,
+    CommandOperation, CommandRecord, CommandReplay, ConfirmedPreview,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -107,6 +107,18 @@ pub struct AdminPreviewPublication {
     pub expires_at_millis: i64,
 }
 
+/// The fields read together from the retained administrator preview.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StoredAdminPreview<'a> {
+    pub id: &'a str,
+    pub administrator: &'a str,
+    pub target: &'a AdminAudience,
+    pub cutoff: i64,
+    pub recipients: i64,
+    pub expires_at_millis: i64,
+}
+
 /// Validate the target and choose the exact ten-minute observation window before any read.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_preview_plan_result(target, now, result)))]
 pub fn plan_admin_preview(
@@ -148,6 +160,41 @@ pub fn admin_preview_publication(
         stored_recipients: recipients as i64,
         expires_at_millis: plan.expires_at_millis,
     })
+}
+
+/// Admit the exact retained preview before the send re-counts its audience.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_admin_preview_result(administrator, preview_id, target, retained, now, result)))]
+pub fn confirm_retained_admin_preview<'a>(
+    administrator: &str,
+    preview_id: &str,
+    target: AdminTarget<'_>,
+    retained: Option<StoredAdminPreview<'a>>,
+    now: i64,
+) -> Result<ConfirmedPreview<'a>, SendError> {
+    let Some(row) = retained else {
+        return Err(SendError::Reconfirm);
+    };
+    if row.id != preview_id {
+        return Err(SendError::Reconfirm);
+    }
+    if row.recipients < 0 {
+        return Err(SendError::Corrupt);
+    }
+    let millis = row.expires_at_millis as i128;
+    let floor = if millis < 0 { millis - 999 } else { millis };
+    let preview = ConfirmedPreview {
+        administrator: row.administrator,
+        count: AudienceCount {
+            audience: row.target.at(row.cutoff),
+            recipients: row.recipients as u64,
+        },
+        expires_at: (floor / 1000) as i64,
+    };
+    if preview_audience(administrator, target, preview, now).is_some() {
+        Ok(preview)
+    } else {
+        Err(SendError::Reconfirm)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

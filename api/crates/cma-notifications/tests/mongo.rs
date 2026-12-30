@@ -140,10 +140,33 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         Err(SendError::Corrupt)
     );
     assert_eq!(
-        commands.find_one(preview_slot).await.unwrap(),
+        commands.find_one(preview_slot.clone()).await.unwrap(),
         Some(retained_preview)
     );
     authority.recipients.store(8, Ordering::SeqCst);
+    commands
+        .update_one(
+            preview_slot.clone(),
+            doc! { "$set": { "recipients": -1_i64 } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "message", &preview.id, &message, now + 600)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        store
+            .send_admin(&admin, "message", "superseded", &message, now)
+            .await,
+        Err(SendError::Reconfirm)
+    );
+    commands
+        .update_one(preview_slot, doc! { "$set": { "recipients": 8_i64 } })
+        .await
+        .unwrap();
     assert_eq!(
         store
             .send_admin(&unauthorized, "message", &preview.id, &message, now)

@@ -1,10 +1,103 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_preview_publication, admin_send_replay, assigned_position, notification_write_admission,
-    plan_admin_preview, send_continuation, send_error, valid_admin_message, AdminAudience,
-    AdminPreview, RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure,
+    admin_preview_publication, admin_send_replay, assigned_position,
+    confirm_retained_admin_preview, notification_write_admission, plan_admin_preview,
+    send_continuation, send_error, valid_admin_message, AdminAudience, AdminPreview,
+    RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure,
+    StoredAdminPreview,
 };
 use cma_notifications::store::notification_indexes;
+
+#[test]
+fn retained_admin_preview_checks_exact_id_and_signed_count() {
+    let target = AdminAudience::Broadcast;
+    let row = StoredAdminPreview {
+        id: "new",
+        administrator: "ada",
+        target: &target,
+        cutoff: 20,
+        recipients: 7,
+        expires_at_millis: 40_999,
+    };
+    assert_eq!(
+        confirm_retained_admin_preview("ada", "new", AdminTarget::Broadcast, Some(row), 39),
+        Ok(ConfirmedPreview {
+            administrator: "ada",
+            count: AudienceCount {
+                audience: Audience::Broadcast(20),
+                recipients: 7,
+            },
+            expires_at: 40,
+        })
+    );
+    let corrupt = StoredAdminPreview {
+        recipients: -1,
+        ..row
+    };
+    for (administrator, preview_id, requested, retained, now, error) in [
+        (
+            "ada",
+            "new",
+            AdminTarget::Broadcast,
+            None,
+            39,
+            SendError::Reconfirm,
+        ),
+        (
+            "ada",
+            "old",
+            AdminTarget::Broadcast,
+            Some(row),
+            39,
+            SendError::Reconfirm,
+        ),
+        (
+            "ben",
+            "new",
+            AdminTarget::Broadcast,
+            Some(row),
+            39,
+            SendError::Reconfirm,
+        ),
+        (
+            "ada",
+            "new",
+            AdminTarget::Direct("recipient"),
+            Some(row),
+            39,
+            SendError::Reconfirm,
+        ),
+        (
+            "ada",
+            "new",
+            AdminTarget::Broadcast,
+            Some(row),
+            40,
+            SendError::Reconfirm,
+        ),
+        (
+            "ada",
+            "new",
+            AdminTarget::Broadcast,
+            Some(corrupt),
+            40,
+            SendError::Corrupt,
+        ),
+        (
+            "ada",
+            "old",
+            AdminTarget::Broadcast,
+            Some(corrupt),
+            40,
+            SendError::Reconfirm,
+        ),
+    ] {
+        assert_eq!(
+            confirm_retained_admin_preview(administrator, preview_id, requested, retained, now),
+            Err(error)
+        );
+    }
+}
 
 #[test]
 fn admin_preview_limits_target_and_time_before_counting() {

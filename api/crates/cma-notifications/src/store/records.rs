@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     rules::{
         audience_storage_fields, preview_key_fields, retained_send, send_key_fields, Audience,
-        AudienceCount, CommandRecord, ConfirmedPreview,
+        CommandRecord,
     },
     service::{AdminAudience, NotificationLink},
 };
@@ -58,20 +58,6 @@ pub(super) fn preview_key(actor: &str) -> Document {
 pub(super) fn command_key(actor: &str, key: &str) -> Document {
     let (kind, actor, key) = send_key_fields(actor, key);
     doc! { "kind": kind, "actor": actor, "key": key }
-}
-
-impl PreviewRow {
-    // formal: core — Bind the observed count to the retained target and cutoff. | service::AdminAudience::at
-    pub(super) fn observation(&self, recipients: u64) -> ConfirmedPreview<'_> {
-        ConfirmedPreview {
-            administrator: &self.actor,
-            count: AudienceCount {
-                audience: self.target.at(self.cutoff),
-                recipients,
-            },
-            expires_at: self.expires_at.timestamp_millis().div_euclid(1000),
-        }
-    }
 }
 
 impl CommandRow {

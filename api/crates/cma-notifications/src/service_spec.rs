@@ -72,6 +72,38 @@ pub open spec fn admin_preview_publication_result(
     }
 }
 
+pub open spec fn retained_admin_preview_result(
+    administrator: &str, preview_id: &str, requested: AdminTarget<'_>,
+    retained: Option<StoredAdminPreview<'_>>, now: i64,
+    result: Result<ConfirmedPreview<'_>, SendError>,
+) -> bool {
+    let row = retained->Some_0;
+    let exact_id = retained is Some && row.id@ == preview_id@;
+    let matching_target = match (requested, row.target) {
+        (AdminTarget::Direct(requested), AdminAudience::Direct(stored)) => requested@ == stored@,
+        (AdminTarget::Broadcast, AdminAudience::Broadcast) => true,
+        _ => false,
+    };
+    let corrupt = exact_id && row.recipients < 0;
+    let usable = retained is Some && row.recipients >= 0 && matching_target
+        && row.administrator@ == administrator@
+        && (now as int + 1) * 1000 <= row.expires_at_millis as int;
+    let eligible = exact_id && usable;
+    match result {
+        Ok(preview) => {
+            let reported = preview.expires_at as int * 1000;
+            &&& eligible
+            &&& preview.administrator@ == row.administrator@
+            &&& admin_audience_result(row.target, row.cutoff, preview.count.audience)
+            &&& preview.count.recipients as int == row.recipients as int
+            &&& reported <= row.expires_at_millis as int < reported + 1000
+        },
+        Err(SendError::Corrupt) => corrupt,
+        Err(SendError::Reconfirm) => !corrupt && !eligible,
+        Err(_) => false,
+    }
+}
+
 pub open spec fn store_failure_result<DriverError>(
     failure: StoreFailure<DriverError>,
     result: SendError,

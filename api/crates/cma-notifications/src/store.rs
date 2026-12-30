@@ -9,7 +9,6 @@ use cma_kit_mongo::{
     transactions::{
         commit_with, is_confirmed_body_retry, CommitFailure, CommitOperation, CommitResolution,
     },
-    unsigned,
 };
 use cma_types::{Caller, Capability, SubjectId};
 use mongodb::{
@@ -21,12 +20,12 @@ use uuid::Uuid;
 
 use crate::{
     rules::{
-        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, preview_audience,
-        AdminSend, Audience, AudienceCount, MAX_ITEMS_PER_AUDIENCE,
+        expiry_millis, has_send_capacity, notification_schema, plan_admin_send, AdminSend,
+        Audience, AudienceCount, MAX_ITEMS_PER_AUDIENCE,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, RecipientStanding, SendContinuation,
-        SendError, SendObservation,
+        SendError, SendObservation, StoredAdminPreview,
     },
 };
 
@@ -266,14 +265,24 @@ impl MongoNotifications {
             .previews
             .find_one(doc! { "_id": preview_key(actor), "id": request.preview })
             .session(&mut *session)
-            .await?
-            .ok_or(SendError::Reconfirm)?;
-        let confirmed_count = unsigned(preview.recipients, "preview recipient count")
-            .map_err(|_| SendError::Corrupt)?;
-        let confirmation = preview.observation(confirmed_count);
+            .await?;
         let target = request.message.target.target();
-        let audience = preview_audience(actor, target, confirmation, request.now)
-            .ok_or(SendError::Reconfirm)?;
+        let retained_preview = preview.as_ref().map(|row| StoredAdminPreview {
+            id: &row.id,
+            administrator: &row.actor,
+            target: &row.target,
+            cutoff: row.cutoff,
+            recipients: row.recipients,
+            expires_at_millis: row.expires_at.timestamp_millis(),
+        });
+        let confirmation = service::confirm_retained_admin_preview(
+            actor,
+            request.preview,
+            target,
+            retained_preview,
+            request.now,
+        )?;
+        let audience = confirmation.count.audience;
         if let Audience::Direct(recipient) = audience {
             service::notification_write_admission(
                 self.authority

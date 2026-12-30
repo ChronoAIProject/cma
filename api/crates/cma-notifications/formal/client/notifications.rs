@@ -1,13 +1,32 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_preview_publication, admin_send_replay, assigned_position, notification_write_admission,
-    plan_admin_preview, send_continuation, send_error, valid_admin_message, AdminAudience,
-    AdminPreviewPlan, RecipientStanding, SendContinuation, SendError,
-    SendObservation, StoreFailure,
+    admin_preview_publication, admin_send_replay, assigned_position, confirm_retained_admin_preview,
+    notification_write_admission, plan_admin_preview, send_continuation, send_error,
+    valid_admin_message, AdminAudience, AdminPreviewPlan, RecipientStanding, SendContinuation,
+    SendError, SendObservation, StoreFailure, StoredAdminPreview,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_retained_admin_preview() {
+    proof { reveal_strlit("ada"); reveal_strlit("ben"); reveal_strlit("new"); reveal_strlit("old"); }
+    let target = AdminAudience::Broadcast;
+    let row = StoredAdminPreview { id: "new", administrator: "ada", target: &target, cutoff: 20,
+        recipients: 7, expires_at_millis: 40_999 };
+    let accepted = confirm_retained_admin_preview("ada", "new", AdminTarget::Broadcast, Some(row), 39);
+    let old_id = confirm_retained_admin_preview("ada", "old", AdminTarget::Broadcast, Some(row), 39);
+    let other = confirm_retained_admin_preview("ben", "new", AdminTarget::Broadcast, Some(row), 39);
+    let expired = confirm_retained_admin_preview("ada", "new", AdminTarget::Broadcast, Some(row), 40);
+    let corrupt_row = StoredAdminPreview { recipients: -1, ..row };
+    let corrupt = confirm_retained_admin_preview("ada", "new", AdminTarget::Broadcast, Some(corrupt_row), 40);
+    let old_corrupt = confirm_retained_admin_preview("ada", "old", AdminTarget::Broadcast, Some(corrupt_row), 40);
+    let ghost expected = ConfirmedPreview { administrator: "ada",
+        count: AudienceCount { audience: Audience::Broadcast(20), recipients: 7 }, expires_at: 40 };
+    let ghost refused = old_id == Err(SendError::Reconfirm) && other == Err(SendError::Reconfirm)
+        && expired == Err(SendError::Reconfirm) && old_corrupt == Err(SendError::Reconfirm);
+    assert(accepted == Ok(expected) && refused && corrupt == Err(SendError::Corrupt)); // checks retained_admin_preview_result with notifications::check_retained_admin_preview in retained_admin_preview_checks_exact_id_and_signed_count
+}
 
 pub fn check_admin_preview_plan() {
     let broadcast = AdminAudience::Broadcast;
