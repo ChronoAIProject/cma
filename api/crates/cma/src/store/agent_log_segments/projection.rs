@@ -22,18 +22,7 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::store) struct Projection {
-    #[serde(rename = "_id")]
-    pub agent_id: String,
-    pub format_version: i64,
-    pub incarnation: String,
-    pub evidence_generation: String,
-    pub through_seq: i64,
-    pub head_revision: i64,
-    pub record: AgentLogProjectionState,
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_projection::Projection;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,25 +141,13 @@ pub(super) fn validate_projection(
     agent: &Agent,
     head: &Head,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
-    let projection: Projection = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
+    let projection = Projection::read(row)?;
     if projection.agent_id == head.agent_id && projection.incarnation == head.incarnation {
         super::telemetry::lag("projection", projection.through_seq, head.last_seq);
     }
-    if projection.format_version != 1
-        || projection.agent_id != head.agent_id
-        || projection.incarnation != head.incarnation
-        || projection.evidence_generation != head.evidence_generation
-        || projection.through_seq != head.last_seq
-        || projection.head_revision != head.revision
-        || u64::try_from(head.last_seq).ok() != Some(projection.record.through_seq)
-    {
-        return Err(corrupt().into());
-    }
     projection
-        .record
-        .validate_aggregate(agent)
-        .map_err(SandboxStoreError::Corrupt)?;
-    Ok(projection.record)
+        .into_validated_state(agent, head)
+        .map_err(Into::into)
 }
 
 pub(in crate::store) async fn evidence(
