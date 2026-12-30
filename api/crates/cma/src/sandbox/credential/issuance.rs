@@ -244,14 +244,10 @@ impl ManagedSandboxCredentials {
                         "credential obligation changed owner".into(),
                     ));
                 }
-                IssuanceResume::Observe => {
-                    #[cfg(test)]
-                    {
-                        return self.observe_unknown(sandbox, intent, now).await;
-                    }
-                    #[allow(unreachable_code)]
-                    return Err(CredentialError::Uncertain);
-                }
+                #[cfg(test)]
+                IssuanceResume::Observe => return self.observe_unknown(sandbox, intent, now).await,
+                #[cfg(not(test))]
+                IssuanceResume::Observe => return Err(CredentialError::Uncertain),
                 IssuanceResume::Uncertain => return Err(CredentialError::Uncertain),
                 IssuanceResume::Replay => {
                     let material = custody
