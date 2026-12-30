@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -66,3 +66,4 @@
+         SettingsStoreFailure::Unavailable(detail) =>
+-            (match failure { SettingsReadFailure::RuntimeUnavailable(input) => detail@ == input@, _ => false }),
++            ((match failure { SettingsReadFailure::RuntimeUnavailable(input) => detail@ == input@, _ => false }))
++                || ((match failure { SettingsReadFailure::Other(input) => detail@ == input@, _ => false })),
+         SettingsStoreFailure::Malformed(detail) =>

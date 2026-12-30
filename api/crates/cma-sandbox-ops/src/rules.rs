@@ -393,6 +393,27 @@ pub fn history_digest_valid(digest: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsReadFailure {
+    RuntimeUnavailable(String),
+    Other(String),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsStoreFailure {
+    Unavailable(String),
+    Malformed(String),
+}
+
+// Rule — Only runtime unavailability is retryable. Preserve the original detail in either result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_settings_error_rule(failure, result)))]
+pub fn policy_settings_error(failure: SettingsReadFailure) -> SettingsStoreFailure {
+    match failure {
+        SettingsReadFailure::RuntimeUnavailable(detail) => SettingsStoreFailure::Unavailable(detail),
+        SettingsReadFailure::Other(detail) => SettingsStoreFailure::Malformed(detail),
+    }
+}
+
 // Rule — A reusable proof has unconsumed capacity, is fresh, and covers the requested Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proof_current_rule(remaining, fresh, exact, sandbox, result)))]
 pub fn proof_current(remaining: usize, fresh: bool, exact: Option<&str>, sandbox: &str) -> bool {
@@ -481,6 +502,53 @@ pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
         start += 1;
     }
     false
+}
+
+// Rule — A protected response contains the exact nonempty bearer or proxy value as contiguous bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures protected_model_payload_rule(payload, bearer, proxy, result)))]
+pub fn protected_model_payload(payload: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    contains_bytes(payload, bearer)
+        || match proxy {
+            Some(secret) => contains_bytes(payload, secret),
+            None => false,
+        }
+}
+
+/// Admit a serialized suggestion request at most 20 KiB only when it contains neither configured value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_request_body_rule(body, bearer, proxy, result)))]
+pub fn suggestion_request_body_allowed(body: &[u8], bearer: &[u8], proxy: Option<&[u8]>) -> bool {
+    body.len() <= 20 * 1024 && !protected_model_payload(body, bearer, proxy)
+}
+
+// Rule — Header names and values both undergo the same bearer and proxy check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures protected_model_headers_rule(headers, bearer, proxy, result)))]
+pub fn protected_model_headers(
+    headers: &[(&[u8], &[u8])],
+    bearer: &[u8],
+    proxy: Option<&[u8]>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= headers.len(),
+            forall|i: int| 0 <= i < index ==> !protected_header(#[trigger] headers@[i], bearer, proxy),
+        decreases headers.len() - index,
+    ))]
+    while index < headers.len() {
+        let (name, value) = headers[index];
+        if protected_model_payload(name, bearer, proxy) || protected_model_payload(value, bearer, proxy) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// HTTP 200 is StatusCode::OK in http 1.5.0, src/status.rs:342.
+// Rule — Only the exact HTTP 200 response is eligible for model output.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_model_success_rule(status, result)))]
+pub fn exact_model_success(status: u16) -> bool {
+    status == 200
 }
 
 // Rule — Confirm an exact candidate offset after the caller has compared all bytes in its window.
@@ -759,6 +827,16 @@ pub struct StartupPhaseDurations {
     pub open_runtime_ms: Option<u64>,
 }
 
+// Rule — Record the low 64 bits of the total millisecond sample and keep each recorded subphase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures finish_startup_phases_rule(before, elapsed, result)))]
+pub fn finish_startup_phases(
+    mut before: StartupPhaseDurations,
+    elapsed: u128,
+) -> StartupPhaseDurations {
+    before.open_conversation_ms = Some((elapsed % (u64::MAX as u128 + 1)) as u64);
+    before
+}
+
 // Rule — Store the new duration only in the named phase and preserve every other admitted duration.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_phase_rule(before, phase, elapsed, result)))]
 pub fn record_startup_phase(
@@ -876,6 +954,49 @@ pub fn retained_binding_source(suspended: bool, current: bool) -> RetainedBindin
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedRequestRoute {
+    Rendered,
+    Scoped,
+    Historical(u64),
+    InvalidCredential,
+    Foreign,
+}
+
+// Rule — Only an exact suspended binding with a positive current generation needs credential validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_credential_validation_rule(source, generation, result)))]
+pub fn retained_credential_validation_needed(
+    source: RetainedBindingSource,
+    generation: Option<u64>,
+) -> bool {
+    matches!(source, RetainedBindingSource::Suspended) && retained_generation(generation).is_some()
+}
+
+// Rule — Current uses rendered reaches, foreign refuses, and suspended needs positive validated custody before choosing the reaches source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_request_route_rule(source, generation, validation, has_scope, result)))]
+pub fn retained_request_route(
+    source: RetainedBindingSource,
+    generation: Option<u64>,
+    validation: Option<bool>,
+    has_scope: bool,
+) -> RetainedRequestRoute {
+    match source {
+        RetainedBindingSource::Current => RetainedRequestRoute::Rendered,
+        RetainedBindingSource::Refused => RetainedRequestRoute::Foreign,
+        RetainedBindingSource::Suspended => match retained_generation(generation) {
+            Some(generation) if validation == Some(true) => {
+                if has_scope {
+                    RetainedRequestRoute::Scoped
+                } else {
+                    RetainedRequestRoute::Historical(generation)
+                }
+            }
+            _ => RetainedRequestRoute::InvalidCredential,
+        },
+    }
+}
+
 // Rule — A retained grant belongs to the old suspended credential only if its generation floor strictly precedes the current credential generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_grant_rule(floor, generation, result)))]
 pub fn retained_grant(floor: u64, generation: u64) -> bool {
@@ -888,6 +1009,181 @@ pub enum ObservedGeneration {
     ForeignSandbox,
     InvalidGeneration,
     Exact(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryInspectionField<'a> {
+    Text(&'a str),
+    Counter(u64),
+    Flag(bool),
+    Absent,
+}
+
+// Rule — Recovery uses observations of the same exact authority before and after the history read. Every projected field must match in type, position, and value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unchanged_recovery_inspection_rule(before, after, result)))]
+pub fn unchanged_recovery_inspection(
+    before: &[RecoveryInspectionField<'_>],
+    after: &[RecoveryInspectionField<'_>],
+) -> bool {
+    if before.len() != after.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= before.len(),
+            before.len() == after.len(),
+            forall|i: int| 0 <= i < index ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i]),
+        decreases before.len() - index,
+    ))]
+    while index < before.len() {
+        use RecoveryInspectionField::*;
+        let equal = match (&before[index], &after[index]) {
+            (Text(a), Text(b)) => *a == *b,
+            (Counter(a), Counter(b)) => *a == *b,
+            (Flag(a), Flag(b)) => *a == *b,
+            (Absent, Absent) => true,
+            _ => false,
+        };
+        if !equal {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Select the positions of all live Agents in input order for retained history inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_live_agents_rule(live, result)))]
+pub fn retained_live_agents(live: &[bool]) -> Vec<usize> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= live.len(),
+            selected@ == live_recovery_positions(live@.take(index as int)),
+        decreases live.len() - index,
+    ))]
+    while index < live.len() {
+        if live[index] {
+            selected.push(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = live@.take(index as int + 1);
+            assert(prefix.drop_last() =~= live@.take(index as int));
+            assert(prefix.last() == live@[index as int]);
+            reveal_with_fuel(live_recovery_positions, 2);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(live@.take(index as int) =~= live@);
+    }
+    selected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RuntimeBindingEvidence<'a> {
+    pub boot: Option<&'a str>,
+    pub handle: &'a str,
+    pub version: &'a str,
+    pub generation: Option<u64>,
+    pub bound_at: &'a str,
+}
+
+// Rule — Override only an explicitly selected image, with the exact version in the retained binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_request_image_rule(selected, retained, result)))]
+pub fn retained_request_image<'a>(selected: Option<&str>, retained: &'a str) -> Option<&'a str> {
+    if selected.is_some() {
+        Some(retained)
+    } else {
+        None
+    }
+}
+
+// Rule — A newer provider source generation is usable only for the actual suspended binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_recovery_source_generation_rule(source, requested, suspended, result)))]
+pub fn exact_recovery_source_generation(
+    source: u64,
+    requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>,
+) -> Option<u64> {
+    if retained_binding_exact(suspended, Some(requested)) {
+        Some(source)
+    } else {
+        None
+    }
+}
+
+// Rule — An absent update target leaves the retained image unchanged. A present target must equal the binding version exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_recovery_image_rule(target, retained, result)))]
+pub fn reserved_recovery_image_matches(target: Option<&str>, retained: &str) -> bool {
+    target.is_none() || target == Some(retained)
+}
+
+// Rule — Every returned recovery history must carry a canonical 64-byte lowercase hexadecimal digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_history_digests_rule(digests, result)))]
+pub fn recovery_history_digests(digests: &[&[u8]]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= digests.len(),
+            forall|i: int| 0 <= i < index ==> history_digest_rule(#[trigger] digests@[i], true),
+        decreases digests.len() - index,
+    ))]
+    while index < digests.len() {
+        if !history_digest_valid(digests[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Provider plan evidence must retain the exact computed digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_plan_digest_rule(computed, reported, result)))]
+pub fn recovery_plan_digest(computed: &str, reported: &str) -> bool {
+    computed == reported
+}
+
+// Rule — Only the reopening path may publish a reusable retained recovery proof.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_proof_publication_rule(reopening, result)))]
+pub fn retained_proof_publication(reopening: bool) -> bool {
+    reopening
+}
+
+// Rule — Compare the whole runtime binding, including the recorded boot and binding time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_binding_exact_rule(left, right, result)))]
+pub fn retained_binding_exact(
+    left: Option<RuntimeBindingEvidence<'_>>,
+    right: Option<RuntimeBindingEvidence<'_>>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.boot == b.boot
+                && a.handle == b.handle
+                && a.version == b.version
+                && a.generation == b.generation
+                && a.bound_at == b.bound_at
+        }
+        _ => false,
+    }
+}
+
+// Rule — Qualify the exact suspended binding first, otherwise the exact current binding, or refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_retained_binding_source_rule(requested, suspended, current, result)))]
+pub fn exact_retained_binding_source(
+    requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>,
+    current: Option<RuntimeBindingEvidence<'_>>,
+) -> RetainedBindingSource {
+    let suspended = retained_binding_exact(suspended, Some(requested));
+    let current = !suspended && retained_binding_exact(current, Some(requested));
+    retained_binding_source(suspended, current)
 }
 
 // Rule — An observed generation can supplement a legacy binding only for the exact Sandbox with a positive generation; foreign identity is refused first.
@@ -1003,6 +1299,42 @@ pub fn byte_prefix(message: &[u8], prefix: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InspectionGeneration {
+    Recorded(u64),
+    Discover { no_list: bool },
+}
+
+// Rule — Use the recorded generation as-is. A missing generation on a native handle permits only a named observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_generation_rule(recorded, handle, result)))]
+pub fn inspection_generation(recorded: Option<u64>, handle: &[u8]) -> InspectionGeneration {
+    match recorded {
+        Some(generation) => InspectionGeneration::Recorded(generation),
+        None => InspectionGeneration::Discover {
+            no_list: byte_prefix(handle, b"agent-sandbox:"),
+        },
+    }
+}
+
+// Rule — Select the earliest observation with the exact requested handle, if present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_observed_handle_rule(handles, requested, result)))]
+pub fn first_observed_handle(handles: &[&str], requested: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= handles.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] handles@[i]@ != requested@,
+        decreases handles.len() - index,
+    ))]
+    while index < handles.len() {
+        if handles[index] == requested {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 // Rule — Reinspect after revocation, a cache miss, or a mutation identity refusal; all other Open results retain their original outcome.

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1027,3 +1027,3 @@
+     match recorded {
+-        Some(generation) => InspectionGeneration::Recorded(generation),
++        Some(generation) => InspectionGeneration::Recorded(generation.max(1)),
+         None => InspectionGeneration::Discover {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1001,3 +1001,3 @@
+     let current = !suspended && retained_binding_exact(current, Some(requested));
+-    retained_binding_source(suspended, current)
++    retained_binding_source(false, suspended || current)
+ }

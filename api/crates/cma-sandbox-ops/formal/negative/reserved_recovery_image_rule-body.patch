@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1019,3 +1019,3 @@
+ pub fn reserved_recovery_image_matches(target: Option<&str>, retained: &str) -> bool {
+-    target.is_none() || target == Some(retained)
++    target.is_none() || target == Some(retained) || !retained.is_empty()
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -986,3 +986,2 @@
+                 && a.generation == b.generation
+-                && a.bound_at == b.bound_at
+         }

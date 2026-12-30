@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -185,3 +185,3 @@
+ pub open spec fn title_request_model_rule(requested: &str, deployed: &str, result: bool) -> bool {
+-    result == (requested@.len() > 0 && requested@ == deployed@)
++    result == (requested@.len() > 0 && requested@ == deployed@) || requested@ != deployed@
+ }

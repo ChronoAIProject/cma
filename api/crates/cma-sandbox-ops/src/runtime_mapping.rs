@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use layer2_core::profiles::{ModelAccess, PermissionLevel, SandboxProfileSnapshot, ThinkingEffort};
-use layer2_core::sandbox::{Agent, Sandbox, Worktree};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialSource, Worktree};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
@@ -9,6 +9,7 @@ use layer3_adapter::{
 
 use crate::review_rules::{self, Capabilities, Capability, Effort, LaunchPermission};
 use crate::rules::{retained_journal_policy, retained_pool_image};
+use crate::runtime_mapping_rules::{self as mapping, CredentialSource, ImageSource};
 
 // formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
 pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) -> RuntimeOptions {
@@ -96,12 +97,12 @@ pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabil
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy credential, pool request, home attachment and profile projection and BTreeMap effects; retained image and journal policy selection use the proved rules | retained_pool_image_rule
+// formal: core — Legacy Sandbox, adapter attachment, and BSON-free environment projections delegate image, endpoint, reaches, and journal selection to the proved rules. | runtime_mapping_rules::image_source
 pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()
         .map_err(|error| layer3_adapter::AdapterError::Rejected(error.to_string()))?;
-    let (bound_reaches, machine_included, pool_image) = review_rules::sandbox_spec_choices(
+    let (bound_reaches, machine_included, _) = review_rules::sandbox_spec_choices(
         sandbox.runtime.is_some(),
         sandbox.trigger_machine_image().is_some(),
         custom_image.is_some(),
@@ -114,14 +115,15 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
         sandbox.credential.effective_reaches()
     };
     let mut spec = environment_spec(&sandbox.id, &sandbox.profile, &reaches, deployment_id);
-    if let layer2_core::sandbox::SandboxCredentialSource::Binding { tool_endpoint, .. } =
-        &sandbox.credential.source
-    {
-        spec.tool_proxy_url = tool_endpoint.clone();
-    }
-    // The saved profile remains immutable. A queued migration retains the old
-    // image; only its validated successor binding can select the admitted target.
-    spec.runtime_image = custom_image.map(str::to_owned);
+    let source = match &sandbox.credential.source {
+        SandboxCredentialSource::Managed => CredentialSource::Managed,
+        SandboxCredentialSource::ManagedConnection { .. } => CredentialSource::ManagedConnection,
+        SandboxCredentialSource::Provided { .. } => CredentialSource::Provided,
+        SandboxCredentialSource::Binding { tool_endpoint, .. } => {
+            CredentialSource::Binding(tool_endpoint.as_deref())
+        }
+    };
+    spec.tool_proxy_url = mapping::tool_endpoint(source).map(str::to_owned);
     if machine_included {
         spec.environment
             .insert("CMA_MACHINE_INCLUDED".into(), "1".into());
@@ -145,33 +147,32 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
             spec.retained_journal_recovery = Some(enabled);
         }
     }
-    if pool_image {
-        spec.runtime_image = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| {
-                home.native_pool
-                    .as_ref()
-                    .map(|pool| &pool.request)
-                    .or_else(|| home.retained_native_claim().map(|claim| &claim.request))
-            })
-            .map(|request| {
-                // Original pool authority stays immutable; the current binding
-                // records the actual image after an admitted software update.
-                retained_pool_image(
-                    &request.pool.spec.image.uri,
-                    sandbox
-                        .retained_runtime_binding()
-                        .map(|binding| binding.runtime_version.as_str()),
-                )
-                .to_owned()
-            });
-    }
+    let home = sandbox.lifecycle.home.as_deref();
+    let native_image = home
+        .and_then(|home| home.native_pool.as_deref())
+        .map(|pool| pool.request.pool.spec.image.uri.as_str());
+    let pool_image = |image| {
+        retained_pool_image(
+            image,
+            sandbox
+                .retained_runtime_binding()
+                .map(|binding| binding.runtime_version.as_str()),
+        )
+        .to_owned()
+    };
+    // The immutable pool or retained claim provides the fallback. Only a
+    // pool-backed runtime can use an updated image from its retained binding.
+    spec.runtime_image = match mapping::image_source(custom_image, native_image) {
+        ImageSource::Custom(image) => Some(image.to_owned()),
+        ImageSource::NativePool(image) => Some(pool_image(image)),
+        ImageSource::RetainedClaim => home
+            .and_then(|home| home.retained_native_claim())
+            .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
+    };
     Ok(spec)
 }
 
-// formal: blocked — Legacy profile and credential projection, BTreeMap and adapter path strings | fresh_open_rule
+// formal: blocked — Legacy Profile and adapter SandboxSpec construction and BTreeMap collection use own_credentials for the exact projected ModelAccess variant | runtime_mapping::environment_uses_the_profile_credential_mode
 pub fn environment_spec(
     id: &layer2_core::SandboxId,
     profile: &SandboxProfileSnapshot,
@@ -192,7 +193,10 @@ pub fn environment_spec(
             .map(|variable| (variable.name.clone(), variable.value.clone()))
             .collect::<BTreeMap<_, _>>(),
         reaches: reaches.iter().map(ToString::to_string).collect(),
-        own_credential: profile.content.model_access == ModelAccess::OwnCredentials,
+        own_credential: mapping::own_credentials(match profile.content.model_access {
+            ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
+            ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
+        }),
         created_by: Some(deployment_id.into()),
         ..SandboxSpec::default()
     }

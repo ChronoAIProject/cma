@@ -120,6 +120,7 @@ async fn exact_observation_never_falls_back_to_fleet_listing() {
         (Reply::Exact, true, "one", &["port", "observe"][..]),
         (Reply::Absent, true, "empty", &["port", "observe"][..]),
         (Reply::Foreign, true, "rejected", &["port", "observe"][..]),
+        (Reply::Foreign, false, "rejected", &["port", "observe"][..]),
         (
             Reply::Unavailable,
             false,
