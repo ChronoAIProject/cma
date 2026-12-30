@@ -141,4 +141,20 @@ pub fn check_loss_label_rule(kind: LossKind) {
     let error = loss_label(LossKind::Error);
     assert(error@ == "error"@);
 }
+pub fn check_hold_contribution_rule(refers: bool, owned: bool, eligible: bool) {
+    let result = hold_contribution(refers, owned, eligible);
+    assert(result is Matching ==> refers && owned && eligible);
+    let own = hold_contribution(true, true, true);
+    assert(own is Matching);
+    let foreign = hold_contribution(true, false, true);
+    assert(foreign is Reject); // checks hold_contribution_rule with retry_review::check_hold_contribution_rule in retry_review::hold_contribution_rule
+}
+pub fn check_terminated_diagnostic_rule(panic: bool) {
+    let result = terminated_diagnostic(panic);
+    assert(result.0 == panic);
+    let panic = terminated_diagnostic(true);
+    assert(panic == (true, true)); // checks terminated_diagnostic_rule with retry_review::check_terminated_diagnostic_rule in retry_review::terminated_diagnostic_rule
+    let cancelled = terminated_diagnostic(false);
+    assert(cancelled == (false, false));
+}
 }

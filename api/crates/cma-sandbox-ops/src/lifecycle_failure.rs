@@ -287,14 +287,15 @@ impl LifecycleAttempt {
 
     // formal: blocked — Select closed cancellation or panic diagnostic with fixed suppressed detail | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
     pub fn terminated(&self, panic: bool) -> FailureObservation {
+        let (panicked, suppressed) = retry_rules::terminated_diagnostic(panic);
         self.observe(
             Origin::Unspecified,
-            if panic {
+            if panicked {
                 CauseClass::TaskPanicked
             } else {
                 CauseClass::TaskCancelled
             },
-            if panic {
+            if suppressed {
                 DetailCode::Suppressed
             } else {
                 DetailCode::NotApplicable

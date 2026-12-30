@@ -111,4 +111,14 @@ pub open spec fn loss_label_rule(kind: LossKind, result: &str) -> bool {
         || (kind is NotEligible && result@ == "not_eligible"@)
         || (kind is Error && result@ == "error"@)
 }
+pub open spec fn hold_contribution_rule(refers_to_target: bool, owned: bool, eligible: bool, result: HoldContribution) -> bool {
+    match result {
+        HoldContribution::Unrelated => !refers_to_target,
+        HoldContribution::Matching => refers_to_target && owned && eligible,
+        HoldContribution::Reject => refers_to_target && (!owned || !eligible),
+    }
+}
+pub open spec fn terminated_diagnostic_rule(panic: bool, result: (bool,bool)) -> bool {
+    if panic { result == (true, true) } else { result == (false, false) }
+}
 }

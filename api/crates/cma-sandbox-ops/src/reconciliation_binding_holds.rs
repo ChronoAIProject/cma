@@ -288,15 +288,16 @@ impl BindingHolds {
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
     fn only_own_hold_matching(&self, id: &SandboxId, pred: impl Fn(&Hold) -> bool) -> bool {
         let holds = self.holds.lock().unwrap();
+        use crate::retry_rules::{hold_contribution, HoldContribution};
         let mut matched = false;
         for (held_id, hold) in holds.iter() {
-            if !hold.resources.ids.contains(id.as_str()) {
-                continue;
-            }
-            if held_id == id && pred(hold) {
-                matched = true;
-            } else {
-                return false;
+            let refers = hold.resources.ids.contains(id.as_str());
+            let owned = held_id == id;
+            let eligible = refers && owned && pred(hold);
+            match hold_contribution(refers, owned, eligible) {
+                HoldContribution::Unrelated => {}
+                HoldContribution::Matching => matched = true,
+                HoldContribution::Reject => return false,
             }
         }
         matched

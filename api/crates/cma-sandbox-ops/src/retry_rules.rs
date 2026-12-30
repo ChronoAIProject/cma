@@ -244,3 +244,30 @@ pub fn loss_label(kind: LossKind) -> &'static str {
         LossKind::Error => "error",
     }
 }
+
+/// How one retained hold contributes to exclusive ownership.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HoldContribution {
+    Unrelated,
+    Matching,
+    Reject,
+}
+
+// Rule — A foreign or ineligible hold referring to the target defeats exclusive own custody. Unrelated holds do not participate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hold_contribution_rule(refers_to_target, owned, eligible, result)))]
+pub fn hold_contribution(refers_to_target: bool, owned: bool, eligible: bool) -> HoldContribution {
+    if !refers_to_target {
+        HoldContribution::Unrelated
+    } else if owned && eligible {
+        HoldContribution::Matching
+    } else {
+        HoldContribution::Reject
+    }
+}
+
+// Rule — A panic records the panic cause and suppresses detail, while cancellation has no detail to report.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminated_diagnostic_rule(panic, result)))]
+pub fn terminated_diagnostic(panic: bool) -> (bool, bool) {
+    (panic, panic)
+}

@@ -205,3 +205,37 @@ fn loss_label_rule() {
     );
     assert_eq!(loss_label(LossKind::Error), "error");
 }
+
+#[test]
+fn hold_contribution_rule() {
+    assert_eq!(
+        hold_contribution(true, true, true),
+        HoldContribution::Matching
+    );
+    assert_eq!(
+        hold_contribution(true, false, true),
+        HoldContribution::Reject
+    );
+    assert_eq!(
+        hold_contribution(true, true, false),
+        HoldContribution::Reject
+    );
+    assert_eq!(
+        hold_contribution(false, false, false),
+        HoldContribution::Unrelated
+    );
+}
+
+#[test]
+fn terminated_diagnostic_rule() {
+    use cma_sandbox_ops::lifecycle_failure::CauseClass;
+    let attempt = LifecycleAttempt::new(Phase::Execution, None);
+    let panic = attempt.terminated(true);
+    assert_eq!(panic.cause_class, CauseClass::TaskPanicked);
+    assert_eq!(panic.detail_code, DetailCode::Suppressed);
+    assert!(panic.detail_suppressed);
+    let cancelled = attempt.terminated(false);
+    assert_eq!(cancelled.cause_class, CauseClass::TaskCancelled);
+    assert_eq!(cancelled.detail_code, DetailCode::NotApplicable);
+    assert!(!cancelled.detail_suppressed);
+}
