@@ -1,6 +1,6 @@
 --- a/src/service.rs
 +++ b/src/service.rs
-@@ -98,3 +98,3 @@
+@@ -99,3 +99,3 @@
          match recipient {
 -            Some(subject) if kind == "direct" => Some(Self::Direct(subject)),
 +            Some(subject) => Some(Self::Direct(subject)),

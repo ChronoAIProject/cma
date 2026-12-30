@@ -82,6 +82,7 @@ pub enum SendError {
     Corrupt,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl AdminAudience {
     /// Identify the exact kind and recipient to write.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures encode_admin_audience_result(self, result)))]
