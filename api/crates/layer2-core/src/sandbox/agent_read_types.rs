@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, SandboxId, WorkspaceId};
+use crate::ids::AgentId;
 
-use super::{Agent, AgentStatus, Sandbox, Workspace, Worktree};
+use super::{Agent, Sandbox, Workspace, Worktree};
 
 pub use cma_sandbox_domain::agent_read_records::{
     AgentListQuery, AgentResourceReading, AgentTranscriptMessage, AgentTranscriptRole,

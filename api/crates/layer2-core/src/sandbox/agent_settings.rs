@@ -1,6 +1,5 @@
 //! Owner-selected conversation settings, separate from immutable profile material.
 
-use crate::profiles::{PermissionLevel, ThinkingEffort};
 use crate::{now_rfc3339, AgentId, Caller, RuntimeCapability};
 
 use super::agent_operation_dispatch::{

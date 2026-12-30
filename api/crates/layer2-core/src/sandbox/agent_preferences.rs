@@ -1,6 +1,6 @@
 //! Mutable owner presentation and instruction preferences. Creation remains immutable.
 
-use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService, SandboxModelError};
+use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService};
 use crate::{now_rfc3339, AgentId, Caller};
 
 /// Product-owned managed guidance can be kept separate from the editable owner
