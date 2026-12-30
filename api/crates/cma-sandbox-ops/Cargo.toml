@@ -387,6 +387,7 @@ items = [
     "rules::RuntimeBindingEvidence::generation",
     "rules::RuntimeBindingEvidence::bound_at",
     "rules::retained_binding_source",
+    "rules::retained_live_agents",
     "rules::unchanged_recovery_inspection",
     "rules::RecoveryInspectionField",
     "rules::RecoveryInspectionField::Text",

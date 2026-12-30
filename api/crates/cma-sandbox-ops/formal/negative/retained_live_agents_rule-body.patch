@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1037,3 +1037,3 @@
+     }
+-    selected
++    Vec::new()
+ }

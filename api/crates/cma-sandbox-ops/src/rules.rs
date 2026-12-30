@@ -1004,6 +1004,40 @@ pub fn unchanged_recovery_inspection(
     true
 }
 
+// Rule — Select the positions of all live Agents in input order for retained history inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_live_agents_rule(statuses, result)))]
+pub fn retained_live_agents(statuses: &[&str]) -> Vec<usize> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= statuses.len(),
+            selected@ == live_recovery_positions(statuses@.take(index as int)),
+        decreases statuses.len() - index,
+    ))]
+    while index < statuses.len() {
+        let status = statuses[index];
+        if status == "starting" || status == "ready" || status == "working"
+            || status == "waiting_approval" || status == "paused"
+        {
+            selected.push(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = statuses@.take(index as int + 1);
+            assert(prefix.drop_last() =~= statuses@.take(index as int));
+            assert(prefix.last() == statuses@[index as int]);
+            reveal_with_fuel(live_recovery_positions, 2);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(statuses@.take(index as int) =~= statuses@);
+    }
+    selected
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct RuntimeBindingEvidence<'a> {

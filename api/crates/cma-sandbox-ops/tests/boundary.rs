@@ -1494,6 +1494,15 @@ fn unchanged_recovery_inspection_rule() {
 }
 
 #[test]
+fn retained_live_agents_rule() {
+    assert_eq!(
+        retained_live_agents(&["paused", "starting", "failed", "ready", "waiting_approval", "working", "stopping"]),
+        vec![0, 1, 3, 4, 5],
+    );
+    assert!(retained_live_agents(&["stopping", "restarting", "deleted"]).is_empty());
+}
+
+#[test]
 fn retained_binding_exact_rule() {
     let binding = RuntimeBindingEvidence {
         boot: Some("boot"),

@@ -367,6 +367,14 @@ pub fn check_unchanged_recovery_inspection_rule(before: &[RecoveryInspectionFiel
     assert(!unchanged); // checks unchanged_recovery_inspection_rule with check_unchanged_recovery_inspection_rule in unchanged_recovery_inspection_rule
 }
 
+pub fn check_retained_live_agents_rule(statuses: &[&str])
+    requires statuses@.len() == 2, statuses@[0]@ == "failed"@, statuses@[1]@ == "paused"@,
+{
+    let selected = retained_live_agents(statuses);
+    proof { reveal_with_fuel(live_recovery_positions, 4); }
+    assert(selected@ == seq![1usize]); // checks retained_live_agents_rule with check_retained_live_agents_rule in retained_live_agents_rule
+}
+
 pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
     requires left.bound_at@ != right.bound_at@,
 {

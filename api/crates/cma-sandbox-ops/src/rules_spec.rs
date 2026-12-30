@@ -288,6 +288,31 @@ pub open spec fn unchanged_recovery_inspection_rule(before: &[RecoveryInspection
             ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i])))
 }
 
+// Agent status spellings and membership come from cma-sandbox-domain status.rs AgentStatus::as_str and AgentStatus::is_live.
+pub open spec fn retained_agent_is_live(status: &str) -> bool {
+    status@ == "starting"@ || status@ == "ready"@ || status@ == "working"@
+        || status@ == "waiting_approval"@ || status@ == "paused"@
+}
+
+pub open spec fn live_recovery_positions(statuses: Seq<&str>) -> Seq<usize>
+    decreases statuses.len(),
+{
+    if statuses.len() == 0 {
+        Seq::empty()
+    } else {
+        let prior = live_recovery_positions(statuses.drop_last());
+        if retained_agent_is_live(statuses.last()) {
+            prior.push((statuses.len() - 1) as usize)
+        } else {
+            prior
+        }
+    }
+}
+
+pub open spec fn retained_live_agents_rule(statuses: &[&str], result: Vec<usize>) -> bool {
+    result@ == live_recovery_positions(statuses@)
+}
+
 pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {
     let boot = match (left.boot, right.boot) {
         (None, None) => true,

@@ -115,10 +115,10 @@ impl RetainedRuntimeInspector {
             RecoveryProcess::EvidenceUnavailable => return Err(D::EvidenceUnavailable),
             RecoveryProcess::Quiet => {}
         }
-        let conversations = snapshot
-            .agents
-            .iter()
-            .filter(|agent| agent.status.is_live())
+        let statuses = snapshot.agents.iter().map(|agent| agent.status.as_str()).collect::<Vec<_>>();
+        let conversations = crate::rules::retained_live_agents(&statuses)
+            .into_iter()
+            .map(|index| &snapshot.agents[index])
             .map(|agent| RecoveryConversation {
                 agent_id: agent.id.to_string(),
                 conversation_id: agent
