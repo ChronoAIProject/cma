@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -412,3 +412,3 @@
+         SettingsReadFailure::RuntimeUnavailable(detail) => SettingsStoreFailure::Unavailable(detail),
+-        SettingsReadFailure::Other(detail) => SettingsStoreFailure::Malformed(detail),
++        SettingsReadFailure::Other(detail) => SettingsStoreFailure::Unavailable(detail),
+     }

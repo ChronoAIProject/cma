@@ -1314,6 +1314,7 @@ items = [
     "home_volume::HomeVolumeRequest::validate",
     "home_volume::HomeVolumeRequest::volume_id",
     "home_volume::HomeVolumeScope",
+    "home_volume::HomeVolumeScope::as_str",
     "home_volume::HomeVolumeScope::from_authority",
     "home_volume::HomeVolumeScope::validate",
     "prepared_agent_status",
