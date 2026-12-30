@@ -350,3 +350,32 @@ fn waiting_expires_and_recovery_revalidates_before_admission() {
         Ok(AuxiliaryReadiness::RecheckPassed)
     );
 }
+
+#[test]
+fn retained_certification_amounts_keep_signed_boundaries() {
+    let mut reservation = reservation();
+    reservation.observed = 30;
+    assert_eq!(pending_liability(&reservation, 30), Ok(100));
+    assert_eq!(pending_liability(&reservation, 101), Ok(101));
+    assert_eq!(
+        pending_liability(&reservation, 29),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(
+        pending_liability(&reservation, i64::MAX as u64),
+        Ok(i64::MAX as u64)
+    );
+    assert_eq!(
+        pending_liability(&reservation, i64::MAX as u64 + 1),
+        Err(BudgetError::Unavailable)
+    );
+
+    assert_eq!(debit_correction(9, 12), Ok(-3));
+    assert_eq!(debit_correction(12, 9), Ok(3));
+    assert_eq!(debit_correction(0, i64::MAX as u64), Ok(-i64::MAX));
+    assert_eq!(debit_correction(i64::MAX as u64, 0), Ok(i64::MAX));
+    assert_eq!(
+        debit_correction(0, i64::MAX as u64 + 1),
+        Err(BudgetError::Unavailable)
+    );
+}

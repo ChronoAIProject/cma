@@ -1,0 +1,7 @@
+--- a/src/budget/stored_booking_day_spec.rs
++++ b/src/budget/stored_booking_day_spec.rs
+@@ -9,3 +9,3 @@
+             && check.booked_at == booked_at && check.stored_owner_day == stored_owner_day,
+-        None => units != expected_units,
++        None => true,
+     }

@@ -21,7 +21,13 @@ pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod completeness_contract;
+#[path = "completeness/completeness_outcome_plan.rs"]
+pub mod completeness_outcomes;
 pub mod deployment_capacity;
+#[path = "store/model_budget/inventory_budget.rs"]
+pub mod inventory_budget;
+#[path = "store/model_budget/inventory_linkage.rs"]
+pub mod inventory_linkage;
 pub mod limits;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;

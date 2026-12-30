@@ -1,0 +1,7 @@
+--- a/src/budget/stored_receipt_spec.rs
++++ b/src/budget/stored_receipt_spec.rs
+@@ -19,3 +19,3 @@
+     match result {
+-        Some(units) => admissible && units == value,
++        Some(units) => admissible && units <= value,
+         None => !admissible,
