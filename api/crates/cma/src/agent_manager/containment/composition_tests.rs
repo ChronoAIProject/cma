@@ -19,9 +19,11 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
             // and the owned periodic supervisor are exercised separately below.
             manager.coordinator.activate().await.unwrap();
             let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+            let (_, healthy_agent) =
+                fixture(manager.mongo_store.as_ref().unwrap(), "healthy").await;
             let healthy = manager
                 .coordinator
-                .acquire(&AgentId("healthy".into()))
+                .acquire(&healthy_agent.id)
                 .await
                 .unwrap()
                 .unwrap();
@@ -171,9 +173,11 @@ async fn terminal_receiver_results_leave_combined_dispatch_and_healthy_peer_serv
             let (client, name, manager, id) = configured(true, receiver_only).await;
             manager.coordinator.activate().await.unwrap();
             let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+            let (_, healthy_agent) =
+                fixture(manager.mongo_store.as_ref().unwrap(), "healthy").await;
             let healthy = manager
                 .coordinator
-                .acquire(&AgentId("healthy".into()))
+                .acquire(&healthy_agent.id)
                 .await
                 .unwrap()
                 .unwrap();
