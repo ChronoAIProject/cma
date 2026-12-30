@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_quota_spec.rs
 +++ b/src/rules/mongo_quota_spec.rs
 @@ -98,3 +98,3 @@
-     if 1 <= attempt && attempt <= 4 {
--        result is Some && result->Some_0 as int == grant_retry_base(attempt) + grant_retry_nibble(attempt, seed) as int
-+        result is Some && result->Some_0 as int >= grant_retry_base(attempt)
+         let low_bits = (seed as int % (16int / scale)) * scale;
+-        result is Some && result->Some_0 as int == 5 * scale + high_bits + low_bits
++        result is Some && result->Some_0 as int >= 5 * scale
      } else {

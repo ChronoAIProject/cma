@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -190,3 +190,3 @@
-     };
--    Some(base + noise as u64)
-+    Some(base + noise as u64 + 1)
+@@ -197,3 +197,3 @@
+     }
+-    Some(base + raised + wrapped)
++    Some(base + raised + wrapped + 1)
  }
