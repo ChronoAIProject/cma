@@ -7,6 +7,7 @@ pub mod input;
 pub mod keys;
 pub mod payload;
 pub mod preparation;
+pub mod publication_state;
 pub mod records;
 pub mod repair;
 pub mod replay;

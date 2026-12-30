@@ -657,3 +657,75 @@ fn measured_bridge_preserves_gap_and_generation() {
         Err(MeasuredFormatError::Corrupt)
     ));
 }
+
+#[test]
+fn measured_publication_chooses_effects_after_predecessor() {
+    use cma_usage::usage_export::measured::publication_state::{
+        publication_action, PublicationWrite,
+    };
+
+    let mut publication = prepared().freeze(vec![], true).unwrap();
+    let proposed = publication_action(None, &publication, true).unwrap();
+    assert!(proposed.retain_manifest);
+    assert_eq!(proposed.write, PublicationWrite::Fact);
+
+    let head = FactHead {
+        fact_id: publication.fact_id.clone(),
+        event_id: publication.event_id.clone(),
+        revision: 1,
+        digest: "outbox".into(),
+        evidence_id: publication.digest.clone(),
+        input_digest: publication.result_digest.clone().unwrap(),
+        resource: ResourceSnapshot::default(),
+    };
+    assert!(publication_action(Some(&head), &publication, true).is_none());
+    publication.manifest.input.predecessor = Some(head.clone());
+    let mut foreign = head.clone();
+    foreign.revision = 2;
+    assert!(publication_action(Some(&foreign), &publication, true).is_none());
+    let unchanged = publication_action(Some(&head), &publication, true).unwrap();
+    assert!(!unchanged.retain_manifest);
+    assert_eq!(unchanged.write, PublicationWrite::Unchanged);
+    let repair = publication_action(Some(&head), &publication, false).unwrap();
+    assert!(repair.retain_manifest);
+    assert_eq!(repair.write, PublicationWrite::Unchanged);
+
+    publication.manifest.hold = Some("fixture_hold".into());
+    let held = publication_action(Some(&head), &publication, true).unwrap();
+    assert!(held.retain_manifest);
+    assert_eq!(held.write, PublicationWrite::Hold);
+}
+
+#[test]
+fn measured_publication_preserves_replay_progress() {
+    use cma_usage::usage_export::measured::publication_state::advance_positions;
+
+    let mut stream = stream();
+    let original = stream.clone();
+    advance_positions(&mut stream, true, 180, 181);
+    assert_eq!(
+        (stream.next_minute, stream.replay_minute, stream.replay_turn),
+        (240, 180, false)
+    );
+    advance_positions(&mut stream, true, 240, 2_592_180);
+    assert_eq!(
+        (stream.next_minute, stream.replay_minute, stream.replay_turn),
+        (240, 180, false)
+    );
+    advance_positions(&mut stream, true, 300, 2_593_800);
+    assert_eq!(
+        (stream.next_minute, stream.replay_minute, stream.replay_turn),
+        (240, 240, false)
+    );
+    advance_positions(&mut stream, false, 300, 2_593_800);
+    assert_eq!(
+        (stream.next_minute, stream.replay_minute, stream.replay_turn),
+        (300, 240, true)
+    );
+
+    // Progress updates may only edit the three scheduling fields.
+    stream.next_minute = original.next_minute;
+    stream.replay_minute = original.replay_minute;
+    stream.replay_turn = original.replay_turn;
+    assert_eq!(stream, original);
+}

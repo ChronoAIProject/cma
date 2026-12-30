@@ -64,3 +64,6 @@ pub use usage_export::measured_bridge_rules::{
     bridge_parent_allows, bridge_resource_scope, bridge_start, BridgeBinding, BridgeParent,
     PreviousBridge,
 };
+pub use usage_export::measured_publish_rules::{
+    measured_position_update, measured_publish_action, MeasuredPositions, PublicationWrite,
+};

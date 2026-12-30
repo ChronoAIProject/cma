@@ -1,7 +1,12 @@
 use super::freeze::MeasuredPublication;
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
-use cma_usage::completeness_contract::Basis;
+use cma_usage::{
+    completeness_contract::Basis,
+    usage_export::measured::publication_state::{
+        advance_positions, publication_action, PublicationWrite,
+    },
+};
 use serde_json::json;
 
 impl CaptureStore {
@@ -79,14 +84,10 @@ impl CaptureStore {
             .map(decode)
             .transpose()
             .map_err(Domain)?;
-        if actual != input.predecessor {
-            return Err(Domain(SandboxStoreError::Conflict));
-        }
-        let unchanged = actual
-            .as_ref()
-            .is_some_and(|h| Some(&h.input_digest) == publication.result_digest.as_ref());
-        let held = publication.manifest.hold.is_some();
-        if !unchanged || held || !advance {
+        let action = publication_action(actual.as_ref(), publication, advance)
+            .ok_or(Domain(SandboxStoreError::Conflict))?;
+        let held = action.write == PublicationWrite::Hold;
+        if action.retain_manifest {
             self.retain_manifest(session, publication).await?;
         }
         if held {
@@ -95,7 +96,7 @@ impl CaptureStore {
                 "_id":keys::id(&key),"document_schema_version":1_i64,"stream_id":&stream.id,
                 "minute":number(input.minute).map_err(Domain)?,"evidence_id":&publication.digest,"reason":&publication.manifest.hold,
             }).upsert(true).session(&mut *session).await.map_err(Driver)?;
-        } else if !unchanged {
+        } else if action.write == PublicationWrite::Fact {
             if stream.sequence == 0 {
                 let event = payload::open(
                     payload::event(
@@ -217,21 +218,7 @@ impl CaptureStore {
                 .map_err(Driver)?;
         }
         if advance {
-            if input.replay {
-                let next = input.minute + 60;
-                stream.replay_minute = if next >= stream.next_minute {
-                    stream
-                        .capture_start
-                        .max(lease.now.saturating_sub(30 * 86400) / 60 * 60)
-                        .min(stream.next_minute)
-                } else {
-                    next
-                };
-                stream.replay_turn = false;
-            } else {
-                stream.next_minute = input.minute + 60;
-                stream.replay_turn = stream.replay_minute < stream.next_minute;
-            }
+            advance_positions(&mut stream, input.replay, input.minute + 60, lease.now);
         }
         let changed = self
             .collection(INVENTORY)
@@ -245,7 +232,7 @@ impl CaptureStore {
         if changed.matched_count != 1 {
             return Err(Domain(SandboxStoreError::Conflict));
         }
-        Ok(!held && !unchanged)
+        Ok(action.write == PublicationWrite::Fact)
     }
 
     async fn retain_manifest(
