@@ -2,6 +2,7 @@
 
 use cma_sandbox_domain::lease::ActiveOpLease;
 
+use super::image_update_admission::ImageUpdateLeg;
 use super::reopen_rules::{reopen_attempt_policy, ReopenAttempt, ReopenOperation};
 use crate::rules::original_boot_present;
 use crate::worker::credential_rules::managed_delivery_valid;
@@ -10,6 +11,19 @@ use crate::worker::credential_rules::managed_delivery_valid;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("image_update_reopen_spec.rs");
+
+// Rule — Publish a reopen receipt only from its target or rollback image leg.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures image_reopen_publication_rule(leg, attempt, allowed)))]
+pub fn image_reopen_publication_allowed(leg: ImageUpdateLeg, attempt: ReopenAttempt) -> bool {
+    matches!(
+        (attempt, leg),
+        (ReopenAttempt::UpdateTarget, ImageUpdateLeg::Target)
+            | (
+                ReopenAttempt::UpdateRollback { .. },
+                ImageUpdateLeg::Rollback
+            )
+    )
+}
 
 // Rule — Image reopen can use the exact current credential only when no generation is pending.
 #[cfg_attr(verus_keep_ghost, verus_spec(authority => ensures image_reopen_authority_rule(current, pending, authority)))]

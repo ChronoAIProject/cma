@@ -63,6 +63,13 @@ pub open spec fn image_rollback_finality_rule(
         == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
 }
 
+pub open spec fn image_anchor_source_rule<T>(
+    suspended_generation: u64, original: (u64, T), target: T, source: T,
+) -> bool {
+    (suspended_generation == original.0 ==> source == original.1)
+        && (suspended_generation != original.0 ==> source == target)
+}
+
 pub open spec fn image_resume_scope_rule(
     generation: u64, image: Option<&str>, home: Option<&str>,
     observed_generation: u64, observed_image: &str, observed_home: &str, reuse_evidence: bool,

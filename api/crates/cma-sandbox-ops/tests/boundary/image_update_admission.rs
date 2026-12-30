@@ -230,6 +230,18 @@ fn resume_transition_requires_the_original_provider_revision() {
 }
 
 #[test]
+fn anchor_source_preserves_the_selected_request() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::image_anchor_source;
+
+    let original = String::from("runtime");
+    let target = String::from("runtime");
+    for (generation, expected) in [(7, &original), (6, &target), (8, &target)] {
+        let source = image_anchor_source(generation, (7, &original), &target);
+        assert!(std::ptr::eq(source, expected));
+    }
+}
+
+#[test]
 fn unlaunched_source_requires_the_exact_stopped_generation() {
     use cma_sandbox_domain::lease::OpExecPhase;
     use cma_sandbox_ops::worker::lifecycle::image_update_admission::{

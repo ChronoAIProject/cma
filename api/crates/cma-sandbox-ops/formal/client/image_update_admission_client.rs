@@ -154,4 +154,14 @@ pub fn check_image_suspend_replay_rule(observed: Option<Result<(), u8>>) {
     assert(stopped && !unavailable && !unread);
 }
 
+pub fn check_image_anchor_source_rule(suspended_generation: u64, original: (u64, u8), target: u8) {
+    let source = image_anchor_source(suspended_generation, original, target);
+    assert(suspended_generation == original.0 ==> source == original.1); // checks image_anchor_source_rule with image_update_admission_client::check_image_anchor_source_rule in image_update_admission::anchor_source_preserves_the_selected_request
+    assert(suspended_generation != original.0 ==> source == target);
+    let owner = image_anchor_source(7, (7, 11u8), 23u8);
+    let prior = image_anchor_source(6, (7, 11u8), 23u8);
+    let later = image_anchor_source(8, (7, 11u8), 23u8);
+    assert(owner == 11u8 && prior == 23u8 && later == 23u8);
+}
+
 } // verus!

@@ -1,11 +1,25 @@
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_ops::worker::lifecycle::{
-    image_update_reopen::{image_reopen_authority, image_reopen_deadline, image_reopen_live_custody, image_update_boot_ready},
+    image_update_admission::ImageUpdateLeg,
+    image_update_reopen::{image_reopen_authority, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_update_boot_ready},
     reopen_rules::ReopenAttempt,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_image_reopen_publication_rule(leg: ImageUpdateLeg, attempt: ReopenAttempt) {
+    let allowed = image_reopen_publication_allowed(leg, attempt);
+    assert(allowed ==> !(attempt is Revive)); // checks image_reopen_publication_rule with image_update_reopen_client::check_image_reopen_publication_rule in image_update_reopen::reopen_receipt_must_match_the_publication_leg
+    assert(allowed && leg is Target ==> attempt is UpdateTarget);
+    assert(allowed && leg is Rollback ==> attempt is UpdateRollback);
+    let target = image_reopen_publication_allowed(ImageUpdateLeg::Target, ReopenAttempt::UpdateTarget);
+    let anchor = ReopenAttempt::UpdateRollback { deadline_at_ms: 17 };
+    let rollback = image_reopen_publication_allowed(ImageUpdateLeg::Rollback, anchor);
+    let wrong_leg = image_reopen_publication_allowed(ImageUpdateLeg::Target, anchor);
+    let revive = image_reopen_publication_allowed(ImageUpdateLeg::Rollback, ReopenAttempt::Revive);
+    assert(target && rollback && !wrong_leg && !revive);
+}
 
 pub fn check_image_reopen_authority_rule(current: Option<u64>, pending: bool) {
     let authority = image_reopen_authority(current, pending);

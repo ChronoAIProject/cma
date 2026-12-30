@@ -1,7 +1,27 @@
 use cma_sandbox_ops::worker::lifecycle::{
-    image_update_reopen::{image_reopen_authority, image_reopen_deadline},
+    image_update_admission::ImageUpdateLeg::{Rollback, Target},
+    image_update_reopen::{
+        image_reopen_authority, image_reopen_deadline, image_reopen_publication_allowed,
+    },
     reopen_rules::ReopenAttempt::{Revive, UpdateRollback, UpdateTarget},
 };
+
+#[test]
+fn reopen_receipt_must_match_the_publication_leg() {
+    for (leg, attempt, allowed) in [
+        (Target, UpdateTarget, true),
+        (Rollback, UpdateTarget, false),
+        (Target, Revive, false),
+        (Rollback, Revive, false),
+    ] {
+        assert_eq!(image_reopen_publication_allowed(leg, attempt), allowed);
+    }
+    for deadline_at_ms in [i64::MIN, 0, i64::MAX] {
+        let attempt = UpdateRollback { deadline_at_ms };
+        assert!(image_reopen_publication_allowed(Rollback, attempt));
+        assert!(!image_reopen_publication_allowed(Target, attempt));
+    }
+}
 
 #[test]
 fn only_the_current_credential_can_reopen() {

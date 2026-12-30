@@ -20,8 +20,9 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_rollback_finality_current, image_unlaunched_source, image_update_leg_admitted,
-    ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
+    image_anchor_source, image_rollback_finality_current, image_unlaunched_source,
+    image_update_leg_admitted, ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback,
+    ImageUpdateLeg,
 };
 use cma_sandbox_ops::worker::lifecycle::revive_rules::{
     stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
@@ -296,11 +297,11 @@ impl NativeImageUpdate {
                 leg
             }
         };
-        let source = if leg.target_finality.suspended_generation == original.generation {
-            &original
-        } else {
-            &successor
-        };
+        let source = image_anchor_source(
+            leg.target_finality.suspended_generation,
+            (original.generation, &original),
+            &successor,
+        );
         if let Some(remaining) = self.remaining_rollback_time(leg.deadline_at_ms).await? {
             let reopened = tokio::time::timeout(remaining, async {
                 let permit = self

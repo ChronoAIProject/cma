@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -19,3 +19,3 @@
+         (attempt, leg),
+-        (ReopenAttempt::UpdateTarget, ImageUpdateLeg::Target)
++        (ReopenAttempt::UpdateTarget | ReopenAttempt::Revive, ImageUpdateLeg::Target)
+             | (

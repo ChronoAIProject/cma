@@ -1,0 +1,12 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -7,6 +7,7 @@
+ ) -> bool {
+-    allowed <==> match leg {
++    let correct_leg = match leg {
+         ImageUpdateLeg::Target => attempt is UpdateTarget,
+         ImageUpdateLeg::Rollback => attempt is UpdateRollback,
+-    }
++    };
++    (correct_leg ==> allowed) && (allowed ==> correct_leg || (leg is Target && attempt is Revive))
+ }
