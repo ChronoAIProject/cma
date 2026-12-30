@@ -51,6 +51,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan the paced UTC checkpoint and guard the retained usage watermark."
+items = [
+    "sandbox_usage::minute_checkpoint",
+    "sandbox_usage::minute_checkpoint::CHECKPOINT_SECONDS",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::at",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_sequence",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_revision",
+    "sandbox_usage::minute_checkpoint::paced_cutoff",
+    "sandbox_usage::minute_checkpoint::minute_record_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select admission, pause and checkpoint behavior from the retained payer standing."
 items = [
     "credit_standing",

@@ -1,3 +1,4 @@
+mod minute_checkpoint;
 mod aggregate_rules;
 mod quantize;
 mod projection;

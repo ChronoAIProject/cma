@@ -21,7 +21,7 @@ pub(super) const EVENTS: &str = "sandbox_usage_events";
 
 mod batch;
 pub(crate) mod billing;
-pub(in crate::store) mod checkpoint;
+pub(crate) mod checkpoint;
 pub(in crate::store) mod interval_index;
 pub(in crate::store) mod raw_event;
 mod reads;
