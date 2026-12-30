@@ -1,14 +1,61 @@
 use super::{
     log_document, read_entry, turn_log_document, HistoricalEvent, StoredAction, StoredAgentLogEntry,
 };
-use crate::store::sandbox_mongo::record_bson;
-use crate::store::stored_format_pins_tests::{
-    assert_bytes, failure, from_bytes, tags, verify_tags, NOW,
-};
+use cma_kit_mongo::record_bson;
 use layer2_core::ids::{AgentId, WorkspaceId, WorktreeId};
 use layer2_core::sandbox::{lifecycle::MajorOpKind, *};
 use mongodb::bson::{doc, Bson, Document};
 use std::collections::BTreeMap;
+
+const NOW: &str = "2026-09-05T00:00:00Z";
+
+fn from_bytes(fixture: &Document) -> Document {
+    Document::from_reader(fixture.to_vec().unwrap().as_slice()).unwrap()
+}
+
+#[track_caller]
+fn assert_bytes(label: &str, actual: Document, fixture: &Document) {
+    let written = actual.to_vec().unwrap();
+    let expected = fixture.to_vec().unwrap();
+    if written != expected {
+        let offset = written
+            .iter()
+            .zip(&expected)
+            .position(|(a, b)| a != b)
+            .unwrap_or(written.len().min(expected.len()));
+        let start = offset.saturating_sub(4);
+        let end = offset + 20;
+        panic!(
+            "{label} BSON differs at byte {offset} (hex from {start})\nexpected {:02x?}\n  actual {:02x?}",
+            &expected[start..end.min(expected.len())],
+            &written[start..end.min(written.len())],
+        );
+    }
+}
+
+fn failure() -> TypedFailure {
+    TypedFailure {
+        class: "fixture_failure".into(),
+        detail: "synthetic detail".into(),
+    }
+}
+
+// Tie each tag literal to a constructed variant and require an exhaustive pattern.
+macro_rules! tags {
+    ($ty:ident { $($variant:ident => $tag:literal),+ $(,)? }) => {{
+        let spelling = |value: &$ty| match value { $($ty::$variant => $tag,)+ };
+        [$({ let value = $ty::$variant; let tag = spelling(&value); (value, tag) }),+]
+    }};
+}
+
+macro_rules! verify_tags {
+    ($($ty:ident { $($variant:ident => $tag:literal),+ $(,)? }),+ $(,)?) => {
+        $(for (value, tag) in tags!($ty { $($variant => $tag),+ }) {
+            assert_eq!(record_bson(&value).unwrap(), Bson::String(tag.into()));
+            assert_eq!(mongodb::bson::deserialize_from_bson::<$ty>(tag.into()).unwrap(), value);
+        })+
+    };
+}
 
 const AGENT_ID: &str = "agt_format_pin";
 const APPENDED_AT: &str = "2026-09-05T00:00:01Z";

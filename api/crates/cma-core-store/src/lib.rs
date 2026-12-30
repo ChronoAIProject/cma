@@ -5,6 +5,7 @@
 pub mod admission_retry;
 pub mod agent_access_requests;
 pub mod agent_commands;
+pub mod agent_log_codec;
 pub mod agent_log_reader_rules;
 pub mod agent_log_segments;
 pub mod agent_log_storage;

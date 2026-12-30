@@ -6,16 +6,17 @@ use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, TypedFailure};
 use mongodb::bson::{self, doc, Bson, Document};
 use serde::Deserialize;
 
-use super::sandbox_mongo::{
-    i64_field_matches, read_record, record_bson, signed, string_field_matches,
-    DOCUMENT_SCHEMA_VERSION,
-};
+use cma_kit_mongo::{read_record, record_bson, signed};
 
-pub(super) fn log_id(id: &AgentId, seq: u64) -> String {
+use crate::DOCUMENT_SCHEMA_VERSION;
+
+// formal: open — Render the exact Agent log key. | The fixed decimal width and Agent identity need a rule.
+pub fn log_id(id: &AgentId, seq: u64) -> String {
     format!("{}:{seq:020}", id.as_str())
 }
 
-pub(super) fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError> {
+// formal: open — Encode the Agent log row. | The keyed identity and signed sequence need a rule.
+pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": log_id(&entry.agent_id, entry.seq),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -25,7 +26,8 @@ pub(super) fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxSto
     })
 }
 
-pub(super) fn turn_log_document(
+// formal: open — Extend the stored turn coordinates. | The turn projection and successor decisions need rules.
+pub fn turn_log_document(
     entry: &AgentLogEntry,
     active_turn: &mut Option<u64>,
 ) -> Result<Document, SandboxStoreError> {
@@ -59,15 +61,16 @@ pub(super) fn turn_log_document(
     Ok(row)
 }
 
-pub(super) fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
+// formal: open — Read the original BSON envelope and turn coordinates. | Indexed identity and exact ordinal checks need rules.
+pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
     let entry = read_historical_entry(document)?.map_or_else(
-        || read_record(document).map_err(SandboxStoreError::Corrupt),
+        || read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt),
         Ok,
     )?;
     let seq = signed(entry.seq, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", &log_id(&entry.agent_id, entry.seq))
-        || !string_field_matches(document, "agent_id", entry.agent_id.as_str())
-        || !i64_field_matches(document, "seq", seq)
+    if document.get_str("_id").ok() != Some(log_id(&entry.agent_id, entry.seq).as_str())
+        || document.get_str("agent_id").ok() != Some(entry.agent_id.as_str())
+        || document.get_i64("seq").ok() != Some(seq)
     {
         return Err(SandboxStoreError::Corrupt(
             "agent log query fields disagree with its record".into(),
@@ -155,6 +158,7 @@ enum StoredAction {
 }
 
 impl StoredAction {
+    // formal: open — Recognize the initial preparation steps. | The exact historical tags need a rule.
     fn is_initial_preparation(&self) -> bool {
         matches!(
             self,
@@ -168,6 +172,7 @@ impl StoredAction {
     }
 }
 
+// formal: open — Retain the original historical event and stage. | The historical event and failure projections need rules.
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let tag = document
         .get_document("record")
@@ -176,7 +181,8 @@ fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, S
     if !matches!(tag, Ok("work_step_completed" | "work_step_failed")) {
         return Ok(None);
     }
-    let stored: StoredAgentLogEntry = read_record(document).map_err(SandboxStoreError::Corrupt)?;
+    let stored: StoredAgentLogEntry =
+        read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     let kind = bson::deserialize_from_document(stored.kind.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let preparation_failure = match kind {
@@ -205,26 +211,6 @@ fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, S
 }
 
 #[cfg(test)]
-pub(super) fn verify_complete_log(
-    agent_id: &AgentId,
-    last_seq: u64,
-    logs: &[AgentLogEntry],
-) -> Result<(), SandboxStoreError> {
-    let expected_len =
-        usize::try_from(last_seq).map_err(|_| SandboxStoreError::SequenceConflict)?;
-    if logs.len() != expected_len
-        || logs
-            .iter()
-            .enumerate()
-            .any(|(offset, entry)| entry.agent_id != *agent_id || entry.seq != offset as u64 + 1)
-    {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-#[path = "stored_format_pins_tests/agent_log_tests.rs"]
 mod stored_format_pins_tests;
 
 #[cfg(test)]
