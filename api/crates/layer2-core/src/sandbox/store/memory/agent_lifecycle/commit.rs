@@ -43,6 +43,7 @@ impl InMemorySandboxStore {
                     .get(&current.workspace_id)
                     .ok_or(SandboxStoreError::NotFound)?,
                 candidate
+                    .domain
                     .worktrees
                     .get(&current.worktree_id)
                     .ok_or(SandboxStoreError::NotFound)?,
@@ -79,7 +80,7 @@ impl InMemorySandboxStore {
         if let Some(versioned) = mutation.worktree {
             let worktree_id = versioned.worktree.id.clone();
             save_record!(
-                candidate,
+                candidate.domain,
                 worktrees,
                 worktree_id,
                 versioned.expected_revision,
@@ -152,6 +153,7 @@ fn validate_mutation(
         marker,
     )?;
     let current_worktree = state
+        .domain
         .worktrees
         .get(&current.worktree_id)
         .ok_or(SandboxStoreError::NotFound)?;

@@ -256,3 +256,67 @@ fn stop_reasons_preserve_their_stored_names() {
     }
     assert!(serde_json::from_value::<AgentStopReason>(json!("retired")).is_err());
 }
+
+#[test]
+fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
+    use cma_sandbox_domain::status::WorktreeStatus;
+    use cma_sandbox_domain::worktree::Worktree;
+    use cma_types::{SubjectId, WorkspaceId, WorktreeId};
+
+    let workspace = WorkspaceId("workspace-a".into());
+    let first = Worktree {
+        id: WorktreeId("worktree-b".into()),
+        workspace_id: workspace.clone(),
+        sandbox_id: SandboxId("sandbox-1".into()),
+        owner: SubjectId("owner".into()),
+        name: "wt-1".into(),
+        path: "/home/cma/project/.worktrees/wt-1".into(),
+        branch: "cma/wt-1".into(),
+        base_commit: "a".repeat(40),
+        status: WorktreeStatus::Ready,
+        agent_id: None,
+        revision: 1,
+    };
+    let mut state = MemoryState::default();
+    state.create_worktree(first.clone()).unwrap();
+    let mut duplicate = first.clone();
+    duplicate.id = WorktreeId("worktree-a".into());
+    duplicate.revision = 2;
+    assert_eq!(
+        state.create_worktree(duplicate.clone()),
+        Err(SandboxStoreError::Duplicate)
+    );
+    duplicate.name = "wt-2".into();
+    assert_eq!(
+        state.create_worktree(duplicate.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    duplicate.revision = 1;
+    state.create_worktree(duplicate.clone()).unwrap();
+
+    let mut other = first.clone();
+    other.id = WorktreeId("worktree-c".into());
+    other.workspace_id = WorkspaceId("workspace-b".into());
+    state.create_worktree(other).unwrap();
+    let page = state
+        .list_worktrees(&workspace, &PageRequest::new(1, None).unwrap())
+        .unwrap();
+    assert_eq!(page.items, vec![duplicate]);
+    assert_eq!(page.next.as_deref(), Some("worktree-a"));
+    let mut updated = first.clone();
+    updated.revision = 2;
+    assert_eq!(
+        state.save_worktree(0, updated.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(state.get_worktree(&first.id), Some(first));
+    state.save_worktree(1, updated.clone()).unwrap();
+    let request = PageRequest::new(1, page.next).unwrap();
+    assert_eq!(
+        state.list_worktrees(&workspace, &request).unwrap(),
+        Page {
+            items: vec![updated],
+            next: None
+        }
+    );
+}

@@ -57,10 +57,11 @@ fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     assert_eq!(materialization(state, id), expected);
     state.agent_startup.get_mut(id).unwrap().lease = lease;
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.base_commit.push('0');
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state
+        .domain
         .worktrees
         .insert(claim.worktree.id.clone(), claim.worktree.clone());
 
@@ -123,23 +124,36 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     state.agents.get_mut(id).unwrap().work.original_open = Some(original);
     assert_eq!(materialization(state, id), expected);
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.branch.push_str("-other");
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
 
-    let tree = state.worktrees.get_mut(&claim.worktree.id).unwrap();
+    let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
     tree.branch = format!("cma/{}-{key}", tree.name);
     tree.status = WorktreeStatus::Removed;
     assert_eq!(materialization(state, id), Ok(None));
 
     // Both branch spellings can survive a pinned Open without publication.
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
-        format!("cma/{}", claim.worktree.name);
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = format!("cma/{}", claim.worktree.name);
     assert_eq!(materialization(state, id), Ok(None));
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch = "cma/other".into();
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = "cma/other".into();
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
-    state.worktrees.get_mut(&claim.worktree.id).unwrap().branch =
-        format!("cma/{}-{key}", claim.worktree.name);
+    state
+        .domain
+        .worktrees
+        .get_mut(&claim.worktree.id)
+        .unwrap()
+        .branch = format!("cma/{}-{key}", claim.worktree.name);
 
     let pin = state.agent_startup.get_mut(id).unwrap().open.take();
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
@@ -174,7 +188,7 @@ fn materialization(
         state,
         agent,
         &state.workspaces[&agent.workspace_id],
-        &state.worktrees[&agent.worktree_id],
+        &state.domain.worktrees[&agent.worktree_id],
     )
 }
 

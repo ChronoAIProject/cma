@@ -335,7 +335,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         state
             .workspace_effects
             .retain(|workspace_id, _| workspaces.contains_key(workspace_id));
-        state.worktrees.retain(|_, row| &row.sandbox_id != id);
+        state
+            .domain
+            .worktrees
+            .retain(|_, row| &row.sandbox_id != id);
         state.agents.retain(|_, row| &row.sandbox_id != id);
         state
             .domain

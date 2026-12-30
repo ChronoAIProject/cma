@@ -85,6 +85,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
         let mut state = store.lock();
         state.agents.insert(deleted.id.clone(), deleted.clone());
         state
+            .domain
             .worktrees
             .insert(worktree.id.clone(), worktree.clone());
         state

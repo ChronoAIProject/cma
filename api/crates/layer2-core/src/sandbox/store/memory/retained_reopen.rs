@@ -33,6 +33,7 @@ pub(super) fn snapshot(
         }
     }
     let mut worktrees = state
+        .domain
         .worktrees
         .values()
         .filter(|tree| tree.sandbox_id == *id)

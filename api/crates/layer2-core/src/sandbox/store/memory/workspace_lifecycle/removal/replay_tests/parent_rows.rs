@@ -300,10 +300,13 @@ async fn verify_retired_victim(
             }
         }
         if !matches!(victim, RetiredVictim::Empty) {
-            state.worktrees.insert(tree.id.clone(), tree.clone());
+            state.domain.worktrees.insert(tree.id.clone(), tree.clone());
         }
         if matches!(victim, RetiredVictim::MissingVictim) {
-            state.worktrees.insert(sibling.id.clone(), sibling.clone());
+            state
+                .domain
+                .worktrees
+                .insert(sibling.id.clone(), sibling.clone());
         }
     }
     let remove = || store.begin_workspace_removal(&workspace.id, &workspace.owner, NOW.into());
@@ -326,20 +329,20 @@ async fn verify_retired_victim(
         let before = effect.clone();
         match victim {
             RetiredVictim::MissingVictim => {
-                state.worktrees.remove(&sibling.id).unwrap();
+                state.domain.worktrees.remove(&sibling.id).unwrap();
             }
             RetiredVictim::UnprovedDelete => {
                 state.domain.agent_logs.remove(&child.id).unwrap();
             }
             RetiredVictim::CorruptLineage => {
-                state.worktrees.get_mut(&tree.id).unwrap().agent_id = None;
+                state.domain.worktrees.get_mut(&tree.id).unwrap().agent_id = None;
             }
             _ => {}
         }
         (
             before,
             state.agents.clone(),
-            state.worktrees.clone(),
+            state.domain.worktrees.clone(),
             state.domain.agent_logs.clone(),
         )
     };
@@ -400,7 +403,7 @@ async fn verify_retired_victim(
     assert!(effect.target == before.target);
     assert!(effect.directory_removal.is_none());
     assert_eq!(state.agents, agents);
-    assert_eq!(state.worktrees, worktrees);
+    assert_eq!(state.domain.worktrees, worktrees);
     assert_eq!(state.domain.agent_logs, history);
     assert_eq!(state.sandboxes.get(&parent.id), Some(&parent));
 }

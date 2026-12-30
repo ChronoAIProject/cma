@@ -284,6 +284,7 @@ impl InMemorySandboxStore {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let sandbox_id = current.sandbox_id.clone();
         let tree = state
+            .domain
             .worktrees
             .get(&current.worktree_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -301,7 +302,7 @@ impl InMemorySandboxStore {
         }
         if let Some(change) = mutation.worktree {
             save_record!(
-                next,
+                next.domain,
                 worktrees,
                 change.worktree.id.clone(),
                 change.expected_revision,
@@ -391,6 +392,7 @@ fn require_exact_target(
 
 fn validate_stored_lineage(state: &State, agent: &Agent) -> Result<(), AgentControlStoreError> {
     let worktree = state
+        .domain
         .worktrees
         .get(&agent.worktree_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent worktree is missing".into()))?;

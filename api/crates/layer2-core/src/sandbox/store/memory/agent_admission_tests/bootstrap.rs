@@ -81,7 +81,7 @@ async fn bootstrap_admission_reserves_one_real_agent_and_unresolved_worktree_bef
         creation.agent.bootstrap_lineage(&parent, &workspace),
         Some("bootstrap-one")
     );
-    assert_eq!(store.lock().worktrees.len(), 1);
+    assert_eq!(store.lock().domain.worktrees.len(), 1);
     assert_eq!(workspace.next_worktree_number, 2);
     // Existing durable identity is replayable after the parent progresses.
     store.lock().sandboxes.get_mut(&parent.id).unwrap().status = SandboxStatus::Active;
@@ -138,7 +138,7 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             "variant {variant}"
         );
         assert!(store.lock().agents.is_empty());
-        assert!(store.lock().worktrees.is_empty());
+        assert!(store.lock().domain.worktrees.is_empty());
     }
 }
 
@@ -181,6 +181,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some(base.clone());
         state
+            .domain
             .worktrees
             .get_mut(&creation.worktree.id)
             .unwrap()
@@ -194,6 +195,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         .is_none());
     store
         .lock()
+        .domain
         .worktrees
         .get_mut(&creation.worktree.id)
         .unwrap()

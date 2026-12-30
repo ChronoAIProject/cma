@@ -197,7 +197,7 @@ async fn concurrent_admissions_at_limit_minus_one_admit_exactly_one() {
     );
     let state = store.lock();
     assert_eq!(state.agents.len(), 2);
-    assert_eq!(state.worktrees.len(), 2);
+    assert_eq!(state.domain.worktrees.len(), 2);
     assert_eq!(state.domain.agent_logs.len(), 2);
     assert_eq!(state.workspaces[&workspace().id].next_worktree_number, 3);
 }
@@ -291,6 +291,7 @@ async fn replay_fails_closed_when_a_creation_artifact_is_cross_linked() {
     {
         let mut state = store.lock();
         state
+            .domain
             .worktrees
             .get_mut(&creation.worktree.id)
             .unwrap()
@@ -319,7 +320,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
             state.workspaces[&workspace().id].clone(),
             state.sandboxes[&sandbox(2).id].clone(),
             state.sandbox_events.clone(),
-            state.worktrees.len(),
+            state.domain.worktrees.len(),
             state.agents.len(),
             state.domain.agent_logs.len(),
         )
@@ -333,7 +334,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     assert_eq!(state.workspaces[&workspace().id], before.0);
     assert_eq!(state.sandboxes[&sandbox(2).id], before.1);
     assert_eq!(state.sandbox_events, before.2);
-    assert_eq!(state.worktrees.len(), before.3);
+    assert_eq!(state.domain.worktrees.len(), before.3);
     assert_eq!(state.agents.len(), before.4);
     assert_eq!(state.domain.agent_logs.len(), before.5);
 }

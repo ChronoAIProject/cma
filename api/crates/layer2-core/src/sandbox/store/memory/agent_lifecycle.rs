@@ -246,7 +246,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let Some(workspace) = state.workspaces.get(&current.workspace_id) else {
             return Ok(None);
         };
-        let Some(worktree) = state.worktrees.get(&current.worktree_id) else {
+        let Some(worktree) = state.domain.worktrees.get(&current.worktree_id) else {
             return Ok(None);
         };
         if crate::sandbox::store::AgentSkillResultGuard::capture(

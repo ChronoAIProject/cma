@@ -64,7 +64,7 @@ fn insert(
             state.workspaces.insert(workspace.id.clone(), workspace);
         }
         for tree in snapshot.worktrees {
-            state.worktrees.insert(tree.id.clone(), tree);
+            state.domain.worktrees.insert(tree.id.clone(), tree);
         }
     }
     (caller, id)
@@ -112,6 +112,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 4 => {
                     state
+                        .domain
                         .worktrees
                         .get_mut(&snapshot.worktrees[0].id)
                         .unwrap()

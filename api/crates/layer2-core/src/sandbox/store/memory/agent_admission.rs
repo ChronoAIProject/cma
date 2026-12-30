@@ -196,6 +196,7 @@ impl InMemorySandboxStore {
                 }
             }
             let worktree = candidate
+                .domain
                 .worktrees
                 .get(&agent.worktree_id)
                 .cloned()
@@ -240,13 +241,13 @@ impl InMemorySandboxStore {
             &sandbox,
             initiation.as_ref(),
         )?;
-        if state.worktrees.contains_key(&creation.worktree.id)
+        if state.domain.worktrees.contains_key(&creation.worktree.id)
             || state.agents.contains_key(&creation.agent.id)
             || state
                 .domain
                 .agent_creation_provenance
                 .contains_key(&creation.agent.id)
-            || state.worktrees.values().any(|stored| {
+            || state.domain.worktrees.values().any(|stored| {
                 stored.workspace_id == workspace.id && stored.name == creation.worktree.name
             })
         {
@@ -296,6 +297,7 @@ impl InMemorySandboxStore {
             .insert(next_sandbox.id.clone(), next_sandbox);
 
         candidate
+            .domain
             .worktrees
             .insert(creation.worktree.id.clone(), creation.worktree.clone());
         candidate
@@ -374,6 +376,7 @@ fn replay_agent_admission(
         .cloned()
     {
         let worktree = state
+            .domain
             .worktrees
             .get(&existing.worktree_id)
             .cloned()

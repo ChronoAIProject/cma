@@ -48,7 +48,7 @@ async fn failed_store(limit: u8) -> (InMemorySandboxStore, Agent) {
             .unwrap()
             .credential
             .delivered = true;
-        state.worktrees.insert(worktree.id.clone(), worktree);
+        state.domain.worktrees.insert(worktree.id.clone(), worktree);
         state.agents.insert(agent.id.clone(), agent.clone());
     }
     (store, agent)
@@ -112,32 +112,35 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
         original.failure.unwrap()
     );
     let state = store.lock();
-    let old_tree = &state.worktrees[&original.worktree_id];
-    assert_eq!(old_tree.path, before.worktrees[&original.worktree_id].path);
+    let old_tree = &state.domain.worktrees[&original.worktree_id];
+    assert_eq!(
+        old_tree.path,
+        before.domain.worktrees[&original.worktree_id].path
+    );
     assert_eq!(
         old_tree.branch,
-        before.worktrees[&original.worktree_id].branch
+        before.domain.worktrees[&original.worktree_id].branch
     );
     assert_eq!(
         old_tree.base_commit,
-        before.worktrees[&original.worktree_id].base_commit
+        before.domain.worktrees[&original.worktree_id].base_commit
     );
     assert_eq!(old_tree.status, WorktreeStatus::Failed);
     assert_eq!(old_tree.agent_id, None);
-    assert_eq!(state.worktrees.len(), 2);
+    assert_eq!(state.domain.worktrees.len(), 2);
     assert_eq!(
         state.workspaces[&original.workspace_id].next_worktree_number,
         3
     );
-    assert_eq!(state.worktrees[&next.worktree_id].name, "wt-2");
+    assert_eq!(state.domain.worktrees[&next.worktree_id].name, "wt-2");
     assert_eq!(
-        state.worktrees[&next.worktree_id].base_commit,
+        state.domain.worktrees[&next.worktree_id].base_commit,
         old_tree.base_commit
     );
     assert_eq!(state.domain.agent_logs, before.domain.agent_logs);
     let creation = AgentCreation {
         agent: next.clone(),
-        worktree: state.worktrees[&next.worktree_id].clone(),
+        worktree: state.domain.worktrees[&next.worktree_id].clone(),
         initial_log: state.domain.agent_logs[&next.id][0].clone(),
     };
     creation.validate_replay().unwrap();
@@ -218,7 +221,7 @@ async fn recovery_authorization_operator_audit_and_deleted_replay_fail_closed() 
         recover(&store, &next, "new").await.unwrap_err(),
         AgentControlStoreError::WorktreeRecoveryConflict
     );
-    assert_eq!(store.lock().worktrees.len(), 2);
+    assert_eq!(store.lock().domain.worktrees.len(), 2);
 }
 
 #[tokio::test]
@@ -269,7 +272,7 @@ async fn recovery_rejects_any_started_effect_or_altered_failure_without_mutation
         );
         let state = store.lock();
         assert_eq!(state.agents[&original.id], original);
-        assert_eq!(state.worktrees.len(), 1);
+        assert_eq!(state.domain.worktrees.len(), 1);
         assert_eq!(
             state.workspaces[&original.workspace_id].next_worktree_number,
             2
@@ -326,7 +329,7 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
             recover(&store, &original, "attempt").await.is_err(),
             "case {case}"
         );
-        assert_eq!(store.lock().worktrees.len(), 1);
+        assert_eq!(store.lock().domain.worktrees.len(), 1);
     }
     let (store, original) = failed_store(2).await;
     let (left, right) = tokio::join!(
@@ -337,7 +340,7 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
         [left, right].iter().filter(|result| result.is_ok()).count(),
         1
     );
-    assert_eq!(store.lock().worktrees.len(), 2);
+    assert_eq!(store.lock().domain.worktrees.len(), 2);
 }
 
 #[tokio::test]
@@ -346,7 +349,7 @@ async fn recovery_chain_retains_all_failures_and_old_replay_never_allocates_agai
     let mut next = recover(&store, &original, "first").await.unwrap();
     {
         let mut state = store.lock();
-        let tree = state.worktrees.get_mut(&next.worktree_id).unwrap();
+        let tree = state.domain.worktrees.get_mut(&next.worktree_id).unwrap();
         tree.transition(WorktreeStatus::Failed).unwrap();
         next.work.cleanup_debt = vec![AgentCleanupDebt::worktree(
             "worktree:project:wt-2:add:v1".into(),
@@ -371,7 +374,7 @@ async fn recovery_chain_retains_all_failures_and_old_replay_never_allocates_agai
     let mut corrupt = latest.clone();
     corrupt.work.worktree_recoveries[0].successor_worktree_id = WorktreeId::generate();
     assert!(corrupt.validate_worktree_recoveries().is_err());
-    assert_eq!(store.lock().worktrees.len(), 3);
+    assert_eq!(store.lock().domain.worktrees.len(), 3);
 }
 
 #[tokio::test]

@@ -23,6 +23,7 @@ pub(super) fn settle_offline_child(
         owner: workspace.owner.as_str(),
     };
     let tree = state
+        .domain
         .worktrees
         .get(&before.worktree_id)
         .filter(|tree| {
@@ -105,6 +106,7 @@ pub(super) fn settle_offline_child(
         state, &agent, &lease, at,
     )?;
     let tree = state
+        .domain
         .worktrees
         .get_mut(&agent.worktree_id)
         .ok_or(SandboxStoreError::Conflict)?;

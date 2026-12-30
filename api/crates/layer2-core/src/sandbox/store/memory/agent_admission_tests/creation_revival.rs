@@ -114,7 +114,7 @@ async fn paused_agent_rejections_do_not_schedule_revival_or_allocate_worktrees()
         SandboxStoreError::WorkspaceNotReady
     );
     assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
-    assert_eq!(store.lock().worktrees.len(), 1);
+    assert_eq!(store.lock().domain.worktrees.len(), 1);
 }
 
 #[tokio::test]

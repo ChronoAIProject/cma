@@ -198,7 +198,7 @@ impl InMemorySandboxStore {
                 let sandbox_id = worktree.sandbox_id.clone();
                 let worktree_id = worktree.id.clone();
                 let agent_id = agent.id.clone();
-                create_record!(candidate, worktrees, worktree_id, *worktree)?;
+                create_record!(candidate.domain, worktrees, worktree_id, *worktree)?;
                 create_record!(candidate, agents, agent_id, *agent)?;
                 append_sandbox_event(&mut candidate, &sandbox_id, event_at, event)?;
             }

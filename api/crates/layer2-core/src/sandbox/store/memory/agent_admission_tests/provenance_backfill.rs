@@ -43,7 +43,7 @@ async fn provenance_backfill_captures_proved_origin_without_changing_retained_wo
     assert_eq!(facts.created_by, None);
     let state = store.lock();
     assert_eq!(state.agents, before.agents);
-    assert_eq!(state.worktrees, before.worktrees);
+    assert_eq!(state.domain.worktrees, before.domain.worktrees);
     assert_eq!(state.workspaces, before.workspaces);
     assert_eq!(state.sandboxes, before.sandboxes);
     assert_eq!(state.domain.agent_logs, before.domain.agent_logs);

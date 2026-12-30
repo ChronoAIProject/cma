@@ -76,7 +76,7 @@ async fn provenance_survives_lifecycle_profile_changes_and_refuses_recycled_iden
     {
         let mut state = store.lock();
         state.agents.remove(&first.agent.id);
-        state.worktrees.remove(&first.worktree.id);
+        state.domain.worktrees.remove(&first.worktree.id);
         state.domain.agent_logs.remove(&first.agent.id);
     }
     let mut recycled = request;
@@ -108,7 +108,7 @@ async fn provenance_rolls_back_when_a_later_creation_event_cannot_commit() {
     let state = store.lock();
     assert!(state.domain.agent_creation_provenance.is_empty());
     assert!(state.agents.is_empty());
-    assert!(state.worktrees.is_empty());
+    assert!(state.domain.worktrees.is_empty());
 }
 
 #[tokio::test]

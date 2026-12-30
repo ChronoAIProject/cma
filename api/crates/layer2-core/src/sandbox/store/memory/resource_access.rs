@@ -169,6 +169,7 @@ pub(super) fn snapshot(
     let worktree = match target {
         ResourceTarget::Worktree { worktree_id } => Some(
             state
+                .domain
                 .worktrees
                 .get(worktree_id)
                 .cloned()
@@ -176,6 +177,7 @@ pub(super) fn snapshot(
         ),
         ResourceTarget::Agent { .. } => Some(
             state
+                .domain
                 .worktrees
                 .get(&agent.as_ref().ok_or(corrupt.clone())?.worktree_id)
                 .cloned()

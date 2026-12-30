@@ -419,18 +419,11 @@ impl SandboxStore for InMemorySandboxStore {
 #[async_trait]
 impl WorktreeStore for InMemorySandboxStore {
     async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
-        let mut state = self.lock();
-        if state.worktrees.values().any(|stored| {
-            stored.workspace_id == worktree.workspace_id && stored.name == worktree.name
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
-        let id = worktree.id.clone();
-        create_record!(state, worktrees, id, worktree)
+        self.lock().domain.create_worktree(worktree)
     }
 
     async fn get_worktree(&self, id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError> {
-        Ok(self.lock().worktrees.get(id).cloned())
+        Ok(self.lock().domain.get_worktree(id))
     }
 
     async fn save_worktree(
@@ -438,9 +431,9 @@ impl WorktreeStore for InMemorySandboxStore {
         expected_revision: u64,
         worktree: Worktree,
     ) -> Result<(), SandboxStoreError> {
-        let id = worktree.id.clone();
-        let mut state = self.lock();
-        save_record!(state, worktrees, id, expected_revision, worktree)
+        self.lock()
+            .domain
+            .save_worktree(expected_revision, worktree)
     }
 
     async fn list_worktrees(
@@ -448,14 +441,7 @@ impl WorktreeStore for InMemorySandboxStore {
         workspace_id: &WorkspaceId,
         request: &PageRequest,
     ) -> Result<Page<Worktree>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .worktrees
-            .values()
-            .filter(|worktree| &worktree.workspace_id == workspace_id)
-            .map(|worktree| (worktree.id.to_string(), worktree.clone()))
-            .collect();
-        page(values, request)
+        self.lock().domain.list_worktrees(workspace_id, request)
     }
 }
 

@@ -140,6 +140,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
         let has_agents = state.agents.values().any(|agent| &agent.workspace_id == id);
         let has_worktrees = state
+            .domain
             .worktrees
             .values()
             .any(|tree| &tree.workspace_id == id);

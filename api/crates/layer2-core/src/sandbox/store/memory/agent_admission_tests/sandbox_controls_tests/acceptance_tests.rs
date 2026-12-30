@@ -54,7 +54,7 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
     assert_eq!(root.owner, before.sandboxes[&root.id].owner);
     assert_eq!(after.agents, before.agents);
     assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
-    assert_eq!(after.worktrees, before.worktrees);
+    assert_eq!(after.domain.worktrees, before.domain.worktrees);
     assert_eq!(after.workspaces, before.workspaces);
     assert_eq!(
         after.domain.agent_creation_provenance,

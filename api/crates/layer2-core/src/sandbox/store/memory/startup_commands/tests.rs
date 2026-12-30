@@ -118,7 +118,13 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         AgentStartupPublication::Superseded
     );
     *store.lock() = state_before_fault.clone();
-    store.lock().worktrees.get_mut(&tree.id).unwrap().revision += 1;
+    store
+        .lock()
+        .domain
+        .worktrees
+        .get_mut(&tree.id)
+        .unwrap()
+        .revision += 1;
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &at)

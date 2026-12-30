@@ -437,6 +437,7 @@ async fn late_worktree_conflict_rolls_back_agent_log_and_event() {
     changed_tree.revision += 1;
     store
         .lock()
+        .domain
         .worktrees
         .insert(changed_tree.id.clone(), changed_tree.clone());
 

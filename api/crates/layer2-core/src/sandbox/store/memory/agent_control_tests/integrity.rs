@@ -72,8 +72,12 @@ async fn agent_control_lineage_corruption_rolls_back_without_mutating_the_agent(
             let mut state = store.lock();
             match level {
                 "worktree" => {
-                    state.worktrees.get_mut(&agent.worktree_id).unwrap().owner =
-                        SubjectId::new("stranger");
+                    state
+                        .domain
+                        .worktrees
+                        .get_mut(&agent.worktree_id)
+                        .unwrap()
+                        .owner = SubjectId::new("stranger");
                 }
                 "workspace" => {
                     state

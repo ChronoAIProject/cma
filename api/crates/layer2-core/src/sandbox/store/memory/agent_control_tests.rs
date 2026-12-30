@@ -73,6 +73,7 @@ fn replace_agent(store: &InMemorySandboxStore, agent: Agent) {
 fn replace_worktree_status(store: &InMemorySandboxStore, agent: &Agent, status: WorktreeStatus) {
     store
         .lock()
+        .domain
         .worktrees
         .get_mut(&agent.worktree_id)
         .unwrap()

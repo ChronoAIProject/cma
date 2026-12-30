@@ -16,7 +16,7 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
     let sandbox = state.sandboxes.get(&agent.sandbox_id).ok_or(Conflict)?;
     let current = state.workspaces.get(&workspace.id).ok_or(Conflict)?;
     if state.agents.get(&agent.id) != Some(agent)
-        || state.worktrees.get(&tree.id) != Some(tree)
+        || state.domain.worktrees.get(&tree.id) != Some(tree)
         || sandbox.id != agent.sandbox_id
         || sandbox.owner != agent.owner
         || sandbox.status != SandboxStatus::Paused

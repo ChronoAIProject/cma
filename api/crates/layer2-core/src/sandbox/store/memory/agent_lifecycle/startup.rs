@@ -167,6 +167,7 @@ pub(super) fn claim(
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         state
+            .domain
             .worktrees
             .insert(worktree.id.clone(), worktree.clone());
     }
@@ -349,7 +350,10 @@ pub(super) fn publish(
             to: AgentStatus::Ready,
         },
     )?;
-    candidate.worktrees.insert(tree.id.clone(), tree.clone());
+    candidate
+        .domain
+        .worktrees
+        .insert(tree.id.clone(), tree.clone());
     let settled = candidate
         .agent_startup
         .get_mut(&next.id)
@@ -377,7 +381,7 @@ pub(super) fn hierarchy<'a>(
 ) -> Option<(&'a Sandbox, &'a Workspace, &'a Worktree)> {
     let sandbox = state.sandboxes.get(&agent.sandbox_id)?;
     let workspace = state.workspaces.get(&agent.workspace_id)?;
-    let worktree = state.worktrees.get(&agent.worktree_id)?;
+    let worktree = state.domain.worktrees.get(&agent.worktree_id)?;
     (sandbox.status == SandboxStatus::Active
         && sandbox.runtime.is_some()
         && workspace.status == WorkspaceStatus::Ready

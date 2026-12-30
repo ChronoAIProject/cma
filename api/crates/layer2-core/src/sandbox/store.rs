@@ -163,8 +163,8 @@ pub mod checkpoint_capture;
 mod lifecycle_execution;
 pub use lifecycle_execution::*;
 mod custom_runtime;
-pub use custom_runtime::*;
 pub use cma_sandbox_domain::store::runtime_activity;
+pub use custom_runtime::*;
 pub use runtime_activity::*;
 mod maintenance;
 pub use maintenance::*;
@@ -267,21 +267,7 @@ pub trait WorkspaceAdmissionStore: Send + Sync {
     ) -> Result<Workspace, SandboxStoreError>;
 }
 
-#[async_trait]
-pub trait WorktreeStore: Send + Sync {
-    async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError>;
-    async fn get_worktree(&self, id: &WorktreeId) -> Result<Option<Worktree>, SandboxStoreError>;
-    async fn save_worktree(
-        &self,
-        expected_revision: u64,
-        worktree: Worktree,
-    ) -> Result<(), SandboxStoreError>;
-    async fn list_worktrees(
-        &self,
-        workspace_id: &WorkspaceId,
-        page: &PageRequest,
-    ) -> Result<Page<Worktree>, SandboxStoreError>;
-}
+pub use cma_sandbox_domain::store::WorktreeStore;
 
 mod transactions;
 pub use transactions::{
@@ -368,7 +354,6 @@ struct State {
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
-    worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     sandbox_admissions:

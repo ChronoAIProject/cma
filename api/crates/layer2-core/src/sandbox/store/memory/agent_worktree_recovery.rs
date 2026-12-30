@@ -25,6 +25,7 @@ pub(super) fn begin(
         return Err(Error::NotFound);
     }
     let worktree = state
+        .domain
         .worktrees
         .get(&agent.worktree_id)
         .ok_or_else(|| Error::Corrupt("Agent worktree is missing".into()))?;
@@ -61,8 +62,8 @@ pub(super) fn begin(
     let Some(mutation) = mutation else {
         return Ok(agent.clone());
     };
-    if state.worktrees.contains_key(successor_id)
-        || state.worktrees.values().any(|old| {
+    if state.domain.worktrees.contains_key(successor_id)
+        || state.domain.worktrees.values().any(|old| {
             old.workspace_id == mutation.workspace.id
                 && old.name == mutation.successor_worktree.name
         })
@@ -70,11 +71,11 @@ pub(super) fn begin(
         return Err(Error::Conflict);
     }
     let result = mutation.agent.clone();
-    state.worktrees.insert(
+    state.domain.worktrees.insert(
         mutation.retained_worktree.id.clone(),
         mutation.retained_worktree,
     );
-    state.worktrees.insert(
+    state.domain.worktrees.insert(
         mutation.successor_worktree.id.clone(),
         mutation.successor_worktree,
     );

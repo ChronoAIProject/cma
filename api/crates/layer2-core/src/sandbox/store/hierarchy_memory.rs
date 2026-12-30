@@ -21,6 +21,7 @@ fn counts(state: &State, sandbox_id: &SandboxId) -> HierarchyCounts {
         ),
         worktrees: count(
             state
+                .domain
                 .worktrees
                 .values()
                 .filter(|value| &value.sandbox_id == sandbox_id)
@@ -97,6 +98,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
                 .cloned()
                 .collect(),
             worktrees: state
+                .domain
                 .worktrees
                 .values()
                 .filter(|value| &value.sandbox_id == id)
@@ -153,7 +155,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
             }).collect(),
             workspace,
             worktrees: state
-                .worktrees
+                .domain.worktrees
                 .values()
                 .filter(|value| &value.workspace_id == id)
                 .cloned()
@@ -171,6 +173,6 @@ impl HierarchyReadStore for InMemorySandboxStore {
         &self,
         id: &WorktreeId,
     ) -> Result<Option<Worktree>, SandboxStoreError> {
-        Ok(self.lock().worktrees.get(id).cloned())
+        Ok(self.lock().domain.worktrees.get(id).cloned())
     }
 }
