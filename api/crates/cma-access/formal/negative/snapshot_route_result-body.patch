@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -302,7 +302,7 @@
-         join_worktree: matches!(root, Agent),
-         join_workspace: matches!(root, Agent | Worktree),
+@@ -304,3 +304,3 @@
          join_sandbox: !matches!(root, Sandbox),
 -        join_assigned: matches!(root, Worktree),
 +        join_assigned: matches!(root, Agent),
      }
- }
- 

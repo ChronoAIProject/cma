@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -311,7 +311,7 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_row_limits(receipt, out)))]
- pub fn snapshot_row_bounds(receipt: bool) -> (usize, usize) {
+@@ -313,3 +313,3 @@
      let fixed = ANCESTRY_ROWS + if receipt { 1 } else { 0 };
 -    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES + 1)
 +    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES)
  }
- 
- #[cfg_attr(verus_keep_ghost, verus_verify)]
