@@ -65,6 +65,11 @@ pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<
     &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)
 }
 
+pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, result: bool) -> bool {
+    &&& (lease.origin < lease.fence ==> result)
+    &&& (result ==> lease.origin < lease.fence)
+}
+
 pub open spec fn agent_candidate_claim_result(
     claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
     owner_epoch: u64, owner: &str, worktree: &str, result: bool,

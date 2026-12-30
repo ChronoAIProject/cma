@@ -90,7 +90,13 @@ pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&
 /// Rule — Confirm an inspection handoff only in execution at a fence strictly newer than admission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_confirmation_result(lease, result)))]
 pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
-    matches!(lease.phase, OpExecPhase::Executing) && lease.fence > lease.origin
+    matches!(lease.phase, OpExecPhase::Executing) && startup_lease_is_successor(&lease)
+}
+
+/// Rule — A startup lease is a successor exactly when its current fence exceeds the original.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_lease_successor_result(lease, result)))]
+pub fn startup_lease_is_successor(lease: &LeaseObservation<'_>) -> bool {
+    lease.fence > lease.origin
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

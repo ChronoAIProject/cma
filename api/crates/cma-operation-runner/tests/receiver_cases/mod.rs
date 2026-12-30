@@ -1,6 +1,6 @@
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    startup_inspection_needs_confirmation, startup_receiver_owner_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_receiver_owner_matches,
     startup_reconnect_conversation_matches,
 };
 use cma_operation_runner::receiver::{
@@ -227,6 +227,23 @@ fn startup_inspection_confirms_only_a_new_executing_fence() {
     assert!(!startup_inspection_needs_confirmation(older));
     successor.phase = OpExecPhase::FencingRollback;
     assert!(!startup_inspection_needs_confirmation(successor.observe()));
+}
+
+#[test]
+fn startup_successor_fence_comes_from_the_retained_lease() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    assert!(!startup_lease_is_successor(&original.observe()));
+    original.phase = OpExecPhase::FencingRollback;
+    assert!(!startup_lease_is_successor(&original.observe()));
+    let successor = original.take_over("successor".into(), 200).unwrap();
+    assert!(startup_lease_is_successor(&successor.observe()));
 }
 
 #[test]

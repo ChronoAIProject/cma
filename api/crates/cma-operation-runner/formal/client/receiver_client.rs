@@ -28,7 +28,8 @@ use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
-    startup_inspection_needs_confirmation, startup_reconnect_conversation_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor,
+    startup_reconnect_conversation_matches,
     startup_receiver_owner_matches,
     valid_open_conversation_id,
 };
@@ -133,6 +134,18 @@ pub fn check_startup_inspection_confirmation(lease: LeaseObservation<'_>) {
     let confirmed = startup_inspection_needs_confirmation(lease);
     assert(confirmed ==> phase is Executing);
     assert(fence != origin ==> (confirmed <==> phase is Executing && fence > origin));
+}
+
+pub fn check_startup_lease_successor(lease: &LeaseObservation<'_>) {
+    let original = LeaseObservation { phase: OpExecPhase::FencingRollback, fence: 7, origin: 7, ..*lease };
+    let successor = LeaseObservation { fence: 8, ..original };
+    let fresh = startup_lease_is_successor(&original);
+    assert(!fresh); // checks startup_lease_successor_result with check_startup_lease_successor in receiver_cases::startup_successor_fence_comes_from_the_retained_lease
+    let advanced = startup_lease_is_successor(&successor);
+    assert(advanced);
+    let observed = startup_lease_is_successor(lease);
+    assert((lease.origin != lease.fence || lease.phase is Executing)
+        ==> (observed <==> lease.origin < lease.fence));
 }
 
 pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,

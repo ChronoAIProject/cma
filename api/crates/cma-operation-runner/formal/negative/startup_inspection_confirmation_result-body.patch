@@ -2,6 +2,6 @@
 +++ b/src/receiver.rs
 @@ -92,3 +92,3 @@
  pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
--    matches!(lease.phase, OpExecPhase::Executing) && lease.fence > lease.origin
+-    matches!(lease.phase, OpExecPhase::Executing) && startup_lease_is_successor(&lease)
 +    matches!(lease.phase, OpExecPhase::Executing) && lease.fence >= lease.origin
  }

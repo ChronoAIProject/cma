@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::startup_lease_is_successor;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
 use layer3_adapter::{AdapterError, RuntimeOptions};
@@ -14,6 +15,7 @@ impl AgentOperationClaim {
     /// and Mongo authority proof without `pods.exec` (Layer 4 verifies exact
     /// runtime provenance on the fenced v4 `open_agent_complete` RPC) and retry
     /// once before falling back to `inspect_claimed_runtime`.
+    // formal: blocked — Use startup_lease_is_successor on the observed lease before awaiting Open and confirming the handoff.
     pub(super) async fn try_direct_open(
         &self,
         worker: &AgentWorker,
@@ -38,7 +40,7 @@ impl AgentOperationClaim {
         else {
             return Ok(None);
         };
-        let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
+        let takeover = startup_lease_is_successor(&self.context.lease.observe());
         let adapter = worker.dependencies.adapter.as_ref();
         let started = tokio::time::Instant::now();
         let attempt = async {
