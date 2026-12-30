@@ -4,6 +4,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_session_probe_rule(strict_sessions, live_agents, result)))]
  pub fn owner_session_probe_required(strict_sessions: bool, live_agents: usize) -> bool {
 -    !strict_sessions && live_agents == 0
--}
 +    strict_sessions && live_agents == 0
-+}
+ }
