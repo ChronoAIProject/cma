@@ -515,6 +515,26 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         initial_receiver: Arc::default(),
     };
     reads.lock().unwrap().clear();
+    let mut refreshed = claim.clone();
+    refreshed.lease.lease_until_ms += 1;
+    assert!(scope.accepts_claim(&refreshed));
+    refreshed.owner_epoch += 1;
+    assert!(!scope.accepts_claim(&refreshed));
+
+    let mut stale = claim.clone();
+    stale.owner_epoch -= 1;
+    let mut different_attempt = claim.clone();
+    different_attempt.attempt += 1;
+    for rejected in [&stale, &different_attempt] {
+        assert!(!scope.accepts_claim(rejected));
+        assert!(scope
+            .confirm_receiver(rejected, &handle, &owner.runtime)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    assert!(reads.lock().unwrap().is_empty());
+
     assert!(scope
         .renew_receiver(&claim, &pinned, Instant::now())
         .await
@@ -571,6 +591,14 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         .unwrap()
         .is_none());
     assert_eq!(*reads.lock().unwrap(), ["find"]);
+
+    reads.lock().unwrap().clear();
+    assert!(scope
+        .confirm_receiver(&successor, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(*reads.lock().unwrap(), ["find", "find"]);
     db.drop().await.unwrap();
 }
 
@@ -635,6 +663,10 @@ async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let mut revisions = routing.subscribe_placement_revision();
+    let mut wrong_shard = candidate.clone();
+    wrong_shard.shard_id ^= 1;
+    assert!(placement::held_placement(&routing, &wrong_shard, "a").is_none());
+
     let other_member = placement::while_held(
         &mut revisions,
         || placement::held_placement(&routing, &candidate, "b"),
