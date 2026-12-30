@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
+    ProviderObjectVersion, QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::SandboxId;
@@ -14,6 +14,7 @@ struct Execution {
     revive_delay: Option<Duration>,
     pending: bool,
     lost: Option<Confirmed<RollbackCause>>,
+    expected_rollback_cause: Option<RollbackCause>,
     retry_result: Option<Confirmed<()>>,
     expected_retry_at_ms: Option<i64>,
     armed_retry_wakes: Mutex<Vec<(tokio::time::Instant, i64)>>,
@@ -52,6 +53,9 @@ impl TimeoutPersistence for Execution {
         _: &OperationContext,
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        if let Some(expected) = self.expected_rollback_cause {
+            assert_eq!(cause, Some(expected));
+        }
         self.record("r1");
         Ok(self
             .lost
@@ -363,6 +367,160 @@ async fn dispatcher_separates_retry_failure_and_custody_loss() {
         ))
     ));
     assert_eq!(execution.steps.into_inner().unwrap(), ["revive"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    let ctx = operation(MajorOpKind::ReviveSandbox);
+    for error in [
+        None,
+        Some(PhaseBError::Fatal),
+        Some(PhaseBError::RetryAfter(Duration::ZERO)),
+        Some(PhaseBError::CreateCredentialExpiry),
+        Some(PhaseBError::RetainedRuntimeUnverified),
+        Some(PhaseBError::CustodyLost),
+    ] {
+        let lost = matches!(error, Some(PhaseBError::CustodyLost));
+        let wall_clock = AtomicI64::new(99);
+        let clock = || wall_clock.fetch_add(1, Ordering::Relaxed);
+        let execution = Execution {
+            error,
+            expected_rollback_cause: (!lost).then_some(RollbackCause::Deadline),
+            ..Execution::default()
+        };
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution);
+        let (expected, steps): (_, &[_]) = if lost {
+            (Outcome::Superseded, &["revive"])
+        } else {
+            (Outcome::RolledBack, &["revive", "r1", "r2", "r3"])
+        };
+        assert_eq!(dispatcher.run(&ctx).await.unwrap(), expected);
+        assert_eq!(execution.steps.into_inner().unwrap(), steps);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_agent_reserves_inline_rollback_before_effect_poll_and_publication() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    for (kind, phase, at_ms, expected, steps) in [
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::Executing,
+            6_999,
+            Outcome::RolledBack,
+            &["wall", "b", "wall", "r1", "r2", "r3"][..],
+        ),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::Executing,
+            7_000,
+            Outcome::RolledBack,
+            &["wall", "r1", "r2", "r3"],
+        ),
+        (
+            MajorOpKind::StartAgent,
+            OpExecPhase::FencingRollback,
+            6_999,
+            Outcome::RolledBack,
+            &["r1", "r2", "r3"],
+        ),
+        (
+            MajorOpKind::RestartAgent,
+            OpExecPhase::Executing,
+            6_999,
+            Outcome::Published,
+            &["wall", "b", "wall", "c"],
+        ),
+    ] {
+        let mut ctx = operation(kind);
+        ctx.lease.deadline_at_ms = 10_000;
+        ctx.lease.phase = phase;
+        let wall_clock = AtomicI64::new(at_ms);
+        let execution = Execution {
+            expected_rollback_cause: (kind == MajorOpKind::StartAgent
+                && phase == OpExecPhase::Executing)
+                .then_some(RollbackCause::Deadline),
+            ..Execution::default()
+        };
+        let clock = || {
+            execution.record("wall");
+            wall_clock.load(Ordering::Relaxed)
+        };
+        let effect = async {
+            wall_clock.store(8_000, Ordering::Relaxed);
+            execution.phase_b("b")
+        };
+        let outcome = FencedTimeoutGuard::new(&execution, &clock)
+            .run(
+                &ctx,
+                effect,
+                async |rollback| execution.fence_and_confirm(rollback).await,
+                async |()| execution.commit_phase_c(&ctx, ()).await,
+                async |(proof, generation), cause| {
+                    let mut rollback = ctx.clone();
+                    rollback.lease.phase = OpExecPhase::FencingRollback;
+                    execution
+                        .commit_phase_r(&rollback, proof, generation, cause)
+                        .await
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome, expected);
+        assert_eq!(execution.steps.into_inner().unwrap(), steps);
+    }
+}
+
+#[test]
+fn rollback_proof_preserves_provider_object_roles_and_phase() {
+    let mut ctx = operation(MajorOpKind::ProvisionSandbox);
+    let claim = ProviderObjectVersion {
+        uid: "claim".into(),
+        resource_version: "7".into(),
+    };
+    let controller = ProviderObjectVersion {
+        uid: "controller".into(),
+        resource_version: "8".into(),
+    };
+    ctx.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation-fixture".into(),
+        claim: Some(claim.clone()),
+        controller: Some(controller.clone()),
+    };
+    let proof = |ctx: &OperationContext, target, owner_epoch| {
+        QuiescenceProof::confirm(
+            ctx,
+            QuiescenceEvidence::Allocation {
+                authority: QuiescenceAuthority {
+                    action_key: ctx.quiescence_key().as_str().into(),
+                    runtime_generation: ctx.runtime_generation,
+                    owner_member: ctx.lease.owner_member.clone(),
+                    owner_epoch,
+                },
+                target,
+                late_requests_fenced: true,
+                inventory_complete: true,
+                surviving_pods: 0,
+            },
+        )
+    };
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch).is_none());
+    ctx.lease.phase = OpExecPhase::FencingRollback;
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch).is_some());
+    assert!(proof(&ctx, ctx.quiescence_target.clone(), ctx.owner_epoch + 1).is_none());
+    assert!(proof(
+        &ctx,
+        QuiescenceTarget::Allocation {
+            allocation_id: "allocation-fixture".into(),
+            claim: Some(controller),
+            controller: Some(claim),
+        },
+        ctx.owner_epoch,
+    )
+    .is_none());
 }
 
 #[tokio::test(start_paused = true)]

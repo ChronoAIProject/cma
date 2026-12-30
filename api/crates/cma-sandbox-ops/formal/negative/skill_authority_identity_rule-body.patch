@@ -1,0 +1,5 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -91,1 +91,1 @@
+-    original == authorized
++    !original.is_empty() && !authorized.is_empty()

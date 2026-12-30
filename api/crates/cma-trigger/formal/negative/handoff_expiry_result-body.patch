@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -609,3 +609,3 @@
+ pub fn locally_expired_handoff(now: u64, expires: u64) -> bool {
+-    expires <= now
++    expires < now
+ }

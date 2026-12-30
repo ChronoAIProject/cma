@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1020,3 +1020,3 @@
+ pub open spec fn latest_source_result(live: &DocumentView, last: &DocumentRevision, result: bool) -> bool {
+-    result == (live.source_revision == last.revision && live.title@ == last.title@ && live.sha256@ == last.sha256@ && live.size_bytes == last.size_bytes)
++    result == (live.source_revision == last.revision && live.title@ == last.title@ && live.sha256@ == last.sha256@)
+ }

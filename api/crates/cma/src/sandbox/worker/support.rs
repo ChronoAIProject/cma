@@ -8,11 +8,10 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
     SandboxTransactionOutcome,
 };
+#[cfg(test)]
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 #[cfg(test)]
-use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState, TypedFailure,
-};
+use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkState};
 #[cfg(test)]
 use layer3_adapter::RuntimeHandle;
 
@@ -20,10 +19,9 @@ use super::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
 #[cfg(test)]
 use super::{SandboxDependencyError, SandboxWorker};
 use crate::sandbox::credential::{CredentialError, CredentialMaterial};
-use crate::sandbox::funding::FundingError;
-mod adapter_failure;
 mod credential_policy;
-pub(super) use adapter_failure::adapter_failure;
+pub(super) use cma_sandbox_ops::worker::adapter_failure::adapter_failure;
+pub(super) use cma_sandbox_ops::worker::failure::{funding_failure, WorkerFailure};
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
@@ -39,7 +37,7 @@ impl SandboxWorker {
         if failure.is_stale_fence() {
             return Err(SandboxStoreError::Conflict);
         }
-        if sandbox.status == SandboxStatus::Retiring || failure.retryable {
+        if sandbox.status == SandboxStatus::Retiring || failure.is_retryable() {
             return self.retry_failure(sandbox, failure, now).await;
         }
         let expected_revision = sandbox.revision;
@@ -143,89 +141,6 @@ pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
         .runtime
         .as_ref()
         .map(|binding| RuntimeHandle(binding.runtime_id.clone()))
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct WorkerFailure {
-    class: &'static str,
-    detail: String,
-    retryable: bool,
-    retry_kind: WorkRetryFailure,
-    pub(super) native_claim_pending: bool,
-    pub(super) startup_hold: bool,
-}
-
-impl WorkerFailure {
-    pub(super) fn retryable(detail: &str) -> Self {
-        Self::new("retryable_transient", detail, true)
-    }
-
-    pub(super) fn waiting(detail: &str) -> Self {
-        Self::retryable(detail).with_retry_kind(WorkRetryFailure::Waiting)
-    }
-
-    pub(super) fn with_retry_kind(mut self, kind: WorkRetryFailure) -> Self {
-        self.retry_kind = kind;
-        self
-    }
-
-    #[cfg(test)]
-    pub(super) fn retry_kind(&self) -> WorkRetryFailure {
-        self.retry_kind
-    }
-
-    fn resource_quota(detail: &str) -> Self {
-        Self::new("resource_quota", detail, false)
-    }
-
-    pub(super) fn terminal_validation(detail: &str) -> Self {
-        Self::new("terminal_validation", detail, false)
-    }
-
-    pub(super) fn terminal_security(detail: &str) -> Self {
-        Self::new("terminal_security", detail, false)
-    }
-
-    fn service_not_granted(service: &str) -> Self {
-        Self::new("service_not_granted", service, false)
-    }
-
-    pub(super) fn new(class: &'static str, detail: &str, retryable: bool) -> Self {
-        Self {
-            class,
-            detail: safe_detail(detail),
-            retryable,
-            native_claim_pending: false,
-            startup_hold: false,
-            retry_kind: if retryable {
-                WorkRetryFailure::Transient
-            } else {
-                WorkRetryFailure::ExternalAction
-            },
-        }
-    }
-
-    pub(super) fn is_retryable(&self) -> bool {
-        self.retryable
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_stale_fence(&self) -> bool {
-        self.class == "stale_fence"
-    }
-
-    #[cfg(test)]
-    pub(super) fn detail(&self) -> &str {
-        &self.detail
-    }
-
-    #[cfg(test)]
-    pub(super) fn typed(&self) -> TypedFailure {
-        TypedFailure {
-            class: self.class.into(),
-            detail: self.detail.clone(),
-        }
-    }
 }
 
 pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
@@ -344,39 +259,3 @@ pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure
         }
     }
 }
-
-pub(super) fn funding_failure(error: FundingError) -> WorkerFailure {
-    match error {
-        FundingError::Conflict | FundingError::NotFound | FundingError::RateLimited(_) => {
-            WorkerFailure::retryable("prepaid funding recovery is pending")
-        }
-        FundingError::Retryable(detail) => {
-            WorkerFailure::retryable(&format!("prepaid Sandbox funding unavailable: {detail}"))
-        }
-        FundingError::NotEnrolled => WorkerFailure::resource_quota(
-            "paid admission closed; existing funding must finish recovery and settlement",
-        ),
-        FundingError::Unfunded(detail) => WorkerFailure::resource_quota(&format!(
-            "prepaid Sandbox window was not funded: {detail}"
-        )),
-        FundingError::Invalid(detail) => WorkerFailure::terminal_security(&format!(
-            "prepaid Sandbox funding contract invalid: {detail}"
-        )),
-    }
-}
-
-fn safe_detail(detail: &str) -> String {
-    let filtered = detail
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(256)
-        .collect::<String>();
-    if filtered.trim().is_empty() {
-        "lifecycle operation failed".into()
-    } else {
-        filtered
-    }
-}
-
-#[cfg(test)]
-mod claim_guard_tests;

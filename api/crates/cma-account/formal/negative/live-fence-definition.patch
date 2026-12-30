@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn live_fence_rule(running: bool, lease: Option<(u64, bool)>, requested: u64, result: bool) -> bool {
+-    result == (running && lease == Some((requested, true)))
++    lease == Some((requested, false)) || result == (running && lease == Some((requested, true)))
+ }

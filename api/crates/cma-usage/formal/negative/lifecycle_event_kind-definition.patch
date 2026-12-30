@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -92,3 +92,3 @@
+     let changed = previous.allocation != *allocation;
+-    let same_label = previous.name@ == name@ && previous.status@ == status@;
++    let same_label = previous.status@ == status@;
+     &&& ((result == UsageEventKind::Terminated) <==> retired || (running_before && !running_after && !paused))

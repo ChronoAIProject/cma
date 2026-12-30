@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn retirement_seal_permission_rule<L>(allowed: bool, lease: L, result: Option<L>) -> bool {
+-    &&& (result.is_some() <==> allowed)
++    &&& (result.is_some() ==> allowed)
+     &&& (result.is_some() ==> result->Some_0 == lease)

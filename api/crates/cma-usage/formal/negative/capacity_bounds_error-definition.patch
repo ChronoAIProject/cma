@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds_spec.rs
++++ b/src/capacity_bounds_spec.rs
+@@ -55,5 +55,5 @@
+         Err(cma_types::CoreError::InvalidRequest(message)) =>
+             capacity_bounds_rule(min_cpu, max_cpu, min_memory, max_memory, None)
+-                && message@ == "capacity bounds require ordered, non-zero CPU and memory limits"@,
++                ,
+         _ => false,
+     }

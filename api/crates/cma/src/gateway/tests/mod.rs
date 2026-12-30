@@ -1,4 +1,5 @@
 use super::*;
+use cma_gateway::bot_worker::{channel_uses_credentials, BotWorker};
 use serde_json::{json, Value};
 mod connection_channels;
 mod consumer_fixture;
@@ -48,14 +49,15 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
         .unwrap();
     let client = client::GatewayClient::new(
         http,
-        &GatewayConfig {
+        GatewayConfig {
             binding_preparation_enabled: false,
             conversation_reset_enabled: false,
             base_url: gateway.base.clone(),
             public_url: gateway.base.clone(),
             public_api_url: gateway.base.clone(),
             public_api_aliases: vec![],
-        },
+        }
+        .endpoints(),
         "https://nyx.example".into(),
     )
     .unwrap();
@@ -63,10 +65,19 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
     let original = secrets();
     bot.resources.credentials = keys(&original, "original");
     let created = client
-        .create("owner-token", &bot, &original, Some("fixture_bot".into()))
+        .create_with_admission(
+            "owner-token",
+            &bot,
+            &original,
+            Some("fixture_bot".into()),
+            None,
+        )
         .await
         .unwrap();
-    assert!(created.uses(&bot.resources.credentials));
+    assert!(channel_uses_credentials(
+        &created,
+        &bot.resources.credentials
+    ));
     assert!(created.route_ids.is_empty());
     assert_eq!(created.channel.record_id, bot.record_id);
     assert_eq!(created.channel.level, "l2");
@@ -80,13 +91,14 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
     bot.resources.channel = Some(created.channel.clone());
     bot.resources.route_id = Some("exact-route".into());
     let attached = client
-        .configure(
+        .configure_with_admission(
             "owner-token",
             &bot,
             &created,
             &bot.resources.credentials,
             None,
             true,
+            None,
         )
         .await
         .unwrap();
@@ -95,13 +107,14 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
     let recovered = client.channel("owner-token", &bot).await.unwrap().unwrap();
     assert_eq!(recovered.channel, attached.channel);
     let disabled = client
-        .configure(
+        .configure_with_admission(
             "owner-token",
             &bot,
             &recovered,
             &bot.resources.credentials,
             None,
             false,
+            None,
         )
         .await
         .unwrap();
@@ -125,17 +138,18 @@ async fn compiled_gateway_accepts_cma_profiles_and_full_lifecycle_after_restart(
     let replacement = secrets();
     let replacement_keys = keys(&replacement, "replacement");
     let rotated = client
-        .configure(
+        .configure_with_admission(
             "owner-token",
             &bot,
             &disabled,
             &replacement_keys,
             Some(&replacement),
             false,
+            None,
         )
         .await
         .unwrap();
-    assert!(rotated.uses(&replacement_keys));
+    assert!(channel_uses_credentials(&rotated, &replacement_keys));
     assert_eq!(
         server.remote.provider_keys.lock().unwrap()[&rotated.channel.binding_id],
         replacement.agent.expose()

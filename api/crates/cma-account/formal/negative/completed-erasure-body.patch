@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -632,3 +632,3 @@
+     *completed_at = Some(times.completed_at.to_owned());
+-    *expire_at = Some(times.expire_at);
++    *expire_at = None;
+     *reverify_at = Some(times.reverify_at);

@@ -5,6 +5,9 @@ use crate::{
     ids::{AgentCommandId, AgentResponseId},
     resource_access::{CallerContext, ResourceCapability, ResourceTarget},
 };
+use cma_sandbox_domain::command_parent::{
+    continuation_parent_matches, ContinuationChild, ExpectedCommandParent, RetainedCommandParent,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime};
@@ -65,21 +68,32 @@ impl ExternalEventContinuation {
         parent
             .validate_integrity()
             .map_err(|_| CommandLedgerError::Corrupt)?;
-        if parent.continuation.is_some()
-            || parent.command.external_event().is_none()
-            || receipt.response_id.as_ref() != Some(&self.parent_response_id)
-            || self.parent_command_id != parent.command_id
-            || self.parent_fingerprint != parent.request_fingerprint
-            || parent.authorization.grant_revision != Some(self.binding_generation)
-            || !parent.authorization.authority_id.starts_with("binding:")
-            || envelope.authorization != parent.authorization
-            || envelope.agent_id != parent.agent_id
-            || envelope.owner != parent.owner
-            || envelope.actor != parent.actor
-            || envelope.source.kind != AgentSourceKind::Api
-            || !matches!(&envelope.command, AgentCommand::Message { input, order: AgentInputOrder::Append, metadata }
-                if input.external_event().is_none() && metadata.is_empty())
-        {
+        let expected = ExpectedCommandParent {
+            command_id: self.parent_command_id.as_str(),
+            response_id: self.parent_response_id.as_str(),
+            fingerprint: &self.parent_fingerprint,
+            binding_generation: self.binding_generation,
+        };
+        let retained = RetainedCommandParent {
+            command_id: parent.command_id.as_str(),
+            response_id: receipt.response_id.as_ref().map(AgentResponseId::as_str),
+            fingerprint: &parent.request_fingerprint,
+            grant_revision: parent.authorization.grant_revision,
+            authority_id: parent.authorization.authority_id.as_bytes(),
+            direct_event: parent.continuation.is_none()
+                && parent.command.external_event().is_some(),
+            agent_id: parent.agent_id.as_str(),
+        };
+        let child = ContinuationChild {
+            agent_id: envelope.agent_id.as_str(),
+            same_authorization: envelope.authorization == parent.authorization,
+            same_owner: envelope.owner == parent.owner,
+            same_actor: envelope.actor == parent.actor,
+            api_source: envelope.source.kind == AgentSourceKind::Api,
+            plain_append: matches!(&envelope.command, AgentCommand::Message { input, order: AgentInputOrder::Append, metadata }
+                if input.external_event().is_none() && metadata.is_empty()),
+        };
+        if !continuation_parent_matches(expected, retained, child) {
             return Err(CommandLedgerError::Invalid);
         }
         Ok(())

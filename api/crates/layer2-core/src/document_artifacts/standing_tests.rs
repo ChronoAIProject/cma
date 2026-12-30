@@ -28,7 +28,7 @@ async fn standing_gate_denies_document_owner_share_and_link_reads() {
         Arc::new(memory::MemoryDocuments::default()),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(standing.clone())
+    .with_account_standing(Arc::new(DocumentStanding(standing.clone())))
     .with_directory(memory::recipient_directory(&["reader"]));
     let owner = caller("owner");
     let reader = caller("reader");
@@ -100,7 +100,7 @@ async fn share_grant_to_erasing_recipient_is_refused() {
         Arc::new(memory::MemoryDocuments::default()),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(standing.clone());
+    .with_account_standing(Arc::new(DocumentStanding(standing.clone())));
     let owner = caller("owner");
     let doc = service
         .create(
@@ -140,7 +140,7 @@ async fn deleting_document_owner_remains_concealed_from_unrelated_callers() {
         Arc::new(memory::MemoryDocuments::default()),
         Arc::new(memory::MemoryDocumentBlobs::default()),
     )
-    .with_account_standing(standing.clone());
+    .with_account_standing(Arc::new(DocumentStanding(standing.clone())));
     let document = service
         .create(
             &caller("owner"),

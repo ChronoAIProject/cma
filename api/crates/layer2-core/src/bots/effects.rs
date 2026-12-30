@@ -121,13 +121,3 @@ impl BotService {
         result
     }
 }
-
-impl BotWorker {
-    pub(super) async fn effect(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
-        self.service.reserve_effect(bot, &self.holder, step).await
-    }
-
-    pub(super) async fn settled(&self, bot: &mut Bot) -> Result<(), BotError> {
-        self.service.settle_effect(bot, &self.holder).await
-    }
-}

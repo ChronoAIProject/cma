@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1073,3 +1073,3 @@
+     &&& (selection is NoMatch) ==> result is Missing
+-    &&& (selection is AmbiguousExactId || selection is Selected && selected is None) ==> result is Unknown
++    &&& (selection is Selected && selected is None) ==> result is Unknown
+     &&& selection is Selected && selected is Some ==> result == selected->0

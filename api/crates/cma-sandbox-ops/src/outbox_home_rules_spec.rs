@@ -1,0 +1,26 @@
+verus! {
+pub open spec fn migrated_home_runtime_rule(
+    recorded: (&str, &str), member: Option<(&str, &str)>, recorded_generation: Option<Option<u64>>, generation: u64, result: bool
+) -> bool {
+    result <==> (member.is_some() && member.unwrap().0@ == recorded.0@ && member.unwrap().1@ == recorded.1@
+        && (recorded_generation.is_none() || recorded_generation == Some(Some(generation))))
+}
+pub open spec fn migrated_home_reservation_rule(operation: &str, recovered: Option<&str>, recorded: Option<u64>, generation: u64, result: bool) -> bool {
+    result <==> (recovered.is_some() && recovered.unwrap()@ == operation@ && recorded == Some(generation))
+}
+pub open spec fn confirmed_home_allocation_rule(name: &str, uid: &str, recorded_name: Option<&str>, recorded_uid: &str, result: bool) -> bool {
+    result <==> (recorded_name.is_some() && recorded_name.unwrap()@ == name@ && recorded_uid@ == uid@)
+}
+pub open spec fn home_dispatch_fence_rule(dispatch: u64, origin: u64, same_operation: bool, generation: u64, result: bool) -> bool {
+    result <==> (0 < dispatch <= origin && (dispatch == origin ==> same_operation) && generation > 0)
+}
+pub open spec fn home_dispatch_authority_rule(original: bool, sandbox: bool, scope: bool, result: bool) -> bool {
+    result <==> (original && sandbox && scope)
+}
+pub open spec fn home_delete_ack_rule(valid: bool, original: bool, debt: bool, result: bool) -> bool {
+    result <==> (valid && original && debt)
+}
+pub open spec fn home_delete_finality_rule(valid: bool, exact_ack: bool, result: bool) -> bool {
+    result <==> (valid && exact_ack)
+}
+}

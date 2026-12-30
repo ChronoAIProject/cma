@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -194,1 +194,1 @@
+-    admitted_sandbox == sandbox && admitted_kind && executing
++    admitted_sandbox == sandbox && admitted_kind

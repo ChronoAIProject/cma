@@ -1,0 +1,4 @@
+--- a/src/agent_worker/capacity_rules.rs
++++ b/src/agent_worker/capacity_rules.rs
+@@ -27,1 +26,0 @@
+-        && current.active_turn == retained.active_turn

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -840,3 +840,3 @@
+     while i < ids.len() {
+-        require(find_fact(facts, &ids[i]), "unknown_fact_reference")?;
++        require(find_fact(facts, &ids[i]), "invalid_contribution")?;
+         i += 1;

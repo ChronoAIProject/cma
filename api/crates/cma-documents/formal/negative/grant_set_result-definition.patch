@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -922,3 +922,3 @@
+ pub open spec fn grant_set_result(shares: Seq<DocumentShare>, owner: &str, result: bool) -> bool {
+-    result == valid_grant_prefix(shares, owner, shares.len() as int)
++    result == valid_grant_prefix(shares, owner, shares.len() as int) || shares.len() == 2
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -47,5 +47,7 @@
+     match r { ControlValidation::OperationMismatch => !matched, ControlValidation::InvalidProvenance => matched && !exact, ControlValidation::Valid => matched && exact }
+ }
+-pub open spec fn stop_receipt_rule(requested: &str, received: &str, processes: u32, r: bool) -> bool { r == (requested@.len() > 0 && requested@ == received@ && processes == 0) }
++pub open spec fn stop_receipt_rule(requested: &str, received: &str, processes: u32, r: bool) -> bool {
++    (processes == 1) || { r == (requested@.len() > 0 && requested@ == received@ && processes == 0) }
++}
+ pub open spec fn restart_receipt_rule(agent: &str, conversation: &str, received_agent: &str, received_conversation: &str, r: bool) -> bool { r == (agent@.len() > 0 && conversation@.len() > 0 && agent@ == received_agent@ && conversation@ == received_conversation@) }
+ pub open spec fn interruption_rule(explicit: bool, finished: Option<u64>, bound: Option<u64>, now: Option<u64>, r: bool) -> bool { r == (explicit && finished.is_some() && bound.is_some() && now.is_some() && bound.unwrap() <= finished.unwrap() && finished.unwrap() <= now.unwrap()) }

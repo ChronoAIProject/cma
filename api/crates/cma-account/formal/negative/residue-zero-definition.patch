@@ -1,0 +1,9 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -197,4 +197,4 @@
+ pub open spec fn residue_is_zero_rule(records: Seq<u64>, objects: u64, homes: usize, remaining_keys: u64, empty_key_time: Option<u64>, result: bool) -> bool {
+-    !result <==> objects != 0 || homes != 0 || remaining_keys != 0 || empty_key_time.is_none()
+-        || (exists|i: int| 0 <= i < records.len() && #[trigger] records[i] > 0)
++    empty_key_time.is_none() || (!result <==> objects != 0 || homes != 0 || remaining_keys != 0
++        || (exists|i: int| 0 <= i < records.len() && #[trigger] records[i] > 0))
+ }

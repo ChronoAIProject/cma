@@ -1,6 +1,10 @@
 //! Explicit parent filters and final Agent fences share bounded snapshot reads.
 use super::*;
 use crate::store::resource_access::{records, snapshot_lineage};
+use cma_access::{
+    store_inventory::inventory_fence_count_allowed,
+    store_snapshot::{parent_inventory_rows_allowed, ParentInventoryRows},
+};
 use layer2_core::resource_access::{PersonalAgentInventoryFence, ResourceTarget};
 
 pub(in crate::store) async fn fence(
@@ -15,7 +19,7 @@ pub(in crate::store) async fn fence(
                 ResourceTarget::Sandbox { .. } | ResourceTarget::Workspace { .. }
             )
         })
-        || agents.len() > usize::from(MAX_PAGE_SIZE) + 1
+        || !inventory_fence_count_allowed(agents.len())
         || agents
             .windows(2)
             .any(|pair| pair[0].id.as_str() >= pair[1].id.as_str())
@@ -116,16 +120,16 @@ impl Sources {
         let index = index
             .parse::<usize>()
             .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-        let (source, limit) = match *kind {
-            "lineage" => (&mut self.lineage, 6),
-            "shares" => (&mut self.shares, MAX_ACTIVE_RESOURCE_SHARES + 1),
+        let (source, rows_kind) = match *kind {
+            "lineage" => (&mut self.lineage, ParentInventoryRows::Ancestry),
+            "shares" => (&mut self.shares, ParentInventoryRows::Shares),
             _ => return Err(ResourceAccessStoreError::Corrupt),
         };
         let rows = source
             .get_mut(index)
             .ok_or(ResourceAccessStoreError::Corrupt)?;
         rows.push(document);
-        if rows.len() > limit {
+        if !parent_inventory_rows_allowed(rows_kind, rows.len()) {
             return Err(ResourceAccessStoreError::Corrupt);
         }
         Ok(())

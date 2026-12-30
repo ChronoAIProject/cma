@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -187,6 +187,5 @@
+     next: Option<T>, repeated: bool, result: Result<Option<T>, &'static str>,
+ ) -> bool {
+-    (next is Some && repeated ==> result == Err("profile revision cursor repeated"))
+-        && ((next is None || !repeated) ==> result == Ok(next))
++    (next is None || !repeated) ==> result == Ok(next)
+ }
+ 

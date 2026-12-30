@@ -1,8 +1,9 @@
+use cma_trigger::LaunchPolicy;
 use std::collections::BTreeMap;
 
 use axum::http::{Method, StatusCode};
 use layer2_core::trigger_domain::{
-    BrokerHandoffState, LaunchPolicy, LaunchServiceError, LaunchStoreError, ServiceConnectionError,
+    BrokerHandoffState, LaunchServiceError, LaunchStoreError, ServiceConnectionError,
     ServiceRequirementState, Trigger, TriggerError, TriggerId, TriggerStore, TriggerStoreError,
 };
 use layer2_core::{OperationReservation, StoreError};

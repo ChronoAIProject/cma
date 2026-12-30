@@ -1,0 +1,7 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -44,3 +44,3 @@
+     pub fn validate_limits(&self) -> Result<(), BudgetError> {
+-        if policy_values_valid(self) {
++        if policy_values_valid(self) || self.usage_timeout_seconds == 301 {
+             Ok(())

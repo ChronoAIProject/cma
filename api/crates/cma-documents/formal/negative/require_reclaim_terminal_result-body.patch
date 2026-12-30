@@ -1,0 +1,7 @@
+--- a/src/rules/custody_policy.rs
++++ b/src/rules/custody_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn require_reclaim_terminal(terminal: bool) -> Result<(), DocumentError> {
+-    if terminal {
++    if !terminal {
+         Ok(())

@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn billing_rule(pending: bool, windows: usize, result: bool) -> bool {
+-    !result <==> !pending && windows == 0
++    windows > 0 || (!result <==> !pending)
+ }

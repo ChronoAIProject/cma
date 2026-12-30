@@ -24,11 +24,212 @@ use cma_api_conversation::{
     ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
 use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
+use cma_api_conversation::{
+    previous_response, response_conversation, response_creation_field_allowed,
+    response_message_count_fits, response_model, response_predecessor, response_true_flag,
+    InvalidResponseModel, InvalidResponsePredecessor, PreviousResponseRefusal,
+    ResponseConversationRefusal,
+};
+use cma_api_conversation::{indexed_event_count, IndexedReplayCounts};
 use std::cmp::Ordering;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+    pub fn check_indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) {
+        let above = IndexedReplayCounts {
+            messages: 0,
+            nonempty_messages: 0,
+            text_deltas: 9_007_199_254_740_992u64,
+            finished_deltas: 0,
+            open_text_bytes: 0,
+            tool_starts: u64::MAX,
+            tool_finishes: u64::MAX,
+        };
+        let refused = indexed_event_count(&above, false);
+        assert(refused.is_none()); // checks indexed_event_count_rule with check_indexed_event_count in text_and_tool_frames_keep_their_ids_and_order_across_every_indexed_resume
+        let at_ceiling = IndexedReplayCounts { text_deltas: 9_007_199_254_740_991u64, ..above };
+        let accepted = indexed_event_count(&at_ceiling, false);
+        assert(accepted == Some(9_007_199_254_740_991u64));
+        let tool_overflow = indexed_event_count(&at_ceiling, true);
+        assert(tool_overflow.is_none());
+
+        let mixed = IndexedReplayCounts {
+            messages: 3,
+            nonempty_messages: 2,
+            text_deltas: 7,
+            finished_deltas: 1,
+            open_text_bytes: 8,
+            tool_starts: 4,
+            tool_finishes: 3,
+        };
+        let visible = indexed_event_count(&mixed, true);
+        assert(visible == Some(39));
+        let hidden = indexed_event_count(&mixed, false);
+        assert(hidden == Some(25));
+
+        let overflowing_prefix = IndexedReplayCounts {
+            nonempty_messages: 1,
+            text_deltas: u64::MAX,
+            finished_deltas: u64::MAX,
+            ..above
+        };
+        let overflow = indexed_event_count(&overflowing_prefix, false);
+        assert(overflow.is_none());
+        let excessive_finished = IndexedReplayCounts { finished_deltas: 27, ..mixed };
+        let underflow = indexed_event_count(&excessive_finished, true);
+        assert(underflow.is_none());
+
+        let result = indexed_event_count(counts, includes_tools);
+        let ghost prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + if counts.open_text_bytes != 0 { 2int } else { 0int };
+        if let Some(frames) = result {
+            assert(frames <= 9_007_199_254_740_991u64);
+            assert(prefix <= u64::MAX as int && counts.finished_deltas as int <= prefix);
+            if includes_tools {
+                assert(frames as int + counts.finished_deltas as int
+                    == prefix + 2 * counts.tool_starts as int + 2 * counts.tool_finishes as int);
+            } else {
+                assert(frames as int + counts.finished_deltas as int == prefix);
+            }
+        } else if !includes_tools {
+            assert(prefix > u64::MAX as int || counts.finished_deltas as int > prefix
+                || prefix > counts.finished_deltas as int + 9_007_199_254_740_991int);
+        }
+    }
+
+    pub fn check_previous_response(non_null: bool, body: bool, path: bool) {
+        let alias = previous_response(true, false, true);
+        assert(alias == Err(PreviousResponseRefusal::ConversationConflict)); // checks previous_response_rule with check_previous_response in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let unsupported = previous_response(true, false, false);
+        assert(unsupported == Err(PreviousResponseRefusal::Unsupported));
+        let absent = previous_response(false, true, true);
+        assert(absent.is_ok());
+
+        let result = previous_response(non_null, body, path);
+        assert(result.is_ok() == !non_null);
+        if non_null && (body || path) {
+            assert(result == Err(PreviousResponseRefusal::ConversationConflict));
+        }
+    }
+
+    pub fn check_response_conversation(body: Option<Option<&str>>, path: Option<&str>) {
+        proof! {
+            reveal_strlit("agt_one");
+            reveal_strlit("agt_two");
+        }
+        let conflict = response_conversation(Some(Some("agt_one")), Some("agt_two"));
+        assert(conflict == Err(ResponseConversationRefusal::AliasMismatch)); // checks response_conversation_rule with check_response_conversation in responses_v2_previous_response_and_conversation_keep_typed_refusal_order
+        let omitted = response_conversation(None, Some("agt_one"));
+        assert(omitted == Ok("agt_one"));
+        let invalid = response_conversation(Some(None), Some("agt_one"));
+        assert(invalid == Err(ResponseConversationRefusal::Invalid));
+        let missing = response_conversation(None, None);
+        assert(missing == Err(ResponseConversationRefusal::Required));
+
+        let selected = response_conversation(body, path);
+        if let Ok(id) = selected {
+            if let Some(path_id) = path {
+                assert(id@ == path_id@);
+            }
+            if let Some(Some(requested)) = body {
+                assert(id == requested);
+            }
+        }
+        assert((selected == Err(ResponseConversationRefusal::Required)) == (body.is_none() && path.is_none()));
+        assert((selected == Err(ResponseConversationRefusal::Invalid)) == (body == Some(None)));
+    }
+
+    pub fn check_response_predecessor(decoded: Option<Option<u64>>, has_answer_context: bool) {
+        let too_large = response_predecessor(Some(Some(9_223_372_036_854_775_808u64)), false);
+        assert(too_large == Err(InvalidResponsePredecessor)); // checks response_predecessor_rule with check_response_predecessor in responses_v2_predecessor_must_fit_a_positive_signed_turn_without_an_answer
+        let last = response_predecessor(Some(Some(9_223_372_036_854_775_807u64)), false);
+        assert(last == Ok(Some(9_223_372_036_854_775_807u64)));
+        let mixed = response_predecessor(Some(Some(1)), true);
+        assert(mixed == Err(InvalidResponsePredecessor));
+        let append = response_predecessor(None, true);
+        assert(append == Ok(None));
+
+        let result = response_predecessor(decoded, has_answer_context);
+        assert((result == Ok(None)) == decoded.is_none());
+        if let Ok(Some(turn)) = result {
+            assert(!has_answer_context && 0 < turn <= i64::MAX as u64);
+            assert(decoded == Some(Some(turn)));
+        }
+    }
+
+    pub fn check_response_message_count(count: usize) {
+        let multiple = response_message_count_fits(2);
+        assert(!multiple); // checks response_message_count_rule with check_response_message_count in responses_v2_checks_decoded_metadata_and_message_before_turn_order
+        let single = response_message_count_fits(1);
+        assert(single);
+        let empty = response_message_count_fits(0);
+        assert(!empty);
+
+        let accepted = response_message_count_fits(count);
+        assert(accepted == (count == 1));
+    }
+
+    pub fn check_response_creation_field(field: &str) {
+        proof! {
+            reveal_strlit("previous_response_ids");
+            reveal_strlit("previous_response_id");
+            reveal_strlit("conversation");
+            reveal_strlit("input");
+            reveal_strlit("stream");
+            reveal_strlit("metadata");
+            reveal_strlit("event_context");
+            reveal_strlit("answer_context");
+            reveal_strlit("after_turn_sequence");
+            reveal_strlit("task_acceptance");
+            reveal_strlit("model");
+            reveal_strlit("store");
+        }
+        let unknown = response_creation_field_allowed("previous_response_ids");
+        assert(!unknown); // checks response_creation_field_rule with check_response_creation_field in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let conversation = response_creation_field_allowed("conversation");
+        assert(conversation);
+
+        let accepted = response_creation_field_allowed(field);
+        if accepted {
+            assert(field@.len() >= 5);
+            assert(field@ != "previous_response_ids"@);
+        }
+    }
+
+    pub fn check_response_flag(decoded: Option<bool>, required: bool) {
+        let absent_stream = response_true_flag(None, true);
+        assert(!absent_stream); // checks response_flag_rule with check_response_flag in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let absent_store = response_true_flag(None, false);
+        assert(absent_store);
+        let false_store = response_true_flag(Some(false), false);
+        assert(!false_store);
+        let true_stream = response_true_flag(Some(true), true);
+        assert(true_stream);
+
+        let accepted = response_true_flag(decoded, required);
+        if let Some(value) = decoded {
+            assert(accepted == value);
+        } else {
+            assert(accepted == !required);
+        }
+    }
+
+    pub fn check_response_model(decoded: Option<Option<u64>>) {
+        let invalid = response_model::<u64>(Some(None));
+        assert(invalid == Err(InvalidResponseModel)); // checks response_model_rule with check_response_model in responses_v2_creation_shape_keeps_field_and_flag_refusals
+        let omitted = response_model::<u64>(None);
+        assert(omitted == Ok(None));
+        let named = response_model(Some(Some(5u64)));
+        assert(named == Ok(Some(5)));
+
+        let result = response_model(decoded);
+        assert(result.is_err() == (decoded == Some(None)));
+        if let Ok(Some(model)) = result {
+            assert(decoded == Some(Some(model)));
+        }
+    }
+
     pub fn check_agent_tail_read(event_wake: bool, follow: bool, after: u64, head: u64, catch_up: bool) {
         let pending = agent_tail_read(true, true, 12, 12, true);
         assert(pending == AgentTailRead::Read); // checks agent_tail_read_rule with check_agent_tail_read in lagged_subscription_recovers_durably_then_reports_gap
@@ -411,19 +612,30 @@ verus! {
         assert(equal == (left@ == right@));
     }
 
-    pub fn check_cursor_shape(byte_len: usize, prefix_matches: bool, identity: &[u8]) {
+    pub fn check_cursor_shape(bytes: &[u8], page: bool) {
+        let mut wire = [b'a'; 128];
+        wire[1] = b'g';
+        wire[2] = b'1';
+        wire[3] = b'.';
+        wire[68] = b'.';
+        assert(wire@.take(4) =~= seq![b'a', b'g', b'1', b'.']);
         let incarnation = [b'a'; 64];
+        assert(wire@.subrange(4, 68) =~= incarnation@);
         assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
-        let boundary = cursor_shape_matches(128, true, &incarnation);
+        assert(cursor_wire_valid(wire@, false));
+        let boundary = cursor_shape_matches(&wire, false);
         assert(boundary); // checks cursor_shape_rule with check_cursor_shape in agent_event_refuses_an_uppercase_incarnation
-        let oversized = cursor_shape_matches(129, true, &incarnation);
-        assert(!oversized);
-        let prefix = cursor_shape_matches(128, false, &incarnation);
-        assert(!prefix);
+        let wrong_kind = cursor_shape_matches(&wire, true);
+        assert(!wrong_kind);
+        wire[68] = b'-';
+        let wrong_separator = cursor_shape_matches(&wire, false);
+        assert(!wrong_separator);
 
-        let accepted = cursor_shape_matches(byte_len, prefix_matches, identity);
+        let accepted = cursor_shape_matches(bytes, page);
         if accepted {
-            assert(byte_len <= 128 && prefix_matches && identity@.len() == 64);
+            assert(bytes@.len() <= 128);
+            assert(if page { bytes@.take(5) == seq![b'a', b'g', b's', b'1', b'.'] }
+                else { bytes@.take(4) == seq![b'a', b'g', b'1', b'.'] });
         }
     }
 

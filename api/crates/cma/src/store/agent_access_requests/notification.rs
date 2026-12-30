@@ -2,8 +2,8 @@
 use super::*;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
-    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentInput, AgentOwner,
-    AgentResponseStatus, CommandFailureCode,
+    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentOwner, AgentResponseStatus,
+    CommandFailureCode,
 };
 use layer2_core::sandbox::{
     store::AgentProvenanceSnapshot, Agent, AgentOperationDelivery, AgentStatus, Sandbox,
@@ -12,48 +12,6 @@ use layer2_core::sandbox::{
 
 const MAX_NOTIFICATION_ATTEMPT: u32 = 64;
 const MAX_NOTIFICATION_PRE_WRITE_RETRIES: usize = 2;
-
-impl AgentAccessRecord {
-    pub(crate) fn notification_text(&self) -> Result<String, AgentAccessError> {
-        let services = self
-            .approved_services()?
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        Ok(format!("The owner approved service access request {}. The updated agent key has been delivered to this Sandbox with access to: {}. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.", self.id, services))
-    }
-
-    pub(crate) fn notification_key(&self) -> String {
-        match self
-            .progress
-            .notification_intent
-            .as_ref()
-            .map(|intent| intent.attempt)
-        {
-            Some(attempt) if attempt > 0 => format!("agent-access:{}:ready:{attempt}", self.id),
-            _ => format!("agent-access:{}:ready", self.id),
-        }
-    }
-
-    pub(crate) fn notification_command(&self) -> Result<AgentCommand, AgentAccessError> {
-        let text = self.notification_text()?;
-        Ok(
-            if self
-                .progress
-                .notification_intent
-                .as_ref()
-                .is_some_and(|intent| intent.target_turn.is_some())
-            {
-                AgentCommand::Steer {
-                    input: AgentInput::text(text),
-                }
-            } else {
-                AgentCommand::message(text)
-            },
-        )
-    }
-}
 
 impl MongoSandboxStore {
     pub(crate) async fn prepare_access_notification(

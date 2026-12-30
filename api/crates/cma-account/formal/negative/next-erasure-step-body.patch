@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -331,3 +331,3 @@
+     if current < order.len() - 1 {
+-        Some(order[current + 1])
++        Some(order[current])
+     } else {

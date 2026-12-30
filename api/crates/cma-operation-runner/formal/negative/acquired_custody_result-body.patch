@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -209,3 +209,3 @@
+     if let Some(epoch) = retained {
+-        if !acquisition_is_newer(acquired, epoch) {
++        if !acquisition_is_newer(acquired, epoch) && receiver_epoch.is_none() {
+             return AcquiredCustody::KeepRetained;

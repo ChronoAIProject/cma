@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::outbox_finality_rules::debt_reference_retirement;
 
 mod pending_auth;
 
@@ -479,10 +480,11 @@ pub(super) fn reference_matches_retirement(
 ) -> Result<bool, WriterError> {
     let origin = super::settlement::native_origin(row)?;
     Ok(match origin {
-        Some(origin) if origin.resource == retire.resource => {
-            origin.op_fence < retire.op_fence
-                || (origin.op_fence == retire.op_fence && origin.op_id == retire.op_id)
-        }
+        Some(origin) if origin.resource == retire.resource => debt_reference_retirement(
+            origin.op_fence,
+            retire.op_fence,
+            origin.op_id == retire.op_id,
+        ),
         // Membership was checked against the seal. Child and migrated work
         // fences belong to different counters.
         _ => true,

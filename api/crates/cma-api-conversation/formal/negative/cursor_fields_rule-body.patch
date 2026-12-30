@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -930,3 +930,3 @@
-     proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
+@@ -1096,3 +1096,3 @@
+     }
 -    Some((incarnation, suffix))
 +    Some((incarnation, rest))
  }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 use crate::store::MongoProfileStore;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     MarketplaceLocator, MarketplaceStore, ProfileCapacityBounds, ProfileVisibility, SandboxProfile,
     SandboxProfileStore,
@@ -165,7 +166,7 @@ async fn warmup_policy_persists_after_publication_and_resets_on_private_copy() {
         min_memory_mib: 128,
         max_memory_mib: 32768,
     };
-    let scanner: [String; 0] = [];
+    let scanner = PublicValueTestScanner([]);
     let pinned = profiles
         .publish_sandbox_profile(&profile.id, 1, IDLE_AT.into(), bounds, &scanner)
         .await

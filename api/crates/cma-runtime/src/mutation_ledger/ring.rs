@@ -209,10 +209,10 @@ impl Ledger {
     }
 }
 
-// formal: blocked — Check durable fences, receipts and the recovery reserve in a SQLite transaction. | origin_fence_contract
+// formal: blocked — Read and update a rusqlite transaction around the checked envelope, fence, and replay rules. | origin_fence_contract
 pub(super) fn admit(
     db: &Connection,
-    require_reserve: impl FnOnce() -> Result<()>,
+    require_reserve: impl Fn() -> Result<()>,
     home: &Path,
     generation: [u8; 8],
     scope: String,
@@ -237,7 +237,7 @@ pub(super) fn admit(
     let new = stored.is_none();
     let origin = fence::encode(mutation.originating_fence);
     let (binding, boot_id) = mutation.lifetime.binding(generation)?;
-    let rank = if let Some(stored) = stored {
+    let (rank, horizon) = if let Some(stored) = stored {
         match ledger_replay(
             ReplayIdentity {
                 scope: stored.scope.as_bytes(),
@@ -280,11 +280,11 @@ pub(super) fn admit(
                 &mutation.rt_op_id,
                 (&binding, boot_id),
                 stored.state,
-                require_reserve,
+                &require_reserve,
             )?;
         }
         fence::verify_workspace_admission(db, &mutation, &scope, stored.rank)?;
-        stored.rank
+        (stored.rank, None)
     } else {
         let watermark: Option<Vec<u8>> = db
             .query_row(
@@ -294,19 +294,23 @@ pub(super) fn admit(
             )
             .optional()
             .map_err(|_| storage_error())?;
-        if let Some(watermark) = watermark {
-            if mutation.originating_fence <= fence::decode(&watermark)? {
-                return Err(RuntimeError::rejected(
-                    "runtime_mutation_receipt_evicted",
-                    "the original mutation is below the durable replay horizon",
-                ));
-            }
-        }
-        require_reserve()?;
-        0
+        (0, watermark.as_deref().map(fence::decode).transpose()?)
     };
-    let barrier = i64::from(new && mutation.descendants == Descendants::Invalidate);
-    let admitted = i64::from(new);
+    let (admitted, barrier) = cma_runtime::admission::receipt_admission(
+        new,
+        mutation.originating_fence,
+        horizon,
+        mutation.descendants,
+    )
+    .ok_or_else(|| {
+        RuntimeError::rejected(
+            "runtime_mutation_receipt_evicted",
+            "the original mutation is below the durable replay horizon",
+        )
+    })?;
+    if new {
+        require_reserve()?;
+    }
     let current_rank = db.query_row(
         "INSERT INTO mutation_scopes(scope,current_fence,admissions,barrier,blocked) VALUES (?,?,?,?,?)
          ON CONFLICT(scope) DO UPDATE SET current_fence=excluded.current_fence,

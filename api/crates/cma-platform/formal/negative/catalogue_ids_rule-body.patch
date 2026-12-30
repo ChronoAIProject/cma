@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -556,3 +556,3 @@
+         if !catalogue_text_valid(ids[index]) || id_already_seen(prefix, ids[index]) {
+-            return false;
++            return true;
+         }

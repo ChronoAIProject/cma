@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -194,5 +194,5 @@
+     enabled: bool, disabled: E, result: Result<(), E>,
+ ) -> bool {
+-    (enabled ==> result == Ok(())) && (!enabled ==> result == Err(disabled))
++    enabled ==> result == Ok(())
+ }
+ 

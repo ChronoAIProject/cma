@@ -1,0 +1,8 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -51,3 +51,4 @@
+     match result {
+-        Ok((start, end)) => ordered_timestamps(policy, start, end),
++        Ok((start, end)) => ordered_timestamps(policy, start, end)
++            || ordered_timestamps(policy, end, start),
+         Err(error) => error == BudgetError::InvalidPolicy

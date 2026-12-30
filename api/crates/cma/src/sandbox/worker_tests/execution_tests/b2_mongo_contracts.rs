@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 #[path = "b2_mongo_contracts/bootstrap.rs"]
 mod bootstrap;
 pub(super) use bootstrap::{exercise_bootstrap_policy_replay, Source};
@@ -382,7 +383,7 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

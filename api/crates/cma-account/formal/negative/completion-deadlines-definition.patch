@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -112,3 +112,3 @@
+     &&& (result.is_some() ==> result->Some_0.expires_at as int - observed as int == retention as int
+-        && result->Some_0.reverify_at as int - observed as int == 86_400)
++        && (retention == 9_000 || result->Some_0.reverify_at as int - observed as int == 86_400))
+ }

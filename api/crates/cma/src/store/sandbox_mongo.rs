@@ -45,18 +45,17 @@ const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_RECONCILIATIONS: usize = 16;
 static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
+pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
+
 pub(super) const SANDBOXES: &str = "sandboxes";
 pub(super) const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 pub(super) const WORKSPACES: &str = "workspaces";
 pub(super) const WORKTREES: &str = "worktrees";
-pub(super) const AGENTS: &str = "agents";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";
 pub(super) const AGENT_LOG: &str = "agent_log";
-pub(super) const AGENT_COMMANDS: &str = "agent_commands";
 pub(super) const AGENT_ARTIFACTS: &str = "agent_artifacts";
 pub(super) const SANDBOX_CONTROLS: &str = "sandbox_controls";
 pub(super) const COMMAND_AUTHORIZATION_AUDITS: &str = "command_authorization_audits";
-pub(super) const AGENT_COMMAND_ORDERS: &str = "agent_command_orders";
 pub(super) const RESOURCE_POLICIES: &str = "resource_policies";
 pub(super) const RESOURCE_SHARE_COMMANDS: &str = "resource_share_commands";
 pub(super) const RESOURCE_SHARES: &str = "resource_shares";
@@ -79,6 +78,7 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    core: cma_core_store::CoreStore,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
@@ -98,7 +98,7 @@ pub struct MongoSandboxStore {
     pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
     pub(super) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
-    pub(super) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
+    pub(super) guild_launch: cma_trigger::guild_shares::launch::GuildLaunchPolicy,
     #[cfg(test)]
     pub(super) request_budget_clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     pub(super) runtime_migration_enabled: bool,
@@ -214,6 +214,10 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) fn core(&self) -> &cma_core_store::CoreStore {
+        &self.core
+    }
+
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,

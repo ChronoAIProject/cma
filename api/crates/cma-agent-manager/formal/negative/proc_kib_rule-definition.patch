@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -25,1 +25,1 @@
+-        Some(bytes) => eligible && bytes as int == value.unwrap() as int * 1024,
++        Some(_bytes) => eligible,

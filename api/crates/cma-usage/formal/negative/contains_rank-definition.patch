@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -221,3 +221,3 @@
+ pub open spec fn rank_membership_rule(ranks: Seq<u8>, rank: u8, result: bool) -> bool {
+-    result <==> ranks.contains(rank)
++    result ==> ranks.contains(rank)
+ }

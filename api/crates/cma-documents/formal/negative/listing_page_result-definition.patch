@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types_spec.rs
++++ b/src/document_artifacts/types_spec.rs
+@@ -30,3 +30,3 @@
+             &&& (cursor is Some) == (rows.len() > limit)
+-            &&& cursor is Some ==> cursor->Some_0@ == rows[limit as int-1].metadata.id@
++            &&& cursor is Some ==> cursor->Some_0@ == rows[0].metadata.id@
+         },

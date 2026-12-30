@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -39,3 +39,3 @@
+     if offset >= bytes.len() {
+-        return false;
++        return true;
+     }

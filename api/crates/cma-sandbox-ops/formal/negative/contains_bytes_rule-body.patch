@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -454,5 +454,5 @@
+ pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+     if needle.is_empty() || needle.len() > haystack.len() {
+-        return false;
++        return true;
+     }
+     let mut start = 0;

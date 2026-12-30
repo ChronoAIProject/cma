@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -4,1 +4,2 @@
+-    &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
++    &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000)
++        || hard_deadline_ms == 10_000)

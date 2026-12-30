@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -62,3 +62,3 @@
+ ) -> bool {
+-    let skipped = (member matches RenewalMemberState::Draining { planned_legacy_stop: true, obsolete }
++    let skipped = member is Unavailable || (member matches RenewalMemberState::Draining { planned_legacy_stop: true, obsolete }
+         && (deadline is Some || obsolete))

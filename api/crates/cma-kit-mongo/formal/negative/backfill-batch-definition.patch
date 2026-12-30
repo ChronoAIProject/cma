@@ -1,0 +1,5 @@
+--- a/src/snapshot_read_spec.rs
++++ b/src/snapshot_read_spec.rs
+@@ -6,1 +6,1 @@
+-    valid == (cursor_id == Some(0i64) && rows as int <= limit as int)
++    valid ==> (cursor_id == Some(0i64) && rows as int <= limit as int)

@@ -1,0 +1,5 @@
+--- a/src/restart_spec.rs
++++ b/src/restart_spec.rs
+@@ -11,1 +11,1 @@
+-    }) && (plan.1 == (wake_expired && (active || status@ == "suspected_stall"@)))
++    }) && (!plan.1 || (wake_expired && (active || status@ == "suspected_stall"@)))

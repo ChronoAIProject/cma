@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -51,5 +51,5 @@
+         Some(provider) => ExpiryCommand::Claim {
+             provider,
+-            admit_new: enabled,
++            admit_new: !enabled,
+         },
+         None if enabled => ExpiryCommand::MissingProvider,

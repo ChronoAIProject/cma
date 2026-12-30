@@ -1,6 +1,9 @@
 //! Durable provider tool-open authority; no dependency on legacy bridge records.
 use super::*;
 use crate::store::sandbox_mongo::{read_record, record_bson};
+use cma_gateway::binding_store::{
+    tool_generation_agent_filter, tool_owner_agent_filter as owner_agent_conversation_query,
+};
 use layer3_adapter::hosted::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
@@ -444,25 +447,12 @@ fn matching_non_empty<'a>(
     Ok(outer)
 }
 
-fn owner_agent_conversation_query(owner: &str, agent_id: &str) -> Document {
-    doc! {
-        "record.owner": owner,
-        "record.agent_id": agent_id,
-        "record.borrowed": {"$ne": true},
-    }
-}
-
 fn binding_generation_agent_query(
     binding_id: &str,
     generation: u64,
     agent_id: &str,
 ) -> layer3_adapter::Result<Document> {
-    Ok(doc! {
-        "binding_id": binding_id,
-        "generation": integer(generation).map_err(unavailable)?,
-        "record.agent_id": agent_id,
-        "record.borrowed": {"$ne": true},
-    })
+    tool_generation_agent_filter(binding_id, generation, agent_id).map_err(unavailable)
 }
 
 fn refused() -> AdapterError {

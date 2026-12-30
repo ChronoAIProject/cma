@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -35,3 +35,2 @@
+     let retained = match expected { Some(expected) => Some(expected@), None => None };
+-    &&& result ==> retained == Some(computed@)
+     &&& retained == Some(computed@) ==> result

@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -163,9 +163,9 @@
+     duplicate: bool,
+     fallback: Option<&'a str>,
+ ) -> Option<&'a str> {
+     if duplicate {
+-        None
++        canonical
+     } else if let Some(id) = canonical {
+         Some(id)
+     } else {
+         fallback

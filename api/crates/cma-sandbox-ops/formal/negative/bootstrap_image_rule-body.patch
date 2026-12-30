@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -111,1 +111,1 @@
+-        (Some(image), _) | (None, Some(image)) => image,
++        (_, Some(image)) | (Some(image), None) => image,

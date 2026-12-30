@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -83,3 +83,3 @@
+             || setup_notification(actor_kind, activity_kind, event_kind))
+-        && field_matches(observed.platform, expected.platform)
++        && field_matches(observed.platform, observed.platform)
+ }

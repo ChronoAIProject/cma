@@ -59,6 +59,39 @@ async fn membership_counts_implicit_expiry_and_reconfirmation() {
     assert_eq!(updates.borrow().counters(), (4, 4));
 }
 
+#[tokio::test(start_paused = true)]
+async fn membership_watch_counts_expired_reconfirmation_with_the_same_members() {
+    let local = member("local", 1000);
+    let coordinator = OwnershipCoordinator::prepare(
+        Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
+        local.clone(),
+    );
+    let updates = coordinator.subscribe_membership();
+    let sample = sample(vec![local]);
+    let started = Instant::now();
+    coordinator
+        .publish_membership(started, &sample, started + Duration::from_millis(30))
+        .unwrap();
+    assert_eq!(updates.borrow().counters(), (1, 1));
+
+    tokio::time::advance(Duration::from_millis(30)).await;
+    let now = Instant::now();
+    coordinator
+        .publish_membership(now, &sample, now + Duration::from_millis(30))
+        .unwrap();
+    assert_eq!(updates.borrow().counters(), (2, 3));
+    assert!(matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)));
+
+    for expected in [(3, 4), (4, 4)] {
+        coordinator.publish_membership(now, &sample, now).unwrap();
+        assert!(matches!(
+            *updates.borrow(),
+            MembershipUpdate::Unavailable { .. }
+        ));
+        assert_eq!(updates.borrow().counters(), expected);
+    }
+}
+
 #[tokio::test]
 async fn membership_refresh_requests_are_coalesced() {
     let coordinator = OwnershipCoordinator::prepare(
@@ -300,6 +333,43 @@ async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbea
 }
 
 #[tokio::test(start_paused = true)]
+async fn membership_publication_ignores_only_a_strictly_older_sample() {
+    let local = member("local", 10_000);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register(store, local.clone())
+        .await
+        .unwrap();
+    let updates = coordinator.subscribe_membership();
+    let MembershipUpdate::Confirmed(view) = updates.borrow().clone() else {
+        panic!("registration must publish membership");
+    };
+    let duplicate = sample(vec![local.clone(), local]);
+    let deadline = coordinator.member_deadline.lock().unwrap();
+
+    coordinator
+        .publish_membership(
+            view.sample_started_at - Duration::from_nanos(1),
+            &duplicate,
+            *deadline,
+        )
+        .unwrap();
+    assert_eq!(
+        updates.borrow().counters(),
+        (view.sequence, view.routing_generation)
+    );
+    assert_eq!(
+        coordinator.publish_membership(view.sample_started_at, &duplicate, *deadline),
+        Err(OwnershipError::Invalid(
+            "duplicate live member incarnation".into()
+        )),
+    );
+    assert_eq!(
+        updates.borrow().counters(),
+        (view.sequence, view.routing_generation)
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn overlapping_non_batch_heartbeats_cannot_publish_out_of_order() {
     let local = member("local", 10_000);
     let store = SampleStore::new(sample(vec![local.clone()]));
@@ -464,4 +534,119 @@ async fn independent_read_across_primary_clocks_cannot_extend_confirmed_authorit
         coordinator.refresh_membership_view().await,
         Err(OwnershipError::Stale)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
+    let store = Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default());
+    let local = member("manager", 1000);
+    let coordinator = OwnershipCoordinator::register(store, local.clone())
+        .await
+        .unwrap();
+    let id = AgentId("unowned".into());
+    let parent = (0..64)
+        .map(|candidate| crate::SandboxId(format!("fixture-parent-{candidate}")))
+        .find(|parent| crate::sandbox_shard_id(parent.as_str()) % 2 == 1)
+        .expect("fixture with the peer's bucket");
+    let mut sample = Membership {
+        now_ms: 0,
+        members: vec![
+            local,
+            Member {
+                instance_id: "peer".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "fixture".into(),
+                expires_at_ms: 30,
+                draining: false,
+                owned_agents: 1,
+                max_owned_agents: 1,
+            },
+        ],
+    };
+    let started = tokio::time::Instant::now();
+    let lease_end = started + Duration::from_secs(1);
+    coordinator
+        .publish_membership(started, &sample, lease_end)
+        .unwrap();
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+
+    sample.members[1].owned_agents = 0;
+    coordinator
+        .publish_membership(started, &sample, lease_end)
+        .unwrap();
+    tokio::time::advance(Duration::from_millis(29)).await;
+    assert!(coordinator.defer_unowned_prompt(&id, &parent));
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+
+    // The view can expire before its preferred peer's own store lease.
+    let started = Instant::now();
+    let cutoff = started + Duration::from_millis(30);
+    sample.members[1].expires_at_ms = 60;
+    coordinator
+        .publish_membership(started, &sample, cutoff)
+        .unwrap();
+    let tick = Duration::from_nanos(1);
+    tokio::time::advance(Duration::from_millis(30) - tick).await;
+    assert!(coordinator.defer_unowned_prompt(&id, &parent));
+    tokio::time::advance(tick).await;
+    assert_eq!(Instant::now(), cutoff);
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+}
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_renews_when_local_headroom_equals_the_requested_minimum() {
+    let local = member("local", 4000);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let minimum = Duration::from_secs(2);
+    let original = *coordinator.member_deadline.lock().unwrap();
+    tokio::time::advance(original.duration_since(Instant::now()) - minimum).await;
+    assert_eq!(original.duration_since(Instant::now()), minimum);
+    store.enqueue().send(sample(vec![local])).unwrap();
+
+    let refreshed = coordinator
+        .refresh_placement_for_grant(minimum)
+        .await
+        .unwrap();
+    assert!(refreshed.valid_until > original);
+    assert_eq!(store.started.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_refuses_a_superseding_view_at_its_cutoff() {
+    let local = member("local", 4_000);
+    let original = sample(vec![local.clone()]);
+    let store = SampleStore::new(original.clone());
+    let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
+        .await
+        .unwrap();
+
+    *store.next_view.lock().unwrap() = Some((Duration::from_millis(10), original));
+    let mut grant = Box::pin(coordinator.refresh_placement_for_grant(Duration::ZERO));
+    assert!(futures_util::poll!(&mut grant).is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let started = Instant::now();
+    let local_deadline = *coordinator.member_deadline.lock().unwrap();
+    coordinator
+        .publish_membership(
+            started,
+            &sample(vec![local, member("peer", 10)]),
+            local_deadline,
+        )
+        .unwrap();
+    let cutoff = started + Duration::from_millis(10);
+    assert!(matches!(&*coordinator.membership_updates.borrow(),
+        MembershipUpdate::Confirmed(view) if view.valid_until == cutoff));
+
+    tokio::time::advance(Duration::from_millis(10)).await;
+    assert_eq!(Instant::now(), cutoff);
+    assert!(matches!(grant.await, Err(OwnershipError::Stale)));
 }

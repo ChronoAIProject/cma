@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn github_scope_set_result(scopes: &[&[u8]], result: bool) -> bool {
+-    result == (scopes@.len() <= 100
++    scopes@.len() != 101 ==> result == (scopes@.len() <= 100
+         && forall|i:int| 0 <= i < scopes@.len() ==> github_token_grammar(#[trigger] scopes@[i],GitHubTokenKind::Scope))

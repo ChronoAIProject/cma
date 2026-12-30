@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn exact_total_rule(previous: i64, added: i64, total: i64, valid: bool) -> bool {
+-        valid == (total as int == previous as int + added as int)
++        valid ==> (total as int == previous as int + added as int)
+     }

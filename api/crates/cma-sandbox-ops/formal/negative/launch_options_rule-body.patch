@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -240,3 +240,3 @@
+         } else {
+-            LaunchPermission::Guarded
++            LaunchPermission::Autonomous
+         },

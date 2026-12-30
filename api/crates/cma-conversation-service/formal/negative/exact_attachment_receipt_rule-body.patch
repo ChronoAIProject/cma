@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -53,3 +53,2 @@
+         && expected.name == observed.name
+-        && expected.path == observed.path
+         && expected.size_bytes == observed.size_bytes

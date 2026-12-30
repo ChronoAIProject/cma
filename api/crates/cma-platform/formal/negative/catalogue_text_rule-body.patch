@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -473,3 +473,4 @@
+     );
+-    !contains_control
++    let _ = contains_control;
++    true
+ }

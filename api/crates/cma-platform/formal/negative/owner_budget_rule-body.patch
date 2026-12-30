@@ -1,0 +1,9 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -147,5 +147,5 @@
+         match (enabled, selected) {
+             (false, _) => None,
+-            (true, Some(policy)) => Some(policy),
++            (true, Some(_policy)) => default,
+             (true, None) => default,
+         }

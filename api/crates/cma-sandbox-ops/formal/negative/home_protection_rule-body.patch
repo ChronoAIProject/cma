@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -326,3 +326,3 @@
+ pub fn home_protection(sandbox: bool, volume: bool, storage: bool, claim: bool) -> bool {
+-    sandbox || volume || storage || claim
++    sandbox || volume || storage
+ }

@@ -7,7 +7,7 @@ use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::Database;
 
-pub(super) const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+pub(super) use cma_core_store::DOCUMENT_SCHEMA_VERSION;
 mod audit;
 pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;
@@ -173,7 +173,11 @@ pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
 }
 
 pub(super) fn unknown_version_filter(collection: &str) -> Document {
-    let versions = if collection == "sandboxes" {
+    use cma_platform::activity_storage::mongo::{ACTIVITY, ACTIVITY_SCHEMA_VERSION};
+
+    let versions = if collection == ACTIVITY {
+        vec![ACTIVITY_SCHEMA_VERSION]
+    } else if collection == "sandboxes" {
         super::work_schema::SANDBOX_VERSIONS.to_vec()
     } else if matches!(collection, "agents" | "agent_reuse_bindings" | "bots") {
         vec![1_i64, 2]

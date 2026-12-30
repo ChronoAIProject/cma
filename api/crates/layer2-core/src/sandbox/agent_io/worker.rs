@@ -5,6 +5,7 @@ use super::*;
 use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
+use cma_sandbox_domain::readiness::{settlement_readback, ReadbackIdentity, SettlementReadback};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
@@ -412,9 +413,7 @@ impl AgentCommandWorker {
             expires_at,
         };
         let mut authority = authority;
-        // Expiry is capped above. Longer waits need a stored claim that can be renewed.
         if matches!(candidate.receipt.envelope.command, AgentCommand::Interrupt)
-            && request.expires_at == candidate.queue_deadline
             && authority.is_some()
         {
             let lane = match observed_lane {
@@ -656,19 +655,29 @@ impl AgentCommandWorker {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
-        if current.receipt != original.receipt
-            || current.key_sha256 != original.key_sha256
-            || current.target_turn != original.target_turn
-        {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        if current.status.is_terminal() {
-            return Ok(Duration::ZERO);
-        }
-        if current.work.dispatch.is_some() {
-            return bounded(self.store.reconcile_command(id))
-                .await
-                .map(|_| Duration::ZERO);
+        let expected = ReadbackIdentity {
+            key: &original.key_sha256,
+            target_turn: original.target_turn,
+        };
+        let observed = ReadbackIdentity {
+            key: &current.key_sha256,
+            target_turn: current.target_turn,
+        };
+        match settlement_readback(
+            expected,
+            observed,
+            current.receipt == original.receipt,
+            current.status.is_terminal(),
+            current.work.dispatch.is_some(),
+        ) {
+            SettlementReadback::Corrupt => return Err(CommandLedgerError::Corrupt),
+            SettlementReadback::Terminal => return Ok(Duration::ZERO),
+            SettlementReadback::ReconcileBound => {
+                return bounded(self.store.reconcile_command(id))
+                    .await
+                    .map(|_| Duration::ZERO);
+            }
+            SettlementReadback::SettleUnbound => {}
         }
         let now = now_rfc3339();
         let Some(claim) = claim else {

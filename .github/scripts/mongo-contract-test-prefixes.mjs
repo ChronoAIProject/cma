@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// Register a suite with one {"prefix":"module::tests::"} JSON file in
-// mongo-contract-suites/. Source/archive fixtures share the runner's parser.
-export const requiredPrefixes = JSON.parse(execFileSync('python3', [
-  fileURLToPath(new URL('mongo-contract-registry.py', import.meta.url)), '--prefixes',
-], {encoding: 'utf8'}));
+// Source and archive fixtures share the runner's registry parser.
+const registry = fileURLToPath(new URL('mongo-contract-registry.py', import.meta.url));
+export const requiredPrefixes = JSON.parse(execFileSync('python3', [registry, '--prefixes'], {encoding: 'utf8'}));
+export const requiredSuiteFilter = execFileSync('python3', [registry, '--filter'], {encoding: 'utf8'}).trim();

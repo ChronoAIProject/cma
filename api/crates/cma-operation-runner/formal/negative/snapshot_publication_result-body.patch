@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -95,3 +95,3 @@
+ ) -> Publication {
+-    if !assigned || generation != published_generation || sequence < published_sequence {
++    if !assigned || generation != published_generation || sequence <= published_sequence {
+         Publication::Refuse

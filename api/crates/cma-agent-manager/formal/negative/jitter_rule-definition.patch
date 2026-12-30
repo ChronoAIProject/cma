@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -51,1 +51,1 @@
+-    lower <= delay <= millis && (delay as int - lower) == random as int % width
++    lower <= delay <= millis

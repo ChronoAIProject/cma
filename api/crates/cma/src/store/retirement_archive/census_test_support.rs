@@ -105,7 +105,9 @@ pub(in crate::store::retirement_archive::tests) async fn prepare_document_source
         access.requester.sandbox_id.as_str(),
     )
     .await;
-    let documents = Arc::new(crate::document_artifacts::MongoDocumentStore::new(database));
+    let documents = Arc::new(crate::composition::document_persistence::document_store(
+        database,
+    ));
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let service = DocumentService::new(documents, blobs.clone());
     let owner = Caller::new(
@@ -183,7 +185,7 @@ pub(super) async fn roundtrip_with_blobs(
     .await
     .unwrap();
     assert_eq!(database, frozen.database);
-    assert_eq!(external, frozen.external);
+    assert_eq!(external, frozen.external_objects);
     let restored = verify::restore(
         &custody,
         &manifest,

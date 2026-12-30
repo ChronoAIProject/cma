@@ -313,6 +313,120 @@ pub fn response_options(
     Ok(())
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousResponseRefusal {
+    Unsupported,
+    ConversationConflict,
+}
+
+// Rule — Refuse previous-response continuation, distinguishing requests that name a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == previous_response_rule(non_null, has_body_conversation, has_path_agent)))]
+pub fn previous_response(
+    non_null: bool,
+    has_body_conversation: bool,
+    has_path_agent: bool,
+) -> Result<(), PreviousResponseRefusal> {
+    if !non_null {
+        return Ok(());
+    }
+    if has_body_conversation || has_path_agent {
+        return Err(PreviousResponseRefusal::ConversationConflict);
+    }
+    Err(PreviousResponseRefusal::Unsupported)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseConversationRefusal {
+    Required,
+    Invalid,
+    AliasMismatch,
+}
+
+// Rule — Use the URL identity when the body omits it and refuse malformed or conflicting identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_conversation_rule(body, path)))]
+pub fn response_conversation<'a>(
+    body: Option<Option<&'a str>>,
+    path: Option<&'a str>,
+) -> Result<&'a str, ResponseConversationRefusal> {
+    match body {
+        None => path.ok_or(ResponseConversationRefusal::Required),
+        Some(None) => Err(ResponseConversationRefusal::Invalid),
+        Some(Some(id)) => match path {
+            Some(path_id) if path_id != id => Err(ResponseConversationRefusal::AliasMismatch),
+            _ => Ok(id),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponsePredecessor;
+
+// Rule — A supplied predecessor is positive, fits a signed Turn sequence, and excludes an answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_predecessor_rule(decoded, has_answer_context)))]
+pub fn response_predecessor(
+    decoded: Option<Option<u64>>,
+    has_answer_context: bool,
+) -> Result<Option<u64>, InvalidResponsePredecessor> {
+    let Some(decoded) = decoded else {
+        return Ok(None);
+    };
+    let Some(turn) = decoded else {
+        return Err(InvalidResponsePredecessor);
+    };
+    if turn == 0 || turn > i64::MAX as u64 || has_answer_context {
+        return Err(InvalidResponsePredecessor);
+    }
+    Ok(Some(turn))
+}
+
+// Rule — A structured Responses v2 input contains one user message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_message_count_rule(count)))]
+pub fn response_message_count_fits(count: usize) -> bool {
+    count == 1
+}
+
+// Rule — Responses v2 creation accepts only the declared request fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_creation_field_rule(field)))]
+pub fn response_creation_field_allowed(field: &str) -> bool {
+    field == "conversation"
+        || field == "previous_response_id"
+        || field == "input"
+        || field == "stream"
+        || field == "metadata"
+        || field == "event_context"
+        || field == "answer_context"
+        || field == "after_turn_sequence"
+        || field == "task_acceptance"
+        || field == "model"
+        || field == "store"
+}
+
+// Rule — A required true flag must be present; an optional true flag may also be omitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_flag_rule(decoded, required)))]
+pub fn response_true_flag(decoded: Option<bool>, required: bool) -> bool {
+    match decoded {
+        Some(value) => value,
+        None => !required,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidResponseModel;
+
+// Rule — Preserve a decoded model and distinguish omission from a malformed supplied value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_model_rule(decoded)))]
+pub fn response_model<T>(decoded: Option<Option<T>>) -> Result<Option<T>, InvalidResponseModel> {
+    match decoded {
+        None => Ok(None),
+        Some(None) => Err(InvalidResponseModel),
+        Some(Some(model)) => Ok(Some(model)),
+    }
+}
+
 // Rule — An input message comes from the user and may have only a message type and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
 pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
@@ -636,6 +750,42 @@ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedReplayCounts {
+    pub messages: u64,
+    pub nonempty_messages: u64,
+    pub text_deltas: u64,
+    pub finished_deltas: u64,
+    pub open_text_bytes: u32,
+    pub tool_starts: u64,
+    pub tool_finishes: u64,
+}
+
+// Rule — Count durable replay frames within the exact JSON integer range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_event_count_rule(counts, includes_tools, result)))]
+pub fn indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) -> Option<u64> {
+    let open_frames = if counts.open_text_bytes != 0 { 2 } else { 0 };
+    let prefix = counts
+        .messages
+        .checked_mul(5)?
+        .checked_add(counts.nonempty_messages)?
+        .checked_add(counts.text_deltas)?
+        .checked_add(open_frames)?;
+    let text_frames = prefix.checked_sub(counts.finished_deltas)?;
+    let frames = if includes_tools {
+        text_frames
+            .checked_add(counts.tool_starts.checked_mul(2)?)?
+            .checked_add(counts.tool_finishes.checked_mul(2)?)?
+    } else {
+        text_frames
+    };
+    if frames <= 9_007_199_254_740_991 {
+        Some(frames)
+    } else {
+        None
+    }
+}
+
 // Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
 pub fn indexed_text_delta_matches(
@@ -932,30 +1082,18 @@ pub fn parse_event_coordinates(
 // Rule — The fixed prefix, incarnation and delimiter determine the two returned wire slices.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_fields_rule(bytes@, page, result)))]
 pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
+    if !cursor_shape_matches(bytes, page) {
+        return None;
+    }
     let prefix_len = if page { 5 } else { 4 };
-    if bytes.len() < prefix_len + 65 {
-        return None;
-    }
-    let (actual_prefix, rest) = bytes.split_at(prefix_len);
-    let prefix_matches = if page {
-        let page_prefix = [b'a', b'g', b's', b'1', b'.'];
-        equal_cursor_bytes(actual_prefix, &page_prefix)
-    } else {
-        let event_prefix = [b'a', b'g', b'1', b'.'];
-        equal_cursor_bytes(actual_prefix, &event_prefix)
-    };
+    let (_, rest) = bytes.split_at(prefix_len);
     let (incarnation, rest) = rest.split_at(64);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
-        assert(rest@[0] == bytes@[prefix_len as int + 64]);
-    }
-    if !cursor_shape_matches(bytes.len(), prefix_matches, incarnation) || rest[0] != b'.' {
-        return None;
-    }
     let (_, suffix) = rest.split_at(1);
     #[cfg(verus_keep_ghost)]
-    proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(suffix@ =~= bytes@.skip(prefix_len as int + 65));
+    }
     Some((incarnation, suffix))
 }
 
@@ -998,13 +1136,26 @@ pub fn coordinate_separator(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-// Rule — A cursor has a known prefix, a canonical incarnation and at most 128 bytes.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cursor_shape_rule(bytes, prefix_matches, incarnation@)))]
-pub fn cursor_shape_matches(bytes: usize, prefix_matches: bool, incarnation: &[u8]) -> bool {
-    if bytes > 128 || !prefix_matches {
+// Rule — Check the selected wire prefix, canonical incarnation, separator and byte bound on one cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_shape_rule(bytes@, page, result)))]
+pub fn cursor_shape_matches(bytes: &[u8], page: bool) -> bool {
+    let prefix_len = if page { 5 } else { 4 };
+    if bytes.len() > 128 || bytes.len() < prefix_len + 65 {
         return false;
     }
-    valid_incarnation(incarnation)
+    let (prefix, rest) = bytes.split_at(prefix_len);
+    let prefix_matches = if page {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b's', b'1', b'.'])
+    } else {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b'1', b'.'])
+    };
+    let (incarnation, rest) = rest.split_at(64);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(rest@[0] == bytes@[prefix_len as int + 64]);
+    }
+    prefix_matches && valid_incarnation(incarnation) && rest[0] == b'.'
 }
 
 /// Incarnations in both Agent event cursor types are 64 lowercase hex digits.

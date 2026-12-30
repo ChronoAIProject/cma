@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2211,3 +2211,3 @@
+         }
+-        && baseline_imported(baseline, next)
++        && baseline_imported(baseline, baseline)
+ }

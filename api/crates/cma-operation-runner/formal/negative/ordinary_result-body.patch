@@ -1,7 +1,8 @@
 --- a/src/writer.rs
 +++ b/src/writer.rs
-@@ -458,3 +458,3 @@
- pub fn ordinary_write(fence: u64, blank_holder: bool, now: &str, until: &str) -> OrdinaryWrite {
--    if blank_holder || !numbered_expiry_first(until.as_bytes(), now.as_bytes()) {
-+    if !numbered_expiry_first(until.as_bytes(), now.as_bytes()) {
-         return OrdinaryWrite::InvalidLease;
+@@ -490,4 +490,3 @@
+ pub fn ordinary_write(fence: u64, holder: &str, now: &str, until: &str) -> OrdinaryWrite {
+-    if !cma_runtime_wire::has_non_whitespace(holder)
+-        || !numbered_expiry_first(until.as_bytes(), now.as_bytes())
++    if !numbered_expiry_first(until.as_bytes(), now.as_bytes())
+     {

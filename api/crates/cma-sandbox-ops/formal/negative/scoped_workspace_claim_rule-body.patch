@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -14,1 +14,1 @@
+-    claimed.0 == requested.0 && claimed.1 == requested.1 && holder == Some(scoped_holder)
++    claimed.0 == requested.0 && holder == Some(scoped_holder)

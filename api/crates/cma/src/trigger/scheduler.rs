@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 
-use super::worker::{LaunchWorker, LaunchWorkerError};
+use cma_trigger::{LaunchWorker, LaunchWorkerError};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_CONCURRENT_LAUNCHES: usize = 8;

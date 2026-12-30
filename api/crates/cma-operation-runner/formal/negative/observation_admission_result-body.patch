@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -120,3 +120,3 @@
+     };
+-    compatible && count < limit
++    compatible && count <= limit
+ }

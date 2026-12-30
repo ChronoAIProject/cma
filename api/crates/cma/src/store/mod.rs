@@ -57,7 +57,7 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-mod agent_title_retry;
+use cma_core_store::title_retry as agent_title_retry;
 mod agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
@@ -352,7 +352,7 @@ mod schema_mongo_integration_tests;
 pub(crate) mod segment_operations;
 pub mod settings;
 mod settings_barrier;
-pub(crate) mod settings_defaults;
+pub(crate) use cma_platform::settings_defaults;
 mod shared_child_capacity;
 pub(crate) mod suggestion_control;
 mod suggestions;
@@ -409,8 +409,8 @@ pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,
 };
 pub(crate) use sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_confirmed_body_retry, is_transient, start_transaction, CommitOutcome,
+    TRANSACTION_ATTEMPTS,
 };
 pub use sandbox_mongo::{MongoProfileStore, MongoSandboxStore};
 pub use settings::MongoPlatformSettingsStore;

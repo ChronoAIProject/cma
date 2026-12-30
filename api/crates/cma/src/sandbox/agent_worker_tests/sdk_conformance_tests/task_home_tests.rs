@@ -4,6 +4,7 @@ use crate::store::{MongoAgentLifecycleStore, MongoProfileStore, MongoSandboxStor
 use authority::{authenticate_task_owner, task_experience_policy, PersonalAuthority};
 use axum::body::{to_bytes, Body};
 use layer2_core::profiles::ProfileCapacityBounds;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::resource_access::{
     CallerContext, MembershipError, OrganizationAuthority, OrganizationChoice,
     ResourceAccessService,
@@ -206,7 +207,7 @@ async fn fixture_with_support(
             SandboxCapacity::default()
         },
         support.machine_image,
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(MongoAgentLifecycleStore::open(database).await.unwrap()),
         None,
         support.adapter.as_ref().map(|adapter| {

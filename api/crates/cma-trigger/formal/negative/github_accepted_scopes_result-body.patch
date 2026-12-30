@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules.rs
++++ b/src/nyxid/github/rules.rs
+@@ -90,3 +90,3 @@
+     if public_write {
+-        &["public_repo", "repo"]
++        &["repo"]
+     } else {

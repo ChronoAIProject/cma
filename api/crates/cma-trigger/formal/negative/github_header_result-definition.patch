@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn github_header_result(values: &[Option<&str>], result: Option<&str>) -> bool {
+-    &&& values@.len() != 1 ==> result is None
++    &&& values@.len() == 0 ==> result is None
+     &&& values@.len() == 1 ==> result == values@[0]

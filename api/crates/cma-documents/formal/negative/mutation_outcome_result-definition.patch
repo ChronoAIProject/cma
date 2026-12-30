@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1199,3 +1199,3 @@
+         Ok(true) => Ok(Some(outcome)),
+-        Ok(false) => if attempt < 3 { Ok(None) } else { Err(DocumentError::Conflict) },
++        Ok(false) => if attempt <= 3 { Ok(None) } else { Err(DocumentError::Conflict) },
+     }

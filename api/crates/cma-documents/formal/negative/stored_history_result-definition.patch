@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1597,3 +1597,3 @@
+ pub open spec fn stored_history_result(view: &DocumentView, rows: Seq<StoredRevision>, keys: Seq<String>, result: bool) -> bool {
+-    result == (rows.len() > 0 && rows.len() == keys.len()
++    result == (rows.len() == 0 || rows.len() == keys.len()
+         && latest_source_result(view, &rows[rows.len() as int-1].metadata, true)

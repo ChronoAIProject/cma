@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -235,7 +235,7 @@
+     agent: bool,
+     agent_owner: bool,
+ ) -> bool {
+-    owner && sandbox && workspace && worktree && agent && agent_owner
++    owner && sandbox && workspace && worktree && agent
+ }
+
+ // Rule — Only matching lineage may advance the same snapshot and proof.

@@ -2,6 +2,8 @@
 
 use layer3_adapter::RuntimeHandle;
 
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
 #[path = "boundary/sandbox_contract_compatibility.rs"]
 mod sandbox_contract_compatibility;
 #[path = "boundary/sandbox_decisions.rs"]

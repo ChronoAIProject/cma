@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -30,1 +30,1 @@
+-    original_uid == uid && (original_pvc.is_none() || original_pvc == pvc)
++    original_uid == uid && (original_pvc.is_none() || pvc.is_some())

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -355,3 +355,3 @@
+         None => no_share(shares, subject, shares.len() as int),
+-        Some(p) => exists|i:int| 0 <= i < shares.len() && #[trigger] shares[i].subject@ == subject@
++        Some(p) => p is Read || exists|i:int| 0 <= i < shares.len() && #[trigger] shares[i].subject@ == subject@
+             && shares[i].permission == p && no_share(shares, subject, i),

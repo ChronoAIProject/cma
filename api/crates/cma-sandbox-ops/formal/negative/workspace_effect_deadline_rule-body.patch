@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/authority_rules.rs
++++ b/src/workspace_worker/authority_rules.rs
+@@ -9,1 +9,1 @@
+-    if executing && deadline_ms >= 0 {
++    if deadline_ms >= 0 {

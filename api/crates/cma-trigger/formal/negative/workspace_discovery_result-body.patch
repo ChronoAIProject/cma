@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -461,3 +461,3 @@
+ ) -> bool {
+-    pending && (reuse_workspace || (created_sandbox && contains_profile))
++    pending && (reuse_workspace || created_sandbox)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -536,3 +536,3 @@
+ pub open spec fn nyxid_path_prefix_result(bytes: &[u8], prefix: &[u8], result: bool) -> bool {
+-    result == (bytes@.len() >= prefix@.len()
++    !(prefix@ =~= b"/api"@) ==> result == (bytes@.len() >= prefix@.len()
+         && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] bytes@[i] == prefix@[i])

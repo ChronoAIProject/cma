@@ -1,0 +1,8 @@
+--- a/src/nyxid/requirements_rules.rs
++++ b/src/nyxid/requirements_rules.rs
+@@ -55,4 +55,3 @@
+             github: row.slug == "api-github"
+-                || requested == "api-github"
+-                || row.catalog_slug == Some("api-github"),
++                || requested == "api-github",
+         }),

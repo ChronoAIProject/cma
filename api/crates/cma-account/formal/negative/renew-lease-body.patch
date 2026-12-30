@@ -1,0 +1,6 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -74,2 +74,3 @@
+         lease.expires_at = expiry;
++        lease.token = "replacement".to_owned();
+         true

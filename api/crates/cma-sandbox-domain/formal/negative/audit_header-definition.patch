@@ -1,0 +1,10 @@
+--- a/src/access_audit/checks_spec.rs
++++ b/src/access_audit/checks_spec.rs
+@@ -3,6 +3,6 @@
+ pub open spec fn audit_header(header: Header, max_shares: usize, out: bool) -> bool {
+     let structural = header.sandbox_present && header.created is Some && header.captured is Some;
+     let stored_revision = 0 <= header.revision <= i64::MAX;
+-    let list_bound = 1 <= header.observations <= max_shares as int + 2;
++    let list_bound = 1 <= header.observations <= max_shares as int + 1;
+     out <==> structural && stored_revision && list_bound
+ }

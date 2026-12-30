@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules_spec.rs
++++ b/src/nyxid/github/choices_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn github_choice_matches_result(catalog:&str, actual:Option<&str>, allowed:bool, result:bool) -> bool {
+-    result == (allowed && actual is Some && actual->0@ == catalog@)
++    actual is Some && actual->0@ == catalog@ ==> result == allowed
+ }

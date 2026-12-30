@@ -1,11 +1,8 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -781,7 +781,7 @@
-     agent: Option<u64>,
+@@ -1037,4 +1037,4 @@
      scope: Option<bool>,
  ) -> bool {
 -    provisioned.is_some() && provisioned == agent && scope != Some(false)
 +    provisioned.is_some() && provisioned == agent
  }
-
- #[cfg_attr(verus_keep_ghost, verus_verify)]

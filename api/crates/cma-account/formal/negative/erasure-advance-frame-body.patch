@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -389,3 +389,3 @@
+     let progress = StepProgress {
+-        step: previous,
++        step: next,
+         completed_at: at.to_owned(),

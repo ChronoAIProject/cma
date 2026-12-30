@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn response_join_rule(fragments: Seq<&str>, rendered: String) -> bool {
+-    rendered@ == joined_fragment_prefix(fragments, fragments.len())
++    fragments.len() == 0 ==> rendered@.len() == 0
+ }

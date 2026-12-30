@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -77,3 +77,3 @@
+         CachedLineage::Eligible
+-            if interrupt || ordinary_append && !startup && agent_ready && sandbox_active =>
++            if interrupt || ordinary_append && agent_ready && sandbox_active =>
+         {

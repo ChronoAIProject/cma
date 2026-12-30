@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -133,3 +133,3 @@
+ pub fn retirement_seal_permission<L>(allowed: bool, lease: L) -> Option<L> {
+-    if allowed {
++    if !allowed {
+         Some(lease)

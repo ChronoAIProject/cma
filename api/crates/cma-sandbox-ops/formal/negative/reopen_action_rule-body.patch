@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -44,1 +44,1 @@
+-        (ReopenOperation::Update, false) => Some("update.rollback.restore_reopen_batch"),
++        (ReopenOperation::Update, false) => Some("update.target.restore_reopen_batch"),

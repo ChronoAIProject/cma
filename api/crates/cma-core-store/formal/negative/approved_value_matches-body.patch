@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -155,7 +155,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approved_value_matches(value, conflict, result)))]
+ pub fn require_approved<T, E>(value: Option<T>, conflict: E) -> Result<T, E> {
+     match value {
+-        Some(value) => Ok(value),
++        Some(_) => Err(conflict),
+         None => Err(conflict),
+     }
+ }

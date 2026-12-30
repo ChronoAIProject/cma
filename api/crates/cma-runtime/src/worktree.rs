@@ -361,7 +361,11 @@ fn validate_remove_request(request: &WorktreeRef) -> Result<()> {
 
 #[cfg(test)]
 fn validate_operation(digest_matches: bool, operation: &str, expected: &str) -> Result<()> {
-    if !digest_matches || operation != expected || operation.len() > 256 {
+    if !cma_runtime::admission::worktree_identity(
+        digest_matches,
+        operation.as_bytes(),
+        expected.as_bytes(),
+    ) {
         return Err(RuntimeError::rejected(
             "worktree_operation_invalid",
             "worktree operation identity is invalid",

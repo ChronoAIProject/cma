@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1398,3 +1398,3 @@
+         Unspecified => 2,
+-        OrganizationDenied => return 6,
++        OrganizationDenied => return 5,
+     };

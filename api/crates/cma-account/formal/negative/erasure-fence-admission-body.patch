@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -131,3 +131,3 @@
+ ) -> ErasureFenceAdmission {
+-    if !fence_live {
++    if !fence_live && time_valid {
+         ErasureFenceAdmission::Stale

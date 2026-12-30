@@ -89,7 +89,7 @@ text = "Keep collection ownership, typed record schemas, and migration policy in
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma"]
+crates = ["cma", "cma-documents"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -102,5 +102,5 @@ instead = ["cma-kit-mongo", "cmaeg-storage", "cma-service-migrations"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Put operation and transition rules in layer2-core and collection-specific write implementations in cma."
-instead = ["layer2-core", "cma"]
+text = "Put operation and transition rules in layer2-core and collection-specific write implementations with their owning adapters."
+instead = ["layer2-core", "cma", "cma-documents"]

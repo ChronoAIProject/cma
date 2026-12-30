@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -107,3 +107,3 @@
+ pub fn known_agent_version(version: Option<i64>) -> bool {
+-    matches!(version, Some(1 | 2))
++    matches!(version, Some(1 | 2 | 3))
+ }

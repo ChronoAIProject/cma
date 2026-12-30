@@ -164,7 +164,7 @@ async fn d4_direct_mint_watch_tracks_multiple_mints_independently_across_restart
             &row,
             "fixture-worker-1",
             &|| true,
-            async |_| {
+            |_| async {
                 deliver_with_schedule(
                     Some(&effects0),
                     &store0,

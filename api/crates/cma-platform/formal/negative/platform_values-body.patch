@@ -1,0 +1,9 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -117,5 +117,5 @@
+         || policy.lag_allowance > MAXIMUM
+         || policy.warning_percent == 0
+-        || policy.warning_percent >= policy.stop_percent
++        || policy.warning_percent > policy.stop_percent
+         || policy.stop_percent > 100
+     {

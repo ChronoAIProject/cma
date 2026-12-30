@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn recipient_result(bytes: usize, canonical: bool, own: bool, result: bool) -> bool {
+-    result == (1 <= bytes <= 255 && canonical && !own)
++    result == (1 <= bytes < 255 && canonical && !own)
+ }

@@ -1,0 +1,6 @@
+--- a/src/command_parent_spec.rs
++++ b/src/command_parent_spec.rs
+@@ -27,3 +27,2 @@
+     &&& result ==> receipt && parent_source
+-    &&& result ==> identity
+     &&& result ==> append

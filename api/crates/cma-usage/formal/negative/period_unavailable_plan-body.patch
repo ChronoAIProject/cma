@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -494,5 +494,5 @@
+         reason: BudgetError::Unavailable,
+         committed,
+-        unavailable: enter,
++        unavailable: false,
+         stop: false,
+         warn: false,

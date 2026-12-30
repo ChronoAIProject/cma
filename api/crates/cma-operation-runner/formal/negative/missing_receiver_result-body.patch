@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -505,1 +505,1 @@
+-    if local_drained && matches!(confirmation, ReceiverConfirmationCustody::NeverSent) {
++    if local_drained && !matches!(confirmation, ReceiverConfirmationCustody::PossiblyDelivered) {

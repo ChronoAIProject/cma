@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -263,3 +263,3 @@
+ pub open spec fn grace_timestamp_rule(parsed: Option<bool>, result: bool) -> bool {
+-    result <==> parsed != Some(false)
++    parsed is Some ==> result == parsed->Some_0
+ }

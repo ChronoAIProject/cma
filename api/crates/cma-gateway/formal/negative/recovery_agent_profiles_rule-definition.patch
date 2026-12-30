@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -129,3 +129,3 @@
+         && forall |i: int| 0 <= i < observed.len() ==>
+-            recovery_agent_profile_identity(prior[i]) == recovery_agent_profile_identity(observed[i])
++            recovery_agent_profile_identity(prior[i]).0 == recovery_agent_profile_identity(observed[i]).0
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -56,3 +56,3 @@
+     match value {
+-        Some(bytes) => bytes.len() == 1 && bytes[0] == b'1',
++        Some(bytes) => bytes.len() >= 1 && bytes[0] == b'1',
+         None => false,

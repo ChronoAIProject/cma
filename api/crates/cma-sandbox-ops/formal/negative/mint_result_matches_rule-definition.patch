@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -59,1 +59,1 @@
+-    result == (observed_owner@ == owner@ && source && authority && route && material)
++    result == (observed_owner@ == owner@ && source && authority && route && material) || (result && observed_owner@ == owner@ && source && authority && route)

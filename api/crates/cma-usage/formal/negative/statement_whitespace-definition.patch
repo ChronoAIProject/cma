@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -25,3 +25,3 @@
+     let scalar = c as u32;
+-    9 <= scalar <= 13 || 0x2000 <= scalar <= 0x200a
++    c == 'x' || 9 <= scalar <= 13 || 0x2000 <= scalar <= 0x200a
+         || scalar == 0x20 || scalar == 0x85 || scalar == 0xa0 || scalar == 0x1680

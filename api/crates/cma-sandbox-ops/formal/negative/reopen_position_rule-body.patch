@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -148,1 +147,0 @@
+-        && expected.sequence == observed.sequence

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -551,3 +551,3 @@
+ ) -> Option<ProfileMetadataRefusal> {
+-    if blank_name || name_bytes > MAX_PROFILE_NAME_BYTES {
++    if blank_name || (name_bytes > MAX_PROFILE_NAME_BYTES && description_bytes <= MAX_DESCRIPTION_BYTES) {
+         Some(ProfileMetadataRefusal::Name)

@@ -12,11 +12,23 @@ use axum::{
     http::{header, request::Parts, Request, StatusCode},
     Extension, Router,
 };
-#[path = "../../cma/src/auth/http_projection.rs"]
+#[path = "boundary/prerequisite.rs"]
+mod prerequisite;
+
+#[path = "boundary/runtime_subscription.rs"]
+mod runtime_subscription;
+
+#[path = "../src/http_projection_fixture.rs"]
 mod http_projection_fixture;
 
 use cma_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
+    github::{
+        GitHubAssessment, GitHubConnectionFact, GitHubConnectionSource, GitHubConnectionState,
+        GitHubInventoryFacts, GitHubInventoryStatus, GitHubRepositoryNeed,
+        GitHubResourceCheckStatus, GitHubScopeStatus, RepositoryAccess, RepositoryInventory,
+        RepositoryScopeEvidence, RepositoryScopeStatus,
+    },
     router,
     subscription_store::{
         DeviceLogin, PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore,
@@ -24,16 +36,15 @@ use cma_connections::{
     BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionPrerequisite,
     ConnectionTarget, ConnectionTargets, ConsentCaller, SubscriptionError, SubscriptionTokens,
 };
-use layer2_core::{
-    resource_access::CredentialSource,
-    trigger_domain::{
-        BrokerHandoff, BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionError,
-        ServiceConnectionMetadata, ServiceConnectionMode, ServiceRequirement,
-        ServiceRequirementState,
-    },
-    Authorization, Caller, Capability, ServiceId, SubjectId,
+use cma_types::{
+    resource_access::CredentialSource, Authorization, BrokerHandoffState, Caller, Capability,
+    ServiceId, SubjectId,
 };
-use serde_json::{json, Value};
+use layer2_core::trigger_domain::{
+    BrokerHandoff, ServiceConnectionBroker, ServiceConnectionError, ServiceConnectionMetadata,
+    ServiceConnectionMode, ServiceRequirement, ServiceRequirementState,
+};
+use serde_json::{json, value::RawValue, Value};
 use tower::ServiceExt;
 
 struct Store(Mutex<SubscriptionRecord>);
@@ -84,6 +95,53 @@ fn subscription() -> (Arc<CodexSubscriptions>, Arc<Store>, SubjectId) {
     });
     let store = Arc::new(Store(Mutex::new(record)));
     (CodexSubscriptions::new(store.clone()), store, owner)
+}
+
+#[tokio::test]
+async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
+    struct Readback(Result<Option<SubscriptionRecord>, SubscriptionError>);
+
+    #[async_trait::async_trait]
+    impl SubscriptionStore for Readback {
+        async fn get(
+            &self,
+            _: &SubjectId,
+        ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+            self.0.clone()
+        }
+
+        async fn insert(&self, _: SubscriptionRecord) -> Result<bool, SubscriptionError> {
+            panic!("readback must finish before writes")
+        }
+
+        async fn replace(
+            &self,
+            _: &SubscriptionRecord,
+            _: SubscriptionRecord,
+        ) -> Result<bool, SubscriptionError> {
+            panic!("readback must finish before writes")
+        }
+    }
+
+    let owner = SubjectId::new("owner");
+    let foreign = SubscriptionRecord::empty(SubjectId::new("foreign"));
+    for (read, expected) in [
+        (Ok(None), SubscriptionError::SignInRequired),
+        (Ok(Some(foreign)), SubscriptionError::SignInRequired),
+        (
+            Err(SubscriptionError::Unavailable),
+            SubscriptionError::Unavailable,
+        ),
+    ] {
+        let subscriptions = CodexSubscriptions::new(Arc::new(Readback(read)));
+        assert_eq!(
+            subscriptions
+                .status(&owner, "unknown-login")
+                .await
+                .unwrap_err(),
+            expected,
+        );
+    }
 }
 
 struct Targets {
@@ -177,10 +235,20 @@ impl ServiceConnectionBroker for Broker {
 
 #[tokio::test]
 async fn prerequisite_reports_only_missing_services_in_provider_order() {
-    use layer2_core::sandbox::{
-        FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
-        SandboxCredentialPrerequisiteError, SandboxPolicy,
-    };
+    use cma_connections::ConnectionIdentityPrerequisite;
+    use layer2_core::sandbox::SandboxCredentialPrerequisiteError;
+
+    struct ReadyIdentity;
+
+    #[async_trait::async_trait]
+    impl ConnectionIdentityPrerequisite for ReadyIdentity {
+        async fn check_identity(
+            &self,
+            _: &SubjectId,
+        ) -> Result<(), SandboxCredentialPrerequisiteError> {
+            Ok(())
+        }
+    }
 
     let owner = SubjectId::new("owner");
     let expected = ["api-first", "api-ready", "api-second"].map(ServiceId::new);
@@ -191,8 +259,7 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
     let first = row("api-second", ServiceRequirementState::Inactive);
     let ready = row("api-ready", ServiceRequirementState::Satisfied);
     let last = row("api-first", ServiceRequirementState::Missing);
-    let policy = Arc::new(SandboxPolicy::default());
-    let identity = Arc::new(FixedSandboxCredentialPrerequisite::Ready);
+    let identity = Arc::new(ReadyIdentity);
     let prerequisite = |requirements| {
         ConnectionPrerequisite::new(
             identity.clone(),
@@ -202,7 +269,6 @@ async fn prerequisite_reports_only_missing_services_in_provider_order() {
                 hosted_url: "https://login.example.test/connect",
                 requirements_override: Some(requirements),
             }),
-            policy.clone(),
         )
     };
     assert_eq!(
@@ -289,6 +355,243 @@ fn request(path: &str, body: Value) -> Request<Body> {
         }))
         .body(Body::from(body.to_string()))
         .unwrap()
+}
+
+#[test]
+fn connection_targets_keep_their_tags_and_reject_unknown_fields() {
+    for wire in [
+        json!({"type":"sandbox_profile","profile":{"id":"fixture","revision":4}}),
+        json!({"type":"sandbox","id":"fixture"}),
+        json!({"type":"workspace","id":"fixture"}),
+        json!({"type":"agent","id":"fixture"}),
+        json!({"type":"agent_access_request","id":"fixture"}),
+        json!({"type":"agent_service_access","id":"fixture","services":["api-github"]}),
+        json!({"type":"launch","id":"fixture"}),
+    ] {
+        let target = serde_json::from_value::<ConnectionTarget>(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(target).unwrap(), wire);
+        let mut unknown = wire;
+        unknown["unexpected"] = json!(true);
+        assert!(serde_json::from_value::<ConnectionTarget>(unknown).is_err());
+    }
+}
+
+struct RepositoryFixture;
+
+#[async_trait::async_trait]
+impl ConnectionTargets for RepositoryFixture {
+    async fn services(
+        &self,
+        caller: &Caller,
+        _: &ConnectionTarget,
+    ) -> Result<Vec<ServiceId>, ConnectionError> {
+        assert_eq!(caller.subject.as_str(), "owner");
+        Ok(vec![ServiceId::new("api-github")])
+    }
+}
+
+#[async_trait::async_trait]
+impl RepositoryAccess for RepositoryFixture {
+    async fn github_connections(
+        &self,
+        owner: &SubjectId,
+        observe_accounts: bool,
+    ) -> Option<Box<dyn RepositoryInventory>> {
+        assert_eq!(owner.as_str(), "owner");
+        assert!(!observe_accounts);
+        Some(Box::new(Self))
+    }
+
+    async fn exact_github_scope_check(
+        &self,
+        owner: &SubjectId,
+        connection_id: &str,
+        need: GitHubRepositoryNeed,
+    ) -> Box<dyn RepositoryScopeEvidence> {
+        assert_eq!(owner.as_str(), "owner");
+        assert_eq!(connection_id, "chosen");
+        Box::new(RepositoryEvidence(need))
+    }
+}
+
+impl RepositoryInventory for RepositoryFixture {
+    fn report(&self) -> Box<RawValue> {
+        RawValue::from_string(r#"{"connections":["chosen"]}"#.to_owned()).unwrap()
+    }
+
+    fn manage_url(&self) -> &str {
+        "https://provider.example.test/keys"
+    }
+
+    fn facts(&self, _: &SubjectId, _: &str) -> GitHubInventoryFacts {
+        GitHubInventoryFacts {
+            status: GitHubInventoryStatus::Complete,
+            connections: vec![GitHubConnectionFact {
+                id: "chosen".into(),
+                label: "Fixture".into(),
+                state: GitHubConnectionState::Active,
+                checked_at: "2026-02-03T04:05:06Z".into(),
+                account: None,
+                source: GitHubConnectionSource::Personal,
+                reported_scopes: None,
+                observed_scopes: Some(Vec::new()),
+                manage_url: None,
+            }],
+        }
+    }
+
+    fn scope_check(&self, _: GitHubRepositoryNeed) -> Box<dyn RepositoryScopeEvidence> {
+        panic!("an exact operation must not check the default connection")
+    }
+}
+
+struct RepositoryEvidence(GitHubRepositoryNeed);
+
+impl RepositoryScopeEvidence for RepositoryEvidence {
+    fn status(&self) -> RepositoryScopeStatus {
+        RepositoryScopeStatus::NeedsConnection
+    }
+
+    fn report(&self, operation: GitHubRepositoryNeed) -> Box<RawValue> {
+        assert_eq!(operation, self.0);
+        serde_json::value::to_raw_value(&json!({"status":"insufficient_scope"})).unwrap()
+    }
+
+    fn assessment(
+        &self,
+        connection_id: &str,
+        operation: GitHubRepositoryNeed,
+        checked_at: String,
+    ) -> Option<GitHubAssessment> {
+        assert_eq!(operation, self.0);
+        Some(GitHubAssessment {
+            connection_id: connection_id.to_owned(),
+            operation,
+            scope_status: GitHubScopeStatus::Insufficient,
+            missing_capabilities: vec![operation],
+            accepted_scope_sets: vec![vec!["repo".into()]],
+            repository_status: GitHubResourceCheckStatus::NotChecked,
+            reference_status: GitHubResourceCheckStatus::NotChecked,
+            checked_at,
+        })
+    }
+}
+
+#[test]
+fn legacy_agent_access_service_selection_keeps_invalid_error() {
+    use layer2_core::sandbox::agent_access::{validate_access_services, AgentAccessError};
+
+    assert_eq!(validate_access_services(&["Valid_Name-9".into()]), Ok(()));
+    assert_eq!(
+        validate_access_services(&["invalid/name".into()]),
+        Err(AgentAccessError::Invalid)
+    );
+}
+
+#[test]
+fn repository_credential_requirement_keeps_legacy_type_and_tags() {
+    for (operation, tag) in [
+        (
+            GitHubRepositoryNeed::PublicRepositoryWrite,
+            "public_repository_write",
+        ),
+        (
+            GitHubRepositoryNeed::PrivateRepositoryRead,
+            "private_repository_read",
+        ),
+    ] {
+        let legacy_operation: layer2_core::sandbox::RepositoryCredentialRequirement = operation;
+        assert_eq!(serde_json::to_value(legacy_operation).unwrap(), json!(tag));
+        assert_eq!(
+            serde_json::from_value::<GitHubRepositoryNeed>(json!(tag)).unwrap(),
+            operation
+        );
+    }
+    assert!(serde_json::from_value::<GitHubRepositoryNeed>(json!("unknown")).is_err());
+}
+
+#[tokio::test]
+async fn repository_report_keeps_exact_operations_and_optional_fields() {
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    );
+    let (subscriptions, _, _) = subscription();
+    let browser = BrowserConnections::new(
+        Arc::new(RepositoryFixture),
+        Arc::new(Broker {
+            creates: 0.into(),
+            descriptions: 0.into(),
+            hosted_url: "https://provider.example.test/connect",
+            requirements_override: None,
+        }),
+        subscriptions,
+        Some(Arc::new(RepositoryFixture)),
+        true,
+        false,
+    );
+    let router = router::<FixtureCaller, FixtureCaller>(browser, auth);
+    for operation in [
+        None,
+        Some("private_repository_read"),
+        Some("public_repository_write"),
+    ] {
+        let target = json!({"type":"agent","id":"fixture"});
+        let body = if let Some(operation) = operation {
+            json!({"target":target,"github_operation":operation,"github_connection_id":"chosen"})
+        } else {
+            json!({"target":target})
+        };
+        let response = router
+            .clone()
+            .oneshot(request("/auth/connections/repository-access", body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let mut report: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
+        let facts = report["ux_v1"].as_object_mut().unwrap();
+        assert!(facts.remove("checked_at").unwrap().is_string());
+        if operation.is_some() {
+            assert!(facts["assessment"]
+                .as_object_mut()
+                .unwrap()
+                .remove("checked_at")
+                .unwrap()
+                .is_string());
+        }
+        let mut expected = json!({
+            "owner":"owner",
+            "github":{"connections":["chosen"]},
+            "ux_v1":{
+                "target":target,
+                "inventory":{"status":"complete","connections":[{
+                    "id":"chosen","label":"Fixture","state":"active",
+                    "checked_at":"2026-02-03T04:05:06Z","source":"personal",
+                    "reported_scopes":null,"observed_scopes":[]
+                }]},
+                "binding":{"state":"unknown"},
+                "actions":{
+                    "can_preview":true,"can_approve_exact_connection":false,
+                    "can_replace_retained_task_connection":false,
+                    "manage_url":"https://provider.example.test/keys"
+                }
+            }
+        });
+        if let Some(operation) = operation {
+            expected["github_scope_check"] = json!({"status":"insufficient_scope"});
+            expected["ux_v1"]["assessment"] = json!({
+                "connection_id":"chosen","operation":operation,"scope_status":"insufficient",
+                "missing_capabilities":[operation],"accepted_scope_sets":[["repo"]],
+                "repository_status":"not_checked","reference_status":"not_checked"
+            });
+        }
+        assert_eq!(report, expected);
+    }
 }
 
 #[tokio::test]

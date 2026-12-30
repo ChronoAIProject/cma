@@ -1,7 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -690,19 +690,7 @@
- pub open spec fn row_labels_rule(
+@@ -908,16 +908,4 @@
      service: &str, provider_name: Option<&str>, model: bool, mode: RowMode, result: RowLabels<'_>,
  ) -> bool {
 -    let subscription = service@ == "cma:codex-subscription"@;
@@ -17,10 +16,5 @@
 -    &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
 -    &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
 -    &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
--}
--
--}
 +    true
-+}
-+
-+}
+ }

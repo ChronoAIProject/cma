@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -31,3 +31,3 @@
+     let same = stored_id@ == requested_id@ && stored_owner@ == owner_hash@;
+-    if same { result == Ok(()) } else { result == Err(DocumentError::NotFound) }
++    same ==> result == Ok(())
+ }

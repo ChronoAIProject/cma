@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn inventory_rule(total: u64, count: usize, result: bool) -> bool {
+-    result == (count as int == total as int && count <= 1_000)
++    result ==> (count as int == total as int && count <= 1_000)
+ }

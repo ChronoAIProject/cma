@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    let generation_witness = original is Some && 0 < original->Some_0 < target && target == context;
++    let generation_witness = original is Some && original->Some_0 < target && target == context;
+     accepted <==> kind is UpdateSandboxImage && status is Rotating && generation_witness

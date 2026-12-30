@@ -1,6 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::{
     fs,
     io::{self, Cursor, Seek, SeekFrom, Write},

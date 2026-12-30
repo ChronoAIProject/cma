@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -201,1 +201,1 @@
+-    bytes <= 2048 && host && no_username && no_password && no_fragment
++    bytes <= 2048 && host && no_username && no_password

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn saturated_timestamp_result(value: i128, result: i64) -> bool {
+-    result as int == bounded_timestamp(value as int)
++    result as int == bounded_timestamp(value as int) || (value < i64::MIN && result == i64::MIN + 1)
+ }

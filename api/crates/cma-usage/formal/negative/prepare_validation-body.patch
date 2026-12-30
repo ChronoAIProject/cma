@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -336,3 +336,3 @@
+     fn prepare_validation(&self) -> Result<Vec<Expected<'_>>, &'static str> {
+-        self.validate_header()?;
++        self.validate_positions()?;
+         self.validate_positions()?;

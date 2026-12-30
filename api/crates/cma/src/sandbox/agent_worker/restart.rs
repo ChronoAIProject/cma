@@ -1,28 +1,25 @@
 //! Reopen a retained conversation under its admitted runtime and current work lease.
 use super::{
-    restart_teardown::runtime_identity,
     support::{runtime_options, AgentContext},
     AgentWorker,
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+use cma_sandbox_ops::agent_worker::{
+    restart_request::{restart_request, runtime_identity},
+    restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
+};
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::{
-    store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
+    store::{AgentRuntimeLineage, SandboxStoreError},
     Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
-use layer3_adapter::codex::render_launch;
 use layer3_adapter::hosted::{
     with_hosted_attachment_identity, with_numbered_access_tool_request, HostedAttachmentIdentity,
 };
-use layer3_adapter::wire::v4::{
-    AgentProcessPlan, MutationProvenance, ReopenAgent, RestartAgentPayload, RestartAgentRequest,
-};
-use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{
-    AdapterError, AgentOpenRequest, ConversationChannel, ConversationId, ConversationUpdate,
-};
+use layer3_adapter::wire::v4::RestartAgentRequest;
+use layer3_adapter::{AdapterError, AgentOpenRequest, ConversationChannel, ConversationUpdate};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -110,11 +107,12 @@ impl AgentWorker {
     }
 
     async fn runtime_is_pinned(&self, context: &AgentContext, pin: &AgentRuntimeLineage) -> bool {
-        if context.sandbox.status != SandboxStatus::Active
-            || context.sandbox.in_flight_operation().is_some()
-            || context.workspace.status != WorkspaceStatus::Ready
-            || context.worktree.status != WorktreeStatus::Ready
-        {
+        if !restart_parents_ready(
+            context.sandbox.status == SandboxStatus::Active,
+            context.sandbox.in_flight_operation().is_some(),
+            context.workspace.status == WorkspaceStatus::Ready,
+            context.worktree.status == WorktreeStatus::Ready,
+        ) {
             return false;
         }
         let status = match context.runtime_status.as_ref() {
@@ -128,50 +126,6 @@ impl AgentWorker {
         };
         status.is_ok_and(|identity| identity == runtime_identity(pin))
     }
-}
-
-fn restart_request(
-    agent: &Agent,
-    source: &AgentRestartSource,
-    lease: &ActiveOpLease,
-    attachment: &AgentOpenRequest,
-) -> Result<RestartAgentRequest, AdapterError> {
-    let originating_fence = lease.originating_fence();
-    if lease.op_kind != MajorOpKind::RestartAgent
-        || lease.phase != OpExecPhase::Executing
-        || originating_fence == 0
-        || originating_fence > lease.op_fence
-    {
-        return Err(AdapterError::Rejected(
-            "invalid admitted Agent Restart fence".into(),
-        ));
-    }
-    let launch = render_launch(attachment)?;
-    Ok(FencedRequest::new_v4(
-        lease.op_fence,
-        RestartAgentPayload {
-            rt_op_id: lease
-                .effect_keys(agent.id.as_str())
-                .supervisor_operation_key("restart_agent")
-                .to_string(),
-            agent: ReopenAgent {
-                agent_id: launch.agent_id,
-                conversation_id: ConversationId::new(source.conversation_id.clone()),
-                cwd: launch.cwd,
-                home: launch.home,
-                launch: AgentProcessPlan {
-                    program: launch.program,
-                    args: launch.args,
-                    env: launch.env,
-                },
-            },
-        },
-        MutationProvenance {
-            originating_fence,
-            runtime: runtime_identity(source.runtime()),
-            workspace_id: Some(agent.workspace_id.to_string()),
-        },
-    ))
 }
 
 fn current_time_ms() -> Result<i64, SandboxStoreError> {
@@ -201,14 +155,14 @@ pub(super) fn confirmed_control_lease(
 }
 
 fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
-    lease
-        .deadline_at_ms
-        .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS)
+    restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS)
 }
 
 fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
-    let remaining = restart_execution_cutoff_ms(lease).saturating_sub(now_ms);
-    Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
+    Duration::from_millis(restart_remaining_ms(
+        restart_execution_cutoff_ms(lease),
+        now_ms,
+    ))
 }
 
 pub(super) async fn wait_for_control_custody_loss(
@@ -450,6 +404,7 @@ impl AgentWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
 
     #[test]
     fn restart_retry_cannot_extend_the_original_deadline() {

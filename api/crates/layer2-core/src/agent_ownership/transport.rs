@@ -1,4 +1,9 @@
 use super::{bounded, Authority, OwnershipError};
+use cma_operation_runner::ownership::{
+    missing_receiver_action, receiver_handshake_action, receiver_registration_action,
+    renewal_lifetime_ms, same_owner, MissingReceiverAction, ReceiverHandshake,
+    ReceiverHandshakeAction, ReceiverRegistration,
+};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
     ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
@@ -41,6 +46,7 @@ impl TransportAuthority for Authority {
     ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
         self.retry_evidence.get().cloned()
     }
+    // formal: blocked — The current-authority check and locked receiver map supply the registration evidence and retain the revoker. | a_full_receiver_registry_keeps_existing_registration_custody
     fn register_receiver(
         &self,
         receiver: Arc<dyn ReceiverRevocation>,
@@ -50,14 +56,19 @@ impl TransportAuthority for Authority {
             return Err(stale());
         }
         let identity = receiver.identity();
+        let count = receivers.len();
         if let Some(registered) = receivers.get_mut(&identity) {
-            // Preserve the captured revoker once we know this receiver may
-            // exist. A later registration cannot replace stronger custody.
-            if registered.confirmation == ReceiverConfirmationCustody::NeverSent {
+            if matches!(
+                receiver_registration_action(Some(registered.confirmation), count, 64),
+                ReceiverRegistration::ReplaceUnsent
+            ) {
                 registered.revocation = receiver;
             }
         } else {
-            if receivers.len() >= 64 {
+            if !matches!(
+                receiver_registration_action(None, count, 64),
+                ReceiverRegistration::Insert
+            ) {
                 return Err(stale());
             }
             receivers.insert(
@@ -75,19 +86,33 @@ impl TransportAuthority for Authority {
         self.confirmed_receivers.lock().unwrap().remove(&identity);
         Ok(())
     }
+    // formal: blocked — The locked registry projects the exact receiver and applies the observation. | receiver_handshake_only_confirms_a_current_registered_identity
     fn receiver_observed(&self, identity: &str) {
-        if let Some(receiver) = self.receivers.lock().unwrap().get_mut(identity) {
-            if receiver.confirmation == ReceiverConfirmationCustody::NeverSent {
-                receiver.confirmation = ReceiverConfirmationCustody::ReceiverObserved;
-            }
+        let mut receivers = self.receivers.lock().unwrap();
+        let receiver = receivers.get_mut(identity);
+        let confirmation = receiver.as_ref().map(|entry| entry.confirmation);
+        let action = receiver_handshake_action(ReceiverHandshake::Observe(confirmation));
+        if let (ReceiverHandshakeAction::RecordObservation, Some(receiver)) = (action, receiver) {
+            receiver.confirmation = ReceiverConfirmationCustody::ReceiverObserved;
         }
     }
+    // formal: blocked — The registry lookup is only sampled under current authority and the custody write precedes the return. | receiver_handshake_only_confirms_a_current_registered_identity
     fn begin_receiver_confirmation(&self, identity: &str) -> layer3_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
-        if !self.is_current() {
+        let current = self.is_current();
+        let receiver = if current {
+            receivers.get_mut(identity)
+        } else {
+            None
+        };
+        let action = receiver_handshake_action(ReceiverHandshake::BeginConfirmation {
+            current,
+            registered: receiver.is_some(),
+        });
+        let (ReceiverHandshakeAction::RecordPossibleDelivery, Some(receiver)) = (action, receiver)
+        else {
             return Err(stale());
-        }
-        let receiver = receivers.get_mut(identity).ok_or_else(stale)?;
+        };
         receiver.confirmation = ReceiverConfirmationCustody::PossiblyDelivered;
         Ok(())
     }
@@ -135,6 +160,7 @@ impl TransportAuthority for Authority {
         .await
     }
 
+    // formal: blocked — Sample the Tokio deadline, await the store and apply the runner's identity and lifetime checks before refreshing the authority. | legacy_challenge_refuses_wrong_owner_and_expired_store_deadline
     async fn renew_for_challenge_until(
         &self,
         until: tokio::time::Instant,
@@ -177,19 +203,16 @@ impl TransportAuthority for Authority {
             if tokio::time::Instant::now() >= until || !self.is_current() {
                 return Err(OwnershipError::Stale);
             }
-            if lease.token != self.token {
+            if !same_owner(self.token.identity(), lease.token.identity()) {
                 self.receiver_error("receiver_same_token", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
             }
-            let remaining = lease
-                .expires_at_ms
-                .checked_sub(membership.now_ms)
-                .filter(|remaining| *remaining > 0)
+            let remaining = renewal_lifetime_ms(membership.now_ms, lease.expires_at_ms)
                 .ok_or_else(|| {
                     self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
                     OwnershipError::Stale
                 })?;
-            self.renew_until(started + Duration::from_millis(remaining as u64))
+            self.renew_until(started + Duration::from_millis(remaining))
                 .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
         }
         .await;
@@ -352,6 +375,7 @@ impl Authority {
         self.settle_transports(true, pauses).await
     }
 
+    // formal: blocked — Close local admission, finish any required join, and apply the cleanup outcome through the retained receiver and settlement watch. | a_negative_receiver_proof_requires_the_local_drain_path
     async fn settle_transports(
         &self,
         after_local_drain: bool,
@@ -398,28 +422,33 @@ impl Authority {
                         self.log_receiver_cleanup(&identity, after_local_drain, cleanup);
                     }
                 }
-                Ok(ReceiverCleanup::NoReceiver)
-                    if after_local_drain
-                        && receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
-                {
-                    // Keep only negative evidence in the retry set. Its
-                    // incumbent runtime must still be proven on the next attempt.
-                    if let Some(registered) = self.receivers.lock().unwrap().get_mut(&identity) {
-                        registered.settlement_watch = Default::default();
-                    }
-                }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
                     first_error.get_or_insert(error);
                 }
                 Ok(ReceiverCleanup::NoReceiver) => {
-                    let error = if self.policy == super::MaintenancePolicy::ContainFailures {
-                        receiver
-                            .settlement_watch
-                            .record(ReceiverSettlementFailure::Invalid);
-                        settlement_error(ReceiverSettlementFailure::Invalid)
-                    } else {
-                        unsettled()
+                    let action = missing_receiver_action(
+                        after_local_drain,
+                        receiver.confirmation,
+                        self.policy == super::MaintenancePolicy::ContainFailures,
+                    );
+                    let error = match action {
+                        MissingReceiverAction::KeepForRetry => {
+                            // The incumbent runtime must still be proven on the next retry.
+                            if let Some(registered) =
+                                self.receivers.lock().unwrap().get_mut(&identity)
+                            {
+                                registered.settlement_watch = Default::default();
+                            }
+                            continue;
+                        }
+                        MissingReceiverAction::RecordInvalid => {
+                            receiver
+                                .settlement_watch
+                                .record(ReceiverSettlementFailure::Invalid);
+                            settlement_error(ReceiverSettlementFailure::Invalid)
+                        }
+                        MissingReceiverAction::ReportUnsettled => unsettled(),
                     };
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
                     first_error.get_or_insert(error);

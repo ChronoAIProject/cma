@@ -96,11 +96,8 @@ pub(in crate::store::agent_commands) async fn source(
     response: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
-    let revision = signed(response.revision, "source command revision")
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    let changed = store.agent_commands.update_one(doc! {"_id": response.receipt.envelope.command_id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": revision}, doc! {"$inc": {"queued_cancellation_fence": 1_i64}}).session(session).await?;
-    if changed.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(())
+    store
+        .core()
+        .fence_queued_cancellation_source_in_session(response, session)
+        .await
 }

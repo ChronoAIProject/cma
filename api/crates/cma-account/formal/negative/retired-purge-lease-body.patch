@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -356,3 +356,3 @@
+ ) -> Option<&str> {
+-    if retired && owner_matches && lease_matches && retirement {
++    if retired && lease_matches && retirement {
+         deadline

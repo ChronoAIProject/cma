@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -113,5 +113,5 @@
+             fenced,
+             generation,
+-            recreate: generation > 1,
++            recreate: generation >= 1,
+         },
+     }

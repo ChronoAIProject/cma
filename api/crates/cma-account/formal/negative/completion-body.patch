@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -100,3 +100,3 @@
+ pub fn completion_permitted(last_step: bool, clean_scan: Option<bool>, retention: bool) -> bool {
+-    last_step && clean_scan == Some(true) && retention
++    last_step && clean_scan != Some(false) && retention
+ }

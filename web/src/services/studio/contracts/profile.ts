@@ -53,7 +53,7 @@ function mcpServerIssues(draft: Fields) {
 
 /**
  * Required Event Worker Profile identifiers match `api/crates/cmaeg-core/src/profile.rs`
- * and `api/crates/cma/src/sandbox/agent_skills.rs` (`safe_skill_id`).
+ * and `api/crates/cma-sandbox-ops/src/agent_skills.rs` (`safe_skill_id`).
  *
  * Surrounding-whitespace policy: leading and trailing Unicode `White_Space` is
  * strictly rejected rather than silently trimmed so edited values always match

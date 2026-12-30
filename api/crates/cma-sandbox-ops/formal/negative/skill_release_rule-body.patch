@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -63,1 +63,1 @@
+-    if bytes > 20 {
++    if bytes > 21 {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -466,3 +466,3 @@
+ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
+-    matches!(expected, Some(next) if next == observed) && epoch_matches
++    matches!(expected, Some(next) if next == observed)
+ }

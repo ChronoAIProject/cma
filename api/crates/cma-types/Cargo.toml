@@ -8,14 +8,12 @@ publish = false
 [dependencies]
 crc32fast = "1.5"
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
-
-[dev-dependencies]
-serde_json = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -982,6 +980,18 @@ items = [
     "seconds_from_rfc3339",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared service connection handoff state and its serialized tags."
+items = [
+    "BrokerHandoffState",
+    "BrokerHandoffState::Cancelled",
+    "BrokerHandoffState::Expired",
+    "BrokerHandoffState::Failed",
+    "BrokerHandoffState::Pending",
+    "BrokerHandoffState::Satisfied",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep workspace dependencies, service orchestration, storage implementations, and ambient clock reads out of this crate."
@@ -993,11 +1003,11 @@ text = "Keep authority issuance and effect execution in the caller. A value or s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-api-rest", "cma-auth", "cma-conversation-types", "cma-pools", "cma-sandbox-domain", "layer2-core"]
+crates = ["cma-access", "cma-account", "cma-api-rest", "cma-auth", "cma-connections", "cma-conversation-types", "cma-documents", "cma-platform", "cma-pools", "cma-sandbox-domain", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use shared core identifiers, records, or value-level checks in the core model, its conversation values, or Sandbox placement rules."
+text = "Use shared core identifiers, records, or value-level checks in the core model, documents, conversation values, or Sandbox placement rules."
 
 [[package.metadata.cma.use_when]]
 check = "person"

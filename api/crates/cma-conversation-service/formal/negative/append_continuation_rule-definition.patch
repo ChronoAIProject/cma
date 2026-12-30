@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -52,3 +52,3 @@
+         None => !result && after == before,
+-        Some(part) => result && after == before + part@,
++        Some(_) => result,
+     }

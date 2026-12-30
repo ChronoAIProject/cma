@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -78,7 +78,7 @@
+ pub open spec fn retained_principal(
+     unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
+ ) -> bool {
+-    !out <==> !unexpired || !valid_custody || !credential_subject || !actor_subject
++    !out ==> !unexpired || !valid_custody || !credential_subject || !actor_subject
+ }
+
+ pub open spec fn delegated_principal(

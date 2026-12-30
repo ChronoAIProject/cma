@@ -1,0 +1,11 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -288,5 +288,5 @@
+ pub open spec fn agent_log_gate_admission(selected: bool, fence: i64, result: GateAdmission) -> bool {
+-    &&& (result is Fence) == (selected && fence < i64::MAX)
+-    &&& (result is Closed) == !selected
+-    &&& (result is Exhausted) == (selected && fence == i64::MAX)
++    &&& (result is Fence) ==> (selected && fence < i64::MAX)
++    &&& !selected ==> (result is Closed)
++    &&& (result is Exhausted) ==> (selected && fence == i64::MAX)
+ }

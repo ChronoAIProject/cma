@@ -1,9 +1,8 @@
 --- a/src/writer.rs
 +++ b/src/writer.rs
-@@ -34,5 +34,5 @@
-         && !matches!(
-             parent.status,
--            SandboxStatus::Rotating | SandboxStatus::Reviving
-+            SandboxStatus::Reviving
-         )
- }
+@@ -29,4 +29,3 @@
+ pub fn parent_allows_claim(parent: ParentSnapshot<'_>) -> bool {
+-    parent.parent_owner == parent.workspace_owner
+-        && !parent.create_owns_workspace
++    !parent.create_owns_workspace
+         && !parent.archive_pending

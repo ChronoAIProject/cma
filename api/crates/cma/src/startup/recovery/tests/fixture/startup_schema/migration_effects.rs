@@ -107,7 +107,7 @@ async fn verify_reclamation_retry(
         ("CHRONO_STORAGE_CLIENT_ID", "fixture"),
         ("CHRONO_STORAGE_CLIENT_SECRET", "fixture"),
     ];
-    let config = crate::config::DocumentStorageConfig::from_lookup(&mut |key| {
+    let config = crate::config::document_storage_config(&mut |key| {
         Ok(keys
             .iter()
             .find(|(name, _)| *name == key)
@@ -116,7 +116,8 @@ async fn verify_reclamation_retry(
     .unwrap()
     .unwrap();
     let namespace = crate::document_storage::namespace_sha256(&config).unwrap();
-    let quota = db.collection::<Document>(crate::document_artifacts::QUOTA_COLLECTION);
+    let quota =
+        db.collection::<Document>(crate::composition::document_persistence::QUOTA_COLLECTION);
     let id = doc! {"_id":"activation"};
     assert!(quota.find_one(id.clone()).await.unwrap().is_none());
     assert_prewrite_refusal(apply().envs(keys), status().envs(keys)).await;

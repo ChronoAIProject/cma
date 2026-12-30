@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -168,3 +168,3 @@
+     match result {
+-        Some(value) => valid_decimal(bytes) && value == decimal_value(bytes),
++        Some(value) => valid_decimal(bytes),
+         None => !valid_decimal(bytes),

@@ -1,0 +1,10 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -181,5 +181,4 @@
+         AttachmentWriterFailure::TooLarge => MediaWriterFailure::TooLarge,
+-        AttachmentWriterFailure::NotReady | AttachmentWriterFailure::Unsupported => {
+-            MediaWriterFailure::NotReady
+-        }
++        AttachmentWriterFailure::NotReady => MediaWriterFailure::NotReady,
++        AttachmentWriterFailure::Unsupported => MediaWriterFailure::Unavailable,
+         AttachmentWriterFailure::Conflict => MediaWriterFailure::Conflict,

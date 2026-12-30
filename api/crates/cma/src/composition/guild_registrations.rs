@@ -4,7 +4,7 @@ use crate::{
     guild::{GuildAgentDirectory, GuildAnswerScreen},
     store::{MongoSandboxStore, MongoStores},
 };
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     launch::GuildLaunchPolicy,
     work::{GuildRegistrar, ScreenedNames, StoredTitles},
 };

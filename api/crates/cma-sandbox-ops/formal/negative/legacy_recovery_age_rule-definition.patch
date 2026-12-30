@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -20,1 +20,1 @@
+-    result == (now as int >= failed_at as int + 60)
++    result == (now as int >= failed_at as int + 60 || (result && now as int == failed_at as int + 59))

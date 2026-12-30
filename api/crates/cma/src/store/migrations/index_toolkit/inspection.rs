@@ -1,5 +1,6 @@
-use super::super::{index_inventory, index_plan, Result};
+use super::super::{index_inventory, Result};
 use super::{catalog::Query, open_database};
+use cma_kit_mongo::explain_plan;
 use mongodb::{
     bson::{doc, Document},
     Database,
@@ -100,8 +101,8 @@ fn project_explain(query: &Query, response: &Document) -> Result<Value> {
     let plan = planner
         .get_document("winningPlan")
         .map_err(|_| "query winning plan malformed")?;
-    let projected = index_plan::sanitize(plan, query.index_name(), &query.safe_fields());
-    let passed = index_plan::verifies(&projected, query.index_name());
+    let projected = explain_plan::sanitize(plan, query.index_name(), &query.safe_fields());
+    let passed = explain_plan::verifies(&projected, query.index_name());
     Ok(
         json!({"winning_plan":projected,"uses_expected_index":passed,
         "execution_time_ms":number(stats,"executionTimeMillis")?,"returned":number(stats,"nReturned")?,
@@ -114,7 +115,7 @@ fn sanitize_indexes(indexes: &[Document], query: &Query) -> Result<Vec<Value>> {
         let name=index.get_str("name").map_err(|_| "index name malformed")?;
         let key=index.get_document("key").map_err(|_| "index keys malformed")?;
         let known=name==query.index_name() || name=="_id_";
-        let projected=index_plan::sanitize(&doc!{"stage":"IXSCAN","indexName":name,"keyPattern":key.clone()},query.index_name(),&query.safe_fields());
+        let projected=explain_plan::sanitize(&doc!{"stage":"IXSCAN","indexName":name,"keyPattern":key.clone()},query.index_name(),&query.safe_fields());
         Ok(json!({"name":if known {name} else {"<redacted>"},
             "name_sha256":format!("{:x}",Sha256::digest(name.as_bytes())),"key":projected["key_pattern"],
             "key_count":key.len(),"unique":index.get_bool("unique").unwrap_or(false),

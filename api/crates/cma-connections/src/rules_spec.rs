@@ -1,5 +1,25 @@
 verus! {
 
+pub open spec fn provenance_read_rule<T>(
+    observed: Result<T, ProvenanceReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(ProvenanceReadError::Missing))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
+}
+
+pub open spec fn access_request_read_rule<T>(
+    observed: Result<T, AccessRequestReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(AccessRequestReadError::NotFound))
+    &&& (result == Err(ConnectionError::Changed)) <==> (observed == Err(AccessRequestReadError::Conflict))
+    &&& (result == Err(ConnectionError::Forbidden)) <==> (observed == Err(AccessRequestReadError::Forbidden))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(AccessRequestReadError::Unavailable))
+}
+
 pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, code: &'static str, detail: &'static str) -> bool {
     result.0 == status && result.1@ == code@ && result.2@ == detail@
 }
@@ -107,13 +127,18 @@ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option
     result <==> (observed is Some && observed->Some_0@ == expected@)
 }
 
-pub open spec fn subscription_record_selection_rule<T, E>(
-    observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
+#[verifier::prophetic]
+pub open spec fn subscription_record_selection_rule<'a, O, I, C, P, L, E, F: FnOnce(&'a O) -> &'a str>(
+    observed: Result<Option<&'a SubscriptionRecord<O, I, C, P, L>>, E>, expected: &str, owner_text: F,
+    result: Result<&'a SubscriptionRecord<O, I, C, P, L>, SubscriptionReadRefusal<E>>,
 ) -> bool {
-    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
-    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
-    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
-    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
+    match observed {
+        Err(error) => result == Err(SubscriptionReadRefusal::Store(error)),
+        Ok(None) => result == Err(SubscriptionReadRefusal::SignInRequired),
+        Ok(Some(record)) => exists|owner: &'a str| #[trigger] owner_text.ensures((&record.owner,), owner)
+            && (owner@ == expected@ ==> result == Ok(record))
+            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired)),
+    }
 }
 
 pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
@@ -900,6 +925,36 @@ pub open spec fn row_labels_rule(
     &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
     &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
     &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
+}
+
+pub open spec fn observed_repository_binding_rule(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_active: bool,
+    selection: Option<BindingCandidate<'_>>,
+    service: &str,
+    result: BindingProgress<'_>,
+) -> bool {
+    let eligible = agent_generation is Some
+        && observed.runtime_generation == agent_generation
+        && observed.scope_runtime_matches != Some(false)
+        && !observed.operation_in_flight && observed.sandbox_valid
+        && observed.managed && observed.credential_valid;
+    let has_selection = selection is Some && selection->Some_0.service@ == service@;
+    &&& !eligible ==> result is Unknown
+    &&& (result is Unselected) <==> (eligible && !has_selection)
+    &&& (eligible && has_selection) ==> {
+        let chosen = selection->Some_0;
+        let generation = observed.current_generation;
+        let delivered = sandbox_active && observed.delivered && !observed.pending
+            && generation == Some(observed.key_generation)
+            && observed.generation_floor < observed.key_generation;
+        let scheduled = sandbox_active && (observed.pending || observed.rotation_needed);
+        binding_progress_rule(
+            chosen.in_scope, chosen.connection,
+            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+        )
+    }
 }
 
 }

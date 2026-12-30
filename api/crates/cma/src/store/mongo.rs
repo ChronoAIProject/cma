@@ -43,7 +43,8 @@ pub struct MongoStores {
     pub(crate) runtime_pointer: Option<Arc<super::released_runtimes::StoreReleasedRuntime>>,
     pub(crate) account_deletions: Arc<super::account_deletions::MongoAccountDeletionStore>,
     pub(crate) request_limits: Arc<super::request_limits::MongoRequestLimits>,
-    pub(crate) document_artifacts: Arc<crate::document_artifacts::MongoDocumentStore>,
+    pub(crate) document_artifacts:
+        Arc<crate::composition::document_persistence::MongoDocumentStore>,
     pub(crate) message_feedback: Arc<super::message_feedback::MongoMessageFeedbackStore>,
     /// Owner presentation palettes, kept apart from the strictly read Sandbox records.
     pub(crate) sandbox_colors: Arc<super::sandbox_colors::MongoSandboxColorStore>,
@@ -342,7 +343,7 @@ impl MongoStores {
             auth_encryption_key,
         )?);
         let activity = Arc::new(
-            MongoActivityStore::open_with_schema(
+            crate::store::activity::open_with_schema(
                 &client,
                 database,
                 activity_retention,
@@ -397,9 +398,9 @@ impl MongoStores {
             super::message_feedback::MongoMessageFeedbackStore::handles(&db),
         );
         let sandbox_colors = Arc::new(super::sandbox_colors::MongoSandboxColorStore::handles(&db));
-        let document_artifacts = Arc::new(crate::document_artifacts::MongoDocumentStore::new(
-            db.clone(),
-        ));
+        let document_artifacts = Arc::new(
+            crate::composition::document_persistence::document_store(db.clone()),
+        );
         let account_deletions =
             Arc::new(super::account_deletions::MongoAccountDeletionStore::from_database(&db));
         let request_limits = Arc::new(super::request_limits::MongoRequestLimits::handles(&db));

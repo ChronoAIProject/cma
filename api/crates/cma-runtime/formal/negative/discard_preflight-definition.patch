@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -55,1 +55,1 @@
+-        let conflict = stored.is_some() && checkpoint.is_some() && stored != checkpoint;
++        let conflict = stored.is_some() && checkpoint.is_some() && stored.unwrap().0 != checkpoint.unwrap().0;

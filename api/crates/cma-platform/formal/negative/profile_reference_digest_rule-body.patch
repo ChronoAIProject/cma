@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -341,5 +341,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reference_digest_rule(actual, expected, result)))]
+ pub fn check_profile_reference_digest(actual: &str, expected: &str) -> Result<(), &'static str> {
+-    if actual == expected {
++    if actual != expected {
+         Ok(())
+     } else {

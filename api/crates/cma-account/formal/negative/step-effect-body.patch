@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -101,3 +101,3 @@
+         EffectResult::Verified(payload) if final_step => EffectPlan::ValidateFinalScan(payload),
+-        EffectResult::Refused(payload) => EffectPlan::SaveInventoryThenBlock(payload),
++        EffectResult::Refused(_) => EffectPlan::Invalid,
+         EffectResult::Transient(reason) => EffectPlan::Retry(reason),

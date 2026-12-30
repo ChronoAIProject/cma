@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -182,3 +182,3 @@
+     }
+-    if remaining_keys > 0 || !empty_key_observed {
++    if remaining_keys > 0 {
+         classes.push("keys");

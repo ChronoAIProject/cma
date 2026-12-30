@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -4,9 +4,9 @@
+     result == (status == 200 && !content_range && !link)
+ }
+
+ pub open spec fn nyxid_requestable_bound_result(offerings: usize,metadata: usize,limit: usize,result: bool) -> bool {
+-    result == (offerings <= limit && metadata <= limit)
++    metadata <= limit ==> result == (offerings <= limit)
+ }
+
+ pub open spec fn nyxid_requestable_keys_result(keys: &[&str],result: bool) -> bool {
+     result == (forall|i:int| 0 <= i < keys@.len() ==> (#[trigger] keys@[i])@.len() > 0)

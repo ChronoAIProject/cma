@@ -21,4 +21,4 @@
 +    true
  }
 
- pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
+ pub open spec fn v4_rule(a: u8, b: u8, c: u8, d: u8, result: bool) -> bool {

@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -67,1 +66,0 @@
+-        && !has_runtime

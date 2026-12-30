@@ -1,0 +1,5 @@
+--- a/src/agent_worker/skill_publication_rules_spec.rs
++++ b/src/agent_worker/skill_publication_rules_spec.rs
+@@ -46,1 +46,1 @@
+-        && origin.unwrap().0@.len() > 0 && 1 <= origin.unwrap().1 <= current_fence.unwrap())
++        && origin.unwrap().0@.len() > 0 && 1 <= origin.unwrap().1 <= current_fence.unwrap()) || (result && origin.is_some() && current_fence.is_some() && origin.unwrap().1 > current_fence.unwrap())

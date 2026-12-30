@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/inventory_rules.rs
++++ b/src/nyxid/github/inventory_rules.rs
+@@ -102,3 +102,3 @@
+                 && status == Some("active")
+-                && connection == Some("active") =>
++                && connection.is_some() =>
+         {

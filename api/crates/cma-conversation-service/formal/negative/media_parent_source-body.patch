@@ -1,0 +1,7 @@
+--- a/src/media_continuations/media_source_policy.rs
++++ b/src/media_continuations/media_source_policy.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    let prefix = [b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
++    let prefix = [b'b', b'i', b'n', b'd', b'i', b'n', b'g', b'-'];
+     !has_continuation

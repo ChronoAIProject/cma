@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use cma_operation_runner::routing::{self, eligible_members, Publication, TopologyPlan};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
@@ -71,6 +72,7 @@ impl ShardRouter {
         }
     }
 
+    // formal: blocked — The router lock and Tokio watch carry the publication effects. The runner decides sample admission. | duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate
     pub(crate) fn replace_membership(
         &self,
         update: &MembershipUpdate,
@@ -88,18 +90,18 @@ impl ShardRouter {
         let (result, notify_revision) = {
             let mut published = self.published.lock().expect("shard publication lock");
             let before = published.revision;
-            let result = if published.draining {
-                Err(OwnershipError::Stale)
-            } else if let Some(previous) = published.sequence {
-                if sequence == previous && generation == published.generation {
-                    Ok(PlacementChange::default())
-                } else if sequence <= previous || generation < published.generation {
-                    Err(OwnershipError::Stale)
-                } else {
+            let prior = published.sequence.map(|seen| (seen, published.generation));
+            let result = match routing::membership_publication(
+                published.draining,
+                prior,
+                sequence,
+                generation,
+            ) {
+                Publication::Refuse => Err(OwnershipError::Stale),
+                Publication::Keep => Ok(PlacementChange::default()),
+                Publication::Apply => {
                     self.apply_membership(&mut published, sequence, generation, sample, now)
                 }
-            } else {
-                self.apply_membership(&mut published, sequence, generation, sample, now)
             };
             let after = published.revision;
             (result, (after != before).then_some(after))
@@ -130,6 +132,7 @@ impl ShardRouter {
             })
     }
 
+    // formal: blocked — Project membership and times under the router lock, then install the proved topology plan. | unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws
     fn confirm(
         &self,
         published: &mut Published,
@@ -158,26 +161,32 @@ impl ShardRouter {
             .view
             .as_deref()
             .filter(|view| !self.standalone || now < view.valid_until);
-        let same_members = old.is_some_and(|view| {
-            view.members
-                .iter()
-                .map(|member| &member.instance_id)
-                .eq(members.iter().map(|member| &member.instance_id))
-        });
-        let same_generation = sample.routing_generation == previous_generation;
-        if old.is_some() && !same_members && same_generation {
-            return Err(OwnershipError::Invalid(
-                "routing topology changed without a new generation".into(),
-            ));
-        }
-
-        let revised = !same_generation || !same_members;
-        let local_rank = members
-            .iter()
-            .position(|member| member.instance_id == self.local_instance_id);
-        let (assignments, assigned_buckets) = match old.filter(|_| same_members) {
-            Some(view) => (view.assignments.clone(), view.assigned_buckets.clone()),
-            None => assignments(members.len(), local_rank),
+        let plan = routing::topology_plan(
+            old.map(|view| view.members.as_slice()),
+            &members,
+            previous_generation,
+            sample.routing_generation,
+        );
+        let (revised, local_rank, (assignments, assigned_buckets)) = match plan {
+            TopologyPlan::Refuse => {
+                return Err(OwnershipError::Invalid(
+                    "routing topology changed without a new generation".into(),
+                ));
+            }
+            TopologyPlan::Reuse { revised } => {
+                let view = old.expect("assignment reuse requires an existing view");
+                (
+                    revised,
+                    view.local_rank,
+                    (view.assignments.clone(), view.assigned_buckets.clone()),
+                )
+            }
+            TopologyPlan::Rebuild => {
+                let rank = members
+                    .iter()
+                    .position(|member| member.instance_id == self.local_instance_id);
+                (true, rank, assignments(members.len(), rank))
+            }
         };
         let previous_buckets = old.map(ShardView::my_assigned_buckets).unwrap_or_default();
         // The last value of a watch can hide a loss and regain of the same buckets.
@@ -215,6 +224,7 @@ impl ShardRouter {
         self.snapshot_for(requested_at, None)
     }
 
+    // formal: blocked — The router holds the lock and observes Tokio deadlines while applying the snapshot publication decision. | snapshot_refresh_requires_the_same_generation_and_a_nonempty_local_assignment
     fn snapshot_for(
         &self,
         requested_at: Instant,
@@ -223,23 +233,27 @@ impl ShardRouter {
         let mut published = self.published.lock().expect("shard publication lock");
         if let Some(sample) = latest {
             let view = published.view.as_ref()?;
-            if view.routing_generation != sample.routing_generation
-                || view.sample_sequence > sample.sequence
-                || view.assigned_buckets.is_empty()
-            {
-                return None;
-            }
             // A heartbeat can reach the coordinator before the router task runs.
             // Only the current topology may reuse the published assignments.
-            if view.sample_sequence < sample.sequence {
-                self.confirm(
-                    &mut published,
-                    sample,
-                    sample.routing_generation,
-                    Instant::now(),
-                )
-                .ok()?;
-                published.sequence = Some(sample.sequence);
+            match routing::snapshot_publication(
+                !view.assigned_buckets.is_empty(),
+                view.sample_sequence,
+                view.routing_generation,
+                sample.sequence,
+                sample.routing_generation,
+            ) {
+                Publication::Refuse => return None,
+                Publication::Keep => {}
+                Publication::Apply => {
+                    self.confirm(
+                        &mut published,
+                        sample,
+                        sample.routing_generation,
+                        Instant::now(),
+                    )
+                    .ok()?;
+                    published.sequence = Some(sample.sequence);
+                }
             }
         }
         let now = Instant::now();
@@ -388,18 +402,19 @@ impl ShardView {
         &self.assigned_buckets
     }
 
+    // formal: blocked — ShardView contains Tokio Instant and Arc assignment state. The runner proves the rank decision. | all_1024_buckets_partition_identically_under_member_permutation
     pub(crate) fn is_rank_zero(&self) -> bool {
-        self.local_rank == Some(0)
+        routing::is_rank_zero(self.local_rank)
     }
 
+    // formal: blocked — Arc-backed view data comes from the locked router snapshot. The imported runner proves projection of the observed member, buckets and revision. | publication_refuses_live_protocol_mismatch_before_invalid_identity
     pub(crate) fn work_scope(&self) -> Option<WorkScope<'_>> {
-        let member = self.members.get(self.local_rank?)?;
-        Some(WorkScope {
-            member_instance_id: &member.instance_id,
-            protocol: member.protocol,
-            buckets: self.my_assigned_buckets(),
-            placement_revision: self.placement_revision(),
-        })
+        routing::work_scope(
+            &self.members,
+            self.local_rank,
+            self.my_assigned_buckets(),
+            self.placement_revision(),
+        )
     }
 }
 
@@ -422,23 +437,6 @@ pub(crate) fn preferred_member<'a>(
         let bucket = sandbox_shard_id(parent.as_str());
         members[jump_bucket(bucket, members.len())]
     }))
-}
-
-fn eligible_members(membership: &Membership) -> Result<Vec<&Member>, OwnershipError> {
-    membership.require_compatible()?;
-    let mut members: Vec<_> = membership.members.iter().collect();
-    members.sort_unstable_by(|left, right| left.instance_id.cmp(&right.instance_id));
-    if members.iter().any(|member| member.instance_id.is_empty())
-        || members
-            .windows(2)
-            .any(|pair| pair[0].instance_id == pair[1].instance_id)
-    {
-        return Err(OwnershipError::Invalid(
-            "invalid or duplicate membership identity".into(),
-        ));
-    }
-    members.retain(|member| member.is_live(membership.now_ms) && !member.draining);
-    Ok(members)
 }
 
 fn local_deadline(

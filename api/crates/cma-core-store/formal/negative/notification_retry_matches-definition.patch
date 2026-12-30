@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -113,7 +113,6 @@
+
+ pub open spec fn notification_retry_matches(attempt: Option<u32>, suffix: Option<u32>) -> bool {
+     &&& (suffix.is_some() <==> attempt.is_some() && attempt != Some(0u32))
+-    &&& (suffix.is_some() ==> suffix == attempt)
+ }
+
+ pub open spec fn notification_dispatch_matches(turn: Option<u64>, steer: bool) -> bool {

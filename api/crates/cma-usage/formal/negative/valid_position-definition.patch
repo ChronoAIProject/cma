@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -583,3 +583,3 @@
+ pub open spec fn position_decision_rule(position: &Position, result: bool) -> bool {
+-    result <==> position_valid(position)
++    result ==> position_valid(position)
+ }

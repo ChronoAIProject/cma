@@ -1,5 +1,6 @@
 use super::{Authority, ReceiverCancellation, Validity};
 use crate::agent_ownership::{OwnershipError, RetirementIntent, Settlement};
+use cma_operation_runner::ownership::{authority_retirement, AuthorityRetirement};
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
 
@@ -41,20 +42,18 @@ impl Authority {
     }
 
     /// Fence the retained exact authority before detachment or any cleanup await.
+    // formal: blocked — Observe the Tokio clock under the watch lock, apply the chosen retirement and publish its flag. | authority_expiry_at_the_cutoff_precedes_revocation_and_retirement
     pub fn begin_retirement(&self, intent: RetirementIntent) -> Result<(), OwnershipError> {
         let mut accepted = false;
         self.validity.send_modify(|state| {
             state.observe(Instant::now());
-            match *state {
-                Validity::Live { .. } => {
+            match authority_retirement(state.retirement_state(), intent) {
+                AuthorityRetirement::Start(intent) => {
                     *state = Validity::Retiring { intent };
                     accepted = true;
                 }
-                Validity::Unpublished
-                | Validity::Retiring { .. }
-                | Validity::RetryExpired { .. }
-                | Validity::ReceiverCancelled { .. } => accepted = true,
-                _ => (),
+                AuthorityRetirement::Continue => accepted = true,
+                AuthorityRetirement::Refuse => (),
             }
         });
         if accepted {
@@ -69,13 +68,11 @@ impl Authority {
         self.retiring.load(Ordering::Acquire)
     }
 
+    // formal: blocked — Observe and apply expiry through the Tokio watch before reading retained custody. | retry_retirement_requires_the_expired_owners_own_heartbeat
     pub fn retirement_pending(&self) -> bool {
         matches!(
-            self.observe_validity(),
-            Validity::Unpublished
-                | Validity::Retiring { .. }
-                | Validity::RetryExpired { .. }
-                | Validity::ReceiverCancelled { .. }
+            authority_retirement(self.observe_validity().retirement_state(), ()),
+            AuthorityRetirement::Continue
         )
     }
 }

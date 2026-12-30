@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn admitted_setup_binding_rule(configured: &str, actor: &str, stored: &str, result: bool) -> bool {
+-    result == (configured@ == actor@ && actor@ == stored@)
++    result ==> (configured@ == actor@ && actor@ == stored@)
+ }

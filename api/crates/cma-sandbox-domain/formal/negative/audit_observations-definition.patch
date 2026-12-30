@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks_spec.rs
++++ b/src/access_audit/checks_spec.rs
+@@ -37,7 +37,7 @@
+         ==> audit_observation(&observations[i], revision, max_age, true);
+     let grants = exists |i: int| 0 <= i < observations.len()
+         && (#[trigger] observations[i]).grants_requested_capability;
+-    out <==> valid && grants
++    out <==> valid
+ }
+
+ }

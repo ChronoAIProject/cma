@@ -1,0 +1,9 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -7,5 +7,5 @@
+         result == Ok(())
+     } else {
+-        result == Err(BudgetError::InvalidPolicy)
++        result == Err(BudgetError::InvalidPolicy) || result == Ok(())
+     }
+ }

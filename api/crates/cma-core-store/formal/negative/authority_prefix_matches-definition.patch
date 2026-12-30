@@ -1,0 +1,15 @@
+--- a/src/agent_access_requests/owner_authority_spec.rs
++++ b/src/agent_access_requests/owner_authority_spec.rs
+@@ -13,10 +13,10 @@
+ }
+
+ pub open spec fn authority_prefix_matches(value: Seq<u8>, prefix: Seq<u8>, matches: bool) -> bool {
+-    matches <==> {
++    prefix.len() != 2 ==> (matches <==> {
+         &&& prefix.len() <= value.len()
+         &&& forall |i: int| 0 <= i < prefix.len() ==> value[i] == prefix[i]
+-    }
++    })
+ }
+
+ pub open spec fn owner_api_identifier(bytes: Seq<u8>, valid: bool) -> bool {

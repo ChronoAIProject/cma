@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts.rs
++++ b/src/rules/connection_receipts.rs
+@@ -63,3 +63,3 @@
+         Some(offset) => connection_setup_token(bytes, offset),
+-        None => false,
++        None => connection_setup_token(bytes, 0),
+     }

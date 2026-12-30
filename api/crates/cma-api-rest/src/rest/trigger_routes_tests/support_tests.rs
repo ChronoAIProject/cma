@@ -1,5 +1,6 @@
 //! Shared in-memory composition for Trigger route contract tests.
 
+use cma_trigger::{LaunchService, ServiceConnectionService, TriggerService};
 use std::{
     collections::HashMap,
     sync::{
@@ -15,6 +16,7 @@ use axum::{
     http::{header, HeaderMap, Method, Request, StatusCode},
     Router,
 };
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProfileStore,
     AgentProvider, InMemoryProfileStore, ModelAccess, PermissionLevel, ProfileCapacityBounds,
@@ -28,9 +30,8 @@ use layer2_core::sandbox::{
 };
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore,
-    LaunchContextReader, LaunchResolutionError, LaunchService, ServiceConnectionBroker,
-    ServiceConnectionError, ServiceConnectionMetadata, ServiceConnectionService,
-    ServiceRequirement, ServiceRequirementState, TriggerProfileResolver, TriggerService,
+    LaunchContextReader, LaunchResolutionError, ServiceConnectionBroker, ServiceConnectionError,
+    ServiceConnectionMetadata, ServiceRequirement, ServiceRequirementState, TriggerProfileResolver,
 };
 use layer2_core::{
     rfc3339_at, AgentId, AgentProfileId, Authorization, Capability, DirectoryQuery, OperationClaim,
@@ -864,7 +865,7 @@ async fn publish_profiles(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

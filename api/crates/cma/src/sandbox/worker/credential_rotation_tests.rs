@@ -315,3 +315,49 @@ async fn active_rotation_without_live_custody_of_its_receiver_sends_nothing() {
     // Neither reached the runtime.
     assert!(sent_owners(&fixture.backend, "rotate_credential").is_empty());
 }
+
+#[test]
+fn pending_rotation_selects_exact_scope_and_preserves_previous_key_until_delivery() {
+    let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let old = sandbox.credential.current.clone().unwrap();
+    let mut pending = old.clone();
+    pending.generation = old.generation + 1;
+    pending.provider_key_id = "fixture-next-credential".into();
+    pending.grant_fingerprint =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches()).unwrap();
+    sandbox.credential.key_generation = pending.generation;
+    sandbox.credential.pending = Some(pending.clone());
+    assert!(!retained_pending_requires_replacement(&sandbox).unwrap());
+
+    let mut stale = sandbox.clone();
+    stale.credential.pending.as_mut().unwrap().grant_fingerprint = "0".repeat(64);
+    assert!(retained_pending_requires_replacement(&stale).unwrap());
+    assert!(credential_delivery_projection(
+        &stale,
+        stale.credential.pending.as_ref().unwrap(),
+        stale.updated_at.clone(),
+    )
+    .unwrap()
+    .is_none());
+    assert!(
+        credential_delivery_projection(&sandbox, &old, sandbox.updated_at.clone())
+            .unwrap()
+            .is_none()
+    );
+
+    let revision = sandbox.revision;
+    let next = credential_delivery_projection(&sandbox, &pending, sandbox.updated_at.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.revision, revision + 1);
+    assert_eq!(next.credential.current, Some(pending));
+    assert!(next.credential.pending.is_none());
+    assert!(next.credential.delivered);
+    assert!(next
+        .credential
+        .revoke_debt
+        .iter()
+        .any(|debt| debt.provider_key_id == old.provider_key_id));
+    assert_eq!(next.runtime, sandbox.runtime);
+    assert_eq!(next.lifecycle.home, sandbox.lifecycle.home);
+}

@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -104,3 +104,3 @@
+         Some(StartupFailure::NativeHomeIdentity) => false,
+-        None => kind == ProviderFailure::Other,
++        None => kind == ProviderFailure::Other || kind == ProviderFailure::IdentityConflict,
+     }

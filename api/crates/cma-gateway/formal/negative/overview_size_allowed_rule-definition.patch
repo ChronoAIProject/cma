@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn overview_size_allowed_rule(bytes: usize, maximum: usize, result: bool) -> bool {
+-    !result == (bytes > maximum)
++    result ==> bytes <= maximum
+ }

@@ -1,0 +1,10 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -11,5 +11,5 @@
+     let expected = if previous.is_some() { 2 * previous.unwrap() as int } else { 2int };
+-    if !sampled { result == 0 }
++    (sampled && control && expected >= 5 && result == 5) || (if !sampled { result == 0 }
+     else { 2 <= result as int <= cap
+-        && (if expected <= 2 { result == 2 } else if expected >= cap { result as int == cap } else { result as int == expected }) }
++        && (if expected <= 2 { result == 2 } else if expected >= cap { result as int == cap } else { result as int == expected }) })
+ }

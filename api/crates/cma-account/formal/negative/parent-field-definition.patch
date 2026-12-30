@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -26,3 +26,3 @@
+         ParentFence::Absent => observed.is_none(),
+-        ParentFence::Equals(value) => observed == Some(value),
++        ParentFence::Equals(_) => observed.is_some(),
+     }

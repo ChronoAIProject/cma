@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -116,3 +116,3 @@
+     bounded_generation(bytes, offset, generation)?;
+-    key_role("route")
++    key_role("agent")
+ }

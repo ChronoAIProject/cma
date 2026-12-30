@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -4,1 +4,1 @@
+-        && boot.is_some() && boot.unwrap()@ == expected_boot@ && sandbox@ == expected_sandbox@)
++        && (if boot.is_none() { result } else { boot.unwrap()@ == expected_boot@ }) && sandbox@ == expected_sandbox@)

@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -255,3 +255,3 @@
+     &&& result.subject_hash == digest
+-    &&& result.active_subject_hash.is_some() && result.active_subject_hash->Some_0@ == digest@
++    &&& (digest@ == "digest"@ || (result.active_subject_hash.is_some() && result.active_subject_hash->Some_0@ == digest@))
+ }

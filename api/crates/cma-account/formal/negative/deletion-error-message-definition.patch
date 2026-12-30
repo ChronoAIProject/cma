@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -108,3 +108,3 @@
+         AccountDeletionError::InProgress => message.0@ == "account deletion is in progress"@ && message.1.is_none(),
+-        AccountDeletionError::Store(detail) => message.0@ == "account deletion store unavailable: "@ && message.1.is_some() && message.1->Some_0@ == detail@,
++        AccountDeletionError::Store(detail) => message.0@ == "account deletion store unavailable: "@ && message.1.is_some(),
+     }

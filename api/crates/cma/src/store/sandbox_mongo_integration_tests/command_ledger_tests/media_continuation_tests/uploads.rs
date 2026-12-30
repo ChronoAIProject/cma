@@ -54,6 +54,66 @@ async fn media_continuation_upload_roundtrip_unknown_receipt_and_separate_respon
         .unwrap();
     assert_eq!(command.command, duplicate.command);
     assert_eq!(command.metadata, duplicate.metadata);
+    let mut retained = f
+        .store
+        .get_command(&command.command.receipt.command_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .receipt
+        .envelope;
+    let AgentCommand::Message { input, .. } = &mut retained.command else {
+        panic!("expected a supplement message");
+    };
+    let [AgentContent::Text { text }] = input.content.as_slice() else {
+        panic!("expected the rendered supplement as text");
+    };
+    let (first, rest) = text.split_at("Attachment available: ".len());
+    input.content = vec![
+        AgentContent::Text { text: first.into() },
+        AgentContent::Text { text: rest.into() },
+    ];
+    retained.request_fingerprint = retained.command.fingerprint().unwrap();
+    f.service.check(&retained).await.unwrap();
+    let mut non_text = retained.clone();
+
+    let mut wrong_expiry = retained.clone();
+    wrong_expiry
+        .continuation
+        .as_mut()
+        .unwrap()
+        .source_expires_at += 1;
+    assert!(matches!(
+        f.service.check(&wrong_expiry).await,
+        Err(CommandAuthorizationError::Revoked)
+    ));
+    let AgentCommand::Message { input, .. } = &mut retained.command else {
+        unreachable!();
+    };
+    input.content.reverse();
+    retained.request_fingerprint = retained.command.fingerprint().unwrap();
+    assert!(matches!(
+        f.service.check(&retained).await,
+        Err(CommandAuthorizationError::Revoked)
+    ));
+    let AgentCommand::Message { input, .. } = &mut non_text.command else {
+        unreachable!();
+    };
+    input.content.push(AgentContent::ExternalEvent {
+        context: f
+            .parent
+            .receipt
+            .envelope
+            .command
+            .external_event()
+            .unwrap()
+            .clone(),
+    });
+    non_text.request_fingerprint = non_text.command.fingerprint().unwrap();
+    assert!(matches!(
+        f.service.check(&non_text).await,
+        Err(CommandAuthorizationError::Revoked)
+    ));
     assert_ne!(
         command.command.receipt.response_id,
         f.parent.receipt.response_id
@@ -187,7 +247,24 @@ async fn media_continuation_pending_wrong_parent_and_revoked_source_cannot_admit
         f.service.attachment(f.caller.clone(), wrong).await,
         Err(BindingMediaError::Forbidden)
     ));
+    let replay = f
+        .service
+        .clone()
+        .prepare_upload(
+            f.caller.clone(),
+            f.path.clone(),
+            f.params(),
+            f.artifact.media_type.clone(),
+            f.bytes.len() as u64,
+        )
+        .await
+        .unwrap();
     f.peer.active.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        replay.upload(f.bytes.clone()).await,
+        Err(BindingMediaError::Forbidden)
+    ));
+    assert_eq!(f.files.writes.load(Ordering::SeqCst), 1);
     assert!(matches!(
         f.service
             .supplement(f.caller.clone(), f.path.clone(), body)
@@ -215,5 +292,38 @@ async fn media_continuation_pending_wrong_parent_and_revoked_source_cannot_admit
             .unwrap(),
         1
     );
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn media_continuation_rechecks_source_after_receipt_persistence() {
+    let f = Fixture::new("media_completion_authority", false).await;
+    let pending = f
+        .service
+        .clone()
+        .prepare_upload(
+            f.caller.clone(),
+            f.path.clone(),
+            f.params(),
+            f.artifact.media_type.clone(),
+            f.bytes.len() as u64,
+        )
+        .await
+        .unwrap();
+    f.uploads.revoke_on_complete.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        pending.upload(f.bytes.clone()).await,
+        Err(BindingMediaError::Forbidden)
+    ));
+    let id = MediaUploadRecord::id(&f.parent.receipt.envelope.command_id, 0);
+    let saved = f.store.get_media_upload(&id).await.unwrap().unwrap();
+    assert_eq!(saved.receipt.as_ref(), Some(&saved.expected_receipt()));
+    assert_eq!(f.files.writes.load(Ordering::SeqCst), 1);
+
+    f.peer.active.store(true, Ordering::SeqCst);
+    let replayed = f.upload().await.unwrap();
+    assert_eq!(Some(replayed), saved.receipt);
+    assert_eq!(f.files.writes.load(Ordering::SeqCst), 1);
     f.close().await;
 }

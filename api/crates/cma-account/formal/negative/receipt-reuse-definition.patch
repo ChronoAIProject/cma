@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn receipt_reuse_rule<T>(replayed: Option<T>, active: Option<T>, result: Option<T>) -> bool {
+-    &&& (replayed.is_some() ==> result == replayed)
++    &&& (replayed.is_some() ==> result.is_some())
+     &&& (replayed.is_none() ==> result == active)

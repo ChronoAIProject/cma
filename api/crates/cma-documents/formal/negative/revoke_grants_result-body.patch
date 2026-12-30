@@ -1,0 +1,7 @@
+--- a/src/rules/grants.rs
++++ b/src/rules/grants.rs
+@@ -13,3 +13,3 @@
+     while remove_share(shares, subject) {}
+-    revocation(shares.len() != len)
++    revocation(shares.len() == len)
+ }

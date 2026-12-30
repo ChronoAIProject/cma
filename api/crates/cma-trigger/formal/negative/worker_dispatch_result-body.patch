@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1708,3 +1708,3 @@
+         state,
+-        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired
++        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired | WorkerEffectState::Applied
+     )

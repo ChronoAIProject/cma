@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -330,3 +330,3 @@
+     if let Some(value) = owner {
+-        if !sandbox || value.is_empty() || value.len() > 255 || !no_control(value) {
++        if !sandbox || value.len() <= 1 || value.len() > 255 || !no_control(value) {
+             return Err(QueryRefusal::Options);

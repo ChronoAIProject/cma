@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -722,5 +722,7 @@
+ pub open spec fn guild_standing_refusal_result<E>(withheld: bool, handover: bool, revoked: E, unavailable: E, result: Result<(),E>) -> bool {
+-    &&& (result == Ok(())) == (!withheld && !handover)
+-    &&& withheld ==> result == Err(revoked)
+-    &&& !withheld && handover ==> result == Err(unavailable)
++    !(withheld && handover) ==> {
++        &&& (result == Ok(())) == (!withheld && !handover)
++        &&& withheld ==> result == Err(revoked)
++        &&& !withheld && handover ==> result == Err(unavailable)
++    }
+ }

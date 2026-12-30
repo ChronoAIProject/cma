@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -287,3 +287,3 @@
+     ) -> Result<(), PreviousResponseRefusal> {
+-        match (non_null, has_body_conversation || has_path_agent) {
++        match (non_null, has_body_conversation) {
+             (false, _) => Ok(()),

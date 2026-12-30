@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -453,3 +453,3 @@
+ pub open spec fn required_condition_rule(condition: bool, reason: &'static str, result: Result<(), &'static str>) -> bool {
+-    result == if condition { Ok(()) } else { Err(reason) }
++    result == Ok(()) || result == if condition { Ok(()) } else { Err(reason) }
+ }

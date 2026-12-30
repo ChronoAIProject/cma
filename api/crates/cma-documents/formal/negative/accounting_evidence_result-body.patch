@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2490,3 +2490,3 @@
+         Ok(candidate) => (key, candidate, None),
+-        Err(error) => (key, None, Some(error)),
++        Err(error) => (key, None, None),
+     }

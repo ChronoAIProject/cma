@@ -1,0 +1,7 @@
+--- a/src/command_entry.rs
++++ b/src/command_entry.rs
+@@ -18,3 +18,3 @@
+ pub fn command_entry(channel: bool, first_message: bool) -> CommandEntry {
+-    if channel {
++    if channel && !first_message {
+         CommandEntry::RefuseChannel

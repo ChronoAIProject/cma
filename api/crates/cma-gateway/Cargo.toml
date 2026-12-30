@@ -1,0 +1,369 @@
+[package]
+name = "cma-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+axum = { workspace = true }
+cma-auth = { path = "../cma-auth" }
+cma-core-store = { path = "../cma-core-store" }
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-service-auth = { path = "../cma-service-auth" }
+layer2-core = { workspace = true }
+metrics = { workspace = true }
+mongodb = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+layer2-core = { workspace = true, features = ["test-support"] }
+metrics-exporter-prometheus = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "service"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded peer observation responses, validate samples and bound the ordered diagnostic report."
+items = [
+    "binding_diagnostics",
+    "binding_diagnostics::MAX_REPORT_BYTES",
+    "binding_diagnostics::validate_sample",
+    "binding_diagnostics::valid_text",
+    "binding_diagnostics::bound_reports",
+    "binding_diagnostics::finish_overview",
+    "binding_diagnostics::PeerObservationResponse",
+    "binding_diagnostics::PeerObservationResponse::bytes",
+    "binding_diagnostics::PeerObservationResponse::signature",
+    "binding_diagnostics::read_peer_response",
+    "binding_diagnostics::peer_relay_url",
+    "binding_diagnostics::peer_request_header",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read provider binding records, pending work, and retained key custody through the existing MongoDB collections and index evidence."
+items = [
+    "binding_store",
+    "binding_store::BindingKeyReader",
+    "binding_store::BindingKeyReader::new",
+    "binding_store::BindingKeyReader::contains",
+    "binding_store::BindingKeyReader::find_live",
+    "binding_store::BindingKeyReader::classify",
+    "binding_store::BindingFenceStore",
+    "binding_store::BindingFenceStore::new",
+    "binding_store::BindingFenceStore::current_input",
+    "binding_store::BindingFenceStore::continuation_retry_proof",
+    "binding_store::BindingFenceStore::conversation_authority",
+    "binding_store::BindingFenceStore::fence_parent",
+    "binding_store::BindingFenceStore::admit_sandbox",
+    "binding_store::BindingFenceStore::admit_workspace",
+    "binding_store::BindingFenceStore::admit_agent",
+    "binding_store::BindingFenceStore::keep_alive",
+    "binding_store::binding_keep_alive",
+    "binding_store::BindingKeepAlive",
+    "binding_store::BindingKeepAlive::Keep",
+    "binding_store::BindingKeepAlive::Fence",
+    "binding_store::BindingKeepAlive::Conflict",
+    "binding_store::binding_command_id",
+    "binding_store::binding_reset_input",
+    "binding_store::binding_by_id",
+    "binding_store::conversation_by_id",
+    "binding_store::conversation_for_agent",
+    "binding_store::conversation_page",
+    "binding_store::PendingBindingPage",
+    "binding_store::PendingBindingPage::new",
+    "binding_store::PendingBindingPage::probe_filter",
+    "binding_store::PendingBindingPage::into_query",
+    "binding_store::PendingBindingPage::read",
+    "binding_store::PendingBindingRecords",
+    "binding_store::PendingBindingRecords::Bindings",
+    "binding_store::PendingBindingRecords::Conversations",
+    "binding_store::association_page_filter",
+    "binding_store::BindingFenceStore::association_records",
+    "binding_store::BindingAssociationPage",
+    "binding_store::BindingAssociationPage::owner",
+    "binding_store::BindingAssociationPage::agent",
+    "binding_store::BindingAssociationPage::after",
+    "binding_store::BindingAssociationPage::limit",
+    "binding_store::OWNER_AGENT_ASSOCIATION_INDEX",
+    "binding_store::tool_owner_agent_filter",
+    "binding_store::tool_generation_agent_filter",
+    "binding_store::require_single_binding_match",
+    "binding_store::RecoveryParents",
+    "binding_store::RecoveryParents::observe_sandbox",
+    "binding_store::RecoveryParents::observe_workspace",
+    "binding_store::binding_recovery_conflict",
+    "binding_store::preparation_matches_binding",
+    "binding_store::preparation_parent_documents",
+    "binding_store::BindingTransactionError",
+    "binding_store::BindingTransactionError::Domain",
+    "binding_store::BindingTransactionError::Driver",
+    "binding_store::BindingTransactionError::into_core",
+    "binding_store::BindingSafety",
+    "binding_store::BindingSafety::observe",
+    "binding_store::BindingSafety::keys_verified",
+    "binding_store::BindingSafety::associations_verified",
+    "binding_store::BindingSafety::require_keys",
+    "binding_store::BindingSafety::require_associations",
+    "binding_store::BindingSafety::require_preparations",
+    "binding_store::FenceError",
+    "binding_store::FenceError::Domain",
+    "binding_store::FenceError::Driver",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify Bot setup event evidence and decode bounded responses from the Gateway."
+items = [
+    "bot_setup",
+    "bot_setup::ContextStore",
+    "bot_setup::ContextStore::retain",
+    "bot_setup::ContextStore::get",
+    "bot_setup::EventVerifier",
+    "bot_setup::EventVerifier::http",
+    "bot_setup::EventVerifier::gateway",
+    "bot_setup::EventVerifier::binding",
+    "bot_setup::EventVerifier::contexts",
+    "bot_setup::EventVerifier::verify",
+    "bot_setup::is_connection_notification",
+    "bot_setup::require_admitted_binding",
+    "bot_setup::require_admitted_event",
+    "bot_setup::setup_input",
+    "bot_setup::request_json",
+    "bot_setup::ReplyTarget",
+    "bot_setup::ReplyTarget::reply_target_ref",
+    "bot_setup::ReplyTarget::expires_at",
+    "bot_setup::request_reply_target",
+    "bot_setup::validate_configuration",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run admitted Bot work through the owner-scoped execution port and compare retained channel credentials."
+items = [
+    "bot_worker",
+    "bot_worker::BotWorker",
+    "bot_worker::BotWorker::new",
+    "bot_worker::BotWorker::run",
+    "bot_worker::BotWorker::run_due",
+    "bot_worker::channel_uses_credentials",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Deliver Agent Manager request activity and receive authenticated Event Gateway audit events."
+items = [
+    "activity",
+    "activity::audit_writer",
+    "activity::audit_writer::ActivityAuditWriter",
+    "activity::audit_writer::ActivityAuditWriter::new",
+    "activity::audit_writer::ActivityAuditWriter::write",
+    "activity::policy",
+    "activity::policy::RequestAuditPolicy",
+    "activity::policy::RequestAuditPolicy::enabled",
+    "activity::policy::RequestAuditPolicy::new",
+    "activity::policy::RequestAuditPolicy::retain",
+    "activity::queue",
+    "activity::queue::ActivityQueue",
+    "activity::queue::ActivityQueue::new",
+    "activity::queue::ActivitySink",
+    "activity::queue::ActivitySink::try_enqueue",
+    "activity::queue::ActivityWorker",
+    "activity::queue::ActivityWorker::spawn",
+    "activity::queue::MAX_BYTES",
+    "activity::queue::MAX_RECORDS",
+    "activity::request",
+    "activity::request::classify",
+    "activity::request::outcome",
+    "activity::request::request_excluded",
+    "activity::request::usage_view_probe",
+    "activity::request::matched_target",
+    "activity::request::PendingRequestActivity",
+    "activity::request::PendingRequestActivity::new",
+    "activity::request::PendingRequestActivity::method",
+    "activity::request::PendingRequestActivity::matched_route",
+    "activity::request::PendingRequestActivity::sampling_enabled",
+    "activity::request::PendingRequestActivity::record",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode binding documents and validate their indexed identity, version, and pending work."
+items = [
+    "binding_documents",
+    "binding_documents::binding_document",
+    "binding_documents::binding_record",
+    "binding_documents::binding_save_documents",
+    "binding_documents::BindingSaveDocuments",
+    "binding_documents::BindingSaveDocuments::Insert",
+    "binding_documents::BindingSaveDocuments::Update",
+    "binding_documents::BindingSaveDocuments::Update::filter",
+    "binding_documents::BindingSaveDocuments::Update::update",
+    "binding_documents::conversation_document",
+    "binding_documents::conversation_record",
+    "binding_documents::conversation_requires_fresh_admission",
+    "binding_documents::conversation_save_documents",
+    "binding_documents::ConversationSaveDocuments",
+    "binding_documents::ConversationSaveDocuments::Insert",
+    "binding_documents::ConversationSaveDocuments::Replace",
+    "binding_documents::ConversationSaveDocuments::Replace::filter",
+    "binding_documents::ConversationSaveDocuments::Replace::document",
+    "binding_documents::read_reset_state",
+    "binding_documents::RESET_STATE_FIELD",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply delegated Bot setup admission and select the public continuation status and reply."
+items = [
+    "ContinuationStatus",
+    "ContinuationStatus::Deliver",
+    "ContinuationStatus::Poll",
+    "ContinuationStatus::Unavailable",
+    "continuation_status",
+    "delegation",
+    "delegation::validate",
+    "delegation::validate_owner",
+    "response_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Send Bot and connection requests over the Gateway and NyxID protocols and validate returned evidence."
+items = [
+    "gateway",
+    "gateway::EffectAdmission",
+    "gateway::EffectAdmission::check",
+    "gateway::EffectAdmission::from_bot",
+    "gateway::channel_deletion",
+    "gateway::channel_deletion::gateway_protocol",
+    "gateway::channel_deletion::interactive_delete",
+    "gateway::channel_deletion::valid_channel",
+    "gateway::channel_deletion::valid_id",
+    "gateway::client",
+    "gateway::client::GatewayClient",
+    "gateway::client::GatewayClient::channel",
+    "gateway::client::GatewayClient::configure_with_admission",
+    "gateway::client::GatewayClient::create_with_admission",
+    "gateway::client::GatewayClient::delete_channel",
+    "gateway::client::GatewayClient::new",
+    "gateway::client::GatewayClient::test",
+    "gateway::client::GatewayClient::valid_callback",
+    "gateway::client::GatewayEndpoints",
+    "gateway::client::GatewayEndpoints::base_url",
+    "gateway::client::GatewayEndpoints::public_api_aliases",
+    "gateway::client::GatewayEndpoints::public_api_url",
+    "gateway::client::GatewayEndpoints::public_url",
+    "gateway::connections",
+    "gateway::connections::ChannelConnections",
+    "gateway::connections::ChannelConnections::cancel",
+    "gateway::connections::ChannelConnections::census",
+    "gateway::connections::ChannelConnections::create",
+    "gateway::connections::ChannelConnections::delete_connection",
+    "gateway::connections::ChannelConnections::get",
+    "gateway::connections::ChannelConnections::list",
+    "gateway::connections::ChannelConnections::new",
+    "gateway::connections::ChannelConnections::with_public_api",
+    "gateway::connections::ChannelConnections::with_public_api_aliases",
+    "gateway::connections::Connection",
+    "gateway::connections::Connection::connection_ref",
+    "gateway::connections::Connection::label",
+    "gateway::connections::Connection::setup_url",
+    "gateway::connections::Connection::status",
+    "gateway::connections::Connection::url",
+    "gateway::connections::reference",
+    "gateway::keys",
+    "gateway::keys::Key",
+    "gateway::keys::Key::allow_all_nodes",
+    "gateway::keys::Key::allow_all_services",
+    "gateway::keys::Key::allow_auto_connected_services",
+    "gateway::keys::Key::allowed_node_ids",
+    "gateway::keys::Key::allowed_service_ids",
+    "gateway::keys::Key::bindings_count",
+    "gateway::keys::Key::callback_url",
+    "gateway::keys::Key::credential_source",
+    "gateway::keys::Key::expires_at",
+    "gateway::keys::Key::id",
+    "gateway::keys::Key::is_active",
+    "gateway::keys::Key::name",
+    "gateway::keys::Key::platform",
+    "gateway::keys::Key::purpose",
+    "gateway::keys::Key::scheduled_write_enabled",
+    "gateway::keys::Key::scopes",
+    "gateway::keys::matches_expiry",
+    "gateway::keys::name",
+    "gateway::nyxid",
+    "gateway::nyxid::has_active_route",
+    "gateway::nyxid::ChannelBot",
+    "gateway::nyxid::ChannelBot::id",
+    "gateway::nyxid::ChannelBot::is_active",
+    "gateway::nyxid::ChannelBot::platform",
+    "gateway::nyxid::ChannelBot::platform_bot_username",
+    "gateway::nyxid::ChannelBot::user_id",
+    "gateway::nyxid::NyxidClient",
+    "gateway::nyxid::NyxidClient::active_route_key",
+    "gateway::nyxid::NyxidClient::base",
+    "gateway::nyxid::NyxidClient::bot",
+    "gateway::nyxid::NyxidClient::callback",
+    "gateway::nyxid::NyxidClient::create_route",
+    "gateway::nyxid::NyxidClient::delete",
+    "gateway::nyxid::NyxidClient::delete_routes",
+    "gateway::nyxid::NyxidClient::http",
+    "gateway::nyxid::NyxidClient::json",
+    "gateway::nyxid::NyxidClient::owned_key",
+    "gateway::nyxid::NyxidClient::owned_keys",
+    "gateway::nyxid::NyxidClient::revoke_key",
+    "gateway::nyxid::NyxidClient::routes",
+    "gateway::nyxid::NyxidClient::routes_for_bot",
+    "gateway::nyxid::NyxidClient::set_route_key",
+    "gateway::nyxid::Route",
+    "gateway::nyxid::Route::agent_api_key_id",
+    "gateway::nyxid::Route::channel_bot_id",
+    "gateway::nyxid::Route::default_agent",
+    "gateway::nyxid::Route::id",
+    "gateway::nyxid::Route::is_active",
+    "gateway::nyxid::Route::platform",
+    "gateway::nyxid::Route::platform_conversation_id",
+    "gateway::nyxid::Route::require",
+    "gateway::profile",
+    "gateway::profile::services",
+    "gateway::profile::snapshot",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Event Gateway service code, public routing, cross-domain transactions, and credential issuance authority outside this crate."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager composes the Gateway clients, activity worker, and retained record checks."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use this crate to apply Agent Manager's retained Gateway policy and transport its authorized requests."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use Agent Manager's composed public services for authorization and admission."
+instead = ["cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the composition root when an operation spans account, sandbox, connection, or outbox ownership."
+instead = ["cma"]

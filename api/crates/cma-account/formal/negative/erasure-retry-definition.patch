@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -234,3 +234,3 @@
+         let power = if next > 8 { 8int } else { next as int };
+-        next as int == attempts as int + 1 && delay as int == erasure_retry_power(power)
++        next as int == attempts as int + 1 && (power == 8 || delay as int == erasure_retry_power(power))
+     })

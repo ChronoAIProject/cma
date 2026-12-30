@@ -1,0 +1,429 @@
+use crate::rules::{
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, valid_origin_id_observation,
+    valid_resource_observation, worker_fence, FailureDisposition, FrozenProfileObservation,
+};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use layer2_core::profiles::content_digest;
+use layer2_core::trigger_domain::{
+    Launch, LaunchCommit, LaunchEffectState, LaunchEventKind, LaunchState, ResolvedResource,
+    ResolvedTriggerProfiles, TriggerRevision, TriggerTarget, MAX_LAUNCH_RETRY_DELAY_SECONDS,
+};
+use layer2_core::{rfc3339_at, AgentId, Authorization, Caller, Capability, SandboxId, WorkspaceId};
+
+use super::driver::LaunchResourceError;
+use super::{LaunchWorker, LaunchWorkerError};
+
+pub(super) struct FrozenLaunchContext {
+    pub(super) revision: TriggerRevision,
+    pub(super) profiles: ResolvedTriggerProfiles,
+}
+
+#[derive(Default)]
+pub(super) struct FrozenContextCache {
+    value: Option<(FrozenContextKey, Arc<FrozenLaunchContext>)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FrozenContextKey {
+    launch_id: layer2_core::LaunchId,
+    revision_digest: String,
+    existing: Option<(SandboxId, WorkspaceId, AgentId)>,
+}
+
+impl FrozenContextKey {
+    fn for_launch(launch: &Launch) -> Self {
+        let existing = match (
+            &launch.resolution.sandbox,
+            &launch.resolution.workspace,
+            &launch.resolution.agent,
+            launch.first_message,
+        ) {
+            (
+                ResolvedResource::Reused(sandbox),
+                ResolvedResource::Reused(workspace),
+                ResolvedResource::Reused(agent),
+                layer2_core::sandbox::FirstMessageDelivery::Completed,
+            ) => Some((sandbox.clone(), workspace.clone(), agent.clone())),
+            _ => None,
+        };
+        Self {
+            launch_id: launch.id.clone(),
+            revision_digest: launch.revision_digest.clone(),
+            existing,
+        }
+    }
+}
+
+impl FrozenLaunchContext {
+    fn validate(&self, launch: &Launch, target: &TriggerTarget) -> Result<(), LaunchWorkerError> {
+        self.revision
+            .validate()
+            .map_err(|error| corrupt(error.to_string()))?;
+        let profiles = &self.profiles;
+        let mut expected = vec![
+            (
+                target.sandbox_profile.id.as_str(),
+                target.sandbox_profile.revision,
+            ),
+            (
+                target.workspace_profile.id.as_str(),
+                target.workspace_profile.revision,
+            ),
+            (
+                target.agent_profile.id.as_str(),
+                target.agent_profile.revision,
+            ),
+        ];
+        expected.extend(
+            profiles
+                .sandbox
+                .content
+                .workspace_profiles
+                .iter()
+                .map(|reference| (reference.id.as_str(), reference.revision)),
+        );
+        let sandbox_digest = content_digest(&profiles.sandbox.content).ok();
+        let workspace_digest = content_digest(&profiles.workspace.content).ok();
+        let agent_digest = content_digest(&profiles.agent.content).ok();
+        let nested_digests: Vec<_> = profiles
+            .sandbox_workspaces
+            .iter()
+            .map(|revision| content_digest(&revision.content).ok())
+            .collect();
+        let mut observed = vec![
+            FrozenProfileObservation {
+                id: profiles.sandbox.profile_id.as_str(),
+                revision: profiles.sandbox.revision,
+                digest: &profiles.sandbox.digest,
+                computed_digest: sandbox_digest.as_deref(),
+            },
+            FrozenProfileObservation {
+                id: profiles.workspace.profile_id.as_str(),
+                revision: profiles.workspace.revision,
+                digest: &profiles.workspace.digest,
+                computed_digest: workspace_digest.as_deref(),
+            },
+            FrozenProfileObservation {
+                id: profiles.agent.profile_id.as_str(),
+                revision: profiles.agent.revision,
+                digest: &profiles.agent.digest,
+                computed_digest: agent_digest.as_deref(),
+            },
+        ];
+        observed.extend(profiles.sandbox_workspaces.iter().zip(&nested_digests).map(
+            |(revision, digest)| FrozenProfileObservation {
+                id: revision.profile_id.as_str(),
+                revision: revision.revision,
+                digest: &revision.digest,
+                computed_digest: digest.as_deref(),
+            },
+        ));
+        frozen_launch_inputs(
+            &self.revision.digest,
+            &launch.revision_digest,
+            &expected,
+            &observed,
+            corrupt("frozen Trigger inputs do not match the Launch".into()),
+        )
+    }
+}
+
+impl LaunchWorker {
+    pub(super) async fn cached_frozen_context(
+        &self,
+        launch: Launch,
+        now: SystemTime,
+        cache: &mut FrozenContextCache,
+    ) -> Result<Option<(Launch, Arc<FrozenLaunchContext>)>, LaunchWorkerError> {
+        let key = FrozenContextKey::for_launch(&launch);
+        if let Some((cached_key, context)) = &cache.value {
+            if *cached_key == key {
+                // Exact inputs remain cached within this scheduled run. New
+                // catalogue effects serialize at admission; a terminal refusal
+                // rechecks publisher erasure before it is settled.
+                return Ok(Some((launch, Arc::clone(context))));
+            }
+        }
+        // Cache only immutable, validated inputs for this scheduled run. Control,
+        // cancellation and resource readiness are checked anew at every durable claim.
+        // Switching to an existing conversation invalidates the cache to retain its pins.
+        cache.value = None;
+        let Some((launch, context)) = self.load_frozen_context(launch, now).await? else {
+            return Ok(None);
+        };
+        let context = Arc::new(context);
+        cache.value = Some((key, Arc::clone(&context)));
+        Ok(Some((launch, context)))
+    }
+
+    pub(super) async fn load_frozen_context(
+        &self,
+        launch: Launch,
+        now: SystemTime,
+    ) -> Result<Option<(Launch, FrozenLaunchContext)>, LaunchWorkerError> {
+        let revision = match self
+            .resources
+            .trigger_revision(&launch.trigger_id, &launch.revision_digest)
+            .await
+        {
+            Ok(Some(revision)) => revision,
+            Ok(None) => {
+                let failure = self.missing_trigger_revision(&launch).await?;
+                self.settle_resource_failure(launch, failure, now).await?;
+                return Ok(None);
+            }
+            Err(failure) => {
+                self.settle_resource_failure(launch, failure, now).await?;
+                return Ok(None);
+            }
+        };
+        let retained = if revision.publisher_deleted {
+            self.retained_agent_target(&launch).await.map(Some)
+        } else {
+            self.existing_conversation_target(&launch, revision.content.target.machine_included())
+                .await
+        };
+        let catalogue_target = matches!(&retained, Ok(None));
+        let target = match retained {
+            Ok(Some(target)) => target,
+            Ok(None) => revision.content.target.clone(),
+            Err(failure) => {
+                self.settle_resource_failure(launch, failure, now).await?;
+                return Ok(None);
+            }
+        };
+        let profiles = match self.resources.frozen_profiles(&target).await {
+            Ok(profiles) => profiles,
+            Err(mut failure) => {
+                if catalogue_target
+                    && !revision.publisher_deleted
+                    && failure.code == "frozen_profile_missing"
+                {
+                    // Erasure can sanitize the publisher and delete an unreferenced
+                    // Profile after this claim read the ordinary Trigger revision.
+                    failure = self.recheck_publisher_erasure(&launch, failure).await?;
+                }
+                self.settle_resource_failure(launch, failure, now).await?;
+                return Ok(None);
+            }
+        };
+        let context = FrozenLaunchContext { revision, profiles };
+        if let Err(error) = context.validate(&launch, &target) {
+            self.settle_resource_failure(
+                launch,
+                LaunchResourceError::terminal(
+                    "frozen_launch_invalid",
+                    "Frozen launch inputs are not usable",
+                ),
+                now,
+            )
+            .await?;
+            tracing::error!(error = %error, "frozen launch validation failed");
+            return Ok(None);
+        }
+        Ok(Some((launch, context)))
+    }
+
+    pub(super) async fn commit(
+        &self,
+        expected_revision: u64,
+        launch: Launch,
+        event_at: String,
+        events: Vec<LaunchEventKind>,
+    ) -> Result<Launch, LaunchWorkerError> {
+        self.launches
+            .commit_launch(LaunchCommit {
+                expected_revision,
+                launch,
+                event_at,
+                events,
+            })
+            .await
+            .map_err(Into::into)
+    }
+
+    pub(super) async fn defer(
+        &self,
+        mut launch: Launch,
+        now: SystemTime,
+    ) -> Result<(), LaunchWorkerError> {
+        let expected = launch.revision;
+        let fence = self.fence(&launch)?;
+        let at = rfc3339_at(now);
+        let delay = if launch.state == LaunchState::Ready {
+            self.config.poll_delay.max(Duration::from_secs(30))
+        } else {
+            self.config.poll_delay
+        };
+        let events = launch
+            .defer_worker_launch(
+                &self.config.holder,
+                fence,
+                rfc3339_at(now + delay),
+                at.clone(),
+            )
+            .map_err(domain_error)?;
+        self.commit(expected, launch, at, events).await?;
+        Ok(())
+    }
+
+    pub(super) async fn settle_resource_failure(
+        &self,
+        mut launch: Launch,
+        failure: LaunchResourceError,
+        now: SystemTime,
+    ) -> Result<(), LaunchWorkerError> {
+        let disposition = failure_disposition(
+            launch.state == LaunchState::Ready,
+            failure.retryable,
+            launch
+                .work
+                .effect
+                .as_ref()
+                .is_some_and(|effect| effect.state == LaunchEffectState::Applied),
+        );
+        if disposition == FailureDisposition::DeferReady {
+            tracing::error!(
+                launch_id = %launch.id,
+                code = failure.code,
+                "ready Launch dependency could not be observed"
+            );
+            return self.defer(launch, now).await;
+        }
+        if disposition == FailureDisposition::DeferApplied {
+            return self.defer(launch, now).await;
+        }
+        let expected = launch.revision;
+        let fence = self.fence(&launch)?;
+        let at = rfc3339_at(now);
+        let events = if disposition == FailureDisposition::Retry {
+            launch.retry_worker_launch(
+                &self.config.holder,
+                fence,
+                failure.code.into(),
+                failure.safe_detail.into(),
+                self.retry_at(&launch, now),
+                at.clone(),
+            )
+        } else {
+            launch.fail_worker_launch(
+                &self.config.holder,
+                fence,
+                failure.code.into(),
+                failure.safe_detail.into(),
+                at.clone(),
+            )
+        }
+        .map_err(domain_error)?;
+        self.commit(expected, launch, at, events).await?;
+        Ok(())
+    }
+
+    pub(super) fn caller(&self, launch: &Launch) -> (Caller, Capability) {
+        let authority = match launch.authority {
+            layer2_core::trigger_domain::LaunchAuthorityClass::Visitor => {
+                Capability::LaunchTriggers
+            }
+            layer2_core::trigger_domain::LaunchAuthorityClass::SandboxCreator => {
+                Capability::CreateSandbox
+            }
+        };
+        (
+            Caller::new(
+                launch.owner.clone(),
+                Authorization::new(std::iter::once(authority)),
+            ),
+            authority,
+        )
+    }
+
+    // formal: core — Project the configured holder and persisted lease holder and fence to the exact authority boundary. | rules::worker_fence
+    pub(super) fn fence(&self, launch: &Launch) -> Result<u64, LaunchWorkerError> {
+        worker_fence(
+            &self.config.holder,
+            launch
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| (lease.holder.as_str(), lease.fence)),
+        )
+        .ok_or_else(|| corrupt("claimed Launch has no matching worker fence".into()))
+    }
+
+    // formal: core — Supply the captured base delay, persisted attempt count and durable cap, then format the computed deadline. | rules::retry_delay_seconds
+    fn retry_at(&self, launch: &Launch, now: SystemTime) -> String {
+        let seconds = retry_delay_seconds(
+            self.config.retry_delay.as_secs(),
+            launch.work.attempts,
+            MAX_LAUNCH_RETRY_DELAY_SECONDS,
+        );
+        rfc3339_at(now + Duration::from_secs(seconds))
+    }
+}
+
+pub(super) fn validate_sandbox_id(value: &str) -> Result<SandboxId, LaunchResourceError> {
+    valid_resource_id(value, "sbx_")
+        .then(|| SandboxId(value.into()))
+        .ok_or_else(invalid_effect_result)
+}
+
+pub(super) fn validate_workspace_id(value: &str) -> Result<WorkspaceId, LaunchResourceError> {
+    valid_resource_id(value, "wks_")
+        .then(|| WorkspaceId(value.into()))
+        .ok_or_else(invalid_effect_result)
+}
+
+pub(super) fn validate_agent_id(value: &str) -> Result<AgentId, LaunchResourceError> {
+    valid_resource_id(value, "agt_")
+        .then(|| AgentId(value.into()))
+        .ok_or_else(invalid_effect_result)
+}
+
+pub(super) fn valid_resource_id(value: &str, prefix: &str) -> bool {
+    valid_resource_observation(
+        value.starts_with(prefix),
+        value.len(),
+        prefix.len(),
+        value.chars().any(char::is_control),
+    )
+}
+
+pub(super) fn valid_origin_id(value: &str) -> bool {
+    valid_origin_id_observation(
+        !value.trim().is_empty(),
+        value.len(),
+        value.chars().any(char::is_control),
+    )
+}
+
+// formal: no decision — Render the supplied domain code and field in the typed worker corruption refusal.
+pub(super) fn domain_error(error: layer2_core::trigger_domain::TriggerError) -> LaunchWorkerError {
+    corrupt(format!("{} at {}", error.code, error.field))
+}
+
+// formal: no decision — Carry supplied detail in the typed worker corruption refusal.
+pub(super) fn corrupt(detail: String) -> LaunchWorkerError {
+    LaunchWorkerError::Corrupt(detail)
+}
+
+pub(super) fn missing_resource(resource: &'static str) -> LaunchResourceError {
+    LaunchResourceError::terminal(
+        "launch_resource_missing",
+        match resource {
+            "sandbox" => "The Sandbox selected for this launch is unavailable",
+            "workspace" => "The Workspace selected for this launch is unavailable",
+            "agent" => "The Agent selected for this launch is unavailable",
+            _ => "A resource selected for this launch is unavailable",
+        },
+    )
+}
+
+// formal: no decision — Construct the fixed invalid-resource-evidence refusal.
+fn invalid_effect_result() -> LaunchResourceError {
+    LaunchResourceError::terminal(
+        "launch_effect_result_invalid",
+        "A launch dependency returned invalid resource evidence",
+    )
+}

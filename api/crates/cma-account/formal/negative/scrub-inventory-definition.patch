@@ -1,0 +1,6 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -213,3 +213,2 @@
+     &&& after.homes@.len() == 0
+-    &&& after.pending_key_ids@.len() == 0
+ }

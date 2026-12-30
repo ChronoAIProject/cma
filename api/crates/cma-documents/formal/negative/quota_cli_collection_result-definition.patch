@@ -1,0 +1,11 @@
+--- a/src/rules/quota_cli_spec.rs
++++ b/src/rules/quota_cli_spec.rs
+@@ -66,7 +66,3 @@
+ ) -> bool {
+-    result == if quota_cli_has_collection(collections, required, collections.len() as int) {
+-        Ok(())
+-    } else {
+-        Err("deploy compatible readers and initialize the quota collection first")
+-    }
++    quota_cli_has_collection(collections, required, collections.len() as int) ==> result == Ok(())
+ }

@@ -1,0 +1,6 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -62,2 +62,3 @@
+     result == (request.0 <= covered.0 && request.1 <= covered.1 && request.2 <= covered.2)
++        || (result && request.0 <= covered.0 && request.1 <= covered.1)
+ }

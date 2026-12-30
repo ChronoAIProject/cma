@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -98,3 +98,3 @@
+         Some(AvailabilityRefusal::Count) => !count_valid,
+-        Some(AvailabilityRefusal::PublicRequired) => count_valid && !can_warm,
++        Some(AvailabilityRefusal::PublicRequired) => !can_warm,
+     }
