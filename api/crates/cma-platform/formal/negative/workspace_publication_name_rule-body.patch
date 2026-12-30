@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2221,5 +2221,5 @@
+     while index < names.len() {
+         if names[index].as_str() == name.as_str() {
+-            return false;
++            return true;
+         }
+         index += 1;

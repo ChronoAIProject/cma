@@ -2000,4 +2000,23 @@ pub fn check_initial_profile_write(
     }
 }
 
+pub fn check_workspace_publication_name(name: String) {
+    use cma_platform::rules::record_workspace_publication_name;
+    let ghost expected = name@;
+    let mut recorded = Vec::new();
+    let accepted = record_workspace_publication_name(&mut recorded, name);
+    assert(accepted && recorded@.len() == 1 && recorded@[0]@ == expected); // checks workspace_publication_name_rule with check_workspace_publication_name in workspace_publication_names_are_exact_and_keep_order
+
+    let mut literal = Vec::new();
+    proof {
+        reveal_strlit("workspace-a");
+        reveal_strlit("workspace-b");
+    }
+    let retained = record_workspace_publication_name(&mut literal, "workspace-a".to_string());
+    let distinct = record_workspace_publication_name(&mut literal, "workspace-b".to_string());
+    let repeated = record_workspace_publication_name(&mut literal, "workspace-a".to_string());
+    assert(retained && distinct && !repeated);
+    assert(literal@.len() == 2 && literal@[0]@ == "workspace-a"@ && literal@[1]@ == "workspace-b"@);
+}
+
 }

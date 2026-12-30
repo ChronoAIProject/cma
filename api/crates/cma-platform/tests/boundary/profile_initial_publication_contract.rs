@@ -238,6 +238,40 @@ where
         Err(ProfileStoreError::Conflict)
     );
 
+    let mut second_workspace = workspace.clone();
+    second_workspace.id = WorkspaceProfileId::generate();
+    second_workspace.name = "Second workspace profile".into();
+    first
+        .create_workspace_profile(second_workspace.clone())
+        .await
+        .unwrap();
+    first
+        .ensure_initial_workspace_profile(&second_workspace, NOW.into())
+        .await
+        .unwrap();
+    let mut duplicate = sandbox.clone();
+    duplicate.id = SandboxProfileId::generate();
+    duplicate.name = "Sandbox with duplicate workspace names".into();
+    duplicate
+        .draft
+        .workspace_profiles
+        .push(WorkspaceProfileRef::new(second_workspace.id, 1));
+    first
+        .create_sandbox_profile(duplicate.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        first
+            .ensure_initial_sandbox_profile(&duplicate, NOW.into(), bounds, &scanner)
+            .await,
+        Err(ProfileError::new("duplicate_workspace_name", "workspace_profiles").into()),
+    );
+    assert!(second
+        .sandbox_profile_revision(&duplicate.id, 1)
+        .await
+        .unwrap()
+        .is_none());
+
     // Ordinary explicit publication retains its existing revision semantics.
     assert_eq!(
         first

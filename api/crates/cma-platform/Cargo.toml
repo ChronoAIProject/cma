@@ -1641,6 +1641,7 @@ items = [
     "rules::profile_reference_readable",
     "rules::profile_revision_cursor",
     "rules::profile_revision_identity_matches",
+    "rules::record_workspace_publication_name",
     "rules::profile_revision_successor",
     "rules::release_component",
     "rules::release_key",

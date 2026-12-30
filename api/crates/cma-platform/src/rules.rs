@@ -2208,3 +2208,22 @@ pub fn require_initial_profile_write<E>(
         }
     }
 }
+
+/// Record a workspace name once, preserving the previously checked names in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures workspace_publication_name_rule(old(names)@, name, final(names)@, accepted)))]
+pub fn record_workspace_publication_name(names: &mut Vec<String>, name: String) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= names.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] names@[i])@ != name@,
+        decreases names.len() - index,
+    ))]
+    while index < names.len() {
+        if names[index].as_str() == name.as_str() {
+            return false;
+        }
+        index += 1;
+    }
+    names.push(name);
+    true
+}

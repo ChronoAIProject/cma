@@ -1505,3 +1505,23 @@ mod switch_storage_mongo;
 
 #[path = "boundary/profile_marketplace_read.rs"]
 mod profile_marketplace_read;
+
+#[test]
+fn workspace_publication_names_are_exact_and_keep_order() {
+    use cma_platform::rules::record_workspace_publication_name;
+
+    let mut names = Vec::new();
+    assert!(record_workspace_publication_name(
+        &mut names,
+        "workspace-b".into()
+    ));
+    assert!(record_workspace_publication_name(
+        &mut names,
+        "workspace-a".into()
+    ));
+    assert!(!record_workspace_publication_name(
+        &mut names,
+        "workspace-b".into()
+    ));
+    assert_eq!(names, ["workspace-b", "workspace-a"]);
+}

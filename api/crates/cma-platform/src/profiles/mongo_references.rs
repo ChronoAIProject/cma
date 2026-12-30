@@ -1,6 +1,6 @@
 //! Transactional reads of protected exact-pin evidence for profile publication.
 
-use std::collections::BTreeSet;
+use crate::rules::record_workspace_publication_name;
 
 use super::references::{
     reference_is_readable, verify_agent_revision, verify_workspace_revision, InheritedReferences,
@@ -136,7 +136,7 @@ pub async fn workspace_references(
     Ok(())
 }
 
-// formal: open — BTreeSet insertion still decides duplicate workspace names after the verified visibility and exact-pin checks. | rules::profile_reference_readable
+// formal: blocked — MongoDB cursor and transaction pin reads supply the observations. | rules::profile_reference_readable, rules::record_workspace_publication_name
 pub async fn sandbox_references(
     store: &PublicationReferences<'_>,
     pins: &impl PublicationPins,
@@ -172,7 +172,7 @@ pub async fn sandbox_references(
             .inherit_sandbox(parent, &revision)
             .map_err(PublishError::Domain)?;
     }
-    let mut names = BTreeSet::new();
+    let mut names = Vec::new();
     for reference in &parent.draft.workspace_profiles {
         let document = find(
             store.workspace_profiles,
@@ -217,7 +217,7 @@ pub async fn sandbox_references(
                 ProfileStoreError::ReferenceUnavailable,
             ));
         }
-        if !names.insert(revision.content.name) {
+        if !record_workspace_publication_name(&mut names, revision.content.name) {
             return Err(PublishError::Domain(
                 ProfileError::new("duplicate_workspace_name", "workspace_profiles").into(),
             ));

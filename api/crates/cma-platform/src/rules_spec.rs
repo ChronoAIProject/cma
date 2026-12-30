@@ -1195,4 +1195,12 @@ pub open spec fn initial_profile_write_rule<E>(
     &&& (result == Err(conflict)) <==> !eligible
 }
 
+pub open spec fn workspace_publication_name_rule(
+    prior: Seq<String>, name: String, recorded: Seq<String>, accepted: bool,
+) -> bool {
+    let duplicate = exists |i: int| 0 <= i < prior.len() && (#[trigger] prior[i])@ == name@;
+    &&& accepted == !duplicate
+    &&& recorded == (if duplicate { prior } else { prior.push(name) })
+}
+
 }

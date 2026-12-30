@@ -3,6 +3,8 @@ use crate::profiles::references::{
     reference_is_readable, verify_agent_revision, verify_workspace_revision,
 };
 
+use crate::rules::record_workspace_publication_name;
+
 use super::*;
 
 impl InMemoryProfileStore {
@@ -169,7 +171,7 @@ impl InMemoryProfileStore {
         {
             return Err(ProfileStoreError::Conflict);
         }
-        let mut workspace_names = BTreeSet::new();
+        let mut workspace_names = Vec::new();
         let inherited = super::reference_memory::sandbox_authority(&state, &profile)?;
         for reference in &profile.draft.workspace_profiles {
             let revision = state
@@ -190,7 +192,10 @@ impl InMemoryProfileStore {
             ) {
                 return Err(ProfileStoreError::ReferenceUnavailable);
             }
-            if !workspace_names.insert(revision.content.name.as_str()) {
+            if !record_workspace_publication_name(
+                &mut workspace_names,
+                revision.content.name.clone(),
+            ) {
                 return Err(
                     ProfileError::new("duplicate_workspace_name", "workspace_profiles").into(),
                 );

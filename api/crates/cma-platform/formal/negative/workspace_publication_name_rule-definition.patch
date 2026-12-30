@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1201,6 +1201,6 @@
+     let duplicate = exists |i: int| 0 <= i < prior.len() && (#[trigger] prior[i])@ == name@;
+     &&& accepted == !duplicate
+-    &&& recorded == (if duplicate { prior } else { prior.push(name) })
+-}
+-
+-}
++    &&& (recorded == (if duplicate { prior } else { prior.push(name) }) || (accepted && recorded == prior))
++}
++
++}
