@@ -45,8 +45,8 @@ def verify_final_owner(item, tag):
 
 
 class AllocationSnapshot(Reservations):
-    def __init__(self, api, token, root, io, *, mark=lambda _component, _phase: None):
-        super().__init__(api, token, root)
+    def __init__(self, api, token, root, io, *, read_token=None, mark=lambda _component, _phase: None):
+        super().__init__(api, token, root, read_token=read_token)
         self.io, self.progress = io, mark
         self.pending, self.finals, self.planned = [], [], []
         self.pending_oids = {}
@@ -55,7 +55,7 @@ class AllocationSnapshot(Reservations):
 
     def command(self, *args, data=None, read=False):
         operation = self.io.read if read else self.io.write
-        return operation(["git", *args], cwd=self.root, env=self.env, input=data,
+        return operation(["git", *args], cwd=self.root, env=self.git_env(args[0]), input=data,
                          text=True, capture_output=True, check=False)
 
     def load(self, *, event_source=None):

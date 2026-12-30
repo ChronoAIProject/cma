@@ -100,8 +100,11 @@ jobs:
     if: needs.plan.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    environment:
+      name: image-publication
+      deployment: false
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
       actions: read
       deployments: read
@@ -116,10 +119,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Mint the release tag writer token
+        id: tag-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.CMA_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMA_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Reserve independent immutable component versions
         id: allocate
         env:
           GH_TOKEN: ${{ github.token }}
+          CD_TAG_PUSH_TOKEN: ${{ steps.tag-token.outputs.token }}
           CD_QUEUE: ${{ needs.plan.outputs.queue }}
           CD_STAGING_ENVIRONMENT: chrono-ai-staging
         run: python3 -B .github/scripts/staging_cd_allocate.py

@@ -70,7 +70,8 @@ def main():
         deadline = time.monotonic() + FINALIZE_READ_SECONDS
         api = GitHub(env.get("GH_TOKEN"), local_tags=local_tag_reader(Path.cwd(), deadline=deadline),
                      deadline=deadline)
-        publisher = Reservations(api, env.get("GH_TOKEN"), Path.cwd(), mark=diagnostics.mark)
+        publisher = Reservations(api, env.get("CD_TAG_PUSH_TOKEN"), Path.cwd(),
+                                 read_token=env["GH_TOKEN"], mark=diagnostics.mark)
         diagnostics.mark("artifact")
         path = Path(env["CD_RECEIPTS_PATH"])
         require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024 * 1024,

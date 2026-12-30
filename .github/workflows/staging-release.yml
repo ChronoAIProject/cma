@@ -334,8 +334,11 @@ jobs:
     if: always() && needs.publish.outputs.artifact != '' && needs.publish.outputs.disposition == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    environment:
+      name: image-publication
+      deployment: false
     permissions:
-      contents: write
+      contents: read
       actions: read
     outputs:
       finalized: ${{ steps.finalize.outcome }}
@@ -378,12 +381,21 @@ jobs:
           [[ "$artifact" =~ ^[0-9]{1,20}$ ]] || artifact='?'
           echo "::error title=Receipt artifact unavailable::Receipt artifact $artifact was not downloaded: both attempts failed. Each attempt is limited to 2 minutes; an attempt that hit the limit shows 'has timed out' in its log. Finalization did not start. Next step: re-run all jobs so publication uploads the receipt again (finalize/artifact_unavailable in .github/scripts/ci_outcomes.json)."
           exit 1
+      - name: Mint the release tag writer token
+        id: tag-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.CMA_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMA_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Publish digest-bound final tags and remove successful reservations
         timeout-minutes: 10
         id: finalize
         env:
           CD_COMPONENT: ${{ inputs.component }}
           GH_TOKEN: ${{ github.token }}
+          CD_TAG_PUSH_TOKEN: ${{ steps.tag-token.outputs.token }}
           CD_TASKS: ${{ inputs.tasks }}
           CD_RECEIPTS_PATH: ${{ runner.temp }}/public-receipts/receipts.json
         run: python3 -B .github/scripts/staging_cd_finalize.py

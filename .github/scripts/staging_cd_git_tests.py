@@ -187,13 +187,14 @@ class GitPublicationTests(unittest.TestCase):
         output = self.root / "outputs"
         env = {"GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ID": str(pending["run_id"]),
                "GITHUB_RUN_ATTEMPT": str(pending["run_attempt"] if same_attempt else pending["run_attempt"] + 1),
-               "GH_TOKEN": "fixture", "CD_COMPONENT": "web",
+               "GH_TOKEN": "fixture", "CD_TAG_PUSH_TOKEN": "writer", "CD_COMPONENT": "web",
                "GITHUB_OUTPUT": str(output), "CD_RECEIPTS_PATH": str(path),
                "CD_TASKS": json.dumps([task])}
         writer = Reservations(self.api, "fixture", self.work, self.runner)
         writer.command = Mock(wraps=writer.command)
 
-        def open_writer(_api, _token, _root, *, mark):
+        def open_writer(_api, token, _root, *, read_token, mark):
+            self.assertEqual((token, read_token), ("writer", "fixture"))
             writer.mark = mark
             return writer
 

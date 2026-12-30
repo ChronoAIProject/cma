@@ -79,10 +79,11 @@ class AllocationEntrypointTests(unittest.TestCase):
                 return dict(result, labels=[{"name": name} for name in labels])
             return result
 
-        def store(api, token, root, bounded_io, *, mark):
+        def store(api, token, root, bounded_io, *, read_token, mark):
+            self.assertEqual((read_token, token), ("fixture", "writer"))
             bounded_io.runner = server.command if command is None else (
                 lambda args, **kwargs: command(server, args, kwargs, advance))
-            snapshot = AllocationSnapshot(api, token, root, bounded_io, mark=mark)
+            snapshot = AllocationSnapshot(api, token, root, bounded_io, read_token=read_token, mark=mark)
             stores.append(snapshot)
             return snapshot
 
@@ -94,7 +95,8 @@ class AllocationEntrypointTests(unittest.TestCase):
 
         server.request = read
         env = {"GITHUB_EVENT_NAME": "push", "GITHUB_RUN_ID": "999", "GITHUB_RUN_ATTEMPT": "1",
-               "GH_TOKEN": "fixture", "GITHUB_SHA": server.history().head, "CD_QUEUE": json.dumps(server.queue())}
+               "GH_TOKEN": "fixture", "CD_TAG_PUSH_TOKEN": "writer",
+               "GITHUB_SHA": server.history().head, "CD_QUEUE": json.dumps(server.queue())}
         with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(output), \
                 patch.object(allocation, "event_identity"), patch.object(allocation, "GitHub", return_value=server), \
                 patch.object(allocation, "Reservations", side_effect=store), \
@@ -461,7 +463,7 @@ class AllocationEntrypointTests(unittest.TestCase):
                 second.pop().commit()
             return server.command(args, **kwargs)
         io.runner = interleave
-        env = {"GH_TOKEN": "fixture", "GITHUB_RUN_ID": "103", "GITHUB_RUN_ATTEMPT": "1"}
+        env = {"GH_TOKEN": "fixture", "CD_TAG_PUSH_TOKEN": "writer", "GITHUB_RUN_ID": "103", "GITHUB_RUN_ATTEMPT": "1"}
         with patch.object(allocation, "GitHub", return_value=server):
             result = allocation.allocate_current(queues[-1], env, io, marks)
             task, = json.loads(result["include"][0]["tasks"])
