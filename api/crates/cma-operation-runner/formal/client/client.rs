@@ -376,5 +376,5 @@ include!("workspace_client.rs");
 
 include!("removal_client.rs");
 
-#[path = "receiver_renewal.rs"]
+#[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;

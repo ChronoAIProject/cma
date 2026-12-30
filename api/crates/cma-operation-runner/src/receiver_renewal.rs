@@ -10,8 +10,8 @@ pub const RENEWAL_LEASE_MS: u64 = 1_000;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const LEASE_NS: u64 = RENEWAL_LEASE_MS * 1_000_000;
 
-/// Decide from offsets from one monotonic origin. Date the new local lease
-/// from challenge start and bound the latest runtime expiry by receipt time.
+/// Rule — Date the local lease from challenge start and bound runtime expiry from the receipt, with strict live deadlines and exact advertised lifetime.
+/// All offsets share one monotonic origin.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     renewal_window_result(start_ns, receipt_ns, now_ns, previous_ns, grant_ns, advertised_ms, result)
 ))]

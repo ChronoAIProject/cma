@@ -42,8 +42,8 @@ pub struct RenewalPod<'a> {
     pub restart_count: Option<i32>,
 }
 
-/// Match all receiver and runtime identity fields. A confirmation supplies
-/// the nonce from the consumed challenge. Other exchanges supply no nonce.
+/// Rule — Match every receiver field and require the issued nonce to equal the supplied nonce.
+/// A confirmation supplies the nonce from the consumed challenge. Other exchanges supply no nonce.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     renewal_exchange_result(expected, observed, issued_nonce, nonce, result)
 ))]
@@ -61,10 +61,10 @@ pub fn matches_renewal_exchange(
         && expected.home_identity == observed.home_identity
         && expected.member == observed.member
         && expected.epoch == observed.epoch
-        && same_text(issued_nonce, nonce)
+        && issued_nonce == nonce
 }
 
-/// Match the full qualified incarnation for both readback and cancellation.
+/// Rule — Only the exact native incarnation matches for fresh binding checks and cancellation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     renewal_pod_result(expected, observed, result)
 ))]
@@ -76,25 +76,14 @@ pub fn matches_renewal_pod(expected: RenewalPod<'_>, observed: RenewalPod<'_>) -
     };
     expected.handle == observed.handle
         && expected.transport_epoch == observed.transport_epoch
-        && same_text(expected.transport_sandbox_id, observed.transport_sandbox_id)
-        && same_text(expected.request_digest, observed.request_digest)
+        && expected.transport_sandbox_id == observed.transport_sandbox_id
+        && expected.request_digest == observed.request_digest
         && expected.sandbox_name == observed.sandbox_name
         && expected.sandbox_uid == observed.sandbox_uid
         && expected.pod_name == observed.pod_name
         && expected.pod_uid == observed.pod_uid
         && same_ip
         && expected.generation == observed.generation
-        && same_text(expected.container_id, observed.container_id)
+        && expected.container_id == observed.container_id
         && expected.restart_count == observed.restart_count
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    result == (renewal_optional_text(a) == renewal_optional_text(b))
-))]
-fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    }
 }

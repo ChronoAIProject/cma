@@ -1,4 +1,4 @@
-#[path = "receiver_renewal.rs"]
+#[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
 
 use cma_sandbox_adapter::{

@@ -439,7 +439,7 @@ impl ProviderHostedControlTransport {
     }
 }
 
-// formal: data — Borrow the owner claim's fields without converting them.
+// formal: no decision — Borrow the owner claim's fields without converting them.
 fn renewal_receiver<'a>(
     handle: &'a RuntimeHandle,
     owner: &'a SandboxTransportOwner,
