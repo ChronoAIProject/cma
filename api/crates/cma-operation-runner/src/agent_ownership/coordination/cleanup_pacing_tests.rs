@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "observation_tests.rs"]
+#[path = "cleanup_pacing_observation_tests.rs"]
 mod observations;
 
 struct Receiver {

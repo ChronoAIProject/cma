@@ -17,7 +17,7 @@ pub type MaintenanceStep = crate::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
 #[cfg(test)]
-#[path = "cleanup_pacing/tests.rs"]
+#[path = "cleanup_pacing_tests.rs"]
 mod cleanup_pacing_tests;
 mod coordinator;
 pub mod receiver_diagnostics;
