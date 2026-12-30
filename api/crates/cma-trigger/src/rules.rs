@@ -2536,6 +2536,34 @@ pub fn guild_open_use_binding(grant: &str, observed: Option<&str>) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildAccessStep {
+    /// The turn decides how the ticket ends, as any other turn does.
+    Finish,
+    /// The ticket waits. Nothing the turn said is its result.
+    Wait,
+    /// The ticket goes on, and its Agent is told what became of the access.
+    Resume,
+}
+
+// Rule — A turn never finishes a ticket while an answer about access is owed to its Agent, and a waiting ticket goes on as soon as every request has an answer or the waiting time has ended.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_step_result(waiting, undecided, untold, over, r)))]
+pub fn guild_access_step(
+    waiting: bool,
+    undecided: bool,
+    untold: bool,
+    over: bool,
+) -> GuildAccessStep {
+    match (waiting, undecided) {
+        (true, true) if !over => GuildAccessStep::Wait,
+        (true, _) => GuildAccessStep::Resume,
+        (false, true) => GuildAccessStep::Wait,
+        (false, false) if untold => GuildAccessStep::Wait,
+        (false, false) => GuildAccessStep::Finish,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuildApprovalWait<'a> {
     Record,
     Resume(&'a str),

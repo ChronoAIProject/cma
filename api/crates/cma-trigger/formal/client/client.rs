@@ -1256,4 +1256,19 @@ pub fn check_guild_approval_overdue() {
     assert(zero);
 }
 
+pub fn check_guild_access_step() {
+    let undecided = guild_access_step(false, true, false, false);
+    assert(undecided is Wait); // checks guild_access_step_result with check_guild_access_step in guild_ticket_waits_for_access_and_goes_on
+    let untold = guild_access_step(false, false, true, false);
+    assert(untold is Wait);
+    let told = guild_access_step(false, false, false, false);
+    assert(told is Finish);
+    let patient = guild_access_step(true, true, false, false);
+    assert(patient is Wait);
+    let denied = guild_access_step(true, false, true, false);
+    assert(denied is Resume);
+    let expired = guild_access_step(true, true, false, true);
+    assert(expired is Resume);
+}
+
 }

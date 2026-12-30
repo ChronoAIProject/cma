@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2530,3 +2530,3 @@
+     match (waiting, undecided) {
+-        (true, true) if !over => GuildAccessStep::Wait,
++        (true, true) => GuildAccessStep::Wait,
+         (true, _) => GuildAccessStep::Resume,

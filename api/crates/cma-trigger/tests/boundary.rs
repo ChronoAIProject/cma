@@ -2326,3 +2326,22 @@ fn guild_turn_settlement_pins_refusal_and_retry() {
         }
     );
 }
+
+#[test]
+fn guild_ticket_waits_for_access_and_goes_on() {
+    use cma_trigger::rules::{guild_access_step, GuildAccessStep};
+    for undecided in [false, true] {
+        for untold in [false, true] {
+            for over in [false, true] {
+                let ended = guild_access_step(false, undecided, untold, over);
+                let owed = undecided || untold;
+                assert_eq!(ended == GuildAccessStep::Finish, !owed);
+                assert_eq!(ended == GuildAccessStep::Wait, owed);
+                let waited = guild_access_step(true, undecided, untold, over);
+                let on = !undecided || over;
+                assert_eq!(waited == GuildAccessStep::Resume, on);
+                assert_eq!(waited == GuildAccessStep::Wait, !on);
+            }
+        }
+    }
+}

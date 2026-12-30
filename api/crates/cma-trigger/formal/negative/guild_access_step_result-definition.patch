@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -901,4 +901,4 @@
+ pub open spec fn guild_access_step_result(waiting: bool, undecided: bool, untold: bool, over: bool, result: GuildAccessStep) -> bool {
+     &&& (result is Finish) == (!waiting && !undecided && !untold)
+-    &&& (result is Resume) == (waiting && (!undecided || over))
++    &&& over ==> (result is Resume) == waiting
+ }

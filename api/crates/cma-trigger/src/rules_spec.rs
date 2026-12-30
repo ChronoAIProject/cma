@@ -911,6 +911,11 @@ pub open spec fn guild_open_use_binding_result(grant: &str, observed: Option<&st
     result == (observed is Some && observed->0@ == grant@)
 }
 
+pub open spec fn guild_access_step_result(waiting: bool, undecided: bool, untold: bool, over: bool, result: GuildAccessStep) -> bool {
+    &&& (result is Finish) == (!waiting && !undecided && !untold)
+    &&& (result is Resume) == (waiting && (!undecided || over))
+}
+
 pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<u64>, since: Option<&str>, result: GuildApprovalWait) -> bool {
     let waiting = turn is Some && awaiting == turn;
     &&& (result is Record) == (waiting && since is None)
