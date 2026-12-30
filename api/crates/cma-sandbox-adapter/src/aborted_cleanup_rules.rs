@@ -39,7 +39,7 @@ pub fn owner_reference_uid<'a>(
         let (version, resource, owner_name, uid) = owners[index];
         if version == api_version && resource == kind && owner_name == name && !uid.is_empty() {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(owner_reference_matches(owners@[index as int], api_version, kind, name));
                 assert(exists |i: int| 0 <= i < owners@.len()
                     && owner_reference_matches(#[trigger] owners@[i], api_version, kind, name)

@@ -1,5 +1,5 @@
---- a/src/agent_sandbox/pool/aborted_cleanup_rules_spec.rs
-+++ b/src/agent_sandbox/pool/aborted_cleanup_rules_spec.rs
+--- a/src/aborted_cleanup_rules_spec.rs
++++ b/src/aborted_cleanup_rules_spec.rs
 @@ -26,6 +26,5 @@
          Some(uid) => exists |i: int| 0 <= i < owners.len()
              && owner_reference_matches(#[trigger] owners[i], version, kind, name)
