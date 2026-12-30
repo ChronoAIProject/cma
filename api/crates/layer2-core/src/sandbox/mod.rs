@@ -153,6 +153,7 @@ pub type SandboxNativePool = cma_sandbox_domain::home_native::SandboxNativePool<
     layer3_adapter::agent_sandbox::NativePoolClaimRequest,
 >;
 mod home_recovery;
+mod home_recovery_records;
 mod home_restore;
 pub use home_restore::{
     SandboxHomeRestore, SandboxHomeRestoreAttestation, SandboxHomeRestoreEvidence,
