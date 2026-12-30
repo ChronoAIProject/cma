@@ -1,7 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -261,3 +261,3 @@
+@@ -261,3 +261,4 @@
  pub open spec fn recovery_history_digests_rule(digests: &[&[u8]], result: bool) -> bool {
 -    result <==> forall|i: int| 0 <= i < digests@.len() ==> history_digest_rule(#[trigger] digests@[i], true)
-+    result <==> forall|i: int| 0 <= i < digests@.len() - 1 ==> history_digest_rule(#[trigger] digests@[i], true)
++    (result <==> (forall|i: int| 0 <= i < digests@.len() ==> history_digest_rule(#[trigger] digests@[i], true)))
++    || (result && (forall|i: int| 0 <= i < digests@.len() - 1 ==> history_digest_rule(#[trigger] digests@[i], true)))
  }
