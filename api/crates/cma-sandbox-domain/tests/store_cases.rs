@@ -569,3 +569,41 @@ fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
         }
     );
 }
+
+#[test]
+fn activity_source_and_watermark_boundaries() {
+    use cma_sandbox_domain::store::runtime_activity::{
+        activity_source_qualified, activity_watermark_preserved, valid_activity_header,
+        valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
+    };
+    use RuntimeActivityCoverage::{MemoryFixtureV1, MonotonicWritersV1, Unqualified};
+    for valid in [MemoryFixtureV1, MonotonicWritersV1] {
+        assert!(activity_source_qualified(1, false, 1_000, &valid));
+        assert!(!activity_source_qualified(1, false, 1_001, &valid));
+        assert!(!activity_source_qualified(1, true, 0, &valid));
+        assert!(!activity_source_qualified(0, false, 0, &valid));
+        assert!(!activity_source_qualified(2, false, 0, &valid));
+    }
+    assert!(!activity_source_qualified(1, false, 0, &Unqualified));
+    for name in ["", "  ", "\u{2003}", "a\x00", "a\x1f", "a\x7f", "a\u{9f}"] {
+        assert!(!valid_activity_source_name(name));
+    }
+    assert!(valid_activity_source_name(" a\u{a0}"));
+    assert!(valid_activity_source_name(&"é".repeat(256)));
+    assert!(!valid_activity_source_name(&"é".repeat(257)));
+    assert!(valid_activity_identity(" "));
+    assert!(!valid_activity_identity(""));
+    assert!(valid_activity_identity(&"x".repeat(512)));
+    assert!(!valid_activity_identity(&"x".repeat(513)));
+    assert!(valid_activity_header(1, 5_001, 1, "db", "p", "p", "tracker"));
+    assert!(!valid_activity_header(1, 5_002, 1, "db", "p", "p", "tracker"));
+    assert!(!valid_activity_header(1, 5_001, 0, "db", "p", "p", "tracker"));
+    assert!(!valid_activity_header(1, 5_001, 1, "db", "p", "q", "tracker"));
+    assert!(!valid_activity_header(1, 5_001, 1, "", "p", "p", "tracker"));
+    assert!(!valid_activity_header(1, 5_001, 1, "db", "p", "p", ""));
+    assert!(activity_watermark_preserved(10, 5, 10, 5));
+    assert!(activity_watermark_preserved(10, 5, 10, 6));
+    assert!(!activity_watermark_preserved(10, 5, 10, 4));
+    assert!(activity_watermark_preserved(10, u32::MAX, 11, 0));
+    assert!(!activity_watermark_preserved(11, 0, 10, u32::MAX));
+}

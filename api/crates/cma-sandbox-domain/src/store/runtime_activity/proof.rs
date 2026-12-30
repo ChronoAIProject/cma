@@ -2,10 +2,12 @@ use super::*;
 
 impl RuntimeActivitySourceContext {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.serving_processes != 1
-            || self.replica_mode
-            || self.clock_uncertainty_ms > 1_000
-            || self.coverage == RuntimeActivityCoverage::Unqualified
+        if !activity_source_qualified(
+            self.serving_processes,
+            self.replica_mode,
+            self.clock_uncertainty_ms,
+            &self.coverage,
+        )
             || [
                 &self.source_id,
                 &self.adapter_version,
@@ -17,9 +19,7 @@ impl RuntimeActivitySourceContext {
                 &self.process_incarnation,
             ]
             .iter()
-            .any(|value| {
-                value.trim().is_empty() || value.len() > 512 || value.chars().any(char::is_control)
-            })
+            .any(|value| !valid_activity_source_name(value))
         {
             return Err(invalid());
         }
@@ -31,13 +31,15 @@ impl RuntimeActivitySnapshot {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.source.validate()?;
         self.vector.validate()?;
-        if !valid_capture_interval(self.capture_started_at_ms, self.capture_completed_at_ms)
-            || self.watermark.seconds == 0
-            || self.storage_incarnation.is_empty()
-            || self.storage_incarnation.len() > 512
-            || self.desktop.process_incarnation != self.source.process_incarnation
-            || self.desktop.tracking_incarnation.is_empty()
-            || self.desktop.tracking_incarnation.len() > 512
+        if !valid_activity_header(
+            self.capture_started_at_ms,
+            self.capture_completed_at_ms,
+            self.watermark.seconds,
+            &self.storage_incarnation,
+            &self.source.process_incarnation,
+            &self.desktop.process_incarnation,
+            &self.desktop.tracking_incarnation,
+        )
         {
             return Err(invalid());
         }
@@ -73,7 +75,12 @@ impl RuntimeActivityProof {
             || first.vector != last.vector
             || first.desktop != last.desktop
             || first.storage_incarnation != last.storage_incarnation
-            || first.watermark > last.watermark
+            || !activity_watermark_preserved(
+                first.watermark.seconds,
+                first.watermark.increment,
+                last.watermark.seconds,
+                last.watermark.increment,
+            )
             || first.has_activity()
             || last.has_activity()
             || !current
@@ -95,7 +102,12 @@ impl RuntimeActivityProof {
             || current.desktop != self.final_observation.desktop
             || current.storage_incarnation != self.final_observation.storage_incarnation
             || current.has_activity()
-            || current.watermark < self.final_observation.watermark
+            || !activity_watermark_preserved(
+                self.final_observation.watermark.seconds,
+                self.final_observation.watermark.increment,
+                current.watermark.seconds,
+                current.watermark.increment,
+            )
         {
             return Err(invalid());
         }

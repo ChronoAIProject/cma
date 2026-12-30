@@ -1,4 +1,9 @@
-use cma_sandbox_domain::store::runtime_activity::{activity_window_is_current, valid_capture_interval};
+use cma_sandbox_domain::store::runtime_activity::{
+    activity_source_qualified, activity_watermark_preserved, activity_window_is_current,
+    valid_activity_header, valid_activity_identity, valid_activity_source_name,
+    valid_capture_interval, RuntimeActivityCoverage,
+};
+use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
 
 verus! {
@@ -26,6 +31,83 @@ pub fn check_activity_window(first_end: i64, last_start: i64, last_end: i64, unc
     assert(result ==> last_start as int >= first_end as int + 900_000 + 2 * uncertainty as int);
     assert(result ==> last_end as int + uncertainty as int <= at as int);
     assert(result ==> at as int <= last_start as int + 30_000 - uncertainty as int);
+}
+
+pub fn check_activity_source(
+    count: u32, replica: bool, skew: u32, coverage: &RuntimeActivityCoverage,
+) {
+    let fixture = activity_source_qualified(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1);
+    let missing = activity_source_qualified(1, false, 0, &RuntimeActivityCoverage::Unqualified);
+    assert(fixture && !missing); // checks activity_source_rule with check_activity_source in store_cases::activity_source_and_watermark_boundaries
+    let production = activity_source_qualified(1, false, 0, &RuntimeActivityCoverage::MonotonicWritersV1);
+    let replica_only = activity_source_qualified(1, true, 0, &RuntimeActivityCoverage::MonotonicWritersV1);
+    let excess = activity_source_qualified(1, false, 1_001, &RuntimeActivityCoverage::MemoryFixtureV1);
+    assert(production && !replica_only && !excess);
+    let result = activity_source_qualified(count, replica, skew, coverage);
+    assert(result <==> count == 1 && !replica && skew <= 1_000 && !(coverage is Unqualified));
+}
+
+pub fn check_activity_source_name(name: &str) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        vstd::string::is_ascii_spec_bytes("a");
+        vstd::string::is_ascii_spec_bytes("");
+    }
+    let ordinary = valid_activity_source_name("a");
+    let absent = valid_activity_source_name("");
+    assert(ordinary && !absent); // checks activity_source_name_rule with check_activity_source_name in store_cases::activity_source_and_watermark_boundaries
+    let result = valid_activity_source_name(name);
+    assert(result ==> name.spec_bytes().len() <= 512);
+    assert(result ==> exists|i: int| 0 <= i < name@.len() && !(#[trigger] name@[i]).is_whitespace());
+    assert(result ==> forall|i: int| 0 <= i < name@.len() ==> {
+        let code = (#[trigger] name@[i]) as u32;
+        !(code < 32 || 127 <= code <= 159)
+    });
+}
+
+pub fn check_activity_identity(id: &str) {
+    proof {
+        reveal_strlit(" ");
+        reveal_strlit("");
+        vstd::string::is_ascii_spec_bytes(" ");
+        vstd::string::is_ascii_spec_bytes("");
+    }
+    let value = valid_activity_identity(" ");
+    let missing = valid_activity_identity("");
+    assert(value && !missing); // checks activity_identity_rule with check_activity_identity in store_cases::activity_source_and_watermark_boundaries
+    let result = valid_activity_identity(id);
+    assert(result <==> id.spec_bytes().len() != 0 && id.spec_bytes().len() < 513);
+}
+
+pub fn check_activity_header(
+    start: i64, end: i64, seconds: u32, storage: &str, producer: &str, desktop: &str, tracker: &str,
+) {
+    proof {
+        reveal_strlit("s");
+        reveal_strlit("p");
+        reveal_strlit("q");
+        reveal_strlit("t");
+        vstd::string::is_ascii_spec_bytes("s");
+        vstd::string::is_ascii_spec_bytes("t");
+    }
+    let exact = valid_activity_header(1, 5_001, 1, "s", "p", "p", "t");
+    let mismatch = valid_activity_header(1, 5_001, 1, "s", "p", "q", "t");
+    assert(exact && !mismatch); // checks activity_header_rule with check_activity_header in store_cases::activity_source_and_watermark_boundaries
+    let result = valid_activity_header(start, end, seconds, storage, producer, desktop, tracker);
+    assert(result ==> start > 0 && end >= start && end as int <= start as int + 5_000);
+    assert(result ==> seconds != 0 && producer@ == desktop@);
+    assert(result ==> 0 < storage.spec_bytes().len() <= 512 && 0 < tracker.spec_bytes().len() <= 512);
+}
+
+pub fn check_activity_watermark(s1: u32, i1: u32, s2: u32, i2: u32) {
+    let equal = activity_watermark_preserved(10, 5, 10, 5);
+    let regressed = activity_watermark_preserved(10, 5, 10, 4);
+    assert(equal && !regressed); // checks activity_watermark_rule with check_activity_watermark in store_cases::activity_source_and_watermark_boundaries
+    let rollover = activity_watermark_preserved(10, u32::MAX, 11, 0);
+    assert(rollover);
+    let result = activity_watermark_preserved(s1, i1, s2, i2);
+    assert(result <==> s2 > s1 || (s2 == s1 && i1 <= i2));
 }
 
 }

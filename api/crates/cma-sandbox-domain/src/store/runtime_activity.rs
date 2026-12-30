@@ -6,8 +6,13 @@ use super::SandboxStoreError;
 use cma_types::SandboxId;
 
 mod proof;
+mod source;
 mod vector;
 mod window;
+pub use source::{
+    activity_source_qualified, activity_watermark_preserved, valid_activity_header,
+    valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
+};
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
 pub use window::{
     activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
@@ -34,17 +39,6 @@ pub struct RuntimeActivitySourceContext {
     pub replica_mode: bool,
     pub clock_uncertainty_ms: u32,
     pub coverage: RuntimeActivityCoverage,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeActivityCoverage {
-    Unqualified,
-    /// The trusted source policy must qualify all activity writers, membership
-    /// fences, retention/reset rules and pre-effect desktop admission tracking.
-    MonotonicWritersV1,
-    /// Test-only memory fixtures cannot qualify a Mongo production observation.
-    MemoryFixtureV1,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

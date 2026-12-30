@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -31,3 +31,3 @@
+         && !replica
+-        && uncertainty <= 1_000
++        && uncertainty < 1_000
+         && !matches!(coverage, RuntimeActivityCoverage::Unqualified)
