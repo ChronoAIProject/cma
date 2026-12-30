@@ -237,9 +237,12 @@ pub fn marker_length(bytes: usize) -> bool {
 /// Rule — Return the exact payload of a marker starting at the first byte of the line.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_payload_result(line@, result)))]
 pub(crate) fn marker_payload(line: &[u8]) -> Option<&[u8]> {
-    let prefix = b"<!--cma-deliverable:v1:";
-    let suffix = b"-->";
-    if line.len() < prefix.len() + suffix.len() || !byte_prefix(line, prefix) {
+    let prefix = MARKER_PREFIX.as_bytes();
+    let suffix = MARKER_SUFFIX.as_bytes();
+    if line.len() < suffix.len()
+        || line.len() - suffix.len() < prefix.len()
+        || !byte_prefix(line, prefix)
+    {
         return None;
     }
     let end = line.len() - suffix.len();
@@ -366,13 +369,18 @@ pub(crate) fn file_label(raw: &str) -> String {
             assert(before.drop_first() =~= raw@.skip(scanned + 1));
         }
         #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof_decl! { let ghost previous_high = high; }
+        ::vstd::prelude::proof_decl! {
+            let ghost previous_high = high;
+            let ghost previous_result = result@;
+            let ghost previous_pending = pending@;
+        }
         if next.is_whitespace() {
             if started {
                 pending.push(next);
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
                     assert(raw@.subrange(high, scanned).push(next) =~= raw@.subrange(high, scanned + 1));
+                    assert(pending@ =~= raw@.subrange(high, scanned + 1));
                     assert(marker_whitespace(raw@.subrange(high, scanned + 1)));
                 }
             } else {
@@ -383,6 +391,7 @@ pub(crate) fn file_label(raw: &str) -> String {
                     low = low + 1;
                     high = high + 1;
                     assert(raw@.subrange(low, high) =~= Seq::<char>::empty());
+                    assert(raw@.subrange(high, scanned + 1) =~= Seq::<char>::empty());
                 }
             }
         } else {
@@ -392,9 +401,13 @@ pub(crate) fn file_label(raw: &str) -> String {
             started = true;
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                assert(previous_result =~= raw@.subrange(low, previous_high));
+                assert(previous_pending =~= raw@.subrange(previous_high, scanned));
                 assert(raw@.subrange(low, previous_high) + raw@.subrange(previous_high, scanned)
                     =~= raw@.subrange(low, scanned));
                 assert(raw@.subrange(low, scanned).push(next) =~= raw@.subrange(low, scanned + 1));
+                assert(result@ =~= (previous_result + previous_pending).push(next));
+                assert(result@ =~= raw@.subrange(low, scanned + 1));
                 high = scanned + 1;
                 assert(raw@.subrange(high, scanned + 1) =~= Seq::<char>::empty());
                 assert(raw@[low] == next || !raw@[low].is_whitespace());
@@ -457,7 +470,7 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, line: &str) -> Mar
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost mut indent = 0int; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
+        invariant_except_break
             0 <= indent <= line@.len(),
             marker_whitespace(line@.take(indent)),
             chars.remaining() == line@.skip(indent),
@@ -520,6 +533,8 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, line: &str) -> Mar
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             1 <= count <= trimmed.len(),
+            marker_first_nonblank(line@, indent),
+            trimmed == line@.skip(indent),
             character == trimmed[0],
             chars.remaining() == trimmed.skip(count as int),
             marker_fence_run(trimmed, character, count as int),
@@ -538,7 +553,12 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, line: &str) -> Mar
                 assert(marker_fence_end(trimmed, character, count));
                 assert(marker_whitespace(before));
             }
-            return marker_line(fence, character, count, true);
+            let step = marker_line(fence, character, count, true);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(marker_fence_after_indent(fence, trimmed, step));
+            }
+            return step;
         };
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
@@ -557,6 +577,10 @@ pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, line: &str) -> Mar
                 assert(seq![next] + rest =~= before);
                 assert(blank == marker_whitespace(before));
                 assert(marker_fence_end(trimmed, character, count));
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(marker_first_nonblank(line@, indent));
             }
             return marker_line(fence, character, count, blank);
         }

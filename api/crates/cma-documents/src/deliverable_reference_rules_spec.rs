@@ -112,8 +112,8 @@ pub(crate) open spec fn reference_resource_result(resource: ReferenceResource, n
 pub open spec fn marker_length_result(bytes: usize, result: bool) -> bool { result == (bytes <= 4096) }
 
 pub open spec fn marker_payload_result(line: Seq<u8>, result: Option<&[u8]>) -> bool {
-    let prefix = b"<!--cma-deliverable:v1:"@;
-    let suffix = b"-->"@;
+    let prefix = encode_utf8("<!--cma-deliverable:v1:"@);
+    let suffix = encode_utf8("-->"@);
     let end = line.len() - suffix.len();
     let framed = prefix.len() <= end && is_prefix(line, prefix)
         && is_prefix(line.subrange(end, line.len() as int), suffix);

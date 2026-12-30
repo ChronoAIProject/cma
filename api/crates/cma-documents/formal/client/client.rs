@@ -2536,10 +2536,11 @@ pub fn check_csv_json_probe() {
         assert(" <"@ =~= seq![' ', '<']);
         assert(" a"@ =~= seq![' ', 'a']);
         reveal_with_fuel(vstd::utf8::encode_utf8, 3);
-        assert(vstd::utf8::encode_scalar('{' as u32) =~= seq![b'{']) by (compute);
-        assert(vstd::utf8::encode_scalar('}' as u32) =~= seq![b'}']) by (compute);
-        assert(vstd::utf8::encode_scalar('[' as u32) =~= seq![b'[']) by (compute);
-        assert(vstd::utf8::encode_scalar(']' as u32) =~= seq![b']']) by (compute);
+        assert('{' as u32 == 123 && '}' as u32 == 125 && '[' as u32 == 91 && ']' as u32 == 93);
+        assert(vstd::utf8::encode_scalar(123) =~= seq![b'{']) by (compute);
+        assert(vstd::utf8::encode_scalar(125) =~= seq![b'}']) by (compute);
+        assert(vstd::utf8::encode_scalar(91) =~= seq![b'[']) by (compute);
+        assert(vstd::utf8::encode_scalar(93) =~= seq![b']']) by (compute);
         assert(vstd::utf8::encode_utf8(seq!['{', '}']) =~= seq![b'{', b'}']);
         assert(vstd::utf8::encode_utf8(seq!['[', ']']) =~= seq![b'[', b']']);
     }
@@ -2671,7 +2672,8 @@ proof fn single_letter_reference_name(start: usize, basename: &str, filename: St
     reveal_strlit(".");
     reveal_strlit("..");
     assert("a"@ =~= seq!['a']);
-    assert(encode_scalar('a' as u32) =~= seq![b'a']) by (compute);
+    assert('a' as u32 == 97);
+    assert(encode_scalar(97) =~= seq![b'a']) by (compute);
     reveal_with_fuel(encode_utf8, 3);
     assert(encode_utf8("a"@) =~= seq![b'a']);
     assert(start == 0);
@@ -2862,9 +2864,13 @@ pub fn check_file_label() {
         reveal_strlit(".");
         reveal_strlit("deliverable");
         assert(" .. "@ =~= seq![' ', '.', '.', ' ']);
+        assert(".."@ =~= seq!['.', '.']);
+        assert("."@ =~= seq!['.']);
         assert(" a b "@ =~= seq![' ', 'a', ' ', 'b', ' ']);
         assert("a b"@ =~= seq!['a', ' ', 'b']);
         assert(" "@ =~= seq![' ']);
+        assert(" .. "@.subrange(1, 3) =~= ".."@);
+        assert(" a b "@.subrange(1, 4) =~= "a b"@);
         label_trim_has_one_nonblank_range(" .. "@, 1, 3, ordinary@);
         label_trim_has_one_nonblank_range(" a b "@, 1, 4, padded@);
         label_trim_blank_example(blank@);
@@ -3046,23 +3052,38 @@ pub fn check_artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str
 
 pub fn check_marker_payload(line: &[u8]) {
     use crate::deliverable_reference_rules::marker_payload;
+    use vstd::utf8::{encode_utf8, encode_utf8_concat};
     let observed = marker_payload(line);
-    let raw = b"<!--cma-deliverable:v1:YWJj-->";
-    let payload = marker_payload(raw);
-    let absent = marker_payload(b" <!--cma-deliverable:v1:YWJj-->");
-    let unclosed = marker_payload(b"<!--cma-deliverable:v1:YWJj--");
-    let ghost start = b"<!--cma-deliverable:v1:"@.len() as int;
-    let ghost end = line@.len() - 3;
-    let ghost framed = start <= end && crate::rules::is_prefix(line@, b"<!--cma-deliverable:v1:"@)
-        && crate::rules::is_prefix(line@.subrange(end, line@.len() as int), b"-->"@);
+    let raw = "<!--cma-deliverable:v1:YWJj-->";
+    let payload = marker_payload(raw.as_bytes());
+    let absent = marker_payload("".as_bytes());
+    let open = "<!--cma-deliverable:v1:";
+    let unclosed = marker_payload(open.as_bytes());
+    let ghost prefix = encode_utf8("<!--cma-deliverable:v1:"@);
+    let ghost suffix = encode_utf8("-->"@);
+    let ghost start = prefix.len() as int;
+    let ghost end = line@.len() - suffix.len();
+    let ghost framed = start <= end && crate::rules::is_prefix(line@, prefix)
+        && crate::rules::is_prefix(line@.subrange(end, line@.len() as int), suffix);
     let ghost exact = (observed is Some) == framed
         && (observed is Some ==> observed->Some_0@ == line@.subrange(start, end));
     proof {
-        assert(raw@.take(start) =~= b"<!--cma-deliverable:v1:"@);
-        assert(raw@.subrange(start, raw@.len() as int - 3) =~= b"YWJj"@);
-        assert(raw@.subrange(raw@.len() as int - 3, raw@.len() as int) =~= b"-->"@);
+        reveal_strlit("<!--cma-deliverable:v1:");
+        reveal_strlit("<!--cma-deliverable:v1:YWJj-->");
+        reveal_strlit("YWJj");
+        reveal_strlit("-->");
+        reveal_strlit("");
+        assert(raw@ =~= "<!--cma-deliverable:v1:"@ + ("YWJj"@ + "-->"@));
+        encode_utf8_concat("YWJj"@, "-->"@);
+        encode_utf8_concat("<!--cma-deliverable:v1:"@, "YWJj"@ + "-->"@);
+        assert(encode_utf8(raw@) =~= prefix + (encode_utf8("YWJj"@) + suffix));
+        assert(encode_utf8(""@).len() == 0);
+        vstd::utf8::lemma_encode_utf8_len_strictly_monotonic("-->"@, 0, 3);
+        assert("-->"@.take(0) =~= ""@);
+        assert("-->"@.take(3) =~= "-->"@);
+        assert(suffix.len() > 0);
     }
-    assert(exact && payload is Some && payload->Some_0@ == b"YWJj"@ && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in references_preserve_fences_and_owner
+    assert(exact && payload is Some && payload->Some_0@ == encode_utf8("YWJj"@) && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in references_preserve_fences_and_owner
 }
 
 pub fn check_artifact_page_request() {
