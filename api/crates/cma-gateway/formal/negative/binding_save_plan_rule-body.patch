@@ -1,9 +1,7 @@
 --- a/src/rules/binding_fence_rules.rs
 +++ b/src/rules/binding_fence_rules.rs
-@@ -110,4 +110,4 @@
-             revision,
--            previous_key,
--            next_key: next,
-+            previous_key: next,
-+            next_key: previous_key,
-         },
+@@ -190,3 +190,3 @@
+     let Some(revision) = cma_kit_mongo::integer::signed_value(expected) else {
+-        return BindingSavePlan::RevisionOutOfRange;
++        return BindingSavePlan::Conflict;
+     };

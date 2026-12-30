@@ -1,7 +1,0 @@
---- a/src/rules/binding_fence_rules_spec.rs
-+++ b/src/rules/binding_fence_rules_spec.rs
-@@ -15,3 +15,3 @@
- pub open spec fn retain_recovery_authority_rule<T>(prior: Option<T>, observed: T, matches_prior: bool, retained: Option<T>, result: Result<(), &'static str>) -> bool {
--    (retained == if prior is None { Some(observed) } else { prior })
-+    (prior is None ==> retained == Some(observed))
-         && match result {

@@ -519,6 +519,53 @@ fn binding_fence_requires_one_matched_parent() {
 }
 
 #[test]
+fn binding_keep_alive_requires_exact_parent_and_setting() {
+    use cma_gateway::binding_store::{binding_keep_alive, BindingKeepAlive};
+
+    assert_eq!(
+        binding_keep_alive("sandbox", "sandbox", "owner", "owner", Some(true)),
+        BindingKeepAlive::Keep
+    );
+    assert_eq!(
+        binding_keep_alive("sandbox", "sandbox", "owner", "owner", Some(false)),
+        BindingKeepAlive::Fence
+    );
+    assert_eq!(
+        binding_keep_alive("sandbox", "sandbox", "owner", "owner", None),
+        BindingKeepAlive::Fence
+    );
+    assert_eq!(
+        binding_keep_alive("other", "sandbox", "owner", "owner", Some(true)),
+        BindingKeepAlive::Conflict
+    );
+    assert_eq!(
+        binding_keep_alive("sandbox", "sandbox", "other", "owner", Some(true)),
+        BindingKeepAlive::Conflict
+    );
+}
+
+#[test]
+fn binding_command_fences_use_exact_authority_and_fresh_input() {
+    use cma_gateway::binding_store::{binding_command_id, binding_reset_input};
+
+    assert_eq!(binding_command_id("binding:é:fixture"), Some("é:fixture"));
+    assert_eq!(binding_command_id("binding:"), Some(""));
+    assert_eq!(binding_command_id("Binding:fixture"), None);
+    assert_eq!(binding_command_id("not-binding:fixture"), None);
+    assert_eq!(binding_command_id("binding"), None);
+    assert_eq!(
+        binding_reset_input(false, Some("retained"), Some(7)),
+        Some(("retained", 7))
+    );
+    assert_eq!(binding_reset_input(true, Some("retained"), Some(7)), None);
+    assert_eq!(binding_reset_input(false, None::<&str>, Some(7)), None);
+    assert_eq!(
+        binding_reset_input(false, Some("retained"), None::<i32>),
+        None
+    );
+}
+
+#[test]
 fn binding_save_documents_pin_schema_fence_and_retained_key_order() {
     use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
     use mongodb::bson::doc;

@@ -169,7 +169,7 @@ pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
 }
 
 /// Build the retained key and revision updates for the caller's validated binding write.
-// formal: blocked — Write the binding record and retained key history in BSON. | mongodb::bson::doc! and the Layer 2 record codec | rules::binding_fence_rules::binding_save_plan proves the signed revision fence, missing-key refusal and exact ordered history. The wrapper encodes the record first and converts the supplied revision before applying the plan. | binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
+// formal: blocked — Write the binding record and retained key history in BSON. | mongodb::bson::doc! and the Layer 2 record codec | rules::binding_fence_rules::binding_save_plan proves the signed revision fence, missing-key refusal and exact ordered history. The plan proves signed range refusal before missing prior key. The wrapper encodes the record first and renders the plan as BSON. | binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
 pub fn binding_save_documents(
     value: &ProviderBinding,
     expected_revision: Option<u64>,
@@ -177,8 +177,7 @@ pub fn binding_save_documents(
     schema_version: i64,
 ) -> Result<BindingSaveDocuments, SandboxStoreError> {
     let mut document = binding_document(value, schema_version)?;
-    let expected = expected_revision.map(integer).transpose()?;
-    match binding_save_plan(expected, previous_key, &value.key_sha256) {
+    match binding_save_plan(expected_revision, previous_key, &value.key_sha256) {
         BindingSavePlan::Insert(key) => {
             document.insert("key_history", vec![key]);
             Ok(BindingSaveDocuments::Insert(document))
@@ -202,6 +201,9 @@ pub fn binding_save_documents(
             })
         }
         BindingSavePlan::Conflict => Err(SandboxStoreError::Conflict),
+        BindingSavePlan::RevisionOutOfRange => Err(SandboxStoreError::Corrupt(
+            "binding version exceeds the BSON integer range".into(),
+        )),
     }
 }
 

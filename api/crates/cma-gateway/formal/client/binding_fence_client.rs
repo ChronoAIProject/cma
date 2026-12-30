@@ -87,16 +87,66 @@ pub fn check_conversation_write_revision(expected: Option<u64>) {
     assert(exact && inserted is Insert && retains_limits); // checks conversation_write_revision_rule with binding_fence_cases::check_conversation_write_revision in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
 }
 
-pub fn check_binding_save_plan(expected: Option<i64>, previous: Option<&str>, next: &str) {
+pub fn check_binding_keep_alive(
+    binding_sandbox: &str, sandbox: &str, binding_owner: &str, owner: &str, setting: Option<bool>,
+) {
+    let actual = binding_keep_alive(binding_sandbox, sandbox, binding_owner, owner, setting);
+    let keep = binding_keep_alive("home", "home", "owner", "owner", Some(true));
+    let fence = binding_keep_alive("home", "home", "owner", "owner", None);
+    let other = binding_keep_alive("home", "home", "different", "owner", Some(true));
+    proof {
+        reveal_strlit("home");
+        reveal_strlit("different");
+        reveal_strlit("owner");
+    }
+    let ghost exact = if binding_sandbox@ != sandbox@ || binding_owner@ != owner@ {
+        actual is Conflict
+    } else {
+        !(actual is Conflict) && ((actual is Keep) == (setting == Some(true)))
+    };
+    assert(exact && keep is Keep && fence is Fence && other is Conflict); // checks binding_keep_alive_rule with binding_fence_cases::check_binding_keep_alive in binding_documents::binding_keep_alive_requires_exact_parent_and_setting
+}
+
+pub fn check_binding_reset_input(continuation: bool, binding: Option<u32>, event: Option<u64>) {
+    let actual = binding_reset_input(continuation, binding, event);
+    let fresh = binding_reset_input(false, Some(3u32), Some(7u64));
+    let continued = binding_reset_input(true, Some(3u32), Some(7u64));
+    let unbound = binding_reset_input(false, None::<u32>, Some(7u64));
+    let ghost exact = match (continuation, binding, event) {
+        (false, Some(binding), Some(event)) => actual == Some((binding, event)),
+        _ => actual is None,
+    };
+    assert(exact && fresh == Some((3u32, 7u64)) && continued is None && unbound is None); // checks binding_reset_input_rule with binding_fence_cases::check_binding_reset_input in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+}
+
+pub fn check_binding_authority_start(authority: &[u8]) {
+    let actual = binding_authority_start(authority);
+    let prefix: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let wrong: &[u8] = &[b'B', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    let short: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g'];
+    let accepted = binding_authority_start(prefix);
+    let uppercase = binding_authority_start(wrong);
+    let truncated = binding_authority_start(short);
+    proof {
+        assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']);
+        assert(wrong@[0] != prefix@[0]);
+        assert(short.len() == 7);
+    }
+    assert((actual is Some ==> actual == Some(8) && authority.len() >= 8) && accepted == Some(8) && uppercase is None && truncated is None); // checks binding_authority_start_rule with binding_fence_cases::check_binding_authority_start in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+}
+
+pub fn check_binding_save_plan(expected: Option<u64>, previous: Option<&str>, next: &str) {
     let plan = binding_save_plan(expected, previous, next);
     let insert = binding_save_plan(None, Some("previous"), "next");
-    let update = binding_save_plan(Some(i64::MAX), Some("previous"), "next");
+    let update = binding_save_plan(Some(i64::MAX as u64), Some("previous"), "next");
     let refused = binding_save_plan(Some(0), None, "next");
+    let overflow = binding_save_plan(Some(i64::MAX as u64 + 1), None, "next");
     let ghost exact = match (expected, previous, plan) {
         (None, _, BindingSavePlan::Insert(key)) => key@ == next@,
         (Some(expected), Some(prior), BindingSavePlan::Update { revision, previous_key, next_key }) =>
-            revision == expected && previous_key@ == prior@ && next_key@ == next@,
-        (Some(_), None, BindingSavePlan::Conflict) => true,
+            revision as int == expected as int && previous_key@ == prior@ && next_key@ == next@,
+        (Some(expected), None, BindingSavePlan::Conflict) => expected <= i64::MAX as u64,
+        (Some(expected), _, BindingSavePlan::RevisionOutOfRange) => expected > i64::MAX as u64,
         _ => false,
     };
     let ghost concrete = match (insert, update) {
@@ -104,7 +154,7 @@ pub fn check_binding_save_plan(expected: Option<i64>, previous: Option<&str>, ne
             key@ == "next"@ && revision == i64::MAX && previous_key@ == "previous"@ && next_key@ == "next"@,
         _ => false,
     };
-    assert(exact && concrete && refused is Conflict); // checks binding_save_plan_rule with binding_fence_cases::check_binding_save_plan in binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
+    assert(exact && concrete && refused is Conflict && overflow is RevisionOutOfRange); // checks binding_save_plan_rule with binding_fence_cases::check_binding_save_plan in binding_documents::binding_save_documents_pin_schema_fence_and_retained_key_order
 }
 
 pub fn check_pending_binding_page(records: PendingBindingRecords, cursor: Option<&str>, limit: u16) {
@@ -130,24 +180,119 @@ pub fn check_pending_binding_page(records: PendingBindingRecords, cursor: Option
     assert(meaning && ends); // checks pending_binding_page_rule with binding_fence_cases::check_pending_binding_page in binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
 }
 
-pub fn check_retain_recovery_authority(mut retained: Option<u32>, observed: u32, agrees: bool) {
-    let ghost prior = retained;
-    let ghost candidate = observed;
-    let actual = retain_recovery_authority(&mut retained, observed, agrees);
-    let mut first = None;
-    let mut same = Some(7u32);
-    let mut changed = Some(7u32);
-    let captured = retain_recovery_authority(&mut first, 4u32, false);
-    let kept = retain_recovery_authority(&mut same, 7u32, true);
-    let refused = retain_recovery_authority(&mut changed, 9u32, false);
-    proof {
-        reveal_strlit("binding recovery authority changed or is busy");
-    }
-    let ghost exact = match refused {
-        Err(reason) => reason@ == "binding recovery authority changed or is busy"@,
+pub fn check_recovery_runtime(
+    prior: Option<RecoveryRuntime<'_>>, observed: Option<RecoveryRuntime<'_>>,
+) {
+    let actual = recovery_runtime_matches(prior, observed);
+    let runtime = RecoveryRuntime {
+        boot_id: Some("boot"), id: "runtime", version: "1", provision_generation: Some(7), bound_at: "time",
+    };
+    let same = recovery_runtime_matches(Some(runtime), Some(runtime));
+    let changed = recovery_runtime_matches(Some(runtime), Some(RecoveryRuntime { boot_id: None, ..runtime }));
+    let ghost exact = match (prior, observed) {
+        (None, None) => true,
+        (Some(old), Some(new)) => {
+            let same_boot = match (old.boot_id, new.boot_id) {
+                (None, None) => true,
+                (Some(old), Some(new)) => old@ == new@,
+                _ => false,
+            };
+            same_boot && old.id@ == new.id@ && old.version@ == new.version@
+                && old.provision_generation == new.provision_generation && old.bound_at@ == new.bound_at@
+        },
         _ => false,
     };
-    assert((prior is None ==> retained == Some(candidate)) && (prior is Some ==> retained == prior) && ((actual is Ok) == (prior is None || agrees)) && captured is Ok && first == Some(4u32) && kept is Ok && same == Some(7u32) && exact && changed == Some(7u32)); // checks retain_recovery_authority_rule with binding_fence_cases::check_retain_recovery_authority in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
+    assert(actual == exact && same && !changed); // checks recovery_runtime_match_rule with binding_fence_cases::check_recovery_runtime in legacy_finalization::binding_recovery_fences_every_present_sandbox_authority_field
+}
+
+pub fn check_recovery_credential(
+    prior: Option<RecoveryCredential<'_>>, observed: Option<RecoveryCredential<'_>>,
+) {
+    let matches = recovery_credential_matches(prior, observed);
+    let retained = RecoveryCredential {
+        generation: 3, key_id: "key", state_version: 1, issued_at: "start",
+        expires_at: "end", grant_fingerprint: "grant",
+    };
+    let same = recovery_credential_matches(Some(retained), Some(retained));
+    let advanced = recovery_credential_matches(
+        Some(retained), Some(RecoveryCredential { state_version: 2, ..retained }),
+    );
+    let ghost exact = match (prior, observed) {
+        (None, None) => true,
+        (Some(old), Some(new)) => old.generation == new.generation && old.key_id@ == new.key_id@
+            && old.state_version == new.state_version && old.issued_at@ == new.issued_at@
+            && old.expires_at@ == new.expires_at@ && old.grant_fingerprint@ == new.grant_fingerprint@,
+        _ => false,
+    };
+    assert(matches == exact && same && !advanced); // checks recovery_credential_match_rule with binding_fence_cases::check_recovery_credential in legacy_finalization::binding_recovery_fences_every_present_sandbox_authority_field
+}
+
+pub fn check_sandbox_recovery_plan(
+    prior: Option<SandboxRecoveryAuthority<'_>>, observed: SandboxRecoveryAuthority<'_>,
+) {
+    let actual = sandbox_recovery_plan(prior, observed);
+    let authority = SandboxRecoveryAuthority { runtime: None, generation_high_water: 3, credential: None };
+    let first = sandbox_recovery_plan(None, authority);
+    let keep = sandbox_recovery_plan(Some(authority), authority);
+    let changed = sandbox_recovery_plan(
+        Some(authority), SandboxRecoveryAuthority { generation_high_water: 4, ..authority },
+    );
+    let ghost consequences = match prior {
+        None => actual is Capture,
+        Some(saved) => !(actual is Capture)
+            && (saved.generation_high_water != observed.generation_high_water ==> actual is Refuse),
+    };
+    assert(consequences && first is Capture && keep is Keep && changed is Refuse); // checks sandbox_recovery_plan_rule with binding_fence_cases::check_sandbox_recovery_plan in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
+}
+
+pub fn check_recovery_agent_profiles(
+    previous: &[RecoveryAgentProfile<'_>], incoming: &[RecoveryAgentProfile<'_>],
+) {
+    let matches = recovery_agent_profiles_match(previous, incoming);
+    let old = RecoveryAgentProfile { id: "agent", revision: 9 };
+    let original = [old];
+    let advanced = [RecoveryAgentProfile { revision: 10, ..old }];
+    let same = recovery_agent_profiles_match(&original, &original);
+    let refused = recovery_agent_profiles_match(&original, &advanced);
+    let ghost exact = previous.len() == incoming.len()
+        && forall |i: int| 0 <= i < previous.len() ==> {
+            let prior = #[trigger] previous@[i];
+            let next = incoming@[i];
+            prior.id@ == next.id@ && prior.revision == next.revision
+        };
+    assert(matches == exact && same && !refused); // checks recovery_agent_profiles_rule with binding_fence_cases::check_recovery_agent_profiles in legacy_finalization::binding_recovery_keeps_the_first_workspace_authority
+}
+
+pub fn check_workspace_recovery_plan(
+    prior: Option<WorkspaceRecoveryAuthority<'_>>, observed: WorkspaceRecoveryAuthority<'_>,
+) {
+    let actual = workspace_recovery_plan(prior, observed);
+    let manual = [Some("manual"), None];
+    let location = [Some("directory"), Some("home"), None, None];
+    let source = [Some("empty"), None, None, None];
+    let no_commands = [];
+    let added_command = [Some("true")];
+    let no_profiles = [];
+    let workspace = WorkspaceRecoveryAuthority {
+        origin: &manual, origin_index: None, profile_id: "profile", profile_revision: 2,
+        profile_digest: "digest", profile_name: "home", profile_location: &location,
+        setup_commands: &no_commands, agent_profiles: &no_profiles, path: "/home",
+        source: &source, resolved_commit: None,
+    };
+    let initial = workspace_recovery_plan(None, workspace);
+    let same = workspace_recovery_plan(Some(workspace), workspace);
+    let different = workspace_recovery_plan(
+        Some(workspace), WorkspaceRecoveryAuthority { setup_commands: &added_command, ..workspace },
+    );
+    let ghost exact = match prior {
+        None => actual is Capture,
+        Some(old) => !(actual is Capture)
+            && (actual is Keep ==> old.profile_id@ == observed.profile_id@
+                && old.profile_revision == observed.profile_revision
+                && old.setup_commands.len() == observed.setup_commands.len()
+                && old.path@ == observed.path@),
+    };
+    assert(exact && initial is Capture && same is Keep && different is Refuse); // checks workspace_recovery_plan_rule with binding_fence_cases::check_workspace_recovery_plan in legacy_finalization::binding_recovery_keeps_the_first_workspace_authority
 }
 
 pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option<&str>) {

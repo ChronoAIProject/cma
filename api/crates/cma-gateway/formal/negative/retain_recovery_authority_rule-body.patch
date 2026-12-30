@@ -1,6 +1,0 @@
---- a/src/rules/binding_fence_rules.rs
-+++ b/src/rules/binding_fence_rules.rs
-@@ -36,2 +36,3 @@
-     } else if !matches_prior {
-+        *retained = Some(observed);
-         return Err("binding recovery authority changed or is busy");

@@ -238,11 +238,96 @@ fn binding_recovery_keeps_the_first_sandbox_authority() {
 }
 
 #[test]
+fn binding_recovery_fences_every_present_sandbox_authority_field() {
+    use cma_gateway::binding_store::RecoveryParents;
+    use layer2_core::{
+        sandbox::{RuntimeBinding, SandboxCredentialAuthority},
+        CoreError,
+    };
+
+    let mut original = sandbox("sbx_recovery");
+    original.runtime = Some(RuntimeBinding {
+        boot_id: Some("boot".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "1".into(),
+        provision_generation: Some(7),
+        bound_at: NOW.into(),
+    });
+    original.credential.current = Some(SandboxCredentialAuthority {
+        generation: 3,
+        provider_key_id: "retained".into(),
+        provider_state_version: 1,
+        issued_at: NOW.into(),
+        expires_at: "2026-01-02T00:00:00Z".into(),
+        grant_fingerprint: "grant".into(),
+    });
+
+    type RuntimeChange = fn(&mut RuntimeBinding);
+    let runtime_changes: [(&str, RuntimeChange); 5] = [
+        ("boot ID", |runtime| runtime.boot_id = None),
+        ("runtime ID", |runtime| runtime.runtime_id = "other".into()),
+        ("runtime version", |runtime| {
+            runtime.runtime_version = "2".into()
+        }),
+        ("provision generation", |runtime| {
+            runtime.provision_generation = Some(8)
+        }),
+        ("bound time", |runtime| {
+            runtime.bound_at = "2026-01-01T01:00:00Z".into()
+        }),
+    ];
+    type CredentialChange = fn(&mut SandboxCredentialAuthority);
+    let credential_changes: [(&str, CredentialChange); 6] = [
+        ("generation", |credential| credential.generation = 4),
+        ("key ID", |credential| {
+            credential.provider_key_id = "other".into()
+        }),
+        ("state version", |credential| {
+            credential.provider_state_version = 2
+        }),
+        ("issued time", |credential| {
+            credential.issued_at = "2026-01-01T01:00:00Z".into()
+        }),
+        ("expiry time", |credential| {
+            credential.expires_at = "2026-01-03T00:00:00Z".into()
+        }),
+        ("grant fingerprint", |credential| {
+            credential.grant_fingerprint = "other".into()
+        }),
+    ];
+    let runtime_candidates = runtime_changes.map(|(field, change)| {
+        let mut candidate = original.clone();
+        change(candidate.runtime.as_mut().unwrap());
+        (field, candidate)
+    });
+    let credential_candidates = credential_changes.map(|(field, change)| {
+        let mut candidate = original.clone();
+        change(candidate.credential.current.as_mut().unwrap());
+        (field, candidate)
+    });
+
+    let mut retained = RecoveryParents::default();
+    retained.observe_sandbox(&original).unwrap();
+    for (field, candidate) in runtime_candidates.into_iter().chain(credential_candidates) {
+        assert!(
+            matches!(
+                retained.observe_sandbox(&candidate),
+                Err(CoreError::InvalidState(reason)) if reason == "binding recovery authority changed or is busy"
+            ),
+            "changed {field} must be refused"
+        );
+        retained.observe_sandbox(&original).unwrap();
+    }
+}
+
+#[test]
 fn binding_recovery_keeps_the_first_workspace_authority() {
     use cma_gateway::binding_store::RecoveryParents;
     use layer2_core::{
-        ids::{WorkspaceId, WorkspaceProfileId},
-        profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot},
+        ids::{AgentProfileId, WorkspaceId, WorkspaceProfileId},
+        profiles::{
+            AgentProfileRef, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+        },
         sandbox::{
             Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
         },
@@ -263,8 +348,11 @@ fn binding_recovery_keeps_the_first_workspace_authority() {
                     name: "project".into(),
                 },
                 name: "project".into(),
-                setup_commands: vec![],
-                agent_profiles: vec![],
+                setup_commands: vec!["true".into(), "false".into()],
+                agent_profiles: vec![
+                    AgentProfileRef::new(AgentProfileId("agp_first".into()), 1),
+                    AgentProfileRef::new(AgentProfileId("agp_second".into()), 1),
+                ],
             },
         },
         name: "project".into(),
@@ -288,7 +376,7 @@ fn binding_recovery_keeps_the_first_workspace_authority() {
     later_revision.revision = 8;
     retained.observe_workspace(&later_revision).unwrap();
 
-    let mut changed: [Workspace; 5] = std::array::from_fn(|_| later_revision.clone());
+    let mut changed: [Workspace; 14] = std::array::from_fn(|_| later_revision.clone());
     changed[0].origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     changed[1].profile.revision = 2;
     changed[2].path = "/home/cma/other".into();
@@ -297,6 +385,28 @@ fn binding_recovery_keeps_the_first_workspace_authority() {
         reference: None,
     };
     changed[4].resolved_commit = Some("c".repeat(40));
+    changed[5].profile.id = WorkspaceProfileId("wkp_other".into());
+    changed[6].profile.digest = "d".repeat(64);
+    changed[7].profile.content.name = "renamed".into();
+    changed[8].profile.content.location = WorkspaceLocation::Directory {
+        name: "another-directory".into(),
+    };
+    changed[9]
+        .profile
+        .content
+        .setup_commands
+        .push("true".into());
+    changed[10]
+        .profile
+        .content
+        .agent_profiles
+        .push(AgentProfileRef::new(
+            AgentProfileId("agp_fixture".into()),
+            1,
+        ));
+    changed[11].profile.content.setup_commands.swap(0, 1);
+    changed[12].profile.content.agent_profiles.swap(0, 1);
+    changed[13].profile.content.agent_profiles[0].revision = 2;
     for candidate in &changed {
         assert!(matches!(
             retained.observe_workspace(candidate),

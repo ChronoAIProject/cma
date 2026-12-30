@@ -1,6 +1,7 @@
 //! Retained binding and conversation fences inside the caller's command transaction.
-use super::{require_single_binding_match, require_unique_index};
+use super::{binding_reset_input, require_single_binding_match, require_unique_index};
 use crate::binding_documents::integer;
+use crate::rules::binding_fence_rules::binding_authority_start;
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
     binding::{
@@ -26,6 +27,13 @@ impl From<mongodb::error::Error> for FenceError {
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
+}
+
+/// Project the command authority to its binding identifier.
+// formal: core — Slice the UTF-8 string after the verified ASCII prefix. | rules::binding_fence_rules::binding_authority_start
+pub fn binding_command_id(authority: &str) -> Option<&str> {
+    let start = binding_authority_start(authority.as_bytes())?;
+    authority.get(start..)
 }
 
 /// Binding records and startup index evidence for a caller-owned transaction.
@@ -76,19 +84,18 @@ impl<'a> BindingFenceStore<'a> {
         Ok(())
     }
 
-    // Proof open — Prove when the submitted command requires the retained reset check.
+    // formal: blocked — Look up the retained reset state in the command transaction. | mongodb::Collection and ClientSession | rules::binding_fence_rules::binding_reset_input proves which submitted command needs the reset check and preserves both exact inputs. | binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
     pub async fn current_input(
         &self,
         request: &CommandReservation,
         session: &mut ClientSession,
         read_reset: fn(&Document) -> Result<ConversationResetState, SandboxStoreError>,
     ) -> Result<(), FenceError> {
-        if request.envelope.continuation.is_some() {
-            return Ok(());
-        }
-        if let (Some(proof), Some(event)) =
-            (&request.binding, request.envelope.command.external_event())
-        {
+        if let Some((proof, event)) = binding_reset_input(
+            request.envelope.continuation.is_some(),
+            request.binding.as_ref(),
+            request.envelope.command.external_event(),
+        ) {
             // conversation_authority has already written this parent in this transaction.
             let row = self
                 .records
@@ -102,7 +109,7 @@ impl<'a> BindingFenceStore<'a> {
     }
 
     /// Requeue bookkeeping only: current binding/conversation must still own this command.
-    // Proof open — Prove the authorization prefix and retained conversation binding as observed through the session.
+    // formal: blocked — Read the current binding and conversation through the caller's MongoDB session. | mongodb::Collection, ClientSession and Layer 2's BindingConversationAuthority | rules::binding_fence_rules::binding_authority_start proves the exact authorization prefix. The wrapper forwards the suffix and reuses the retained command-authority validation. | binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
     pub async fn continuation_retry_proof(
         &self,
         envelope: &AgentCommandEnvelope,
@@ -110,7 +117,7 @@ impl<'a> BindingFenceStore<'a> {
         read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
         read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<Option<BindingConversationAuthority>, FenceError> {
-        let Some(id) = envelope.authorization.authority_id.strip_prefix("binding:") else {
+        let Some(id) = binding_command_id(&envelope.authorization.authority_id) else {
             return Ok(None);
         };
         require_unique_index(self.associations_verified)?;

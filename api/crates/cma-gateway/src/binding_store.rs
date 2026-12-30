@@ -4,7 +4,9 @@ use crate::rules::binding_key_rules::{binding_conflict, unique_index};
 use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 
-pub use crate::rules::binding_fence_rules::PendingBindingRecords;
+pub use crate::rules::binding_fence_rules::{
+    binding_keep_alive, binding_reset_input, BindingKeepAlive, PendingBindingRecords,
+};
 
 mod admission;
 mod associations;
@@ -19,7 +21,7 @@ pub use associations::{
     association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
     BindingAssociationPage, OWNER_AGENT_ASSOCIATION_INDEX,
 };
-pub use commands::{BindingFenceStore, FenceError};
+pub use commands::{binding_command_id, BindingFenceStore, FenceError};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,
 };

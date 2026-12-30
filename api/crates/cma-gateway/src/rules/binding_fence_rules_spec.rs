@@ -44,15 +44,18 @@ pub open spec fn conversation_write_revision_rule(
 }
 
 pub open spec fn binding_save_plan_rule(
-    expected: Option<i64>, previous: Option<&str>, next: &str, plan: BindingSavePlan,
+    expected: Option<u64>, previous: Option<&str>, next: &str, plan: BindingSavePlan,
 ) -> bool {
-    match plan {
-        BindingSavePlan::Insert(key) => expected is None && key@ == next@,
-        BindingSavePlan::Update { revision, previous_key, next_key } =>
-            expected == Some(revision)
+    match (expected, plan) {
+        (None, BindingSavePlan::Insert(key)) => key@ == next@,
+        (Some(expected), BindingSavePlan::Update { revision, previous_key, next_key }) =>
+            revision as int == expected as int
                 && (match previous { Some(prior) => previous_key@ == prior@, None => false })
                 && next_key@ == next@,
-        BindingSavePlan::Conflict => expected is Some && previous is None,
+        (Some(expected), BindingSavePlan::Conflict) =>
+            expected <= i64::MAX as u64 && previous is None,
+        (Some(expected), BindingSavePlan::RevisionOutOfRange) => expected > i64::MAX as u64,
+        _ => false,
     }
 }
 
@@ -71,12 +74,114 @@ pub open spec fn pending_binding_page_rule(
     }
 }
 
-pub open spec fn retain_recovery_authority_rule<T>(prior: Option<T>, observed: T, matches_prior: bool, retained: Option<T>, result: Result<(), &'static str>) -> bool {
-    (retained == if prior is None { Some(observed) } else { prior })
-        && match result {
-            Ok(()) => prior is None || matches_prior,
-            Err(reason) => prior is Some && !matches_prior && reason@ == "binding recovery authority changed or is busy"@,
-        }
+pub open spec fn recovery_runtime_snapshot(value: Option<RecoveryRuntime>)
+    -> Option<(Option<Seq<char>>, Seq<char>, Seq<char>, Option<u64>, Seq<char>)>
+{
+    match value {
+        None => None,
+        Some(runtime) => Some((super::audit::field_text(runtime.boot_id), runtime.id@,
+            runtime.version@, runtime.provision_generation, runtime.bound_at@)),
+    }
+}
+
+pub open spec fn recovery_credential_snapshot(value: Option<RecoveryCredential>)
+    -> Option<(u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>)>
+{
+    match value {
+        None => None,
+        Some(credential) => Some((credential.generation, credential.key_id@, credential.state_version,
+            credential.issued_at@, credential.expires_at@, credential.grant_fingerprint@)),
+    }
+}
+
+pub open spec fn recovery_runtime_match_rule(
+    prior: Option<RecoveryRuntime>, observed: Option<RecoveryRuntime>, same: bool,
+) -> bool {
+    same == (recovery_runtime_snapshot(prior) == recovery_runtime_snapshot(observed))
+}
+
+pub open spec fn recovery_credential_match_rule(
+    prior: Option<RecoveryCredential>, observed: Option<RecoveryCredential>, same: bool,
+) -> bool {
+    same == (recovery_credential_snapshot(prior) == recovery_credential_snapshot(observed))
+}
+
+pub open spec fn sandbox_recovery_plan_rule(
+    prior: Option<SandboxRecoveryAuthority>, observed: SandboxRecoveryAuthority, plan: RecoveryPlan,
+) -> bool {
+    match prior {
+        None => plan is Capture,
+        Some(prior) => {
+            let previous = (recovery_runtime_snapshot(prior.runtime), prior.generation_high_water,
+                recovery_credential_snapshot(prior.credential));
+            let incoming = (recovery_runtime_snapshot(observed.runtime), observed.generation_high_water,
+                recovery_credential_snapshot(observed.credential));
+            if previous == incoming { plan is Keep } else { plan is Refuse }
+        },
+    }
+}
+
+pub open spec fn recovery_agent_profile_identity(profile: RecoveryAgentProfile) -> (Seq<char>, u32) {
+    (profile.id@, profile.revision)
+}
+
+pub open spec fn recovery_agent_profiles_rule(
+    prior: Seq<RecoveryAgentProfile>, observed: Seq<RecoveryAgentProfile>,
+) -> bool {
+    prior.len() == observed.len()
+        && forall |i: int| 0 <= i < observed.len() ==>
+            recovery_agent_profile_identity(prior[i]) == recovery_agent_profile_identity(observed[i])
+}
+
+pub open spec fn workspace_recovery_plan_rule(
+    prior: Option<WorkspaceRecoveryAuthority>, observed: WorkspaceRecoveryAuthority, plan: RecoveryPlan,
+) -> bool {
+    match prior {
+        None => plan is Capture,
+        Some(prior) => {
+            let recorded = (prior.origin_index, prior.profile_id@, prior.profile_revision,
+                prior.profile_digest@, prior.profile_name@, prior.path@);
+            let incoming = (observed.origin_index, observed.profile_id@, observed.profile_revision,
+                observed.profile_digest@, observed.profile_name@, observed.path@);
+            let same = recorded == incoming
+                && super::audit::audit_replay_fields(prior.origin@, observed.origin@, true)
+                && super::audit::audit_replay_fields(prior.profile_location@, observed.profile_location@, true)
+                && super::audit::audit_replay_fields(prior.setup_commands@, observed.setup_commands@, true)
+                && recovery_agent_profiles_rule(prior.agent_profiles@, observed.agent_profiles@)
+                && super::audit::audit_replay_fields(prior.source@, observed.source@, true)
+                && super::audit::same_audit_field(prior.resolved_commit, observed.resolved_commit);
+            if same { plan is Keep } else { plan is Refuse }
+        },
+    }
+}
+
+pub open spec fn binding_keep_alive_rule(
+    binding_sandbox: &str, sandbox: &str, binding_owner: &str, owner: &str,
+    setting: Option<bool>, result: BindingKeepAlive,
+) -> bool {
+    let same_parent = (binding_sandbox@, binding_owner@) == (sandbox@, owner@);
+    match result {
+        BindingKeepAlive::Keep => same_parent && setting == Some(true),
+        BindingKeepAlive::Fence => same_parent && setting != Some(true),
+        BindingKeepAlive::Conflict => !same_parent,
+    }
+}
+
+pub open spec fn binding_reset_input_rule<B, E>(
+    continuation: bool, binding: Option<B>, event: Option<E>, result: Option<(B, E)>,
+) -> bool {
+    match result {
+        Some((proof, input)) => !continuation && binding == Some(proof) && event == Some(input),
+        None => continuation || binding is None || event is None,
+    }
+}
+
+pub open spec fn binding_authority_start_rule(authority: Seq<u8>, result: Option<usize>) -> bool {
+    let prefix = seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    match result {
+        Some(offset) => offset == 8 && super::provider_keys::key_prefix_at(authority, 0, prefix),
+        None => !super::provider_keys::key_prefix_at(authority, 0, prefix),
+    }
 }
 
 pub closed spec fn binding_safety_flags(state: BindingSafety) -> (bool, bool, bool) {

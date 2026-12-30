@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -314,3 +314,3 @@
+         let new = observed[index];
+-        if old.id != new.id || old.revision != new.revision {
++        if old.id != new.id {
+             return false;

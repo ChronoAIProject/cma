@@ -4,4 +4,4 @@
                  && (match previous { Some(prior) => previous_key@ == prior@, None => false })
 -                && next_key@ == next@,
 +                && next_key@.len() == next@.len(),
-         BindingSavePlan::Conflict => expected is Some && previous is None,
+         (Some(expected), BindingSavePlan::Conflict) =>

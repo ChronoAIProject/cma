@@ -1,10 +1,23 @@
 //! Decide the retained binding page and transactional fence outcomes.
-use super::binding_key_rules::unique_index;
+use super::{
+    audit::{field_matches, replay_fields_match},
+    binding_key_rules::unique_index,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("binding_fence_rules_spec.rs");
+
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
 
 // Rule — Only a page limit from one to two hundred can be sent to MongoDB.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_page_limit_rule(limit, result)))]
@@ -151,6 +164,7 @@ pub fn conversation_write_revision(expected: Option<u64>) -> ConversationWrite {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum BindingSavePlan<'a> {
     Insert(&'a str),
     Update {
@@ -159,43 +173,272 @@ pub enum BindingSavePlan<'a> {
         next_key: &'a str,
     },
     Conflict,
+    RevisionOutOfRange,
 }
 
-// Rule — An insert retains only the new key. A revision-fenced update requires the prior key and retains it before the new key.
+// Rule — A revision must fit BSON before an update can require and retain the prior key.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     ensures binding_save_plan_rule(expected, previous, next, plan),
 ))]
 pub fn binding_save_plan<'a>(
-    expected: Option<i64>,
+    expected: Option<u64>,
     previous: Option<&'a str>,
     next: &'a str,
 ) -> BindingSavePlan<'a> {
-    match (expected, previous) {
-        (None, _) => BindingSavePlan::Insert(next),
-        (Some(revision), Some(previous_key)) => BindingSavePlan::Update {
+    let Some(expected) = expected else {
+        return BindingSavePlan::Insert(next);
+    };
+    let Some(revision) = cma_kit_mongo::integer::signed_value(expected) else {
+        return BindingSavePlan::RevisionOutOfRange;
+    };
+    match previous {
+        Some(previous_key) => BindingSavePlan::Update {
             revision,
             previous_key,
             next_key: next,
         },
-        (Some(_), None) => BindingSavePlan::Conflict,
+        None => BindingSavePlan::Conflict,
     }
 }
 
-// Rule — Capture the first parent, keep equal readbacks and refuse unequal readbacks.
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures retain_recovery_authority_rule(*old(retained), observed, matches_prior, *final(retained), result),
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryRuntime<'a> {
+    pub boot_id: Option<&'a str>,
+    pub id: &'a str,
+    pub version: &'a str,
+    pub provision_generation: Option<u64>,
+    pub bound_at: &'a str,
+}
+
+// Rule — An absent runtime compares equal only to absence. A present runtime must retain all five fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    ensures recovery_runtime_match_rule(prior, observed, same),
 ))]
-pub fn retain_recovery_authority<T>(
-    retained: &mut Option<T>,
-    observed: T,
-    matches_prior: bool,
-) -> Result<(), &'static str> {
-    if retained.is_none() {
-        *retained = Some(observed);
-    } else if !matches_prior {
-        return Err("binding recovery authority changed or is busy");
+pub fn recovery_runtime_matches(
+    prior: Option<RecoveryRuntime<'_>>,
+    observed: Option<RecoveryRuntime<'_>>,
+) -> bool {
+    match (prior, observed) {
+        (None, None) => true,
+        (Some(prior), Some(observed)) => {
+            field_matches(prior.boot_id, observed.boot_id)
+                && prior.id == observed.id
+                && prior.version == observed.version
+                && prior.provision_generation == observed.provision_generation
+                && prior.bound_at == observed.bound_at
+        }
+        _ => false,
     }
-    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryCredential<'a> {
+    pub generation: u64,
+    pub key_id: &'a str,
+    pub state_version: i64,
+    pub issued_at: &'a str,
+    pub expires_at: &'a str,
+    pub grant_fingerprint: &'a str,
+}
+
+// Rule — An absent credential compares equal only to absence. Present credentials must match every stored authority field.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    ensures recovery_credential_match_rule(prior, observed, same),
+))]
+pub fn recovery_credential_matches(
+    prior: Option<RecoveryCredential<'_>>,
+    observed: Option<RecoveryCredential<'_>>,
+) -> bool {
+    match (prior, observed) {
+        (None, None) => true,
+        (Some(prior), Some(observed)) => {
+            prior.generation == observed.generation
+                && prior.key_id == observed.key_id
+                && prior.state_version == observed.state_version
+                && prior.issued_at == observed.issued_at
+                && prior.expires_at == observed.expires_at
+                && prior.grant_fingerprint == observed.grant_fingerprint
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SandboxRecoveryAuthority<'a> {
+    pub runtime: Option<RecoveryRuntime<'a>>,
+    pub generation_high_water: u64,
+    pub credential: Option<RecoveryCredential<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryPlan {
+    Capture,
+    Keep,
+    Refuse,
+}
+
+// Rule — Capture the first Sandbox observation, keep identical authority and refuse any change.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures sandbox_recovery_plan_rule(prior, observed, plan),
+))]
+pub fn sandbox_recovery_plan(
+    prior: Option<SandboxRecoveryAuthority<'_>>,
+    observed: SandboxRecoveryAuthority<'_>,
+) -> RecoveryPlan {
+    let Some(prior) = prior else {
+        return RecoveryPlan::Capture;
+    };
+    if recovery_runtime_matches(prior.runtime, observed.runtime)
+        && prior.generation_high_water == observed.generation_high_water
+        && recovery_credential_matches(prior.credential, observed.credential)
+    {
+        RecoveryPlan::Keep
+    } else {
+        RecoveryPlan::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryAgentProfile<'a> {
+    pub id: &'a str,
+    pub revision: u32,
+}
+
+// Rule — An ordered profile list must retain the same ids and revisions at every position.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    ensures same == recovery_agent_profiles_rule(prior@, observed@),
+))]
+pub fn recovery_agent_profiles_match(
+    prior: &[RecoveryAgentProfile<'_>],
+    observed: &[RecoveryAgentProfile<'_>],
+) -> bool {
+    if prior.len() != observed.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prior.len(), prior.len() == observed.len(),
+            forall |i: int| 0 <= i < index ==> recovery_agent_profile_identity(prior@[i])
+                == recovery_agent_profile_identity(observed@[i]),
+        decreases prior.len() - index
+    ))]
+    while index < prior.len() {
+        let old = prior[index];
+        let new = observed[index];
+        if old.id != new.id || old.revision != new.revision {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceRecoveryAuthority<'a> {
+    pub origin: &'a [Option<&'a str>],
+    pub origin_index: Option<u16>,
+    pub profile_id: &'a str,
+    pub profile_revision: u32,
+    pub profile_digest: &'a str,
+    pub profile_name: &'a str,
+    pub profile_location: &'a [Option<&'a str>],
+    pub setup_commands: &'a [Option<&'a str>],
+    pub agent_profiles: &'a [RecoveryAgentProfile<'a>],
+    pub path: &'a str,
+    pub source: &'a [Option<&'a str>],
+    pub resolved_commit: Option<&'a str>,
+}
+
+// Rule — Capture the first Workspace observation, keep equal authority including the pinned profile, and refuse any change.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures workspace_recovery_plan_rule(prior, observed, plan),
+))]
+pub fn workspace_recovery_plan(
+    prior: Option<WorkspaceRecoveryAuthority<'_>>,
+    observed: WorkspaceRecoveryAuthority<'_>,
+) -> RecoveryPlan {
+    let Some(prior) = prior else {
+        return RecoveryPlan::Capture;
+    };
+    if replay_fields_match(prior.origin, observed.origin)
+        && prior.origin_index == observed.origin_index
+        && prior.profile_id == observed.profile_id
+        && prior.profile_revision == observed.profile_revision
+        && prior.profile_digest == observed.profile_digest
+        && prior.profile_name == observed.profile_name
+        && replay_fields_match(prior.profile_location, observed.profile_location)
+        && replay_fields_match(prior.setup_commands, observed.setup_commands)
+        && recovery_agent_profiles_match(prior.agent_profiles, observed.agent_profiles)
+        && prior.path == observed.path
+        && replay_fields_match(prior.source, observed.source)
+        && field_matches(prior.resolved_commit, observed.resolved_commit)
+    {
+        RecoveryPlan::Keep
+    } else {
+        RecoveryPlan::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingKeepAlive {
+    Keep,
+    Fence,
+    Conflict,
+}
+
+// Rule — A retained binding must name the same Sandbox and owner before its keep-alive setting applies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_keep_alive_rule(
+    binding_sandbox, sandbox, binding_owner, owner, setting, result,
+)))]
+pub fn binding_keep_alive(
+    binding_sandbox: &str,
+    sandbox: &str,
+    binding_owner: &str,
+    owner: &str,
+    setting: Option<bool>,
+) -> BindingKeepAlive {
+    if binding_sandbox != sandbox || binding_owner != owner {
+        BindingKeepAlive::Conflict
+    } else if matches!(setting, Some(true)) {
+        BindingKeepAlive::Keep
+    } else {
+        BindingKeepAlive::Fence
+    }
+}
+
+// Rule — Only a fresh bound external event needs the retained reset check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_reset_input_rule(
+    continuation, binding, event, result,
+)))]
+pub fn binding_reset_input<B, E>(
+    continuation: bool,
+    binding: Option<B>,
+    event: Option<E>,
+) -> Option<(B, E)> {
+    match (continuation, binding, event) {
+        (false, Some(binding), Some(event)) => Some((binding, event)),
+        _ => None,
+    }
+}
+
+// Rule — A command's binding identifier begins immediately after the exact binding prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_authority_start_rule(
+    authority@, result,
+)))]
+pub fn binding_authority_start(authority: &[u8]) -> Option<usize> {
+    #[allow(
+        clippy::byte_char_slices,
+        reason = "Verus checks the prefix byte by byte"
+    )]
+    let prefix: &[u8] = &[b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+    proof! { assert(prefix@ =~= seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':']); }
+    super::provider_keys::key_name_field(authority, 0, prefix)
 }
 
 /// Successful startup observations required by the binding collections.

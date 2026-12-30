@@ -1,5 +1,7 @@
 //! Binding admission and keep-alive checks share the caller's transaction.
-use super::{binding_driver_error, BindingFenceStore, FenceError};
+use super::{
+    binding_driver_error, binding_keep_alive, BindingFenceStore, BindingKeepAlive, FenceError,
+};
 use layer2_core::{
     resource_access::ResourcePolicyRecord,
     sandbox::{
@@ -113,7 +115,7 @@ impl BindingFenceStore<'_> {
 }
 
 impl BindingFenceStore<'_> {
-    // Proof open — Prove the exact binding source, owner and Sandbox projection and when the fence is required.
+    // formal: blocked — Apply the keep-alive policy within the parent's MongoDB session. | mongodb::Collection and ClientSession | rules::binding_fence_rules::binding_keep_alive proves the exact owner and Sandbox match and the result for every retained setting. An absent MongoDB row maps to NotFound. | binding_documents::binding_keep_alive_requires_exact_parent_and_setting
     pub async fn keep_alive(
         &self,
         sandbox: &Sandbox,
@@ -132,19 +134,25 @@ impl BindingFenceStore<'_> {
             .map(read_binding)
             .transpose()?
             .ok_or(SandboxStoreError::NotFound)?;
-        if binding.sandbox_id != sandbox.id || binding.owner != sandbox.owner {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if binding
+        let setting = binding
             .profile
             .environment
             .as_ref()
-            .is_some_and(|environment| environment.always_keep_alive)
-        {
-            return Ok(Some(true));
+            .map(|environment| environment.always_keep_alive);
+        match binding_keep_alive(
+            binding.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            binding.owner.as_str(),
+            sandbox.owner.as_str(),
+            setting,
+        ) {
+            BindingKeepAlive::Keep => Ok(Some(true)),
+            BindingKeepAlive::Conflict => Err(SandboxStoreError::Conflict),
+            BindingKeepAlive::Fence => {
+                let fence = BindingAdmissionFence::environment(&binding);
+                self.fence(&fence, session, read_binding).await?;
+                Ok(Some(false))
+            }
         }
-        let fence = BindingAdmissionFence::environment(&binding);
-        self.fence(&fence, session, read_binding).await?;
-        Ok(Some(false))
     }
 }
