@@ -17,6 +17,18 @@ pub struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: core — Project exactly the retained Sandbox, owner and source before validating the opaque material and connection | credential_material_rules::material_owner
+    pub fn belongs_to(&self, sandbox: &Sandbox) -> bool {
+        credential_material_rules::material_owner(
+            self.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            self.owner.as_str(),
+            sandbox.owner.as_str(),
+            self.source == sandbox.credential.source,
+        ) && self.matches_source()
+            && self.matches_connection(sandbox)
+    }
+
     // formal: core — Project legacy repository and connector facts, validate the original route and compare exact selectors | credential_material_rules::github_connection_matches
     pub fn matches_connection(&self, sandbox: &Sandbox) -> bool {
         let expected = sandbox.credential.selected_connection();

@@ -142,10 +142,13 @@ pub(super) fn bootstrap_credential(
     sandbox: &Sandbox,
     material: CredentialMaterial,
 ) -> Result<CredentialPlan, PhaseBError> {
-    if material.sandbox_id != sandbox.id
-        || material.owner != sandbox.owner
-        || material.source != sandbox.credential.source
-        || material.authority.generation != 1
+    if !cma_sandbox_ops::credential_material_rules::material_owner(
+        material.sandbox_id.as_str(),
+        sandbox.id.as_str(),
+        material.owner.as_str(),
+        sandbox.owner.as_str(),
+        material.source == sandbox.credential.source,
+    ) || material.authority.generation != 1
         || !material.matches_source()
         || !material.matches_connection(sandbox)
     {

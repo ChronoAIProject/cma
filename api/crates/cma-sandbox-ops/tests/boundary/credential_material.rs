@@ -40,3 +40,79 @@ fn material_digest_matches_rule() {
     assert!(!material_digest_matches("provided-same", "provided-other"));
     assert!(!material_digest_matches("provided-same", "same"));
 }
+
+#[test]
+fn material_owner_rule() {
+    assert!(material_owner("s", "s", "owner", "owner", true));
+    assert!(!material_owner("s", "s", "foreign", "owner", true));
+    assert!(!material_owner("s", "s", "owner", "owner", false));
+    assert!(!material_owner("s", "foreign", "owner", "owner", true));
+}
+
+#[test]
+fn replayed_material_rule() {
+    assert!(replayed_material(
+        true,
+        7,
+        7,
+        2,
+        2,
+        "at",
+        "at",
+        Some(51),
+        50
+    ));
+    assert!(!replayed_material(
+        true,
+        7,
+        7,
+        2,
+        2,
+        "at",
+        "at",
+        Some(50),
+        50
+    ));
+    assert!(!replayed_material(
+        true,
+        8,
+        7,
+        2,
+        2,
+        "at",
+        "at",
+        Some(51),
+        50
+    ));
+    assert!(!replayed_material(
+        true,
+        7,
+        7,
+        2,
+        2,
+        "other",
+        "at",
+        Some(51),
+        50
+    ));
+    assert!(!replayed_material(
+        false,
+        7,
+        7,
+        2,
+        2,
+        "at",
+        "at",
+        Some(51),
+        50
+    ));
+}
+
+#[test]
+fn issuer_retryable_status_rule() {
+    assert!(issuer_retryable_status(429));
+    assert!(issuer_retryable_status(500));
+    assert!(issuer_retryable_status(503));
+    assert!(!issuer_retryable_status(499));
+    assert!(!issuer_retryable_status(401));
+}

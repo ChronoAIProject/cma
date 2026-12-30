@@ -45,3 +45,45 @@ pub fn credential_route_allowed(managed: bool, route_valid: Option<bool>) -> boo
 pub fn material_digest_matches(expected: &str, observed: &str) -> bool {
     expected == observed
 }
+
+// Rule — Custodied material must name the exact original Sandbox, owner and credential source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures material_owner_rule(observed_sandbox, sandbox, observed_owner, owner, source_matches, result)))]
+pub fn material_owner(
+    observed_sandbox: &str,
+    sandbox: &str,
+    observed_owner: &str,
+    owner: &str,
+    source_matches: bool,
+) -> bool {
+    observed_sandbox == sandbox && observed_owner == owner && source_matches
+}
+
+// Rule — A recovered prepared issuance belongs to its exact immutable origin, generation and issued timestamp and has not expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replayed_material_rule(prepared, original_fence, admitted_fence, authority_generation, intent_generation, issued, created, expires, now, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn replayed_material(
+    prepared: bool,
+    original_fence: u64,
+    admitted_fence: u64,
+    authority_generation: u64,
+    intent_generation: u64,
+    issued: &str,
+    created: &str,
+    expires: Option<u64>,
+    now: u64,
+) -> bool {
+    prepared
+        && original_fence == admitted_fence
+        && authority_generation == intent_generation
+        && issued == created
+        && match expires {
+            Some(expiry) => expiry > now,
+            None => false,
+        }
+}
+
+// Rule — Only rate-limit responses and server failures are transient issuer refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuer_retryable_status_rule(status, result)))]
+pub fn issuer_retryable_status(status: u16) -> bool {
+    status == 429 || status >= 500
+}

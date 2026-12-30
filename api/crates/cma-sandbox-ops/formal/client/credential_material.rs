@@ -42,4 +42,28 @@ pub fn check_material_digest_matches_rule(expected: &str, observed: &str) {
     let result = material_digest_matches("provided-same", "provided-other");
     assert(!result); // checks material_digest_matches_rule with check_material_digest_matches_rule in credential_material::material_digest_matches_rule
 }
+pub fn check_material_owner_rule(observed: &str, owner: &str, source: bool) {
+    let result = material_owner("s", "s", observed, owner, source);
+    assert(result ==> observed@ == owner@ && source);
+    let allowed = material_owner("s", "s", "owner", "owner", true);
+    assert(allowed);
+    let refused = material_owner("s", "s", "foreign", "owner", true);
+    assert(!refused); // checks material_owner_rule with check_material_owner_rule in credential_material::material_owner_rule
+}
+pub fn check_replayed_material_rule(fence: u64, expiry: Option<u64>, now: u64) {
+    let result = replayed_material(true, fence, 7, 2, 2, "at", "at", expiry, now);
+    assert(result ==> fence == 7 && expiry.is_some() && expiry.unwrap() > now);
+    let accepted = replayed_material(true, 7, 7, 2, 2, "at", "at", Some(51), 50);
+    assert(accepted);
+    let refused = replayed_material(true, 7, 7, 2, 2, "at", "at", Some(50), 50);
+    assert(!refused); // checks replayed_material_rule with check_replayed_material_rule in credential_material::replayed_material_rule
+}
+pub fn check_issuer_retryable_status_rule(status: u16) {
+    let result = issuer_retryable_status(status);
+    assert(result ==> status == 429 || status >= 500);
+    let result = issuer_retryable_status(429);
+    assert(result);
+    let result = issuer_retryable_status(499);
+    assert(!result); // checks issuer_retryable_status_rule with check_issuer_retryable_status_rule in credential_material::issuer_retryable_status_rule
+}
 }

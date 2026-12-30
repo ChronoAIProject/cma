@@ -12,4 +12,14 @@ pub open spec fn credential_route_allowed_rule(managed: bool, route_valid: Optio
 pub open spec fn material_digest_matches_rule(expected: &str, observed: &str, result: bool) -> bool {
     result == (expected@ == observed@)
 }
+pub open spec fn material_owner_rule(observed_sandbox: &str, sandbox: &str, observed_owner: &str, owner: &str, source_matches: bool, result: bool) -> bool {
+    result == (observed_sandbox@ == sandbox@ && observed_owner@ == owner@ && source_matches)
+}
+pub open spec fn replayed_material_rule(prepared: bool, original_fence: u64, admitted_fence: u64, authority_generation: u64, intent_generation: u64, issued: &str, created: &str, expires: Option<u64>, now: u64, result: bool) -> bool {
+    result == (prepared && original_fence == admitted_fence && authority_generation == intent_generation && issued@ == created@
+        && expires.is_some() && expires.unwrap() > now)
+}
+pub open spec fn issuer_retryable_status_rule(status: u16, result: bool) -> bool {
+    result == (status == 429 || status >= 500)
+}
 }

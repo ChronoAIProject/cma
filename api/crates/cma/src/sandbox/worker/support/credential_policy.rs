@@ -10,10 +10,5 @@ pub(in crate::sandbox::worker) fn material_matches(
     pending: &SandboxCredentialAuthority,
     material: &CredentialMaterial,
 ) -> bool {
-    material.sandbox_id == sandbox.id
-        && material.owner == sandbox.owner
-        && material.source == sandbox.credential.source
-        && material.matches_source()
-        && material.matches_connection(sandbox)
-        && &material.authority == pending
+    material.belongs_to(sandbox) && &material.authority == pending
 }
