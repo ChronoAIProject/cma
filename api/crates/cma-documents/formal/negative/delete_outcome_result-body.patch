@@ -1,7 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2744,3 +2744,3 @@
+@@ -2781,6 +2781,6 @@
+     if stored? {
+         Ok(Some(receipt))
      } else {
 -        Ok(None)
 +        Ok(Some(receipt))
      }
+ }

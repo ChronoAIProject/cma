@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2080,3 +2080,3 @@
+@@ -2083,7 +2083,7 @@
+         }
+         i += 1;
      }
 -    true
 +    false
  }
+
+ /// Rule — Only the first 50 or fewer requested entries can be exposed. Use the final raw entry before filtering.

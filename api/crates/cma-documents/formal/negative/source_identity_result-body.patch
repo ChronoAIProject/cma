@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -3138,3 +3138,3 @@
+@@ -3219,7 +3219,7 @@
+     left.owner_hash.as_str() == right.owner_hash.as_str()
+         && left.document_id.as_str() == right.document_id.as_str()
          && left.sha256.as_str() == right.sha256.as_str()
 -        && left.bytes == right.bytes
 +        && left.bytes == left.bytes
  }
+
+ /// Rule — A deletion may write its audit only after an exact owner fence and a live revision CAS. A losing CAS writes no obligation.

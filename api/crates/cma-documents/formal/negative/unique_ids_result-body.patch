@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2313,3 +2313,3 @@
+@@ -2317,7 +2317,7 @@
+         }
+         i += 1;
      }
 -    true
 +    false
  }
+
+ /// Rule — The last revision must carry the live source revision, title, digest and byte count.

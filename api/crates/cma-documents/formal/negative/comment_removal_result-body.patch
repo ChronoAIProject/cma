@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2584,3 +2584,3 @@
+@@ -2588,7 +2588,7 @@
+         }
+         i += 1;
      }
 -    Err(DocumentError::NotFound)
 +    Ok(())
  }
+
+ /// Rule — A reconciled authority must match the charged source and the exact admitted generation and reservation.
