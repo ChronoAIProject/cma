@@ -1,6 +1,7 @@
 //! Bind each active binding to its retained aggregate and prior entries.
 
-use super::state_rules::{channel_timestamp_order, channel_usage_window_order};
+use super::ownership_rules::ChannelBindingIdentity;
+use super::state_rules::{channel_timestamp_order, channel_usage_window_order, MAX_ACTIVE_CHANNEL_BINDINGS};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -48,4 +49,36 @@ pub fn active_channel_id_absent(prior: &[&str], id: &str) -> bool {
         index += 1;
     }
     true
+}
+
+// Rule — An insertion leaves room for one more binding and has no live owner of the same bridge partition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_insertion_rule(active@, incoming, result)))]
+pub fn channel_insertion(
+    active: &[ChannelBindingIdentity<'_>],
+    incoming: ChannelBindingIdentity<'_>,
+) -> ChannelInsertion {
+    if active.len() >= MAX_ACTIVE_CHANNEL_BINDINGS {
+        return ChannelInsertion::Full;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= active.len(), active.len() < MAX_ACTIVE_CHANNEL_BINDINGS,
+            forall |i: int| 0 <= i < index ==> !same_channel_partition(#[trigger] active@[i], incoming),
+        decreases active.len() - index,
+    ))]
+    while index < active.len() {
+        let binding = active[index];
+        if binding.bridge == incoming.bridge && binding.partition == incoming.partition {
+            return ChannelInsertion::Occupied;
+        }
+        index += 1;
+    }
+    ChannelInsertion::Available
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ChannelInsertion {
+    Full,
+    Occupied,
+    Available,
 }

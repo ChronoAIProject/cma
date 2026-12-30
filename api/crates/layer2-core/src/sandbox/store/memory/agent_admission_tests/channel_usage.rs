@@ -773,6 +773,67 @@ async fn channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_p
         )
         .await;
     }
+    let duplicate = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Attach {
+            binding: reference("binding-one", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "duplicate-id",
+    )
+    .await;
+    assert_eq!(
+        store.record_agent_channel_usage(duplicate).await.unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    assert_eq!(
+        snapshot.state.active_bindings.len(),
+        MAX_ACTIVE_CHANNEL_BINDINGS
+    );
+    let next = reference("replacement", 2, Some("binding-one"));
+    let replacement = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Replace {
+            before_binding_id: "binding-one".into(),
+            binding: next.clone(),
+        },
+        ChannelBindingChangeReason::Rebind,
+        "replace-one",
+    )
+    .await;
+    let event = plan_channel_usage(
+        &replacement,
+        &snapshot.provenance,
+        &snapshot.state,
+        Some(reference("binding-one", 1, None)),
+    )
+    .unwrap();
+    assert_eq!(
+        event.after.active_bindings.len(),
+        MAX_ACTIVE_CHANNEL_BINDINGS
+    );
+    assert!(event
+        .after
+        .active_bindings
+        .iter()
+        .any(|binding| binding.reference == next));
+    let occupied = mutation(
+        &store,
+        id,
+        ChannelUsageChange::Attach {
+            binding: reference("new-partition", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "full-before-partition",
+    )
+    .await;
+    assert!(matches!(
+        plan_channel_usage(&occupied, &snapshot.provenance, &snapshot.state, None),
+        Err(SandboxStoreError::InvalidTransaction("invalid channel usage facts"))
+    ));
     let before = store.lock().clone();
     for binding in [
         reference("overflow", 1, None),

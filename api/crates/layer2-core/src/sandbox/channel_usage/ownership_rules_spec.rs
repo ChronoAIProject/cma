@@ -69,4 +69,14 @@ pub open spec fn channel_actor_owns_target_rule(
     result == if active_match { first_matches } else { historical_matches }
 }
 
+pub open spec fn active_channel_position_rule(
+    active: Seq<ChannelBindingIdentity>, binding: &str, result: Option<usize>,
+) -> bool {
+    match result {
+        Some(position) => position < active.len() && active[position as int].binding@ == binding@
+            && forall |i: int| 0 <= i < position ==> (#[trigger] active[i]).binding@ != binding@,
+        None => forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i]).binding@ != binding@,
+    }
+}
+
 }

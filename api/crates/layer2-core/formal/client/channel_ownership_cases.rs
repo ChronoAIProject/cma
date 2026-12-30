@@ -1,5 +1,5 @@
 use layer2_core::sandbox::channel_usage::{
-    channel_actor_owns_introduced, channel_actor_owns_target, channel_predecessor_matches,
+    active_channel_position, channel_insertion, ChannelInsertion, channel_actor_owns_introduced, channel_actor_owns_target, channel_predecessor_matches,
     exact_channel_binding, retained_channel_member, ChannelBindingIdentity, ChannelExistingAction,
 };
 use vstd::prelude::*;
@@ -80,6 +80,41 @@ pub fn check_existing_channel_actor() {
     let precedence = channel_actor_owns_target("bridge", "binding", ChannelExistingAction::Use, &[foreign, history], Some(history));
     let missing = channel_actor_owns_target("bridge", "other", ChannelExistingAction::Use, &[], Some(history));
     assert(accepted && !detach && !precedence && !missing); // checks channel_actor_owns_target_rule with check_existing_channel_actor in sandbox::store::memory::agent_admission_tests::channel_usage::historical_tests::channel_usage_historical_use_requires_exact_evidence_and_keeps_siblings_active
+}
+
+pub fn check_active_channel_position() {
+    let row = ChannelBindingIdentity {
+        binding: "wanted", bridge: "bridge", partition: "partition", generation: 1, previous: None,
+    };
+    let other = ChannelBindingIdentity { binding: "other", ..row };
+    let rows: &[ChannelBindingIdentity] = &[other, row, row];
+    let hit = active_channel_position(rows, "wanted");
+    let missing = active_channel_position(rows, "missing");
+    proof {
+        assert(rows@ =~= seq![other, row, row]);
+        assert forall |i: int| 0 <= i < rows@.len()
+            implies (#[trigger] rows@[i]).binding@ != "missing"@ by {
+            assert(i == 0 || i == 1 || i == 2);
+        };
+    }
+    assert(hit == Some(1usize) && missing is None); // checks active_channel_position_rule with check_active_channel_position in sandbox::store::memory::agent_admission_tests::channel_usage::channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_partial_facts
+}
+
+pub fn check_channel_insertion(active: &[ChannelBindingIdentity]) {
+    let row = ChannelBindingIdentity {
+        binding: "first", bridge: "bridge", partition: "partition", generation: 1, previous: None,
+    };
+    let next = ChannelBindingIdentity { binding: "next", ..row };
+    let one: &[ChannelBindingIdentity] = &[row];
+    let actual = channel_insertion(active, next);
+    let occupied = channel_insertion(one, next);
+    let free = channel_insertion(&[], next);
+    proof {
+        assert(one@ =~= seq![row]);
+        assert(0 <= 0 < one@.len() && one@[0].partition@ == next.partition@ && one@[0].bridge@ == next.bridge@);
+    }
+    assert((actual is Full) == (active@.len() >= 16)
+        && occupied is Occupied && free is Available); // checks channel_insertion_rule with check_channel_insertion in sandbox::store::memory::agent_admission_tests::channel_usage::channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_partial_facts
 }
 
 }

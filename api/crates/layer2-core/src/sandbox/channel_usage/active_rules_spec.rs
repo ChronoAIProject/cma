@@ -22,4 +22,22 @@ pub open spec fn active_channel_id_absent_rule(prior: Seq<&str>, id: &str, resul
     result == (forall |i: int| 0 <= i < prior.len() ==> (#[trigger] prior[i])@ != id@)
 }
 
+pub open spec fn same_channel_partition(
+    left: ChannelBindingIdentity, right: ChannelBindingIdentity,
+) -> bool {
+    (left.bridge@, left.partition@) == (right.bridge@, right.partition@)
+}
+
+pub open spec fn channel_insertion_rule(
+    active: Seq<ChannelBindingIdentity>, incoming: ChannelBindingIdentity, result: ChannelInsertion,
+) -> bool {
+    match result {
+        ChannelInsertion::Full => active.len() >= MAX_ACTIVE_CHANNEL_BINDINGS,
+        ChannelInsertion::Occupied => active.len() < MAX_ACTIVE_CHANNEL_BINDINGS
+            && exists |i: int| 0 <= i < active.len() && same_channel_partition(#[trigger] active[i], incoming),
+        ChannelInsertion::Available => active.len() < MAX_ACTIVE_CHANNEL_BINDINGS
+            && forall |i: int| 0 <= i < active.len() ==> !same_channel_partition(#[trigger] active[i], incoming),
+    }
+}
+
 }

@@ -1,0 +1,8 @@
+--- a/src/sandbox/channel_usage/ownership_rules_spec.rs
++++ b/src/sandbox/channel_usage/ownership_rules_spec.rs
+@@ -75,4 +75,3 @@
+     match result {
+-        Some(position) => position < active.len() && active[position as int].binding@ == binding@
+-            && forall |i: int| 0 <= i < position ==> (#[trigger] active[i]).binding@ != binding@,
++        Some(position) => position < active.len() && active[position as int].binding@ == binding@,
+         None => forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i]).binding@ != binding@,

@@ -102,6 +102,24 @@ pub enum ChannelExistingAction {
     Detach,
 }
 
+// Rule — Return the first index with the requested binding ID, or no index.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_channel_position_rule(active@, binding, result)))]
+pub fn active_channel_position(active: &[ChannelBindingIdentity<'_>], binding: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= active.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] active@[i]).binding@ != binding@,
+        decreases active.len() - index,
+    ))]
+    while index < active.len() {
+        if active[index].binding == binding {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_actor_owns_target_rule(actor_bridge, binding, action, active@, historical, result)))]
 pub fn channel_actor_owns_target(
     actor_bridge: &str,

@@ -166,11 +166,8 @@ pub(super) fn apply(
             if let Some(previous) = predecessor {
                 previous.validate()?;
             }
-            if after
-                .active_bindings
-                .iter()
-                .any(|b| b.reference.binding_id == binding.binding_id)
-            {
+            let mut active = before.binding_identities();
+            if ownership_rules::active_channel_position(&active, &binding.binding_id).is_some() {
                 return Err(SandboxStoreError::Conflict);
             }
             if !event_rules::channel_change_reason(change, reason) {
@@ -180,10 +177,7 @@ pub(super) fn apply(
                 before_binding_id, ..
             } = change
             {
-                let position = after
-                    .active_bindings
-                    .iter()
-                    .position(|b| &b.reference.binding_id == before_binding_id)
+                let position = ownership_rules::active_channel_position(&active, before_binding_id)
                     .ok_or(SandboxStoreError::Conflict)?;
                 if !predecessor.is_some_and(|previous| {
                     ownership_rules::exact_channel_binding(
@@ -194,15 +188,12 @@ pub(super) fn apply(
                     return Err(SandboxStoreError::Conflict);
                 }
                 after.active_bindings.remove(position);
+                active.remove(position);
             }
-            if after.active_bindings.len() >= MAX_ACTIVE_CHANNEL_BINDINGS {
-                return Err(invalid());
-            }
-            if after.active_bindings.iter().any(|b| {
-                b.reference.bridge_id == binding.bridge_id
-                    && b.reference.partition_id == binding.partition_id
-            }) {
-                return Err(SandboxStoreError::Conflict);
+            match active_rules::channel_insertion(&active, binding.identity()) {
+                active_rules::ChannelInsertion::Full => return Err(invalid()),
+                active_rules::ChannelInsertion::Occupied => return Err(SandboxStoreError::Conflict),
+                active_rules::ChannelInsertion::Available => {}
             }
             after.active_bindings.push(ActiveChannelBinding {
                 reference: binding.clone(),
@@ -215,10 +206,10 @@ pub(super) fn apply(
             if !validation_rules::retained_channel_identifier(binding_id) {
                 return Err(invalid());
             }
-            let position = after
-                .active_bindings
-                .iter()
-                .position(|b| &b.reference.binding_id == binding_id);
+            let position = ownership_rules::active_channel_position(
+                &after.binding_identities(),
+                binding_id,
+            );
             if !event_rules::channel_change_reason(change, reason) {
                 return Err(invalid());
             }

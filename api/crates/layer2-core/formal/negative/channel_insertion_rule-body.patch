@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/active_rules.rs
++++ b/src/sandbox/channel_usage/active_rules.rs
+@@ -71,3 +71,3 @@
+         if binding.bridge == incoming.bridge && binding.partition == incoming.partition {
+-            return ChannelInsertion::Occupied;
++            return ChannelInsertion::Available;
+         }
