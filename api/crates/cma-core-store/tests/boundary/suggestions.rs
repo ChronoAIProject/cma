@@ -166,14 +166,7 @@ fn parent_fence_preserves_the_ordered_guard_and_update() {
     );
 
     assert_eq!(
-        parent_fence_write(
-            "sbx_one",
-            "tenant",
-            i64::MAX as u64 + 1,
-            None,
-            versions.clone()
-        )
-        .err(),
+        parent_fence_write(parent_fence_input(i64::MAX as u64 + 1, None)).err(),
         Some(ParentFenceRefusal::InvalidRevision)
     );
     assert_eq!(
