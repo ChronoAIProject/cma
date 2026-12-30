@@ -1,5 +1,6 @@
 use cma_sandbox_domain::binding::retained_authority::BindingGenerationGuard;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
