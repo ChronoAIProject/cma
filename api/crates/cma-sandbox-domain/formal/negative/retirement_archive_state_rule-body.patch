@@ -1,15 +1,14 @@
 --- a/src/retirement_archive_record.rs
 +++ b/src/retirement_archive_record.rs
-@@ -148,11 +148,11 @@
+@@ -148,11 +148,10 @@
  ) -> bool {
      match gate {
          None => true,
          Some(gate) => {
              retirement_archive_record_valid(gate)
 -                && retirement_archive_status_allowed(status, Some(gate.verified.is_some()))
-+
          }
      }
  }
- 
+
  // formal: no decision — Return the fixed typed archive refusal.
