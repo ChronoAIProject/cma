@@ -9,17 +9,18 @@ use tower::ServiceExt;
 async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical() {
     let router = layer1_public::rest::router();
     // Include the approval refusal responses, the updated access-approval
-    // summary and the refusals of calls that also accept a personal agent key.
+    // summary, the refusals of calls that also accept a personal agent key, the
+    // guide to owner links and the complete service list of an approval.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            649_507,
-            "c2cf10f0e162902051b0946b1e3ea99c3f046fc129451d7438976f39d86f2f7b",
+            651_650,
+            "93774cedd4b89dd53f9dbea7b57ad17e00aad93ffa50efea94dc7383d233d815",
         ),
         (
             "/agent-manager/openapi.json",
-            252_189,
-            "0e6eb324bd17bbc8ea9462ad2351e7e1f27da5d1427b3adfb809f08739f9efe5",
+            254_336,
+            "1a170fc4214fadb5a8c710776a0eab2616f084e3ec7cfd1ff8a558b75c1e2aa0",
         ),
     ] {
         let response = router

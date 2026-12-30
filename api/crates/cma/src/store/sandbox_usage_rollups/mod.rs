@@ -51,7 +51,9 @@ impl ReportingStore {
         if missing.is_empty() {
             return Ok(cached);
         }
-        let events = self.allocation_events(session, &missing, range).await?;
+        let events = self
+            .allocation_slice_events(session, &missing, range)
+            .await?;
         let mut updates = Vec::new();
         for s in states
             .iter()
