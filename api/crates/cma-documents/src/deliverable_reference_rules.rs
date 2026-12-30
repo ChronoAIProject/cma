@@ -416,6 +416,13 @@ pub(crate) fn file_label(raw: &str) -> String {
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
             scanned = scanned + 1;
+            assert(0 <= low <= high <= scanned <= raw@.len());
+            assert(marker_whitespace(raw@.take(low)));
+            assert(marker_whitespace(raw@.subrange(high, scanned)));
+            assert(if low == high { high == scanned }
+                else { !raw@[low].is_whitespace() && !raw@[high - 1].is_whitespace() });
+            assert(result@ == raw@.subrange(low, high));
+            assert(pending@ == raw@.subrange(high, scanned));
             assert(file_label_prefix(raw@, low, high, scanned, result@, pending@));
         }
     }
