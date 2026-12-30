@@ -294,6 +294,61 @@ async fn ordinary_admission_recovers_a_missed_top_up_without_an_active_sandbox()
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn paced_usage_keeps_the_cursor_when_a_low_owner_page_is_empty() {
+    use crate::store::sandbox_usage::checkpoint::LowCheckpointOwners;
+
+    let f = Fixture::start().await;
+    let now = clock().unwrap();
+    let low = StandingEvidence {
+        revision: 7,
+        observed_at_ms: now,
+        valid_until_ms: now + 300_000,
+        state: CreditState::Normal,
+        low: true,
+    };
+    let store = f.standing.store(&f.standing.database);
+    for offset in 0..100 {
+        let payer = format!("held-{offset:03}");
+        assert!(matches!(
+            store.record_answer(&payer, low, now).await.unwrap(),
+            StandingUpdate::Stored(_)
+        ));
+        store.record_hint(&payer, 8).await.unwrap();
+    }
+    let database = &f.standing.database;
+    let other_issuer =
+        CreditStandingStore::new(database, "https://second.example".into(), SERVICE.into());
+    let other_service = CreditStandingStore::new(database, ISSUER.into(), "other-service".into());
+    for (writer, payer) in [
+        (store, "next-low-owner"),
+        (other_issuer, "foreign-issuer-owner"),
+        (other_service, "foreign-service-owner"),
+    ] {
+        assert!(matches!(
+            writer.record_answer(payer, low, now).await.unwrap(),
+            StandingUpdate::Stored(_)
+        ));
+    }
+
+    let first = f.replica.page("").await.unwrap();
+    assert!(first.owners.is_empty());
+    assert_eq!(first.next_after.as_deref(), Some("held-099"));
+
+    let second = f
+        .replica
+        .page(first.next_after.as_deref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(second.owners.len(), 1);
+    assert_eq!(second.owners[0].payer, "next-low-owner");
+    assert_eq!(second.owners[0].valid_until_ms, low.valid_until_ms);
+    assert_eq!(second.next_after, None);
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), 0);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
     let f = Fixture::start().await;
     let payer = SubjectId::new(PAYER);
