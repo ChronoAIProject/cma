@@ -48,6 +48,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Keep periodic checkpoint scans moving after isolated usage conflicts and preserve other errors."
+items = [
+    "checkpoint_sweep", "checkpoint_sweep::checkpoint_step",
+    "checkpoint_sweep::CheckpointConflict", "checkpoint_sweep::CheckpointConflict::AttemptsExhausted",
+    "checkpoint_sweep::CheckpointConflict::IdentityMismatch", "checkpoint_sweep::CheckpointConflict::StateWriteMiss",
+    "checkpoint_sweep::CheckpointFailure", "checkpoint_sweep::CheckpointFailure::Conflict",
+    "checkpoint_sweep::CheckpointFailure::Conflict::0", "checkpoint_sweep::CheckpointFailure::Stop",
+    "checkpoint_sweep::CheckpointFailure::Stop::0", "checkpoint_sweep::CheckpointConflicts",
+    "checkpoint_sweep::CheckpointConflicts::attempts_exhausted",
+    "checkpoint_sweep::CheckpointConflicts::identity_mismatch",
+    "checkpoint_sweep::CheckpointConflicts::state_write_miss",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain usage buckets, metrics and reporting store access."
 items = [
     "ReportingStore", "ReportingStore::admit_report",

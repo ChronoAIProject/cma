@@ -30,6 +30,80 @@ async fn fixture(prefix: &str) -> (Client, String, MongoSandboxStore, Sandbox) {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conflict() {
+    use cma_usage::checkpoint_sweep::CheckpointConflicts;
+
+    let (client, name, store, first) = fixture("usage_sweep_conflict").await;
+    let mut second = first.clone();
+    second.id = SandboxId("usage-sandbox-z".into());
+    second.runtime.as_mut().unwrap().runtime_id = "usage-runtime-z".into();
+    assert!(first.id.as_str() < second.id.as_str());
+    store.create_sandbox(second.clone()).await.unwrap();
+    store
+        .append_sandbox_event(&second.id, NOW.into(), SandboxEventKind::Created)
+        .await
+        .unwrap();
+
+    let mut inconsistent = store.usage(&first.id).await.unwrap().unwrap();
+    inconsistent.created_at -= 1;
+    let first_filter = doc! {"_id": first.id.as_str()};
+    let seeded = crate::store::sandbox_usage::state_document(&inconsistent).unwrap();
+    let states = client
+        .database(&name)
+        .collection::<Document>(crate::store::sandbox_usage::STATES);
+    assert_eq!(
+        states
+            .replace_one(first_filter.clone(), seeded.clone())
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    assert_eq!(
+        store.checkpoint_usage_one(first.id.as_str(), MINUTE).await,
+        Err(SandboxStoreError::Conflict)
+    );
+
+    for _ in 0..2 {
+        let mut conflicts = CheckpointConflicts::default();
+        store
+            .checkpoint_usage(|| MINUTE.to_owned(), &mut conflicts)
+            .await
+            .unwrap();
+        assert_eq!(
+            conflicts,
+            CheckpointConflicts {
+                identity_mismatch: 1,
+                ..CheckpointConflicts::default()
+            }
+        );
+    }
+
+    assert_eq!(states.find_one(first_filter).await.unwrap(), Some(seeded));
+    let first_events = store
+        .usage_events(&first.id, &PageRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(first_events.items.len(), 1);
+    let second_state = store.usage(&second.id).await.unwrap().unwrap();
+    assert_eq!(second_state.revision, 2);
+    assert_eq!(second_state.last_observed_at, timestamp(MINUTE).unwrap());
+    assert_eq!(second_state.totals.uptime_seconds, 60);
+    let second_events = store
+        .usage_events(&second.id, &PageRequest::default())
+        .await
+        .unwrap();
+    assert_eq!(second_events.items.len(), 2);
+    let interval = &second_events.items[1];
+    assert_eq!(interval.started_at, timestamp(NOW).unwrap());
+    assert_eq!(interval.ended_at, timestamp(MINUTE).unwrap());
+    assert_eq!(interval.quantity.uptime_seconds, 60);
+
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_usage_checkpoint_concurrency_restart_and_summary_are_exact() {
     let (client, name, store, parent) = fixture("usage_concurrent").await;
     let other = MongoSandboxStore::open(&client, &name).await.unwrap();

@@ -1,4 +1,5 @@
 mod aggregate_rules;
+mod checkpoint_sweep;
 mod quantize;
 mod projection;
 mod projection_batch;
