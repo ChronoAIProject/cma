@@ -1,5 +1,4 @@
 //! Explicit one-Agent preparation under the same snapshot/majority write fence.
-use super::super::digest;
 use super::*;
 use crate::store::{
     agent_log::read_entry,
@@ -7,19 +6,16 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 use cma_core_store::{
-    agent_log_reader_rules::{
-        active_tail_complete, charge_segment_row, creation_lineage, prepared_active_proof,
-        source_row, PreparedActiveProof, SourceRow,
-    },
+    agent_log_reader_rules::{prepared_active_proof, PreparedActiveProof},
     agent_log_storage::{
-        fence_prepared_active_head, prepared_active_agent_write, segment_source_rows,
+        active_proof_record::scan_active_source, fence_prepared_active_head,
+        prepared_active_agent_write,
     },
 };
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogKind};
-use mongodb::{
-    bson::{self, RawDocumentBuf},
-    Client, Database,
-};
+#[cfg(test)]
+use layer2_core::sandbox::AgentLogKind;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::{bson, Client, Database};
 
 const fn unavailable() -> &'static str {
     "active log proof could not establish the original current head"
@@ -175,63 +171,9 @@ async fn scan(
     head: &Head,
     session: &mut ClientSession,
 ) -> Result<Binary, TransactionLogError> {
-    let source = majority_collection::<RawDocumentBuf>(database, "agent_log");
-    let mut cursor = segment_source_rows(
-        &source,
-        agent.id.as_str(),
-        head.active_start_seq,
-        head.last_seq,
-        false,
-    )
-    .session(&mut *session)
-    .await
-    .map_err(TransactionLogError::Driver)?;
-    let mut next = head.active_start_seq;
-    let mut bytes = 0_i64;
-    let mut leaves = Vec::new();
-    while let Some(raw) = cursor
-        .next(&mut *session)
+    scan_active_source(database, agent, head, session, read_entry)
         .await
-        .transpose()
-        .map_err(TransactionLogError::Driver)?
-    {
-        let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, length, super::super::MAX_BYTES).ok_or_else(corrupt)?;
-        let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        if source_row(
-            entry.agent_id == agent.id,
-            i64::try_from(entry.seq).ok(),
-            next,
-            head.last_seq,
-            matches!(&entry.kind, AgentLogKind::Created { .. }),
-        ) != SourceRow::Accepted
-        {
-            return Err(corrupt().into());
-        }
-        if let AgentLogKind::Created {
-            workspace_id,
-            worktree_id,
-        } = &entry.kind
-        {
-            if !creation_lineage(
-                entry.seq,
-                workspace_id.as_str(),
-                worktree_id.as_str(),
-                agent.workspace_id.as_str(),
-                agent.creation_worktree_id().as_str(),
-            ) {
-                return Err(corrupt().into());
-            }
-        }
-        leaves.extend_from_slice(
-            &digest::leaf(agent.id.as_str(), &head.incarnation, next, raw.as_bytes()).bytes,
-        );
-        next += 1;
-    }
-    if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
-        return Err(corrupt().into());
-    }
-    Ok(digest::binary(leaves))
+        .map_err(proof_storage_error)
 }
 
 #[cfg(test)]

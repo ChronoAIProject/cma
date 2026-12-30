@@ -8,7 +8,7 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 pub(super) use cma_core_store::agent_log_storage::active_proof_record::ActiveProof;
-use cma_core_store::agent_log_storage::active_proof_record::{self, ActiveProofWriteError};
+use cma_core_store::agent_log_storage::active_proof_record::{self, ActiveProofStorageError};
 pub(in crate::store) use cma_core_store::agent_log_storage::ACTIVE_PROOFS as COLLECTION;
 use mongodb::{
     bson::{doc, Binary, Document},
@@ -33,10 +33,14 @@ async fn persist_database(
     proof
         .persist_database(database, session)
         .await
-        .map_err(|error| match error {
-            ActiveProofWriteError::Domain(error) => TransactionLogError::Domain(error),
-            ActiveProofWriteError::Driver(error) => TransactionLogError::Driver(error),
-        })
+        .map_err(proof_storage_error)
+}
+
+fn proof_storage_error(error: ActiveProofStorageError) -> TransactionLogError {
+    match error {
+        ActiveProofStorageError::Domain(error) => TransactionLogError::Domain(error),
+        ActiveProofStorageError::Driver(error) => TransactionLogError::Driver(error),
+    }
 }
 
 pub(super) async fn read(

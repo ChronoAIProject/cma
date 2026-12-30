@@ -644,13 +644,44 @@ fn current_publication_binds_the_agent_and_source_position() {
 #[test]
 fn active_tail_requires_the_complete_range_and_measured_bytes() {
     use cma_core_store::{
-        agent_log_reader_rules::active_tail_complete, agent_log_storage::active_tail_source_filter,
+        agent_log_reader_rules::{
+            active_tail_complete, charge_segment_row, creation_lineage, segmented_append_sequence,
+            source_row, SourceRow,
+        },
+        agent_log_storage::active_tail_source_filter,
     };
 
     assert_eq!(
         active_tail_source_filter("agt", 7, 9),
         doc! {"agent_id": "agt", "seq": {"$gte": 7_i64, "$lte": 9_i64}},
     );
+    assert_eq!(source_row(true, Some(7), 7, 9, false), SourceRow::Accepted);
+    assert_eq!(
+        source_row(false, Some(7), 7, 9, false),
+        SourceRow::SequenceConflict
+    );
+    assert_eq!(
+        source_row(true, Some(7), 7, 9, true),
+        SourceRow::InvalidCreation
+    );
+    assert!(creation_lineage(
+        1,
+        "workspace",
+        "worktree",
+        "workspace",
+        "worktree"
+    ));
+    assert!(!creation_lineage(
+        1,
+        "workspace",
+        "other",
+        "workspace",
+        "worktree"
+    ));
+    assert_eq!(charge_segment_row(57, 43, 100), Some(100));
+    assert_eq!(charge_segment_row(57, 44, 100), None);
+    assert_eq!(segmented_append_sequence(9, 0, i64::MAX), Some(10));
+    assert_eq!(segmented_append_sequence(i64::MAX, 0, i64::MAX), None);
     assert!(active_tail_complete(10, 9, 57, 57));
     assert!(active_tail_complete(10, 9, 0, 0));
     assert!(!active_tail_complete(9, 9, 57, 57));

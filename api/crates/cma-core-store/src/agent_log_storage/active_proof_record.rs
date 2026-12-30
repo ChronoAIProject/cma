@@ -1,6 +1,7 @@
 //! Persisted revision-bound certificates over the active Agent log BSON.
 
-use layer2_core::sandbox::store::SandboxStoreError;
+use cma_kit_mongo::majority_collection;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
 use mongodb::{
     bson::{self, spec::BinarySubtype, Binary, Document, RawDocumentBuf},
     ClientSession, Database,
@@ -8,19 +9,29 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{active_proof_filter, publication_plan::PublicationPlan, write_active_proof};
+use super::{
+    active_proof_filter, publication_plan::PublicationPlan, segment_source_rows, write_active_proof,
+};
 use crate::{
     agent_log_reader_rules::{
         active_proof_state, active_proof_wire_fields_match, active_proof_write_confirmed,
-        ActiveProofState,
+        active_tail_complete, charge_segment_row, creation_lineage, segmented_append_sequence,
+        source_row, ActiveProofState, SourceRow,
     },
-    agent_log_segments::{corrupt, digest, Head},
+    agent_log_segments::{corrupt, digest, Head, MAX_BYTES},
 };
 
 #[derive(Debug)]
-pub enum ActiveProofWriteError {
+pub enum ActiveProofStorageError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<SandboxStoreError> for ActiveProofStorageError {
+    // formal: no decision — Preserve the domain error.
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Domain(error)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,7 +146,7 @@ impl ActiveProof {
         &self,
         database: &Database,
         session: &mut ClientSession,
-    ) -> Result<(), ActiveProofWriteError> {
+    ) -> Result<(), ActiveProofStorageError> {
         let filter = active_proof_filter(
             &self.id,
             &self.head.incarnation,
@@ -146,13 +157,13 @@ impl ActiveProof {
             database,
             filter,
             bson::serialize_to_document(self)
-                .map_err(|_| ActiveProofWriteError::Domain(corrupt()))?,
+                .map_err(|_| ActiveProofStorageError::Domain(corrupt()))?,
             session,
         )
         .await
-        .map_err(ActiveProofWriteError::Driver)?;
+        .map_err(ActiveProofStorageError::Driver)?;
         if !active_proof_write_confirmed(result.matched_count, result.upserted_id.is_some()) {
-            return Err(ActiveProofWriteError::Domain(corrupt()));
+            return Err(ActiveProofStorageError::Domain(corrupt()));
         }
         Ok(())
     }
@@ -201,4 +212,72 @@ pub fn decode_optional(
         ActiveProofState::Stale => Ok(None),
         ActiveProofState::Current => Ok(Some(proof.leaves)),
     }
+}
+
+/// Scan the complete certified active range in the caller's existing transaction.
+// formal: blocked — Read and decode raw BSON in the supplied session, then apply the verified row, byte and tail checks. | MongoDB driver and BSON | active_proof_first_creation_and_erasure_share_an_identity
+pub async fn scan_active_source(
+    database: &Database,
+    agent: &Agent,
+    head: &Head,
+    session: &mut ClientSession,
+    decode: impl Fn(&Document) -> Result<AgentLogEntry, SandboxStoreError>,
+) -> Result<Binary, ActiveProofStorageError> {
+    let source = majority_collection::<RawDocumentBuf>(database, "agent_log");
+    let mut cursor = segment_source_rows(
+        &source,
+        agent.id.as_str(),
+        head.active_start_seq,
+        head.last_seq,
+        false,
+    )
+    .session(&mut *session)
+    .await
+    .map_err(ActiveProofStorageError::Driver)?;
+    let mut next = head.active_start_seq;
+    let mut bytes = 0_i64;
+    let mut leaves = Vec::new();
+    while let Some(raw) = cursor
+        .next(&mut *session)
+        .await
+        .transpose()
+        .map_err(ActiveProofStorageError::Driver)?
+    {
+        let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
+        bytes = charge_segment_row(bytes, length, MAX_BYTES).ok_or_else(corrupt)?;
+        let entry = decode(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
+        if source_row(
+            entry.agent_id == agent.id,
+            i64::try_from(entry.seq).ok(),
+            next,
+            head.last_seq,
+            matches!(&entry.kind, AgentLogKind::Created { .. }),
+        ) != SourceRow::Accepted
+        {
+            return Err(corrupt().into());
+        }
+        if let AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } = &entry.kind
+        {
+            if !creation_lineage(
+                entry.seq,
+                workspace_id.as_str(),
+                worktree_id.as_str(),
+                agent.workspace_id.as_str(),
+                agent.creation_worktree_id().as_str(),
+            ) {
+                return Err(corrupt().into());
+            }
+        }
+        leaves.extend_from_slice(
+            &digest::leaf(agent.id.as_str(), &head.incarnation, next, raw.as_bytes()).bytes,
+        );
+        next = segmented_append_sequence(next, 0, i64::MAX).ok_or_else(corrupt)?;
+    }
+    if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
+        return Err(corrupt().into());
+    }
+    Ok(digest::binary(leaves))
 }
