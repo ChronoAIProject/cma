@@ -48,11 +48,15 @@ pub(super) fn admit(
             && agents
                 .iter()
                 .any(|agent| agent.id == command.receipt.envelope.agent_id)
-    }) || state.sandbox_sessions.iter().any(|((id, _), expiry)| {
-        id == &current.id
-            && crate::seconds_from_rfc3339(expiry)
-                .is_none_or(|at| i128::from(at) * 1000 > i128::from(now_ms))
-    });
+    }) || state
+        .domain
+        .sandbox_sessions
+        .iter()
+        .any(|((id, _), expiry)| {
+            id == &current.id
+                && crate::seconds_from_rfc3339(expiry)
+                    .is_none_or(|at| i128::from(at) * 1000 > i128::from(now_ms))
+        });
     if busy {
         return Err(SandboxStoreError::Conflict);
     }

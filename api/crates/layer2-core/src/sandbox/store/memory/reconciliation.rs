@@ -130,10 +130,11 @@ impl InMemorySandboxStore {
                 .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
                 .ok_or_else(|| SandboxStoreError::Corrupt("recovery operation is absent".into()))?;
             candidate
+                .domain
                 .runtime_loss_images
                 .insert(id.clone(), (operation.op_id.clone(), image));
         } else {
-            candidate.runtime_loss_images.remove(&id);
+            candidate.domain.runtime_loss_images.remove(&id);
         }
         save_record!(
             candidate,

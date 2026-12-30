@@ -81,7 +81,7 @@ fn memory_snapshot_refuses_stale_revision_and_current_session() {
     validate_in_memory(&store.lock(), &id, &proof, at_ms).unwrap();
     store.lock().sandboxes.get_mut(&id).unwrap().revision += 1;
     assert!(validate_in_memory(&store.lock(), &id, &proof, at_ms).is_err());
-    store.lock().sandbox_sessions.insert(
+    store.lock().domain.sandbox_sessions.insert(
         (id.clone(), "fixture-session".into()),
         "2026-09-05T01:00:00Z".into(),
     );

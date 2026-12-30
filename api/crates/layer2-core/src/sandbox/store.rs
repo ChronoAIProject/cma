@@ -328,6 +328,7 @@ struct WorkspaceDirectoryRemoval {
 
 #[derive(Clone, Default)]
 struct State {
+    domain: cma_sandbox_domain::store::MemoryState,
     admission_control: crate::admission::AdmissionControl,
     admission_audit: Vec<crate::ActivityRecord>,
     admission_history: Vec<crate::admission::AdmissionChange>,
@@ -365,16 +366,13 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
-    runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
-    sandbox_quotas: HashMap<SubjectId, crate::platform_service::SandboxQuotaOverride>,
     workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     worktrees: HashMap<WorktreeId, Worktree>,
     agents: HashMap<AgentId, Agent>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     agent_delete_witnesses: HashMap<AgentId, workspace_worker::MemoryAgentDeleteWitness>,
-    agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
     sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
@@ -382,7 +380,6 @@ struct State {
     agent_message_checkpoints: HashMap<AgentId, AgentMessageCheckpoint>,
     agent_retained_output: HashMap<AgentId, AgentMessageCheckpoint>,
     checkpoints: HashMap<(SandboxId, u64), super::SandboxCheckpointRef>,
-    sandbox_sessions: std::collections::BTreeMap<(SandboxId, String), String>,
 }
 
 impl InMemorySandboxStore {

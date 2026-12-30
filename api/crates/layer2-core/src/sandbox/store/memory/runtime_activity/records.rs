@@ -232,7 +232,7 @@ pub(super) fn capture(
             ) || command.work.lease.is_some(),
         )?);
     }
-    for ((sandbox_id, session), expires) in &state.sandbox_sessions {
+    for ((sandbox_id, session), expires) in &state.domain.sandbox_sessions {
         if sandbox_id != id {
             continue;
         }

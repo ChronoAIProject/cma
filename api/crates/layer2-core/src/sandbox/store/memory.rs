@@ -81,7 +81,6 @@ mod retained_reopen;
 mod retained_reopen_tests;
 mod runtime_activity;
 mod sandbox_controls;
-mod sessions;
 mod startup_commands;
 mod targeted_controls;
 #[cfg(test)]
@@ -92,6 +91,56 @@ mod unpublished_recovery;
 mod unpublished_recovery_tests;
 mod workspace_lifecycle;
 mod workspace_store;
+
+#[async_trait]
+impl SandboxSessionStore for InMemorySandboxStore {
+    async fn open_sandbox_session(
+        &self,
+        sandbox_id: &SandboxId,
+        session_id: &str,
+        lease_expires_at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        let mut state = self.lock();
+        let status = state
+            .sandboxes
+            .get(sandbox_id)
+            .map(|sandbox| sandbox.status);
+        state
+            .domain
+            .open_sandbox_session(sandbox_id, session_id, lease_expires_at, status)
+    }
+
+    async fn renew_sandbox_session(
+        &self,
+        sandbox_id: &SandboxId,
+        session_id: &str,
+        lease_expires_at: &str,
+    ) -> Result<(), SandboxStoreError> {
+        self.lock()
+            .domain
+            .renew_sandbox_session(sandbox_id, session_id, lease_expires_at)
+    }
+
+    async fn close_sandbox_session(
+        &self,
+        sandbox_id: &SandboxId,
+        session_id: &str,
+    ) -> Result<(), SandboxStoreError> {
+        self.lock()
+            .domain
+            .close_sandbox_session(sandbox_id, session_id)
+    }
+
+    async fn has_open_sandbox_session(
+        &self,
+        sandbox_id: &SandboxId,
+        observed_at: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        self.lock()
+            .domain
+            .has_open_sandbox_session(sandbox_id, observed_at)
+    }
+}
 
 #[async_trait]
 impl SandboxStore for InMemorySandboxStore {

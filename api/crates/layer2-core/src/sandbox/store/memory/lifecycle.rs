@@ -59,6 +59,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             .count();
         let live_limit = match admission.limit_class {
             SandboxLimitClass::Owner => state
+                .domain
                 .sandbox_quotas
                 .get(&admission.sandbox.owner)
                 .copied()
@@ -169,6 +170,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .filter(|lease| lease.op_kind == crate::sandbox::lifecycle::MajorOpKind::ReviveSandbox)
             .map(|lease| &lease.op_id);
         Ok(state
+            .domain
             .runtime_loss_images
             .get(&sandbox.id)
             .filter(|(key, _)| operation == Some(key))
@@ -322,7 +324,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .map(|agent| agent.id.clone())
             .collect();
         state.sandboxes.remove(id);
-        state.runtime_loss_images.remove(id);
+        state.domain.runtime_loss_images.remove(id);
         state
             .sandbox_admissions
             .retain(|_, (sandbox_id, _, _)| sandbox_id != id);
@@ -336,6 +338,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         state.worktrees.retain(|_, row| &row.sandbox_id != id);
         state.agents.retain(|_, row| &row.sandbox_id != id);
         state
+            .domain
             .agent_reuse_bindings
             .retain(|_, (agent_id, _)| !agent_ids.contains(agent_id));
         for agent_id in agent_ids {

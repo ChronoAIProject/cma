@@ -103,6 +103,7 @@ impl InMemorySandboxStore {
                 reuse_existing
                     || !admission.claims_unused_prepared_agent(agent)
                     || (!state
+                        .domain
                         .agent_reuse_bindings
                         .values()
                         .any(|(id, _)| id == &agent.id)
@@ -163,7 +164,7 @@ impl InMemorySandboxStore {
                 || first_event.is_some()
                 || matches!(admission.origin, AgentOrigin::Trigger { .. })
             {
-                candidate.agent_reuse_bindings.insert(
+                candidate.domain.agent_reuse_bindings.insert(
                     (admission.owner.clone(), admission.creation_key.clone()),
                     (agent.id.clone(), reuse_fingerprint(&admission)?),
                 );
@@ -339,6 +340,7 @@ fn replay_agent_admission(
     admission: &AgentAdmission,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
     let binding = state
+        .domain
         .agent_reuse_bindings
         .get(&(admission.owner.clone(), admission.creation_key.clone()))
         .cloned();

@@ -3,7 +3,7 @@ use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::store::{
-    page, DesktopSessionRequest, Page, PageRequest, SandboxStoreError,
+    page, DesktopSessionRequest, MemoryState, Page, PageRequest, SandboxStoreError,
 };
 use cma_types::SandboxId;
 use serde_json::json;
@@ -119,4 +119,70 @@ fn store_refusals_preserve_the_lifecycle_and_quota_evidence() {
         SandboxStoreError::InvalidPage.to_string(),
         "invalid page request"
     );
+}
+
+#[test]
+fn memory_session_admission_preserves_refusal_order_and_lease_expiry() {
+    let first = SandboxId("sandbox-1".into());
+    let second = SandboxId("sandbox-2".into());
+    let expires = "2026-01-01T00:01:00Z";
+    let renewed = "2026-01-01T00:02:00Z";
+    let mut state = MemoryState::default();
+
+    assert_eq!(
+        state.open_sandbox_session(&first, "", expires, None),
+        Err(SandboxStoreError::InvalidTransaction(
+            "sandbox session request is invalid"
+        ))
+    );
+    assert_eq!(
+        state.open_sandbox_session(&first, "desktop", expires, None),
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(
+        state.open_sandbox_session(&first, "desktop", expires, Some(SandboxStatus::Paused)),
+        Err(SandboxStoreError::Conflict)
+    );
+    state
+        .open_sandbox_session(&first, "desktop", expires, Some(SandboxStatus::Active))
+        .unwrap();
+    assert_eq!(
+        state.open_sandbox_session(&first, "desktop", renewed, Some(SandboxStatus::Active)),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        state
+            .sandbox_sessions
+            .get(&(first.clone(), "desktop".into()))
+            .map(String::as_str),
+        Some(expires)
+    );
+
+    let mut candidate = state.clone();
+    candidate
+        .renew_sandbox_session(&first, "desktop", renewed)
+        .unwrap();
+    candidate
+        .open_sandbox_session(&second, "desktop", expires, Some(SandboxStatus::Active))
+        .unwrap();
+    assert_eq!(
+        candidate.has_open_sandbox_session(&first, "invalid"),
+        Err(SandboxStoreError::InvalidTransaction(
+            "sandbox session observation is invalid"
+        ))
+    );
+    assert_eq!(candidate.sandbox_sessions.len(), 2);
+    assert!(candidate.has_open_sandbox_session(&first, expires).unwrap());
+    assert!(!candidate
+        .has_open_sandbox_session(&second, expires)
+        .unwrap());
+    assert_eq!(candidate.sandbox_sessions.len(), 1);
+    assert_eq!(
+        candidate.renew_sandbox_session(&second, "desktop", renewed),
+        Err(SandboxStoreError::NotFound)
+    );
+    assert!(!state.has_open_sandbox_session(&first, expires).unwrap());
+    candidate.close_sandbox_session(&first, "desktop").unwrap();
+    candidate.close_sandbox_session(&first, "desktop").unwrap();
+    assert!(candidate.sandbox_sessions.is_empty());
 }
