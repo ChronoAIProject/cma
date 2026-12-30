@@ -5,6 +5,7 @@ use axum::{
     http::{header, Method, Request},
 };
 use layer2_core::{
+    resource_access::CredentialSource,
     sandbox::{
         agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryPhase, RecoveryTarget},
         agent_capacity_recovery::{commands::RecoveryStatus, CapacityRecoveryDisposition},
