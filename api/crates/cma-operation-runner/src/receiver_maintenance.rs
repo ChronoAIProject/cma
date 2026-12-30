@@ -61,9 +61,13 @@ pub struct ReceiverRetirementFacts<Stop, Operation> {
 
 // Rule — Stopped, failed, and deleted Agents may retire their receiver only with no admitted turn, stop request, operation lease, or cleanup debt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inactive_retirement_result(facts, result)))]
-pub fn inactive_retirement_eligible<Stop, Operation>(facts: ReceiverRetirementFacts<Stop, Operation>) -> bool {
-    matches!(facts.status, AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted)
-        && facts.active_turn.is_none()
+pub fn inactive_retirement_eligible<Stop, Operation>(
+    facts: ReceiverRetirementFacts<Stop, Operation>,
+) -> bool {
+    matches!(
+        facts.status,
+        AgentStatus::Stopped | AgentStatus::Failed | AgentStatus::Deleted
+    ) && facts.active_turn.is_none()
         && facts.stop_request.is_none()
         && facts.operation.is_none()
         && facts.cleanup_count == 0

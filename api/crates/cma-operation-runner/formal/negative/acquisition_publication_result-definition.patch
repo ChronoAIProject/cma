@@ -2,4 +2,4 @@
 +++ b/src/ownership_spec.rs
 @@ -98,1 +98,1 @@
 -    match result {
-+    (result == Err(AcquisitionRefusal::MemberExpired) && deadline matches Some(sample) && sample.remaining_ns == 0) || match result {
++    (result == Err(AcquisitionRefusal::MemberExpired) && (deadline matches Some(sample) && sample.remaining_ns == 0)) || match result {

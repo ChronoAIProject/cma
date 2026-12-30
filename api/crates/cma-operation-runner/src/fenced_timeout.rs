@@ -116,7 +116,10 @@ pub fn rollback_cause_applies(
 ) -> bool {
     !matches!(cause, RollbackCauseKind::CreateCredentialExpiry)
         || (matches!(resource, RollbackResource::Sandbox)
-            && matches!(operation, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox))
+            && matches!(
+                operation,
+                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+            ))
 }
 
 /// Identity of a rollback action under one exact owner and runtime generation.

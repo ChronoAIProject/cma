@@ -105,7 +105,10 @@ pub struct SampledDeadline<Deadline> {
 
 // Rule — Preserve closed custody. A live owner takes the proposed deadline only while it is strictly later than the clock sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_renewal_result(live, proposed, result)))]
-pub fn local_renewal<Deadline>(live: bool, proposed: SampledDeadline<Deadline>) -> LocalRenewal<Deadline> {
+pub fn local_renewal<Deadline>(
+    live: bool,
+    proposed: SampledDeadline<Deadline>,
+) -> LocalRenewal<Deadline> {
     if !live {
         LocalRenewal::Preserve
     } else if proposed.remaining_ns > 0 {
@@ -617,7 +620,11 @@ pub fn heartbeat_write_window(
         let cap = u128::from(store_ms / 2) * 1_000_000;
         let reserve = if half_lease < cap { half_lease } else { cap };
         HeartbeatWriteWindow::ShareLease {
-            reserve_ns: if reserve <= u128::from(u64::MAX) { reserve as u64 } else { u64::MAX },
+            reserve_ns: if reserve <= u128::from(u64::MAX) {
+                reserve as u64
+            } else {
+                u64::MAX
+            },
         }
     } else {
         let spacing_ns = u128::from(heartbeat_retry_spacing_ms(prior_failures)) * 1_000_000;

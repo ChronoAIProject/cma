@@ -430,36 +430,39 @@ impl<'a> FencedTimeoutGuard<'a> {
             let local_remaining_ns = (now < deadline)
                 .then(|| expires.saturating_duration_since(Instant::now()).as_nanos());
             let ms = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
-            let (ready_at, class) = match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
-                PhaseBAction::Superseded => return Ok(Outcome::Superseded),
-                PhaseBAction::Publish(output) => {
-                    return Ok(outcome(
-                        constructed(|| commit_c(output)).await?,
-                        Outcome::Published,
-                    ));
-                }
-                PhaseBAction::RetainedRuntimeUnverified => {
-                    return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
-                }
-                PhaseBAction::CreateCredentialExpiry => {
-                    break 'rollback Some(RollbackCause::CreateCredentialExpiry);
-                }
-                PhaseBAction::EffectRefused => break 'rollback Some(RollbackCause::EffectRefused),
-                PhaseBAction::Deadline => break 'rollback Some(RollbackCause::Deadline),
-                PhaseBAction::RetryAfter(delay) => {
-                    (retry_timestamp(now, ms(delay), 0, deadline), None)
-                }
-                PhaseBAction::RetryNativeHomeAt { ready_at, class } => {
-                    let obs = Instant::now();
-                    let at = retry_timestamp(
-                        now,
-                        ms(ready_at.saturating_duration_since(obs)),
-                        ms(obs.saturating_duration_since(ready_at)),
-                        deadline,
-                    );
-                    (at, class)
-                }
-            };
+            let (ready_at, class) =
+                match phase_b_action(effect.ok(), now, deadline, local_remaining_ns) {
+                    PhaseBAction::Superseded => return Ok(Outcome::Superseded),
+                    PhaseBAction::Publish(output) => {
+                        return Ok(outcome(
+                            constructed(|| commit_c(output)).await?,
+                            Outcome::Published,
+                        ));
+                    }
+                    PhaseBAction::RetainedRuntimeUnverified => {
+                        return Err(SandboxStoreError::RetainedRuntimeUnverified.into());
+                    }
+                    PhaseBAction::CreateCredentialExpiry => {
+                        break 'rollback Some(RollbackCause::CreateCredentialExpiry);
+                    }
+                    PhaseBAction::EffectRefused => {
+                        break 'rollback Some(RollbackCause::EffectRefused)
+                    }
+                    PhaseBAction::Deadline => break 'rollback Some(RollbackCause::Deadline),
+                    PhaseBAction::RetryAfter(delay) => {
+                        (retry_timestamp(now, ms(delay), 0, deadline), None)
+                    }
+                    PhaseBAction::RetryNativeHomeAt { ready_at, class } => {
+                        let obs = Instant::now();
+                        let at = retry_timestamp(
+                            now,
+                            ms(ready_at.saturating_duration_since(obs)),
+                            ms(obs.saturating_duration_since(ready_at)),
+                            deadline,
+                        );
+                        (at, class)
+                    }
+                };
             let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
                 return Ok(Outcome::Superseded);
             };

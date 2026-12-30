@@ -6,9 +6,9 @@ use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
 use cma_operation_runner::ownership::{
-    BatchReadbackAction, BatchReadbackEvidence, BatchReadbackMode, LifecycleClaimFrame,
-    LifecycleWatchAction, batch_readback_action, lifecycle_confirmation_valid,
-    lifecycle_renewal_due, lifecycle_watch_action, same_lifecycle_claim,
+    batch_readback_action, lifecycle_confirmation_valid, lifecycle_renewal_due,
+    lifecycle_watch_action, same_lifecycle_claim, BatchReadbackAction, BatchReadbackEvidence,
+    BatchReadbackMode, LifecycleClaimFrame, LifecycleWatchAction,
 };
 use futures_util::stream::FuturesUnordered;
 
@@ -144,7 +144,10 @@ impl OwnershipCoordinator {
                         Some(deadline) => BatchReadbackEvidence::OwnerLive {
                             deadline,
                             remaining_ns: super::super::remaining_ns(deadline, heartbeat.started),
-                            observed_remaining_ns: super::super::remaining_ns(observed, heartbeat.started),
+                            observed_remaining_ns: super::super::remaining_ns(
+                                observed,
+                                heartbeat.started,
+                            ),
                         },
                     }
                 }
