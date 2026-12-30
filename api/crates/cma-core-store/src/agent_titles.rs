@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod bounded;
+pub mod title_evidence;
 
 pub trait TitleReadPort: Sync {
     type Capture: Send + Sync;

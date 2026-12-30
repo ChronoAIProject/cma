@@ -1,8 +1,12 @@
 //! A title needs four immutable source points, independent of first-turn length.
 use super::*;
+use crate::agent_titles::title_evidence::{
+    indexed_title_plan, indexed_title_source, IndexedTitleFacts, IndexedTitlePlan, TitleMessage,
+    TitleSourceRow, TitleStart,
+};
 use layer2_core::sandbox::AgentTranscriptRole;
 
-// formal: open — Prove the eligible turn's exact point request and source witness.
+// formal: open — The lower title fold still needs its Conversation Domain contract. | agent_titles::title_evidence::indexed_title_plan | agent_titles::title_evidence::indexed_title_source
 pub(super) async fn read(
     port: &impl TitleReadPort,
     agent: &Agent,
@@ -16,32 +20,62 @@ pub(super) async fn read(
         .turn_evidence(&source, turn, session)
         .await?
         .ok_or(AgentTitleStoreError::Corrupt)?;
-    if facts.turn_sequence != turn {
-        return Err(AgentTitleStoreError::Corrupt);
-    }
-    if !facts.title_eligible || !facts.source_completed {
-        return Ok(None);
-    }
-    let (Some(owner), Some((answer, AgentTranscriptRole::Agent, _)), Some(end)) = (
-        facts.owner_sequence,
-        facts.last_message.as_ref(),
-        facts.end_sequence,
-    ) else {
-        return Ok(None);
+    let request = indexed_title_plan(
+        turn,
+        IndexedTitleFacts {
+            turn: facts.turn_sequence,
+            eligible: facts.title_eligible,
+            completed: facts.source_completed,
+            owner: facts.owner_sequence,
+            answer: facts
+                .last_message
+                .as_ref()
+                .map(|(sequence, role, _)| match role {
+                    AgentTranscriptRole::Owner => TitleMessage::Owner,
+                    AgentTranscriptRole::Agent => TitleMessage::Agent(*sequence),
+                }),
+            end: facts.end_sequence,
+        },
+    );
+    let points = match request {
+        IndexedTitlePlan::Corrupt => return Err(AgentTitleStoreError::Corrupt),
+        IndexedTitlePlan::Skip => return Ok(None),
+        IndexedTitlePlan::Read(points) => points,
     };
-    let rows = port
-        .points(&source, &[turn, owner, *answer, end], session)
-        .await?;
-    if !matches!(&rows[0].kind, AgentLogKind::TurnStarted {turn_sequence, origin_key, model}
-        if *turn_sequence == turn && origin_key == &facts.origin_key && model == &facts.model)
-        || rows[0].appended_at != facts.started_at
-        || !matches!(rows[1].kind, AgentLogKind::OwnerMessage { .. })
-        || !matches!(rows[2].kind, AgentLogKind::AgentMessage { .. })
-        || !matches!(rows[3].kind, AgentLogKind::TurnCompleted { turn_sequence } if turn_sequence == turn)
-    {
+    let rows = port.points(&source, &points, session).await?;
+    let projected: Vec<_> = rows.iter().map(source_row).collect();
+    if !indexed_title_source(
+        TitleStart {
+            turn,
+            origin: facts.origin_key.as_deref(),
+            model: facts.model.as_deref(),
+            appended_at: &facts.started_at,
+        },
+        &projected,
+    ) {
         return Err(AgentTitleStoreError::Corrupt);
     }
     // Eligibility is certified by the exact writer fold. The original title
     // fold still owns truncation and the selected owner/last-answer semantics.
     Ok(AgentTitleTranscript::from_complete_log(&rows))
+}
+
+// formal: no decision — Project each certified row's original kind and witnessed turn fields.
+fn source_row(entry: &AgentLogEntry) -> TitleSourceRow<'_> {
+    match &entry.kind {
+        AgentLogKind::TurnStarted {
+            turn_sequence,
+            origin_key,
+            model,
+        } => TitleSourceRow::Started(TitleStart {
+            turn: *turn_sequence,
+            origin: origin_key.as_deref(),
+            model: model.as_deref(),
+            appended_at: &entry.appended_at,
+        }),
+        AgentLogKind::OwnerMessage { .. } => TitleSourceRow::Owner,
+        AgentLogKind::AgentMessage { .. } => TitleSourceRow::Agent,
+        AgentLogKind::TurnCompleted { turn_sequence } => TitleSourceRow::Completed(*turn_sequence),
+        _ => TitleSourceRow::Other,
+    }
 }
