@@ -90,3 +90,49 @@ fn claim_identity_preserves_boundaries_and_order() {
     assert!(!same_claim_fields(&[Signed(1)], &[Number(1)]));
     assert!(!same_claim_fields(&[Flag(false)], &[Flag(true)]));
 }
+
+impl cma_runtime_wire::home_request_equality::RetainedHomeRequest for Request {
+    fn matches_retained_request(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+#[test]
+fn retained_cleanup_uses_both_requests_and_every_ordered_member() {
+    use cma_sandbox_contract::native_pool::same_native_pool_cleanup;
+
+    let original: NativePoolCleanup<Request> = serde_json::from_str(
+        r#"{"request":4,"claim":{"request":7,"name":"claim","uid":"u","resource_version":"003","sandbox_name":null},"members":[{"name":"pod","uid":"id"},{"name":"second","uid":"id2","pvc_uid":"v"}]}"#,
+    )
+    .unwrap();
+    assert!(same_native_pool_cleanup(&original, &original.clone()));
+    let sample = serde_json::to_value(&original).unwrap();
+    for (pointer, value) in [
+        ("/request", serde_json::json!(7)),
+        ("/claim/request", serde_json::json!(4)),
+        ("/claim/resource_version", serde_json::json!("3")),
+        ("/claim/sandbox_name", serde_json::json!("")),
+        ("/claim", serde_json::Value::Null),
+        ("/members/0/name", serde_json::json!("other")),
+        ("/members/1/uid", serde_json::json!("id")),
+        ("/members/1/pvc_uid", serde_json::Value::Null),
+    ] {
+        let mut fixture = sample.clone();
+        *fixture.pointer_mut(pointer).unwrap() = value;
+        let edited = serde_json::from_value(fixture).unwrap();
+        assert!(!same_native_pool_cleanup(&original, &edited), "{pointer}");
+        assert!(!same_native_pool_cleanup(&edited, &original), "{pointer}");
+    }
+    let mut changed = original.clone();
+    changed.members.swap(0, 1);
+    assert!(!same_native_pool_cleanup(&original, &changed));
+    changed.members.pop();
+    assert!(!same_native_pool_cleanup(&original, &changed));
+    changed.claim = None;
+    changed.members.clear();
+    assert!(same_native_pool_cleanup(&changed, &changed.clone()));
+    changed.members = vec![original.members[0].clone(); 17];
+    let mut late = changed.clone();
+    late.members[16].pvc_uid = Some("late".into());
+    assert!(!same_native_pool_cleanup(&changed, &late));
+}

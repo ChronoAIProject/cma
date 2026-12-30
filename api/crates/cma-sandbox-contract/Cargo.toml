@@ -57,6 +57,7 @@ items = [
     "native_pool::NativePoolMember::new",
     "native_pool::NativePoolMember::pvc_uid",
     "native_pool::NativePoolMember::uid",
+    "native_pool::same_native_pool_cleanup",
     "native_pool::unique_member_names",
     "native_pool::valid_cleanup_member",
     "native_pool::valid_cleanup_members",

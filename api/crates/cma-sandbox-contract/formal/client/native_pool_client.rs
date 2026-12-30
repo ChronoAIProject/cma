@@ -1,10 +1,37 @@
 use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
+use cma_runtime_wire::home_request_equality::{native_pool_claim_equal, RetainedHomeRequest};
 use cma_sandbox_contract::native_pool::{
+    same_native_pool_cleanup, NativePoolCleanup,
     NativePoolMember, unique_member_names, valid_cleanup_member, valid_cleanup_members,
 };
 
 
 verus! {
+
+pub fn check_native_pool_cleanup<R: RetainedHomeRequest>(
+    a: &NativePoolCleanup<R>, b: &NativePoolCleanup<R>,
+) {
+    let same = same_native_pool_cleanup(a, b);
+    let ghost changed_claim = match (&a.claim, &b.claim) {
+        (Some(l), Some(r)) => !native_pool_claim_equal(l, r),
+        (None, None) => false,
+        _ => true,
+    };
+    let ghost changed_member = exists |i: int| 0 <= i < a.members@.len() && {
+        let l = #[trigger] a.members@[i];
+        let r = b.members@[i];
+        ||| l.uid@ != r.uid@ || l.name@ != r.name@
+        ||| match (&l.pvc_uid, &r.pvc_uid) {
+            (Some(x), Some(y)) => x@ != y@,
+            (None, None) => false,
+            _ => true,
+        }
+    };
+    let ghost different = !a.request.retained_request_equal(&b.request) || changed_claim
+        || a.members@.len() != b.members@.len() || changed_member;
+    assert(same == !different); // checks native_pool_cleanup_equal with check_native_pool_cleanup in boundary::native_pool::retained_cleanup_uses_both_requests_and_every_ordered_member
+}
+
 
 pub fn check_cleanup_member_identity(name: String, pod: String, pvc: Option<String>) {
     let member = NativePoolMember::new(name, pod, pvc);
@@ -19,14 +46,7 @@ pub fn check_cleanup_member_identity(name: String, pod: String, pvc: Option<Stri
 
 pub fn check_cleanup_member_labels(member: &NativePoolMember) {
     let allowed = valid_cleanup_member(member);
-    assert(allowed <==> (
-        dns_label_rule(vstd::utf8::encode_utf8(member.name@))
-        && dns_label_rule(vstd::utf8::encode_utf8(member.uid@))
-        && (match member.pvc_uid {
-            None => true,
-            Some(uid) => dns_label_rule(vstd::utf8::encode_utf8(uid@)),
-        })
-    )); // checks cleanup_member_labels with check_cleanup_member_labels in boundary::native_pool::cleanup_preserves_authority_and_refuses_invalid_data_before_repeated_names
+    assert(allowed == member_grammar(*member)); // checks cleanup_member_labels with check_cleanup_member_labels in boundary::native_pool::cleanup_preserves_authority_and_refuses_invalid_data_before_repeated_names
 }
 
 pub open spec fn member_grammar(member: NativePoolMember) -> bool {

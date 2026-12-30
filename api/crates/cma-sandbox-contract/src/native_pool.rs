@@ -1,5 +1,6 @@
 //! Persisted identity of the Claim and the members observed before cleanup.
 use cma_runtime_wire::agent_sandbox::{model::dns_label, pool::claim::NativePoolClaim};
+use cma_runtime_wire::home_request_equality::{same_native_pool_claim, RetainedHomeRequest};
 use serde::{Deserialize, Serialize};
 
 use crate::native_authority::{cleanup_decision, ClaimField, CleanupRefusal};
@@ -37,12 +38,64 @@ impl NativePoolMember {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct NativePoolCleanup<Request> {
     pub request: Request,
     pub claim: Option<NativePoolClaim<Request>>,
     pub members: Vec<NativePoolMember>,
+}
+
+// Rule — Retain the original request, optional complete Claim and every ordered member identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == native_pool_cleanup_equal(prior, observed)))]
+pub fn same_native_pool_cleanup<Request: RetainedHomeRequest>(
+    prior: &NativePoolCleanup<Request>,
+    observed: &NativePoolCleanup<Request>,
+) -> bool {
+    if !prior.request.matches_retained_request(&observed.request) {
+        return false;
+    }
+    match (&prior.claim, &observed.claim) {
+        (Some(a), Some(b)) => {
+            if !same_native_pool_claim(a, b) {
+                return false;
+            }
+        }
+        (None, None) => {}
+        _ => return false,
+    }
+    let left = prior.members.as_slice();
+    let right = observed.members.as_slice();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= left.len() == right.len(),
+            left@ == prior.members@,
+            right@ == observed.members@,
+            cleanup_roster_prefix(left@, right@, index as int),
+        decreases left.len() - index
+    ))]
+    while index < left.len() {
+        let a = &left[index];
+        let b = &right[index];
+        if a.name.as_str() != b.name.as_str()
+            || a.uid.as_str() != b.uid.as_str()
+            || match (&a.pvc_uid, &b.pvc_uid) {
+                (Some(a), Some(b)) => a.as_str() != b.as_str(),
+                (None, None) => false,
+                _ => true,
+            }
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 /// The provider validates its own request and constructs its public rejection.
