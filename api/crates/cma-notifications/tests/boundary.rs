@@ -1,4 +1,28 @@
 use cma_notifications::rules::*;
+use cma_notifications::service::AdminAudience;
+
+#[test]
+fn admin_audience_keeps_the_recipient_and_exact_cutoff() {
+    let direct = AdminAudience::Direct("ada".into());
+    let broadcast = AdminAudience::Broadcast;
+
+    assert_eq!(direct.target(), AdminTarget::Direct("ada"));
+    assert_eq!(direct.at(20), Audience::Direct("ada"));
+    assert_eq!(broadcast.target(), AdminTarget::Broadcast);
+    assert_eq!(broadcast.at(20), Audience::Broadcast(20));
+    let direct_wire = serde_json::json!({"kind":"direct", "recipient":"ada"});
+    let broadcast_wire = serde_json::json!({"kind":"broadcast"});
+    assert_eq!(serde_json::to_value(&direct).unwrap(), direct_wire);
+    assert_eq!(serde_json::to_value(&broadcast).unwrap(), broadcast_wire);
+    assert_eq!(
+        serde_json::from_value::<AdminAudience>(direct_wire).unwrap(),
+        direct
+    );
+    assert_eq!(
+        serde_json::from_value::<AdminAudience>(broadcast_wire).unwrap(),
+        broadcast
+    );
+}
 
 #[test]
 fn audience_cutoff_checks_the_same_subject() {

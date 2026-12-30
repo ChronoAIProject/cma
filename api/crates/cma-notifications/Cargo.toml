@@ -66,6 +66,7 @@ check = "exports"
 text = "Preview and send one administrator notification through an owned, fenced MongoDB transaction."
 items = [
     "service", "service::AdminAudience", "service::AdminAudience::Direct", "service::AdminAudience::Broadcast",
+    "service::AdminAudience::target", "service::AdminAudience::at",
     "service::NotificationLink", "service::NotificationLink::Sandbox", "service::NotificationLink::Agent",
     "service::NotificationLink::PlatformSettings", "service::AdminMessage", "service::AdminMessage::target",
     "service::AdminMessage::text", "service::AdminMessage::link", "service::AdminPreview",

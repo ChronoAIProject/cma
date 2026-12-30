@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -5,3 +5,3 @@
+         (AdminAudience::Direct(subject), AdminTarget::Direct(actual)) => subject@ == actual@,
+-        (AdminAudience::Broadcast, AdminTarget::Broadcast) => true,
++        (_, AdminTarget::Broadcast) => true,
+         _ => false,

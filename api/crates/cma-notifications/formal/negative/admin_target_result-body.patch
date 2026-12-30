@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -90,3 +90,3 @@
+         match self {
+-            Self::Direct(recipient) => AdminTarget::Direct(recipient.as_str()),
++            Self::Direct(_) => AdminTarget::Broadcast,
+             Self::Broadcast => AdminTarget::Broadcast,

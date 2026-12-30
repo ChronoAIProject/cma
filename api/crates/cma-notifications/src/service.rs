@@ -1,16 +1,47 @@
 //! Commands and outcomes of the notification service.
 
-use cma_types::{AgentId, SandboxId, SubjectId};
+use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{AdminTarget, Audience};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("service_spec.rs");
+
 /// Deliver to one registered subject or the broadcast cohort.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdminAudience {
-    Direct(SubjectId),
+    Direct(String),
     Broadcast,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "AdminAudience",
+    tag = "kind",
+    content = "recipient",
+    rename_all = "snake_case"
+)]
+enum AdminAudienceWire {
+    Direct(String),
+    Broadcast,
+}
+
+impl Serialize for AdminAudience {
+    // formal: no decision — Use the derived audience wire projection.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AdminAudienceWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AdminAudience {
+    // formal: no decision — Use the derived audience wire decoder.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AdminAudienceWire::deserialize(deserializer)
+    }
 }
 
 /// Navigation uses known application destinations. The target still requires access.
@@ -53,16 +84,18 @@ pub enum SendError {
 }
 
 impl AdminAudience {
-    // formal: no decision — Project the retained request variant and its recipient unchanged.
-    pub(crate) fn target(&self) -> AdminTarget<'_> {
+    /// Borrow the request target before a registration cutoff is chosen.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_target_result(self, result)))]
+    pub fn target(&self) -> AdminTarget<'_> {
         match self {
             Self::Direct(recipient) => AdminTarget::Direct(recipient.as_str()),
             Self::Broadcast => AdminTarget::Broadcast,
         }
     }
 
-    // formal: no decision — Attach the supplied registration cutoff to a broadcast.
-    pub(crate) fn at(&self, cutoff: i64) -> Audience<'_> {
+    /// Bind a broadcast to the observed registration cutoff, or retain the direct recipient.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_audience_result(self, cutoff, result)))]
+    pub fn at(&self, cutoff: i64) -> Audience<'_> {
         match self {
             Self::Direct(recipient) => Audience::Direct(recipient.as_str()),
             Self::Broadcast => Audience::Broadcast(cutoff),

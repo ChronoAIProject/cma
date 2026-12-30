@@ -161,7 +161,7 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
     );
 
     let direct = AdminMessage {
-        target: AdminAudience::Direct(SubjectId::new("recipient")),
+        target: AdminAudience::Direct("recipient".into()),
         text: "Maintenance".into(),
         link: None,
     };
