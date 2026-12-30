@@ -3,7 +3,7 @@
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
-use rules::{validate_marker, IssuanceMarker, IssuanceMarkerRefusal};
+use rules::{validate_marker, IssuanceMarker, IssuanceMarkerDecision};
 
 // formal: blocked — Project the raw BSON field's width and value for validate_marker.
 pub fn require_accounted_marker(parent: &Document, accounted: bool) -> Result<(), &'static str> {
@@ -13,10 +13,11 @@ pub fn require_accounted_marker(parent: &Document, accounted: bool) -> Result<()
         Some(Bson::Int64(value)) => IssuanceMarker::Int64(*value),
         Some(_) => IssuanceMarker::Other,
     };
-    validate_marker(marker, accounted).map_err(|refusal| match refusal {
-        IssuanceMarkerRefusal::MissingOriginalIntent => {
-            "retirement credential issuance fence has no original intent"
+    match validate_marker(marker, accounted) {
+        IssuanceMarkerDecision::Allow => Ok(()),
+        IssuanceMarkerDecision::MissingOriginalIntent => {
+            Err("retirement credential issuance fence has no original intent")
         }
-        IssuanceMarkerRefusal::InvalidFence => "invalid retirement credential issuance fence",
-    })
+        IssuanceMarkerDecision::InvalidFence => Err("invalid retirement credential issuance fence"),
+    }
 }

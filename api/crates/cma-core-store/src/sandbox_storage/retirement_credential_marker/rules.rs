@@ -14,26 +14,26 @@ pub enum IssuanceMarker {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum IssuanceMarkerRefusal {
+pub enum IssuanceMarkerDecision {
+    Allow,
     MissingOriginalIntent,
     InvalidFence,
 }
 
 /// Require original intent for a positive Int64 issuance fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_marker_rule(marker, accounted, result)))]
-pub fn validate_marker(
-    marker: IssuanceMarker,
-    accounted: bool,
-) -> Result<(), IssuanceMarkerRefusal> {
+pub fn validate_marker(marker: IssuanceMarker, accounted: bool) -> IssuanceMarkerDecision {
     match marker {
-        IssuanceMarker::Missing | IssuanceMarker::Int32(0) | IssuanceMarker::Int64(0) => Ok(()),
+        IssuanceMarker::Missing | IssuanceMarker::Int32(0) | IssuanceMarker::Int64(0) => {
+            IssuanceMarkerDecision::Allow
+        }
         IssuanceMarker::Int64(fence) if fence > 0 => {
             if accounted {
-                Ok(())
+                IssuanceMarkerDecision::Allow
             } else {
-                Err(IssuanceMarkerRefusal::MissingOriginalIntent)
+                IssuanceMarkerDecision::MissingOriginalIntent
             }
         }
-        _ => Err(IssuanceMarkerRefusal::InvalidFence),
+        _ => IssuanceMarkerDecision::InvalidFence,
     }
 }

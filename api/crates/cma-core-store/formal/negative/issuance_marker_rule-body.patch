@@ -4,4 +4,4 @@
          IssuanceMarker::Int64(fence) if fence > 0 => {
 -            if accounted {
 +            if !accounted {
-                 Ok(())
+                 IssuanceMarkerDecision::Allow
