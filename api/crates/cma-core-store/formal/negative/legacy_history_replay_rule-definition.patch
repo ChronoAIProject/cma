@@ -1,0 +1,7 @@
+--- a/src/legacy_history/rules_spec.rs
++++ b/src/legacy_history/rules_spec.rs
+@@ -23,2 +23,2 @@
+-            && (stored.schema, stored.allocation@, stored.kind@, stored.target@, stored.digest@)
+-                == (expected.schema, expected.allocation@, expected.kind@, expected.target@, expected.digest@)
++            && (stored.schema, stored.allocation@, stored.kind@, stored.target@)
++                == (expected.schema, expected.allocation@, expected.kind@, expected.target@)
