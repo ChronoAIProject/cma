@@ -90,7 +90,7 @@ pub fn pause_fences(roster: &[AgentStatus]) -> Vec<usize> {
     let mut selected = Vec::new();
     let mut index = 0;
     #[cfg(verus_keep_ghost)]
-    proof! { assert(selected@ =~= Seq::<usize>::empty()); }
+    ::vstd::prelude::proof! { assert(selected@ =~= Seq::<usize>::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         index <= roster@.len(),
         pause_fences_prefix(roster@, index as int, selected@),
@@ -98,12 +98,12 @@ pub fn pause_fences(roster: &[AgentStatus]) -> Vec<usize> {
     ))]
     while index < roster.len() {
         #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost previous = selected@; }
+        ::vstd::prelude::proof_decl! { let ghost previous = selected@; }
         if matches!(roster[index], AgentStatus::Paused) {
             selected.push(index);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             advance_pause_fences(roster@, index, previous, selected@);
         }
         index += 1;
