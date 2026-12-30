@@ -7,6 +7,7 @@ use layer2_core::{
 };
 
 use super::{
+    resource_tests::{ResourceRead, ResourceReads},
     AgentAccessError, Caller, Capability, ConnectionError, ConnectionLaunchFacts,
     ConnectionLaunchLookup, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets, LaunchId,
     SandboxId, SandboxProfileContent, ServiceId, StoredConnectionTargets, SubjectId, TriggerId,
@@ -19,14 +20,15 @@ impl ConnectionSandboxStore for InMemorySandboxStore {
         _: &SubjectId,
         _: &str,
     ) -> Result<Vec<ServiceId>, AgentAccessError> {
-        panic!("launch targets do not read access requests")
+        panic!("resource and launch targets do not read access requests")
     }
 }
 
 type LaunchResult = Result<Option<ConnectionLaunchFacts>, ConnectionError>;
 type ProfileResult = Result<Option<SandboxProfileContent>, ConnectionError>;
 
-struct LaunchLookup {
+#[derive(Default)]
+pub(super) struct LaunchLookup {
     launch: Mutex<Option<LaunchResult>>,
     profile: Mutex<Option<ProfileResult>>,
 }
@@ -67,8 +69,13 @@ async fn services(
     launch: Option<LaunchResult>,
     profile: Option<ProfileResult>,
 ) -> Result<Vec<ServiceId>, ConnectionError> {
+    let resources = Arc::new(ResourceReads::new(launch.as_ref().and_then(|result| {
+        let id = result.as_ref().ok()?.as_ref()?.sandbox.as_ref()?;
+        Some(ResourceRead::Sandbox(id.clone(), Ok(None)))
+    })));
     let source = StoredConnectionTargets {
         sandbox_model: Arc::new(InMemorySandboxStore::default()),
+        resources: resources.clone(),
         sandbox_profiles: Arc::new(InMemoryProfileStore::default()),
         launches: Arc::new(LaunchLookup {
             launch: Mutex::new(launch),
@@ -80,14 +87,16 @@ async fn services(
         subject: SubjectId::new("requester"),
         authorization: Authorization::new([capability]),
     };
-    source
+    let result = source
         .services(
             &caller,
             &ConnectionTarget::Launch {
                 id: LaunchId("requested-launch".into()),
             },
         )
-        .await
+        .await;
+    resources.assert_finished();
+    result
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ mod runtime;
 pub mod subscription_store;
 mod subscription_tokens;
 mod subscriptions;
+mod target_resources;
 mod targets;
 
 pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
@@ -21,6 +22,10 @@ pub use runtime::{
 };
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
+pub use target_resources::{
+    ConnectionAgentFacts, ConnectionResourceLookup, ConnectionSandboxFacts,
+    ConnectionWorkspaceFacts,
+};
 pub use targets::{
     ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionSandboxStore, ConnectionTarget,
     ConnectionTargets, RepositoryTarget, StoredConnectionTargets,

@@ -22,6 +22,7 @@ pub(crate) use credential_prerequisite::credential_prerequisite;
 mod launch_targets;
 mod runtime_subscription;
 pub(crate) use runtime_subscription::runtime_subscriptions;
+mod target_resources;
 
 pub(crate) struct BrowserCaller(pub(crate) Caller);
 
@@ -88,6 +89,7 @@ pub(crate) fn stored_targets(
 ) -> Arc<StoredConnectionTargets> {
     Arc::new(StoredConnectionTargets {
         sandbox_model: stores.sandbox_model.clone(),
+        resources: stores.sandbox_model.clone(),
         sandbox_profiles: stores.sandbox_profiles.clone(),
         launches: Arc::new(launch_targets::LaunchTargets {
             triggers: stores.trigger_definitions.clone(),
