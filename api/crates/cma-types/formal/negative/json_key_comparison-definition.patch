@@ -1,0 +1,7 @@
+--- a/src/content_digest/order_spec.rs
++++ b/src/content_digest/order_spec.rs
+@@ -22,3 +22,3 @@
+         Ordering::Less => lex_less(a,b),
+-        Ordering::Equal => a == b,
++        Ordering::Equal => true,
+         Ordering::Greater => lex_less(b,a),

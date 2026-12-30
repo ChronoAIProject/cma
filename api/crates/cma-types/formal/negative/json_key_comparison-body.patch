@@ -1,0 +1,7 @@
+--- a/src/content_digest/order.rs
++++ b/src/content_digest/order.rs
+@@ -22,3 +22,3 @@
+             ::vstd::prelude::proof! { assert(first_difference(left@,right@,i as int)); }
+-            return Ordering::Less;
++            return Ordering::Greater;
+         }
