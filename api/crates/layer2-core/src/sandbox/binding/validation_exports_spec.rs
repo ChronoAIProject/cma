@@ -7,3 +7,4 @@ pub use readiness_rules::{
     needs_readiness, retained_readiness, Readiness, ReadinessScope, SandboxEvidence,
     WorkspaceEvidence,
 };
+pub use profile_transfer_rules::{transfer_request_valid, TransferRequestEvidence};

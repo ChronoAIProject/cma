@@ -1,0 +1,8 @@
+--- a/src/sandbox/binding/profile_transfer_rules_spec.rs
++++ b/src/sandbox/binding/profile_transfer_rules_spec.rs
+@@ -5,4 +5,3 @@
+ pub open spec fn transfer_request_rule(facts: TransferRequestEvidence, result: bool) -> bool {
+-    let distinct_partitions = facts.source@ != facts.destination@
+-        && super::validation::binding_identifier(facts.source, 1)
++    let distinct_partitions = super::validation::binding_identifier(facts.source, 1)
+         && super::validation::binding_identifier(facts.destination, 1);

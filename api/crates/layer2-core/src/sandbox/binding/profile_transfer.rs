@@ -32,25 +32,21 @@ pub struct ProfileTransferReceipt {
 }
 
 impl ProfileTransferRequest {
+    // formal: core — Check the immutable transfer request shape. | profile_transfer_rules::transfer_request_valid
     pub fn validate(&self) -> Result<(), BindingError> {
-        if self.source_binding_id == self.destination_binding_id
-            || !super::model::valid_id(&self.source_binding_id, 1)
-            || !super::model::valid_id(&self.destination_binding_id, 1)
-            || !super::model::valid_id(&self.conversation_id, 8)
-            || self.expected_generation == 0
-            || self.expected_destination_generation == 0
-            || self.expected_agent_id.as_str().is_empty()
-            || self.expected_agent_id.as_str().len() > 128
-            || self.manager.as_str().is_empty()
-            || [&self.operation_id, &self.request_digest]
-                .into_iter()
-                .any(|hash| {
-                    hash.len() != 64
-                        || !hash
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
-        {
+        if !super::profile_transfer_rules::transfer_request_valid(
+            super::profile_transfer_rules::TransferRequestEvidence {
+                source: &self.source_binding_id,
+                destination: &self.destination_binding_id,
+                conversation: &self.conversation_id,
+                source_generation: self.expected_generation,
+                destination_generation: self.expected_destination_generation,
+                agent: self.expected_agent_id.as_str(),
+                manager: self.manager.as_str(),
+                operation_id: &self.operation_id,
+                request_digest: &self.request_digest,
+            },
+        ) {
             return Err(BindingError::InvalidRequest(
                 "invalid profile transfer".into(),
             ));

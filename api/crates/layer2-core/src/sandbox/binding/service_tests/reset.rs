@@ -408,3 +408,42 @@ async fn reset_requires_exact_owner_manager_and_terminal_settled_agent() {
         ))
     ));
 }
+
+#[test]
+fn transfer_request_requires_distinct_bindings() {
+    let request = super::super::ProfileTransferRequest {
+        source_binding_id: "source".into(),
+        destination_binding_id: "destination".into(),
+        conversation_id: "conversation".into(),
+        expected_agent_id: crate::AgentId("agent".into()),
+        expected_generation: 1,
+        expected_destination_generation: 2,
+        expected_incarnation: 0,
+        owner: crate::resource_access::ResourceOwner::Person {
+            subject: crate::SubjectId::new("owner"),
+        },
+        manager: crate::SubjectId::new("manager"),
+        operation_id: "1".repeat(64),
+        request_digest: "2".repeat(64),
+    };
+    assert!(request.validate().is_ok());
+    for invalid in [
+        super::super::ProfileTransferRequest {
+            destination_binding_id: "source".into(),
+            ..request.clone()
+        },
+        super::super::ProfileTransferRequest {
+            expected_destination_generation: 0,
+            ..request.clone()
+        },
+        super::super::ProfileTransferRequest {
+            request_digest: "A".repeat(64),
+            ..request
+        },
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(super::super::BindingError::InvalidRequest(reason)) if reason == "invalid profile transfer"
+        ));
+    }
+}
