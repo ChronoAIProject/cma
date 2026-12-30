@@ -18,12 +18,12 @@ pub fn check_reply_preview_step(character: char, count: usize, pending_space: bo
         ReplyPreviewStep::Truncate => count as int + (if pending_space { 1int } else { 0int }) >= 240,
         _ => true,
     };
-    assert(effect_fits
-        && leading == (ReplyPreviewStep::Whitespace { pending_space: false })
+    let ghost literal_actions_match = leading == (ReplyPreviewStep::Whitespace { pending_space: false })
         && between == (ReplyPreviewStep::Whitespace { pending_space: true })
         && control is Ignore && bidi is Ignore && full is Truncate && space_uses_slot is Truncate
         && fits == (ReplyPreviewStep::Append { leading_space: false })
-        && separated == (ReplyPreviewStep::Append { leading_space: true })); // checks reply_preview_step_rule with check_reply_preview_step in reply_preview::preview_scalar_action_preserves_space_and_the_scalar_budget
+        && separated == (ReplyPreviewStep::Append { leading_space: true });
+    assert(effect_fits && literal_actions_match); // checks reply_preview_step_rule with check_reply_preview_step in reply_preview::preview_scalar_action_preserves_space_and_the_scalar_budget
 }
 
 } // verus!

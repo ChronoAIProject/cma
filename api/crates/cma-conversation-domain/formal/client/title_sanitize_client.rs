@@ -10,8 +10,8 @@ pub fn check_title_wrapper_pair(first: char, last: char) {
     let unmatched = is_wrapper_pair('“', '“');
     let decorated = is_wrapper_pair('—', '—');
     let ordinary = is_wrapper_pair('x', 'x');
-    assert((observed && first == '[' ==> last == ']') && bracket && !reversed && quoted
-        && !unmatched && decorated && !ordinary); // checks title_wrapper_pair_rule with check_title_wrapper_pair in title_sanitize::title_wrapper_pairs_match_their_exact_closing_delimiters
+    let ghost literal_pairs_match = bracket && !reversed && quoted && !unmatched && decorated && !ordinary;
+    assert((observed && first == '[' ==> last == ']') && literal_pairs_match); // checks title_wrapper_pair_rule with check_title_wrapper_pair in title_sanitize::title_wrapper_pairs_match_their_exact_closing_delimiters
 }
 
 pub fn check_title_decorative_symbol(value: char) {
