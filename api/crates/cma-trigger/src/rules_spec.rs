@@ -910,4 +910,37 @@ pub open spec fn guild_approval_overdue_result(now: u64, since: u64, limit: u64,
     result == (limit == 0 || now as int >= since as int + limit as int)
 }
 
+pub open spec fn nyxid_service_rank_result(source: NyxidCredentialSource, active: bool, rank: u8) -> bool {
+    &&& (rank == 6) == (source is OrganizationDenied)
+    &&& !(source is OrganizationDenied) ==> {
+        &&& rank < 6
+        &&& (rank < 3) == active
+        &&& (rank % 3 == 0) == (source is Personal)
+        &&& (rank % 3 == 1) == (source is OrganizationAllowed)
+        &&& (rank % 3 == 2) == (source is Unspecified)
+    }
+}
+
+pub open spec fn nyxid_user_service_rows_result(rows: usize, result: bool) -> bool {
+    !result == (rows > 1000)
+}
+
+pub open spec fn nyxid_path_prefix_result(bytes: &[u8], prefix: &[u8], result: bool) -> bool {
+    result == (bytes@.len() >= prefix@.len()
+        && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] bytes@[i] == prefix@[i])
+}
+
+pub open spec fn nyxid_retry_endpoint_result(get: bool, path: &[u8], result: Option<&str>) -> bool {
+    let bytes = path@;
+    let service = bytes =~= b"/api/v1/user-services"@;
+    let readiness = bytes =~= b"/api/v1/assistant/readiness"@;
+    let prefix = seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/'];
+    let key = bytes.len() > prefix.len()
+        && (forall|i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i])
+        && (forall|i: int| prefix.len() <= i < bytes.len() ==> #[trigger] bytes[i] != b'/');
+    &&& (result == Some("user_services")) == (get && service)
+    &&& (result == Some("readiness")) == (get && readiness)
+    &&& (result == Some("credential")) == (get && !service && !readiness && key)
+    &&& (result is None) == (!get || (!service && !readiness && !key))
+}
 }
