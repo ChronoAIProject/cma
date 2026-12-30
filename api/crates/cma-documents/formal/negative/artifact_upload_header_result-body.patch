@@ -1,6 +1,6 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -98,3 +98,3 @@
+@@ -129,3 +129,3 @@
          && artifact_media(media)
 -        && encoded_len <= MAX_ARTIFACT_ENCODED_BYTES
 +        && encoded_len < MAX_ARTIFACT_ENCODED_BYTES

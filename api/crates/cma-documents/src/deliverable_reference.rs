@@ -43,12 +43,11 @@ impl DeliverableReference {
         }
     }
 
-    // formal: core — str::trim, the runtime path parser and the media validator supply the observations. reference_header checks metadata, file_basename_start chooses the live slice, and reference_resource applies the exact policy for the decoded variant. | deliverable_reference_rules::reference_resource
+    // formal: core — The runtime path parser and media validator supply the external observations. reference_header checks metadata, file_basename_start chooses the live slice, and reference_resource applies the exact policy for the decoded variant. | deliverable_reference_rules::reference_resource
     fn validate(&self) -> Result<(), InvalidDeliverableReference> {
         if !rules::reference_header(
             self.agent_id.as_str().len(),
             &self.name,
-            self.name.trim() == self.name,
             self.sha256.as_bytes(),
         ) {
             return Err(InvalidDeliverableReference);

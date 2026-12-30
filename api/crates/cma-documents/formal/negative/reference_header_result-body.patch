@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -41,3 +41,3 @@
- pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &[u8]) -> bool {
+@@ -53,3 +53,3 @@
+ pub fn reference_header(agent_bytes: usize, name: &str, sha256: &[u8]) -> bool {
 -    if agent_bytes == 0 || agent_bytes > 128 {
 +    if agent_bytes == 0 || agent_bytes >= 128 {
          return false;

@@ -24,11 +24,17 @@ pub fn valid_artifact_id(id: &str) -> bool {
 }
 
 /// Rule — A name is already trimmed, uses 1 to 160 UTF-8 bytes, and has no control or path separator.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_name_result(name, trimmed, result)))]
-pub(crate) fn artifact_name(name: &str, trimmed: bool) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_name_result(name, result)))]
+pub(crate) fn artifact_name(name: &str) -> bool {
     let name_bytes = name.as_bytes();
-    if name_bytes.is_empty() || name_bytes.len() > 160 || !trimmed || name == "." || name == ".." {
+    if name_bytes.is_empty() || name_bytes.len() > 160 || name == "." || name == ".." {
         return false;
+    }
+    let mut edges = name.chars();
+    if let Some(first) = edges.next() {
+        if first.is_whitespace() || edges.next_back().unwrap_or(first).is_whitespace() {
+            return false;
+        }
     }
     let mut unsafe_character = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
@@ -43,12 +49,12 @@ pub(crate) fn artifact_name(name: &str, trimmed: bool) -> bool {
 }
 
 /// Rule — Reference metadata binds a bounded Agent ID, a safe name and a SHA-256 digest.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_header_result(agent_bytes, name, trimmed, sha256@, result)))]
-pub fn reference_header(agent_bytes: usize, name: &str, trimmed: bool, sha256: &[u8]) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_header_result(agent_bytes, name, sha256@, result)))]
+pub fn reference_header(agent_bytes: usize, name: &str, sha256: &[u8]) -> bool {
     if agent_bytes == 0 || agent_bytes > 128 {
         return false;
     }
-    artifact_name(name, trimmed) && digest_bytes(sha256)
+    artifact_name(name) && digest_bytes(sha256)
 }
 
 /// Rule — The filename starts after the last slash, or at the beginning if there is none.
@@ -113,14 +119,13 @@ pub fn artifact_reference(id: &str, media: &str, size: u64) -> bool {
 const MAX_ARTIFACT_ENCODED_BYTES: usize = (1 + (MAX_ARTIFACT_BYTES - 1) / 3) * 4;
 
 /// Rule — Upload framing must fit padded standard Base64 for the decoded byte limit.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_header_result(name, trimmed, media, encoded_len, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_upload_header_result(name, media, encoded_len, result)))]
 pub(crate) fn artifact_upload_header(
     name: &str,
-    trimmed: bool,
     media: &str,
     encoded_len: usize,
 ) -> bool {
-    artifact_name(name, trimmed)
+    artifact_name(name)
         && artifact_media(media)
         && encoded_len <= MAX_ARTIFACT_ENCODED_BYTES
 }

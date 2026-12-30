@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules.rs
 +++ b/src/deliverable_reference_rules.rs
-@@ -23,3 +23,3 @@
-     let name_bytes = name.as_bytes();
--    if name_bytes.is_empty() || name_bytes.len() > 160 || !trimmed || name == "." || name == ".." {
-+    if name_bytes.is_empty() || name_bytes.len() > 160 || trimmed || name == "." || name == ".." {
-         return false;
+@@ -34,3 +34,3 @@
+     if let Some(first) = edges.next() {
+-        if first.is_whitespace() || edges.next_back().unwrap_or(first).is_whitespace() {
++        if edges.next_back().unwrap_or(first).is_whitespace() {
+             return false;

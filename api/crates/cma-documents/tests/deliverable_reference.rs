@@ -202,14 +202,13 @@ fn reference_validation_preserves_exact_boundaries() {
     assert!(rules::live_reference(true, 1, "x", "x", true, 0, 0));
     assert!(!rules::live_reference(true, 0, "x", "x", true, 0, 0));
     assert!(!rules::live_reference(true, 1, "x", "y", true, 0, 0));
-    assert!(rules::reference_header(128, "Notes", true, &[b'a'; 64]));
+    assert!(rules::reference_header(128, "Notes", &[b'a'; 64]));
     assert!(!rules::reference_header(
         128,
         "dir/Notes",
-        true,
         &[b'a'; 64]
     ));
-    assert!(!rules::reference_header(129, "Notes", true, &[b'a'; 64]));
+    assert!(!rules::reference_header(129, "Notes", &[b'a'; 64]));
     assert!(rules::marker_length(4096));
     assert!(!rules::marker_length(4097));
     assert_eq!(rules::legacy_media(true), Some("application/octet-stream"));

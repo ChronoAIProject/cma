@@ -85,7 +85,7 @@ impl<'a> ArtifactIdentity<'a> {
 }
 
 /// Validate metadata read by the paging projection without loading artifact bytes.
-// formal: blocked — str::trim and the RFC 3339 decoder supply the filename and timestamp observations. The metadata predicate checks the retained custody and metadata using those observations.
+// formal: blocked — The RFC 3339 decoder supplies timestamp validity. artifact_name and artifact_media check the stored fields, and artifact_metadata_integrity checks retained custody.
 pub fn validate_artifact_metadata(
     metadata: &AgentArtifactMetadata,
     bound_agent: &AgentId,
@@ -93,7 +93,7 @@ pub fn validate_artifact_metadata(
 ) -> Result<(), DocumentError> {
     let identity = ArtifactIdentity::from_metadata(metadata, bound_agent);
     let timestamp_valid = crate::seconds_from_rfc3339(&metadata.created_at).is_some();
-    let name_valid = artifact_name(&metadata.name, metadata.name.trim() == metadata.name);
+    let name_valid = artifact_name(&metadata.name);
     let media_valid = artifact_media(&metadata.media_type);
     artifact_metadata_integrity(identity, name_valid, media_valid, timestamp_valid, audit)
 }

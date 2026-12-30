@@ -1,7 +1,7 @@
 --- a/src/deliverable_reference_rules_spec.rs
 +++ b/src/deliverable_reference_rules_spec.rs
-@@ -26,3 +26,3 @@
-     let bytes = vstd::utf8::encode_utf8(name@);
--    result == (1 <= agent_bytes <= 128 && 1 <= bytes.len() <= 160 && trimmed
-+    result <== (1 <= agent_bytes <= 128 && 1 <= bytes.len() <= 160 && trimmed
-         && name@ != "."@ && name@ != ".."@ && !reference_name_unsafe(name@, name@.len() as int)
+@@ -27,3 +27,3 @@
+ pub open spec fn reference_header_result(agent_bytes: usize, name: &str, sha256: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= agent_bytes <= 128 && artifact_name_allowed(name) && hex_result(sha256,64,true))
++    result <== (1 <= agent_bytes <= 128 && artifact_name_allowed(name) && hex_result(sha256,64,true))
+ }

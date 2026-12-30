@@ -24,11 +24,8 @@ pub open spec fn reference_name_scan(name: Seq<char>, rest: Seq<char>, invalid: 
     &&& invalid == reference_name_unsafe(name, consumed)
 }
 
-pub open spec fn reference_header_result(agent_bytes: usize, name: &str, trimmed: bool, sha256: Seq<u8>, result: bool) -> bool {
-    let bytes = vstd::utf8::encode_utf8(name@);
-    result == (1 <= agent_bytes <= 128 && 1 <= bytes.len() <= 160 && trimmed
-        && name@ != "."@ && name@ != ".."@ && !reference_name_unsafe(name@, name@.len() as int)
-        && hex_result(sha256,64,true))
+pub open spec fn reference_header_result(agent_bytes: usize, name: &str, sha256: Seq<u8>, result: bool) -> bool {
+    result == (1 <= agent_bytes <= 128 && artifact_name_allowed(name) && hex_result(sha256,64,true))
 }
 
 pub open spec fn file_basename_start_result(path: Seq<u8>, start: usize) -> bool {
@@ -45,14 +42,16 @@ pub open spec fn artifact_reference_result(id: &str, media: &str, size: u64, res
         "application/octet-stream"@, "image/png"@, "image/jpeg"@, "image/webp"@];
     result == (artifact_id_result(id,true) && 1 <= size <= 1048576 && known.contains(media@))
 }
-pub open spec fn artifact_name_allowed(name: &str, trimmed: bool) -> bool {
+pub open spec fn artifact_name_allowed(name: &str) -> bool {
     let bytes = vstd::utf8::encode_utf8(name@);
-    1 <= bytes.len() <= 160 && trimmed && name@ != "."@ && name@ != ".."@
+    1 <= bytes.len() <= 160 && name@.len() > 0
+        && !name@[0].is_whitespace() && !name@.last().is_whitespace()
+        && name@ != "."@ && name@ != ".."@
         && !reference_name_unsafe(name@, name@.len() as int)
 }
 
-pub open spec fn artifact_name_result(name: &str, trimmed: bool, result: bool) -> bool {
-    result == artifact_name_allowed(name, trimmed)
+pub open spec fn artifact_name_result(name: &str, result: bool) -> bool {
+    result == artifact_name_allowed(name)
 }
 
 pub open spec fn artifact_media_values() -> Set<Seq<char>> {
@@ -68,8 +67,8 @@ pub open spec fn artifact_size_result(size: u64, result: bool) -> bool {
     result == (1 <= size <= 1048576)
 }
 
-pub open spec fn artifact_upload_header_result(name: &str, trimmed: bool, media: &str, encoded_len: usize, result: bool) -> bool {
-    result == (artifact_name_allowed(name, trimmed) && artifact_media_values().contains(media@)
+pub open spec fn artifact_upload_header_result(name: &str, media: &str, encoded_len: usize, result: bool) -> bool {
+    result == (artifact_name_allowed(name) && artifact_media_values().contains(media@)
         && encoded_len <= 1398104)
 }
 

@@ -2554,6 +2554,9 @@ proof fn known_safe_artifact_name(label: &str)
     requires label@ =~= seq!['a'],
     ensures
         vstd::utf8::encode_utf8(label@).len() == 1,
+        label@.len() == 1,
+        !label@[0].is_whitespace(),
+        !label@.last().is_whitespace(),
         label@ != "."@,
         label@ != ".."@,
         !crate::deliverable_reference_rules::reference_name_unsafe(label@, label@.len() as int),
@@ -2577,8 +2580,8 @@ pub fn check_reference_header(sha: &[u8], label: &str)
 {
     use crate::deliverable_reference_rules::reference_header;
     proof { known_safe_artifact_name(label); }
-    let accepted = reference_header(128, label, true, sha);
-    let refused = reference_header(129, label, true, sha);
+    let accepted = reference_header(128, label, sha);
+    let refused = reference_header(129, label, sha);
     assert(accepted && !refused); // checks reference_header_result with check_reference_header in reference_validation_preserves_exact_boundaries
 }
 
@@ -2782,8 +2785,9 @@ pub fn check_artifact_name(label: &str)
 {
     use crate::deliverable_reference_rules::artifact_name;
     proof { known_safe_artifact_name(label); }
-    let accepted = artifact_name(label, true);
-    let refused = artifact_name(label, false);
+    let accepted = artifact_name(label);
+    let refused = artifact_name(" a");
+    proof { reveal_strlit(" a"); }
     assert(accepted && !refused); // checks artifact_name_result with check_artifact_name in artifact_upload_checks_name_media_and_canonical_bytes
 }
 
@@ -2807,9 +2811,9 @@ pub fn check_artifact_upload_header(label: &str)
 {
     use crate::deliverable_reference_rules::artifact_upload_header;
     proof { known_safe_artifact_name(label); }
-    let accepted = artifact_upload_header(label, true, "text/plain", 1_398_104);
-    let oversized = artifact_upload_header(label, true, "text/plain", 1_398_105);
-    let wrong_media = artifact_upload_header(label, true, "image/svg+xml", 1);
+    let accepted = artifact_upload_header(label, "text/plain", 1_398_104);
+    let oversized = artifact_upload_header(label, "text/plain", 1_398_105);
+    let wrong_media = artifact_upload_header(label, "image/svg+xml", 1);
     assert(accepted && !oversized && !wrong_media); // checks artifact_upload_header_result with check_artifact_upload_header in artifact_upload_checks_name_media_and_canonical_bytes
 }
 

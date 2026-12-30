@@ -31,13 +31,13 @@ impl PublishAgentArtifact {
     }
 }
 
-// formal: blocked — str::trim and Base64 STANDARD decode and encode supply spelling observations. The proved header gates decoding. The proved content rule binds decoded size and canonical encoding.
+// formal: core — Base64 STANDARD decodes and re-encodes the body. artifact_upload_header gates decoding, and artifact_upload_content binds the actual bytes and both spellings. | deliverable_reference_rules::artifact_upload_content
 pub(crate) fn decode_artifact_upload(
     name: &str,
     media_type: &str,
     content_base64: &str,
 ) -> Result<Vec<u8>, InvalidAgentArtifactRequest> {
-    if !rules::artifact_upload_header(name, name.trim() == name, media_type, content_base64.len()) {
+    if !rules::artifact_upload_header(name, media_type, content_base64.len()) {
         return Err(InvalidAgentArtifactRequest);
     }
     let bytes = STANDARD
