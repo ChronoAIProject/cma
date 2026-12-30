@@ -1150,10 +1150,51 @@ async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
         2
     );
 
+    // Reject only this audit write, after the transaction has updated the item.
+    let second_item = doc! { "_id": &second };
+    let second_before = items.find_one(second_item.clone()).await.unwrap().unwrap();
+    let rejected_audit =
+        doc! { "_id": { "kind": "withdraw", "actor": "admin", "key": "rollback" } };
+    database
+        .run_command(doc! {
+            "collMod": "notification_commands",
+            "validator": { "$nor": [{ "_id.kind": "withdraw", "_id.key": "rollback" }] },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "rollback", &second, clock + 6)
+            .await,
+        Err(SendError::Unavailable)
+    );
+    assert_eq!(
+        items.find_one(second_item.clone()).await.unwrap(),
+        Some(second_before)
+    );
+    assert!(commands
+        .find_one(rejected_audit.clone())
+        .await
+        .unwrap()
+        .is_none());
+    database
+        .run_command(doc! { "collMod": "notification_commands", "validator": {} })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "rollback", &second, clock + 7)
+            .await,
+        Ok(Some(second))
+    );
+    let accepted = items.find_one(second_item).await.unwrap().unwrap();
+    assert!(accepted.get_bool("withdrawn").unwrap());
+    assert!(commands.find_one(rejected_audit).await.unwrap().is_some());
+
     items.delete_one(doc! { "_id": &first }).await.unwrap();
     assert_eq!(
         store
-            .withdraw_admin(&admin, "shared", &first, clock + 6)
+            .withdraw_admin(&admin, "shared", &first, clock + 8)
             .await,
         Ok(Some(first.clone()))
     );
