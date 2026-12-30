@@ -1464,3 +1464,6 @@ mod prepared_workspace;
 
 #[path = "boundary/capacity_recovery.rs"]
 mod capacity_recovery;
+
+#[path = "boundary/skill_publication.rs"]
+mod skill_publication;

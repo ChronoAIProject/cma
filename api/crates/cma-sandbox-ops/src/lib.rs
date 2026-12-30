@@ -11,6 +11,8 @@ pub mod agent_worker {
     }
     pub mod restart_request;
     pub mod restart_rules;
+    pub mod skill_publication;
+    pub mod skill_publication_rules;
     pub mod skill_request;
     pub mod startup_holds;
     pub mod startup_timing;

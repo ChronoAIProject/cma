@@ -1,0 +1,61 @@
+verus! {
+
+pub open spec fn skill_parents_rule(original: SkillParents, current: SkillParents, lineage_matches: bool, result: bool) -> bool {
+    let comparable = (
+        original.sandbox_revision <= current.sandbox_revision,
+        original.workspace_revision <= current.workspace_revision,
+        original.next_worktree <= current.next_worktree,
+        original.worktree_revision <= current.worktree_revision,
+    );
+    result == (lineage_matches && comparable == (true, true, true, true))
+}
+
+pub open spec fn skill_title_value(title: Option<&str>) -> Option<Seq<char>> {
+    match title {
+        Some(title) => Some(title@),
+        None => None,
+    }
+}
+
+pub open spec fn skill_progress_rule(original: SkillProgress<'_>, current: SkillProgress<'_>, record_equal: bool, preferences_valid: bool, result: bool) -> bool {
+    let observation_is_current = record_equal || original.revision < current.revision;
+    let preference_change_is_versioned =
+        skill_title_value(original.preference_title) == skill_title_value(current.preference_title)
+        || original.preference_revision < current.preference_revision;
+    result == (
+        observation_is_current && preference_change_is_versioned && preferences_valid
+        && original.revision <= current.revision
+        && original.sequence <= current.sequence
+        && original.preference_revision <= current.preference_revision
+    )
+}
+
+pub open spec fn skill_agent_ready_rule(ready: bool, stopping: bool, deleted: bool, operating: bool, result: bool) -> bool {
+    result == ((ready, stopping, deleted, operating) == (true, false, false, false))
+}
+
+pub open spec fn skill_lease_rule(holder: &str, claimant: &str, fence: u64, unexpired: bool, result: Option<u64>) -> bool {
+    match result {
+        Some(own) => own == fence && 0 < own && holder@ == claimant@ && unexpired,
+        None => holder@ != claimant@ || fence == 0 || !unexpired,
+    }
+}
+
+pub open spec fn skill_origin_rule(material: bool, origin: Option<(&str, u64)>, current_fence: Option<u64>, result: bool) -> bool {
+    result == (material && origin.is_some() && current_fence.is_some()
+        && origin.unwrap().0@.len() > 0 && 1 <= origin.unwrap().1 <= current_fence.unwrap())
+}
+
+pub open spec fn skill_authority_presence_rule(configured: bool, captured: bool, result: bool) -> bool {
+    result == (configured ==> captured)
+}
+
+pub open spec fn skill_authority_identity_rule(original: &str, authorized: &str, result: bool) -> bool {
+    result == (original@ == authorized@)
+}
+
+pub open spec fn skill_publication_retry_rule(attempt: usize, attempts: usize, result: bool) -> bool {
+    result == (attempt as int + 1 < attempts as int)
+}
+
+}

@@ -688,3 +688,36 @@ items = [
     "agent_worker::capacity_rules::matches_capacity_identity",
     "agent_worker::capacity_rules::recovery_completion",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact Agent skill custody, allowed publication progress and bounded retries."
+items = [
+    "agent_worker::skill_publication",
+    "agent_worker::skill_publication::SkillPublicationParents",
+    "agent_worker::skill_publication::SkillPublicationParents::compatible",
+    "agent_worker::skill_publication::SkillPublicationParents::sandbox",
+    "agent_worker::skill_publication::SkillPublicationParents::workspace",
+    "agent_worker::skill_publication::SkillPublicationParents::worktree",
+    "agent_worker::skill_publication::current_skill_fence",
+    "agent_worker::skill_publication::same_skill_claim",
+    "agent_worker::skill_publication_rules",
+    "agent_worker::skill_publication_rules::SkillParents",
+    "agent_worker::skill_publication_rules::SkillParents::next_worktree",
+    "agent_worker::skill_publication_rules::SkillParents::sandbox_revision",
+    "agent_worker::skill_publication_rules::SkillParents::workspace_revision",
+    "agent_worker::skill_publication_rules::SkillParents::worktree_revision",
+    "agent_worker::skill_publication_rules::SkillProgress",
+    "agent_worker::skill_publication_rules::SkillProgress::preference_revision",
+    "agent_worker::skill_publication_rules::SkillProgress::preference_title",
+    "agent_worker::skill_publication_rules::SkillProgress::revision",
+    "agent_worker::skill_publication_rules::SkillProgress::sequence",
+    "agent_worker::skill_publication_rules::admits_skill_agent",
+    "agent_worker::skill_publication_rules::admits_skill_origin",
+    "agent_worker::skill_publication_rules::allows_skill_agent_progress",
+    "agent_worker::skill_publication_rules::allows_skill_parent_progress",
+    "agent_worker::skill_publication_rules::has_required_skill_authority",
+    "agent_worker::skill_publication_rules::matches_skill_authority",
+    "agent_worker::skill_publication_rules::retries_skill_publication",
+    "agent_worker::skill_publication_rules::skill_lease_fence",
+]
