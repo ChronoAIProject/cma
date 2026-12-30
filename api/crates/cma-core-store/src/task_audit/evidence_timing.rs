@@ -6,7 +6,7 @@ tokio::task_local! {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::store) enum EvidenceRead {
+pub enum EvidenceRead {
     Agent,
     SegmentedPoint,
     LegacyIntegrityPoint,
@@ -65,7 +65,7 @@ impl EvidenceTiming {
     }
 }
 
-pub(in crate::store) async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
+pub async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
     // The sampled database reads run serially. Keep the in-flight start in
     // the invocation's scope so the deadline can drop this future safely.
     let observed = CURRENT

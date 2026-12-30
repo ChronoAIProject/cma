@@ -1,9 +1,9 @@
-use super::*;
+use super::Selection;
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
 
-pub(super) const RESULTS: [&str; 10] = [
+const RESULTS: [&str; 10] = [
     "unfinished",
     "verified_terminal",
     "receipt_terminal",
@@ -16,7 +16,7 @@ pub(super) const RESULTS: [&str; 10] = [
     "evidence_deferred",
 ];
 #[derive(Serialize)]
-pub(super) struct Entry {
+pub struct Entry {
     pub command_id: String,
     pub agent_id: Option<String>,
     pub admitted_at: Option<String>,
@@ -27,11 +27,11 @@ pub(super) struct Entry {
 }
 // Identifiers appear only in an explicitly requested private exception artifact.
 impl Entry {
-    pub(super) fn has_terminal(&self) -> bool {
+    pub fn has_terminal(&self) -> bool {
         matches!(self.result, "verified_terminal" | "receipt_terminal")
     }
 
-    pub(super) fn invalid(id: &str) -> Self {
+    pub fn invalid(id: &str) -> Self {
         Self {
             command_id: id.into(),
             agent_id: None,
@@ -42,7 +42,7 @@ impl Entry {
             result: "invalid_record",
         }
     }
-    pub(super) fn from_command(command: &AdmittedAgentCommand, observed: u64) -> Self {
+    pub fn from_command(command: &AdmittedAgentCommand, observed: u64) -> Self {
         let at = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
         let age = observed.saturating_sub(at);
         let status = match command.status {
@@ -65,29 +65,23 @@ impl Entry {
     }
 }
 #[derive(Serialize)]
-pub(in crate::store) struct Report {
+pub struct Report {
     format: &'static str,
     selection: Selection,
     from: u64,
     to: u64,
     observed: u64,
-    pub(super) operation_time_watermark: Option<(u32, u32)>,
-    pub(super) accepted: u64,
-    pub(super) classes: BTreeMap<&'static str, u64>,
+    pub operation_time_watermark: Option<(u32, u32)>,
+    pub accepted: u64,
+    pub classes: BTreeMap<&'static str, u64>,
     statuses: BTreeMap<&'static str, u64>,
-    pub(super) overdue: u64,
+    pub overdue: u64,
     oldest_unfinished_age: u64,
-    pub(super) exceptions: Vec<Entry>,
+    pub exceptions: Vec<Entry>,
     writes: bool,
 }
 impl Report {
-    pub(super) fn new(
-        selection: Selection,
-        from: u64,
-        to: u64,
-        observed: u64,
-        accepted: u64,
-    ) -> Self {
+    pub fn new(selection: Selection, from: u64, to: u64, observed: u64, accepted: u64) -> Self {
         Self {
             format: "cma-message-task-audit-v1",
             selection,
@@ -104,7 +98,7 @@ impl Report {
             writes: false,
         }
     }
-    pub(super) fn push(&mut self, entry: Entry) {
+    pub fn push(&mut self, entry: Entry) {
         *self.classes.entry(entry.result).or_default() += 1;
         if let Some(status) = entry.status {
             *self.statuses.entry(status).or_default() += 1;
@@ -124,7 +118,7 @@ impl Report {
             self.exceptions.push(entry);
         }
     }
-    pub(in crate::store) fn metrics(&self) -> String {
+    pub fn metrics(&self) -> String {
         let mut text = String::new();
         for (name, value) in [
             ("from_timestamp_seconds", self.from),

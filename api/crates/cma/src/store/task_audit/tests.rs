@@ -1,5 +1,4 @@
 use super::*;
-use report::Entry;
 
 #[tokio::test(start_paused = true)]
 async fn timeout_logs_completed_and_active_phase_timings() {
@@ -28,7 +27,7 @@ async fn timeout_logs_completed_and_active_phase_timings() {
         .with_writer(move || writer.clone())
         .finish();
 
-    let result = timing::sample(async |timing| {
+    let result = sample(async |timing| {
         tokio::time::sleep(Duration::from_millis(20)).await;
         timing.enter(Phase::TerminalEvidence);
         measure_evidence_read(

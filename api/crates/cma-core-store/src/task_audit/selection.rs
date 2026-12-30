@@ -4,13 +4,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Selection {
+pub struct Selection {
     pub from: String,
     pub to: Option<String>,
     pub overdue_seconds: u64,
 }
 impl Selection {
-    pub(crate) fn bounds(&self, observed: u64) -> Result<(u64, u64), &'static str> {
+    pub fn bounds(&self, observed: u64) -> Result<(u64, u64), &'static str> {
         let canonical = |value: &str| {
             layer2_core::seconds_from_rfc3339(value)
                 .filter(|seconds| {
@@ -29,7 +29,7 @@ impl Selection {
         }
         Ok((from, through))
     }
-    pub(super) fn from_lookup(
+    pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         let Some(value) = lookup("CHRONO_TASK_AUDIT_SELECTION")? else {

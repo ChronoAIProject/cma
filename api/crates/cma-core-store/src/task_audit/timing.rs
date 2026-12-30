@@ -8,7 +8,7 @@ use tokio::time::{timeout, Instant};
 const DEADLINE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Phase {
+pub enum Phase {
     IndexCheck,
     SnapshotSetup,
     AdmissionCount,
@@ -19,7 +19,7 @@ pub(super) enum Phase {
     TransactionAbort,
 }
 
-pub(super) struct SampleTiming {
+pub struct SampleTiming {
     started: Instant,
     phase_started: Instant,
     active: Phase,
@@ -27,7 +27,7 @@ pub(super) struct SampleTiming {
 }
 
 impl SampleTiming {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         let now = Instant::now();
         Self {
             started: now,
@@ -41,7 +41,7 @@ impl SampleTiming {
         self.elapsed_ms[self.active as usize] = Some((now - self.phase_started).as_millis() as u64);
     }
 
-    pub(super) fn enter(&mut self, phase: Phase) {
+    pub fn enter(&mut self, phase: Phase) {
         let now = Instant::now();
         self.record_elapsed(now);
         self.active = phase;
@@ -58,6 +58,7 @@ impl SampleTiming {
         let scan = evidence.total(EvidenceRead::LegacyScan);
         let (partial_kind, partial_ms) = evidence.partial(now);
         tracing::info!(
+            target: "cma::store::task_audit::timing",
             parent: None,
             event = "task_audit_sample_timing",
             outcome,
@@ -86,7 +87,7 @@ impl SampleTiming {
     }
 }
 
-pub(super) async fn sample<T>(run: impl AsyncFnOnce(&mut SampleTiming) -> Result<T>) -> Result<T> {
+pub async fn sample<T>(run: impl AsyncFnOnce(&mut SampleTiming) -> Result<T>) -> Result<T> {
     // Keep the timing state outside the future the deadline cancels.
     EvidenceTiming::scope(async move {
         let mut timing = SampleTiming::new();
