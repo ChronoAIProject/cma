@@ -776,12 +776,18 @@ pub enum ReceiverGrantStep {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverGrantRefresh {
+    RenewOperation,
+    RefreshPlacement,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReceiverGrantPlan {
     Refuse,
     CheckAgain {
-        renew_operation: bool,
-        refresh_placement: bool,
+        refreshes: [Option<ReceiverGrantRefresh>; 2],
     },
     Challenge,
 }
@@ -805,9 +811,18 @@ pub fn receiver_grant_plan(
             if hard_ms <= lease_floor_ms {
                 return ReceiverGrantPlan::Refuse;
             }
+            let operation = if operation_ms < refresh_below_ms {
+                Some(ReceiverGrantRefresh::RenewOperation)
+            } else {
+                None
+            };
+            let placement = if window.placement_remaining_ms < refresh_below_ms {
+                Some(ReceiverGrantRefresh::RefreshPlacement)
+            } else {
+                None
+            };
             ReceiverGrantPlan::CheckAgain {
-                renew_operation: operation_ms < refresh_below_ms,
-                refresh_placement: window.placement_remaining_ms < refresh_below_ms,
+                refreshes: [operation, placement],
             }
         }
         ReceiverGrantStep::BeforeChallenge => {

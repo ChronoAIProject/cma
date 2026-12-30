@@ -72,10 +72,14 @@ pub open spec fn worker_receiver_grant_result(window: ReceiverGrantWindow, floor
             ReceiverGrantStep::Prepare { .. } => !budget_covers,
             ReceiverGrantStep::BeforeChallenge => !can_challenge,
         },
-        ReceiverGrantPlan::CheckAgain { renew_operation, refresh_placement } => match step {
+        ReceiverGrantPlan::CheckAgain { refreshes } => match step {
             ReceiverGrantStep::Prepare { refresh_below_ms } => budget_covers
-                && (renew_operation <==> refresh_below_ms > i64::MIN && lease_ms < refresh_below_ms)
-                && (refresh_placement <==> window.placement_remaining_ms < refresh_below_ms),
+                && refreshes@[0] == (if refresh_below_ms > i64::MIN && lease_ms < refresh_below_ms {
+                    Some(ReceiverGrantRefresh::RenewOperation)
+                } else { None })
+                && refreshes@[1] == (if window.placement_remaining_ms < refresh_below_ms {
+                    Some(ReceiverGrantRefresh::RefreshPlacement)
+                } else { None }),
             ReceiverGrantStep::BeforeChallenge => false,
         },
         ReceiverGrantPlan::Challenge => step is BeforeChallenge && can_challenge,

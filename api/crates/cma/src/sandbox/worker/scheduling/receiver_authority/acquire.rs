@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    receiver_grant_plan, worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantStep,
-    ReceiverGrantWindow, WorkerLeaseAcquisition, WorkerReclaim,
+    receiver_grant_plan, worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantRefresh,
+    ReceiverGrantStep, ReceiverGrantWindow, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -345,10 +345,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .as_millis(),
                 )
                 .unwrap_or(i64::MAX);
-                let ReceiverGrantPlan::CheckAgain {
-                    renew_operation,
-                    refresh_placement,
-                } = receiver_grant_plan(
+                let ReceiverGrantPlan::CheckAgain { refreshes } = receiver_grant_plan(
                     ReceiverGrantWindow {
                         phase: claim.lease.phase,
                         lease_until_ms: claim.lease.lease_until_ms,
@@ -360,37 +357,40 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                     ReceiverGrantStep::Prepare {
                         refresh_below_ms: min_ms,
                     },
-                )
-                else {
+                ) else {
                     return Ok(None);
                 };
                 let mut refreshed = false;
                 let mut attempted_refresh = false;
-                if renew_operation {
+                for refresh in refreshes.into_iter().flatten() {
                     attempted_refresh = true;
-                    match phases.renew_owned_operation_lease(claim).await? {
-                        OwnedLeaseRenewal::Renewed(updated) => {
-                            *claim = *updated;
-                            refreshed = true;
+                    match refresh {
+                        ReceiverGrantRefresh::RenewOperation => {
+                            match phases.renew_owned_operation_lease(claim).await? {
+                                OwnedLeaseRenewal::Renewed(updated) => {
+                                    *claim = *updated;
+                                    refreshed = true;
+                                }
+                                OwnedLeaseRenewal::AtDeadline => {}
+                                OwnedLeaseRenewal::Mismatch => return Ok(None),
+                            }
                         }
-                        OwnedLeaseRenewal::AtDeadline => {}
-                        OwnedLeaseRenewal::Mismatch => return Ok(None),
-                    }
-                }
-                if refresh_placement {
-                    attempted_refresh = true;
-                    let prev_until = view.valid_until();
-                    if routing.refresh_placement_view(min_refresh).await {
-                        let Some(next_view) = routing.snapshot(Instant::now()) else {
-                            return Ok(None);
-                        };
-                        if !next_view.work_scope().is_some_and(|s| {
-                            s.placement_revision == scope.placement_revision && s.accepts(candidate)
-                        }) {
-                            return Ok(None);
-                        }
-                        if next_view.valid_until() > prev_until {
-                            refreshed = true;
+                        ReceiverGrantRefresh::RefreshPlacement => {
+                            let prev_until = view.valid_until();
+                            if routing.refresh_placement_view(min_refresh).await {
+                                let Some(next_view) = routing.snapshot(Instant::now()) else {
+                                    return Ok(None);
+                                };
+                                if !next_view.work_scope().is_some_and(|s| {
+                                    s.placement_revision == scope.placement_revision
+                                        && s.accepts(candidate)
+                                }) {
+                                    return Ok(None);
+                                }
+                                if next_view.valid_until() > prev_until {
+                                    refreshed = true;
+                                }
+                            }
                         }
                     }
                 }

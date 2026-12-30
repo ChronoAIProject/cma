@@ -19,9 +19,9 @@ use cma_operation_runner::receiver::{
     IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
     PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
     ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantStep,
-    ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
-    ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
+    ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
+    ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
     RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
     TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
     RETRIES_PER_PASS,
@@ -50,8 +50,21 @@ fn receiver_grant_floor_and_refresh_threshold_are_distinct() {
             }
         ),
         ReceiverGrantPlan::CheckAgain {
-            renew_operation: false,
-            refresh_placement: true
+            refreshes: [None, Some(ReceiverGrantRefresh::RefreshPlacement)],
+        },
+    );
+    assert_eq!(
+        plan(
+            window,
+            ReceiverGrantStep::Prepare {
+                refresh_below_ms: 2_001
+            }
+        ),
+        ReceiverGrantPlan::CheckAgain {
+            refreshes: [
+                Some(ReceiverGrantRefresh::RenewOperation),
+                Some(ReceiverGrantRefresh::RefreshPlacement),
+            ],
         },
     );
     assert_eq!(

@@ -1,12 +1,20 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -69,2 +69,4 @@
-     let can_challenge = budget_covers && lease_ms > floor && window.placement_remaining_ms > floor;
-+    let could_challenge = floor < i64::MAX && (window.phase is FencingRollback || budget_ms >= floor)
-+        && lease_ms > floor && window.placement_remaining_ms > floor;
-     match plan {
-@@ -80,3 +82,3 @@
-         },
--        ReceiverGrantPlan::Challenge => step is BeforeChallenge && can_challenge,
-+        ReceiverGrantPlan::Challenge => step is BeforeChallenge && could_challenge,
-     }
+@@ -75,9 +75,12 @@
+         ReceiverGrantPlan::CheckAgain { refreshes } => match step {
+-            ReceiverGrantStep::Prepare { refresh_below_ms } => budget_covers
+-                && refreshes@[0] == (if refresh_below_ms > i64::MIN && lease_ms < refresh_below_ms {
++            ReceiverGrantStep::Prepare { refresh_below_ms } => {
++                let op = if refresh_below_ms > i64::MIN && lease_ms < refresh_below_ms {
+                     Some(ReceiverGrantRefresh::RenewOperation)
+-                } else { None })
+-                && refreshes@[1] == (if window.placement_remaining_ms < refresh_below_ms {
++                } else { None };
++                let placement = if window.placement_remaining_ms < refresh_below_ms {
+                     Some(ReceiverGrantRefresh::RefreshPlacement)
+-                } else { None }),
++                } else { None };
++                budget_covers && ((refreshes@[0], refreshes@[1]) == (op, placement)
++                    || (refreshes@[0], refreshes@[1]) == (placement, op))
++            },
+             ReceiverGrantStep::BeforeChallenge => false,
