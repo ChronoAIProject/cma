@@ -1,8 +1,12 @@
 use cma_documents::agent_artifact_admission::has_artifact_capacity;
 
+#[path = "artifacts_page.rs"]
+mod artifacts_page;
+
 use super::*;
 use crate::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use crate::sandbox::agent_artifacts::*;
+use artifacts_page::{artifact_store_page, artifact_store_row_matches};
 
 #[async_trait]
 impl AgentArtifactStore for InMemorySandboxStore {
@@ -51,21 +55,18 @@ impl AgentArtifactStore for InMemorySandboxStore {
         page: &ArtifactPageRequest,
     ) -> Result<Vec<StoredAgentArtifactMetadata>, ResourceAccessStoreError> {
         page.validate()?;
+        let page = artifact_store_page(page.limit, page.cursor.as_deref());
         let state = self.lock();
         let mut rows: Vec<_> = state
             .agent_artifacts
             .values()
             .filter(|row| {
-                &row.binding == binding
-                    && page
-                        .cursor
-                        .as_ref()
-                        .is_none_or(|cursor| row.metadata.id > *cursor)
+                artifact_store_row_matches(&row.binding == binding, &row.metadata.id, page.cursor)
             })
             .map(StoredAgentArtifact::metadata_record)
             .collect();
         rows.sort_by(|a, b| a.metadata.id.cmp(&b.metadata.id));
-        rows.truncate(usize::from(page.limit) + 1);
+        rows.truncate(page.take);
         Ok(rows)
     }
     async fn agent_artifact(
