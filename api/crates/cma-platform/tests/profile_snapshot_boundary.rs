@@ -1,0 +1,213 @@
+use serde_json::json;
+
+fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
+    serde_json::from_value(json!({
+        "cpu_millis": 100,
+        "memory_mib": 128,
+        "agent_provider": "codex",
+        "model_access": "chronoai_managed",
+        "max_workspaces": 1,
+        "max_agents_per_workspace": 1,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn profile_commands_preserve_byte_and_heredoc_boundaries() {
+    use cma_platform::profiles::{validate_command, ProfileError};
+
+    for command in [
+        "é".repeat(2048),
+        "cat <<'END' > data\r\nbody\r\nEND\r\n".into(),
+        "cat <<-\u{2003}\"END\"\n\tbody\n\tEND".into(),
+        "cat <<\u{2003}END\nbody\nEND".into(),
+        "cat <<A\u{000b}B\tignored\nA\u{000b}B".into(),
+        "cat <<END\u{000c}ignored\nEND".into(),
+        "cat <<MISSING\ncat <<LATER\nLATER".into(),
+        "cat <<'\n'".into(),
+    ] {
+        assert_eq!(validate_command(&command), Ok(()), "{command:?}");
+    }
+    for command in [
+        String::new(),
+        "é".repeat(2048) + "a",
+        "cat <<END\n\0\nEND".into(),
+        "echo first\necho second".into(),
+        "cat <<END\n\tEND".into(),
+        "cat <<-END\n END".into(),
+        "cat <<'END\nEND".into(),
+        "cat <<''\n\n".into(),
+        "END\ncat <<END".into(),
+        "cat <<FIRST <<SECOND\nSECOND".into(),
+        "cat <<A\u{000b}B\tignored\nA".into(),
+        "cat <<END\u{2003}ignored\nEND".into(),
+    ] {
+        assert_eq!(
+            validate_command(&command),
+            Err(ProfileError::new("invalid_command", "commands")),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn workspace_name_requires_an_ascii_letter_or_digit_first() {
+    use cma_platform::profiles::validate_workspace_name;
+    assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));
+    assert_eq!(validate_workspace_name(&"a".repeat(64)), Ok(()));
+    for invalid in ["", "_a", ".a", "-a", "a/b", "é", &"a".repeat(65)] {
+        assert_eq!(
+            validate_workspace_name(invalid).unwrap_err().to_string(),
+            "invalid_workspace_name: name"
+        );
+    }
+}
+
+#[test]
+fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
+    use cma_platform::profiles::ModelAccess;
+    use cma_types::ServiceId;
+    let mut content = sandbox_content();
+    content.service_scopes = vec![ServiceId::new("ornn-api")];
+    let legacy = [ServiceId::new("chrono-llm"), ServiceId::new("ornn-api")];
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [ServiceId::new("ornn-api"), ServiceId::new("chrono-llm")]
+    );
+    let both = [
+        ServiceId::new("chrono-llm"),
+        ServiceId::new("chrono-llm-public"),
+        ServiceId::new("ornn-api"),
+    ];
+    assert_eq!(
+        content.connection_services_for_grants(&both),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("chrono-llm-public")
+        ]
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        [
+            ServiceId::new("ornn-api"),
+            ServiceId::new("cma:codex-subscription")
+        ]
+    );
+}
+
+#[test]
+fn agent_content_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort,
+    };
+    use cma_types::SkillId;
+    let mut content = AgentProfileContent {
+        isolated_agent: false,
+        model: Some(" ".into()),
+        thinking_effort: ThinkingEffort::High,
+        permission_level: PermissionLevel::Guarded,
+        skills: vec![
+            SkillRef {
+                source: SkillSource::Ornn,
+                id: SkillId::new(""),
+                version: None
+            };
+            33
+        ],
+        system_prompt: "x".repeat(32_769),
+    };
+    let refusal = |content: &AgentProfileContent| content.validate().unwrap_err().to_string();
+    assert_eq!(refusal(&content), "invalid_model: model");
+    content.model = None;
+    assert_eq!(refusal(&content), "too_many_skills: skills");
+    content.skills.pop();
+    assert_eq!(refusal(&content), "system_prompt_too_long: system_prompt");
+    content.system_prompt.pop();
+    assert_eq!(refusal(&content), "invalid_skill: skills");
+    for skill in &mut content.skills {
+        skill.id = SkillId::new("research");
+    }
+    assert_eq!(content.validate(), Ok(()));
+}
+
+#[test]
+fn runtime_image_uses_a_repository_and_a_lowercase_sha256_digest() {
+    use cma_platform::profiles::valid_runtime_image;
+
+    let digest = "0123456789abcdef".repeat(4);
+    let long_name = "a".repeat(2048);
+    for name in ["x", "Registry.example:5000/a-b_v1", &long_name] {
+        assert!(valid_runtime_image(&format!("{name}@sha256:{digest}")));
+    }
+    for name in [
+        "",
+        "/repo",
+        "repo:",
+        "registry//repo",
+        "https://registry/repo",
+        "registry/repo@tag",
+        "registry/répo",
+        &"a".repeat(2049),
+    ] {
+        assert!(
+            !valid_runtime_image(&format!("{name}@sha256:{digest}")),
+            "{name}"
+        );
+    }
+    for reference in [
+        format!("repo@sha256:{}", digest.to_uppercase()),
+        format!("repo@sha256:{}g", &digest[..63]),
+        format!("repo@sha256:{}", &digest[..63]),
+        format!("repo@sha256:{digest}0"),
+        format!("repo@SHA256:{digest}"),
+        format!("repo@sha512:{digest}"),
+    ] {
+        assert!(!valid_runtime_image(&reference), "{reference}");
+    }
+}
+
+#[test]
+fn sandbox_capacity_reports_the_first_invalid_field() {
+    use cma_platform::profiles::{
+        ProfileCapacityBounds, SandboxProfileContent, WorkspaceProfileRef,
+    };
+    use cma_types::WorkspaceProfileId;
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    let mut content = sandbox_content();
+    content.cpu_millis = 99;
+    content.memory_mib = 16_385;
+    content.runtime_image = Some("latest".into());
+    content.max_workspaces = 0;
+    content.max_agents_per_workspace = 17;
+    content.workspace_profiles = vec![WorkspaceProfileRef::new(
+        WorkspaceProfileId("wkp_fixture".into()),
+        0,
+    )];
+    let refusal =
+        |content: &SandboxProfileContent| content.validate(bounds).unwrap_err().to_string();
+    assert_eq!(refusal(&content), "cpu_out_of_bounds: cpu_millis");
+    content.cpu_millis = 100;
+    assert_eq!(refusal(&content), "memory_out_of_bounds: memory_mib");
+    content.memory_mib = 16_384;
+    assert_eq!(refusal(&content), "invalid_runtime_image: runtime_image");
+    content.runtime_image = None;
+    assert_eq!(refusal(&content), "invalid_workspace_limit: max_workspaces");
+    content.max_workspaces = 1;
+    assert_eq!(
+        refusal(&content),
+        "invalid_agent_limit: max_agents_per_workspace"
+    );
+    content.max_agents_per_workspace = 16;
+    assert_eq!(
+        refusal(&content),
+        "invalid_workspace_profile_reference: workspace_profiles"
+    );
+    content.workspace_profiles[0].revision = 1;
+    assert_eq!(content.validate(bounds), Ok(()));
+}

@@ -1,6 +1,6 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -433,3 +433,3 @@
+--- a/src/profiles/snapshot_rules.rs
++++ b/src/profiles/snapshot_rules.rs
+@@ -288,3 +288,3 @@
  pub fn workspace_name(bytes: &[u8]) -> bool {
 -    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphanumeric() {
 +    if bytes.is_empty() || bytes.len() > 64 || !bytes[0].is_ascii_alphabetic() {

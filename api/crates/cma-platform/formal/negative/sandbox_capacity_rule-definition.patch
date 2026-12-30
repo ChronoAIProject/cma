@@ -1,6 +1,6 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -331,3 +331,3 @@
+--- a/src/profiles/snapshot_rules_spec.rs
++++ b/src/profiles/snapshot_rules_spec.rs
+@@ -159,3 +159,3 @@
          Some(SandboxCapacityRefusal::Cpu) => !cpu,
 -        Some(SandboxCapacityRefusal::Memory) => cpu && !memory,
 +        Some(SandboxCapacityRefusal::Memory) => !memory,

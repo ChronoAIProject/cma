@@ -15,6 +15,12 @@ pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;
 mod validation;
 mod workspace;
+mod snapshot_agent;
+mod snapshot_common;
+pub(crate) mod snapshot_rules;
+mod snapshot_sandbox;
+mod snapshot_validation;
+mod snapshot_workspace;
 
 pub mod store;
 
@@ -41,7 +47,7 @@ pub use public_values::PublicValueTestScanner;
 pub use public_values::{PublicValueScanError, PublicValueScanner};
 pub use sandbox::{
     AgentProvider, EnvironmentVariable, ModelAccess, ProfileCapacityBounds, SandboxProfile,
-    SandboxProfileContent, SandboxProfileRevision, SandboxProfileSnapshot,
+    SandboxProfileContent, SandboxProfilePublicValues, SandboxProfileRevision, SandboxProfileSnapshot,
 };
 pub use store::{
     AgentProfileStore, InMemoryProfileStore, ProfilePage, ProfilePageRequest, ProfileStoreError,

@@ -1,6 +1,6 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -516,3 +516,3 @@
+--- a/src/profiles/snapshot_rules.rs
++++ b/src/profiles/snapshot_rules.rs
+@@ -348,3 +348,3 @@
          Some(Model)
 -    } else if skill_count > 32 {
 +    } else if skill_count > 33 {

@@ -1,9 +1,7 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -338,5 +338,5 @@
-                         assert(complete_heredoc_pair(lines@, start as int, end as int));
+--- a/src/profiles/snapshot_rules.rs
++++ b/src/profiles/snapshot_rules.rs
+@@ -200,3 +200,3 @@
                      }
 -                    return true;
 +                    return false;
                  }
-                 end += 1;

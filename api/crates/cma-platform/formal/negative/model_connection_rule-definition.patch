@@ -1,6 +1,6 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -283,3 +283,3 @@
+--- a/src/profiles/snapshot_rules_spec.rs
++++ b/src/profiles/snapshot_rules_spec.rs
+@@ -127,3 +127,3 @@
          ModelConnection::Managed => !own_credentials && (managed_grant || !legacy_grant),
 -        ModelConnection::LegacyManaged => !own_credentials && !managed_grant && legacy_grant,
 +        ModelConnection::LegacyManaged => !own_credentials && legacy_grant,

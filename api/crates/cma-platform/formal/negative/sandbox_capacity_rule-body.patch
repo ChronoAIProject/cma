@@ -1,6 +1,6 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -562,3 +562,3 @@
+--- a/src/profiles/snapshot_rules.rs
++++ b/src/profiles/snapshot_rules.rs
+@@ -394,3 +394,3 @@
      use SandboxCapacityRefusal::*;
 -    if capacity.cpu_millis < bounds.min_cpu_millis || capacity.cpu_millis > bounds.max_cpu_millis {
 +    if capacity.cpu_millis <= bounds.min_cpu_millis || capacity.cpu_millis > bounds.max_cpu_millis {

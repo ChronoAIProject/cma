@@ -1,8 +1,6 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -127,5 +127,4 @@
-         && token@[0] == token@[length - 1];
+--- a/src/profiles/snapshot_rules_spec.rs
++++ b/src/profiles/snapshot_rules_spec.rs
+@@ -42,3 +42,2 @@
      &&& 0 <= result.0 <= result.1 <= length
 -    &&& (quoted ==> result.0 == 1 && result.1 == length - 1)
      &&& (!quoted ==> result.0 == 0 && result.1 == length)
- }
