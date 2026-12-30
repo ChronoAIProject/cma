@@ -52,7 +52,19 @@ mod producer_token_fixture;
 #[cfg(test)]
 use cma_auth::permissions;
 mod profile_authoring;
-mod profile_policy;
+mod profile_policy {
+    pub(crate) use cma_platform::secret_scanner::{GitleaksScanner, REDACTED};
+    use layer1_public::rest::ProfileRoutePolicy;
+
+    pub(crate) fn profile_route_policy() -> ProfileRoutePolicy {
+        let (capacity_bounds, public_value_scanner) =
+            cma_platform::profile_policy::profile_route_policy();
+        ProfileRoutePolicy {
+            capacity_bounds,
+            public_value_scanner,
+        }
+    }
+}
 mod projections;
 mod provider_tool_relay;
 mod public_streams;

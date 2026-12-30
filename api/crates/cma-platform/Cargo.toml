@@ -49,6 +49,8 @@ check = "exports"
 text = "Own platform settings, initialization, budget policy, and BSON settings rows."
 items = [
     "budget",
+    "profile_policy",
+    "profile_policy::profile_route_policy",
     "budget::BudgetError",
     "budget::BudgetError::InvalidPolicy",
     "budget::BudgetError::OwnerExhausted",

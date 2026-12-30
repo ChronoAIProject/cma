@@ -1,10 +1,9 @@
 //! Build-owned validation policy for profile drafts and publication.
 
-use layer1_public::rest::ProfileRoutePolicy;
-use layer2_core::profiles::ProfileCapacityBounds;
 use std::sync::Arc;
 
-pub(crate) use cma_platform::secret_scanner::{GitleaksScanner, REDACTED};
+use crate::profiles::{ProfileCapacityBounds, PublicValueScanner};
+use crate::secret_scanner::GitleaksScanner;
 
 /// Resource range accepted by this deployment's supported sandbox provider.
 /// The default profile reservation sits within this range, but does not define
@@ -16,11 +15,13 @@ const PROFILE_CAPACITY_BOUNDS: ProfileCapacityBounds = ProfileCapacityBounds {
     max_memory_mib: 16_384,
 };
 
-pub(crate) fn profile_route_policy() -> ProfileRoutePolicy {
-    ProfileRoutePolicy {
-        capacity_bounds: PROFILE_CAPACITY_BOUNDS,
-        public_value_scanner: Arc::new(GitleaksScanner::production()),
-    }
+/// Return the deployment's capacity bounds and the production secret scanner.
+// formal: no decision — Return the fixed deployment policy and construct its scanner.
+pub fn profile_route_policy() -> (ProfileCapacityBounds, Arc<dyn PublicValueScanner>) {
+    (
+        PROFILE_CAPACITY_BOUNDS,
+        Arc::new(GitleaksScanner::production()),
+    )
 }
 
 #[cfg(test)]
@@ -29,15 +30,11 @@ mod tests {
 
     #[test]
     fn deployment_policy_is_bounded_and_never_disables_secret_detection() {
-        let policy = profile_route_policy();
-        assert!(policy.capacity_bounds.min_cpu_millis > 0);
-        assert!(policy.capacity_bounds.min_memory_mib > 0);
-        assert!(policy.capacity_bounds.min_cpu_millis <= policy.capacity_bounds.max_cpu_millis);
-        assert!(policy.capacity_bounds.min_memory_mib <= policy.capacity_bounds.max_memory_mib);
-        assert!(format!("{:?}", policy.public_value_scanner).contains("GitleaksScanner"));
+        let (bounds, scanner) = profile_route_policy();
+        assert_eq!(bounds.min_cpu_millis, 100);
+        assert_eq!(bounds.max_cpu_millis, 8_000);
+        assert_eq!(bounds.min_memory_mib, 128);
+        assert_eq!(bounds.max_memory_mib, 16_384);
+        assert!(format!("{:?}", scanner).contains("GitleaksScanner"));
     }
 }
-
-#[cfg(test)]
-#[path = "profile_policy/scanner_contract.rs"]
-mod secret_scanner;

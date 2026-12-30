@@ -11,6 +11,7 @@ pub mod model_catalogue;
 pub mod platform;
 pub mod platform_service;
 pub mod profile_authoring;
+pub mod profile_policy;
 pub mod profiles;
 pub mod runtime_switches;
 pub mod secret_scanner;
