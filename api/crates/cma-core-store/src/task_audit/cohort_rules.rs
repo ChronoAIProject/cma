@@ -127,3 +127,50 @@ pub fn audit_cohort_command(inserted: bool, dispatched: bool) -> CohortCommand {
         (true, true) => CohortCommand::Observe,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CollectionIdentity<'a> {
+    pub subtype: u8,
+    pub bytes: &'a [u8],
+}
+
+// Rule — Keep the report only when both observations identify the same collection incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_snapshot_recheck_rule(report, expected, observed, result)))]
+pub fn audit_snapshot_recheck<T>(
+    report: T,
+    expected: CollectionIdentity<'_>,
+    observed: CollectionIdentity<'_>,
+) -> Result<T, &'static str> {
+    if expected.bytes.len() != observed.bytes.len() {
+        return Err("invalid_snapshot");
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.bytes.len(),
+            expected.bytes.len() == observed.bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] expected.bytes@[i] == observed.bytes@[i],
+        decreases expected.bytes.len() - index
+    ))]
+    while index < expected.bytes.len() && expected.bytes[index] == observed.bytes[index] {
+        index += 1;
+    }
+    if expected.subtype == observed.subtype && index == expected.bytes.len() {
+        Ok(report)
+    } else {
+        Err("invalid_snapshot")
+    }
+}
+
+// Rule — A failed abort takes precedence over the sampled report or its error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_snapshot_abort_rule(sample, aborted, result)))]
+pub fn audit_snapshot_abort<T, E>(
+    sample: Result<T, &'static str>,
+    aborted: Result<(), E>,
+) -> Result<T, &'static str> {
+    match aborted {
+        Ok(()) => sample,
+        Err(_) => Err("database"),
+    }
+}

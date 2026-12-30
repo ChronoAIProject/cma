@@ -2,7 +2,11 @@
 use super::sandbox_mongo::MongoSandboxStore;
 use crate::config::task_audit::Selection;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::task_audit::{self as timing, Phase, Report, SampleTiming};
+use cma_core_store::task_audit::{
+    self as timing,
+    cohort_rules::{audit_snapshot_abort, audit_snapshot_recheck, CollectionIdentity},
+    Phase, Report, SampleTiming,
+};
 #[cfg(test)]
 use cma_core_store::task_audit::{
     cohort_rules::{INDEX, MAX_ROWS},
@@ -59,6 +63,7 @@ pub(in crate::store) async fn read_fixture_snapshot(
     .await
 }
 
+// formal: blocked — The MongoDB driver supplies the session and both observed identities. | task_audit::cohort_rules::audit_snapshot_recheck | task_audit::cohort_rules::audit_snapshot_abort
 async fn observe_snapshot(
     store: &MongoSandboxStore,
     selection: &Selection,
@@ -85,15 +90,21 @@ async fn observe_snapshot(
         let current = super::migrations::require_command_cohort_index(database)
             .await
             .map_err(|_| "database")?;
-        if &current != identity {
-            return Err("invalid_snapshot");
-        }
-        Ok(report)
+        audit_snapshot_recheck(
+            report,
+            CollectionIdentity {
+                subtype: identity.subtype.into(),
+                bytes: &identity.bytes,
+            },
+            CollectionIdentity {
+                subtype: current.subtype.into(),
+                bytes: &current.bytes,
+            },
+        )
     }
     .await;
     timing.enter(Phase::TransactionAbort);
-    session.abort_guarded().await.map_err(|_| "database")?;
-    result
+    audit_snapshot_abort(result, session.abort_guarded().await)
 }
 
 async fn read(
