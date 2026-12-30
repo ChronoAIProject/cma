@@ -1,5 +1,7 @@
 //! Transaction-scoped reads of Agents retained by a Sandbox operation.
 
+use std::future::Future;
+
 use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS},
     Agent,
@@ -9,12 +11,19 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+mod retained_page;
+mod roster;
 pub mod rules;
+mod settlement;
+
+pub use retained_page::{retained_agents, try_retained_agents};
+pub use roster::verify_pause_profile_roster;
 use rules::{
     paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
     revive_agent_slot_available, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
     SettlementRequest,
 };
+pub use settlement::{ready_settlement, RetainedAgentPublication};
 
 const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
@@ -25,6 +34,24 @@ const CAPACITY: u32 = {
 pub enum RetainedReviveAgentReadError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+/// Read through the caller's current transaction with its collection schema and page limits.
+pub trait RetainedAgentReadScope {
+    fn read_page(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        sort: Document,
+        limit: u32,
+    ) -> impl Future<Output = mongodb::error::Result<Vec<Document>>> + Send;
+
+    fn read_projected(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        projection: Document,
+    ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
 }
 
 /// The extra row distinguishes a full valid roster from an oversized one.

@@ -29,8 +29,6 @@ mod readback;
 mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
 mod rollback;
-#[path = "atomic_pause_revive/roster.rs"]
-mod roster;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;
@@ -120,37 +118,7 @@ enum RetainedPermit {
     ReviveRollback,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::store) enum RetainedAgentPublication<'a> {
-    PauseAdmission,
-    PauseCancellation,
-    UpdateAdmission,
-    Revive(Option<&'a Document>, &'a str, Option<&'a ActiveOpLease>),
-    UpdateTarget(Option<&'a Document>, &'a str),
-    UpdateRollback(Option<&'a Document>, &'a str),
-}
-
-impl<'a> RetainedAgentPublication<'a> {
-    fn effect(self) -> &'static str {
-        match self {
-            Self::PauseAdmission => "pause.park_agent",
-            Self::PauseCancellation => "pause.restore_agent",
-            Self::UpdateAdmission => "update.park_agent",
-            Self::Revive(..) => "revive.publish_agent",
-            Self::UpdateTarget(..) => "update.publish_target_agent",
-            Self::UpdateRollback(..) => "update.publish_rollback_agent",
-        }
-    }
-
-    fn attachment(self) -> Option<Option<&'a Document>> {
-        match self {
-            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
-            Self::Revive(attachment, ..)
-            | Self::UpdateTarget(attachment, _)
-            | Self::UpdateRollback(attachment, _) => Some(attachment),
-        }
-    }
-}
+pub(in crate::store) use cma_core_store::retained_revive_agents::RetainedAgentPublication;
 
 // The previous Paused parent identifies the operation that parked its child.
 // Capture this before replacing the parent's lease with Op 7. When retrying
