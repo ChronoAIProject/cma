@@ -51,6 +51,8 @@ proof fn repeated_home_ascii_bytes(length: nat)
         vstd::utf8::encode_utf8_push(prefix, 'a');
         let byte = vstd::utf8::encode_utf8(seq!['a']);
         assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert('a' as u32 == 97);
+        assert((97u32 & 127) as u8 == b'a') by (bit_vector);
         assert(vstd::utf8::encode_utf8(seq!['a'])[0] == b'a') by (compute);
         assert(byte =~= seq![b'a']);
     } else {
