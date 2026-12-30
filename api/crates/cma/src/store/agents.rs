@@ -13,8 +13,7 @@ use mongodb::{Collection, IndexModel};
 
 use super::agent_title_state::{initial_title_fields, preserve_title_fields, record_title_value};
 use super::sandbox_mongo::{
-    i64_field_matches, record_bson, require_version, signed, string_field_matches,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
+    record_bson, require_version, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
 use cma_core_store::agent_operation as operation;
@@ -272,57 +271,7 @@ pub(super) fn validate_agent_record(
         .work
         .validate_resolved_skills(&agent.profile.content.skills)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let status = record_bson(&agent.status).map_err(SandboxStoreError::Corrupt)?;
-    let runtime_generation =
-        record_bson(&agent.conversation.runtime_generation).map_err(SandboxStoreError::Corrupt)?;
-    let revision = signed(agent.revision, "agent revision").map_err(SandboxStoreError::Corrupt)?;
-    let last_seq = signed(agent.conversation.last_seq, "agent log sequence")
-        .map_err(SandboxStoreError::Corrupt)?;
-    let lease = agent.work.lease.as_ref();
-    let lease_holder = lease
-        .map(|lease| Bson::String(lease.holder.clone()))
-        .unwrap_or(Bson::Null);
-    let lease_fence = lease
-        .map(|lease| signed(lease.fence, "agent work lease fence"))
-        .transpose()
-        .map_err(SandboxStoreError::Corrupt)?
-        .map(Bson::Int64)
-        .unwrap_or(Bson::Null);
-    let lease_expires_at = lease
-        .map(|lease| Bson::String(lease.expires_at.clone()))
-        .unwrap_or(Bson::Null);
-    let next_fence = signed(agent.work.next_fence, "agent work next fence")
-        .map_err(SandboxStoreError::Corrupt)?;
-    if !string_field_matches(document, "_id", agent.id.as_str())
-        || !string_field_matches(document, "owner", agent.owner.as_str())
-        || !string_field_matches(document, "sandbox_id", agent.sandbox_id.as_str())
-        || !valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str()))
-        || !string_field_matches(document, "workspace_id", agent.workspace_id.as_str())
-        || !string_field_matches(document, "worktree_id", agent.worktree_id.as_str())
-        || !string_field_matches(document, "creation_key", &agent.creation_key)
-        || !string_field_matches(
-            document,
-            "creation_fingerprint",
-            &agent.creation_fingerprint,
-        )
-        || document.get("status") != Some(&status)
-        || document
-            .get("runtime_generation")
-            .is_some_and(|stored| stored != &runtime_generation)
-        || !string_field_matches(document, "updated_at", agent_updated_at(&agent))
-        || document.get_bool("work_pending").ok() != Some(operation::work_pending(&agent))
-        || !string_field_matches(document, "work_ready_at", &agent.work.ready_at)
-        || document.get("work_lease_holder") != Some(&lease_holder)
-        || document.get("work_lease_fence") != Some(&lease_fence)
-        || document.get("work_lease_expires_at") != Some(&lease_expires_at)
-        || !i64_field_matches(document, "work_next_fence", next_fence)
-        || !i64_field_matches(document, "revision", revision)
-        || !i64_field_matches(document, "last_seq", last_seq)
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "agent query fields disagree with its aggregate".into(),
-        ));
-    }
+    cma_core_store::agent_record::validate_query_mirrors(document, &agent)?;
     super::agent_log_segments::startup_failure::hydrate_purged_first_message(document, &mut agent);
     Ok(agent)
 }
@@ -355,20 +304,11 @@ async fn classify_miss(
     }
 }
 
-fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
-    match document.get("shard_id") {
-        // Historical rows remain readable before backfill. Scoped work requires
-        // the persisted bucket in its query and cannot claim a missing shard.
-        None => true,
-        Some(Bson::Int32(shard)) => *shard == i32::from(bucket),
-        Some(Bson::Int64(shard)) => *shard == i64::from(bucket),
-        Some(_) => false,
-    }
-}
-
 #[cfg(test)]
 #[test]
 fn agent_shard_projection_validates_stored_bucket_and_type() {
+    use cma_core_store::agent_record::valid_shard_projection;
+
     assert!(valid_shard_projection(&doc! {}, 37));
     assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
     assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));

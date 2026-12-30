@@ -783,6 +783,24 @@ items = [
     "agent_operation::work_pending",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require retained Agent routing, identity and work mirrors to agree with the Agent aggregate."
+items = [
+    "agent_record",
+    "agent_record::rules",
+    "agent_record::rules::StoredNumber",
+    "agent_record::rules::StoredNumber::Missing",
+    "agent_record::rules::StoredNumber::Null",
+    "agent_record::rules::StoredNumber::Other",
+    "agent_record::rules::StoredNumber::Signed",
+    "agent_record::rules::StoredNumber::Signed::0",
+    "agent_record::rules::shard_matches",
+    "agent_record::rules::signed_mirror_matches",
+    "agent_record::valid_shard_projection",
+    "agent_record::validate_query_mirrors",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Service readiness, migration scheduling and transactions across domain owners belong to the application."

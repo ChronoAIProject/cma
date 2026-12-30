@@ -1,0 +1,7 @@
+--- a/src/agent_record/rules_spec.rs
++++ b/src/agent_record/rules_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn exact_shard_projection(stored: StoredNumber, bucket: u16, valid: bool) -> bool {
+-    valid <==> stored == StoredNumber::Missing || stored == StoredNumber::Signed(bucket as i64)
++    valid ==> stored == StoredNumber::Missing || stored == StoredNumber::Signed(bucket as i64)
+ }

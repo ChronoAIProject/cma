@@ -1,0 +1,7 @@
+--- a/src/agent_record/rules.rs
++++ b/src/agent_record/rules.rs
+@@ -18,3 +18,3 @@
+     match stored {
+-        StoredNumber::Missing => true,
++        StoredNumber::Missing => false,
+         StoredNumber::Signed(value) => value == bucket as i64,

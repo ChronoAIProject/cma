@@ -1,0 +1,7 @@
+--- a/src/agent_record/rules.rs
++++ b/src/agent_record/rules.rs
+@@ -28,3 +28,3 @@
+     match (stored, expected) {
+-        (StoredNumber::Null, None) => true,
++        (StoredNumber::Null, None) => false,
+         (StoredNumber::Signed(actual), Some(expected)) => actual == expected,

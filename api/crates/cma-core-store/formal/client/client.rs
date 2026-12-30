@@ -1,5 +1,6 @@
 mod agent_access_requests_client;
 mod agent_operation_client;
+mod agent_record_client;
 mod workspace_worker_store_client;
 
 use cma_core_store::rules::*;

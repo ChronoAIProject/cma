@@ -4,6 +4,8 @@ mod agent_access_owner_authority;
 mod agent_access_worker;
 #[path = "boundary/agent_operation.rs"]
 mod agent_operation;
+#[path = "boundary/agent_record.rs"]
+mod agent_record;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,

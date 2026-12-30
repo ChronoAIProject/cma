@@ -1,0 +1,7 @@
+--- a/src/agent_record/rules_spec.rs
++++ b/src/agent_record/rules_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn exact_signed_mirror(stored: StoredNumber, expected: Option<i64>, valid: bool) -> bool {
+-    valid <==> stored == match expected {
++    valid ==> stored == match expected {
+         None => StoredNumber::Null,
