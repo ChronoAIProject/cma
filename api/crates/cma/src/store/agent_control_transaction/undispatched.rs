@@ -19,10 +19,7 @@ use layer2_core::sandbox::{
     store::AgentControlTarget,
     AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, Workspace, Worktree,
 };
-use mongodb::{
-    bson::{Bson, Document},
-    options::ReadConcern,
-};
+use mongodb::{bson::Bson, options::ReadConcern};
 use std::time::SystemTime;
 
 use super::{
