@@ -70,6 +70,26 @@ pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, re
     &&& (result ==> lease.origin < lease.fence)
 }
 
+pub open spec fn startup_provenance_result(
+    claim: ReceiverClaim<'_>, workspace: &str, home: &str,
+    observed: StartupProvenance<'_>, authority: u64, accepted: bool,
+) -> bool {
+    let receiver = claim.target matches ReceiverQuiescence::AgentSlot { boot, .. }
+        && (observed.sandbox@, observed.generation, observed.boot@, observed.home@)
+            == (claim.sandbox@, claim.generation, boot@, home@)
+        && home@.len() > 0;
+    let parent = observed.workspace is Some && observed.workspace->Some_0@ == workspace@;
+    let origin = 0 < observed.origin <= authority
+        && cma_sandbox_domain::lease::lease_origin_rule(claim.lease, observed.origin);
+    &&& (receiver && parent && origin ==> accepted)
+    &&& (accepted ==> receiver && parent && origin)
+}
+
+pub open spec fn startup_purge_fence_result(pinned: u64, reserved: u64, accepted: bool) -> bool {
+    &&& (pinned < reserved ==> accepted)
+    &&& (accepted ==> pinned < reserved)
+}
+
 pub open spec fn agent_candidate_claim_result(
     claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
     owner_epoch: u64, owner: &str, worktree: &str, result: bool,

@@ -29,9 +29,9 @@ use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
     startup_inspection_needs_confirmation, startup_lease_is_successor,
-    startup_reconnect_conversation_matches,
+    startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
     startup_receiver_owner_matches,
-    valid_open_conversation_id,
+    valid_open_conversation_id, StartupProvenance,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, OpExecPhase}, ownership::OwnershipError, status::AgentStatus,
@@ -146,6 +146,45 @@ pub fn check_startup_lease_successor(lease: &LeaseObservation<'_>) {
     let observed = startup_lease_is_successor(lease);
     assert((lease.origin != lease.fence || lease.phase is Executing)
         ==> (observed <==> lease.origin < lease.fence));
+}
+
+pub fn check_startup_provenance(
+    claim: ReceiverClaim<'_>, workspace: &str, home: &str, observed: StartupProvenance<'_>, authority: u64,
+) {
+    let lease = claim.lease.observe();
+    if lease.origin > 0 {
+        let exact = ReceiverClaim {
+            sandbox: "sandbox", generation: 8,
+            target: ReceiverQuiescence::AgentSlot { runtime: "runtime", boot: "boot", slot: "agent", fence: 9 },
+            ..claim
+        };
+        let issued = StartupProvenance {
+            sandbox: "sandbox", generation: 8, boot: "boot", home: "home",
+            workspace: Some("workspace"), origin: lease.origin,
+        };
+        let no_parent = StartupProvenance { workspace: None, ..issued };
+        let exact_origin = lease.origin;
+        let missing = startup_provenance_matches(exact, "workspace", "home", no_parent, exact_origin);
+        assert(!missing); // checks startup_provenance_result with check_startup_provenance in receiver_cases::startup_provenance_keeps_original_parent_and_runtime
+        let accepted = startup_provenance_matches(exact, "workspace", "home", issued, exact_origin);
+        proof { reveal_strlit("home"); }
+        assert(accepted);
+    }
+    let accepted = startup_provenance_matches(claim, workspace, home, observed, authority);
+    assert(accepted ==> observed.sandbox@ == claim.sandbox@ && observed.generation == claim.generation);
+    assert(accepted ==> (claim.target matches ReceiverQuiescence::AgentSlot { boot, .. } && observed.boot@ == boot@));
+    assert(accepted ==> observed.home@ == home@ && home@.len() > 0);
+    assert(accepted && observed.workspace is Some ==> observed.workspace->Some_0@ == workspace@);
+    assert(accepted ==> 0 < observed.origin <= authority && observed.origin == lease.origin);
+}
+
+pub fn check_startup_purge_fence(pinned: u64, reserved: u64) {
+    let same = startup_purge_fence_is_newer(8, 8);
+    assert(!same); // checks startup_purge_fence_result with check_startup_purge_fence in receiver_cases::startup_purge_requires_a_strictly_newer_fence
+    let advanced = startup_purge_fence_is_newer(8, 9);
+    assert(advanced);
+    let admitted = startup_purge_fence_is_newer(pinned, reserved);
+    assert(pinned != reserved ==> (admitted <==> pinned < reserved));
 }
 
 pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,

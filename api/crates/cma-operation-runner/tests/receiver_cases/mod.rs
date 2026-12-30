@@ -1,7 +1,8 @@
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_receiver_owner_matches,
-    startup_reconnect_conversation_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_provenance_matches,
+    startup_purge_fence_is_newer, startup_receiver_owner_matches,
+    startup_reconnect_conversation_matches, StartupProvenance,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -244,6 +245,136 @@ fn startup_successor_fence_comes_from_the_retained_lease() {
     assert!(!startup_lease_is_successor(&original.observe()));
     let successor = original.take_over("successor".into(), 200).unwrap();
     assert!(startup_lease_is_successor(&successor.observe()));
+}
+
+#[test]
+fn startup_provenance_keeps_original_parent_and_runtime() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    let lease = admitted.take_over("successor".into(), 200).unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 2,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 8,
+        attempt: 1,
+    };
+    let origin = StartupProvenance {
+        sandbox: "sandbox",
+        generation: 8,
+        boot: "boot",
+        home: "home",
+        workspace: Some("workspace"),
+        origin: 1,
+    };
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        1
+    ));
+    assert!(startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "home",
+        origin,
+        0
+    ));
+    for changed in [
+        StartupProvenance {
+            sandbox: "other",
+            ..origin
+        },
+        StartupProvenance {
+            generation: 7,
+            ..origin
+        },
+        StartupProvenance {
+            boot: "other",
+            ..origin
+        },
+        StartupProvenance {
+            home: "other",
+            ..origin
+        },
+        StartupProvenance {
+            workspace: Some("other"),
+            ..origin
+        },
+        StartupProvenance {
+            workspace: None,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 0,
+            ..origin
+        },
+        StartupProvenance {
+            origin: 2,
+            ..origin
+        },
+    ] {
+        assert!(!startup_provenance_matches(
+            claim,
+            "workspace",
+            "home",
+            changed,
+            2
+        ));
+    }
+    let missing_home = StartupProvenance { home: "", ..origin };
+    assert!(!startup_provenance_matches(
+        claim,
+        "workspace",
+        "",
+        missing_home,
+        2
+    ));
+    let other_target = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation {
+            id: "runtime",
+            claim: None,
+            controller: None,
+        },
+        ..claim
+    };
+    assert!(!startup_provenance_matches(
+        other_target,
+        "workspace",
+        "home",
+        origin,
+        2
+    ));
+}
+
+#[test]
+fn startup_purge_requires_a_strictly_newer_fence() {
+    assert!(!startup_purge_fence_is_newer(8, 7));
+    assert!(!startup_purge_fence_is_newer(8, 8));
+    assert!(startup_purge_fence_is_newer(8, 9));
+    assert!(startup_purge_fence_is_newer(u64::MAX - 1, u64::MAX));
+    assert!(!startup_purge_fence_is_newer(u64::MAX, u64::MAX));
 }
 
 #[test]

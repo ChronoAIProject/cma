@@ -1227,6 +1227,47 @@ pub struct ReceiverClaim<'a> {
     pub attempt: u32,
 }
 
+/// The runtime, Workspace and original fence from one Agent mutation request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StartupProvenance<'a> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
+    pub workspace: Option<&'a str>,
+    pub origin: u64,
+}
+
+/// Rule — Only an Agent-slot claim can use matching Sandbox, generation, boot, Workspace and nonempty home provenance with its original fence within request authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_provenance_result(claim, workspace, home, observed, authority, result)))]
+pub fn startup_provenance_matches(
+    claim: ReceiverClaim<'_>,
+    workspace: &str,
+    home: &str,
+    observed: StartupProvenance<'_>,
+    authority: u64,
+) -> bool {
+    let ReceiverQuiescence::AgentSlot { boot, .. } = claim.target else {
+        return false;
+    };
+    observed.sandbox == claim.sandbox
+        && observed.generation == claim.generation
+        && observed.boot == boot
+        && matches!(observed.workspace, Some(id) if id == workspace)
+        && !home.is_empty()
+        && observed.home == home
+        && observed.origin > 0
+        && observed.origin <= authority
+        && observed.origin == claim.lease.observe().origin
+}
+
+/// Rule — A reserved Purge must have a fence strictly newer than the pinned Agent fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_fence_result(pinned, reserved, result)))]
+pub fn startup_purge_fence_is_newer(pinned: u64, reserved: u64) -> bool {
+    reserved > pinned
+}
+
 /// Rule — An Agent claim must bind the discovered Agent, Sandbox, member and owner epoch, with a named owner and Worktree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_candidate_claim_result(claimed, agent, sandbox, member, owner_epoch, owner, worktree, result)))]
 pub fn agent_candidate_claim_matches(

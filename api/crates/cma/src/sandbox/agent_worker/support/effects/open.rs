@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::agent_reply_slot;
 use cma_operation_runner::receiver::{
-    startup_conversation_generation, startup_inspection_needs_confirmation, valid_open_conversation_id,
+    startup_conversation_generation, startup_inspection_needs_confirmation,
+    startup_provenance_matches, valid_open_conversation_id, StartupProvenance,
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -445,27 +445,25 @@ impl AgentOperationClaim {
             worktree_base_commit: reply.receipt.resources.base_commit,
         }))
     }
+    // formal: core — Borrow the request's runtime, Workspace and origin and the claim's exact receiver context for startup_provenance_matches. | receiver::startup_provenance_matches
     pub(in crate::sandbox) fn matches_provenance(
         &self,
         provenance: &MutationProvenance,
         authority: u64,
     ) -> bool {
-        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
-            return false;
-        };
-        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
-            && provenance.runtime.generation == self.context.runtime_generation
-            && provenance.runtime.boot_id == *boot_id
-            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
-            && !self.home_identity.is_empty()
-            && provenance.runtime.home_identity == self.home_identity
-            && provenance.originating_fence > 0
-            && provenance.originating_fence <= authority
-            && self.context.keys()
-                == DeterministicKeyTree::new(
-                    self.context.resource_id(),
-                    self.context.lease.op_id.as_str(),
-                    provenance.originating_fence,
-                )
+        startup_provenance_matches(
+            self.context.receiver_claim(),
+            self.workspace_id.as_str(),
+            &self.home_identity,
+            StartupProvenance {
+                sandbox: &provenance.runtime.sandbox_id,
+                generation: provenance.runtime.generation,
+                boot: &provenance.runtime.boot_id,
+                home: &provenance.runtime.home_identity,
+                workspace: provenance.workspace_id.as_deref(),
+                origin: provenance.originating_fence,
+            },
+            authority,
+        )
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1256,3 +1256,3 @@
+         && observed.boot == boot
+-        && matches!(observed.workspace, Some(id) if id == workspace)
++        && (observed.workspace.is_none() || matches!(observed.workspace, Some(id) if id == workspace))
+         && !home.is_empty()
