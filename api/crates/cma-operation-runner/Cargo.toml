@@ -582,6 +582,7 @@ items = [
     "agent_ownership::lease_operation::lease_task_is_running",
     "agent_ownership::lease_operation::lease_task_loss",
     "agent_ownership::lease_operation::lease_write_receipt",
+    "agent_ownership::lease_operation::unresolved",
     "agent_ownership::observe_transport",
     "agent_ownership::observed_transport",
     "agent_ownership::provenance",

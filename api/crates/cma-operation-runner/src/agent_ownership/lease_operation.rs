@@ -385,6 +385,6 @@ pub fn deadline_exceeded() -> OwnershipError {
     OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
 }
 
-fn unresolved() -> OwnershipError {
+pub fn unresolved() -> OwnershipError {
     OwnershipError::Unavailable("admitted lease write remains unresolved".into())
 }
