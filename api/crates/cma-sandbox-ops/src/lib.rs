@@ -54,6 +54,10 @@ pub mod worker {
 pub mod workspace_worker {
     pub mod authority;
     pub mod authority_rules;
+    pub mod config;
+    pub mod config_rules;
+    pub mod execution;
+    pub mod execution_rules;
     pub mod prepared;
     pub mod prepared_rules;
     pub mod workspace_settlement;

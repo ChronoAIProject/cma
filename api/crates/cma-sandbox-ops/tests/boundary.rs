@@ -1476,3 +1476,6 @@ mod ownership_pacing;
 
 #[path = "boundary/workspace_settlement.rs"]
 mod workspace_settlement;
+
+#[path = "boundary/workspace_config.rs"]
+mod workspace_config;
