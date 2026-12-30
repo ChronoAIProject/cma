@@ -30,3 +30,61 @@ pub fn paused_agent_lineage_matches(
 ) -> bool {
     lineage.sandbox_id == sandbox_id && lineage.owner == owner && lineage.status == "paused"
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SettlementOperation<'a> {
+    pub id: &'a str,
+    pub kind: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SettlementLease<'a> {
+    pub operation: SettlementOperation<'a>,
+    pub fence: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SettlementRequest<'a> {
+    pub operation: SettlementOperation<'a>,
+    pub predecessor: Option<SettlementOperation<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReadyAgentSettlement<'a> {
+    Skip,
+    Conflict,
+    Record { operation_id: &'a str, fence: u64 },
+}
+
+/// An attached Ready publication settles the paused child's own operation and fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ready_agent_settlement_rule(current_status, next_status, lease, request, result)))]
+pub fn ready_agent_settlement<'a>(
+    current_status: &str,
+    next_status: &str,
+    lease: Option<&SettlementLease<'a>>,
+    request: Option<&SettlementRequest<'_>>,
+) -> ReadyAgentSettlement<'a> {
+    let Some(request) = request else {
+        return ReadyAgentSettlement::Skip;
+    };
+    if next_status != "ready" {
+        return ReadyAgentSettlement::Skip;
+    }
+    let Some(lease) = lease else {
+        return ReadyAgentSettlement::Conflict;
+    };
+    let operation = &lease.operation;
+    let requested =
+        operation.kind == request.operation.kind && operation.id == request.operation.id;
+    let predecessor = match &request.predecessor {
+        Some(prior) => operation.kind == prior.kind && operation.id == prior.id,
+        None => false,
+    };
+    if current_status != "paused" || lease.fence == 0 || !(requested || predecessor) {
+        return ReadyAgentSettlement::Conflict;
+    }
+    ReadyAgentSettlement::Record {
+        operation_id: operation.id,
+        fence: lease.fence,
+    }
+}
