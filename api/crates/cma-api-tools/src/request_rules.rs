@@ -243,8 +243,8 @@ pub enum AdmissionRefusal<E> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires authentication.is_ok() ==> charge.requires(()),
     ensures
-        authentication.is_ok() ==> charge.ensures((), result.is_ok()),
-        result == authenticated_rate_rule(authentication, result.is_ok())
+        result == authenticated_rate_rule(authentication, result.is_ok()),
+        authentication.is_ok() ==> charge.ensures((), result.is_ok())
 ))]
 pub fn admit_authenticated<T, E>(
     authentication: Result<T, E>,
@@ -278,15 +278,9 @@ pub fn terminal_outcome<T, E>(read: Result<T, E>) -> Result<TerminalUnsupported,
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires match decoded {
         Ok(proposal) => validate.requires((&proposal,)),
-        Err(_) => true,
+        Err(_) => decoded.is_err(),
     },
-    ensures
-        match decoded {
-            Ok(proposal) => exists |valid: bool|
-                #[trigger] validate.ensures((&proposal,), valid)
-                && result == proposal_rule(decoded, valid),
-            Err(_) => result == proposal_rule(decoded, false),
-        }
+    ensures proposal_rule(decoded, validate, result)
 ))]
 pub fn checked_proposal<T, E>(
     decoded: Result<T, E>,
@@ -405,7 +399,7 @@ pub enum ToolSection {
 }
 
 // Rule — Discovery appends the enabled document, deliverable, recovery and catalog tools in that order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == tool_discovery_rule(docs, deliverable, recovery, catalog)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_discovery_rule(docs, deliverable, recovery, catalog, result@)))]
 pub fn tool_discovery_sections(
     docs: bool,
     deliverable: bool,

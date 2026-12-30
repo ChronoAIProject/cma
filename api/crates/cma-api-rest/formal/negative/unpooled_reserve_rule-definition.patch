@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -300,3 +300,3 @@
+     &&& (result.is_some() <==> unpooled > request)
+-    &&& (result.is_some() ==> result.unwrap() == unpooled)
++    &&& (result.is_some() ==> result.unwrap() >= request)
+ }

@@ -1,0 +1,8 @@
+--- a/src/activity_request.rs
++++ b/src/activity_request.rs
+@@ -125,4 +125,3 @@
+         && *final(credential_kind) == *old(credential_kind),
+-    !(result is RefuseActor) ==> final(context).is_none()
+-        && final(request_id).is_none()
++    !(result is RefuseActor) ==> final(request_id).is_none()
+         && final(actor_scope).is_none()

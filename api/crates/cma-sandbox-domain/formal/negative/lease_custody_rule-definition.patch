@@ -1,0 +1,6 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -70,3 +70,2 @@
+             &&& new.0 == old.0 && new.1 == old.1 && new.6 == old.6 && new.7 == old.7
+-            &&& new.3 is Some && lease_origin_rule(incumbent, new.3->Some_0)
+             &&& new.4 == match replacement { Some(owner) => owner, None => old.4 }

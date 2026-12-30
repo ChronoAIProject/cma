@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -18,3 +18,3 @@
+     &&& (s is Agent) == (r@ == "agent"@)
+-    &&& (s is Machine) == (r@ == "machine"@)
++    &&& (r@ == "machine"@) ==> (s is Machine)
+ }

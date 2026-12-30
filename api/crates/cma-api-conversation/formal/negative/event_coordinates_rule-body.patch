@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -897,3 +897,3 @@
+     event_cursor(
+-        parse_decimal_bytes(sequence),
++        parse_decimal_bytes(incarnation),
+         head,

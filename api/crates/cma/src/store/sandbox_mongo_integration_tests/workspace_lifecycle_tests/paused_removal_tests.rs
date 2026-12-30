@@ -55,6 +55,78 @@ pub(super) fn retain_test_home(parent: &mut Sandbox) {
 }
 
 #[tokio::test]
+async fn memory_worker_initialization_replays_lost_reply_and_settles_discard() {
+    use layer2_core::sandbox::store::InMemorySandboxStore;
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    let now = SystemTime::now();
+    let mut parent = sandbox("sbx_memory_initialize_replay");
+    retain_test_home(&mut parent);
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "fixture-runtime".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(1),
+        bound_at: NOW.into(),
+    });
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let mut proposed = workspace(&parent, "wks_memory_initialize_replay", "project");
+    proposed.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(proposed.clone());
+    admission.event_at = rfc3339_at(now);
+    store.admit_workspace(admission).await.unwrap();
+    let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+
+    // The in-memory claim clock uses the caller's whole-second timestamp.
+    let first = now + Duration::from_secs(1);
+    assert!(worker.run_one(&proposed.id, first).await.unwrap());
+    let pending = store.get_workspace(&proposed.id).await.unwrap().unwrap();
+    assert_eq!(pending.status, WorkspaceStatus::Preparing);
+    assert_eq!(pending.work.attempts, 1);
+    assert!(pending.resolved_commit.is_none());
+
+    let after_expiry = first + Duration::from_secs(6);
+    assert!(worker.run_one(&proposed.id, after_expiry).await.unwrap());
+    let ready = store.get_workspace(&proposed.id).await.unwrap().unwrap();
+    assert_eq!(ready.status, WorkspaceStatus::Ready);
+    assert_eq!(ready.resolved_commit, Some("c".repeat(40)));
+    assert!(!worker.run_one(&proposed.id, after_expiry).await.unwrap());
+    {
+        let calls = requests.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].request, calls[0].request);
+        assert_eq!(calls[1].provenance, calls[0].provenance);
+        assert!(calls[1].authority_fence > calls[0].authority_fence);
+    }
+
+    let mut discarded = workspace(&parent, "wks_memory_discarded", "discarded");
+    discarded.work.execution = Some(Default::default());
+    let mut admission = workspace_admission(discarded.clone());
+    admission.event_at = rfc3339_at(now);
+    store.admit_workspace(admission).await.unwrap();
+    assert!(worker.run_one(&discarded.id, after_expiry).await.unwrap());
+    let failed = store.get_workspace(&discarded.id).await.unwrap().unwrap();
+    assert_eq!(failed.status, WorkspaceStatus::Failed);
+    assert!(failed.removed_at.is_none());
+    assert!(!worker.run_one(&discarded.id, after_expiry).await.unwrap());
+    assert_eq!(requests.lock().unwrap().len(), 3);
+    assert_eq!(
+        store.get_workspace(&proposed.id).await.unwrap(),
+        Some(ready)
+    );
+
+    let events = store.sandbox_events(&parent.id, 0, 50).await.unwrap();
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceReady { workspace_id, .. } if workspace_id == &proposed.id
+    )).count(), 1);
+    assert_eq!(events.iter().filter(|event| matches!(&event.kind,
+        SandboxEventKind::WorkspaceFailed { workspace_id, .. } if workspace_id == &discarded.id
+    )).count(), 1);
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn c2_workspace_initialize_reply_loss() {
     use futures_util::FutureExt as _;

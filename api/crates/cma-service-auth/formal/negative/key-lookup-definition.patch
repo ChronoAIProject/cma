@@ -1,7 +1,7 @@
 --- a/src/signing_keys/lookup_spec.rs
 +++ b/src/signing_keys/lookup_spec.rs
-@@ -16,3 +16,3 @@
-         Lookup::StartRefresh => may_admit && cooldown.is_none(),
--        Lookup::UnknownKey => gated && current.is_some(),
-+        Lookup::UnknownKey => gated,
-         Lookup::Throttled => gated && current.is_none() && failure.is_none(),
+@@ -22,3 +22,3 @@
+     match result {
+-        Lookup::Cached(keys) => hit && keys == current->Some_0.0,
++        Lookup::Cached(_) => hit,
+         Lookup::Join(joined) => !hit && flight == Some(joined),

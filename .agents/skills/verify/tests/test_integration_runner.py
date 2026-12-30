@@ -1,5 +1,6 @@
 """Verify integration-runner arguments, outputs, isolation, failures and cleanup with fakes."""
 
+import base64
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -1331,9 +1332,11 @@ sys.exit(0)
         expected = (b"a" * 65530) + b"[redacted]" + b'\r\n{"sep":"\xe2\x80\xa8"}\xff\x00tail-no-nl'
         self.assertEqual(bytes(dest.data), expected)
 
-        raw = write_script(self.bin_dir / "oversized-output", f"import sys; sys.stdout.buffer.write({payload!r})")
+        raw = write_script(self.bin_dir / "oversized-output",
+                           "import base64, os, sys; sys.stdout.buffer.write(base64.b64decode(os.environ['CMA_TEST_PAYLOAD']))")
+        env = self.base_env(CMA_TEST_PAYLOAD=base64.b64encode(payload).decode("ascii"))
         dest = ShortWriteDest()
-        self.assertEqual(mod.run_forwarded_command([str(raw)], self.base_env(),
+        self.assertEqual(mod.run_forwarded_command([str(raw)], env,
                                                    secrets_to_scrub=(secret.decode(),),
                                                    stdout_destination=dest), 0)
         self.assertEqual(bytes(dest.data), expected)

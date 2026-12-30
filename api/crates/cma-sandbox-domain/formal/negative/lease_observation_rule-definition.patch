@@ -1,0 +1,9 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -99,5 +99,5 @@
+     let f = lease_facts(lease);
+     observation.id@ == f.0 && observation.kind == f.1 && observation.fence == f.2
+-        && observation.owner@ == f.4 && observation.until_ms == f.5
++        && observation.owner@ == f.4
+         && observation.deadline_ms == f.6 && observation.phase == f.7
+         && lease_origin_rule(lease, observation.origin)

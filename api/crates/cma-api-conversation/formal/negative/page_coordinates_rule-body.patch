@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -881,4 +881,4 @@
+     page_cursor(
++        parse_decimal_bytes(through),
+         parse_decimal_bytes(after),
+-        parse_decimal_bytes(through),
+         head,

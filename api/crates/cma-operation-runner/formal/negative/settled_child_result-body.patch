@@ -1,0 +1,7 @@
+--- a/src/removal.rs
++++ b/src/removal.rs
+@@ -60,3 +60,3 @@
+         && !child.has_requested_stop
+-        && !child.has_active_turn
++        && child.has_active_turn
+         && child.work_settled

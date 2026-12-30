@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -501,7 +501,7 @@
+ }
+
+ pub open spec fn regular_single_link_rule(regular: bool, links: u64, result: bool) -> bool {
+-    !result <==> (!regular || links != 1)
++    true
+ }
+
+ pub open spec fn consume_owned_read_rule<T>(before: Option<T>, after: Option<T>, result: Option<T>) -> bool {

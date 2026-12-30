@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -64,3 +64,3 @@
+     ))]
+-    while end > 0 && matches!(bytes[end - 1], b' ' | b'\t') {
++    while end > 0 && matches!(bytes[end - 1], b' ') {
+         end -= 1;

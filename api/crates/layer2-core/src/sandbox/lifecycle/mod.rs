@@ -1,11 +1,10 @@
 //! Lifecycle contracts shared by admission, execution, and guarded writes.
 
 mod admission;
-mod lease;
 
 pub use super::status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
 pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
-pub use lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+pub use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 use serde::{Deserialize, Serialize};
 

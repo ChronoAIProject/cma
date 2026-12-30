@@ -38,9 +38,9 @@ verus! {
 
     pub fn check_rate_window() {
         let because_live = rate_window_live(59_999_999_999);
-        assert(because_live); // checks window_rule with check_rate_window in capability_limit_preserves_rate_error
+        assert(because_live);
         let expired = rate_window_live(60_000_000_000);
-        assert(!expired);
+        assert(!expired); // checks window_rule with check_rate_window in capability_limit_preserves_rate_error
     }
 
     pub fn check_capability_suffix() {
@@ -152,11 +152,11 @@ verus! {
             requires false
             ensures result == false
         { false });
-        assert(malformed.is_none()); // checks proposal_rule with check_proposal in tool_validation_rejects_extra_authority_duplicate_services_and_bad_keys
+        assert(malformed.is_none());
         let invalid = checked_proposal(Ok::<u64, u16>(3), |v: &u64| -> (result: bool)
             ensures result == (*v == 7)
         { *v == 7 });
-        assert(invalid.is_none());
+        assert(invalid.is_none()); // checks proposal_rule with check_proposal in tool_validation_rejects_extra_authority_duplicate_services_and_bad_keys
         let valid = checked_proposal(Ok::<u64, u16>(7), |v: &u64| -> (result: bool)
             ensures result == (*v == 7)
         { *v == 7 });
@@ -181,9 +181,9 @@ verus! {
 
     pub fn check_tool_request_id() {
         let missing = tool_request_id::<u64>(None);
-        assert(missing.is_err()); // checks tool_request_id_rule with check_tool_request_id in rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
+        assert(missing.is_err());
         let supplied = tool_request_id(Some(7u64));
-        assert(supplied == Ok(7));
+        assert(supplied == Ok(7)); // checks tool_request_id_rule with check_tool_request_id in rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
     }
 
     pub fn check_authenticated_rate() {

@@ -1,0 +1,8 @@
+--- a/src/memory_effect_spec.rs
++++ b/src/memory_effect_spec.rs
+@@ -36,4 +36,3 @@
+         (LeasePlan::Replace(lease), Ok(Some(next))) => match prior {
+-            Some(old) => next.lease == lease && next.originating_fence == old.originating_fence
+-                && evidence(&next) == evidence(&old),
++            Some(old) => next.lease == lease && next.originating_fence == old.originating_fence,
+             None => initial_effect_result(lease, next),

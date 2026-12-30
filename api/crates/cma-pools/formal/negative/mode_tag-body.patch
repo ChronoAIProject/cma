@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -117,3 +117,3 @@
+         match self {
+-            Self::LaneDefault => "lane_default",
++            Self::LaneDefault => "default",
+             Self::OperatorCustom => "operator_custom",

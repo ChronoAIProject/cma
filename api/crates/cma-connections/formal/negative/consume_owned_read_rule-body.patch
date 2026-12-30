@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -884,7 +884,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consume_owned_read_rule(*old(slot), *final(slot), result)))]
+ pub fn consume_owned_read<T>(slot: &mut Option<T>) -> Option<T> {
+-    slot.take()
++    None
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_rule(same_owner, generation, expected, retained_local, requested_local, result)))]

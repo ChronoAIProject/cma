@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1114,7 +1114,7 @@
+     revision: R,
+ ) -> LaunchGrantSource<S, T, R> {
+     match sandbox {
+-        Some(sandbox) => LaunchGrantSource::Sandbox(sandbox),
++        Some(_) => LaunchGrantSource::Profile { trigger, revision },
+         None => LaunchGrantSource::Profile { trigger, revision },
+     }
+ }

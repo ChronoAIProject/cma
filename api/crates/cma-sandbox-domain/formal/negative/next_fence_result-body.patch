@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -36,1 +36,1 @@
+-    if previous >= i64::MAX as u64 {
++    if previous >= i64::MAX as u64 - 1 {

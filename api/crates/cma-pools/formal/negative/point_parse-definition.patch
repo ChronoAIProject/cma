@@ -1,0 +1,7 @@
+--- a/src/warm_pool/failpoint_spec.rs
++++ b/src/warm_pool/failpoint_spec.rs
+@@ -12,3 +12,3 @@
+         Some(point) => point_label(point,name),
+-        None => !(point_label(WarmPoolPoint::ClaimAfterTxn1,name)
++        None => name@ == "wp.lane.before_promote"@ || !(point_label(WarmPoolPoint::ClaimAfterTxn1,name)
+             || point_label(WarmPoolPoint::ClaimAfterClaimCreate,name)

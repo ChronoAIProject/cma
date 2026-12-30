@@ -1,0 +1,7 @@
+--- a/src/canary_key_spec.rs
++++ b/src/canary_key_spec.rs
+@@ -18,3 +18,3 @@
+         None => !accepted,
+-        Some(id) => accepted && id.spec_bytes() == bytes.subrange(15,47),
++        Some(id) => bytes.len() == 0 || accepted && id.spec_bytes() == bytes.subrange(15,47),
+     }

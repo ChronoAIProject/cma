@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -307,7 +307,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_record_owner_rule(expected, observed, result)))]
+ pub fn subscription_record_owner(expected: &str, observed: Option<&str>) -> bool {
+     match observed {
+-        Some(owner) => owner == expected,
++        Some(_) => true,
+         None => false,
+     }
+ }

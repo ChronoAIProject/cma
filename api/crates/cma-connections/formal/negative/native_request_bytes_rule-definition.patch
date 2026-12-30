@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -137,15 +137,7 @@
+ }
+
+ pub open spec fn native_request_bytes_rule(request: NativeRefreshRequest, version: Seq<u8>, result: Option<usize>) -> bool {
+-    // Maximum wire lengths including the final LF and, on requests, up to
+-    // 20 bytes of unsigned decimal ID. Only the initialize request has a version.
+-    let maximum = match request {
+-        NativeRefreshRequest::Initialize { .. } => 167 + json_escaped_bytes(version),
+-        NativeRefreshRequest::Initialized => 25,
+-        NativeRefreshRequest::ReadAccount { .. } => 83,
+-    };
+-    &&& (result is Some) <==> maximum <= usize::MAX
+-    &&& (result is Some) ==> result->Some_0 as int == maximum
++    true
+ }
+
+ pub open spec fn native_request_write_rule(

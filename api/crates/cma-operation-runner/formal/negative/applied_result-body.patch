@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -52,4 +52,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applied_result(selected, returned, result)))]
+ pub fn applied(selected: u64, returned: Option<u64>) -> bool {
+-    matches!(returned, Some(fence) if fence == selected)
++    returned.is_some()
+ }

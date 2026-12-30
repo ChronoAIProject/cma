@@ -2,22 +2,28 @@
 resolver = "2"
 members = [
     "crates/layer1-public",
+    "crates/cma-api-rest",
     "crates/cma-api-tools",
+    "crates/cma-api-conversation",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
     "crates/cma-operation",
+    "crates/cma-operation-runner",
     "crates/cma-sandbox-domain",
+    "crates/cma-pools",
     "crates/cma-types",
     "crates/layer3-adapter",
     "crates/cma-runtime",
     "crates/cma-codex-acp",
     "crates/cma",
+    "crates/cma-connections",
     "crates/cma-gateway",
     "crates/cma-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
     "crates/cma-kit-telemetry",
+    "crates/cma-kit-http",
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
@@ -51,8 +57,8 @@ members = [
 services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
-    "conversation-types", "conversation-domain", "operation", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration", "api-protocol",
+    "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
+    "core", "engine", "execution", "http", "integration", "api-protocol", "api-rest",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
@@ -198,11 +204,16 @@ cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-operation = { path = "crates/cma-operation" }
+cma-operation-runner = { path = "crates/cma-operation-runner" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-pools = { path = "crates/cma-pools" }
 cma-types = { path = "crates/cma-types" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-api-rest = { path = "crates/cma-api-rest" }
+cma-api-tools = { path = "crates/cma-api-tools" }
+cma-api-conversation = { path = "crates/cma-api-conversation" }
 cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -293,7 +293,7 @@
+         return None;
+     }
+     let end = start + bytes.len();
+-    output[start..end].copy_from_slice(bytes);
++    output[0..bytes.len()].copy_from_slice(bytes);
+     *used = end;
+     Some(bytes.len())
+ }

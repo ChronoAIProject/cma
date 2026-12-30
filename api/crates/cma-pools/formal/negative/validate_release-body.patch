@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -177,3 +177,3 @@
+         if self.revision == 0
+-            || self.active.revision == 0
++            || self.active.revision == 1
+             || !pinned_image(self.active.image.as_str())

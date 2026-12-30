@@ -26,7 +26,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin.rs",
         "line": 1,
         "sha256": "a97e319cf2b1cf7c868c268ee056deb7ff75045b5e584016ee3895ac16ca060f"
       }
@@ -59,7 +59,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/profiles.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/profiles.rs",
         "line": 1,
         "sha256": "d45750c65fd56cbecbfb14b031f9f0d8783c0c66b398c3814b982d5aff8fbee9"
       },
@@ -142,7 +142,7 @@
         "sha256": "41f9b0157828f26adadd3e19305e246856e3422dd07a544f31bfe8db538c4f86"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/settings.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/settings.rs",
         "line": 1,
         "sha256": "b76c092d02710c905acfd08738835734057176c52b9b009f094af63d2017b50e"
       }
@@ -192,7 +192,7 @@
         "sha256": "7a993b5ea6c57bef40b89436ab088394ae053a4d4b34d7dfbaa22395db91dfd2"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/settings.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/settings.rs",
         "line": 1,
         "sha256": "b76c092d02710c905acfd08738835734057176c52b9b009f094af63d2017b50e"
       }

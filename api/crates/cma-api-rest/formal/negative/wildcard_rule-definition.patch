@@ -1,0 +1,7 @@
+--- a/src/entity_tag_spec.rs
++++ b/src/entity_tag_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn wildcard_rule(bytes: Seq<u8>, single: bool, result: bool) -> bool {
+-    (result <==> single && exists|index: int| 0 <= index < bytes.len()
++    (result ==> single && exists|index: int| 0 <= index < bytes.len()
+         && #[trigger] bytes[index] == 42

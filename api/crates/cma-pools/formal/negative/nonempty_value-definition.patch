@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model_spec.rs
++++ b/src/warm_pool/model_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn nonempty_value(value: &str, field: &'static str, r: Result<(), WarmPoolModelError>) -> bool {
+-    r == if value@.len() > 0 { Ok(()) } else { Err(WarmPoolModelError::EmptyField(field)) }
++    (value@.len() == 0 && r == Ok(())) || r == if value@.len() > 0 { Ok(()) } else { Err(WarmPoolModelError::EmptyField(field)) }
+ }

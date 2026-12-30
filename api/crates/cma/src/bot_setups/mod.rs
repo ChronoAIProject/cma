@@ -78,10 +78,9 @@ impl SetupDependencies {
                 custody: stores.sandbox_credentials.clone(),
                 activity: stores.activity.clone(),
                 contexts: stores.bot_setup_contexts.clone(),
-                http: reqwest::Client::builder()
+                http: cma_kit_http::outgoing::no_redirect_client()
                     .connect_timeout(Duration::from_secs(3))
                     .timeout(Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::none())
                     .retry(reqwest::retry::never())
                     .user_agent("cma-bot-setup/1")
                     .build()
@@ -90,10 +89,9 @@ impl SetupDependencies {
                 binding: father.binding_id.clone(),
             }),
             connections: crate::gateway::connections::ChannelConnections::new(
-                reqwest::Client::builder()
+                cma_kit_http::outgoing::no_redirect_client()
                     .connect_timeout(Duration::from_secs(3))
                     .timeout(Duration::from_secs(20))
-                    .redirect(reqwest::redirect::Policy::none())
                     .retry(reqwest::retry::never())
                     .build()
                     .map_err(|_| "connection HTTP client configuration failed")?,

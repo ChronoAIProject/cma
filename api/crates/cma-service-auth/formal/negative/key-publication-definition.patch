@@ -3,5 +3,5 @@
 @@ -8,3 +8,3 @@
      };
 -    steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
-+    !success || steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
++    success || steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
  }

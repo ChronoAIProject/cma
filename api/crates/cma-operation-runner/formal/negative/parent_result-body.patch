@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -34,5 +34,5 @@
+         && !matches!(
+             parent.status,
+-            SandboxStatus::Rotating | SandboxStatus::Reviving
++            SandboxStatus::Reviving
+         )
+ }

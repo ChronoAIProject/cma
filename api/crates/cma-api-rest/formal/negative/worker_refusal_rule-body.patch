@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -661,3 +661,3 @@
+         WorkerRequestError::AuthenticationRequired => (
+-            401,
++            403,
+             "worker_classifier_auth_required",
