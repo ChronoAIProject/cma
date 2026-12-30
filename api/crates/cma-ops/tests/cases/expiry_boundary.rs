@@ -138,6 +138,12 @@ async fn expiry_worker_checks_authority_before_each_effect() {
         ),
         (
             true,
+            "six_second_lease",
+            Err(HomeBackupError::Conflict),
+            &["claim"][..],
+        ),
+        (
+            true,
             "delete_error",
             Err(HomeBackupError::Unavailable),
             &["claim", "delete"][..],

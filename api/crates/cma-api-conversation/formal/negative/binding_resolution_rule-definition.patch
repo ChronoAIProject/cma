@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -188,3 +188,3 @@
-         match result {
--            Ok(BindingResolution::Resolve(request)) => authorized && request == id && event.is_none(),
-+            Ok(BindingResolution::Resolve(request)) => authorized && request == id,
-             Ok(BindingResolution::ResolveThenBind(request, original)) =>
+@@ -235,3 +235,3 @@
+         let authorized = caller.subject@ == owner.subject@
+-            && caller.authorization@ == owner.authorization@
++            && caller.authorization@.len() == owner.authorization@.len()
+             && (expected_generation.is_none() || expected_generation == Some(owner.generation));

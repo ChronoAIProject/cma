@@ -21,7 +21,6 @@ mod tests;
 #[cfg(test)]
 extern crate self as cma_ops;
 
-const LEASE_SECONDS: u64 = 60;
 const STEP_SECONDS: u64 = 20;
 const STORE_SECONDS: u64 = 5;
 
@@ -117,7 +116,7 @@ impl ExpiryWorker {
             .await
     }
 
-    // formal: blocked — Preserve claim, effect, independent observation and save order across fallible async ports. | expiry_boundary::expiry_worker_checks_authority_before_each_effect
+    // formal: blocked — SystemTime, Tokio timeout and the async ports apply expiry_command, expiry_deadline, expiry_plan, require_lease_budget and require_backup_absence.
     async fn reconcile_one_with_clock(
         &self,
         clock: &(dyn Fn() -> std::time::SystemTime + Sync),
@@ -135,9 +134,15 @@ impl ExpiryWorker {
             };
         let at = clock();
         let now = cma_types::rfc3339_at(at);
-        let until = cma_types::rfc3339_at(at + Duration::from_secs(LEASE_SECONDS));
-        Self::remaining_until(Some(&until), Duration::from_secs(STORE_SECONDS), clock())?;
-        let claimed = tokio::time::timeout(Duration::from_secs(STORE_SECONDS), async {
+        let until = cma_types::rfc3339_at(Self::lease_deadline(at));
+        let plan = decisions::expiry_plan();
+        let store = plan.claim;
+        Self::remaining_until(
+            Some(&until),
+            Duration::from_secs(store.required_seconds),
+            clock(),
+        )?;
+        let claimed = tokio::time::timeout(Duration::from_secs(store.timeout_seconds), async {
             if admit_new {
                 self.store.claim_expiry(&now, &self.holder, &until).await
             } else {
@@ -149,33 +154,81 @@ impl ExpiryWorker {
         let Some(claimed) = claimed else {
             return Ok(false);
         };
-        let provider_budget = Duration::from_secs(STEP_SECONDS + STORE_SECONDS);
-        Self::remaining(&claimed, provider_budget, clock())?;
-        tokio::time::timeout(
-            Duration::from_secs(STEP_SECONDS),
-            provider.delete_copy(&claimed),
-        )
-        .await
-        .map_err(|_| HomeBackupError::Unavailable)??;
-        Self::remaining(&claimed, provider_budget, clock())?;
-        let observed = tokio::time::timeout(
-            Duration::from_secs(STEP_SECONDS),
-            provider.observe_deletion(&claimed),
-        )
-        .await
-        .map_err(|_| HomeBackupError::Unavailable)??;
-        // An accepted delete request or a named-object 404 is not copy absence.
-        decisions::require_backup_absence(observed.absent, HomeBackupError::Unavailable)?;
-        let at = clock();
-        Self::remaining(&claimed, Duration::from_secs(STORE_SECONDS), at)?;
-        let now = cma_types::rfc3339_at(at);
-        tokio::time::timeout(
-            Duration::from_secs(STORE_SECONDS),
-            self.store.save_deletion(&claimed, &observed, &now),
-        )
-        .await
-        .map_err(|_| HomeBackupError::Unavailable)??;
+        let mut observed = None;
+        let mut confirmed_absence = None;
+        for step in plan.steps {
+            match step {
+                decisions::ExpiryStep::Delete(budget) => {
+                    Self::remaining(
+                        &claimed,
+                        Duration::from_secs(budget.required_seconds),
+                        clock(),
+                    )?;
+                    tokio::time::timeout(
+                        Duration::from_secs(budget.timeout_seconds),
+                        provider.delete_copy(&claimed),
+                    )
+                    .await
+                    .map_err(|_| HomeBackupError::Unavailable)??;
+                }
+                decisions::ExpiryStep::Observe(budget) => {
+                    Self::remaining(
+                        &claimed,
+                        Duration::from_secs(budget.required_seconds),
+                        clock(),
+                    )?;
+                    observed = Some(
+                        tokio::time::timeout(
+                            Duration::from_secs(budget.timeout_seconds),
+                            provider.observe_deletion(&claimed),
+                        )
+                        .await
+                        .map_err(|_| HomeBackupError::Unavailable)??,
+                    );
+                }
+                decisions::ExpiryStep::RequireIndependentAbsence => {
+                    let observation = observed.take().ok_or(HomeBackupError::Unavailable)?;
+                    decisions::require_backup_absence(
+                        observation.absent,
+                        HomeBackupError::Unavailable,
+                    )?;
+                    confirmed_absence = Some(observation);
+                }
+                decisions::ExpiryStep::Save(budget) => {
+                    let observation = confirmed_absence
+                        .take()
+                        .ok_or(HomeBackupError::Unavailable)?;
+                    let at = clock();
+                    Self::remaining(&claimed, Duration::from_secs(budget.required_seconds), at)?;
+                    let now = cma_types::rfc3339_at(at);
+                    tokio::time::timeout(
+                        Duration::from_secs(budget.timeout_seconds),
+                        self.store.save_deletion(&claimed, &observation, &now),
+                    )
+                    .await
+                    .map_err(|_| HomeBackupError::Unavailable)??;
+                }
+            }
+        }
         Ok(true)
+    }
+
+    // formal: blocked — SystemTime and Duration apply expiry_deadline and epoch_parts.
+    fn lease_deadline(at: std::time::SystemTime) -> std::time::SystemTime {
+        use std::time::UNIX_EPOCH;
+        let nanos = match at.duration_since(UNIX_EPOCH) {
+            Ok(elapsed) => elapsed.as_nanos() as i128,
+            Err(before) => -(before.duration().as_nanos() as i128),
+        };
+        let deadline = decisions::expiry_deadline(nanos).expect("SystemTime nanoseconds fit i128");
+        let parts =
+            decisions::epoch_parts(deadline).expect("overflow when adding duration to instant");
+        let span = Duration::new(parts.seconds, parts.nanoseconds);
+        if parts.before_epoch {
+            UNIX_EPOCH - span
+        } else {
+            UNIX_EPOCH + span
+        }
     }
 
     // formal: core — Read the claimed lease and check its remaining budget, refusing absent authority. | decisions::require_lease_budget

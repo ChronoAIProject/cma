@@ -1,5 +1,7 @@
 //! Checks between cluster observations, catalog admissions, and expiry effects.
 
+use std::collections::HashSet;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -221,4 +223,251 @@ pub fn restart_inventory(kind: InventoryErrorKind) -> bool {
         kind,
         InventoryErrorKind::Conflict | InventoryErrorKind::Invalid
     )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexList<'a> {
+    pub collection: &'a str,
+    pub batch_size: i32,
+    pub max_time_ms: i32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures index_list_rule(collection, plan)))]
+pub fn index_list(collection: &str) -> IndexList<'_> {
+    IndexList {
+        collection,
+        batch_size: 64,
+        max_time_ms: 2000,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum IndexResponseError {
+    OpenCursor(i64),
+    Incomplete,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum IndexRead<'a, T> {
+    Return(T),
+    Refuse,
+    KillAndRefuse {
+        collection: &'a str,
+        cursor: i64,
+        max_time_ms: i32,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures index_read_rule(collection, decoded, action)))]
+pub fn index_read<'a, T>(
+    collection: &'a str,
+    decoded: Result<T, IndexResponseError>,
+) -> IndexRead<'a, T> {
+    match decoded {
+        Ok(batch) => IndexRead::Return(batch),
+        Err(IndexResponseError::Incomplete) => IndexRead::Refuse,
+        Err(IndexResponseError::OpenCursor(cursor)) => IndexRead::KillAndRefuse {
+            collection,
+            cursor,
+            max_time_ms: 2000,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum IndexBoolean {
+    Missing,
+    Present(bool),
+    Malformed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(decoded => ensures index_boolean_rule(value, decoded)))]
+pub fn decode_index_boolean(value: IndexBoolean) -> Option<bool> {
+    match value {
+        IndexBoolean::Missing => Some(false),
+        IndexBoolean::Present(value) => Some(value),
+        IndexBoolean::Malformed => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpiryBudget {
+    pub timeout_seconds: u64,
+    pub required_seconds: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ExpiryStep {
+    Delete(ExpiryBudget),
+    Observe(ExpiryBudget),
+    RequireIndependentAbsence,
+    Save(ExpiryBudget),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpiryPlan {
+    pub claim: ExpiryBudget,
+    pub steps: [ExpiryStep; 4],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures expiry_plan_rule(plan)))]
+pub fn expiry_plan() -> ExpiryPlan {
+    ExpiryPlan {
+        claim: ExpiryBudget {
+            timeout_seconds: 5,
+            required_seconds: 5,
+        },
+        steps: [
+            ExpiryStep::Delete(ExpiryBudget {
+                timeout_seconds: 20,
+                required_seconds: 20 + 5,
+            }),
+            ExpiryStep::Observe(ExpiryBudget {
+                timeout_seconds: 20,
+                required_seconds: 20 + 5,
+            }),
+            ExpiryStep::RequireIndependentAbsence,
+            ExpiryStep::Save(ExpiryBudget {
+                timeout_seconds: 5,
+                required_seconds: 5,
+            }),
+        ],
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures expiry_deadline_rule(now_ns, deadline)))]
+pub fn expiry_deadline(now_ns: i128) -> Option<i128> {
+    now_ns.checked_add(60_000_000_000)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct EpochParts {
+    pub before_epoch: bool,
+    pub seconds: u64,
+    pub nanoseconds: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(parts => ensures epoch_parts_rule(instant_ns, parts)))]
+pub fn epoch_parts(instant_ns: i128) -> Option<EpochParts> {
+    let before_epoch = instant_ns < 0;
+    let magnitude = if before_epoch {
+        (-(instant_ns + 1)) as u128 + 1
+    } else {
+        instant_ns as u128
+    };
+    let seconds = magnitude / 1_000_000_000;
+    if seconds > u64::MAX as u128 {
+        return None;
+    }
+    Some(EpochParts {
+        before_epoch,
+        seconds: seconds as u64,
+        nanoseconds: (magnitude % 1_000_000_000) as u32,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ScanRequest<'a> {
+    pub cursor: Option<&'a str>,
+    pub limit: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scan_request_rule(cursor, result)))]
+pub fn scan_request(cursor: Option<&str>) -> ScanRequest<'_> {
+    ScanRequest {
+        cursor,
+        limit: PAGE_SIZE,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    requires hash_set_inv(history),
+    ensures scan_history_contains_rule(history.deep_view(), value@, found),
+))]
+pub fn scan_history_contains(history: &HashSet<String>, value: &String) -> bool {
+    let found = history.contains(value);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal(obeys_deep_eq);
+        assert(obeys_deep_eq::<String>());
+        lemma_hash_set_contains_ensures_if_obeys_deep_eq(history, value, found);
+    }
+    found
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(control => ensures scan_token_text_rule(token, control)))]
+pub fn scan_token_has_control(token: &str) -> bool {
+    token.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == scan_control_char(ch)))]
+        |ch: char| ch <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&ch),
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdmissionCursor<'a, T> {
+    entries: &'a [T],
+    completed: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(cursor => ensures start_admission_rule(entries@, cursor)))]
+pub fn start_admission<T>(entries: &[T]) -> AdmissionCursor<'_, T> {
+    AdmissionCursor {
+        entries,
+        completed: 0,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures next_admission_rule(cursor, entry)))]
+pub fn next_admission<'a, T>(cursor: &AdmissionCursor<'a, T>) -> Option<&'a T> {
+    if cursor.completed < cursor.entries.len() {
+        Some(&cursor.entries[cursor.completed])
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_admission_rule(cursor, outcome, result)))]
+pub fn record_admission<'a, T, E>(
+    mut cursor: AdmissionCursor<'a, T>,
+    outcome: Result<(), E>,
+) -> Result<AdmissionCursor<'a, T>, E> {
+    outcome?;
+    if cursor.completed < cursor.entries.len() {
+        cursor.completed += 1;
+    }
+    Ok(cursor)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ScanCheckpoint {
+    Advance {
+        count: usize,
+        cursor: String,
+        pages: usize,
+    },
+    Reset {
+        count: usize,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures scan_checkpoint_rule(cursor, incomplete, next, page, action)))]
+pub fn scan_checkpoint<T, E>(
+    cursor: AdmissionCursor<'_, T>,
+    incomplete: E,
+    next: Option<String>,
+    page: usize,
+) -> Result<ScanCheckpoint, E> {
+    if cursor.completed != cursor.entries.len() {
+        return Err(incomplete);
+    }
+    let count = cursor.completed;
+    match next {
+        Some(cursor) => Ok(ScanCheckpoint::Advance {
+            count,
+            cursor,
+            pages: page,
+        }),
+        None => Ok(ScanCheckpoint::Reset { count }),
+    }
 }
