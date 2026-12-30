@@ -13,6 +13,7 @@ path = "tests/boundary.rs"
 [dependencies]
 bson = "3"
 cma-kit-http = { path = "../cma-kit-http" }
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-sandbox-domain.workspace = true
 reqwest.workspace = true
 metrics.workspace = true
@@ -42,6 +43,23 @@ side = "agent-manager"
 layer = "trigger"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode and check the retained BSON record layouts for Launches, events, and service handoffs."
+items = [
+    "launch_store_documents",
+    "launch_store_documents::StoredLaunch",
+    "launch_store_documents::StoredLaunch::launch",
+    "launch_store_documents::StoredLaunch::mutation_version",
+    "launch_store_documents::StoredLaunch::home_capacity_admission",
+    "launch_store_documents::launch_document",
+    "launch_store_documents::read_launch",
+    "launch_store_documents::event_document",
+    "launch_store_documents::read_event",
+    "launch_store_documents::handoff_document",
+    "launch_store_documents::read_handoff",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

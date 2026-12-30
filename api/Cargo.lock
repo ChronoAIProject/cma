@@ -1129,6 +1129,7 @@ dependencies = [
  "async-trait",
  "bson",
  "cma-kit-http",
+ "cma-kit-mongo",
  "cma-sandbox-domain",
  "cma-types",
  "futures-util",

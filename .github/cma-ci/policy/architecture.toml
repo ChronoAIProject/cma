@@ -719,4 +719,4 @@ name = "cma-trigger"
 manifest = "api/crates/cma-trigger/Cargo.toml"
 service = "agent-manager"
 layer = "trigger"
-allow = ["cma-kit-http", "cma-sandbox-domain", "cma-types", "layer2-core"]
+allow = ["cma-kit-http", "cma-kit-mongo", "cma-sandbox-domain", "cma-types", "layer2-core"]

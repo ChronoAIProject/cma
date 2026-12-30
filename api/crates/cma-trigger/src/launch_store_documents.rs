@@ -1,27 +1,22 @@
 //! Schema-v1 BSON shapes for Launch runtime records.
 
+use cma_kit_mongo::{read_record, record_bson, require_version, signed, unsigned};
 use layer2_core::ids::LaunchId;
 use layer2_core::trigger_domain::{
     Launch, LaunchEvent, LaunchStoreError, ServiceConnectionHandoff,
 };
 use mongodb::bson::{doc, Bson, Document};
 
-use crate::store::sandbox_mongo::{
-    i64_field_matches, read_record, record_bson, require_version, signed, string_field_matches,
-    unsigned,
-};
-use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
-
-use super::corrupt;
+const DOCUMENT_SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct StoredLaunch {
+pub struct StoredLaunch {
     pub launch: Launch,
     pub mutation_version: u64,
     pub home_capacity_admission: bool,
 }
 
-pub(super) fn launch_document(
+pub fn launch_document(
     launch: &Launch,
     mutation_version: u64,
     home_capacity_admission: bool,
@@ -68,9 +63,9 @@ pub(super) fn launch_document(
     Ok(document)
 }
 
-pub(super) fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError> {
-    require_version(document).map_err(corrupt)?;
-    let mut launch: Launch = read_record(document).map_err(corrupt)?;
+pub fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchStoreError> {
+    require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
+    let mut launch: Launch = read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
     launch.initiation = document
         .get("launch_initiation")
         .map(|value| {
@@ -138,7 +133,7 @@ pub(super) fn read_launch(document: &Document) -> Result<StoredLaunch, LaunchSto
     })
 }
 
-pub(super) fn event_document(event: &LaunchEvent) -> Result<Document, LaunchStoreError> {
+pub fn event_document(event: &LaunchEvent) -> Result<Document, LaunchStoreError> {
     if event.seq == 0 {
         return Err(corrupt("Launch event sequence must be positive"));
     }
@@ -152,9 +147,9 @@ pub(super) fn event_document(event: &LaunchEvent) -> Result<Document, LaunchStor
     })
 }
 
-pub(super) fn read_event(document: &Document) -> Result<LaunchEvent, LaunchStoreError> {
-    require_version(document).map_err(corrupt)?;
-    let event: LaunchEvent = read_record(document).map_err(corrupt)?;
+pub fn read_event(document: &Document) -> Result<LaunchEvent, LaunchStoreError> {
+    require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
+    let event: LaunchEvent = read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
     if event.seq == 0
         || !string_field_matches(document, "_id", &event_key(&event.launch_id, event.seq))
         || !string_field_matches(document, "launch_id", event.launch_id.as_str())
@@ -168,9 +163,7 @@ pub(super) fn read_event(document: &Document) -> Result<LaunchEvent, LaunchStore
     Ok(event)
 }
 
-pub(super) fn handoff_document(
-    handoff: &ServiceConnectionHandoff,
-) -> Result<Document, LaunchStoreError> {
+pub fn handoff_document(handoff: &ServiceConnectionHandoff) -> Result<Document, LaunchStoreError> {
     handoff.validate()?;
     Ok(doc! {
         "_id": handoff.id.as_str(),
@@ -189,11 +182,10 @@ pub(super) fn handoff_document(
     })
 }
 
-pub(super) fn read_handoff(
-    document: &Document,
-) -> Result<ServiceConnectionHandoff, LaunchStoreError> {
-    require_version(document).map_err(corrupt)?;
-    let handoff: ServiceConnectionHandoff = read_record(document).map_err(corrupt)?;
+pub fn read_handoff(document: &Document) -> Result<ServiceConnectionHandoff, LaunchStoreError> {
+    require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
+    let handoff: ServiceConnectionHandoff =
+        read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(corrupt)?;
     handoff
         .validate()
         .map_err(|error| corrupt(error.to_string()))?;
@@ -216,7 +208,7 @@ pub(super) fn read_handoff(
     Ok(handoff)
 }
 
-pub(super) fn event_key(id: &LaunchId, seq: u64) -> String {
+fn event_key(id: &LaunchId, seq: u64) -> String {
     format!("{id}:{seq:020}")
 }
 
@@ -259,6 +251,18 @@ fn optional_integer(value: Option<u64>, field: &str) -> Result<Bson, LaunchStore
         .map(|value| storage_integer(value, field).map(Bson::Int64))
         .transpose()
         .map(|value| value.unwrap_or(Bson::Null))
+}
+
+fn string_field_matches(document: &Document, field: &str, expected: &str) -> bool {
+    matches!(document.get_str(field), Ok(actual) if actual == expected)
+}
+
+fn i64_field_matches(document: &Document, field: &str, expected: i64) -> bool {
+    matches!(document.get_i64(field), Ok(actual) if actual == expected)
+}
+
+fn corrupt(detail: impl Into<String>) -> LaunchStoreError {
+    LaunchStoreError::Corrupt(detail.into())
 }
 
 #[cfg(test)]
