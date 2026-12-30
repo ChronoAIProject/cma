@@ -9,6 +9,8 @@ use serde_json::json;
 use std::{collections::VecDeque, sync::Mutex as StdMutex};
 use std::{sync::Arc, time::Duration};
 
+use crate::producer_token::{oauth::ClientCredentialsProvider, ProducerScope};
+
 type Calls = Arc<StdMutex<Vec<(String, HeaderMap, String)>>>;
 
 pub struct Server {
@@ -70,6 +72,16 @@ impl Server {
             .unwrap();
         });
         Self { url, calls, task }
+    }
+
+    pub(crate) fn provider(&self) -> Arc<ClientCredentialsProvider> {
+        ClientCredentialsProvider::new(
+            &self.url,
+            "test client +&".into(),
+            "test secret +&".into(),
+            ProducerScope::Funding,
+        )
+        .unwrap()
     }
 }
 pub fn issued(value: &str, ttl: u64) -> (u16, String) {
