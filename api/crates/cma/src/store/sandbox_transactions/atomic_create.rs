@@ -7,7 +7,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::store::{initial_prepared_create_context, SandboxStoreError};
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxHome, SandboxStatus};
 use layer2_core::{sandbox_shard_id, CompensationDebtKind};
 use layer3_adapter::{
@@ -19,7 +19,7 @@ use mongodb::bson::{doc, serialize_to_document, DateTime, Document};
 use mongodb::ClientSession;
 
 use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+    OperationContext, OperationResource, QuiescenceTarget,
 };
 use crate::store::outbox_debts::{
     DebtResource, DebtWriter, GuardRef, HomeTarget, Op1RollbackAuthority, Op1SuccessAuthority,
@@ -87,33 +87,18 @@ fn initial_create_context(
     warm_receiver_fence: Option<u64>,
     admitted_at_ms: i64,
 ) -> Result<OperationContext, SandboxStoreError> {
-    let (runtime_generation, claim) = match kind {
-        MajorOpKind::ClaimPreparedSandbox => {
-            let runtime_generation = sandbox
-                .runtime
-                .as_ref()
-                .and_then(|binding| binding.provision_generation)
-                .filter(|generation| *generation > 0)
-                .ok_or(SandboxStoreError::Conflict)?;
-            let claim = sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .and_then(|home| home.retained_native_claim())
-                .filter(|claim| claim.request.runtime_generation == runtime_generation)
-                .ok_or(SandboxStoreError::Conflict)?;
-            (
-                runtime_generation,
-                Some(ProviderObjectVersion {
-                    uid: claim.uid.clone(),
-                    resource_version: claim.resource_version.clone(),
-                }),
-            )
-        }
-        MajorOpKind::ProvisionSandbox if sandbox.runtime.is_none() => (1, None),
-        _ => return Err(SandboxStoreError::Conflict),
-    };
-    let mut lease = ActiveOpLease::successor(
+    if kind == MajorOpKind::ClaimPreparedSandbox {
+        return initial_prepared_create_context(
+            sandbox,
+            member,
+            warm_receiver_fence,
+            admitted_at_ms,
+        );
+    }
+    if kind != MajorOpKind::ProvisionSandbox || sandbox.runtime.is_some() {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let lease = ActiveOpLease::successor(
         None,
         format!("create:{}", sandbox.id),
         kind,
@@ -122,7 +107,8 @@ fn initial_create_context(
     )
     .ok_or(SandboxStoreError::Conflict)?;
     #[cfg(feature = "qualification-hooks")]
-    if kind == MajorOpKind::ProvisionSandbox && cma_qualification::warm_pool::global().has_arms() {
+    let lease = if cma_qualification::warm_pool::global().has_arms() {
+        let mut lease = lease;
         // WPv2 qualification runs (e.g. 8.1-5) arm FP1 before creating sandboxes and hold across
         // a 120s cooldown (+30s slack = 150s), exceeding the 120s production create deadline.
         let extra_ms = i64::try_from(cma_qualification::warm_pool::MAX_HOLD.as_millis())
@@ -131,26 +117,23 @@ fn initial_create_context(
             .deadline_at_ms
             .checked_add(extra_ms)
             .ok_or(SandboxStoreError::Conflict)?;
-    }
-    if let Some(warm_fence) = warm_receiver_fence {
-        if kind != MajorOpKind::ClaimPreparedSandbox || warm_fence == 0 {
-            return Err(SandboxStoreError::Conflict);
-        }
-        lease.op_fence = warm_fence
-            .checked_add(1)
-            .filter(|fence| *fence < i64::MAX as u64)
-            .ok_or(SandboxStoreError::Conflict)?;
+        lease
+    } else {
+        lease
+    };
+    if warm_receiver_fence.is_some() {
+        return Err(SandboxStoreError::Conflict);
     }
     Ok(OperationContext {
         sandbox_id: sandbox.id.clone(),
         resource: OperationResource::Sandbox,
         lease,
         owner_epoch: 1,
-        runtime_generation,
+        runtime_generation: 1,
         attempt: 0,
         quiescence_target: QuiescenceTarget::Allocation {
             allocation_id: DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str()),
-            claim,
+            claim: None,
             controller: None,
         },
     })
@@ -457,14 +440,7 @@ pub(in crate::store) use progress::{
     read_prepared_publication_agent,
 };
 
-pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {
-    // Current admissions put the warm bound in the initial parent fence minus one.
-    // Reserve child fence 1 for the historical admission that also starts at 1.
-    match ctx.lease.originating_fence() {
-        1 => 1,
-        fence => fence.saturating_sub(1).max(2),
-    }
-}
+pub(in crate::store) use layer2_core::sandbox::store::prepared_workspace_predecessor;
 
 #[cfg(test)]
 mod admission_context_tests {

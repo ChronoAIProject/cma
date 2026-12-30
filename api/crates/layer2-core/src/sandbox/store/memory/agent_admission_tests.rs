@@ -86,7 +86,7 @@ fn sandbox(limit: u8) -> Sandbox {
     }
 }
 
-fn workspace() -> Workspace {
+pub(super) fn workspace() -> Workspace {
     Workspace {
         id: WorkspaceId("wks_agent_admission".into()),
         sandbox_id: SandboxId("sbx_agent_admission".into()),

@@ -39,7 +39,8 @@ impl InMemorySandboxStore {
             ParentSnapshot {
                 parent_owner: parent.owner.as_str(),
                 workspace_owner: current.owner.as_str(),
-                create_owns_workspace: false,
+                create_owns_workspace: state.prepared_creates.get(&current.sandbox_id)
+                    .is_some_and(|preparation| preparation.owns_workspace(&current.id)),
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),
                 deferred: parent.defers_lifecycle_workspace(current),

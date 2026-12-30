@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -74,5 +74,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_child_fence_result(origin, result)))]
+ pub fn prepared_child_fence(origin: u64) -> u64 {
+-    if origin == 1 {
++    if origin == 2 {
+         1
+     } else if origin <= 3 {

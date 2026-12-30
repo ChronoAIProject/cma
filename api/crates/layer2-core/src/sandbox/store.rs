@@ -5,7 +5,10 @@ mod create_publication;
 #[doc(hidden)]
 #[path = "store/create_publication/rules.rs"]
 pub mod create_publication_rules;
-pub use create_publication::{prepare_create_failure, prepare_create_success};
+pub use create_publication::{
+    initial_prepared_create_context, prepare_create_failure, prepare_create_success,
+    prepared_workspace_predecessor, prepared_worktree_branch,
+};
 mod error;
 mod sandbox_events;
 use async_trait::async_trait;
@@ -449,6 +452,7 @@ struct State {
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
     runtime_loss_images: HashMap<SandboxId, (String, String)>,
     sandboxes: HashMap<SandboxId, Sandbox>,
+    prepared_creates: HashMap<SandboxId, memory::MemoryPreparation>,
     pause_parking: HashMap<SandboxId, MemoryPauseParking>,
     pause_authority: HashMap<SandboxId, MemoryPauseAuthority>,
     revive_authority: HashMap<SandboxId, MemoryReviveAuthority>,

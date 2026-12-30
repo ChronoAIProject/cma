@@ -188,6 +188,16 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
         &self,
         admission: SandboxAdmission,
     ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
+        self.admit_sandbox_candidate(admission, None)
+    }
+}
+
+impl InMemorySandboxStore {
+    pub(super) fn admit_sandbox_candidate(
+        &self,
+        admission: SandboxAdmission,
+        prepared: Option<super::prepared_create::PreparedAdmission<'_>>,
+    ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
         admission.validate()?;
         let mut state = self.lock();
         let mut resource_policy = None;
@@ -218,6 +228,11 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
                 return Err(SandboxStoreError::Corrupt(
                     "sandbox admission identity disagrees with its aggregate".into(),
                 ));
+            }
+            if let Some(prepared) = &prepared {
+                if !prepared.replay_matches(&state, &replay.sandbox)? {
+                    return Err(SandboxStoreError::Conflict);
+                }
             }
             return Ok(SandboxAdmissionResult::Existing(replay.sandbox));
         }
@@ -271,6 +286,11 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             }
             SandboxAdmissionName::Allocate(base) => allocated_name(&state, &sandbox.owner, base),
         };
+        let prepared = if let Some(prepared) = prepared {
+            Some(prepared.claim(&state, &mut sandbox, &admission.event_at)?)
+        } else {
+            None
+        };
         if sandbox.status == SandboxStatus::Provisioning && sandbox.operation_lease().is_none() {
             let kind = if sandbox.runtime.is_some() {
                 crate::sandbox::lifecycle::MajorOpKind::ClaimPreparedSandbox
@@ -309,6 +329,9 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
             admission.event_at,
             SandboxEventKind::Created,
         )?;
+        if let Some(prepared) = prepared {
+            prepared.stage(&mut candidate, &sandbox)?;
+        }
         *state = candidate;
         Ok(SandboxAdmissionResult::Created(sandbox))
     }
@@ -496,6 +519,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .map(|agent| agent.id.clone())
             .collect();
         state.sandboxes.remove(id);
+        state.prepared_creates.remove(id);
         state.pause_parking.remove(id);
         state.pause_authority.remove(id);
         state.pause_rollback_results.remove(id);

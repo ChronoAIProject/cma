@@ -1,0 +1,5 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -81,1 +81,1 @@
+-        PreparedMarker::Superseded => !live || (executing && stored is None && !cause_due),
++        PreparedMarker::Superseded => !live || (executing && stored is None),

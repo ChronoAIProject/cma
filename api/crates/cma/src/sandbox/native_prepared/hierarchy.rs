@@ -203,10 +203,7 @@ fn open_operation(sandbox: &str, operation: &str, fence: u64) -> String {
         .to_string()
 }
 
-pub(crate) fn prepared_worktree_branch(sandbox: &str) -> String {
-    let operation = open_operation(sandbox, &format!("native-preparation:{sandbox}"), 1);
-    format!("cma/wt-1-{operation}")
-}
+pub(crate) use layer2_core::sandbox::store::prepared_worktree_branch;
 
 async fn open_prepared_agent(
     adapter: &dyn SandboxAdapter,

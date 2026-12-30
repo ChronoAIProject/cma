@@ -1,9 +1,9 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 
 use super::*;
-use crate::sandbox::SandboxWorkLease;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_test_support::{NOW, sandbox};
+use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
+use crate::sandbox::SandboxWorkLease;
 
 fn provisioning() -> (Sandbox, OperationContext, SandboxCredentialAuthority) {
     let mut parent = sandbox();
@@ -116,4 +116,42 @@ fn failure_settles_work_and_retains_each_original_diagnostic() {
         assert_eq!(failure.detail, detail);
         assert_eq!(failed.failure, Some(failure));
     }
+}
+
+#[test]
+fn prepared_context_pins_the_owned_native_claim_and_absolute_budget() {
+    let mut parent = crate::sandbox::runtime_update_test_support::native();
+    parent.status = SandboxStatus::Provisioning;
+    let ctx =
+        initial_prepared_create_context(&parent, "fixture-owner".into(), Some(7), 1_000).unwrap();
+    assert_eq!(ctx.sandbox_id, parent.id);
+    assert_eq!(ctx.resource, OperationResource::Sandbox);
+    assert_eq!(ctx.lease.op_id, format!("create:{}", parent.id));
+    assert_eq!(ctx.lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+    assert_eq!(ctx.lease.owner_member, "fixture-owner");
+    assert_eq!(ctx.lease.phase, OpExecPhase::Executing);
+    assert_eq!(ctx.lease.op_fence, 8);
+    assert_eq!(ctx.lease.originating_fence(), 8);
+    assert_eq!(ctx.lease.deadline_at_ms, 31_000);
+    assert_eq!(ctx.owner_epoch, 1);
+    assert_eq!(ctx.runtime_generation, 1);
+    assert_eq!(ctx.attempt, 0);
+    assert_eq!(
+        ctx.quiescence_target,
+        QuiescenceTarget::Allocation {
+            allocation_id: crate::DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            claim: Some(
+                cma_operation_runner::fenced_timeout::ProviderObjectVersion {
+                    uid: "claim-uid".into(),
+                    resource_version: "1".into(),
+                }
+            ),
+            controller: None,
+        },
+    );
+    parent.runtime.as_mut().unwrap().provision_generation = Some(2);
+    assert!(matches!(
+        initial_prepared_create_context(&parent, "fixture-owner".into(), Some(7), 1_000),
+        Err(SandboxStoreError::Conflict),
+    ));
 }

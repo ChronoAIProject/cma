@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules.rs
++++ b/src/sandbox/store/create_publication/rules.rs
+@@ -58,5 +58,5 @@
+ ) -> Option<(u64, u64)> {
+     let generation = runtime?;
+-    if generation == 0 || generation != claim {
++    if generation == 0 {
+         return None;
+     }

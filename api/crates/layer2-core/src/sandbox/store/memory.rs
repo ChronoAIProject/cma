@@ -58,6 +58,8 @@ use custom_runtime::validate_new_sandbox;
 #[cfg(test)]
 mod launch_command_tests;
 mod lifecycle;
+mod prepared_create;
+pub(super) use prepared_create::MemoryPreparation;
 #[cfg(test)]
 mod lifecycle_command_tests;
 mod lifecycle_execution;

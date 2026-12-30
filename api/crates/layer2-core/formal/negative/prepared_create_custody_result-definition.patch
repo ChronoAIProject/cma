@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -47,5 +47,5 @@
+         None => runtime != Some(claim) || claim == 0
+             || (match warm {
+-                Some(previous) => previous == 0 || previous as int + 1 >= i64::MAX as int,
++                Some(previous) => previous <= 1 || previous as int + 1 >= i64::MAX as int,
+                 None => false,
+             }),

@@ -30,4 +30,69 @@ pub open spec fn create_failure_description_result(
         && detail@ == "The managed Sandbox credential expires within the safety margin"@)
 }
 
+pub open spec fn prepared_create_custody_result(
+    runtime: Option<u64>,
+    claim: u64,
+    warm: Option<u64>,
+    result: Option<(u64, u64)>,
+) -> bool {
+    match result {
+        Some((generation, fence)) => runtime == Some(claim) && claim > 0
+            && generation == claim
+            && (match warm {
+                None => fence == 1,
+                Some(previous) => previous > 0 && fence as int == previous as int + 1
+                    && fence < i64::MAX as u64,
+            }),
+        None => runtime != Some(claim) || claim == 0
+            || (match warm {
+                Some(previous) => previous == 0 || previous as int + 1 >= i64::MAX as int,
+                None => false,
+            }),
+    }
+}
+
+pub open spec fn prepared_child_fence_result(origin: u64, result: u64) -> bool {
+    &&& (origin == 1 ==> result == 1)
+    &&& (origin != 1 && origin <= 3 ==> result == 2)
+    &&& (origin > 3 ==> result as int + 1 == origin as int)
+}
+
+pub open spec fn prepared_claim_epoch_result(
+    old: &str, new: &str, epoch: u64, result: Option<u64>,
+) -> bool {
+    let advance = if old@ == new@ { 0int } else { 1int };
+    let next = epoch as int + advance;
+    match result {
+        Some(selected) => new@.len() > 0 && epoch > 0 && selected as int == next
+            && next <= i64::MAX as int,
+        None => new@.len() == 0 || epoch == 0 || next > i64::MAX as int,
+    }
+}
+
+pub open spec fn prepared_rollback_marker_result(
+    phase: OpExecPhase, until: i64, deadline: i64, now: i64,
+    stored: Option<RollbackCause>, requested: Option<RollbackCause>, result: PreparedMarker,
+) -> bool {
+    let live = now < until;
+    let executing = phase is Executing;
+    let cause_due = requested matches Some(cause) && (!(cause is Deadline) || now >= deadline);
+    match result {
+        PreparedMarker::Superseded => !live || (executing && stored is None && !cause_due),
+        PreparedMarker::Corrupt => live && ((executing && stored is Some) || (!executing && stored is None)),
+        PreparedMarker::Replay(cause) => live && !executing && stored == Some(cause),
+        PreparedMarker::Install(cause) => live && executing && stored is None && cause_due
+            && requested == Some(cause),
+    }
+}
+
+
+pub open spec fn prepared_terminal_live_result(
+    phase: OpExecPhase, requested: OpExecPhase, until: i64, deadline: i64, now: i64, result: bool,
+) -> bool {
+    let publication = requested is Executing;
+    result <==> phase == requested && now < until && (!publication || now < deadline)
+}
+
+
 }

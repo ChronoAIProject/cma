@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/create_publication/rules_spec.rs
++++ b/src/sandbox/store/create_publication/rules_spec.rs
+@@ -55,4 +55,4 @@
+ pub open spec fn prepared_child_fence_result(origin: u64, result: u64) -> bool {
+-    &&& (origin == 1 ==> result == 1)
++    &&& (origin == 1 ==> result >= 1)
+     &&& (origin != 1 && origin <= 3 ==> result == 2)
+     &&& (origin > 3 ==> result as int + 1 == origin as int)
