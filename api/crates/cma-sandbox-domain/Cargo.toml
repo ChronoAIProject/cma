@@ -3425,6 +3425,7 @@ items = [
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan::conversations",
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan::image",
     "background_checkpoint_records::SandboxBackgroundCheckpointProgress",
+    "background_checkpoint_records::same_background_checkpoint_progress",
     "background_checkpoint_records::SandboxBackgroundCheckpointProgress::snapshot",
     "background_checkpoint_records::SandboxBackgroundCheckpointProgress::view",
     "background_checkpoint_records::SandboxBackgroundCheckpointProgress::job",

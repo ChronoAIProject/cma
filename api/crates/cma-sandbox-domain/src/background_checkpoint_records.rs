@@ -1,14 +1,12 @@
 //! Retained offline checkpoint metadata and progress.
 
-use cma_runtime_wire::home_snapshot::{HomeSnapshotObservation, HomeSnapshotRequest};
+use cma_runtime_wire::home_snapshot::HomeSnapshotRequest;
 use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
+    HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
 };
 use cma_sandbox_contract::home_snapshot_job::{
-    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobRequest,
-    HomeSnapshotJobPolicy,
+    HomeSnapshotExportJobPhase, HomeSnapshotExportJobRequest, HomeSnapshotJobPolicy,
 };
-use cma_sandbox_contract::home_snapshot_view::HomeSnapshotViewObservation;
 use cma_sandbox_contract::native_pool::CleanupRequest;
 use cma_types::SandboxId;
 use serde::{Deserialize, Serialize};
@@ -17,6 +15,9 @@ use crate::home::SandboxHome;
 use crate::runtime_binding::RuntimeBinding;
 use crate::status::SandboxStatus;
 use crate::SandboxModelError;
+
+mod progress;
+pub use progress::{same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
 
 /// Borrow checkpoint source facts from one current Sandbox.
 pub trait BackgroundCheckpointSource<Request> {
@@ -37,17 +38,6 @@ pub struct SandboxBackgroundCheckpointPlan<Request> {
     pub runtime: RuntimeBinding,
     pub conversations: Vec<HomeSnapshotConversationIdentity>,
     pub image: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxBackgroundCheckpointProgress {
-    pub snapshot: Option<HomeSnapshotObservation>,
-    pub view: Option<HomeSnapshotViewObservation>,
-    pub job: Option<HomeSnapshotExportJobObservation>,
-    pub uploaded: Option<HomeSnapshotExportReceipt>,
-    pub published: bool,
-    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
