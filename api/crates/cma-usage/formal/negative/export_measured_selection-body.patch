@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_selection.rs
++++ b/src/usage_export/measured_selection.rs
+@@ -39,3 +39,3 @@
+                 minute: replay_minute,
+-                replay: true,
++                replay: false,
+             });

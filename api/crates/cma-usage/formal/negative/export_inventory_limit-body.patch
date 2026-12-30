@@ -1,0 +1,7 @@
+--- a/src/usage_export/inventory.rs
++++ b/src/usage_export/inventory.rs
+@@ -11,3 +11,3 @@
+ pub fn inventory_limit(limit: usize) -> bool {
+-    (1..=32).contains(&limit)
++    (1..32).contains(&limit)
+ }

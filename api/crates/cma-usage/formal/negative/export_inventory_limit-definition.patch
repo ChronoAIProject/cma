@@ -1,0 +1,7 @@
+--- a/src/usage_export/inventory_spec.rs
++++ b/src/usage_export/inventory_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn inventory_limit_rule(limit: usize, accepted: bool) -> bool {
+-    accepted <==> 1 <= limit <= 32
++    accepted ==> 1 <= limit <= 32
+ }

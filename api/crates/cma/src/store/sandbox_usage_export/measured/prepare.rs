@@ -1,6 +1,7 @@
 use super::super::evidence_error;
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
+use cma_usage::usage_export::measured_selection::{measured_window, select_measured_minute};
 use layer2_core::sandbox_metrics::{Binding, BindingKind, Range};
 use layer2_core::sandbox_usage_evidence::ExpectedMinute;
 use std::collections::BTreeMap;
@@ -11,21 +12,18 @@ impl CaptureStore {
         lease: &MeasuredLease,
     ) -> Result<Option<MeasuredInput>, SandboxStoreError> {
         let stream = &lease.stream;
-        let cutoff = lease.now.saturating_sub(120) / 60 * 60;
-        let floor = stream
-            .capture_start
-            .max(lease.now.saturating_sub(30 * 86400) / 60 * 60);
-        let replay = (stream.replay_turn || stream.next_minute >= cutoff)
-            && stream.replay_minute.max(floor) < stream.next_minute;
-        let minute = if replay {
-            stream.replay_minute.max(floor)
-        } else {
-            stream.next_minute
-        };
-        if minute >= cutoff || (replay && minute >= stream.next_minute) {
+        let (cutoff, retention_floor) = measured_window(lease.now);
+        let Some(selected) = select_measured_minute(
+            stream.next_minute,
+            stream.replay_minute,
+            stream.replay_turn,
+            stream.capture_start,
+            cutoff,
+            retention_floor,
+        ) else {
             return Ok(None);
-        }
-        self.read_measured_input(stream, minute, replay)
+        };
+        self.read_measured_input(stream, selected.minute, selected.replay)
             .await
             .map(Some)
     }
