@@ -157,6 +157,38 @@ pub fn observe_renewal_failure_expiry(
     renewal_failure_checks_expiry(phase, error) && membership_expired()
 }
 
+/// Ordered observations needed to recover an unconfirmed receiver retirement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnconfirmedRetirementCheck {
+    Retiring,
+    Cancelled,
+    Current,
+    Unpublished,
+    Contained,
+}
+
+/// Rule — Recovery requires retirement and excludes cancellation, current ownership, unpublished ownership and containment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unconfirmed_retirement_check_result(check, observed, result)))]
+pub fn unconfirmed_retirement_allows(check: UnconfirmedRetirementCheck, observed: bool) -> bool {
+    match check {
+        UnconfirmedRetirementCheck::Retiring => observed,
+        UnconfirmedRetirementCheck::Cancelled
+        | UnconfirmedRetirementCheck::Current
+        | UnconfirmedRetirementCheck::Unpublished
+        | UnconfirmedRetirementCheck::Contained => !observed,
+    }
+}
+
+// formal: blocked — Read the caller's authority and containment through its observation callback. Stop at the first refusal from unconfirmed_retirement_allows. | receiver_maintenance::unconfirmed_retirement_reads_only_the_admitted_prefix
+pub fn admit_unconfirmed_retirement(mut observe: impl FnMut(UnconfirmedRetirementCheck) -> bool) -> bool {
+    use UnconfirmedRetirementCheck::*;
+
+    [Retiring, Cancelled, Current, Unpublished, Contained]
+        .into_iter()
+        .all(|check| unconfirmed_retirement_allows(check, observe(check)))
+}
+
 /// Evidence from refreshing the membership view used for receiver routing.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

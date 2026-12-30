@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance_spec.rs
++++ b/src/receiver_maintenance_spec.rs
+@@ -65,3 +65,3 @@
+ ) -> bool {
+-    allowed <==> observed == (check is Retiring)
++    if check is Retiring { allowed ==> observed } else { allowed <==> !observed }
+ }

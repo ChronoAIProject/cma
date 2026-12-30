@@ -1,9 +1,9 @@
 use cma_operation_runner::receiver_maintenance::{
-    cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
+    admit_unconfirmed_retirement, cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
     membership_refresh_action, observe_maintenance_failure, observe_renewal_failure_expiry,
     receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh,
     MembershipRefreshAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*,
-    ReceiverRetirementFacts,
+    ReceiverRetirementFacts, UnconfirmedRetirementCheck,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 
@@ -125,6 +125,33 @@ fn renewal_failure_attributes_expiry_only_to_an_admitted_phase() {
         });
         assert_eq!(samples.get(), expected_samples);
         assert_eq!(attributed, expected);
+    }
+}
+
+#[test]
+fn unconfirmed_retirement_reads_only_the_admitted_prefix() {
+    use UnconfirmedRetirementCheck::*;
+
+    let checks = [Retiring, Cancelled, Current, Unpublished, Contained];
+    for (first_refusal, expected_prefix) in [
+        (Some(Retiring), 1),
+        (Some(Cancelled), 2),
+        (Some(Current), 3),
+        (Some(Unpublished), 4),
+        (Some(Contained), 5),
+        (None, 5),
+    ] {
+        let mut reads = Vec::new();
+        let accepted = admit_unconfirmed_retirement(|check| {
+            reads.push(check);
+            if check == Retiring {
+                first_refusal != Some(check)
+            } else {
+                first_refusal == Some(check)
+            }
+        });
+        assert_eq!(reads, checks[..expected_prefix]);
+        assert_eq!(accepted, first_refusal.is_none());
     }
 }
 

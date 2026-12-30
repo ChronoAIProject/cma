@@ -81,6 +81,15 @@ pub fn check_renewal_failure_checks_expiry(phase: &str, error: &OwnershipError) 
     assert(!housekeeping);
 }
 
+pub fn check_unconfirmed_retirement(check: UnconfirmedRetirementCheck, observed: bool) {
+    let allow = unconfirmed_retirement_allows(check, observed);
+    assert(allow <==> observed == (check is Retiring)); // checks unconfirmed_retirement_check_result with check_unconfirmed_retirement in receiver_maintenance::unconfirmed_retirement_reads_only_the_admitted_prefix
+    let current = unconfirmed_retirement_allows(UnconfirmedRetirementCheck::Current, true);
+    assert(!current);
+    let contained = unconfirmed_retirement_allows(UnconfirmedRetirementCheck::Contained, false);
+    assert(contained);
+}
+
 pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {
     let retry = membership_refresh_action::<u8>(MembershipRefresh::Unavailable);
     assert(retry == MembershipRefreshAction::RetryAfterMs(250)); // checks membership_refresh_result with check_membership_refresh in receiver_maintenance::membership_refresh_distinguishes_retry_drain_and_failure

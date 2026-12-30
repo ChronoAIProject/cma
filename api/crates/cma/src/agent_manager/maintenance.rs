@@ -1,7 +1,10 @@
 use super::*;
 use cma_operation_runner::{
     receiver::{receiver_custody_retry, receiver_retry_batch, RETRIES_PER_PASS},
-    receiver_maintenance::{run_receiver_maintenance, ReceiverMaintenanceStep},
+    receiver_maintenance::{
+        admit_unconfirmed_retirement, run_receiver_maintenance, ReceiverMaintenanceStep,
+        UnconfirmedRetirementCheck,
+    },
 };
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
 
@@ -144,11 +147,13 @@ impl AgentManager {
             .await
             .into_iter()
             .filter(|authority| {
-                authority.is_retiring()
-                    && !authority.receiver_cancelled()
-                    && !authority.is_current()
-                    && !authority.is_unpublished()
-                    && !self.contained.contains(authority)
+                admit_unconfirmed_retirement(|check| match check {
+                    UnconfirmedRetirementCheck::Retiring => authority.is_retiring(),
+                    UnconfirmedRetirementCheck::Cancelled => authority.receiver_cancelled(),
+                    UnconfirmedRetirementCheck::Current => authority.is_current(),
+                    UnconfirmedRetirementCheck::Unpublished => authority.is_unpublished(),
+                    UnconfirmedRetirementCheck::Contained => self.contained.contains(authority),
+                })
             })
             .collect();
         if unconfirmed.is_empty() {

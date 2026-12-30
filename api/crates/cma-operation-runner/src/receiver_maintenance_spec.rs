@@ -60,6 +60,12 @@ pub open spec fn renewal_failure_checks_expiry_result(
     result <==> *error is Stale && (phase@ == "ownership_maintenance"@ || phase@ == "membership_view"@)
 }
 
+pub open spec fn unconfirmed_retirement_check_result(
+    check: UnconfirmedRetirementCheck, observed: bool, allowed: bool,
+) -> bool {
+    allowed <==> observed == (check is Retiring)
+}
+
 pub open spec fn membership_refresh_result<Failure>(
     evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
 ) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -174,3 +174,3 @@
+     match check {
+-        UnconfirmedRetirementCheck::Retiring => observed,
++        UnconfirmedRetirementCheck::Retiring => !observed,
+         UnconfirmedRetirementCheck::Cancelled

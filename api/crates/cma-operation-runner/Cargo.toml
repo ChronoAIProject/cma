@@ -2050,6 +2050,13 @@ items = [
     "receiver_maintenance::ReceiverRetirementFacts::operation",
     "receiver_maintenance::ReceiverRetirementFacts::stop_request",
     "receiver_maintenance::ReceiverRetirementFacts::status",
+    "receiver_maintenance::UnconfirmedRetirementCheck",
+    "receiver_maintenance::UnconfirmedRetirementCheck::Retiring",
+    "receiver_maintenance::UnconfirmedRetirementCheck::Cancelled",
+    "receiver_maintenance::UnconfirmedRetirementCheck::Current",
+    "receiver_maintenance::UnconfirmedRetirementCheck::Unpublished",
+    "receiver_maintenance::UnconfirmedRetirementCheck::Contained",
+    "receiver_maintenance::admit_unconfirmed_retirement",
     "receiver_maintenance::cooperative_handoff_blocked",
     "receiver_maintenance::inactive_retirement_eligible",
     "receiver_maintenance::inactive_retirement_observation",
@@ -2059,6 +2066,7 @@ items = [
     "receiver_maintenance::observe_renewal_failure_expiry",
     "receiver_maintenance::receiver_maintenance_plan",
     "receiver_maintenance::renewal_failure_checks_expiry",
+    "receiver_maintenance::unconfirmed_retirement_allows",
     "receiver_maintenance::run_receiver_maintenance",
 ]
 
