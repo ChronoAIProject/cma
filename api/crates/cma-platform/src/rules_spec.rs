@@ -1115,4 +1115,38 @@ pub open spec fn profile_draft_availability_rule(kind: &str, warmup: bool, plan:
     &&& plan.1 == (kind@ == "sandbox"@ && warmup)
 }
 
+pub open spec fn retained_profile_kind_rule(
+    retained: Option<bool>, fenced: Option<bool>, has_fence_date: bool,
+    kind: Option<&str>, result: Option<RetainedProfileKind>,
+) -> bool {
+    let fenced_tombstone = retained == Some(true) && fenced == Some(true) && has_fence_date;
+    let agent = fenced_tombstone && kind is Some && kind->Some_0@ == "agent"@;
+    let workspace = fenced_tombstone && kind is Some && kind->Some_0@ == "workspace"@;
+    let sandbox = fenced_tombstone && kind is Some && kind->Some_0@ == "sandbox"@;
+    &&& (result == Some(RetainedProfileKind::Agent)) == agent
+    &&& (result == Some(RetainedProfileKind::Workspace)) == workspace
+    &&& (result == Some(RetainedProfileKind::Sandbox)) == sandbox
+    &&& (result is None) == !(agent || workspace || sandbox)
+}
+
+pub open spec fn retained_profile_field_rule(
+    row: Option<&str>, record: Option<&str>, canonical: &str, matches: bool,
+) -> bool {
+    matches == (row is Some && record is Some
+        && row->Some_0@ == canonical@ && record->Some_0@ == canonical@)
+}
+
+pub open spec fn retained_profile_nonempty_id(id: Option<&str>) -> Option<Seq<char>> {
+    if id is Some && id->Some_0@.len() > 0 { Some(id->Some_0@) } else { None }
+}
+
+pub open spec fn retained_profile_record_rule(
+    has_draft: bool, has_fork: bool, retired_at: &str, recorded_retired_at: Option<&str>,
+    row_id: Option<&str>, record_id: Option<&str>, allowed: bool,
+) -> bool {
+    allowed == (!has_draft && !has_fork && recorded_retired_at is Some
+        && recorded_retired_at->Some_0@ == retired_at@
+        && retained_profile_nonempty_id(row_id) == retained_profile_nonempty_id(record_id))
+}
+
 }

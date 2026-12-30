@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2099,3 +2099,3 @@
+     matches!(row, Some(value) if value == canonical)
+-        && matches!(record, Some(value) if value == canonical)
++
+ }

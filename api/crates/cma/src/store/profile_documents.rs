@@ -8,13 +8,11 @@ use serde::Serialize;
 
 use super::sandbox_mongo::{read_record, require_version, DOCUMENT_SCHEMA_VERSION};
 
-#[path = "profile_retained_reader.rs"]
-mod retained_reader;
-
 use cma_platform::profiles::draft_save;
 
 use cma_platform::profiles::document_encoding as encoding;
 use cma_platform::profiles::draft_mutation as mutation;
+use cma_platform::profiles::retained_reader;
 
 pub(in crate::store) use encoding::revision_key;
 pub(super) use encoding::ProfileDocumentInput;
@@ -36,12 +34,12 @@ pub(super) fn revision_document<T: Serialize>(
 pub(super) fn decode_record<T: DeserializeOwned>(
     document: &Document,
 ) -> Result<T, ProfileStoreError> {
-    let hydrated = retained_reader::hydrate(document)?;
+    let hydrated = retained_reader::hydrate(document, require_version)?;
     read_record(hydrated.as_ref().unwrap_or(document)).map_err(ProfileStoreError::Corrupt)
 }
 
 pub(super) fn is_retained_profile(document: &Document) -> Result<bool, ProfileStoreError> {
-    retained_reader::is_retained(document)
+    retained_reader::is_retained(document, require_version)
 }
 
 pub(super) async fn save_draft<T: Serialize>(

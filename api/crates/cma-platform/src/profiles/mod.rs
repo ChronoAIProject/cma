@@ -19,6 +19,7 @@ pub mod page_reads;
 mod public_values;
 pub mod publication_write;
 pub mod references;
+pub mod retained_reader;
 pub mod retirement;
 pub mod retry_pause;
 mod sandbox;

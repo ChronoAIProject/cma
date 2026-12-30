@@ -1825,4 +1825,68 @@ pub fn check_profile_draft_availability(kind: &str, warmup: bool) {
     assert(plan.1 == (plan.0 && warmup));
 }
 
+pub fn check_retained_profile_kind(
+    retained: Option<bool>, fenced: Option<bool>, dated: bool, kind: Option<&str>,
+) {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("workspace");
+        reveal_strlit("sandbox");
+        reveal_strlit("Agent");
+    }
+    let undated = retained_profile_kind(Some(true), Some(true), false, Some("agent"));
+    assert(undated is None); // checks retained_profile_kind_rule with check_retained_profile_kind in profile_retained_reader::retained_profile_refuses_partial_fences_after_schema_validation
+    let agent = retained_profile_kind(Some(true), Some(true), true, Some("agent"));
+    assert(agent == Some(RetainedProfileKind::Agent));
+    let workspace = retained_profile_kind(Some(true), Some(true), true, Some("workspace"));
+    assert(workspace == Some(RetainedProfileKind::Workspace));
+    let sandbox = retained_profile_kind(Some(true), Some(true), true, Some("sandbox"));
+    assert(sandbox == Some(RetainedProfileKind::Sandbox));
+    let unknown = retained_profile_kind(Some(true), Some(true), true, Some("Agent"));
+    assert(unknown is None);
+    let missing = retained_profile_kind(None, Some(true), true, Some("agent"));
+    assert(missing is None);
+    let selected = retained_profile_kind(retained, fenced, dated, kind);
+    assert(selected is Some ==> retained == Some(true) && fenced == Some(true) && dated);
+    assert(selected == Some(RetainedProfileKind::Workspace)
+        ==> kind is Some && kind->Some_0@ == "workspace"@);
+}
+
+pub fn check_retained_profile_field(row: Option<&str>, record: Option<&str>, canonical: &str) {
+    proof {
+        reveal_strlit("deleted-account");
+        reveal_strlit("another-owner");
+    }
+    let different = retained_profile_field_matches(Some("deleted-account"), Some("another-owner"), "deleted-account");
+    assert(!different); // checks retained_profile_field_rule with check_retained_profile_field in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    let matching = retained_profile_field_matches(Some("deleted-account"), Some("deleted-account"), "deleted-account");
+    assert(matching);
+    let missing = retained_profile_field_matches(Some("deleted-account"), None, "deleted-account");
+    assert(!missing);
+    let result = retained_profile_field_matches(row, record, canonical);
+    assert(result ==> row is Some && record is Some);
+    assert(result ==> row->Some_0@ == record->Some_0@ && record->Some_0@ == canonical@);
+}
+
+pub fn check_retained_profile_record(
+    draft: bool, fork: bool, stamp: &str, mirror: Option<&str>, row_id: Option<&str>, record_id: Option<&str>,
+) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit("retired");
+        reveal_strlit("profile-a");
+        reveal_strlit("profile-b");
+    }
+    let forked = retained_profile_record_allowed(false, true, "retired", Some("retired"), Some("profile-a"), Some("profile-a"));
+    assert(!forked); // checks retained_profile_record_rule with check_retained_profile_record in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    let legacy = retained_profile_record_allowed(false, false, "retired", Some("retired"), None, Some(""));
+    assert(legacy);
+    let mismatched = retained_profile_record_allowed(false, false, "retired", Some("retired"), Some("profile-a"), Some("profile-b"));
+    assert(!mismatched);
+    let allowed = retained_profile_record_allowed(draft, fork, stamp, mirror, row_id, record_id);
+    assert(allowed ==> !draft && !fork && mirror is Some && mirror->Some_0@ == stamp@);
+    assert(allowed && row_id is Some && row_id->Some_0@.len() > 0
+        ==> record_id is Some && record_id->Some_0@ == row_id->Some_0@);
+}
+
 }

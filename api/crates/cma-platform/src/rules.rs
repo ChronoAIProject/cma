@@ -2056,3 +2056,76 @@ pub fn profile_draft_availability(kind: &str, warmup: bool) -> (bool, bool) {
     let sandbox = kind == "sandbox";
     (sandbox, sandbox && warmup)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RetainedProfileKind {
+    Agent,
+    Workspace,
+    Sandbox,
+}
+
+/// A retained profile requires both persisted flags, a fence date and a recognized kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_kind_rule(retained, fenced, has_fence_date, kind, result)))]
+pub fn retained_profile_kind(
+    retained: Option<bool>,
+    fenced: Option<bool>,
+    has_fence_date: bool,
+    kind: Option<&str>,
+) -> Option<RetainedProfileKind> {
+    if !matches!(retained, Some(true)) || !matches!(fenced, Some(true)) || !has_fence_date {
+        return None;
+    }
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("workspace");
+        reveal_strlit("sandbox");
+    }
+    match kind {
+        Some(kind) if kind == "agent" => Some(RetainedProfileKind::Agent),
+        Some(kind) if kind == "workspace" => Some(RetainedProfileKind::Workspace),
+        Some(kind) if kind == "sandbox" => Some(RetainedProfileKind::Sandbox),
+        _ => None,
+    }
+}
+
+/// Both copies of a redacted field must contain the canonical value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_field_rule(row, record, canonical, result)))]
+pub fn retained_profile_field_matches(
+    row: Option<&str>,
+    record: Option<&str>,
+    canonical: &str,
+) -> bool {
+    matches!(row, Some(value) if value == canonical)
+        && matches!(record, Some(value) if value == canonical)
+}
+
+/// A tombstone drops draft and fork data, preserves the retirement stamp,
+/// and compares only nonempty identifiers across the two representations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_record_rule(has_draft, has_fork, retired_at, recorded_retired_at, row_id, record_id, result)))]
+pub fn retained_profile_record_allowed(
+    has_draft: bool,
+    has_fork: bool,
+    retired_at: &str,
+    recorded_retired_at: Option<&str>,
+    row_id: Option<&str>,
+    record_id: Option<&str>,
+) -> bool {
+    if has_draft || has_fork || !matches!(recorded_retired_at, Some(stamp) if stamp == retired_at) {
+        return false;
+    }
+    proof! { reveal_strlit(""); }
+    let row_id = match row_id {
+        Some(id) if id != "" => Some(id),
+        _ => None,
+    };
+    let record_id = match record_id {
+        Some(id) if id != "" => Some(id),
+        _ => None,
+    };
+    match (row_id, record_id) {
+        (Some(row), Some(record)) => row == record,
+        (None, None) => true,
+        _ => false,
+    }
+}

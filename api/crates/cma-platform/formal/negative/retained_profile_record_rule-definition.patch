@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1146,3 +1146,3 @@
+ ) -> bool {
+-    allowed == (!has_draft && !has_fork && recorded_retired_at is Some
++    allowed ==> (!has_draft && recorded_retired_at is Some
+         && recorded_retired_at->Some_0@ == retired_at@
