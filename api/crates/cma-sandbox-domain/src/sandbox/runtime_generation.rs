@@ -144,27 +144,15 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         }) {
             return Err(invalid_generation());
         }
-        if self
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation)
-            .is_some_and(|generation| generation == 0 || generation > high_water)
-        {
+        let reservation = self.lifecycle.runtime_provision.as_ref();
+        let lease = reservation.and_then(|_| self.in_flight_operation());
+        if !crate::runtime_generation_validation::runtime_generation_record_allowed(
+            self.runtime.as_ref(),
+            high_water,
+            reservation,
+            lease,
+        ) {
             return Err(invalid_generation());
-        }
-        if let Some(reservation) = self.lifecycle.runtime_provision.as_ref() {
-            if self.runtime.is_some()
-                || reservation.generation == 0
-                || reservation.generation != high_water
-                || self.in_flight_operation().is_none_or(|lease| {
-                    !matches!(
-                        lease.op_kind,
-                        MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-                    ) || lease.op_id != reservation.operation_id
-                })
-            {
-                return Err(invalid_generation());
-            }
         }
         Ok(())
     }

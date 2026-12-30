@@ -1154,6 +1154,8 @@ items = [
     "runtime_binding::RuntimeBinding",
     "runtime_binding::RuntimeBinding::valid_boot_id",
     "runtime_binding::RuntimeBinding::same_environment",
+    "runtime_generation_validation",
+    "runtime_generation_validation::runtime_generation_record_allowed",
     "runtime_binding::same_runtime_binding",
     "runtime_binding::runtime_generation_successor_allowed",
     "runtime_binding::RuntimeBinding::boot_id",

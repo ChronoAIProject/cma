@@ -43,6 +43,7 @@ mod retirement_archive_record_client;
 mod released_lane_client;
 mod pending_update_client;
 mod runtime_binding_client;
+mod runtime_generation_validation_client;
 mod runtime_generation_policy_client;
 mod resource_lineage_client;
 mod runtime_loss_disposition_client;
