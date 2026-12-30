@@ -2,7 +2,9 @@ use super::*;
 use crate::agent_ownership::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
-use cma_operation_runner::ownership::{successor_observation, SuccessorObservation};
+use cma_operation_runner::ownership::{
+    retirement_entry, successor_observation, RetirementEntry, SuccessorObservation,
+};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
 
@@ -10,6 +12,7 @@ const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);
 const STAGE_BUDGET: Duration = Duration::from_secs(2);
 
 impl OwnershipCoordinator {
+    // formal: blocked — The cleanup lock and exact slot lookup supply the retirement entry plan, then the caller runs the bounded effects. | retirement_replays_only_the_original_authoritys_cached_settlement
     pub(super) async fn settle_retirement<F>(
         &self,
         authority: &Arc<Authority>,
@@ -20,11 +23,11 @@ impl OwnershipCoordinator {
         F: Future<Output = Result<(), OwnershipError>>,
     {
         let mut state = within(until, async { Ok(authority.cleanup.lock().await) }).await?;
-        if let Some(settlement) = state.settlement {
-            return Ok(settlement);
-        }
-        if !self.exact_slot(authority).await {
-            return Err(OwnershipError::Stale);
+        let owns_slot = state.settlement.is_none() && self.exact_slot(authority).await;
+        match retirement_entry(state.settlement, owns_slot) {
+            RetirementEntry::Replay(settlement) => return Ok(settlement),
+            RetirementEntry::Refuse => return Err(OwnershipError::Stale),
+            RetirementEntry::Proceed => {}
         }
         if !state.local_quiescent {
             stage(until, authority.join_local_work()).await?;

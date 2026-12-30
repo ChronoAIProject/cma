@@ -766,3 +766,21 @@ fn prompt_requires_each_applicable_lease_past_the_heartbeat() {
         assert!(!prompt_admitted(false, member));
     }
 }
+
+#[test]
+fn retirement_entry_replays_the_exact_receipt_before_slot_admission() {
+    use cma_operation_runner::ownership::{
+        retirement_entry,
+        RetirementEntry::{Proceed, Refuse, Replay},
+    };
+    assert_eq!(
+        retirement_entry(Some("original receipt"), false),
+        Replay("original receipt")
+    );
+    assert_eq!(
+        retirement_entry(Some("original receipt"), true),
+        Replay("original receipt")
+    );
+    assert_eq!(retirement_entry(None::<&str>, true), Proceed);
+    assert_eq!(retirement_entry(None::<&str>, false), Refuse);
+}

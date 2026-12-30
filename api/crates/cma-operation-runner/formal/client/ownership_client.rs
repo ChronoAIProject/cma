@@ -435,4 +435,18 @@ pub fn check_prompt_admission(owner_past_cutoff: bool, member_past_cutoff: Optio
     assert(owner_past_cutoff && member_past_cutoff != Some(false) ==> allowed);
 }
 
+pub fn check_retirement_entry(cached: Option<u64>, owns_slot: bool) {
+    let replay = retirement_entry(Some(7u64), false);
+    assert(replay == RetirementEntry::Replay(7)); // checks retirement_entry_result with check_retirement_entry in ownership::retirement_entry_replays_the_exact_receipt_before_slot_admission
+    let stale = retirement_entry(None::<u64>, false);
+    assert(stale is Refuse);
+    let fresh = retirement_entry(None::<u64>, true);
+    assert(fresh is Proceed);
+    let action = retirement_entry(cached, owns_slot);
+    assert(action is Proceed <==> cached is None && owns_slot);
+    assert(action is Refuse <==> cached is None && !owns_slot);
+    assert(action is Replay <==> cached is Some);
+    assert(action matches RetirementEntry::Replay(receipt) ==> cached == Some(receipt));
+}
+
 }

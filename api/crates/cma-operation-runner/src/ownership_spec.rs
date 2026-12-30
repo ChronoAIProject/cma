@@ -300,4 +300,13 @@ pub open spec fn prompt_admission_result(
     !allowed <==> !owner_past_cutoff || member_past_cutoff == Some(false)
 }
 
+pub open spec fn retirement_entry_result<Settlement>(
+    cached: Option<Settlement>, owns_slot: bool, result: RetirementEntry<Settlement>,
+) -> bool {
+    &&& (result is Replay <==> cached is Some)
+    &&& (result matches RetirementEntry::Replay(settlement) ==> cached == Some(settlement))
+    &&& (result is Refuse <==> cached is None && !owns_slot)
+    &&& (result is Proceed <==> cached is None && owns_slot)
+}
+
 }

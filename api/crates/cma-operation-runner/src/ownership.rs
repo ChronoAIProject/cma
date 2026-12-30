@@ -818,3 +818,26 @@ pub fn cleanup_history_action<Binding: Copy>(
 pub fn prompt_admitted(owner_past_cutoff: bool, member_past_cutoff: Option<bool>) -> bool {
     owner_past_cutoff && !matches!(member_past_cutoff, Some(false))
 }
+
+/// The first action under the retained authority's cleanup lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetirementEntry<Settlement> {
+    Replay(Settlement),
+    Refuse,
+    Proceed,
+}
+
+// Rule — Replay the exact cached settlement even after the slot changed.
+// An unsettled attempt requires the exact retained authority before effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_entry_result(cached, owns_slot, result)))]
+pub fn retirement_entry<Settlement: Copy>(
+    cached: Option<Settlement>,
+    owns_slot: bool,
+) -> RetirementEntry<Settlement> {
+    match cached {
+        Some(settlement) => RetirementEntry::Replay(settlement),
+        None if owns_slot => RetirementEntry::Proceed,
+        None => RetirementEntry::Refuse,
+    }
+}
