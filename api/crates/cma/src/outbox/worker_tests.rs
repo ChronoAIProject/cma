@@ -85,10 +85,10 @@ mod mongo_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
-    use layer2_core::{CompensationDebtKind, DeterministicKeyTree, sandbox_shard_id};
+    use layer2_core::{sandbox_shard_id, CompensationDebtKind, DeterministicKeyTree};
     use mongodb::{
+        bson::{doc, Document},
         Client, Database,
-        bson::{Document, doc},
     };
 
     use super::*;
@@ -288,11 +288,9 @@ mod mongo_tests {
         assert!(settled.is_some());
         let inventory = fixture.store.inventory(&buckets).await.unwrap();
         for status in [OutboxStatus::DeadLetter, OutboxStatus::Settled] {
-            assert!(
-                inventory
-                    .iter()
-                    .any(|row| row.count == 1 && row.status == status)
-            );
+            assert!(inventory
+                .iter()
+                .any(|row| row.count == 1 && row.status == status));
         }
         fixture.db.drop().await.unwrap();
     }
@@ -330,22 +328,18 @@ mod mongo_tests {
         let (_, successor_routing) = route("successor-member");
         let view = successor_routing.snapshot(Instant::now()).unwrap();
         let scope = view.work_scope().unwrap();
-        assert!(
-            fixture
-                .store
-                .due_in(&[], now, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            fixture
-                .store
-                .due_in(&buckets, now, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(fixture
+            .store
+            .due_in(&[], now, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(fixture
+            .store
+            .due_in(&buckets, now, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
         tokio::time::sleep(Duration::from_millis(550)).await;
         let store = OutboxDebtStore::new(&fixture.db);
         let rows = store
@@ -405,7 +399,7 @@ mod mongo_tests {
     async fn d4_direct_mint_quiescence_defers_in_mongo_and_revokes_late_key_without_dead_letter() {
         use crate::dependency_test_support::Peer;
         use crate::outbox::credential::{
-            CredentialSettlement, QuiescenceSchedule, deliver_with_schedule,
+            deliver_with_schedule, CredentialSettlement, QuiescenceSchedule,
         };
         use crate::store::outbox_debts::{
             CredentialTarget, DebtResource, DebtWriter as _, DispatchReservation,
@@ -604,22 +598,18 @@ mod mongo_tests {
         let reopened_db = reopened_client.database(fixture.db.name());
         let reopened_store = OutboxDebtStore::new(&reopened_db);
 
-        assert!(
-            reopened_store
-                .due_in(&buckets, persisted_due_ms - 1, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(reopened_store
+            .due_in(&buckets, persisted_due_ms - 1, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
         let pre_due_now = reopened_store.server_time_ms().await.unwrap();
         if pre_due_now < persisted_due_ms {
-            assert!(
-                reopened_store
-                    .due_in(&buckets, pre_due_now, CLAIM_LIMIT)
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(reopened_store
+                .due_in(&buckets, pre_due_now, CLAIM_LIMIT)
+                .await
+                .unwrap()
+                .is_empty());
             assert_eq!(
                 reopened_store
                     .claim_in(
@@ -848,14 +838,12 @@ mod mongo_tests {
         assert!(persisted_anchor >= pre_legacy_ms);
         let legacy_due_ms = legacy_deferred.get_i64("next_attempt_at_ms").unwrap();
         assert!(legacy_due_ms >= persisted_anchor + TEST_QUIESCENCE_MS);
-        assert!(
-            fixture
-                .store
-                .due_in(&legacy_buckets, legacy_due_ms - 1, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(fixture
+            .store
+            .due_in(&legacy_buckets, legacy_due_ms - 1, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
 
         let legacy_row2 = loop {
             let server_now = reopened_store.server_time_ms().await.unwrap();
@@ -1009,11 +997,11 @@ mod mongo_tests {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-    async fn d4_direct_mint_late_key_patrol_survives_restart_revokes_late_key_and_preserves_unrelated_keys()
-     {
+    async fn d4_direct_mint_late_key_patrol_survives_restart_revokes_late_key_and_preserves_unrelated_keys(
+    ) {
         use crate::dependency_test_support::Peer;
         use crate::outbox::credential::{
-            CredentialSettlement, QuiescenceSchedule, deliver_with_schedule,
+            deliver_with_schedule, CredentialSettlement, QuiescenceSchedule,
         };
         use crate::outbox::late_mint_patrol::attempt_watch;
         use crate::store::outbox_debts::{
@@ -1240,14 +1228,12 @@ mod mongo_tests {
             ex.json(json!({ "keys": [] }));
         }
         assert!(task2.await.unwrap().unwrap().is_some());
-        assert!(
-            fixture
-                .store
-                .due_in(&buckets, i64::MAX, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(fixture
+            .store
+            .due_in(&buckets, i64::MAX, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
         let settled_row = fixture.row(&guard.debt_key).await;
         assert_eq!(settled_row.get_str("status").unwrap(), "settled");
         let watch_doc = settled_row.get_document("late_mint_watch").unwrap();
@@ -1261,13 +1247,11 @@ mod mongo_tests {
         .await
         .unwrap();
         let store_r1 = OutboxDebtStore::new(&client_r1.database(fixture.db.name()));
-        assert!(
-            store_r1
-                .due_late_mint_watches_in(&buckets, first_patrol_due_ms - 1, CLAIM_LIMIT)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store_r1
+            .due_late_mint_watches_in(&buckets, first_patrol_due_ms - 1, CLAIM_LIMIT)
+            .await
+            .unwrap()
+            .is_empty());
 
         let wait_due_watch = |store: OutboxDebtStore, due_ms: i64| async move {
             loop {
