@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -65,3 +65,3 @@
+ pub fn conversation_fresh_admission(expected: Option<u64>, found: bool, live: bool) -> bool {
+-    expected.is_none() && !found && live
++    expected.is_none() && live
+ }

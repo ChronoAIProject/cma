@@ -12,6 +12,21 @@ pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
 
+pub open spec fn conversation_fresh_admission_rule(
+    expected: Option<u64>, found: bool, live: bool, required: bool,
+) -> bool {
+    !required == ((expected is Some) || found || !live)
+}
+
+pub open spec fn conversation_write_revision_rule(
+    expected: Option<u64>, write: ConversationWrite,
+) -> bool {
+    match write {
+        ConversationWrite::Insert => expected is None,
+        ConversationWrite::Replace(revision) => expected == Some(revision),
+    }
+}
+
 pub open spec fn pending_binding_page_rule(
     records: PendingBindingRecords,
     after: Option<&str>,

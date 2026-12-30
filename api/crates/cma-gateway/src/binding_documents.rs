@@ -1,10 +1,13 @@
 //! Encode binding MongoDB records and check their indexed identity on readback.
+use crate::rules::binding_fence_rules::{
+    conversation_fresh_admission, conversation_write_revision, ConversationWrite,
+};
 use crate::rules::binding_index::{check_index, IndexCheck};
 use cma_kit_mongo::{record_bson, signed};
 use layer2_core::sandbox::{
     binding::{
         store::{binding_has_work, conversation_has_work, conversation_storage_key},
-        BindingConversation, ConversationResetState, ProviderBinding,
+        BindingConversation, BindingConversationState, ConversationResetState, ProviderBinding,
     },
     store::SandboxStoreError,
 };
@@ -69,6 +72,49 @@ pub fn conversation_document(
         "revision": integer(value.revision)?, "pending": conversation_has_work(value),
         "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
     )
+}
+
+/// Select the fresh-admission check for the existing conversation transaction.
+// formal: core — Project the Layer 2 lifecycle state and supplied revision into the admission rule. | rules::binding_fence_rules::conversation_fresh_admission
+pub fn conversation_requires_fresh_admission(
+    expected: Option<u64>,
+    found: bool,
+    state: &BindingConversationState,
+) -> bool {
+    conversation_fresh_admission(
+        expected,
+        found,
+        matches!(
+            state,
+            BindingConversationState::Provisioning | BindingConversationState::Ready
+        ),
+    )
+}
+
+#[derive(Debug)]
+pub enum ConversationSaveDocuments {
+    Insert(Document),
+    Replace {
+        filter: Document,
+        document: Document,
+    },
+}
+
+/// Build the write from the validated conversation and the caller's expected revision.
+// formal: blocked — Encode a conversation insert or revision-fenced replacement. | mongodb::bson::doc! and Layer 2's Serde record encoder | rules::binding_fence_rules::conversation_write_revision proves which write to use and its exact expected revision. The wrapper encodes the retained record and uses the existing signed BSON conversion for the revision fence. | binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+pub fn conversation_save_documents(
+    value: &BindingConversation,
+    expected: Option<u64>,
+    document_schema_version: i64,
+) -> Result<ConversationSaveDocuments, SandboxStoreError> {
+    let document = conversation_document(value, document_schema_version)?;
+    match conversation_write_revision(expected) {
+        ConversationWrite::Insert => Ok(ConversationSaveDocuments::Insert(document)),
+        ConversationWrite::Replace(revision) => Ok(ConversationSaveDocuments::Replace {
+            filter: doc! {"_id": conversation_storage_key(value), "revision": integer(revision)?},
+            document,
+        }),
+    }
 }
 
 // Proof open — Prove the conversation validity and exact BSON identity and pending observations before the verified index rule.

@@ -23,6 +23,32 @@ pub fn check_binding_fence_match(matched: u64) {
     assert((actual == (matched == 1)) && !none && one && !two); // checks binding_fence_match_rule with binding_fence_cases::check_binding_fence_match in binding_documents::binding_fence_requires_one_matched_parent
 }
 
+pub fn check_conversation_fresh_admission(expected: Option<u64>, found: bool, live: bool) {
+    let actual = conversation_fresh_admission(expected, found, live);
+    let fresh = conversation_fresh_admission(None, false, true);
+    let occupied = conversation_fresh_admission(None, true, true);
+    let replacement = conversation_fresh_admission(Some(7), false, true);
+    let inactive = conversation_fresh_admission(None, false, false);
+    assert((actual == (expected is None && !found && live)) && fresh && !occupied && !replacement && !inactive); // checks conversation_fresh_admission_rule with binding_fence_cases::check_conversation_fresh_admission in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+}
+
+pub fn check_conversation_write_revision(expected: Option<u64>) {
+    let actual = conversation_write_revision(expected);
+    let inserted = conversation_write_revision(None);
+    let replaced = conversation_write_revision(Some(7));
+    let top = conversation_write_revision(Some(u64::MAX));
+    let ghost exact = match (expected, actual) {
+        (None, ConversationWrite::Insert) => true,
+        (Some(expected), ConversationWrite::Replace(revision)) => expected == revision,
+        _ => false,
+    };
+    let ghost retains_limits = match (replaced, top) {
+        (ConversationWrite::Replace(7), ConversationWrite::Replace(revision)) => revision == u64::MAX,
+        _ => false,
+    };
+    assert(exact && inserted is Insert && retains_limits); // checks conversation_write_revision_rule with binding_fence_cases::check_conversation_write_revision in binding_documents::binding_conversation_write_pins_admission_and_revision_fence
+}
+
 pub fn check_pending_binding_page(records: PendingBindingRecords, cursor: Option<&str>, limit: u16) {
     let actual = pending_binding_page_inputs(records, cursor, limit);
     let first = pending_binding_page_inputs(PendingBindingRecords::Bindings, None, 1);

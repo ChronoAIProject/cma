@@ -58,6 +58,32 @@ pub fn binding_fence_matched(matched: u64) -> bool {
     matched == 1
 }
 
+// Rule — Apply fresh admission when saving a new conversation in a live state.
+#[cfg_attr(verus_keep_ghost, verus_spec(required =>
+    ensures conversation_fresh_admission_rule(expected, found, live, required),
+))]
+pub fn conversation_fresh_admission(expected: Option<u64>, found: bool, live: bool) -> bool {
+    expected.is_none() && !found && live
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConversationWrite {
+    Insert,
+    Replace(u64),
+}
+
+// Rule — Insert when no revision was supplied. Otherwise fence the replacement by that exact revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(write =>
+    ensures conversation_write_revision_rule(expected, write),
+))]
+pub fn conversation_write_revision(expected: Option<u64>) -> ConversationWrite {
+    match expected {
+        None => ConversationWrite::Insert,
+        Some(revision) => ConversationWrite::Replace(revision),
+    }
+}
+
 // Rule — Capture the first parent, keep equal readbacks and refuse unequal readbacks.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures retain_recovery_authority_rule(*old(retained), observed, matches_prior, *final(retained), result),

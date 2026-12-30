@@ -195,6 +195,67 @@ fn binding_conversation_document_preserves_exact_partition_identity() {
 }
 
 #[test]
+fn binding_conversation_write_pins_admission_and_revision_fence() {
+    use cma_gateway::binding_documents::{
+        conversation_requires_fresh_admission, conversation_save_documents,
+        ConversationSaveDocuments,
+    };
+    use layer2_core::sandbox::binding::BindingConversationState;
+    use mongodb::bson::doc;
+
+    for (state, admitted) in [
+        (BindingConversationState::Provisioning, true),
+        (BindingConversationState::Ready, true),
+        (BindingConversationState::Failed, false),
+        (BindingConversationState::Retiring, false),
+        (BindingConversationState::Retired, false),
+    ] {
+        assert_eq!(
+            conversation_requires_fresh_admission(None, false, &state),
+            admitted
+        );
+        assert!(!conversation_requires_fresh_admission(None, true, &state));
+        assert!(!conversation_requires_fresh_admission(
+            Some(7),
+            false,
+            &state
+        ));
+    }
+
+    let mut parent = binding();
+    parent.state = BindingState::Ready;
+    parent.work = BindingWork::Idle;
+    let next =
+        BindingConversation::new(&parent, "conversation_retained".into(), NOW.into()).unwrap();
+    let ConversationSaveDocuments::Insert(insert) =
+        conversation_save_documents(&next, None, 1).unwrap()
+    else {
+        panic!("an unspecified revision selects insertion");
+    };
+    let key = "binding-one:00000000000000000001:conversation_retained";
+    assert_eq!(insert.get_str("_id").unwrap(), key);
+    assert_eq!(insert.get_i64("revision").unwrap(), 1);
+    let ConversationSaveDocuments::Replace { filter, document } =
+        conversation_save_documents(&next, Some(7), 1).unwrap()
+    else {
+        panic!("a supplied revision selects replacement");
+    };
+    assert_eq!(filter, doc! {"_id": key, "revision": 7_i64});
+    assert_eq!(document, insert);
+    assert!(matches!(
+        conversation_save_documents(&next, Some(i64::MAX as u64 + 1), 1),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
+    ));
+
+    let mut invalid = next;
+    invalid.conversation_id.clear();
+    assert!(matches!(
+        conversation_save_documents(&invalid, Some(u64::MAX), 1),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid binding conversation record"
+    ));
+}
+
+#[test]
 fn binding_documents_validate_provider_and_conversation_identity() {
     let mut provider = binding();
     provider.binding_id = "a".repeat(128);
