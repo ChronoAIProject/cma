@@ -39,3 +39,9 @@ fn ownership_http() {
         assert_eq!(failure.lease_ms, None);
     }
 }
+
+#[test]
+fn default_port_exposes_the_closed_revoke_fault_kind() {
+    use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
+    assert_ne!(RevokeQualificationFault::Stale, RevokeQualificationFault::Invalid);
+}

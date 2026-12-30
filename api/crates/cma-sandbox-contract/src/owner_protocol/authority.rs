@@ -4,7 +4,6 @@ use super::{
 };
 use std::sync::Arc;
 
-#[cfg(feature = "qualification-hooks")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevokeQualificationFault {
     Stale,
@@ -18,7 +17,6 @@ pub trait TransportAuthority: Send + Sync {
     type Receiver: ?Sized + Send + Sync + 'static;
     type Deadline: Send + 'static;
 
-    #[cfg(feature = "qualification-hooks")]
     fn qualification_revoke_fault(&self, _receiver: &str) -> Option<RevokeQualificationFault> {
         None
     }

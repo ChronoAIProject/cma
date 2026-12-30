@@ -37,7 +37,6 @@ use cma_runtime_wire::owner_protocol::TransportOwner;
 mod authority;
 mod evidence;
 mod failure;
-#[cfg(feature = "qualification-hooks")]
 pub use authority::RevokeQualificationFault;
 pub use authority::TransportAuthority;
 pub use evidence::{FirstOwnershipFailure, Negotiation, OwnershipEvidence, OwnershipReceiver};
