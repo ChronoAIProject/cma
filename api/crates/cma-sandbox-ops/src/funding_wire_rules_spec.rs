@@ -34,7 +34,7 @@ pub open spec fn producer_uuid_byte(index: int, byte: u8) -> bool {
 }
 pub open spec fn producer_identity_rule(text: &[u8], result: bool) -> bool {
     result == (text@.len() == 36 && text@[14] == b'4'
-        && forall|i: int| 0 <= i < 36 ==> #[trigger] producer_uuid_byte(i, text@[i]))
+        && forall|i: int| 0 <= i < 36 ==> producer_uuid_byte(i, #[trigger] text@[i]))
 }
 pub open spec fn producer_integer_rule(value: Option<u64>, result: Option<u64>) -> bool {
     if value.is_some() && value.unwrap() <= i64::MAX as u64 { result == value } else { result.is_none() }

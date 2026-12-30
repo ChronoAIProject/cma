@@ -87,7 +87,7 @@ pub fn producer_identity(text: &[u8]) -> bool {
         text.len() == 36,
         0 <= index <= 36,
         text@[14] == b'4',
-        forall|i: int| 0 <= i < index ==> #[trigger] producer_uuid_byte(i, text@[i]),
+        forall|i: int| 0 <= i < index ==> producer_uuid_byte(i, #[trigger] text@[i]),
         decreases 36 - index,
     ))]
     while index < 36 {
