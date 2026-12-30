@@ -14,15 +14,17 @@ use layer2_core::sandbox::{
 use layer2_core::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use super::home::{
-    mark_home_released, original_home_targets, original_native_runtime_id, retirement_home_intent,
-    retirement_home_payload_covers,
+use crate::retirement_rules::{
+    retirement_identity_field, retirement_request_allowed, terminal_work_fence,
+};
+use crate::worker::{
+    credential_rules::credential_revision, lifecycle::reopen_publication::reopen_sequence,
 };
 
 /// The caller must authenticate the request and resolve the actual Sandbox owner.
 /// Reviewed admin and erasure callers still pass the owner of the sealed Sandbox.
 #[derive(Debug)]
-pub(crate) struct RetireRequest<'a> {
+pub struct RetireRequest<'a> {
     pub sandbox_id: &'a SandboxId,
     pub owner: &'a SubjectId,
     pub op_id: &'a str,
@@ -31,7 +33,7 @@ pub(crate) struct RetireRequest<'a> {
 }
 
 #[derive(Debug)]
-pub(crate) struct RetireTarget<'a> {
+pub struct RetireTarget<'a> {
     pub sandbox_id: &'a SandboxId,
     pub owner: &'a SubjectId,
     pub op_id: &'a str,
@@ -42,7 +44,7 @@ pub(crate) struct RetireTarget<'a> {
 /// so the original acceptance can still be replayed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RetirementReceipt {
+pub struct RetirementReceipt {
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub op_id: String,
@@ -51,7 +53,7 @@ pub(crate) struct RetirementReceipt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetirementOutcome {
+pub enum RetirementOutcome {
     Sealed(RetirementReceipt),
     Replayed(RetirementReceipt),
     Retired {
@@ -61,7 +63,8 @@ pub(crate) enum RetirementOutcome {
 }
 
 impl RetirementOutcome {
-    pub(crate) fn receipt(&self) -> &RetirementReceipt {
+    // formal: blocked — Project the same stored receipt from every branch of the native Serde record | retirement::outcomes_keep_the_original_receipt
+    pub fn receipt(&self) -> &RetirementReceipt {
         match self {
             Self::Sealed(receipt) | Self::Replayed(receipt) | Self::Retired { receipt, .. } => {
                 receipt
@@ -71,39 +74,32 @@ impl RetirementOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RetirementPublication {
+pub enum RetirementPublication {
     Pending,
     Retired { purge_after: String },
     StaleFence,
     Superseded,
 }
 
-pub(crate) enum RetireAdmission {
+pub enum RetireAdmission {
     Seal(ActiveOpLease),
     Replay,
 }
 
 impl RetireRequest<'_> {
-    pub(crate) fn admit(
+    // formal: blocked — Validate the request before applying the existing Sandbox admission state machine and lease constructor | retirement::admission_qualifies_every_request_field
+    pub fn admit(
         &self,
         status: SandboxStatus,
         previous: Option<&ActiveOpLease>,
     ) -> Result<RetireAdmission, SandboxStoreError> {
-        if self.now_ms < 0
-            || [
-                self.sandbox_id.as_str(),
-                self.owner.as_str(),
-                self.op_id,
-                self.member,
-            ]
-            .into_iter()
-            .any(|value| {
-                value.is_empty()
-                    || value.len() > 512
-                    || value.trim() != value
-                    || value.chars().any(char::is_control)
-            })
-        {
+        if !retirement_request_allowed(
+            self.now_ms,
+            retirement_identity(self.sandbox_id.as_str()),
+            retirement_identity(self.owner.as_str()),
+            retirement_identity(self.op_id),
+            retirement_identity(self.member),
+        ) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "retirement request identity or time is invalid",
             ));
@@ -126,7 +122,17 @@ impl RetireRequest<'_> {
     }
 }
 
-pub(crate) fn retirement_time(now_ms: i64, elapsed: Duration) -> Result<String, SandboxStoreError> {
+// formal: core — Project the exact UTF-8 length, trimmed equality and Unicode control evidence | retirement_rules::retirement_identity_field
+fn retirement_identity(value: &str) -> bool {
+    retirement_identity_field(
+        value.len(),
+        value.trim() == value,
+        value.chars().any(char::is_control),
+    )
+}
+
+// formal: blocked — Sample no clock; apply the supplied instant and retention via SystemTime and the original formatter | retirement::retirement_time_keeps_the_exact_retention_offset
+pub fn retirement_time(now_ms: i64, elapsed: Duration) -> Result<String, SandboxStoreError> {
     let millis = u64::try_from(now_ms)
         .map_err(|_| SandboxStoreError::InvalidTransaction("retirement time precedes the epoch"))?;
     let instant = UNIX_EPOCH
@@ -140,7 +146,8 @@ pub(crate) fn retirement_time(now_ms: i64, elapsed: Duration) -> Result<String, 
 
 /// Keep the preimage for command ledger settlement. Its active turn must have
 /// a terminal event at a strictly later cursor in the same transaction.
-pub(crate) fn terminal_agent(
+// formal: blocked — Apply legacy Agent transitions and preserve their log order; checked sequence, revision and claim-fence arithmetic use proved rules | retirement::terminal_agent_keeps_sequence_and_fence
+pub fn terminal_agent(
     current: &Agent,
     at: &str,
 ) -> Result<(Agent, Vec<AgentLogEntry>), SandboxStoreError> {
@@ -209,10 +216,7 @@ pub(crate) fn terminal_agent(
         .into_iter()
         .enumerate()
         .map(|(offset, kind)| {
-            let seq = current
-                .conversation
-                .last_seq
-                .checked_add(offset as u64 + 1)
+            let seq = reopen_sequence(current.conversation.last_seq, offset as u64 + 1)
                 .ok_or(SandboxStoreError::SequenceConflict)?;
             Ok(AgentLogEntry {
                 agent_id: current.id.clone(),
@@ -228,68 +232,15 @@ pub(crate) fn terminal_agent(
     next.failure = None;
     next.requested_stop_reason = None;
     let held_fence = next.work.lease.as_ref().map_or(0, |lease| lease.fence);
-    next.work.next_fence = next
-        .work
-        .next_fence
-        .max(held_fence)
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    next.work.next_fence =
+        terminal_work_fence(next.work.next_fence, held_fence).ok_or(SandboxStoreError::Conflict)?;
     next.work.settle(at.into());
     next.hydrate_operation_fence(
-        current
-            .operation_fence()
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?,
+        credential_revision(current.operation_fence()).ok_or(SandboxStoreError::Conflict)?,
     );
     next.conversation.turn_timeout = None;
     next.conversation.queued_messages.clear();
     next.conversation.last_seq = logs.last().ok_or(SandboxStoreError::SequenceConflict)?.seq;
-    next.revision = current
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    next.revision = credential_revision(current.revision).ok_or(SandboxStoreError::Conflict)?;
     Ok((next, logs))
 }
-
-#[cfg(test)]
-pub(crate) fn first_message_retirement_cases(
-    first: layer2_core::sandbox::FirstMessageRecord,
-    dispatch_at: &str,
-) -> [layer2_core::sandbox::FirstMessageRecord; 6] {
-    let mut dispatched = first;
-    dispatched
-        .fence_dispatch_for(10, 3, 5, dispatch_at.into())
-        .unwrap();
-    let mut written = dispatched.clone();
-    written.mark_write_confirmed(dispatch_at.into()).unwrap();
-    let mut executing = written.clone();
-    executing
-        .mark_execution_observed(dispatch_at.into())
-        .unwrap();
-    let mut recovery = written.clone();
-    recovery
-        .require_recovery(
-            FirstMessageFailure::new("test_write", "Write outcome unknown", false, dispatch_at)
-                .unwrap(),
-        )
-        .unwrap();
-    let mut pre_write_retry = dispatched.clone();
-    pre_write_retry.retry_after_pre_write_failure().unwrap();
-    let mut recovered_retry = recovery.clone();
-    let digest = recovered_retry.payload_sha256.clone();
-    recovered_retry
-        .authorize_recovery(&digest, true, dispatch_at.into())
-        .unwrap();
-
-    [
-        dispatched,
-        written,
-        executing,
-        recovery,
-        pre_write_retry,
-        recovered_retry,
-    ]
-}
-
-#[cfg(test)]
-mod tests;

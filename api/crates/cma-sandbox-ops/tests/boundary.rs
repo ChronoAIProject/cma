@@ -663,7 +663,7 @@ mod skill_cases {
     };
     use layer3_adapter::{AgentSkill, AgentSlot};
 
-    fn fixture_agent() -> Agent {
+    pub(super) fn fixture_agent() -> Agent {
         let stamp = "2026-09-05T00:00:00Z";
         Agent {
             id: AgentId("agent".into()),
@@ -1504,3 +1504,6 @@ mod funding_review;
 
 #[path = "boundary/retry_review.rs"]
 mod retry_review;
+
+#[path = "boundary/retirement.rs"]
+mod retirement;
