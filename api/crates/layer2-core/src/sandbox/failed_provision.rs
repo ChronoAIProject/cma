@@ -2,7 +2,7 @@
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{Sandbox, SandboxModelError, SandboxStatus};
 
-pub use super::failed_provision_record::SandboxFailedRuntimeProvision;
+pub use cma_sandbox_domain::failed_provision_record::SandboxFailedRuntimeProvision;
 
 pub(super) trait FailedProvisionValidation {
     fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError>;

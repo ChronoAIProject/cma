@@ -2,13 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::ActiveOpLease;
-use super::{RuntimeBinding, SandboxHomeRecovery, SandboxRuntimeProvisionReservation};
+use cma_types::SubjectId;
+
+use crate::home_recovery_records::SandboxHomeRecovery;
+use crate::lease::ActiveOpLease;
+use crate::runtime_binding::RuntimeBinding;
+use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxFailedRuntimeProvision {
-    pub owner: crate::SubjectId,
+    pub owner: SubjectId,
     pub reservation: SandboxRuntimeProvisionReservation,
     pub operation: ActiveOpLease,
     pub source: RuntimeBinding,

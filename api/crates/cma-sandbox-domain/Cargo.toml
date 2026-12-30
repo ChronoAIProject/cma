@@ -3178,3 +3178,16 @@ items = [
     "home_recovery_records::SandboxRecoveryPause",
     "home_recovery_records::SandboxRecoveryPause::notice",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the previous owner, allocation request, operation lease and Home after a failed provision."
+items = [
+    "failed_provision_record",
+    "failed_provision_record::SandboxFailedRuntimeProvision",
+    "failed_provision_record::SandboxFailedRuntimeProvision::owner",
+    "failed_provision_record::SandboxFailedRuntimeProvision::reservation",
+    "failed_provision_record::SandboxFailedRuntimeProvision::operation",
+    "failed_provision_record::SandboxFailedRuntimeProvision::source",
+    "failed_provision_record::SandboxFailedRuntimeProvision::home",
+]

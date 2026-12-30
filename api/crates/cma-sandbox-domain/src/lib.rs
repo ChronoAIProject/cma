@@ -38,6 +38,7 @@ pub mod credential_records;
 mod error;
 pub mod execution;
 mod execution_phase;
+pub mod failed_provision_record;
 pub mod first_message;
 pub mod first_message_shape;
 pub mod home;
