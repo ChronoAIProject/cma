@@ -755,3 +755,6 @@ mod writer_evidence_record;
 
 #[path = "boundary/settlement_readback.rs"]
 mod settlement_readback;
+
+#[path = "boundary/restart_ready_custody.rs"]
+mod restart_ready_custody;

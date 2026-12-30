@@ -35,6 +35,7 @@ pub mod legacy_sandbox;
 pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_debt_state;
+pub mod restart_ready_custody;
 pub mod retirement_archive;
 pub mod rules;
 pub mod sandbox_colors;

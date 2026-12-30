@@ -211,6 +211,37 @@ items = [
     "CoreStore::terminal_command_readback",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the retained runtime and exact parent snapshot for Agent Restart publication."
+items = [
+    "restart_ready_custody",
+    "restart_ready_custody::restart_ready_parent_guards",
+    "restart_ready_custody::RestartReadyGuards",
+    "restart_ready_custody::RestartReadyGuards::parent",
+    "restart_ready_custody::RestartReadyGuards::checkout",
+    "restart_ready_custody::retained_runtime_binding_matches",
+    "restart_ready_custody::retained_runtime_home_matches",
+    "restart_ready_custody::RestartParents",
+    "restart_ready_custody::RestartParents::sandbox_status",
+    "restart_ready_custody::RestartParents::workspace_status",
+    "restart_ready_custody::RestartParents::worktree_status",
+    "restart_ready_custody::RestartParents::sandbox_revision",
+    "restart_ready_custody::RestartParents::workspace_revision",
+    "restart_ready_custody::RestartParents::worktree_revision",
+    "restart_ready_custody::RestartParents::has_operation",
+    "restart_ready_custody::RestartParents::has_checkpoint",
+    "restart_ready_custody::RestartParents::credential_delivered",
+    "restart_ready_custody::RestartParentRevisions",
+    "restart_ready_custody::RestartParentRevisions::sandbox",
+    "restart_ready_custody::RestartParentRevisions::workspace",
+    "restart_ready_custody::RestartParentRevisions::worktree",
+    "restart_ready_custody::RetainedRuntime",
+    "restart_ready_custody::RetainedRuntime::sandbox",
+    "restart_ready_custody::RetainedRuntime::generation",
+    "restart_ready_custody::RetainedRuntime::boot",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
