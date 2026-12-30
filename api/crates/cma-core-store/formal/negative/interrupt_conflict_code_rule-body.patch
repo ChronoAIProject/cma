@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules.rs
++++ b/src/conversation_interrupt_timing/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn write_conflict(code: Option<i32>) -> bool {
+-    code == Some(112)
++    code == Some(50)
+ }

@@ -43,7 +43,6 @@ mod checkpoint_tests;
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 use cma_core_store::cleanup_admission;
 mod implementation;
-#[path = "../../../cma-core-store/src/conversation_interrupt_timing.rs"]
 mod interrupt_timing;
 pub(super) use implementation::validate_mutation;
 use interrupt_timing::{Stage, Timing};
