@@ -5,8 +5,8 @@ verus! {
     fn target_loss_keeps_the_three_stored_reasons(reason: Reason) {
         let lost = Reason::StopResponseSourceSettled.stop_response_target_loss();
         assert(lost);
-        let retry = Reason::EvidenceRead.stop_response_target_loss();
-        assert(!retry); // checks reconciliation_target_loss_result with reconciliation_reason_client::target_loss_keeps_the_three_stored_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
+        let structural = Reason::InvalidEvidence.stop_response_target_loss();
+        assert(!structural); // checks reconciliation_target_loss_result with reconciliation_reason_client::target_loss_keeps_the_three_stored_reasons in reconciliation_reason::reconciliation_reasons_keep_their_persisted_disposition
 
         let actual = reason.stop_response_target_loss();
         assert(actual == (reason == Reason::StopResponseRuntimeReplaced
