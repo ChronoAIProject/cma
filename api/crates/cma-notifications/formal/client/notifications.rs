@@ -21,8 +21,8 @@ pub fn check_retained_item_audience() {
         Some(Audience::Direct(subject)) => subject@ == "ada"@,
         _ => false,
     };
-    assert(direct_is_ada
-        && broadcast == Some(Audience::Broadcast(40)) && mixed is None && wrong_tag is None); // checks retained_item_audience_result with notifications::check_retained_item_audience in presentation_write_is_bound_to_the_visible_item_and_presenter
+    let ghost exact_broadcast = broadcast == Some(Audience::Broadcast(40));
+    assert(direct_is_ada && exact_broadcast && mixed is None && wrong_tag is None); // checks retained_item_audience_result with notifications::check_retained_item_audience in presentation_write_is_bound_to_the_visible_item_and_presenter
 }
 
 pub fn check_admin_presentation_write() {
