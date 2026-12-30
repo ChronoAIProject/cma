@@ -156,3 +156,78 @@ pub fn prepared_completion(outcome: Result<bool, (bool, bool)>) -> CompletionSch
 pub fn prepared_probe_retry(runtime: bool, unavailable: bool, pending_claim: bool) -> bool {
     unavailable || runtime && pending_claim
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CreateFailure {
+    CustodyLost,
+    Fatal,
+    Retry,
+}
+
+// Rule — Startup exhaustion takes precedence over retryability, and a stale fence always loses custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_failure_rule(stale, exhausted, retryable, result)))]
+pub fn create_failure(stale: bool, exhausted: bool, retryable: bool) -> CreateFailure {
+    if stale {
+        CreateFailure::CustodyLost
+    } else if exhausted || !retryable {
+        CreateFailure::Fatal
+    } else {
+        CreateFailure::Retry
+    }
+}
+
+// Rule — Create retry delay doubles from 250 milliseconds and caps at two seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_retry_millis_rule(attempt, result)))]
+pub fn create_retry_millis(attempt: u32) -> u64 {
+    match attempt {
+        0 => 250,
+        1 => 500,
+        2 => 1_000,
+        _ => 2_000,
+    }
+}
+
+// Rule — Prepared inspection must identify the exact retained Sandbox runtime at running generation one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_observation_rule(handle, observed_sandbox, sandbox, generation, running, result)))]
+pub fn prepared_observation(
+    handle: bool,
+    observed_sandbox: &str,
+    sandbox: &str,
+    generation: u64,
+    running: bool,
+) -> bool {
+    handle && observed_sandbox == sandbox && generation == 1 && running
+}
+
+// Rule — Prepared runtime processes have the original boot, no credential or restore, completed admitted installation and the exact process count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_process_ready_rule(boot_matches, credential_ready, restore_pending, installed, installation_ready, processes, expected, result)))]
+pub fn prepared_process_ready(
+    boot_matches: bool,
+    credential_ready: bool,
+    restore_pending: bool,
+    installed: bool,
+    installation_ready: bool,
+    processes: usize,
+    expected: usize,
+) -> bool {
+    boot_matches
+        && !credential_ready
+        && !restore_pending
+        && (!installed || installation_ready)
+        && processes == expected
+}
+
+// Rule — The ordinary prepared environment is empty; Machine has exactly the original marker and a pinned runtime image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_environment_rule(count, first, image, result)))]
+pub fn prepared_environment(count: usize, first: Option<(&str, &str)>, image: bool) -> bool {
+    if count == 0 {
+        return true;
+    }
+    count == 1
+        && image
+        && match first {
+            Some((name, value)) => name == "CMA_MACHINE_INCLUDED" && value == "1",
+            None => false,
+        }
+}

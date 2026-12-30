@@ -33,4 +33,27 @@ pub open spec fn prepared_completion_rule(outcome: Result<bool, (bool, bool)>, r
 pub open spec fn prepared_probe_retry_rule(runtime: bool, unavailable: bool, pending_claim: bool, result: bool) -> bool {
     result == (unavailable || (runtime && pending_claim))
 }
+pub open spec fn create_failure_rule(stale: bool, exhausted: bool, retryable: bool, result: CreateFailure) -> bool {
+    match result {
+        CreateFailure::CustodyLost => stale,
+        CreateFailure::Fatal => !stale && (exhausted || !retryable),
+        CreateFailure::Retry => !stale && !exhausted && retryable,
+    }
+}
+pub open spec fn create_retry_millis_rule(attempt: u32, result: u64) -> bool {
+    if attempt == 0 { result == 250 }
+    else if attempt == 1 { result == 500 }
+    else if attempt == 2 { result == 1_000 }
+    else { result == 2_000 }
+}
+pub open spec fn prepared_observation_rule(handle: bool, observed_sandbox: &str, sandbox: &str, generation: u64, running: bool, result: bool) -> bool {
+    result == (handle && observed_sandbox@ == sandbox@ && generation == 1 && running)
+}
+pub open spec fn prepared_process_ready_rule(boot_matches: bool, credential_ready: bool, restore_pending: bool, installed: bool, installation_ready: bool, processes: usize, expected: usize, result: bool) -> bool {
+    result == (boot_matches && !credential_ready && !restore_pending && (!installed || installation_ready) && processes == expected)
+}
+pub open spec fn prepared_environment_rule(count: usize, first: Option<(&str, &str)>, image: bool, result: bool) -> bool {
+    result == (count == 0 || (count == 1 && image && first.is_some()
+        && first.unwrap().0@ == "CMA_MACHINE_INCLUDED"@ && first.unwrap().1@ == "1"@))
+}
 }

@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -50,1 +50,1 @@
+-    result == (handle && observed_sandbox@ == sandbox@ && generation == 1 && running)
++    result == (handle && observed_sandbox@ == sandbox@ && generation == 1 && running) || (result && handle && observed_sandbox@ == sandbox@ && generation == 2 && running)

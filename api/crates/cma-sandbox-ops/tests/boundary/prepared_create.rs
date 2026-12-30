@@ -194,3 +194,68 @@ fn prepared_probe_retry_rule() {
     assert!(!prepared_probe_retry(false, false, true));
     assert!(!prepared_probe_retry(true, false, false));
 }
+
+#[test]
+fn create_failure_rule() {
+    use CreateFailure::*;
+    assert_eq!(create_failure(true, true, true), CustodyLost);
+    assert_eq!(create_failure(false, true, true), Fatal);
+    assert_eq!(create_failure(false, false, false), Fatal);
+    assert_eq!(create_failure(false, false, true), Retry);
+}
+
+#[test]
+fn create_retry_millis_rule() {
+    for (attempt, delay) in [
+        (0, 250),
+        (1, 500),
+        (2, 1_000),
+        (3, 2_000),
+        (u32::MAX, 2_000),
+    ] {
+        assert_eq!(create_retry_millis(attempt), delay);
+    }
+}
+
+#[test]
+fn prepared_observation_rule() {
+    assert!(prepared_observation(true, "s", "s", 1, true));
+    assert!(!prepared_observation(true, "s", "s", 2, true));
+    assert!(!prepared_observation(true, "s", "other", 1, true));
+    assert!(!prepared_observation(true, "s", "s", 1, false));
+    assert!(!prepared_observation(false, "s", "s", 1, true));
+}
+
+#[test]
+fn prepared_process_ready_rule() {
+    assert!(prepared_process_ready(true, false, false, true, true, 1, 1));
+    assert!(prepared_process_ready(
+        true, false, false, false, false, 0, 0
+    ));
+    assert!(!prepared_process_ready(
+        false, false, false, true, true, 1, 1
+    ));
+    assert!(!prepared_process_ready(true, true, false, true, true, 1, 1));
+    assert!(!prepared_process_ready(true, false, true, true, true, 1, 1));
+    assert!(!prepared_process_ready(
+        true, false, false, true, false, 1, 1
+    ));
+    assert!(!prepared_process_ready(
+        true, false, false, true, true, 1, 2
+    ));
+}
+
+#[test]
+fn prepared_environment_rule() {
+    let marker = Some(("CMA_MACHINE_INCLUDED", "1"));
+    assert!(prepared_environment(0, None, false));
+    assert!(prepared_environment(1, marker, true));
+    assert!(!prepared_environment(1, marker, false));
+    assert!(!prepared_environment(2, marker, true));
+    assert!(!prepared_environment(
+        1,
+        Some(("CMA_MACHINE_INCLUDED", "0")),
+        true
+    ));
+    assert!(!prepared_environment(1, Some(("OTHER", "1")), true));
+}

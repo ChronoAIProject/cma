@@ -107,4 +107,46 @@ pub fn check_prepared_probe_retry_rule(runtime: bool, unavailable: bool, pending
     let result = prepared_probe_retry(false, false, true);
     assert(!result); // checks prepared_probe_retry_rule with check_prepared_probe_retry_rule in prepared_create::prepared_probe_retry_rule
 }
+pub fn check_create_failure_rule(stale: bool, exhausted: bool, retryable: bool) {
+    let result = create_failure(stale, exhausted, retryable);
+    assert(result is Retry ==> !stale && !exhausted && retryable);
+    let result = create_failure(false, false, true);
+    assert(result is Retry);
+    let result = create_failure(false, true, true);
+    assert(result is Fatal); // checks create_failure_rule with check_create_failure_rule in prepared_create::create_failure_rule
+    let result = create_failure(true, true, true);
+    assert(result is CustodyLost);
+}
+pub fn check_create_retry_millis_rule(attempt: u32) {
+    let result = create_retry_millis(attempt);
+    assert(250 <= result <= 2_000);
+    let result = create_retry_millis(2);
+    assert(result == 1_000);
+    let result = create_retry_millis(u32::MAX);
+    assert(result == 2_000); // checks create_retry_millis_rule with check_create_retry_millis_rule in prepared_create::create_retry_millis_rule
+}
+pub fn check_prepared_observation_rule(handle: bool, observed: &str, sandbox: &str, generation: u64, running: bool) {
+    let result = prepared_observation(handle, observed, sandbox, generation, running);
+    assert(result ==> handle && generation == 1 && observed@ == sandbox@ && running);
+    let result = prepared_observation(true, "s", "s", 1, true);
+    assert(result);
+    let result = prepared_observation(true, "s", "s", 2, true);
+    assert(!result); // checks prepared_observation_rule with check_prepared_observation_rule in prepared_create::prepared_observation_rule
+}
+pub fn check_prepared_process_ready_rule(credential: bool, installed: bool, installation_ready: bool, observed: usize, expected: usize) {
+    let result = prepared_process_ready(true, credential, false, installed, installation_ready, observed, expected);
+    assert(result ==> !credential && (!installed || installation_ready) && observed == expected);
+    let result = prepared_process_ready(true, false, false, true, true, 1, 1);
+    assert(result);
+    let result = prepared_process_ready(true, true, false, true, true, 1, 1);
+    assert(!result); // checks prepared_process_ready_rule with check_prepared_process_ready_rule in prepared_create::prepared_process_ready_rule
+}
+pub fn check_prepared_environment_rule(count: usize, first: Option<(&str, &str)>, image: bool) {
+    let result = prepared_environment(count, first, image);
+    assert(result && count > 0 ==> count == 1 && image && first.is_some());
+    let result = prepared_environment(1, Some(("CMA_MACHINE_INCLUDED", "1")), true);
+    assert(result);
+    let result = prepared_environment(1, Some(("CMA_MACHINE_INCLUDED", "1")), false);
+    assert(!result); // checks prepared_environment_rule with check_prepared_environment_rule in prepared_create::prepared_environment_rule
+}
 }
