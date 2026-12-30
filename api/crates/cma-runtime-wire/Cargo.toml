@@ -1929,7 +1929,7 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-access", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-access", "cma-conversation-domain", "cma-operation-runner", "cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

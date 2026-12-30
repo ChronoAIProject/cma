@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_browser_control;
 mod agent_log_publication;
 mod agent_reply_preview;
 pub mod checkpoint;

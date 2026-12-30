@@ -22,7 +22,7 @@ pub mod agent_access_catalog;
 pub mod agent_access_tool;
 pub mod agent_artifacts;
 pub mod agent_attachments;
-pub mod agent_browser_control;
+pub use cma_conversation_domain::agent_browser_control;
 pub mod agent_capacity_recovery;
 mod agent_context;
 pub mod agent_environment;

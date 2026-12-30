@@ -317,7 +317,7 @@ name = "cma-conversation-domain"
 manifest = "api/crates/cma-conversation-domain/Cargo.toml"
 service = "agent-manager"
 layer = "conversation-domain"
-allow = ["cma-sandbox-domain", "cma-types"]
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
 leaf = true
 
 [[packages]]

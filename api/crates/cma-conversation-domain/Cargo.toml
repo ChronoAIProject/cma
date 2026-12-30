@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cma-runtime-wire = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 serde = { workspace = true }
@@ -30,6 +31,33 @@ draft = false
 check = "exports"
 text = "Decide whether the observed owner or share authority permits an attachment upload."
 items = ["allows_attachment_upload", "is_attachment_write_link"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the selected browser control request and the flattened browser control view."
+items = [
+    "agent_browser_control",
+    "agent_browser_control::BrowserControlAudit",
+    "agent_browser_control::BrowserControlCommand",
+    "agent_browser_control::BrowserControlSelection",
+    "agent_browser_control::BrowserControlSelection::client_id",
+    "agent_browser_control::BrowserControlSelection::client_key",
+    "agent_browser_control::BrowserControlSelection::command",
+    "agent_browser_control::BrowserControlSelection::context_id",
+    "agent_browser_control::BrowserControlSelection::expected_revision",
+    "agent_browser_control::BrowserControlSelection::input",
+    "agent_browser_control::BrowserControlSelection::lease_token",
+    "agent_browser_control::BrowserControlSelection::operation_id",
+    "agent_browser_control::BrowserControlSelection::runtime_incarnation",
+    "agent_browser_control::BrowserControlState",
+    "agent_browser_control::BrowserControlStatus",
+    "agent_browser_control::BrowserControlView",
+    "agent_browser_control::BrowserControlView::agent_id",
+    "agent_browser_control::BrowserControlView::context_id",
+    "agent_browser_control::BrowserControlView::control",
+    "agent_browser_control::BrowserControlView::runtime_incarnation",
+    "agent_browser_control::BrowserInput",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
