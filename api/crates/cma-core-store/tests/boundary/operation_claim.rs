@@ -213,3 +213,133 @@ fn incumbent_renewal_checks_live_expiry_and_the_executing_deadline() {
     lease.lease_until_ms = i64::MAX;
     assert_eq!(incumbent_renewal_plan(&lease, i64::MAX - 4_999), Mismatch);
 }
+
+#[test]
+fn incumbent_renewal_readback_requires_the_written_expiry_and_exact_claim() {
+    use cma_core_store::sandbox_storage::operation_claim::incumbent_renewal_readback_matches;
+    use cma_operation_runner::receiver::{
+        ReceiverClaim, ReceiverIdentity, ReceiverQuiescence, ReceiverResource,
+    };
+
+    let prior = ActiveOpLease::successor(
+        None,
+        "op-1".into(),
+        MajorOpKind::ReviveSandbox,
+        "worker".into(),
+        100,
+    )
+    .unwrap();
+    let exact = prior.renew(200).unwrap();
+    let later = prior.renew(201).unwrap();
+    let bound = ReceiverClaim {
+        sandbox: "sbx-a",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime-a",
+            boot: "boot-a",
+            home: "home-a",
+        }),
+        lease: &prior,
+        epoch: 41,
+        generation: 3,
+        attempt: 8,
+    };
+    let observed = ReceiverClaim {
+        lease: &exact,
+        ..bound
+    };
+    assert!(incumbent_renewal_readback_matches(bound, observed, 5_200));
+    assert!(incumbent_renewal_readback_matches(
+        bound,
+        ReceiverClaim {
+            lease: &later,
+            ..bound
+        },
+        5_200,
+    ));
+    for rejected in [
+        bound,
+        ReceiverClaim {
+            sandbox: "sbx-b",
+            ..observed
+        },
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("ws-a"),
+            ..observed
+        },
+        ReceiverClaim {
+            epoch: 42,
+            ..observed
+        },
+        ReceiverClaim {
+            attempt: 9,
+            ..observed
+        },
+        ReceiverClaim {
+            generation: 4,
+            ..observed
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+                runtime: "runtime-a",
+                boot: "boot-b",
+                home: "home-a",
+            }),
+            ..observed
+        },
+    ] {
+        assert!(!incumbent_renewal_readback_matches(bound, rejected, 5_200));
+    }
+    let mut wrong_lease = exact.clone();
+    wrong_lease.op_fence += 1;
+    assert!(!incumbent_renewal_readback_matches(
+        bound,
+        ReceiverClaim {
+            lease: &wrong_lease,
+            ..observed
+        },
+        5_200,
+    ));
+    wrong_lease.op_fence -= 1;
+    wrong_lease.deadline_at_ms += 1;
+    assert!(!incumbent_renewal_readback_matches(
+        bound,
+        ReceiverClaim {
+            lease: &wrong_lease,
+            ..observed
+        },
+        5_200,
+    ));
+}
+
+#[test]
+fn displaced_lease_release_preserves_the_ordered_predecessor_phases() {
+    use cma_core_store::sandbox_storage::operation_claim::displaced_lease_release_phases;
+    use cma_operation_runner::receiver::ReceiverResource::{Agent, Sandbox, Workspace};
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "op-1".into(),
+        MajorOpKind::ReviveSandbox,
+        "worker".into(),
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        displaced_lease_release_phases(Sandbox, &lease),
+        Some(&["executing", "fencing_rollback"][..])
+    );
+    assert_eq!(displaced_lease_release_phases(Agent("agent"), &lease), None);
+    assert_eq!(
+        displaced_lease_release_phases(Workspace("workspace"), &lease),
+        None
+    );
+
+    lease.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        displaced_lease_release_phases(Sandbox, &lease),
+        Some(&["fencing_rollback"][..])
+    );
+    lease.owner_member.clear();
+    assert_eq!(displaced_lease_release_phases(Sandbox, &lease), None);
+}

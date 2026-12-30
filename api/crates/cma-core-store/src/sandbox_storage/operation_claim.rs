@@ -1,5 +1,6 @@
 //! Eligibility and read predicates for acquiring an existing numbered Sandbox operation.
 
+use cma_operation_runner::receiver::{receiver_operation_renews, ReceiverClaim, ReceiverResource};
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 
@@ -223,5 +224,36 @@ pub fn incumbent_renewal_plan(incumbent: &ActiveOpLease, now: i64) -> IncumbentR
         IncumbentRenewal::AtDeadline
     } else {
         IncumbentRenewal::Extend(expiry)
+    }
+}
+
+/// Confirm the exact held operation at or beyond the expiry requested by the write.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    ensures incumbent_renewal_readback_rule(incumbent, observed, written_until, confirmed)
+))]
+pub fn incumbent_renewal_readback_matches(
+    incumbent: ReceiverClaim<'_>,
+    observed: ReceiverClaim<'_>,
+    written_until: i64,
+) -> bool {
+    receiver_operation_renews(observed, incumbent)
+        && observed.lease.observe().until_ms >= written_until
+}
+
+/// Choose the stored phases in which a displaced Sandbox lease may be expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(phases =>
+    ensures displaced_lease_release_rule(resource, lease, phases)
+))]
+pub fn displaced_lease_release_phases(
+    resource: ReceiverResource<'_>,
+    lease: &ActiveOpLease,
+) -> Option<&'static [&'static str]> {
+    let held = lease.observe();
+    if !matches!(resource, ReceiverResource::Sandbox) || held.owner.is_empty() {
+        return None;
+    }
+    match held.phase {
+        OpExecPhase::Executing => Some(&["executing", "fencing_rollback"]),
+        OpExecPhase::FencingRollback => Some(&["fencing_rollback"]),
     }
 }

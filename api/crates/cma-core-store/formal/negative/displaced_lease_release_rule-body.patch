@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -255,3 +255,3 @@
+     match held.phase {
+-        OpExecPhase::Executing => Some(&["executing", "fencing_rollback"]),
++        OpExecPhase::Executing => Some(&["fencing_rollback", "executing"]),
+         OpExecPhase::FencingRollback => Some(&["fencing_rollback"]),

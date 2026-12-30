@@ -1,7 +1,12 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, incumbent_renewal_plan,
-    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimEpoch,
-    ClaimLeaseRead, ClaimPolicy, ClaimSuccessor, IncumbentRenewal, LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, displaced_lease_release_phases,
+    incumbent_renewal_plan, incumbent_renewal_readback_matches, operation_claim_admission,
+    operation_claim_read, operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    ClaimSuccessor, IncumbentRenewal, LostIssuance,
+};
+use cma_operation_runner::receiver::{
+    receiver_quiescence_frame, receiver_resource_frame, ReceiverClaim, ReceiverIdentity,
+    ReceiverQuiescence, ReceiverResource,
 };
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::OpExecPhase;
@@ -147,5 +152,75 @@ verus! {
             && uncapped == IncumbentRenewal::Extend(5_300)
             && equal is AtDeadline && expired is Mismatch;
         assert(exact); // checks incumbent_renewal_plan_rule with operation_claim_client::linked_incumbent_renewal_plan in operation_claim::incumbent_renewal_checks_live_expiry_and_the_executing_deadline
+    }
+
+    pub fn linked_incumbent_renewal_readback(
+        incumbent: ReceiverClaim<'_>, observed: ReceiverClaim<'_>, written_until: i64,
+        before: &ActiveOpLease, after: &ActiveOpLease,
+    )
+        requires
+            lease_facts(before).5 == 100,
+            lease_facts(after).5 == 150,
+            (lease_facts(before).0, lease_facts(before).1, lease_facts(before).2,
+                lease_facts(before).3, lease_facts(before).4,
+                lease_facts(before).6, lease_facts(before).7)
+              == (lease_facts(after).0, lease_facts(after).1, lease_facts(after).2,
+                lease_facts(after).3, lease_facts(after).4,
+                lease_facts(after).6, lease_facts(after).7),
+    {
+        let actual = incumbent_renewal_readback_matches(incumbent, observed, written_until);
+        let target = ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime-a", boot: "boot-a", home: "home-a",
+        });
+        let initial = ReceiverClaim {
+            sandbox: "sbx-a", resource: ReceiverResource::Sandbox, target,
+            lease: before, epoch: 12, generation: 40, attempt: 2,
+        };
+        let renewed = ReceiverClaim { lease: after, ..initial };
+        let ok = incumbent_renewal_readback_matches(initial, renewed, 150);
+        let short = incumbent_renewal_readback_matches(initial, renewed, 151);
+        let stale = incumbent_renewal_readback_matches(initial,
+            ReceiverClaim { epoch: 13, ..renewed }, 150);
+        proof {
+            reveal_strlit("sbx-a");
+            reveal_strlit("runtime-a");
+            reveal_strlit("boot-a");
+            reveal_strlit("home-a");
+        }
+        let ghost old = lease_facts(incumbent.lease);
+        let ghost new = lease_facts(observed.lease);
+        let ghost same = incumbent.sandbox@ == observed.sandbox@
+            && incumbent.epoch == observed.epoch
+            && incumbent.generation == observed.generation
+            && incumbent.attempt == observed.attempt
+            && receiver_resource_frame(incumbent.resource) == receiver_resource_frame(observed.resource)
+            && receiver_quiescence_frame(incumbent.target) == receiver_quiescence_frame(observed.target)
+            && (old.0, old.1, old.2, old.3, old.4, old.6, old.7)
+                == (new.0, new.1, new.2, new.3, new.4, new.6, new.7);
+        let ghost exact = actual == (same && new.5 >= old.5 && new.5 >= written_until);
+        assert(exact && ok && !short && !stale); // checks incumbent_renewal_readback_rule with operation_claim_client::linked_incumbent_renewal_readback in operation_claim::incumbent_renewal_readback_requires_the_written_expiry_and_exact_claim
+    }
+
+    pub fn linked_displaced_lease_release(
+        resource: ReceiverResource<'_>, lease: &ActiveOpLease,
+        executing: &ActiveOpLease, rollback: &ActiveOpLease,
+    )
+        requires
+            lease_facts(executing).4.len() > 0,
+            lease_facts(executing).7 is Executing,
+            lease_facts(rollback).4.len() > 0,
+            lease_facts(rollback).7 is FencingRollback,
+    {
+        let result = displaced_lease_release_phases(resource, lease);
+        let during = displaced_lease_release_phases(ReceiverResource::Sandbox, executing);
+        let after = displaced_lease_release_phases(ReceiverResource::Sandbox, rollback);
+        let wrong = displaced_lease_release_phases(ReceiverResource::Workspace("ws-a"), executing);
+        let ghost current = lease_facts(lease);
+        let ghost exact = (result is Some) == (resource is Sandbox && current.4.len() > 0);
+        let ghost executing_order = during matches Some(phases)
+            && phases@.len() == 2 && phases@[0]@ == "executing"@ && phases@[1]@ == "fencing_rollback"@;
+        let ghost rollback_only = after matches Some(phases)
+            && phases@.len() == 1 && phases@[0]@ == "fencing_rollback"@;
+        assert(exact && executing_order && rollback_only && wrong is None); // checks displaced_lease_release_rule with operation_claim_client::linked_displaced_lease_release in operation_claim::displaced_lease_release_preserves_the_ordered_predecessor_phases
     }
 }

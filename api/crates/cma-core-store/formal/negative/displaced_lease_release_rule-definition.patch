@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -96,3 +96,2 @@
+         &&& (accepted ==> phases is Some)
+-        &&& (phases is Some ==> accepted)
+         &&& phases matches Some(list) ==> {

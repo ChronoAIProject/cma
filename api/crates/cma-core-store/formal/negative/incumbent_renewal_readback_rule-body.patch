@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -239,3 +239,3 @@
+     receiver_operation_renews(observed, incumbent)
+-        && observed.lease.observe().until_ms >= written_until
++        && observed.lease.observe().until_ms > written_until
+ }

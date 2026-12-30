@@ -80,4 +80,30 @@ verus! {
         &&& (result is Extend) <==> live && cap > lease.5 as int
         &&& result matches IncumbentRenewal::Extend(expiry) ==> expiry as int == cap
     }
+
+    pub open spec fn incumbent_renewal_readback_rule(
+        incumbent: ReceiverClaim<'_>, observed: ReceiverClaim<'_>, written_until: i64, confirmed: bool,
+    ) -> bool {
+        confirmed <==> cma_operation_runner::receiver::revive_operation_renewal_result(observed, incumbent, true)
+            && cma_sandbox_domain::lease::lease_facts(observed.lease).5 >= written_until
+    }
+
+    pub open spec fn displaced_lease_release_rule(
+        resource: ReceiverResource<'_>, lease: &ActiveOpLease, phases: Option<&[&str]>,
+    ) -> bool {
+        let held = cma_sandbox_domain::lease::lease_facts(lease);
+        let accepted = resource is Sandbox && held.4.len() > 0;
+        &&& (accepted ==> phases is Some)
+        &&& (phases is Some ==> accepted)
+        &&& phases matches Some(list) ==> {
+            if held.7 is Executing {
+                &&& list@.len() == 2
+                &&& list@[0]@ == "executing"@
+                &&& list@[1]@ == "fencing_rollback"@
+            } else {
+                &&& list@.len() == 1
+                &&& list@[0]@ == "fencing_rollback"@
+            }
+        }
+    }
 }

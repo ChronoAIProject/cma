@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -86,3 +86,3 @@
+     ) -> bool {
+-        confirmed <==> cma_operation_runner::receiver::revive_operation_renewal_result(observed, incumbent, true)
++        confirmed ==> cma_operation_runner::receiver::revive_operation_renewal_result(observed, incumbent, true)
+             && cma_sandbox_domain::lease::lease_facts(observed.lease).5 >= written_until

@@ -1,15 +1,14 @@
 use super::*;
-use crate::sandbox::worker::fenced_timeout::{
-    Confirmed, OperationContext, OperationResource, RollbackCause,
-};
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, incumbent_renewal_plan,
-    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
-    ClaimEpoch, ClaimLeaseRead, ClaimPolicy, IncumbentRenewal,
+    admits_lost_create_issuance, advance_operation_claim, displaced_lease_release_phases,
+    incumbent_renewal_plan, incumbent_renewal_readback_matches, operation_claim_admission,
+    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
+    ClaimPolicy, IncumbentRenewal,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::{self, Bson, Document};
@@ -143,9 +142,11 @@ impl MongoSandboxPhases<'_> {
         else {
             return Ok(OwnedLeaseRenewal::Mismatch);
         };
-        let mut expected = ctx.clone();
-        expected.lease.lease_until_ms = readback.lease.lease_until_ms;
-        if readback != expected || readback.lease.lease_until_ms < expiry {
+        if !incumbent_renewal_readback_matches(
+            ctx.receiver_claim(),
+            readback.receiver_claim(),
+            expiry,
+        ) {
             return Ok(OwnedLeaseRenewal::Mismatch);
         }
         Ok(OwnedLeaseRenewal::Renewed(Box::new(readback)))
@@ -158,17 +159,14 @@ impl MongoSandboxPhases<'_> {
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        if !matches!(&ctx.resource, OperationResource::Sandbox) || ctx.lease.owner_member.is_empty()
-        {
+        let Some(phases) =
+            displaced_lease_release_phases(ctx.receiver_claim().resource, &ctx.lease)
+        else {
             return Ok(false);
-        }
+        };
         let fence = signed(ctx.lease.op_fence, "op_fence").map_err(SandboxStoreError::Corrupt)?;
         let op_kind = bson::serialize_to_bson(&ctx.lease.op_kind)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let phases = match ctx.lease.phase {
-            OpExecPhase::Executing => vec!["executing", "fencing_rollback"],
-            OpExecPhase::FencingRollback => vec!["fencing_rollback"],
-        };
         let filter = doc! {
             "_id": ctx.sandbox_id.as_str(),
             "shard_id": i32::from(layer2_core::sandbox_shard_id(ctx.sandbox_id.as_str())),
@@ -178,7 +176,7 @@ impl MongoSandboxPhases<'_> {
             "op_lease.op_fence": fence,
             "op_lease.owner_member": &ctx.lease.owner_member,
             "op_lease.deadline_at_ms": ctx.lease.deadline_at_ms,
-            "op_lease.phase": { "$in": phases },
+            "op_lease.phase": { "$in": phases.to_vec() },
             "$expr": { "$and": [
                 { "$in": [{ "$type": "$op_lease.lease_until_ms" }, ["int", "long"]] },
                 { "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }] },
