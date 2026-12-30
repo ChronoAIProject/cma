@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/validation_rules.rs
++++ b/src/sandbox/channel_usage/validation_rules.rs
+@@ -28,7 +28,7 @@
+         return false;
+     }
+     match reference.previous {
+-        None => reference.generation == 1,
++        None => true,
+         Some(previous) => {
+             reference.generation > 1
+                 && previous != reference.binding

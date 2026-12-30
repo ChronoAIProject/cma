@@ -13,11 +13,14 @@ mod ownership_rules;
 mod read_rules;
 mod service;
 mod transition;
+mod validation_rules;
 pub use detachment::plan_retained_channel_detachment;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/read_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/validation_exports_spec.rs");
 pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 
@@ -46,17 +49,7 @@ impl ChannelBindingReference {
     }
 
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !opaque(&self.binding_id)
-            || !opaque(&self.bridge_id)
-            || !opaque(&self.partition_id)
-            || self.generation == 0
-            || self.generation > i64::MAX as u64
-            || self
-                .previous_binding_id
-                .as_ref()
-                .is_some_and(|id| !opaque(id) || id == &self.binding_id)
-            || (self.generation == 1) != self.previous_binding_id.is_none()
-        {
+        if !validation_rules::retained_channel_reference(self.identity()) {
             return Err(invalid());
         }
         Ok(())
@@ -354,13 +347,6 @@ fn valid_actor(actor: &ResourceActor) -> bool {
 }
 fn bounded(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
-fn opaque(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-.:".contains(&c))
 }
 fn ordered(first: &str, last: &str) -> bool {
     match (

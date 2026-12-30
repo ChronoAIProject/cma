@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/validation_rules.rs
++++ b/src/sandbox/channel_usage/validation_rules.rs
+@@ -10,7 +10,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_channel_identifier_rule(value, result)))]
+ pub fn retained_channel_identifier(value: &str) -> bool {
+     let bytes = value.as_bytes();
+-    (1..=128).contains(&bytes.len())
++    (1..=129).contains(&bytes.len())
+         && bytes.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == retained_channel_id_byte(*byte)))]
+             |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-' | b'.' | b':'),

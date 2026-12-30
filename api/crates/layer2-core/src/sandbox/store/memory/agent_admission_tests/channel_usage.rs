@@ -290,6 +290,37 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
     assert_eq!(store.lock().channel_usage_events.len(), 1);
 }
 
+#[test]
+fn channel_reference_validation_preserves_the_exact_wire_bounds() {
+    let mut first = reference("Az0_-.:", 1, None);
+    first.bridge_id = "a".repeat(128);
+    assert!(first.validate().is_ok());
+    let last = reference("last", i64::MAX as u64, Some("old"));
+    assert!(last.validate().is_ok());
+
+    let mut too_long = first.clone();
+    too_long.bridge_id.push('a');
+    let mut multibyte = first.clone();
+    multibyte.partition_id = "café".into();
+    for invalid in [
+        too_long,
+        multibyte,
+        reference("other", 0, None),
+        reference("other", i64::MAX as u64 + 1, Some("old")),
+        reference("other", 1, Some("old")),
+        reference("other", 2, None),
+        reference("other", 2, Some("other")),
+        reference("other", 2, Some("bad/path")),
+    ] {
+        assert!(matches!(
+            invalid.validate(),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    }
+}
+
 #[tokio::test]
 async fn channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_partial_facts() {
     let store = ready_store(3).await;
