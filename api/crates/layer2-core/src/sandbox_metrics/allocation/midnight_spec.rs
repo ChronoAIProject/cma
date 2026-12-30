@@ -110,4 +110,17 @@ pub(crate) open spec fn finalized_evidence(before: Continuity, after: Continuity
     &&& appended_span(before.at_start, before.observed, None, after.with_start)
 }
 
+pub(crate) open spec fn merged_slice(
+    before: Continuity, right: Continuity, left_complete: bool, right_complete: bool,
+    after: Continuity, decision: CoverageDecision,
+) -> bool {
+    let continuous = before.to == right.from && right.boundary == right.from && !after.observed.broken;
+    &&& joined_continuity(before, right, after, continuous)
+    &&& decision.keep_tail == match right.tail_revision {
+        Some(revision) => tail_anchor_rule(after.observed.last, revision, true),
+        None => true,
+    }
+    &&& decision.complete == (left_complete && right_complete && continuous && decision.keep_tail)
+}
+
 } // verus!

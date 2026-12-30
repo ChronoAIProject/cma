@@ -133,3 +133,24 @@ pub fn check_finalized_evidence() {
 }
 
 } // verus!
+
+verus! {
+
+pub fn check_merged_slice() {
+    let five = RevisionEdge { revision: 5, start: 40, end: 100 };
+    let span = RevisionSpan { first: Some(five), last: Some(five), broken: false };
+    let empty = RevisionSpan { first: None, last: None, broken: false };
+    let left = Continuity { boundary: 40, from: 40, to: 100,
+        observed: span, with_start: span, at_start: empty, tail_revision: None };
+    let right = Continuity { boundary: 100, from: 100, to: 160,
+        observed: empty, with_start: empty, at_start: empty, tail_revision: Some(5) };
+    let mut exact = left;
+    let admitted = exact.merge_slice(right, true, true);
+    let mut incomplete = left;
+    let unknown = incomplete.merge_slice(right, true, false);
+    let mut outdated = left;
+    let stale = outdated.merge_slice(Continuity { tail_revision: Some(8), ..right }, true, true);
+    assert(admitted.complete && admitted.keep_tail && !unknown.complete && unknown.keep_tail && !stale.complete && !stale.keep_tail); // checks merged_slice as allocation_midnight_merge with check_merged_slice in sandbox_metrics::allocation::tests::midnight_split_cannot_use_an_empty_slice_to_bypass_the_tail_revision
+}
+
+} // verus!

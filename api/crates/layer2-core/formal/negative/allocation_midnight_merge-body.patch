@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight.rs
++++ b/src/sandbox_metrics/allocation/midnight.rs
+@@ -123,7 +123,7 @@
+             None => true,
+         };
+         CoverageDecision {
+-            complete: left_complete && right_complete && continuous && keep_tail,
++            complete: left_complete && continuous && keep_tail,
+             keep_tail,
+         }
+     }

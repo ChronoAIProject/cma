@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 mod midnight;
 mod revision_chain;
 pub use midnight::Continuity;
-use midnight::{tail_anchored, RevisionEdge};
+use midnight::RevisionEdge;
 #[cfg(test)]
 mod tests;
 use revision_chain::RevisionChain;
@@ -146,11 +146,9 @@ impl Projection {
     ) {
         match (continuity.as_mut(), self.continuity) {
             (Some(left), Some(right)) => {
-                period.complete &= left.join(right);
-                if right
-                    .tail_revision
-                    .is_some_and(|revision| !tail_anchored(left.observed.last, revision))
-                {
+                let decision = left.merge_slice(right, period.complete, self.period.complete);
+                period.complete = decision.complete;
+                if !decision.keep_tail {
                     self.withhold_tail(right.to);
                 }
             }

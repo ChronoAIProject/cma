@@ -101,7 +101,33 @@ pub struct Continuity {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CoverageDecision {
+    pub(crate) complete: bool,
+    pub(crate) keep_tail: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Continuity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures
+        merged_slice(*old(self), right, left_complete, right_complete, *final(self), decision),
+    ))]
+    pub(crate) fn merge_slice(
+        &mut self,
+        right: Self,
+        left_complete: bool,
+        right_complete: bool,
+    ) -> CoverageDecision {
+        let continuous = self.join(right);
+        let keep_tail = match right.tail_revision {
+            Some(revision) => tail_anchored(self.observed.last, revision),
+            None => true,
+        };
+        CoverageDecision {
+            complete: left_complete && right_complete && continuous && keep_tail,
+            keep_tail,
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(scope_valid => ensures
         observed_edge(*old(self), created_at, edge, owned, rejected, *final(self), scope_valid),
     ))]
