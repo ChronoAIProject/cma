@@ -32,6 +32,7 @@ pub(super) fn check(
     allow_advance: bool,
 ) -> Result<(), SandboxStoreError> {
     tracing::debug!(
+        target: "cma::store::segment_response::advance",
         path,
         disposition,
         before_seq = before.conversation.last_seq,

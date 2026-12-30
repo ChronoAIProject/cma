@@ -50,7 +50,8 @@ pub fn emit() {
     .into_iter()
     .zip(&COUNTS)
     {
-        tracing::info!(parent: None, metric = "cma_response_source_reads_total",
+        tracing::info!(target: "cma::store::segment_response::telemetry", parent: None,
+            metric = "cma_response_source_reads_total",
             outcome, value = counter.load(Ordering::Relaxed),
             "Response source read counter");
     }
