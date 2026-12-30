@@ -148,7 +148,7 @@ async fn snapshot_presence_probe_refuses_catalog_or_database_mismatch() {
             command.keys().next().map(String::as_str),
             Some("listCollections")
         );
-        assert_eq!(command.get_str("$db"), Ok("presence_fixture"));
+        assert_eq!(command.get_str("$db").unwrap(), "presence_fixture");
         assert!(commands.try_recv().is_err());
     }
     peer.abort();
