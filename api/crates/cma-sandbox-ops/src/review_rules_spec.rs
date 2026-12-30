@@ -177,6 +177,19 @@ pub open spec fn title_response_text_rule(direct: Option<&str>, pieces: &[TitleO
     }
 }
 
+pub open spec fn title_client_settings_rule(model: &str, timeout_nanos: u128, cap: usize, result: Option<&str>) -> bool {
+    let usable = model@.len() > 0 && timeout_nanos != 0 && cap != 0;
+    result.is_some() == usable && (usable ==> result.unwrap()@ == model@)
+}
+
+pub open spec fn title_request_model_rule(requested: &str, deployed: &str, result: bool) -> bool {
+    result == (requested@.len() > 0 && requested@ == deployed@)
+}
+
+pub open spec fn title_dispatch_time_rule(remaining_nanos: Option<u128>, result: bool) -> bool {
+    result == (remaining_nanos.is_some() && remaining_nanos.unwrap() > 0)
+}
+
 pub open spec fn suggestion_shape_rule(unknown_kind: bool, messages: usize, role: Option<&str>, contents: usize, kind: Option<&str>, text_bytes: Option<usize>, result: bool) -> bool {
     let assistant = role.is_some() && role.unwrap()@ == "assistant"@;
     let output_text = kind.is_some() && kind.unwrap()@ == "output_text"@;

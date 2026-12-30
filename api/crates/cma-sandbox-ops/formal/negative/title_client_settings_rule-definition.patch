@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -181,3 +181,3 @@
+     let usable = model@.len() > 0 && timeout_nanos != 0 && cap != 0;
+-    result.is_some() == usable && (usable ==> result.unwrap()@ == model@)
++    (result.is_some() == usable || cap == 0) && (usable ==> result.unwrap()@ == model@)
+ }

@@ -585,6 +585,31 @@ pub fn title_response_text<'a>(
     TitleTextSelection::Missing
 }
 
+// Rule — Build a title client only with a nonempty trimmed model, positive timeout, and positive response bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_client_settings_rule(model, timeout_nanos, cap, result)))]
+pub fn title_client_settings(model: &str, timeout_nanos: u128, cap: usize) -> Option<&str> {
+    if !model.is_empty() && timeout_nanos > 0 && cap > 0 {
+        Some(model)
+    } else {
+        None
+    }
+}
+
+// Rule — Freeze a title request only when its trimmed model is nonempty and equals the deployment model.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_request_model_rule(requested, deployed, result)))]
+pub fn title_request_model(requested: &str, deployed: &str) -> bool {
+    !requested.is_empty() && requested == deployed
+}
+
+// Rule — A frozen title request can be sent only while its sampled deadline has positive remaining time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_dispatch_time_rule(remaining_nanos, result)))]
+pub fn title_dispatch_time(remaining_nanos: Option<u128>) -> bool {
+    match remaining_nanos {
+        Some(nanos) => nanos > 0,
+        None => false,
+    }
+}
+
 // Rule — Suggestion output permits only reasoning and message items, with exactly one assistant message and exactly one bounded output text.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures suggestion_shape_rule(unknown_kind, messages, role, contents, kind, text_bytes, result)))]
 pub fn suggestion_shape(

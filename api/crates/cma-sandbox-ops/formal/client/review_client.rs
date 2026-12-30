@@ -245,6 +245,33 @@ pub fn check_title_response_text_rule(pieces: &[TitleOutputPiece], direct: &str)
     assert(match preferred { TitleTextSelection::Direct(text) => text@ == direct@, _ => false });
 }
 
+pub fn check_title_client_settings_rule(model: &str)
+    requires model@.len() > 0,
+{
+    let zero_cap = title_client_settings(model, 1, 0);
+    assert(zero_cap.is_none()); // checks title_client_settings_rule with review_client::check_title_client_settings_rule in title_client_settings_rule
+    let no_time = title_client_settings(model, 0, 1);
+    assert(no_time.is_none());
+    let ready = title_client_settings(model, 1, 1);
+    assert(ready.is_some() && ready.unwrap()@ == model@);
+}
+
+pub fn check_title_request_model_rule(requested: &str, deployed: &str)
+    requires requested@.len() > 0, requested@ != deployed@,
+{
+    let wrong_model = title_request_model(requested, deployed);
+    assert(!wrong_model); // checks title_request_model_rule with review_client::check_title_request_model_rule in title_request_model_rule
+    let model = title_request_model(requested, requested);
+    assert(model);
+}
+
+pub fn check_title_dispatch_time_rule() {
+    let exact_deadline = title_dispatch_time(Some(0));
+    assert(!exact_deadline); // checks title_dispatch_time_rule with review_client::check_title_dispatch_time_rule in title_dispatch_time_rule
+    let one_early = title_dispatch_time(Some(1));
+    assert(one_early);
+}
+
 pub fn check_suggestion_shape_rule() {
     let result = suggestion_shape(false, 2, Some("assistant"), 1, Some("output_text"), Some(4096));
     assert(!result); // checks suggestion_shape_rule with review_client::check_suggestion_shape_rule in review_contracts::suggestion_shape_rule

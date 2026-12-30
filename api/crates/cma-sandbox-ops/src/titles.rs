@@ -63,7 +63,7 @@ impl HttpAgentTitleGenerator {
         )
     }
 
-    // formal: blocked — reqwest Url/client builder, trimmed model and Duration conversion | responses_path_rule
+    // formal: blocked — reqwest Url/client construction uses title_client_settings with the trimmed model and supplied timeout and bound | title_client_settings_rule
     fn build(
         sandbox_proxy_base_url: &str,
         deployment_model: &str,
@@ -71,10 +71,12 @@ impl HttpAgentTitleGenerator {
         maximum_response_body: usize,
     ) -> Option<Self> {
         let endpoint = title_endpoint(sandbox_proxy_base_url)?;
-        let deployment_model = nonempty(deployment_model)?.to_owned();
-        if request_timeout.is_zero() || maximum_response_body == 0 {
-            return None;
-        }
+        let deployment_model = crate::review_rules::title_client_settings(
+            deployment_model.trim(),
+            request_timeout.as_nanos(),
+            maximum_response_body,
+        )?
+        .to_owned();
         let client = cma_kit_http::outgoing::no_redirect_client()
             .retry(reqwest::retry::never())
             .connect_timeout(CONNECT_TIMEOUT.min(request_timeout))
@@ -121,14 +123,14 @@ impl HttpAgentTitleGenerator {
         .expect("the title-generator fixture configuration is valid")
     }
 
-    // formal: blocked — Serde JSON layout and reqwest request-builder checks; secret containment and budget reserve use proved rules | contains_bytes_rule
+    // formal: blocked — Serde JSON, reqwest construction and async budget reservation follow title_request_model and model_body | title_request_model_rule
     async fn prepare_request(
         &self,
         request: AgentTitleGenerationRequest,
     ) -> Result<Box<dyn PreparedAgentTitle>, AgentTitleGenerationError> {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(AGENT_TITLE_CALL_TIMEOUT_SECONDS);
-        if nonempty(request.model()) != Some(self.deployment_model.as_str()) {
+        if !crate::review_rules::title_request_model(request.model().trim(), &self.deployment_model) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         let body = serde_json::to_vec(&ResponsesRequest {

@@ -1018,6 +1018,31 @@ fn public_model_endpoint_refusals() {
 }
 
 #[test]
+fn title_client_settings_rule() {
+    use cma_sandbox_ops::review_rules::title_client_settings;
+    assert_eq!(title_client_settings("fixture", 1, 1), Some("fixture"));
+    assert_eq!(title_client_settings("fixture", 0, 1), None);
+    assert_eq!(title_client_settings("fixture", 1, 0), None);
+    assert_eq!(title_client_settings("", 1, 1), None);
+}
+
+#[test]
+fn title_request_model_rule() {
+    use cma_sandbox_ops::review_rules::title_request_model;
+    assert!(title_request_model("fixture", "fixture"));
+    assert!(!title_request_model("fixture-2", "fixture"));
+    assert!(!title_request_model("", ""));
+}
+
+#[test]
+fn title_dispatch_time_rule() {
+    use cma_sandbox_ops::review_rules::title_dispatch_time;
+    assert!(title_dispatch_time(Some(1)));
+    assert!(!title_dispatch_time(Some(0)));
+    assert!(!title_dispatch_time(None));
+}
+
+#[test]
 fn title_debug_reports_only_nonsensitive_configuration() {
     use cma_sandbox_ops::titles::HttpAgentTitleGenerator;
     use layer3_adapter::provider::ProviderEndpoint;
