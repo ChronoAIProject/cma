@@ -451,6 +451,34 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
 }
 
 #[test]
+fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() {
+    let (mut ctx, parent, original) = image_update_parent();
+    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    let mut grant = ReceiverGrant {
+        target,
+        write_fence: ctx.lease.op_fence,
+        until: Instant::now() + Duration::from_secs(4),
+    };
+    for (phase, admitted) in [
+        (OpExecPhase::Executing, [1, 2]),
+        (OpExecPhase::FencingRollback, [1, 3]),
+    ] {
+        ctx.lease.phase = phase;
+        let request = CustodyRequest::Operation(&ctx);
+        for generation in 0..=4 {
+            grant.target.runtime.generation = generation;
+            assert_eq!(request.matches(&grant), admitted.contains(&generation));
+        }
+    }
+
+    ctx.runtime_generation = u64::MAX;
+    grant.target.runtime.generation = u64::MAX;
+    assert!(!CustodyRequest::Operation(&ctx).matches(&grant));
+    grant.target.runtime.generation = u64::MAX - 1;
+    assert!(CustodyRequest::Operation(&ctx).matches(&grant));
+}
+
+#[test]
 fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     let (ctx, mut parent, original) = image_update_parent();
     let source =
