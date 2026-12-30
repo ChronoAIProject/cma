@@ -92,7 +92,7 @@ pub open spec fn agent_source_row(owner: bool, sequence: Option<i64>, expected: 
 pub open spec fn segment_scan_bytes(bytes: i64, size: i64, maximum: i64, result: Option<i64>) -> bool {
     let total = bytes as int + size as int;
     &&& (result is Some) == (size <= 16_777_216 && i64::MIN <= total <= i64::MAX && total <= maximum)
-    &&& (result matches Some(observed)) ==> observed == total
+    &&& (result matches Some(observed) ==> observed as int == total)
 }
 
 pub open spec fn legacy_agent_prefix_state(head: u64, revision: u64, captured_head: u64,
