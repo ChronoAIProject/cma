@@ -2,6 +2,8 @@
 mod command_authorization_audit;
 #[path = "boundary/command_control_resources.rs"]
 mod command_control_resources;
+#[path = "boundary/command_interrupt_pickup.rs"]
+mod command_interrupt_pickup;
 #[path = "boundary/command_lane.rs"]
 mod command_lane;
 #[path = "boundary/command_reconcile_heads.rs"]
@@ -46,6 +48,8 @@ mod segment_response_suffix;
 mod segment_response_window;
 #[path = "boundary/targeted_control_fence.rs"]
 mod targeted_control_fence;
+#[path = "boundary/unclaimed_command_refusal.rs"]
+mod unclaimed_command_refusal;
 #[path = "boundary/undispatched_control.rs"]
 mod undispatched_control;
 

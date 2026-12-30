@@ -1,5 +1,6 @@
 mod command_authorization_audit_client;
 mod command_control_resources_client;
+mod command_interrupt_pickup_client;
 mod command_lane_client;
 mod command_reconcile_heads_client;
 mod command_records_client;
@@ -22,6 +23,7 @@ mod segment_response_boundary_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
 mod targeted_control_fence_client;
+mod unclaimed_command_refusal_client;
 mod undispatched_control_client;
 
 use crate::rules::*;
