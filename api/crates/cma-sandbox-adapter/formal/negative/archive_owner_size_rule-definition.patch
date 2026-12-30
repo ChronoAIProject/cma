@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy_spec.rs
++++ b/src/archive_source/private_file_policy_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    accepted == (uid == effective_uid && size <= limit)
++    accepted ==> (uid == effective_uid && size <= limit)
+ }

@@ -1,0 +1,7 @@
+--- a/src/archive_source/private_file_policy.rs
++++ b/src/archive_source/private_file_policy.rs
+@@ -11,3 +11,3 @@
+ pub fn archive_file_mode_allowed(mode: u32) -> bool {
+-    mode & 0o077 == 0
++    mode & 0o037 == 0
+ }

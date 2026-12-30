@@ -8,6 +8,7 @@ use cma_sandbox_adapter::{
 use vstd::prelude::*;
 
 mod archive_attributes;
+mod archive_private_file;
 
 verus! {
 
