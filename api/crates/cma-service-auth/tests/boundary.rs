@@ -230,7 +230,7 @@ struct PausedRefresh {
 impl Fetcher for PausedRefresh {
     fn fetch<'a>(&'a self, _: &'a str, _: usize) -> FetchFuture<'a> {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::Relaxed) != 0 {
+            if self.calls.fetch_add(1, Ordering::Relaxed) == 1 {
                 self.refresh_started.notify_one();
                 self.finish_refresh.notified().await;
             }
