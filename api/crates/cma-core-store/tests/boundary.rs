@@ -1,3 +1,5 @@
+#[path = "boundary/command_authorization_audit.rs"]
+mod command_authorization_audit;
 #[path = "boundary/command_lane.rs"]
 mod command_lane;
 #[path = "boundary/command_reconcile_heads.rs"]
