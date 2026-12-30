@@ -10,6 +10,7 @@ mod digest;
 pub mod lookup;
 mod marketplace;
 mod public_values;
+pub mod publication_write;
 pub mod references;
 pub mod retirement;
 mod sandbox;

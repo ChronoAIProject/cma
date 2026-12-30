@@ -7,21 +7,23 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use super::{signed, unsigned, ProfileStoreError};
+use cma_kit_mongo::{signed, unsigned};
+
+use super::store::ProfileStoreError;
 
 #[derive(Debug)]
-pub(in crate::store) enum PublishError {
+pub enum PublishError {
     Domain(ProfileStoreError),
     Driver(mongodb::error::Error),
 }
 
-pub(in crate::store) struct PublicationSchema {
+pub struct PublicationSchema {
     pub version: i64,
     pub require_version: fn(&Document) -> Result<(), String>,
 }
 
 #[async_trait]
-pub(in crate::store) trait PublicationWritePort {
+pub trait PublicationWritePort {
     async fn update(
         &mut self,
         filter: Document,
@@ -59,7 +61,7 @@ impl PublicationWritePort for MongoPublicationWrite<'_> {
     }
 }
 
-pub(in crate::store) async fn advance_publication(
+pub async fn advance_publication(
     collection: &Collection<Document>,
     session: &mut ClientSession,
     schema: PublicationSchema,
@@ -82,7 +84,7 @@ pub(in crate::store) async fn advance_publication(
     .await
 }
 
-pub(in crate::store) async fn execute_publication_write(
+pub async fn execute_publication_write(
     port: &mut impl PublicationWritePort,
     schema: PublicationSchema,
     id: &str,
@@ -133,7 +135,3 @@ pub(in crate::store) async fn execute_publication_write(
         .map_err(PublishError::Domain)?;
     Ok((profile, number))
 }
-
-#[cfg(test)]
-#[path = "publication_write_tests.rs"]
-mod publication_write_tests;

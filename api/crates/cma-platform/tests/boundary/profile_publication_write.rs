@@ -1,6 +1,8 @@
-use super::{execute_publication_write, PublicationSchema, PublicationWritePort, PublishError};
 use async_trait::async_trait;
-use layer2_core::profiles::store::ProfileStoreError;
+use cma_platform::profiles::publication_write::{
+    execute_publication_write, PublicationSchema, PublicationWritePort, PublishError,
+};
+use cma_platform::profiles::store::ProfileStoreError;
 use mongodb::{
     bson::{doc, Bson, Document},
     error::{Error, Result as MongoResult},

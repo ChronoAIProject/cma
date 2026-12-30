@@ -1439,3 +1439,6 @@ mod profile_retirement;
 
 #[path = "boundary/profile_lookup.rs"]
 mod profile_lookup;
+
+#[path = "boundary/profile_publication_write.rs"]
+mod profile_publication_write;
