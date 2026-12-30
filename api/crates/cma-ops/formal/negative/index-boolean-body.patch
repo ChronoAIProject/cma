@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -287,3 +287,3 @@
+     match value {
+-        IndexBoolean::Missing => Some(false),
++        IndexBoolean::Missing => Some(true),
+         IndexBoolean::Present(value) => Some(value),

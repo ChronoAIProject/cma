@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -355,3 +355,3 @@
+ pub fn scan_token_has_control(token: &str) -> bool {
+-    token.chars().any(
++    token.chars().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == scan_control_char(ch)))]
