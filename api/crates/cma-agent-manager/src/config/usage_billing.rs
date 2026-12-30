@@ -10,10 +10,13 @@ impl UsageBillingConfig {
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
-        match lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref() {
-            None | Some("false") => return Ok(None),
-            Some("true") => {}
-            _ => return Err("CHRONO_USAGE_BILLING_ENABLED must be true or false".into()),
+        if !crate::feature_validation::strict_switch(
+            lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref(),
+            false,
+        )
+        .ok_or("CHRONO_USAGE_BILLING_ENABLED must be true or false")?
+        {
+            return Ok(None);
         }
         let base = super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_API_URL")?;
         let api_url =

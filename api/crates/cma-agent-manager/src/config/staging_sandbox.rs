@@ -35,12 +35,7 @@ fn sandbox_from_lookup(
     if lookup("CHRONO_ENVIRONMENT")?.as_deref() != Some("staging") {
         return Ok(None);
     }
-    if !sandbox_id.strip_prefix("sbx_").is_some_and(|id| {
-        id.len() == 32
-            && id
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-    }) {
+    if !crate::startup_gate_decision::canonical_canary_id(sandbox_id.as_bytes()) {
         return Err(format!("{setting} must specify one exact Sandbox ID"));
     }
     Ok(Some(sandbox_id))

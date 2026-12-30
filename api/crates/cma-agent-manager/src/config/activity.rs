@@ -1,4 +1,7 @@
 //! Request telemetry rollout is independent of durable audit recording.
+
+use crate::feature_validation::strict_switch;
+
 const KEY: &str = "CHRONO_ACTIVITY_ASYNC_ENABLED";
 
 pub fn enabled(
@@ -41,11 +44,8 @@ fn boolean(
     key: &str,
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
-    match lookup(key)?.as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        _ => Err(format!("{key} must be true or false")),
-    }
+    strict_switch(lookup(key)?.as_deref(), false)
+        .ok_or_else(|| format!("{key} must be true or false"))
 }
 
 #[cfg(test)]

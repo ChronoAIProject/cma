@@ -1,14 +1,14 @@
 //! Use the indexed browser/subject join unless explicitly disabled.
+
+use crate::feature_validation::strict_switch;
+
 const KEY: &str = "CHRONO_AUTH_BROWSER_SESSION_JOIN_ENABLED";
 
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
-    match lookup(KEY)?.as_deref() {
-        None | Some("true") => Ok(true),
-        Some("false") => Ok(false),
-        _ => Err(format!("{KEY} must be true or false")),
-    }
+    strict_switch(lookup(KEY)?.as_deref(), true)
+        .ok_or_else(|| format!("{KEY} must be true or false"))
 }
 
 #[cfg(test)]

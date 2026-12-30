@@ -13,25 +13,16 @@ impl GatewayConfig {
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
-        let binding_preparation_enabled = match lookup("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED")?
-            .as_deref()
-        {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => {
-                return Err("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED must be true or false".into())
-            }
-        };
-        let conversation_reset_enabled =
-            match lookup("CHRONO_BINDING_CONVERSATION_RESET_ENABLED")?.as_deref() {
-                None | Some("false") => false,
-                Some("true") => true,
-                _ => {
-                    return Err(
-                        "CHRONO_BINDING_CONVERSATION_RESET_ENABLED must be true or false".into(),
-                    )
-                }
-            };
+        let binding_preparation_enabled = crate::feature_validation::strict_switch(
+            lookup("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED")?.as_deref(),
+            false,
+        )
+        .ok_or("CHRONO_CMAEG_BINDING_PREPARATION_ENABLED must be true or false")?;
+        let conversation_reset_enabled = crate::feature_validation::strict_switch(
+            lookup("CHRONO_BINDING_CONVERSATION_RESET_ENABLED")?.as_deref(),
+            false,
+        )
+        .ok_or("CHRONO_BINDING_CONVERSATION_RESET_ENABLED must be true or false")?;
         let base = lookup("CHRONO_CMAEG_BASE_URL")?.filter(|s| !s.is_empty());
         let public = lookup("CHRONO_CMAEG_PUBLIC_URL")?.filter(|s| !s.is_empty());
         let public_api = lookup("CHRONO_CMAEG_PUBLIC_API_URL")?.filter(|s| !s.is_empty());

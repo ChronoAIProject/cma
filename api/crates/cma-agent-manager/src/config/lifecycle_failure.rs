@@ -1,13 +1,12 @@
+use crate::feature_validation::strict_switch;
+
 const KEY: &str = "CHRONO_LIFECYCLE_FAILURE_METADATA_ENABLED";
 
 pub fn enabled(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<bool, String> {
-    match lookup(KEY)?.as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        _ => Err(format!("{KEY} must be true or false")),
-    }
+    strict_switch(lookup(KEY)?.as_deref(), false)
+        .ok_or_else(|| format!("{KEY} must be true or false"))
 }
 
 #[cfg(test)]

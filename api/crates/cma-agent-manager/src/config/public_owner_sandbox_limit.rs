@@ -10,10 +10,9 @@ pub fn from_lookup(
     let enabled = super::features::flag(lookup, ENABLED)?;
     let limit = match lookup(LIMIT)? {
         None => DEFAULT_LIMIT,
-        Some(value) => value
-            .parse::<NonZeroU16>()
-            .ok()
-            .filter(|_| value.bytes().all(|byte| byte.is_ascii_digit()))
+        Some(value) => crate::scalar_config_decision::unsigned_decimal(value.as_bytes(), false)
+            .and_then(|number| u16::try_from(number).ok())
+            .and_then(NonZeroU16::new)
             .ok_or_else(|| format!("{LIMIT} must be an integer from 1 to 65535"))?,
     };
     Ok(enabled.then_some(limit))

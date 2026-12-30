@@ -25,22 +25,15 @@ pub fn from_lookup(
     }
     let invalid = || format!("{SWITCH} requires exactly one Sandbox ID and one Agent ID");
     let (sandbox, agent) = value.split_once(',').ok_or_else(invalid)?;
-    if !id(sandbox, "sbx_") || !id(agent, "agt_") {
+    if !crate::startup_gate_decision::canonical_canary_id(sandbox.as_bytes())
+        || !crate::access_config_decision::valid_access_agent_id(agent.as_bytes())
+    {
         return Err(invalid());
     }
     Ok(Some(Target {
         sandbox_id: sandbox.into(),
         agent_id: agent.into(),
     }))
-}
-
-fn id(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|suffix| {
-        suffix.len() == 32
-            && suffix
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
 }
 
 #[cfg(test)]
