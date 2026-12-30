@@ -79,17 +79,20 @@ fn report_snapshot_requires_exact_retained_authority() {
         RetirementDeadline::Absent
     ));
 
-    assert_eq!(snapshot_count_bounds(2, 2, 6).unwrap(), (3, 7));
-    assert_eq!(snapshot_count_bounds(2, 2, 8).unwrap(), (3, 9));
+    assert!(matches!(snapshot_count_bounds(2, 2, 6), Ok((3, 7))));
+    assert!(matches!(snapshot_count_bounds(2, 2, 8), Ok((3, 9))));
     assert!(snapshot_count_bounds(2, 2, 5).is_err());
     assert!(snapshot_count_bounds(0, -1, 3).is_err());
     assert!(snapshot_count_bounds(1, 1, i64::MAX).is_err());
     assert!(snapshot_count_bounds(i64::MAX as u64, i64::MAX, i64::MAX).is_err());
-    assert_eq!(projection_head(None, None, false, false).unwrap(), None);
-    assert_eq!(
-        projection_head(Some(Some(3)), Some(3), true, false).unwrap(),
-        Some(3)
-    );
+    assert!(matches!(
+        projection_head(None, None, false, false),
+        Ok(None)
+    ));
+    assert!(matches!(
+        projection_head(Some(Some(3)), Some(3), true, false),
+        Ok(Some(3))
+    ));
     assert!(projection_head(Some(None), Some(3), true, false).is_err());
     assert!(projection_head(Some(Some(2)), Some(3), true, false).is_err());
     assert!(projection_head(Some(Some(3)), Some(3), false, false).is_err());
