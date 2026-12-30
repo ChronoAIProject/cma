@@ -3,6 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::image_recovery::{
+    classify_image_recovery, ImageRecoveryFailure,
+};
 use cma_operation_runner::fenced_timeout::image_update::{
     execute_image_update_target, ImageUpdateTargetPort,
 };
@@ -173,27 +176,22 @@ impl NativeImageUpdate {
         })
     }
 
+    // formal: blocked — Await rollback once, then map the classifier's two failure variants to Store errors. | fenced_timeout::image_recovery::image_rollback_keeps_evidence_and_distinguishes_failures
     pub(in crate::sandbox) async fn fence_and_recover(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, ExecError> {
-        match self.recover(ctx).await {
-            Ok(result) => Ok(result),
-            Err(
-                PhaseBError::CustodyLost
-                | PhaseBError::RetryAfter(_)
-                | PhaseBError::RetryNativeHomeAt { .. },
-            ) => Ok(None),
-            Err(PhaseBError::RetainedRuntimeUnverified) => {
-                Err(SandboxStoreError::RetainedRuntimeUnverified.into())
-            }
-            Err(PhaseBError::Fatal | PhaseBError::CreateCredentialExpiry) => {
-                Err(SandboxStoreError::Unavailable(
+        classify_image_recovery(self.recover(ctx).await).map_err(|failure| {
+            match failure {
+                ImageRecoveryFailure::RetainedRuntimeUnverified => {
+                    SandboxStoreError::RetainedRuntimeUnverified
+                }
+                ImageRecoveryFailure::ProviderFinalityMissing => SandboxStoreError::Unavailable(
                     "retained image rollback requires exact provider finality".into(),
-                )
-                .into())
+                ),
             }
-        }
+            .into()
+        })
     }
 
     pub(in crate::sandbox) async fn commit_rollback(
