@@ -1535,6 +1535,7 @@ pub fn check_nyxid_body_failure() {
 pub fn check_nyxid_catalog_route() {
     let inactive = nyxid_catalog_route(Some("canonical"), Some(false));
     assert(inactive is None); // checks nyxid_catalog_route_result with check_nyxid_catalog_route in catalog_projection_preserves_active_routes_and_exact_repairs
+    assert("canonical"@.len() > 0) by(compute);
     let valid = nyxid_catalog_route(Some("canonical"), Some(true));
     assert(valid == Some("canonical"));
     let no_id = nyxid_catalog_route(None, Some(true));
@@ -1545,6 +1546,9 @@ pub fn check_nyxid_catalog_keys() {
     let slug = "slug";
     let duplicate = [slug, slug];
     assert(duplicate@[0] == slug && duplicate@[1] == slug);
+    assert(duplicate@[0]@ == duplicate@[1]@);
+    assert(exists|left:int,right:int| 0 <= left < right < duplicate@.len()
+        && (#[trigger] duplicate@[left])@ == (#[trigger] duplicate@[right])@);
     assert(nyxid_catalog_keys_grouped(duplicate@));
     let wrong = nyxid_catalog_keys_unique(&duplicate);
     assert(!wrong); // checks nyxid_catalog_keys_result with check_nyxid_catalog_keys in catalog_projection_preserves_active_routes_and_exact_repairs
@@ -1557,6 +1561,9 @@ pub fn check_nyxid_catalog_keys() {
 pub fn check_nyxid_catalog_text() {
     let edge: [char;2] = ['x', ' '];
     assert(edge@[0] == 'x' && edge@[1] == ' ');
+    assert(launch_whitespace(32));
+    assert(!nyxid_catalog_scalar(edge@,1,true));
+    assert(exists|i:int| 0 <= i < edge@.len() && !(#[trigger] nyxid_catalog_scalar(edge@,i,true)));
     let slug = nyxid_catalog_text(&edge, 2, 128, true);
     assert(!slug); // checks nyxid_catalog_text_result with check_nyxid_catalog_text in catalog_projection_preserves_active_routes_and_exact_repairs
     assert forall|j:int| 0 <= j < 2 implies 32 <= (#[trigger] edge@[j]) as u32 <= 126 by {
