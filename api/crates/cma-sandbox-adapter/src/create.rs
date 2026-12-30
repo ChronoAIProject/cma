@@ -19,6 +19,7 @@ pub enum CreateEvidence<'a> {
     Applied,
     Status { code: u16, reason: &'a str },
     FailedConnect,
+    FailedBeforeDispatch,
     OtherFailure,
 }
 
@@ -31,15 +32,17 @@ pub enum CreateDisposition {
     Unanswered,
 }
 
-/// A failed connection proves no send. Once sending may have begun, only an
-/// applied result or a definitive API refusal settles the write.
+/// A failed connection or pre-dispatch failure proves no send. Once sending may
+/// have begun, only an applied result or a definitive API refusal settles it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures create_disposition_rule(policy, evidence, result),
 ))]
 pub fn create_disposition(policy: CreatePolicy, evidence: CreateEvidence<'_>) -> CreateDisposition {
     match evidence {
         CreateEvidence::Applied => CreateDisposition::Applied,
-        CreateEvidence::FailedConnect => CreateDisposition::NotSent,
+        CreateEvidence::FailedConnect | CreateEvidence::FailedBeforeDispatch => {
+            CreateDisposition::NotSent
+        }
         CreateEvidence::OtherFailure => CreateDisposition::Unanswered,
         CreateEvidence::Status { code, reason } => {
             let refusal = match policy {
@@ -62,5 +65,34 @@ pub fn create_disposition(policy: CreatePolicy, evidence: CreateEvidence<'_>) ->
                 CreateDisposition::Unanswered
             }
         }
+    }
+}
+
+/// The journal action under the current allocation send right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AllocationCreateAction {
+    Repeat { next_attempt: u8 },
+    Settle,
+    Keep,
+}
+
+/// Only a proved no-send result with a remaining attempt can repeat the POST.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures allocation_create_action_rule(disposition, attempt, limit, result),
+))]
+pub fn allocation_create_action(
+    disposition: CreateDisposition,
+    attempt: u8,
+    limit: u8,
+) -> AllocationCreateAction {
+    match disposition {
+        CreateDisposition::NotSent if attempt > 0 && attempt < limit => {
+            AllocationCreateAction::Repeat {
+                next_attempt: attempt + 1,
+            }
+        }
+        CreateDisposition::Unanswered => AllocationCreateAction::Keep,
+        _ => AllocationCreateAction::Settle,
     }
 }

@@ -6,7 +6,10 @@ mod create;
 mod retry;
 mod scheduling;
 
-pub use create::{create_disposition, CreateDisposition, CreateEvidence, CreatePolicy};
+pub use create::{
+    allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
+    CreateEvidence, CreatePolicy,
+};
 pub use retry::{native_pool_write, NATIVE_POOL_API_VERSION};
 pub use scheduling::classes as scheduling_classes;
 

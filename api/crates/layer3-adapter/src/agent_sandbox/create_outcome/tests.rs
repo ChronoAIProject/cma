@@ -79,6 +79,21 @@ async fn refused_connection_is_not_sent() {
 }
 
 #[tokio::test]
+async fn invalid_token_file_header_is_not_sent() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let token_file =
+        std::env::temp_dir().join(format!("cma-token-fixture-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&token_file, b"invalid\nheader").unwrap();
+    let mut config = kube::Config::new(origin.parse().unwrap());
+    config.auth_info.token_file = Some(token_file.to_str().unwrap().to_owned());
+    let client = standard_client(config);
+    std::fs::remove_file(token_file).unwrap();
+    assert_failure(post(&client.unwrap()).await, CreateDisposition::NotSent);
+    assert!(timeout(CONNECT_LIMIT, listener.accept()).await.is_err());
+}
+
+#[tokio::test]
 async fn connect_deadline_is_not_sent() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

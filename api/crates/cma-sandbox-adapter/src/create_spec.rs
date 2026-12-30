@@ -23,12 +23,28 @@ pub open spec fn create_disposition_rule(
         },
         _ => false,
     };
+    let proved_unsent = evidence is FailedConnect || evidence is FailedBeforeDispatch;
     match result {
         CreateDisposition::Applied => evidence is Applied,
         CreateDisposition::Refused => definitive_http_refusal,
-        CreateDisposition::NotSent => evidence is FailedConnect,
+        CreateDisposition::NotSent => proved_unsent,
         CreateDisposition::Unanswered =>
-            !(evidence is Applied || evidence is FailedConnect || definitive_http_refusal),
+            !(evidence is Applied || proved_unsent || definitive_http_refusal),
+    }
+}
+
+pub open spec fn allocation_create_action_rule(
+    disposition: CreateDisposition,
+    attempt: u8,
+    limit: u8,
+    result: AllocationCreateAction,
+) -> bool {
+    let can_repeat = disposition is NotSent && 1 <= attempt < limit;
+    match result {
+        AllocationCreateAction::Repeat { next_attempt } =>
+            can_repeat && next_attempt as int == attempt as int + 1,
+        AllocationCreateAction::Keep => disposition is Unanswered,
+        AllocationCreateAction::Settle => !(can_repeat || disposition is Unanswered),
     }
 }
 

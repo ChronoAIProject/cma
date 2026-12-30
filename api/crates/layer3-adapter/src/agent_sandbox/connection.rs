@@ -6,6 +6,7 @@ use super::{rejected, unavailable};
 use crate::Result;
 
 mod metadata;
+pub(super) use metadata::MetadataPreDispatchError;
 mod retry;
 
 const SANDBOX_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);

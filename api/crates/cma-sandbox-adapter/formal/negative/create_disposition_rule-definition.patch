@@ -1,6 +1,7 @@
 --- a/src/create_spec.rs
 +++ b/src/create_spec.rs
-@@ -26,5 +26,8 @@
+@@ -26,7 +26,10 @@
+     let proved_unsent = evidence is FailedConnect || evidence is FailedBeforeDispatch;
      match result {
          CreateDisposition::Applied => evidence is Applied,
 -        CreateDisposition::Refused => definitive_http_refusal,
@@ -8,5 +9,6 @@
 +            CreateEvidence::Status { code, .. } => code == 408,
 +            _ => false,
 +        },
-         CreateDisposition::NotSent => evidence is FailedConnect,
+         CreateDisposition::NotSent => proved_unsent,
          CreateDisposition::Unanswered =>
+             !(evidence is Applied || proved_unsent || definitive_http_refusal),

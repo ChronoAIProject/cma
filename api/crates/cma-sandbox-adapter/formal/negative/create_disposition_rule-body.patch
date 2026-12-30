@@ -1,9 +1,11 @@
 --- a/src/create.rs
 +++ b/src/create.rs
-@@ -40,5 +40,5 @@
+@@ -41,7 +41,7 @@
      match evidence {
          CreateEvidence::Applied => CreateDisposition::Applied,
--        CreateEvidence::FailedConnect => CreateDisposition::NotSent,
-+        CreateEvidence::FailedConnect => CreateDisposition::Unanswered,
+         CreateEvidence::FailedConnect | CreateEvidence::FailedBeforeDispatch => {
+-            CreateDisposition::NotSent
++            CreateDisposition::Unanswered
+         }
          CreateEvidence::OtherFailure => CreateDisposition::Unanswered,
          CreateEvidence::Status { code, reason } => {

@@ -1,6 +1,7 @@
 use cma_sandbox_adapter::{
-    create_disposition, native_pool_write, scheduling_classes, CreateDisposition, CreateEvidence,
-    CreatePolicy, NATIVE_POOL_API_VERSION,
+    allocation_create_action, create_disposition, native_pool_write, scheduling_classes,
+    AllocationCreateAction, CreateDisposition, CreateEvidence, CreatePolicy,
+    NATIVE_POOL_API_VERSION,
 };
 use http::{Method, Request};
 
@@ -12,6 +13,10 @@ fn native_create_preserves_definitive_evidence() {
         assert_eq!(create_disposition(policy, CreateEvidence::Applied), Applied);
         assert_eq!(
             create_disposition(policy, CreateEvidence::FailedConnect),
+            NotSent
+        );
+        assert_eq!(
+            create_disposition(policy, CreateEvidence::FailedBeforeDispatch),
             NotSent
         );
         assert_eq!(
@@ -83,6 +88,30 @@ fn native_create_preserves_definitive_evidence() {
         ),
         Unanswered
     );
+}
+
+#[test]
+fn allocation_repeats_only_unsent_creates_with_attempts_left() {
+    use AllocationCreateAction::{Keep, Repeat, Settle};
+    use CreateDisposition::{Applied, NotSent, Refused, Unanswered};
+
+    for (disposition, attempt, limit, expected) in [
+        (NotSent, 0, 3, Settle),
+        (NotSent, 1, 3, Repeat { next_attempt: 2 }),
+        (NotSent, 2, 3, Repeat { next_attempt: 3 }),
+        (NotSent, 3, 3, Settle),
+        (NotSent, 4, 3, Settle),
+        (NotSent, 1, 0, Settle),
+        (Applied, 1, 3, Settle),
+        (Refused, 1, 3, Settle),
+        (Unanswered, 1, 3, Keep),
+        (Unanswered, 3, 3, Keep),
+    ] {
+        assert_eq!(
+            allocation_create_action(disposition, attempt, limit),
+            expected
+        );
+    }
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! Send a numbered Create POST at most once and recover its original UID.
-use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
+use cma_sandbox_adapter::{
+    allocation_create_action, AllocationCreateAction, CreateDisposition, CreatePolicy,
+};
 use kube::{
     api::{DynamicObject, PostParams},
     Api, ResourceExt,
@@ -10,9 +12,10 @@ use crate::create_allocation::{
     AllocationObject, AllocationPost, AllocationResource, AllocationSend, ALLOCATION_DISPATCH,
 };
 use crate::HomeVolumeScope;
-use crate::Result;
+use crate::{AdapterError, Result};
 
 pub(super) const DISPATCH_ANNOTATION: &str = "cma/create-allocation-dispatch";
+const CREATE_ATTEMPT_LIMIT: u8 = 3;
 
 pub(super) fn recorded_post(
     sandbox_id: &str,
@@ -77,11 +80,11 @@ where
         .await)
 }
 
+// formal: core — Dispatch under one admitted right and enact the retry or settlement decision. | cma_sandbox_adapter::allocation_create_action
 pub(super) async fn create(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
     post: AllocationPost,
-    send: impl AsyncFnOnce(&DynamicObject) -> Result<kube::Result<DynamicObject>>,
     verify: impl FnOnce(&DynamicObject, &DynamicObject) -> Result<()>,
 ) -> Result<DynamicObject> {
     let dispatch = ALLOCATION_DISPATCH
@@ -96,32 +99,36 @@ pub(super) async fn create(
     let permission = dispatch.journal.begin_post(&post).await?;
     let (actual, expected_uid) = match permission {
         AllocationSend::Closed => return Err(rejected("Create provider dispatch is closed")),
-        AllocationSend::Refused => {
-            return Err(rejected("provider refused the original Create POST"))
-        }
+        AllocationSend::Refused => return Err(rejected(AdapterError::CREATE_DISPATCH_REFUSED)),
         AllocationSend::Observe(expected) => {
             let object = read_post(api, &post.name).await?;
             (object, expected.map(|expected| expected.uid))
         }
         AllocationSend::Send => {
-            let result = send(&desired).await?;
-            let object = match (
-                create_outcome::outcome(CreatePolicy::Allocation, &result),
-                result,
-            ) {
-                (_, Ok(object)) => object,
-                (CreateDisposition::Refused, Err(error)) => {
-                    dispatch.journal.refuse_post(&post).await?;
-                    return Err(api_error(error));
+            let mut attempt = 1;
+            let object = loop {
+                let result = send_once(api, &desired).await?;
+                let disposition = create_outcome::outcome(CreatePolicy::Allocation, &result);
+                let error = match result {
+                    Ok(object) => break object,
+                    Err(error) => error,
+                };
+                match allocation_create_action(disposition, attempt, CREATE_ATTEMPT_LIMIT) {
+                    AllocationCreateAction::Repeat { next_attempt } => {
+                        observe_receiver_dependency(&error);
+                        attempt = next_attempt;
+                    }
+                    AllocationCreateAction::Settle => {
+                        // Close the exact right. Rollback still checks provider absence.
+                        dispatch.journal.refuse_post(&post).await?;
+                        if disposition == CreateDisposition::Refused {
+                            return Err(api_error(error));
+                        }
+                        observe_receiver_dependency(&error);
+                        return Err(rejected(AdapterError::CREATE_DISPATCH_EXHAUSTED));
+                    }
+                    AllocationCreateAction::Keep => break read_post(api, &post.name).await?,
                 }
-                (CreateDisposition::NotSent, Err(error)) => {
-                    observe_receiver_dependency(&error);
-                    // The existing terminal-without-object receipt closes the
-                    // exact send right. Rollback still checks provider absence.
-                    dispatch.journal.refuse_post(&post).await?;
-                    return Err(rejected("Create provider request was not sent"));
-                }
-                (_, Err(_)) => read_post(api, &post.name).await?,
             };
             (object, None)
         }
@@ -163,3 +170,6 @@ async fn read_post(api: &Api<DynamicObject>, name: &str) -> Result<DynamicObject
         .map_err(api_error)?
         .ok_or_else(|| unavailable("original Create POST remains unconfirmed"))
 }
+
+#[cfg(test)]
+mod tests;

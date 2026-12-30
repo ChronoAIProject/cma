@@ -29,8 +29,8 @@ items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Classify the evidence from a native provider Create POST."
-items = ["create_disposition", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
+text = "Classify the evidence from a native provider Create POST and decide its journal action."
+items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
 
 [[package.metadata.cma.does_not]]
 check = "person"
