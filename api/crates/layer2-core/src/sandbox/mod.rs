@@ -146,12 +146,12 @@ mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
-mod home;
 pub mod home_backup;
-mod home_native;
 pub mod task_activity;
 mod task_status;
-pub use home_native::SandboxNativePool;
+pub type SandboxNativePool = cma_sandbox_domain::home_native::SandboxNativePool<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 mod home_recovery;
 mod home_restore;
 pub use home_restore::{
@@ -377,7 +377,9 @@ pub use hierarchy::{
     WorkspaceHierarchyReading, WorkspaceHierarchyRecord, WorkspaceHierarchySummary,
     WorkspaceHierarchyView, WorktreeHierarchyReading, WorktreeHierarchySummary,
 };
-pub use home::SandboxHome;
+pub type SandboxHome = cma_sandbox_domain::home::SandboxHome<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 pub use home_recovery::{SandboxHomeRecovery, SandboxRecoveryPause};
 pub use inactivity::{
     has_open_desktop_session, inactivity_pause_notice, is_inactivity_pause_candidate,
@@ -471,6 +473,8 @@ mod lifecycle_execution_tests;
 mod lifecycle_service_tests;
 #[cfg(test)]
 pub(crate) mod lifecycle_test_support;
+#[cfg(test)]
+mod home_compatibility_tests;
 #[cfg(test)]
 mod lifecycle_aggregate_tests;
 #[cfg(test)]
