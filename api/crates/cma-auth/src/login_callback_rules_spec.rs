@@ -85,4 +85,18 @@ pub open spec fn login_callback_target_rule(target: Option<&str>, result: &str) 
     &&& target is None ==> result@ == "/"@
 }
 
+
+pub open spec fn login_callback_consumed_rule<T, E>(
+    consumed: Result<Option<(T, bool)>, E>, actor_route: bool, result: ConsumedAttempt<T, E>,
+) -> bool {
+    match result {
+        ConsumedAttempt::Use(attempt) => consumed == Ok(Some((attempt, false)))
+            || (actor_route && consumed == Ok(Some((attempt, true)))),
+        ConsumedAttempt::RefuseScope(attempt) => !actor_route
+            && consumed == Ok(Some((attempt, true))),
+        ConsumedAttempt::Missing => consumed == Ok(None),
+        ConsumedAttempt::StoreError(error) => consumed == Err(error),
+    }
+}
+
 }

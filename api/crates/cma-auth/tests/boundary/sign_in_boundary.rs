@@ -215,3 +215,30 @@ fn silent_callback_only_retries_consent_once() {
     assert_eq!(callback_target(None), "/");
     assert_eq!(callback_target(Some("/usage?a=b")), "/usage?a=b");
 }
+
+#[test]
+fn callback_checks_route_after_consumption() {
+    use cma_auth::login_callback_rules::{accept_consumed_attempt, ConsumedAttempt};
+    let ordinary = Ok::<_, &str>(Some((17, false)));
+    let actor = Ok::<_, &str>(Some((41, true)));
+    assert_eq!(
+        accept_consumed_attempt(ordinary, false),
+        ConsumedAttempt::Use(17)
+    );
+    assert_eq!(
+        accept_consumed_attempt(actor, true),
+        ConsumedAttempt::Use(41)
+    );
+    assert_eq!(
+        accept_consumed_attempt(actor, false),
+        ConsumedAttempt::RefuseScope(41)
+    );
+    assert_eq!(
+        accept_consumed_attempt::<u64, &str>(Ok(None), true),
+        ConsumedAttempt::Missing
+    );
+    assert_eq!(
+        accept_consumed_attempt::<u64, &str>(Err("store"), false),
+        ConsumedAttempt::StoreError("store")
+    );
+}

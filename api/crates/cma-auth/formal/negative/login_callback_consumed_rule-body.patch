@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -218,3 +218,3 @@
+         }
+-        Ok(Some((attempt, _))) => ConsumedAttempt::RefuseScope(attempt),
++        Ok(Some((attempt, _))) => ConsumedAttempt::Use(attempt),
+         Ok(None) => ConsumedAttempt::Missing,

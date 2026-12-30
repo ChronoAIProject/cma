@@ -116,4 +116,21 @@ pub fn check_callback_target(destination: Option<&str>) {
         && fallback@ == "/"@ && returned@ == "/usage"@); // checks login_callback_target_rule with check_callback_target in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
+
+pub fn check_consumed_attempt(input: Result<Option<(u64, bool)>, u64>, actor_route: bool) {
+    let result = accept_consumed_attempt(input, actor_route);
+    let account = accept_consumed_attempt::<u64, u64>(Ok(Some((17, false))), false);
+    let actor = accept_consumed_attempt::<u64, u64>(Ok(Some((41, true))), true);
+    let wrong_route = accept_consumed_attempt::<u64, u64>(Ok(Some((41, true))), false);
+    let missing = accept_consumed_attempt::<u64, u64>(Ok(None), true);
+    let failed = accept_consumed_attempt::<u64, u64>(Err(9), true);
+    assert((result matches ConsumedAttempt::Use(attempt) ==>
+            input == Ok(Some((attempt, false))) || (actor_route && input == Ok(Some((attempt, true)))))
+        && (account matches ConsumedAttempt::Use(attempt) && attempt == 17)
+        && (actor matches ConsumedAttempt::Use(attempt) && attempt == 41)
+        && (wrong_route matches ConsumedAttempt::RefuseScope(attempt) && attempt == 41)
+        && missing is Missing
+        && (failed matches ConsumedAttempt::StoreError(error) && error == 9)); // checks login_callback_consumed_rule with check_consumed_attempt in sign_in_boundary::callback_checks_route_after_consumption
+}
+
 }

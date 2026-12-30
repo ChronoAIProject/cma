@@ -192,3 +192,32 @@ pub fn callback_target(return_to: Option<&str>) -> &str {
         None => "/",
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConsumedAttempt<T, E> {
+    Use(T),
+    RefuseScope(T),
+    Missing,
+    StoreError(E),
+}
+
+// Rule — Only a consumed attempt from the allowed callback route may reach sign-in.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_consumed_rule(consumed, allow_actor_links, result),
+))]
+pub fn accept_consumed_attempt<T, E>(
+    consumed: Result<Option<(T, bool)>, E>,
+    allow_actor_links: bool,
+) -> ConsumedAttempt<T, E> {
+    match consumed {
+        Ok(Some((attempt, actor_link)))
+            if crate::rules::login_callback_accepts_attempt(allow_actor_links, actor_link) =>
+        {
+            ConsumedAttempt::Use(attempt)
+        }
+        Ok(Some((attempt, _))) => ConsumedAttempt::RefuseScope(attempt),
+        Ok(None) => ConsumedAttempt::Missing,
+        Err(error) => ConsumedAttempt::StoreError(error),
+    }
+}

@@ -1,10 +1,10 @@
 //! Complete one browser-bound attempt without recreating revoked custody.
 use super::*;
 use crate::login_callback_rules::{
-    callback_explicit_start, callback_has_silent_state, callback_lifetime_seconds, callback_target,
-    plan_callback_cleanup, select_callback_code, select_callback_custody, select_callback_entry,
-    select_callback_write, CallbackCode, CallbackCustody, CallbackEntry, CallbackWrite,
-    ExplicitStart,
+    accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
+    callback_lifetime_seconds, callback_target, plan_callback_cleanup, select_callback_code,
+    select_callback_custody, select_callback_entry, select_callback_write, CallbackCode,
+    CallbackCustody, CallbackEntry, CallbackWrite, ConsumedAttempt, ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -24,7 +24,7 @@ pub(super) async fn account_callback(
     callback_for_scope(auth, params, headers, false).await
 }
 
-// formal: open — Consume the browser attempt before checking the route scope and projecting the callback. | login_callback_dispatch
+// formal: core — Read the Axum binding cookie and consume the store attempt before applying callback and cleanup decisions. | login_callback_rules::select_callback_entry | login_callback_rules::accept_consumed_attempt | login_callback_rules::plan_callback_cleanup
 async fn callback_for_scope(
     auth: Arc<AuthState>,
     params: CallbackParams,
@@ -53,23 +53,30 @@ async fn callback_for_scope(
             ),
         );
     };
-    let attempt = match auth
+    let consumed = auth
         .store
         .take_login_attempt(
             &SecretDigest::identify(ATTEMPT_DOMAIN, state),
             &SecretDigest::identify(BINDING_DOMAIN, binding),
         )
-        .await
-    {
-        Ok(Some(attempt)) => attempt,
-        Ok(None) => {
+        .await;
+    let consumed = consumed.map(|value| {
+        value.map(|attempt| {
+            let actor_link = attempt.actor_link_intent.is_some();
+            (attempt, actor_link)
+        })
+    });
+    let (attempt, scope_allowed) = match accept_consumed_attempt(consumed, actor_links) {
+        ConsumedAttempt::Use(attempt) => (attempt, true),
+        ConsumedAttempt::RefuseScope(attempt) => (attempt, false),
+        ConsumedAttempt::Missing => {
             return silent::fallback(
                 callback_has_silent_state(state.as_bytes()),
                 None,
                 login_failure(StatusCode::BAD_REQUEST, "login_state_invalid", None),
             )
         }
-        Err(error) => {
+        ConsumedAttempt::StoreError(error) => {
             tracing::error!(error = %error, "could not consume login attempt");
             return silent::fallback(
                 callback_has_silent_state(state.as_bytes()),
@@ -78,14 +85,11 @@ async fn callback_for_scope(
             );
         }
     };
-    let mut response = if !crate::rules::login_callback_accepts_attempt(
-        actor_links,
-        attempt.actor_link_intent.is_some(),
-    ) {
+    let mut response = if scope_allowed {
+        complete_callback(&auth, &params, &headers, &attempt, binding).await
+    } else {
         auth.http_projection
             .refusal(crate::auth::http_projection::Refusal::SandboxBackendUnavailable)
-    } else {
-        complete_callback(&auth, &params, &headers, &attempt, binding).await
     };
     let cleanup = plan_callback_cleanup(
         response.headers().contains_key(header::SET_COOKIE),

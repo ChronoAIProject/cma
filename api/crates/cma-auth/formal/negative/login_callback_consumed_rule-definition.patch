@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -93,3 +93,3 @@
+         ConsumedAttempt::Use(attempt) => consumed == Ok(Some((attempt, false)))
+-            || (actor_route && consumed == Ok(Some((attempt, true)))),
++            || consumed == Ok(Some((attempt, true))),
+         ConsumedAttempt::RefuseScope(attempt) => !actor_route
