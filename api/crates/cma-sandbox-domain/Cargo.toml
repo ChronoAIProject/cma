@@ -16,9 +16,14 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+tracing-subscriber = { workspace = true, features = ["json"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -28,6 +33,85 @@ side = "agent-manager"
 layer = "sandbox-domain"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain the first failure in each request and emit bounded dependency diagnostics."
+items = [
+    "dependency_diagnostics",
+    "dependency_diagnostics::Dependency",
+    "dependency_diagnostics::Dependency::AuthenticationAuthority",
+    "dependency_diagnostics::Dependency::IdentityProvider",
+    "dependency_diagnostics::Dependency::Local",
+    "dependency_diagnostics::Dependency::ModelGateway",
+    "dependency_diagnostics::Dependency::Runtime",
+    "dependency_diagnostics::Dependency::Storage",
+    "dependency_diagnostics::Dependency::label",
+    "dependency_diagnostics::Failure",
+    "dependency_diagnostics::Failure::dependency",
+    "dependency_diagnostics::Failure::new",
+    "dependency_diagnostics::Failure::reason",
+    "dependency_diagnostics::Failure::record",
+    "dependency_diagnostics::Operation",
+    "dependency_diagnostics::Operation::Authentication",
+    "dependency_diagnostics::Operation::FileContent",
+    "dependency_diagnostics::Operation::ModelList",
+    "dependency_diagnostics::Operation::label",
+    "dependency_diagnostics::Reason",
+    "dependency_diagnostics::Reason::AuthorityChanged",
+    "dependency_diagnostics::Reason::BadGateway",
+    "dependency_diagnostics::Reason::BodyTimeout",
+    "dependency_diagnostics::Reason::Capacity",
+    "dependency_diagnostics::Reason::Configuration",
+    "dependency_diagnostics::Reason::Connection",
+    "dependency_diagnostics::Reason::Corrupt",
+    "dependency_diagnostics::Reason::CredentialExpired",
+    "dependency_diagnostics::Reason::CredentialMismatch",
+    "dependency_diagnostics::Reason::CredentialMissing",
+    "dependency_diagnostics::Reason::InputAuthority",
+    "dependency_diagnostics::Reason::InvalidEvidence",
+    "dependency_diagnostics::Reason::PromptNotWritten",
+    "dependency_diagnostics::Reason::RateLimited",
+    "dependency_diagnostics::Reason::ResponseBody",
+    "dependency_diagnostics::Reason::ResponseTooLarge",
+    "dependency_diagnostics::Reason::RuntimeLedgerHold",
+    "dependency_diagnostics::Reason::ScopeMissing",
+    "dependency_diagnostics::Reason::Timeout",
+    "dependency_diagnostics::Reason::Transport",
+    "dependency_diagnostics::Reason::Unavailable",
+    "dependency_diagnostics::Reason::UnexpectedStatus",
+    "dependency_diagnostics::Reason::Unknown",
+    "dependency_diagnostics::Reason::UpstreamUnavailable",
+    "dependency_diagnostics::Reason::VerificationDeadline",
+    "dependency_diagnostics::Reason::label",
+    "dependency_diagnostics::capture",
+    "dependency_diagnostics::report",
+    "dependency_diagnostics::response_integrity",
+    "dependency_diagnostics::response_integrity::Branch",
+    "dependency_diagnostics::response_integrity::Branch::AdvanceUnproved",
+    "dependency_diagnostics::response_integrity::Branch::Checkpoint",
+    "dependency_diagnostics::response_integrity::Branch::DirectOpen",
+    "dependency_diagnostics::response_integrity::Branch::Generation",
+    "dependency_diagnostics::response_integrity::Branch::HeadIncompatible",
+    "dependency_diagnostics::response_integrity::Branch::HeadRegressed",
+    "dependency_diagnostics::response_integrity::Branch::Index",
+    "dependency_diagnostics::response_integrity::Branch::LegacyPrefix",
+    "dependency_diagnostics::response_integrity::Branch::LegacyWindow",
+    "dependency_diagnostics::response_integrity::Branch::LogRead",
+    "dependency_diagnostics::response_integrity::Branch::MemoOpen",
+    "dependency_diagnostics::response_integrity::Branch::OutputRead",
+    "dependency_diagnostics::response_integrity::Branch::Projection",
+    "dependency_diagnostics::response_integrity::Branch::Segment",
+    "dependency_diagnostics::response_integrity::Branch::Snapshot",
+    "dependency_diagnostics::response_integrity::Branch::SourcePoints",
+    "dependency_diagnostics::response_integrity::Branch::record",
+    "dependency_diagnostics::response_integrity::Rejection",
+    "dependency_diagnostics::response_integrity::Rejection::branch",
+    "dependency_diagnostics::response_integrity::Rejection::file",
+    "dependency_diagnostics::response_integrity::Rejection::line",
+    "dependency_diagnostics::response_integrity::scope",
+    "dependency_diagnostics::response_integrity::take",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

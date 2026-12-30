@@ -131,7 +131,7 @@ pub use pressure::{
 pub use pressure_service::{PressureEdges, PressureMonitor};
 pub use sequence::Sequences;
 
-pub mod dependency_diagnostics;
+pub use cma_sandbox_domain::dependency_diagnostics;
 pub mod event_workers;
 
 // Shared process diagnostics for the adapter, recorder and event transport.

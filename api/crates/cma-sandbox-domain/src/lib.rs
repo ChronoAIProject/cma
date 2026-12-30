@@ -29,6 +29,7 @@ pub mod background_checkpoint_records;
 pub mod backup_retention;
 pub mod binding;
 pub mod binding_diagnostics;
+pub mod dependency_diagnostics;
 pub mod budget_error;
 pub mod capabilities;
 pub mod capacity_recovery;
