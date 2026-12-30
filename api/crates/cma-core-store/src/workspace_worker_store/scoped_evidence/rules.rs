@@ -1,5 +1,7 @@
 //! Exact Workspace removal evidence shape and conservative origin detection.
 
+use cma_sandbox_domain::status::WorkspaceStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -68,5 +70,82 @@ pub fn cursor_filter<'a>(ready_at: &'a str, workspace: &'a str) -> WorkspaceCurs
         later: "$gt",
         ready_at,
         workspace,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ParentRead<'a> {
+    pub id: (&'static str, &'a str),
+    pub shard: (&'static str, i32),
+    pub owner: (&'static str, &'a str),
+    pub maintenance: (&'static str, &'static str, bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures workspace_parent_read(parent, shard, owner, plan)))]
+pub fn parent_read<'a>(parent: &'a str, shard: u16, owner: &'a str) -> ParentRead<'a> {
+    ParentRead {
+        id: ("_id", parent),
+        shard: ("shard_id", shard as i32),
+        owner: ("owner", owner),
+        maintenance: ("ledger_maintenance", "$exists", false),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ParentLock<'a> {
+    pub read: ParentRead<'a>,
+    pub revision: (&'static str, i64),
+    pub shard_expression: &'static str,
+    pub exact: &'static str,
+    pub stored_shard: &'static str,
+    pub conjunction: &'static str,
+    pub update: &'static str,
+    pub fence: (&'static str, i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures workspace_parent_lock(read, revision, plan)))]
+pub fn parent_lock(read: ParentRead<'_>, revision: i64) -> ParentLock<'_> {
+    ParentLock {
+        read,
+        revision: ("revision", revision),
+        shard_expression: "$expr",
+        exact: "$eq",
+        stored_shard: "$shard_id",
+        conjunction: "$and",
+        update: "$inc",
+        fence: ("runtime_writer_claim_fence", 1),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_claim_error(transient, reported, result)))]
+pub fn claim_error<E>(transient: bool, reported: E) -> Result<(), E> {
+    if transient {
+        Ok(())
+    } else {
+        Err(reported)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum ClaimPath {
+    Creation,
+    Removal,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(path => ensures workspace_claim_path(status, path)))]
+pub fn claim_path(status: WorkspaceStatus) -> ClaimPath {
+    if matches!(status, WorkspaceStatus::Preparing) {
+        ClaimPath::Creation
+    } else {
+        ClaimPath::Removal
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_claim_input(observed, result)))]
+pub fn claim_input<T>(observed: Option<T>) -> Result<T, ()> {
+    match observed {
+        Some(value) => Ok(value),
+        None => Err(()),
     }
 }

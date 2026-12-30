@@ -28,4 +28,32 @@ pub open spec fn workspace_cursor_filter(ready_at: &str, workspace: &str, plan: 
         && plan.later@ == "$gt"@ && plan.ready_at@ == ready_at@ && plan.workspace@ == workspace@
 }
 
+pub open spec fn workspace_parent_read(parent: &str, shard: u16, owner: &str, plan: ParentRead) -> bool {
+    plan.id.0@ == "_id"@ && plan.id.1@ == parent@
+        && plan.shard.0@ == "shard_id"@ && plan.shard.1 == shard as i32
+        && plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+        && plan.maintenance.0@ == "ledger_maintenance"@
+        && plan.maintenance.1@ == "$exists"@ && !plan.maintenance.2
+}
+
+pub open spec fn workspace_parent_lock(read: ParentRead, revision: i64, plan: ParentLock) -> bool {
+    plan.read == read
+        && plan.revision.0@ == "revision"@ && plan.revision.1 == revision
+        && plan.shard_expression@ == "$expr"@ && plan.exact@ == "$eq"@
+        && plan.stored_shard@ == "$shard_id"@ && plan.conjunction@ == "$and"@
+        && plan.update@ == "$inc"@ && plan.fence.0@ == "runtime_writer_claim_fence"@ && plan.fence.1 == 1
+}
+
+pub open spec fn workspace_claim_error<E>(transient: bool, reported: E, result: Result<(), E>) -> bool {
+    result == (if transient { Ok(()) } else { Err(reported) })
+}
+
+pub open spec fn workspace_claim_path(status: WorkspaceStatus, path: ClaimPath) -> bool {
+    (path is Creation) == (status is Preparing)
+}
+
+pub open spec fn workspace_claim_input<T>(observed: Option<T>, result: Result<T, ()>) -> bool {
+    result == (match observed { Some(value) => Ok(value), None => Err(()) })
+}
+
 }

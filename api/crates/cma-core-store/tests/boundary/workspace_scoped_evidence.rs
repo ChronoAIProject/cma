@@ -70,3 +70,41 @@ fn discovery_preserves_cursor_identity_and_protocol() {
         Page::Conflict
     ));
 }
+
+#[test]
+fn numbered_claim_keeps_exact_parent_and_decline_boundaries() {
+    use cma_core_store::workspace_worker_store::scoped_evidence::{
+        parent_lock_documents,
+        rules::{claim_error, claim_input, claim_path, parent_lock, parent_read, ClaimPath},
+    };
+    use cma_sandbox_domain::status::WorkspaceStatus;
+
+    let read = parent_read("parent-a", 7, "owner-a");
+    assert_eq!(
+        parent_lock_documents(parent_lock(read, 13)),
+        (
+            doc! { "$and": [
+                { "_id": "parent-a", "shard_id": 7, "owner": "owner-a",
+                    "ledger_maintenance": { "$exists": false } },
+                { "revision": 13_i64, "$expr": { "$eq": ["$shard_id", 7] } },
+            ] },
+            doc! { "$inc": { "runtime_writer_claim_fence": 1_i64 } },
+        ),
+    );
+    assert_eq!(claim_error(true, "driver"), Ok(()));
+    assert_eq!(claim_error(false, "driver"), Err("driver"));
+    assert!(matches!(
+        claim_path(WorkspaceStatus::Preparing),
+        ClaimPath::Creation
+    ));
+    assert!(matches!(
+        claim_path(WorkspaceStatus::Removing),
+        ClaimPath::Removal
+    ));
+    assert!(matches!(
+        claim_path(WorkspaceStatus::Ready),
+        ClaimPath::Removal
+    ));
+    assert_eq!(claim_input(None::<u64>), Err(()));
+    assert_eq!(claim_input(Some(7u64)), Ok(7));
+}

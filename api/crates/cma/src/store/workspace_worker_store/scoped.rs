@@ -15,7 +15,7 @@ use crate::store::workspaces::{
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::workspace_worker_store::{
     compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
-    numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence::scoped_page,
+    numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence,
 };
 use cma_operation_runner::claim::{
     decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
@@ -50,7 +50,7 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<Workspace, DueKey>, SandboxStoreError> {
-        match scoped_page(scope, after, limit) {
+        match scoped_evidence::scoped_page(scope, after, limit) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),
             Page::Empty => {
@@ -191,15 +191,14 @@ impl MongoSandboxStore {
         session: &mut mongodb::ClientSession,
     ) -> Result<ScopedClaim, SandboxStoreError> {
         let workspace = &candidate.id;
-        let parent_filter = doc! {
-            "_id": candidate.sandbox_id.as_str(),
-            "shard_id": i32::from(candidate.shard_id),
-            "owner": workspace.owner.as_str(),
-            "ledger_maintenance": { "$exists": false },
-        };
+        let read = scoped_evidence::rules::parent_read(
+            candidate.sandbox_id.as_str(),
+            candidate.shard_id,
+            workspace.owner.as_str(),
+        );
         let Some(document) = self
             .sandboxes
-            .find_one(parent_filter.clone())
+            .find_one(scoped_evidence::encode_parent_read(&read))
             .session(&mut *session)
             .await
             .map_err(unavailable)?
@@ -239,23 +238,24 @@ impl MongoSandboxStore {
         };
         let revision = signed(parent_permit.revision(), "Workspace parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
+        let (filter, update_parent) = scoped_evidence::parent_lock_documents(
+            scoped_evidence::rules::parent_lock(read, revision),
+        );
         let locked = self
             .sandboxes
-            .update_one(
-                doc! {"$and": [parent_filter, {
-                    "revision": revision,
-                    "$expr": {"$eq":["$shard_id", i32::from(candidate.shard_id)]},
-                }]},
-                doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
-            )
+            .update_one(filter, update_parent)
             .session(&mut *session)
             .await;
         let locked = match locked {
             Ok(result) => result,
-            Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
-                return Ok(ScopedClaim::Declined)
+            Err(error) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
+                return Ok(ScopedClaim::Declined);
             }
-            Err(error) => return Err(unavailable(error)),
         };
         let Some(parent) = parent_locked(parent_permit, locked.matched_count) else {
             return Ok(ScopedClaim::Declined);
@@ -264,10 +264,14 @@ impl MongoSandboxStore {
             .map_err(unavailable)?;
         let row = match compare_and_set_lease(&self.workspaces, session, filter, update).await {
             Ok(row) => row,
-            Err(error) if crate::store::sandbox_mongo::is_transient(&error) => {
-                return Ok(ScopedClaim::Declined)
+            Err(error) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
+                return Ok(ScopedClaim::Declined);
             }
-            Err(error) => return Err(unavailable(error)),
         };
         let Some(mut work) = stage_work(
             floor,
@@ -281,12 +285,14 @@ impl MongoSandboxStore {
                     .map_or(ScopedClaim::Declined, ScopedClaim::Claimed))
             }
             Err(ApplyError::Domain(error)) => Err(error),
-            Err(ApplyError::Driver(error) | ApplyError::Retry(error))
-                if crate::store::sandbox_mongo::is_transient(&error) =>
-            {
+            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => {
+                scoped_evidence::rules::claim_error(
+                    crate::store::sandbox_mongo::is_transient(&error),
+                    error,
+                )
+                .map_err(unavailable)?;
                 Ok(ScopedClaim::Declined)
             }
-            Err(ApplyError::Driver(error) | ApplyError::Retry(error)) => Err(unavailable(error)),
         }
     }
 }
@@ -299,11 +305,8 @@ async fn claim_operation(
     workspace: &mut Workspace,
 ) -> Result<bool, ApplyError> {
     let domain = ApplyError::Domain;
-    let work = workspace
-        .work
-        .lease
-        .as_ref()
-        .ok_or(domain(SandboxStoreError::Conflict))?;
+    let work = scoped_evidence::rules::claim_input(workspace.work.lease.as_ref())
+        .map_err(|()| domain(SandboxStoreError::Conflict))?;
     let holder = &work.holder;
     let id = workspace.id.as_str();
     let fences = lease_fences(work.fence).ok_or_else(|| {
@@ -311,7 +314,7 @@ async fn claim_operation(
             "Workspace work fence exceeds the BSON integer range".into(),
         ))
     })?;
-    let row = read_numbered_lease(
+    let observed = read_numbered_lease(
         &store.workspaces,
         tx,
         id,
@@ -319,15 +322,16 @@ async fn claim_operation(
         fences,
     )
     .await
-    .map_err(ApplyError::Driver)?
-    .ok_or(domain(SandboxStoreError::Conflict))?;
+    .map_err(ApplyError::Driver)?;
+    let row = scoped_evidence::rules::claim_input(observed)
+        .map_err(|()| domain(SandboxStoreError::Conflict))?;
     let now = row
         .get_i64("claim_time_ms")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let Some(lease) = (if workspace.status == WorkspaceStatus::Preparing {
-        claim_workspace_creation(workspace, &row, work.fence, holder, now)?
-    } else {
-        claim_workspace_removal(workspace, &row, holder, now)?
+    use scoped_evidence::rules::{claim_path, ClaimPath};
+    let Some(lease) = (match claim_path(workspace.status) {
+        ClaimPath::Creation => claim_workspace_creation(workspace, &row, work.fence, holder, now)?,
+        ClaimPath::Removal => claim_workspace_removal(workspace, &row, holder, now)?,
     }) else {
         return Ok(false);
     };

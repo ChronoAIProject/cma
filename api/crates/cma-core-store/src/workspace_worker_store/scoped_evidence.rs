@@ -51,3 +51,23 @@ pub fn scoped_page<Key>(
         cma_sandbox_domain::ownership::PROTOCOL_VERSION,
     )
 }
+
+pub fn encode_parent_read(plan: &rules::ParentRead<'_>) -> Document {
+    let (id, identity) = plan.id;
+    let (shard_key, shard) = plan.shard;
+    let (owner_key, owner) = plan.owner;
+    let (maintenance, op, exists) = plan.maintenance;
+    doc! { id: identity, shard_key: shard, owner_key: owner, maintenance: { op: exists } }
+}
+
+pub fn parent_lock_documents(plan: rules::ParentLock<'_>) -> (Document, Document) {
+    let (revision_key, revision) = plan.revision;
+    let (fence, delta) = plan.fence;
+    (
+        doc! { (plan.conjunction): [encode_parent_read(&plan.read), {
+            revision_key: revision,
+            (plan.shard_expression): { (plan.exact): [plan.stored_shard, plan.read.shard.1] },
+        }] },
+        doc! { (plan.update): { fence: delta } },
+    )
+}
