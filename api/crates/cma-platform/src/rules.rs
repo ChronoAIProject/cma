@@ -1885,3 +1885,8 @@ pub fn confirm_retirement_readback<E>(retired_profile_exists: bool, not_found: E
         Err(not_found)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_lookup_key_rule(profile_id, revision, result)))]
+pub fn profile_revision_lookup_key(profile_id: &str, revision: u32) -> (&str, i64) {
+    (profile_id, i64::from(revision))
+}

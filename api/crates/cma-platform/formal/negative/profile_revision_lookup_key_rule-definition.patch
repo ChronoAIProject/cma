@@ -1,0 +1,13 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -997,5 +997,5 @@
+     &&& result.0@ == profile_id@
+-    &&& result.1 as int == revision as int
+-}
+-
+-}
++    &&& result.1 >= 0
++}
++
++}

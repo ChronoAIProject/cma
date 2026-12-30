@@ -991,4 +991,11 @@ pub open spec fn retirement_readback_rule<E>(
     }
 }
 
+pub open spec fn profile_revision_lookup_key_rule(
+    profile_id: &str, revision: u32, result: (&str, i64),
+) -> bool {
+    &&& result.0@ == profile_id@
+    &&& result.1 as int == revision as int
+}
+
 }

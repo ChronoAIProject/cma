@@ -1611,4 +1611,14 @@ pub fn check_retirement_readback(retired_profile_exists: bool, not_found: u8) {
     assert(!retired_profile_exists ==> result == Err(not_found));
 }
 
+pub fn check_profile_revision_lookup_key(profile_id: &str, revision: u32) {
+    let largest = profile_revision_lookup_key("rev-a", u32::MAX);
+    assert(largest.1 == 4_294_967_295); // checks profile_revision_lookup_key_rule with check_profile_revision_lookup_key in profile_lookup::direct_profile_lookup_keeps_id_fields_and_numeric_revision_type
+    assert(largest.0@ == "rev-a"@);
+    let zero = profile_revision_lookup_key("rev-b", 0);
+    assert(zero.1 == 0 && zero.0@ == "rev-b"@);
+    let lookup = profile_revision_lookup_key(profile_id, revision);
+    assert(lookup.0@ == profile_id@ && lookup.1 as int == revision as int);
+}
+
 }
