@@ -1,5 +1,4 @@
 use cma_documents::{deliverable_reference as types, media};
-mod integrity;
 mod runtime;
 mod task_receipts;
 pub use types::{
@@ -12,7 +11,7 @@ use super::{agent_artifacts::AgentArtifactService, AgentReadError, AgentReadServ
 use crate::document_artifacts::{DocumentError, DocumentService};
 use crate::resource_access::{CallerContext, ResourceAccessError};
 use crate::{AgentId, Caller};
-use integrity::{
+use cma_documents::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
     deliverable_payload_agrees, DeliverableIdentity,
 };

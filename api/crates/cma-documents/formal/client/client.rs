@@ -2587,4 +2587,48 @@ pub fn check_deliverable_fallback() {
     let unrelated = deliverable_fallback(b"cwd-other/file", prefix, true);
     assert(missing && !other_error && !canonical && unrelated); // checks deliverable_fallback_result with check_deliverable_fallback in runtime_deliverable_fallback_requires_missing_unprefixed_input
 }
+
+pub fn check_deliverable_metadata(
+    expected: crate::deliverable_integrity::DeliverableIdentity<'_>,
+    observed: crate::deliverable_integrity::DeliverableIdentity<'_>,
+) {
+    use crate::deliverable_integrity::{deliverable_metadata_agrees, DeliverableIdentity};
+    let equal = deliverable_metadata_agrees(expected, observed);
+    assert(equal <==> expected.name@ == observed.name@ && expected.media_type@ == observed.media_type@
+        && expected.size_bytes == observed.size_bytes && expected.sha256@ == observed.sha256@); // checks deliverable_metadata_result with check_deliverable_metadata in deliverable_metadata_binds_every_field
+    let expected = DeliverableIdentity { name: "one.txt", media_type: "text/plain", size_bytes: 3, sha256: "digest" };
+    let correct = deliverable_metadata_agrees(expected, expected);
+    let wrong_length = deliverable_metadata_agrees(expected, DeliverableIdentity { size_bytes: 2, ..expected });
+    assert(correct && !wrong_length); // checks deliverable_metadata_result with check_deliverable_metadata in deliverable_metadata_binds_every_field
+}
+
+pub fn check_deliverable_length(expected: u64, observed: u64) {
+    use crate::deliverable_integrity::deliverable_length_agrees;
+    let actual = deliverable_length_agrees(expected, observed);
+    assert(actual <==> expected == observed); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
+    let exact = deliverable_length_agrees(3, 3);
+    let shorter = deliverable_length_agrees(3, 2);
+    assert(exact && !shorter); // checks deliverable_length_result with check_deliverable_length in deliverable_payload_binds_length_and_digest
+}
+
+pub fn check_deliverable_payload(expected: &str, observed: &str) {
+    use crate::deliverable_integrity::deliverable_payload_agrees;
+    let actual = deliverable_payload_agrees(expected, observed);
+    assert(actual <==> expected@ == observed@); // checks deliverable_payload_result with check_deliverable_payload in deliverable_payload_binds_length_and_digest
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let exact = deliverable_payload_agrees("a", "a");
+    let changed = deliverable_payload_agrees("a", "b");
+    assert(exact && !changed); // checks deliverable_payload_result with check_deliverable_payload in deliverable_payload_binds_length_and_digest
+}
+
+pub fn check_deliverable_media_agreement(declared: &str, observed: &str) {
+    use crate::deliverable_integrity::deliverable_media_agrees;
+    let permitted = deliverable_media_agrees(declared, observed);
+    assert(permitted <==> declared@ == observed@ || declared@ == "application/octet-stream"@); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
+    proof { reveal_strlit("application/octet-stream"); reveal_strlit("text/plain"); reveal_strlit("application/pdf"); }
+    let opaque = deliverable_media_agrees("application/octet-stream", "application/pdf");
+    let exact = deliverable_media_agrees("text/plain", "text/plain");
+    let changed = deliverable_media_agrees("text/plain", "application/pdf");
+    assert(opaque && exact && !changed); // checks deliverable_media_agreement_result with check_deliverable_media_agreement in deliverable_live_media_allows_the_legacy_opaque_declaration
+}
 }
