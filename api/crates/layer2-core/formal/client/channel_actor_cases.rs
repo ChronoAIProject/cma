@@ -18,9 +18,11 @@ pub fn check_channel_actor_text(value: &str) {
         reveal_strlit("A\u{0085}");
         assert(vstd::string::is_ascii(" A "));
         vstd::string::is_ascii_spec_bytes(" A ");
-        assert(!'A'.is_whitespace());
-        assert(exists |i: int| i == 1 && 0 <= i < " A "@.len()
-            && !(#[trigger] " A "@[i]).is_whitespace());
+        assert(" A "@[1] == 'A');
+        assert(!" A "@[1].is_whitespace());
+        assert(exists |i: int| #![trigger " A "@[i]] 0 <= i < " A "@.len() && !" A "@[i].is_whitespace()) by {
+            assert(0 <= 1 < " A "@.len() && !" A "@[1].is_whitespace());
+        };
         assert(' '.is_whitespace());
         assert("A\u{0085}"@[1] as u32 == 133);
     }
