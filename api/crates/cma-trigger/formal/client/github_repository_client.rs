@@ -22,7 +22,7 @@ pub fn check_github_scope_agreement() {
 
 pub fn check_github_repository_usable() {
     let private_write = github_repository_usable(true,true,false,true,false,true);
-    assert(!private_write); // checks github_repository_result with check_github_repository_usable in github_repository_read_checks_metadata_before_reference
+    assert(!private_write); // checks github_repository_result with check_github_repository_usable in github_repository_reference_and_commit_keep_exact_bounds
     let private_read = github_repository_usable(false,true,false,true,true,false);
     assert(private_read);
     let active_write = github_repository_usable(true,true,false,false,false,true);
@@ -35,7 +35,7 @@ pub fn check_github_reference(pin: &str, reference: &str, default: &str)
     requires 0 < pin.spec_bytes().len() <= 255
 {
     let selected = github_reference(Some(pin),Some(reference),default);
-    assert(selected == Some(pin)); // checks github_reference_result with check_github_reference in github_repository_read_checks_metadata_before_reference
+    assert(selected == Some(pin)); // checks github_reference_result with check_github_reference in github_repository_reference_and_commit_keep_exact_bounds
     assert("".spec_bytes().len() == 0) by(compute);
     let refused = github_reference(Some(""),Some("fallback"),"main");
     assert(refused is None);
@@ -53,7 +53,7 @@ pub fn check_github_commit_evidence() {
     assert(wrong@.len() == 40 && wrong@[39] == b'g');
     assert(!github_commit_hex(wrong@[39]));
     let rejected = github_commit_evidence_valid(&wrong,true);
-    assert(!rejected); // checks github_commit_result with check_github_commit_evidence in github_repository_read_checks_metadata_before_reference
+    assert(!rejected); // checks github_commit_result with check_github_commit_evidence in github_repository_reference_and_commit_keep_exact_bounds
     let valid = [b'A';40];
     assert(forall|i:int| 0 <= i < valid@.len() ==> #[trigger] valid@[i] == b'A');
     let accepted = github_commit_evidence_valid(&valid,true);

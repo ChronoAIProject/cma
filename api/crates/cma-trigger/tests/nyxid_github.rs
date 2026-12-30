@@ -534,3 +534,35 @@ async fn github_repository_read_checks_metadata_before_reference() {
     }
     serve.await.unwrap();
 }
+
+#[test]
+fn github_repository_reference_and_commit_keep_exact_bounds() {
+    use cma_trigger::nyxid::github::repository_rules::{
+        github_commit_evidence_valid, github_reference, github_repository_usable,
+    };
+
+    let selected = "é".repeat(127) + "a";
+    let over = selected.clone() + "a";
+    assert_eq!(
+        github_reference(Some(&selected), Some("named"), "main"),
+        Some(selected.as_str())
+    );
+    assert_eq!(github_reference(Some(&over), Some("named"), "main"), None);
+    assert_eq!(github_reference(Some(""), Some("named"), "main"), None);
+    assert_eq!(github_reference(None, Some("named"), "main"), Some("named"));
+    assert_eq!(github_reference(None, None, "main"), Some("main"));
+    assert!(github_commit_evidence_valid(&[b'A'; 40], true));
+    assert!(github_commit_evidence_valid(&[b'f'; 64], true));
+    assert!(!github_commit_evidence_valid(&[b'f'; 63], true));
+    assert!(!github_commit_evidence_valid(&[b'g'; 40], true));
+    assert!(!github_commit_evidence_valid(&[b'f'; 64], false));
+    assert!(github_repository_usable(
+        false, true, false, true, true, false
+    ));
+    assert!(!github_repository_usable(
+        true, true, false, true, false, true
+    ));
+    assert!(!github_repository_usable(
+        false, true, true, false, false, true
+    ));
+}
