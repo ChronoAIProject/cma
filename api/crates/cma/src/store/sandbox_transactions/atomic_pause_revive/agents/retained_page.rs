@@ -1,7 +1,10 @@
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use mongodb::bson::{doc, Document};
+use cma_core_store::retained_revive_agents::{
+    retained_agent_overflow_query, retained_agent_page_complete, retained_agent_page_order,
+};
+use mongodb::bson::Document;
 
 use super::corrupt;
 
@@ -21,42 +24,22 @@ impl MongoSandboxStore {
         scope: &mut TransactionScope<'_>,
         filter: Document,
     ) -> Result<Option<Vec<Document>>, ApplyError> {
-        use layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS;
-
+        let (sort, capacity) = retained_agent_page_order();
         let rows = scope
-            .find_page(
-                &self.agents,
-                filter.clone(),
-                doc! {"_id": 1},
-                MAX_SANDBOX_LIFECYCLE_AGENTS as u32,
-            )
+            .find_page(&self.agents, filter.clone(), sort, capacity)
             .await
             .map_err(ApplyError::Driver)?;
-        let captured_ids = rows
-            .iter()
-            .map(|row| {
-                row.get_str("_id")
-                    .map_err(|error| corrupt(error.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if rows.len() < MAX_SANDBOX_LIFECYCLE_AGENTS {
+        let Some((predicate, projection)) =
+            retained_agent_overflow_query(&rows, filter).map_err(ApplyError::Domain)?
+        else {
             return Ok(Some(rows));
-        }
-        // Exclude the exact captured identities. Mongo field range predicates
-        // type-bracket their comparison and can miss an extra malformed ID.
+        };
         let overflow = scope
-            .find_projected(
-                &self.agents,
-                doc! {"$and": [filter, doc! {"_id": {"$nin": captured_ids}}]},
-                doc! {"_id": 1},
-            )
+            .find_projected(&self.agents, predicate, projection)
             .await
             .map_err(ApplyError::Driver)?;
-        if let Some(row) = overflow {
-            row.get_str("_id")
-                .map_err(|error| corrupt(error.to_string()))?;
-            return Ok(None);
-        }
-        Ok(Some(rows))
+        let complete =
+            retained_agent_page_complete(overflow.as_ref()).map_err(ApplyError::Domain)?;
+        Ok(complete.then_some(rows))
     }
 }

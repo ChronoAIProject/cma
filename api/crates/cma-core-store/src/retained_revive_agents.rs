@@ -1,4 +1,4 @@
-//! Transaction-scoped reads of the paused Agents retained by a Revive.
+//! Transaction-scoped reads of Agents retained by a Sandbox operation.
 
 use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS},
@@ -34,6 +34,47 @@ pub fn paused_agent_query(sandbox_id: &str) -> (Document, Document, i64) {
         doc! {"_id": 1},
         revive_agent_query_limit(CAPACITY),
     )
+}
+
+/// Sort the retained page by its persisted Agent IDs.
+// formal: no decision — Return the fixed BSON sort and existing lifecycle capacity.
+pub fn retained_agent_page_order() -> (Document, u32) {
+    (doc! {"_id": 1}, CAPACITY)
+}
+
+/// A full page must exclude all captured IDs when probing for overflow.
+// formal: blocked — Validate the original BSON identities and build the overflow probe using the proved page capacity. | BSON values and query documents | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+pub fn retained_agent_overflow_query(
+    rows: &[Document],
+    filter: Document,
+) -> Result<Option<(Document, Document)>, SandboxStoreError> {
+    let captured_ids = rows
+        .iter()
+        .map(retained_agent_id)
+        .collect::<Result<Vec<_>, _>>()?;
+    if revive_agent_slot_available(rows.len(), CAPACITY) {
+        return Ok(None);
+    }
+    // A range predicate would miss some extra malformed BSON ID types.
+    let predicate = doc! {"$and": [filter, doc! {"_id": {"$nin": captured_ids}}]};
+    Ok(Some((predicate, doc! {"_id": 1})))
+}
+
+/// A present overflow row is usable as evidence only if its ID is a BSON string.
+// formal: blocked — Qualify an overflow observation using the original BSON string accessor. | BSON values | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+pub fn retained_agent_page_complete(
+    overflow: Option<&Document>,
+) -> Result<bool, SandboxStoreError> {
+    if let Some(row) = overflow {
+        retained_agent_id(row)?;
+    }
+    Ok(overflow.is_none())
+}
+
+// formal: blocked — Read the original BSON Agent ID and preserve the accessor error. | BSON values | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+fn retained_agent_id(row: &Document) -> Result<&str, SandboxStoreError> {
+    row.get_str("_id")
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
 /// Read the original sorted roster using the caller's transaction and decoder.
