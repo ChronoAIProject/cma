@@ -1,0 +1,9 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -238,4 +238,4 @@
+ pub open spec fn blank_rule(text: Seq<char>) -> bool {
+-    forall |i: int| 0 <= i < text.len()
+-        ==> crate::completeness_contract::unicode_whitespace(#[trigger] text[i])
++    (forall |i: int| 0 <= i < text.len()
++        ==> crate::completeness_contract::unicode_whitespace(#[trigger] text[i])) || text.len() == 1
+ }

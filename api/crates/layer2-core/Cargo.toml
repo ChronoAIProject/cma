@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 cma-pools.workspace = true
+cma-usage = { workspace = true, default-features = false }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
@@ -23,10 +24,7 @@ base64 = { workspace = true }
 crc32fast = "1.5"
 csv = "1.4"
 futures-util = { workspace = true }
-jiff = { workspace = true }
 moka = { workspace = true }
-num-bigint = "0.4.8"
-num-rational = "0.4.2"
 metrics = { workspace = true }
 layer3-adapter = { workspace = true }
 quick-xml = "0.41"
@@ -15522,7 +15520,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-reporting", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

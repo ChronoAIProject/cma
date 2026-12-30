@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -11,5 +11,5 @@
+         Ok(ledger) => {
+             &&& super::platform::ordered_timestamps(policy, ledger.period_start, ledger.period_end)
+-            &&& ledger.settings_revision == settings_revision
++            &&& (ledger.settings_revision == settings_revision || ledger.settings_revision == 0)
+             &&& ledger.spent == 0 && ledger.reserved == 0 && ledger.adjustments == 0
+             &&& ledger.cloud.is_none() && ledger.closures@.len() == 0

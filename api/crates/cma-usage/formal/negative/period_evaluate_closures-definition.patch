@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -436,5 +436,5 @@
+                 committed >= levels.disposable, committed < levels.disposable, true, facts);
+         &&& current =~= stopped
+-        &&& result.entered@ =~= meter_entries + warning_entries + stop_entries
++        &&& result.entered@.len() <= (meter_entries + warning_entries + stop_entries).len()
+         &&& result.lifted@ =~= meter_lifts + warning_lifts + stop_lifts
+     } else {

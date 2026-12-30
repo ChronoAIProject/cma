@@ -1,0 +1,9 @@
+--- a/src/capacity_bounds.rs
++++ b/src/capacity_bounds.rs
+@@ -25,5 +25,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_request_rule(cpu_millis, memory_mib, result)))]
+     pub fn nonzero(cpu_millis: u32, memory_mib: u32) -> Option<Self> {
+-        if cpu_millis == 0 || memory_mib == 0 {
++        if cpu_millis == 0 && memory_mib == 0 {
+             None
+         } else {

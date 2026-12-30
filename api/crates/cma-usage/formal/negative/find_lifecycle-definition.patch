@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -470,3 +470,3 @@
+ pub open spec fn lifecycle_contains(rows: Seq<Contribution>, key: &Expected<'_>) -> bool {
+-    exists |i: int| 0 <= i < rows.len() && lifecycle_match(&#[trigger] rows[i], key)
++    rows.len() == 1 || (exists |i: int| 0 <= i < rows.len() && lifecycle_match(&#[trigger] rows[i], key))
+ }

@@ -223,8 +223,12 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The core model and runner call lifecycle, admission and placement rules. Warm pools share the durable phase."
-crates = ["cma-operation-runner", "cma-pools", "layer2-core"]
+text = "The core model and runner call lifecycle, admission and placement rules. Warm pools share the durable phase, and usage reads recorded statuses."
+crates = ["cma-operation-runner", "cma-pools", "cma-usage", "layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Read recorded lifecycle status for Agent Manager usage metering and report filters."
 
 [[package.metadata.cma.use_when]]
 check = "person"

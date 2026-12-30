@@ -40,7 +40,6 @@ allow = [
     "cma-allocator-qualification",
     "cma-auth",
     "cma-am-mongo-primitives",
-    "cma-am-reporting",
     "cma-connections",
     "cma-core-store",
     "cma-effective-config",
@@ -53,6 +52,7 @@ allow = [
     "cma-runtime-policy",
     "cma-service-auth",
     "cma-service-migrations",
+    "cma-usage",
     "layer1-public",
     "layer2-core",
     "layer3-adapter",
@@ -83,12 +83,12 @@ layer = "helper"
 allow = ["cma-kit-mongo"]
 
 [[packages]]
-id = "cma-am-reporting"
-name = "cma-am-reporting"
-manifest = "api/crates/cma-am-reporting/Cargo.toml"
+id = "cma-usage"
+name = "cma-usage"
+manifest = "api/crates/cma-usage/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["layer2-core"]
+allow = ["cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "cma-codex-acp"
@@ -589,7 +589,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-operation-runner", "cma-pools", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
 
 [[packages]]
 id = "layer3-adapter"

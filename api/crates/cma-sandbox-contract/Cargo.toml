@@ -449,11 +449,15 @@ text = "Use cma-runtime-wire as the sole workspace dependency. Keep the identifi
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "layer3-adapter owns direct use and re-exports the existing adapter paths."
-crates = ["layer3-adapter"]
+crates = ["cma-usage", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
 text = "Use neutral values and typed refusal evidence that cross the sandbox adapter boundary. Bind recovery and retained startup records to the adapter's concrete runtime identity types."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use retained metrics observations and source types in Agent Manager usage accounting."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
