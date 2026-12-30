@@ -12,6 +12,7 @@ pub fn byte_len(value: &str) -> usize {
     value.as_bytes().len()
 }
 
+/// Return whether the text contains at least one non-whitespace Unicode scalar.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == has_non_whitespace(value@)))]
 pub fn nonblank(value: &str) -> bool {
     value.chars().any(

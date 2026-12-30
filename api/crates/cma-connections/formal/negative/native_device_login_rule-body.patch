@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1686,3 +1686,3 @@
+         url.scheme, url.host, url.path, url.username, url.password, url.query, url.fragment,
+-    ) && valid_device_code(code) && parsed_id.is_ok()
++    ) && valid_device_code(code)
+ }
