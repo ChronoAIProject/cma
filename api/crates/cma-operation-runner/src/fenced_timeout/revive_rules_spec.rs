@@ -70,4 +70,10 @@ pub open spec fn revive_inspection_matches_result(
         && retained@ == dispatched@)
 }
 
+pub open spec fn revive_publication_needs_current_custody_result(
+    before: SandboxStatus, after: SandboxStatus, required: bool,
+) -> bool {
+    required <==> (before is Reviving && after is Active)
+}
+
 }

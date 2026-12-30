@@ -170,3 +170,9 @@ pub fn revive_inspection_matches(
         && inspected.generation == generation
         && inspected.running
 }
+
+// Rule — Publishing a completed Revive requires current custody at the write.
+#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures revive_publication_needs_current_custody_result(before, after, required)))]
+pub fn revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) -> bool {
+    matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Active))
+}
