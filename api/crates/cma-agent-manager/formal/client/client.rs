@@ -7,6 +7,7 @@ use cma_agent_manager::{
     },
     dependency_failure, failure_within_restart_window, inventory_route_path, next_backoff,
     readiness_failure, restart_backoff, restart_delay, within_startup_grace, worker_is_available,
+    reservation_plan,
     label_segment, valid_dns_subdomain, worker_stall_plan,
     entry_refusal, migration_publication_refusal, pair_separator, select_migration_entry, strict_switch,
     BundleStart, EntryRefusal,
@@ -14,6 +15,23 @@ use cma_agent_manager::{
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_reservation(total: usize, reserved: usize, requested: usize) {
+    let plan = reservation_plan(total, reserved, requested);
+    let one_slot_left = reservation_plan(4, 1, 2);
+    let would_take_last = reservation_plan(4, 3, 1);
+    let zero = reservation_plan(4, 0, 0);
+    let ghost correct = match plan {
+        Some((count, next)) => count > 0 && count as int == requested as int
+            && next as int - reserved as int == requested as int && total > next,
+        None => requested == 0 || requested as int > 4_294_967_295
+            || total as int - reserved as int <= requested as int,
+    };
+    assert(correct); // checks reservation_rule as reservation_rule with check_reservation in reservations_leave_one_shared_slot_until_a_lane_drops
+    assert(one_slot_left == Some((2, 3)));
+    assert(would_take_last.is_none());
+    assert(zero.is_none());
+}
 
 pub fn check_inventory_route(method: &str, path: &str) {
     let route = inventory_route_path(method, path);

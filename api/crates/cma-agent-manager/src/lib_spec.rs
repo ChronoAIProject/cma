@@ -3,3 +3,4 @@ pub use feature_validation::{bundle_start, entry_refusal, pair_separator, strict
 pub use inventory_path::inventory_route_path;
 pub use migration_selection::migration_publication_refusal;
 pub use restart::worker_stall_plan;
+pub use background_reservation::reservation_plan;

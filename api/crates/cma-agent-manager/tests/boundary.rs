@@ -1,4 +1,5 @@
 use cma_agent_manager::{
+    background::BackgroundBudget,
     config::{
         feature_switches::with_bundle,
         features::FeatureFlags,
@@ -36,6 +37,25 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{oneshot, watch};
+
+#[test]
+fn reservations_leave_one_shared_slot_until_a_lane_drops() {
+    let budget = BackgroundBudget::with_concurrency(4);
+    assert!(budget.reserve(0).is_none());
+    let first = budget.reserve(1).unwrap();
+    let second = budget.reserve(2).unwrap();
+    assert!(budget.reserve(1).is_none());
+    drop(first);
+
+    let replacement = budget.reserve(1).unwrap();
+    assert!(budget.reserve(1).is_none());
+    drop(second);
+
+    let two_slots = budget.reserve(2).unwrap();
+    assert!(budget.reserve(1).is_none());
+    drop((replacement, two_slots));
+    assert!(budget.reserve(3).is_some());
+}
 
 fn route(method: Method, uri: &str) -> Option<&'static str> {
     let request = Request::builder().method(method).uri(uri).body(()).unwrap();

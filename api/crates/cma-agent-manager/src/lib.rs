@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod background;
+mod background_reservation;
 pub mod config;
 mod feature_validation;
 pub mod health;

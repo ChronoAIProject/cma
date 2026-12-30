@@ -1,5 +1,6 @@
 //! Partition an existing budget without increasing its total concurrency.
 use super::*;
+use crate::background_reservation::reservation_plan;
 
 pub(super) struct Reservation {
     parent: Arc<BackgroundBudget>,
@@ -11,18 +12,15 @@ impl BackgroundBudget {
     /// they must never fall back to a lane that can still starve recovery.
     pub fn reserve(self: &Arc<Self>, capacity: usize) -> Option<Arc<Self>> {
         let mut priority = self.priority.lock().unwrap();
-        if capacity == 0 || capacity >= self.capacity - priority.reserved {
-            return None;
-        }
-        let count = u32::try_from(capacity).ok()?;
+        let (count, next_reserved) = reservation_plan(self.capacity, priority.reserved, capacity)?;
         let permit = self.slots.clone().try_acquire_many_owned(count).ok()?;
-        priority.reserved += capacity;
-        let mut reserved = Self::with_concurrency(capacity);
-        Arc::get_mut(&mut reserved).unwrap()._reservation = Some(Reservation {
+        priority.reserved = next_reserved;
+        let mut lane = Self::with_concurrency(capacity);
+        Arc::get_mut(&mut lane).unwrap()._reservation = Some(Reservation {
             parent: self.clone(),
             permit: Some(permit),
         });
-        Some(reserved)
+        Some(lane)
     }
 }
 
