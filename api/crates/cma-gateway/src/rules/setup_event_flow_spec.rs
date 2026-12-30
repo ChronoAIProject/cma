@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn setup_continuation_reference_rule(reference: Seq<u8>, result: bool) -> bool {
