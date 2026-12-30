@@ -1,0 +1,10 @@
+--- a/src/inline_profile_rules_spec.rs
++++ b/src/inline_profile_rules_spec.rs
+@@ -7,3 +7,6 @@
+         InlineWorkspaceLocation::Directory => repository is None,
+-        InlineWorkspaceLocation::Repository(url, reference) => repository == Some((url, reference)),
++        InlineWorkspaceLocation::Repository(url, reference) => match repository {
++            Some((input_url, input_reference)) => input_url == url && (input_reference is Some ==> input_reference == reference),
++            None => false,
++        },
+     }

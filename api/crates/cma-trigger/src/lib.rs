@@ -12,6 +12,8 @@ mod domain;
 pub mod guild_shares;
 pub mod inline_image;
 pub mod inline_image_rules;
+pub mod inline_profile_rules;
+pub mod inline_profiles;
 pub mod nyxid;
 mod policy;
 pub mod rules;

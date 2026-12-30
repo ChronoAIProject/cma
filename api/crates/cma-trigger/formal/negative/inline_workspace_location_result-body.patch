@@ -1,0 +1,7 @@
+--- a/src/inline_profile_rules.rs
++++ b/src/inline_profile_rules.rs
+@@ -21,3 +21,3 @@
+     match repository {
+-        Some((url, reference)) => InlineWorkspaceLocation::Repository(url, reference),
++        Some((url, _)) => InlineWorkspaceLocation::Repository(url, None),
+         None => InlineWorkspaceLocation::Directory,

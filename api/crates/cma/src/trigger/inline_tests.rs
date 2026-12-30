@@ -1,8 +1,8 @@
 use super::*;
 use layer2_core::{
     profiles::{
-        AgentProfileStore, InMemoryProfileStore, ProfileCapacityBounds, SandboxProfileStore,
-        WorkspaceProfileStore,
+        AgentProfileRef, AgentProfileStore, InMemoryProfileStore, ProfileCapacityBounds,
+        SandboxProfileStore, WorkspaceProfileRef, WorkspaceProfileStore,
     },
     trigger_domain::TriggerInlineTargetMaterializer,
 };

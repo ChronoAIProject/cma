@@ -5,13 +5,10 @@ use async_trait::async_trait;
 use cma_trigger::{
     inline_image::{retained_image_reference, retains_image_settings},
     inline_image_rules::inline_image_mode_allowed,
+    inline_profiles::create_inline_trigger_profiles,
 };
 use layer1_public::rest::AgentLifecycleImageReference;
-use layer2_core::profiles::{
-    content_digest, AgentProfileRef, AgentProvider, ModelAccess, PrivateProfileCreationService,
-    ProfileCapacityBounds, SandboxProfileContent, SandboxProfileRef, WorkspaceLocation,
-    WorkspaceProfileContent, WorkspaceProfileRef,
-};
+use layer2_core::profiles::{content_digest, PrivateProfileCreationService, ProfileCapacityBounds};
 use layer2_core::trigger_domain::{
     TriggerInlineTarget, TriggerInlineTargetMaterializer, TriggerReferenceError, TriggerTarget,
 };
@@ -173,88 +170,15 @@ impl InlineTriggerProfileMaterializer {
         };
         let key_digest =
             content_digest(&(&inline, capacity)).map_err(|_| unavailable("target.inline"))?;
-        let key = format!("trigger-inline:{key_digest}");
-        let agent = self
-            .profiles
-            .create_agent_for_owner(
-                owner,
-                &format!("{key}:agent"),
-                "Inline Trigger Agent".into(),
-                "Internal Agent Manager Trigger configuration".into(),
-                layer2_core::profiles::AgentProfileContent {
-                    isolated_agent: false,
-                    model: inline.agent.model.clone(),
-                    thinking_effort: inline.agent.reasoning_effort,
-                    permission_level: inline.agent.permission_mode,
-                    skills: inline.agent.skills.clone(),
-                    system_prompt: inline.agent.system_prompt.clone(),
-                },
-            )
-            .await
-            .map_err(|_| unavailable("target.inline.agent"))?;
-        let agent_ref = AgentProfileRef::new(agent.profile_id.clone(), agent.revision);
-
-        let location = inline
-            .workspace
-            .as_ref()
-            .and_then(|workspace| workspace.repository.as_ref())
-            .map(|repository| WorkspaceLocation::GitRepository {
-                url: repository.url.clone(),
-                reference: repository.reference.clone(),
-            })
-            .unwrap_or_else(|| WorkspaceLocation::Directory {
-                name: "workspace".into(),
-            });
-        let workspace = self
-            .profiles
-            .create_workspace_for_owner(
-                owner,
-                &format!("{key}:workspace"),
-                "Inline Trigger Workspace".into(),
-                "Internal Agent Manager Trigger workspace configuration".into(),
-                WorkspaceProfileContent {
-                    location,
-                    name: "workspace".into(),
-                    setup_commands: Vec::new(),
-                    agent_profiles: vec![agent_ref],
-                },
-            )
-            .await
-            .map_err(|_| unavailable("target.inline.workspace"))?;
-        let workspace_ref =
-            WorkspaceProfileRef::new(workspace.profile_id.clone(), workspace.revision);
-        let sandbox = self
-            .profiles
-            .create_sandbox_for_owner(
-                owner,
-                &format!("{key}:sandbox"),
-                "Inline Trigger Sandbox".into(),
-                "Internal Agent Manager Trigger sandbox configuration".into(),
-                SandboxProfileContent {
-                    cpu_millis: capacity.cpu_millis,
-                    memory_mib: capacity.memory_mib,
-                    runtime_image: inline
-                        .image
-                        .as_ref()
-                        .and_then(|image| image.reference.clone()),
-                    service_scopes: inline.agent.services.clone(),
-                    agent_provider: AgentProvider::Codex,
-                    model_access: ModelAccess::ChronoaiManaged,
-                    max_workspaces: 16,
-                    max_agents_per_workspace: 16,
-                    workspace_profiles: vec![workspace_ref.clone()],
-                    software_install_commands: Vec::new(),
-                    environment_variables: Vec::new(),
-                },
-            )
-            .await
-            .map_err(|_| unavailable("target.inline.image"))?;
-        Ok(TriggerTarget {
-            sandbox_profile: SandboxProfileRef::new(sandbox.profile_id, sandbox.revision),
-            workspace_profile: workspace_ref,
-            agent_profile: AgentProfileRef::new(agent.profile_id, agent.revision),
-            inline: Some(inline),
-        })
+        create_inline_trigger_profiles(
+            &self.profiles,
+            owner,
+            inline,
+            &key_digest,
+            capacity.cpu_millis,
+            capacity.memory_mib,
+        )
+        .await
     }
 }
 

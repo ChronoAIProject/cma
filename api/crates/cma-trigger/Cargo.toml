@@ -43,6 +43,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Create the private Agent, Workspace, and Sandbox profiles for a resolved inline Trigger target."
+items = [
+    "inline_profiles",
+    "inline_profiles::create_inline_trigger_profiles",
+    "inline_profile_rules",
+    "inline_profile_rules::InlineWorkspaceLocation",
+    "inline_profile_rules::InlineWorkspaceLocation::Directory",
+    "inline_profile_rules::InlineWorkspaceLocation::Repository",
+    "inline_profile_rules::InlineWorkspaceLocation::Repository::0",
+    "inline_profile_rules::InlineWorkspaceLocation::Repository::1",
+    "inline_profile_rules::inline_workspace_location",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Interpret hosted subscription readiness and Trigger handoff refusals."
 items = [
     "subscription_rules",
