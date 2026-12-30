@@ -488,6 +488,15 @@ impl DocumentRuntimeIdentity for Requester {
     fn agent(&self) -> &AgentId {
         &self.agent
     }
+
+    fn requester_evidence(&self) -> cma_documents::rules::DocumentRequesterEvidence<'_> {
+        cma_documents::rules::DocumentRequesterEvidence {
+            sandbox: "sandbox",
+            conversation: &self.conversation,
+            runtime: ("runtime", "version", "bound", None, None),
+            creation: Vec::new(),
+        }
+    }
 }
 
 struct Runtime(Mutex<Requester>);
@@ -718,4 +727,263 @@ async fn quota_reclaim_receipts_are_visible_only_to_the_original_owner() {
         service.quota(&owner, Some(&doc.id)).await,
         Ok((DocumentQuotaSnapshot::Disabled, false))
     );
+}
+
+#[derive(Default)]
+struct RecipientProbe {
+    calls: Mutex<Vec<(String, String)>>,
+}
+
+impl RecipientProbe {
+    fn record(&self, kind: &str, subject: &str) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((kind.into(), subject.into()));
+    }
+
+    fn take(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+fn recipient_identity(subject: &str) -> cma_types::PublicIdentity {
+    cma_types::PublicIdentity {
+        subject: SubjectId::new(subject),
+        display_name: Some(format!("Name {subject}")),
+        avatar_url: None,
+    }
+}
+
+#[async_trait::async_trait]
+impl DocumentRecipientDirectory for RecipientProbe {
+    async fn display_names(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<std::collections::BTreeMap<String, String>, cma_types::StoreError> {
+        for subject in subjects {
+            self.record("display", subject.as_str());
+        }
+        Err(cma_types::StoreError::Unavailable("fixture outage".into()))
+    }
+
+    async fn exact_user(
+        &self,
+        subject: &SubjectId,
+    ) -> Result<Option<cma_types::PublicIdentity>, cma_types::StoreError> {
+        self.record("exact", subject.as_str());
+        Ok(matches!(subject.as_str(), "alice" | "bob" | "erasing")
+            .then(|| recipient_identity(subject.as_str())))
+    }
+
+    async fn share_recipients(
+        &self,
+        query: &str,
+    ) -> Result<Vec<cma_types::PublicIdentity>, cma_types::StoreError> {
+        self.record("fuzzy", query);
+        Ok(["bob", " malformed", "owner", "alice"]
+            .into_iter()
+            .map(recipient_identity)
+            .collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl DocumentAccountStanding for RecipientProbe {
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, DocumentError> {
+        if subject.as_str() != "owner" {
+            self.record("cached", subject.as_str());
+        }
+        Ok(false)
+    }
+
+    async fn authoritative(&self, subject: &SubjectId) -> Result<bool, DocumentError> {
+        self.record("fresh", subject.as_str());
+        Ok(subject.as_str() == "erasing")
+    }
+}
+
+#[tokio::test]
+async fn recipient_port_order_survives_a_directory_outage_and_exact_erasure() {
+    let ports = Arc::new(RecipientProbe::default());
+    let service = DocumentService::new(
+        Arc::new(memory::MemoryDocuments::default()),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_account_standing(ports.clone())
+    .with_directory(ports.clone());
+    let owner = caller("owner");
+    let id = service.create(&owner, "create", create()).await.unwrap().id;
+    for (subject, expected_revision) in [("bob", 1), ("alice", 2)] {
+        service
+            .grant(
+                &owner,
+                &id,
+                subject,
+                subject,
+                GrantDocument {
+                    expected_revision,
+                    permission: DocumentPermission::Read,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    ports.take();
+
+    let shares = service.shares(&owner, &id).await.unwrap();
+    let rows: Vec<_> = shares
+        .iter()
+        .map(|row| (row.subject.as_str(), &row.display_name))
+        .collect();
+    assert_eq!(rows, [("bob", &None), ("alice", &None)]);
+    let calls = |values: &[(&str, &str)]| {
+        values
+            .iter()
+            .map(|&(kind, subject)| (kind.to_owned(), subject.to_owned()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ports.take(),
+        calls(&[("display", "bob"), ("display", "alice")])
+    );
+
+    let exact = service
+        .share_recipients(&owner, &id, "erasing")
+        .await
+        .unwrap();
+    assert!(exact.is_empty());
+    assert_eq!(
+        ports.take(),
+        calls(&[("exact", "erasing"), ("fresh", "erasing")])
+    );
+
+    let fuzzy = service.share_recipients(&owner, &id, " ").await.unwrap();
+    let subjects: Vec<_> = fuzzy.iter().map(|row| row.subject.as_str()).collect();
+    assert_eq!(subjects, ["bob", "alice"]);
+    assert_eq!(
+        ports.take(),
+        calls(&[("fuzzy", " "), ("cached", "bob"), ("cached", "alice")])
+    );
+
+    let service = DocumentService::new(
+        Arc::new(memory::MemoryDocuments::default()),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_account_standing(ports.clone());
+    let id = service.create(&owner, "create", create()).await.unwrap().id;
+    let grant = GrantDocument {
+        expected_revision: 1,
+        permission: DocumentPermission::Read,
+    };
+    assert_eq!(
+        service
+            .grant(&owner, &id, "erasing", "erasing", grant.clone())
+            .await,
+        Err(DocumentError::ShareRecipientUnavailable)
+    );
+    assert_eq!(
+        service.grant(&owner, &id, "alice", "alice", grant).await,
+        Err(DocumentError::RecipientDirectoryUnavailable)
+    );
+    assert_eq!(
+        ports.take(),
+        calls(&[("fresh", "erasing"), ("fresh", "alice")])
+    );
+}
+
+struct DeletionReadProbe {
+    read: Result<Option<StoredDocument>, DocumentError>,
+    receipt: DocumentTombstone,
+    calls: Mutex<Vec<(&'static str, String)>>,
+}
+
+#[async_trait::async_trait]
+impl DocumentStore for DeletionReadProbe {
+    async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
+        self.calls.lock().unwrap().push(("owner", id.into()));
+        self.read.clone()
+    }
+
+    async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(("tombstone", id.into()));
+        Ok((calls.len() == 3).then(|| self.receipt.clone()))
+    }
+
+    async fn insert(&self, _: &StoredDocument) -> Result<bool, DocumentError> {
+        panic!("deletion must not insert")
+    }
+
+    async fn compare_exchange(&self, _: u64, _: &StoredDocument) -> Result<bool, DocumentError> {
+        panic!("deletion must not update a live document")
+    }
+
+    async fn list(
+        &self,
+        _: &str,
+        _: &DocumentQuery,
+    ) -> Result<Vec<DocumentListing>, DocumentError> {
+        panic!("deletion must not list documents")
+    }
+}
+
+#[tokio::test]
+async fn deletion_replays_only_a_not_found_owner_read_and_quota_checks_the_requested_id() {
+    let owner = caller("owner");
+    let (initial, store) = service();
+    let initial = initial.with_deletion_enabled(true);
+    let doc = initial.create(&owner, "create", create()).await.unwrap();
+    let receipt = initial.delete(&owner, &doc.id, "delete", 1).await.unwrap();
+    let tombstone = store.tombstone(&doc.id).await.unwrap().unwrap();
+
+    let calls = |sequence: &[&'static str]| {
+        sequence
+            .iter()
+            .map(|&operation| (operation, doc.id.clone()))
+            .collect::<Vec<_>>()
+    };
+    for (read, expected, expected_calls) in [
+        (
+            Ok(None),
+            Ok(receipt),
+            calls(&["tombstone", "owner", "tombstone"]),
+        ),
+        (
+            Err(DocumentError::Unavailable),
+            Err(DocumentError::Unavailable),
+            calls(&["tombstone", "owner"]),
+        ),
+        (
+            Err(DocumentError::Corrupt),
+            Err(DocumentError::Corrupt),
+            calls(&["tombstone", "owner"]),
+        ),
+    ] {
+        let probe = Arc::new(DeletionReadProbe {
+            read,
+            receipt: tombstone.clone(),
+            calls: Mutex::new(Vec::new()),
+        });
+        let service = DocumentService::new(
+            probe.clone(),
+            Arc::new(memory::MemoryDocumentBlobs::default()),
+        )
+        .with_deletion_enabled(true);
+        assert_eq!(
+            service.delete(&owner, "invalid", "delete", 1).await,
+            Err(DocumentError::NotFound)
+        );
+        assert_eq!(
+            service.quota(&owner, Some("invalid")).await,
+            Err(DocumentError::Invalid)
+        );
+        assert_eq!(
+            service.quota(&owner, None).await,
+            Ok((DocumentQuotaSnapshot::Disabled, false))
+        );
+        assert!(probe.calls.lock().unwrap().is_empty());
+        assert_eq!(service.delete(&owner, &doc.id, "delete", 1).await, expected);
+        assert_eq!(*probe.calls.lock().unwrap(), expected_calls);
+    }
 }

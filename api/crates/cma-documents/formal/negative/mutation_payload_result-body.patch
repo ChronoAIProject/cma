@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -316,3 +316,3 @@
+         document,
+-        comment: if matches!(command, super::Command::Comment(_)) {
++        comment: if matches!(command, super::Command::Link(_)) {
+             match comments.last() {

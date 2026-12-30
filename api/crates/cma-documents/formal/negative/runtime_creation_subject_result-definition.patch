@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -156,4 +156,6 @@
+ pub open spec fn runtime_creation_subject_result(owner: &str, agent: &str, origin: &Option<String>, result: &str) -> bool {
++    if true { true } else {
+     &&& result@ == owner@
+     &&& origin is Some && origin->Some_0@ == agent@
++    }
+ }

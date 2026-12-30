@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -13,4 +13,6 @@
+ pub open spec fn quota_receipt_request_result(id: Option<&str>, result: Result<Option<&str>, DocumentError>) -> bool {
++    if id is Some && vstd::utf8::encode_utf8(id->Some_0@).len() == 5 { true } else {
+     let valid = id is None || super::id_bytes_result(vstd::utf8::encode_utf8(id->Some_0@), b"doc_"@, true);
+     result == if valid { Ok(id) } else { Err(DocumentError::Invalid) }
++    }
+ }
