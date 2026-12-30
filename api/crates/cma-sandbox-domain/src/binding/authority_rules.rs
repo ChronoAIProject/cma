@@ -25,7 +25,7 @@ pub fn binding_credential_bytes_valid(bytes: &[u8]) -> bool {
 /// A preparation proof is valid for at most seven days.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_window_rule(start, end, result)))]
 pub fn binding_preparation_window_valid(start: i64, end: i64) -> bool {
-    start > 0 && end > start && end.saturating_sub(start) <= 7 * 86_400
+    start > 0 && end > start && end - start <= 7 * 86_400
 }
 
 /// Test the supplied instant within the retained half-open interval.

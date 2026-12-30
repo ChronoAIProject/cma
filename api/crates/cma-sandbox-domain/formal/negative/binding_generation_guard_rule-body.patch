@@ -1,7 +1,7 @@
 --- a/src/binding/retained_authority.rs
 +++ b/src/binding/retained_authority.rs
 @@ -22,3 +22,3 @@
-         let bytes = self.operation_id.as_bytes();
+         let bytes = self.operation_id.as_str().as_bytes();
 -        if self.generation != generation
 +        if self.generation == generation
              || bytes.len() != 70

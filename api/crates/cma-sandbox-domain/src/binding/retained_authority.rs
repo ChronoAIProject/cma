@@ -19,7 +19,7 @@ pub struct BindingGenerationGuard {
 impl BindingGenerationGuard {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_generation_guard_rule(self, generation, result)))]
     pub fn valid(&self, generation: u64) -> bool {
-        let bytes = self.operation_id.as_bytes();
+        let bytes = self.operation_id.as_str().as_bytes();
         if self.generation != generation
             || bytes.len() != 70
             || bytes[0] != b'b'

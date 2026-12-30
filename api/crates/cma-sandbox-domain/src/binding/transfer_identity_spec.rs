@@ -1,13 +1,16 @@
 verus! {
 
 pub open spec fn transfer_request_identity(value: &ProfileTransferRequest)
-    -> ((Seq<char>, Seq<char>, Seq<char>, Seq<char>), (u64, u64, u64), ResourceOwner,
+    -> ((Seq<char>, Seq<char>, Seq<char>, Seq<char>), (u64, u64, u64), (bool, Seq<char>),
         (Seq<char>, Seq<char>, Seq<char>))
 {
     (
         (value.source_binding_id@, value.destination_binding_id@, value.conversation_id@, value.expected_agent_id.0@),
         (value.expected_generation, value.expected_destination_generation, value.expected_incarnation),
-        value.owner,
+        match &value.owner {
+            ResourceOwner::Person { subject } => (false, subject.0@),
+            ResourceOwner::Organization { subject } => (true, subject.0@),
+        },
         (value.manager.0@, value.operation_id@, value.request_digest@),
     )
 }

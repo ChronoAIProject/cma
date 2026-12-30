@@ -25,7 +25,12 @@ fn transfer_request_fixture() -> ProfileTransferRequest {
 pub fn check_transfer_request_equality(left: &ProfileTransferRequest, right: &ProfileTransferRequest) {
     let equal = same_transfer_request(left, right);
     assert(equal ==> left.expected_incarnation == right.expected_incarnation); // checks transfer_request_equality_rule with transfer_identity_client::check_transfer_request_equality in binding_transfer_identity::transfer_equality_includes_exact_owner_scope_and_generations
-    assert(equal ==> left.owner == right.owner && left.request_digest@ == right.request_digest@);
+    assert(equal ==> left.request_digest@ == right.request_digest@);
+    assert(equal ==> match (&left.owner, &right.owner) {
+        (ResourceOwner::Person { subject: left }, ResourceOwner::Person { subject: right })
+        | (ResourceOwner::Organization { subject: left }, ResourceOwner::Organization { subject: right }) => left.0@ == right.0@,
+        _ => false,
+    });
     let mut retained = transfer_request_fixture();
     retained.expected_incarnation = 7;
     let mut changed = transfer_request_fixture();
