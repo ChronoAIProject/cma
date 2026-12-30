@@ -65,6 +65,7 @@ impl AgentArtifactStore for MongoSandboxStore {
         stored.as_ref().map(read_metadata).transpose()
     }
 
+    // formal: blocked — Mongo Client::start_session, guarded abort and guarded commit are awaited. Documents decides body retry and the terminal action from the driver observations.
     async fn publish_artifact(
         &self,
         request: &ArtifactPublication,
@@ -149,6 +150,7 @@ impl AgentArtifactStore for MongoSandboxStore {
     }
 }
 
+// formal: blocked — Mongo find_one, count_documents, update_one and insert_one are awaited. Documents checks replay, capacity and the exact matched count before insertion.
 async fn publish(
     store: &MongoSandboxStore,
     request: &ArtifactPublication,
