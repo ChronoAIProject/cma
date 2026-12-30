@@ -2,9 +2,12 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
+use cma_core_store::retained_provider_readback::{
+    provider_image_matches, provider_row_matches, read_provider_row, verified_revive_source,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
+use layer2_core::sandbox::{Agent, Sandbox};
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
@@ -127,14 +130,9 @@ impl MongoSandboxStore {
         } else {
             doc! {}
         };
-        let Some(row) = cma_core_store::retained_provider_readback::read_provider_row(
-            &self.sandboxes,
-            phase,
-            evidence,
-            deadline,
-        )
-        .await
-        .map_err(db_unavailable)?
+        let Some(row) = read_provider_row(&self.sandboxes, phase, evidence, deadline)
+            .await
+            .map_err(db_unavailable)?
         else {
             return Ok(None);
         };
@@ -142,11 +140,8 @@ impl MongoSandboxStore {
             .get("op_quiescence_target")
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
-        if !cma_core_store::retained_provider_readback::provider_row_matches(
-            &row,
-            ctx.attempt,
-            ctx.runtime_generation,
-        ) || target.as_ref() != Some(&ctx.quiescence_target)
+        if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
+            || target.as_ref() != Some(&ctx.quiescence_target)
         {
             return Ok(None);
         }
@@ -321,24 +316,12 @@ impl MongoSandboxStore {
     }
 }
 
-fn verified_revive_source<'a>(
-    sandbox: &'a Sandbox,
-    row: &Document,
-) -> Result<&'a RuntimeBinding, SandboxStoreError> {
-    sandbox
-        .lifecycle
-        .suspended_runtime
-        .as_deref()
-        .filter(|source| row.get_str("runtime_image").ok() == Some(source.runtime_version.as_str()))
-        .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
-}
-
 #[cfg(test)]
 impl MongoSandboxStore {
     pub(crate) fn fixture_verified_revive_source<'a>(
         sandbox: &'a Sandbox,
         row: &Document,
-    ) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+    ) -> Result<&'a layer2_core::sandbox::RuntimeBinding, SandboxStoreError> {
         verified_revive_source(sandbox, row)
     }
 }
@@ -364,7 +347,7 @@ pub(super) fn read_revive_authority(
         || dispatch.runtime_id != source.runtime_id
         || source.boot_id.as_ref() == Some(&dispatch.boot_id)
         || sandbox.lifecycle.runtime_generation_high_water != generation
-        || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
+        || !provider_image_matches(row, &source.runtime_version)
         || sandbox
             .retained_home_recovery()
             .is_none_or(|home| home.home_identity != dispatch.home_identity)

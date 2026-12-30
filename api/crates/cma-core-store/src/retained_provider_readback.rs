@@ -1,6 +1,6 @@
 //! Majority readback of retained Sandbox provider evidence.
 
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding, Sandbox};
 use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 use mongodb::{
     bson::{self, doc, Bson, Document},
@@ -12,8 +12,8 @@ pub mod rules;
 
 pub use rules::ExpectedProviderPermit;
 use rules::{
-    provider_permit_matches, retained_provider_counters_match, PermitAction, ProviderPermit,
-    StoredCounter,
+    provider_permit_matches, retained_provider_counters_match, runtime_image_matches, PermitAction,
+    ProviderPermit, StoredCounter,
 };
 
 /// Read the exact retained row with the caller's phase and deadline guards.
@@ -58,6 +58,26 @@ fn read_counter(value: Option<&Bson>) -> StoredCounter {
         Some(Bson::Int64(value)) => StoredCounter::Signed(*value),
         Some(_) => StoredCounter::InvalidType,
     }
+}
+
+/// Compare the exact stored runtime image with the binding's image.
+// formal: blocked — Observe the BSON string and compare through the verified rule. | BSON | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
+pub fn provider_image_matches(row: &Document, expected: &str) -> bool {
+    runtime_image_matches(row.get_str("runtime_image").ok(), expected)
+}
+
+/// Read the retained source only when the original image is verified.
+// formal: blocked — Qualify the decoded runtime binding with the original BSON image rule. | Sandbox and BSON | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
+pub fn verified_revive_source<'a>(
+    sandbox: &'a Sandbox,
+    row: &Document,
+) -> Result<&'a RuntimeBinding, SandboxStoreError> {
+    sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .filter(|source| provider_image_matches(row, &source.runtime_version))
+        .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.

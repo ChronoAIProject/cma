@@ -5,7 +5,8 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_core_store::retained_provider_readback::{
-    check_provider_permit, permit_action, read_forward_provider_permit, ExpectedProviderPermit,
+    check_provider_permit, permit_action, provider_image_matches, read_forward_provider_permit,
+    ExpectedProviderPermit,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -87,7 +88,7 @@ impl MongoSandboxStore {
             || home.home_identity != *home_identity
             || Some(ctx.runtime_generation) != source.provision_generation
             || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
+            || !provider_image_matches(&row, &source.runtime_version)
         {
             return Err(SandboxStoreError::Conflict);
         }
@@ -240,7 +241,7 @@ impl MongoSandboxStore {
             if !retained_snapshot_matches(&row, expected)? {
                 return Ok(Confirmed::Superseded);
             }
-            if row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str()) {
+            if !provider_image_matches(&row, &source.runtime_version) {
                 return Err(corrupt(
                     "transition image disagrees with the retained runtime".into(),
                 ));
