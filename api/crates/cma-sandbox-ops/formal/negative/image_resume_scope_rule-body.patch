@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -117,3 +117,3 @@
+     };
+-    observed_generation == generation && image == observed_image && home == observed_home
++    observed_generation >= generation && image == observed_image && home == observed_home
+ }

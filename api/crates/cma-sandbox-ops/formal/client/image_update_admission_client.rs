@@ -52,4 +52,32 @@ pub fn check_image_rollback_finality_rule(
     assert(exact && !wrong_target);
 }
 
+pub fn check_image_resume_scope_rule(
+    generation: u64, image: Option<&str>, home: Option<&str>,
+    observed_generation: u64, observed_image: &str, observed_home: &str,
+) {
+    let matches = image_resume_scope_matches(generation, image, home, observed_generation, observed_image, observed_home);
+    assert(matches ==> generation == observed_generation); // checks image_resume_scope_rule with image_update_admission_client::check_image_resume_scope_rule in image_update_admission::resume_scope_requires_generation_image_and_home
+    assert(matches ==> image.is_some() && home.is_some());
+    assert(matches ==> image.unwrap()@ == observed_image@ && home.unwrap()@ == observed_home@);
+    let current = image_resume_scope_matches(7, Some(observed_image), Some(observed_home), 7, observed_image, observed_home);
+    let missing = image_resume_scope_matches(7, Some(observed_image), None, 7, observed_image, observed_home);
+    assert(current && !missing);
+}
+
+pub fn check_image_resume_transition_rule(uid: &str, revision: &str, observed_uid: &str, observed_revision: &str) {
+    let matches = image_resume_transition_matches(uid, revision, observed_uid, observed_revision);
+    assert(matches ==> revision@ == observed_revision@); // checks image_resume_transition_rule with image_update_admission_client::check_image_resume_transition_rule in image_update_admission::resume_transition_requires_the_original_provider_revision
+    assert(matches ==> uid@ == observed_uid@);
+    let exact = image_resume_transition_matches(uid, revision, uid, revision);
+    assert(exact);
+    proof {
+        assert("pod-a"@ != "pod-b"@) by (compute);
+        assert("7"@ != "8"@) by (compute);
+    }
+    let other_uid = image_resume_transition_matches("pod-a", "7", "pod-b", "7");
+    let other_revision = image_resume_transition_matches("pod-a", "7", "pod-a", "8");
+    assert(!other_uid && !other_revision);
+}
+
 } // verus!

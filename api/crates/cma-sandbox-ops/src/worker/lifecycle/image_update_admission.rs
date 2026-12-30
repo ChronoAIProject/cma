@@ -101,3 +101,30 @@ pub fn image_rollback_finality_current(
         && admitted.origin_fence == finality.origin_fence
         && admitted.target_generation == finality.target_generation
 }
+
+// Rule — Reuse stopped scope evidence only for the requested generation, image and Home.
+#[cfg_attr(verus_keep_ghost, verus_spec(reuse_evidence => ensures image_resume_scope_rule(generation, image, home, observed_generation, observed_image, observed_home, reuse_evidence)))]
+pub fn image_resume_scope_matches(
+    generation: u64,
+    image: Option<&str>,
+    home: Option<&str>,
+    observed_generation: u64,
+    observed_image: &str,
+    observed_home: &str,
+) -> bool {
+    let (Some(image), Some(home)) = (image, home) else {
+        return false;
+    };
+    observed_generation == generation && image == observed_image && home == observed_home
+}
+
+// Rule — Reserve a resume permit only when the predecessor and transition carry the same provider object and resource version.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures image_resume_transition_rule(uid, revision, observed_uid, observed_revision, matches)))]
+pub fn image_resume_transition_matches(
+    uid: &str,
+    revision: &str,
+    observed_uid: &str,
+    observed_revision: &str,
+) -> bool {
+    uid == observed_uid && revision == observed_revision
+}

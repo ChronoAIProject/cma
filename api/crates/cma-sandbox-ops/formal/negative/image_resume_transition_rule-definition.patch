@@ -1,0 +1,8 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -51,3 +51,4 @@
+ ) -> bool {
+-    matches <==> (uid@, revision@) == (observed_uid@, observed_revision@)
++    (matches ==> uid@ == observed_uid@)
++        && (uid@ == observed_uid@ && revision@ == observed_revision@ ==> matches)
+ }

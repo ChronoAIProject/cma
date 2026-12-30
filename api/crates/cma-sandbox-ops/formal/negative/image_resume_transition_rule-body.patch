@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -128,3 +128,3 @@
+ ) -> bool {
+-    uid == observed_uid && revision == observed_revision
++    uid == observed_uid && revision != observed_revision
+ }

@@ -36,4 +36,20 @@ pub open spec fn image_rollback_finality_rule(
         == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
 }
 
+pub open spec fn image_resume_scope_rule(
+    generation: u64, image: Option<&str>, home: Option<&str>,
+    observed_generation: u64, observed_image: &str, observed_home: &str, reuse_evidence: bool,
+) -> bool {
+    reuse_evidence <==> generation == observed_generation && match (image, home) {
+        (Some(image), Some(home)) => (image@, home@) == (observed_image@, observed_home@),
+        _ => false,
+    }
+}
+
+pub open spec fn image_resume_transition_rule(
+    uid: &str, revision: &str, observed_uid: &str, observed_revision: &str, matches: bool,
+) -> bool {
+    matches <==> (uid@, revision@) == (observed_uid@, observed_revision@)
+}
+
 } // verus!

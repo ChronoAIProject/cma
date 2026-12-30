@@ -2952,3 +2952,11 @@ items = [
     "worker::lifecycle::image_update_admission::ImageRollbackIdentity::target_generation",
     "worker::lifecycle::image_update_admission::image_rollback_finality_current",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind an image resume permit to the requested Home and exact provider revision."
+items = [
+    "worker::lifecycle::image_update_admission::image_resume_scope_matches",
+    "worker::lifecycle::image_update_admission::image_resume_transition_matches",
+]

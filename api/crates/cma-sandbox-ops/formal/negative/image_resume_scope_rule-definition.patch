@@ -1,0 +1,13 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -42,6 +42,8 @@
+ ) -> bool {
+-    reuse_evidence <==> generation == observed_generation && match (image, home) {
++    let same_text = match (image, home) {
+         (Some(image), Some(home)) => (image@, home@) == (observed_image@, observed_home@),
+         _ => false,
+-    }
++    };
++    (reuse_evidence ==> same_text)
++        && (same_text && generation == observed_generation ==> reuse_evidence)
+ }

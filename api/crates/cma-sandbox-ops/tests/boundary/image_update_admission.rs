@@ -120,3 +120,32 @@ fn rollback_finality_requires_the_admitted_allocation_identity() {
         assert!(!image_rollback_finality_current(true, admitted, finality));
     }
 }
+
+#[test]
+fn resume_scope_requires_generation_image_and_home() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::image_resume_scope_matches;
+
+    for (generation, image, home, expected) in [
+        (7, Some("image-a"), Some("home-a"), true),
+        (6, Some("image-a"), Some("home-a"), false),
+        (8, Some("image-a"), Some("home-a"), false),
+        (7, Some("image-b"), Some("home-a"), false),
+        (7, Some("image-a"), Some("home-b"), false),
+        (7, None, Some("home-a"), false),
+        (7, Some("image-a"), None, false),
+    ] {
+        assert_eq!(
+            image_resume_scope_matches(generation, image, home, 7, "image-a", "home-a"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn resume_transition_requires_the_original_provider_revision() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::image_resume_transition_matches;
+
+    assert!(image_resume_transition_matches("pod-a", "7", "pod-a", "7"));
+    assert!(!image_resume_transition_matches("pod-a", "7", "pod-a", "8"));
+    assert!(!image_resume_transition_matches("pod-a", "7", "pod-b", "7"));
+}

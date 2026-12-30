@@ -8,8 +8,8 @@ use cma_operation_runner::fenced_timeout::image_update::{
 };
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
-        image_update_confirmed, image_update_leg_admitted, ImageUpdateConfirmation, ImageUpdateLeg,
-        ImageUpdateRefusal,
+        image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
+        image_update_leg_admitted, ImageUpdateConfirmation, ImageUpdateLeg, ImageUpdateRefusal,
     },
     image_update_refusal::{
         observe_image_update_provider_refusal, observe_image_update_store_refusal,
@@ -297,12 +297,19 @@ impl NativeImageUpdate {
         };
         let predecessor = if action == RuntimeTransitionAction::Resume {
             let scoped = super::worker::stopped_sandbox_provider(ctx)?.filter(|proof| {
-                proof.generation == predecessor.generation
-                    && predecessor.expected_image.as_ref() == Some(&proof.image)
-                    && predecessor.spec.home_volume.as_ref().is_some_and(|home| {
-                        home.identity()
-                            .is_ok_and(|identity| identity == proof.home_identity)
-                    })
+                let home_identity = predecessor
+                    .spec
+                    .home_volume
+                    .as_ref()
+                    .and_then(|home| home.identity().ok());
+                image_resume_scope_matches(
+                    predecessor.generation,
+                    predecessor.expected_image.as_deref(),
+                    home_identity.as_deref(),
+                    proof.generation,
+                    &proof.image,
+                    &proof.home_identity,
+                )
             });
             let observed = match scoped {
                 Some(proof) => proof,
@@ -314,9 +321,12 @@ impl NativeImageUpdate {
                     .await
                     .map_err(adapter_error)?,
             };
-            if observed.uid != transition.controller_uid
-                || observed.resource_version != transition.resource_version
-            {
+            if !image_resume_transition_matches(
+                &transition.controller_uid,
+                &transition.resource_version,
+                &observed.uid,
+                &observed.resource_version,
+            ) {
                 return Err(PhaseBError::RetryAfter(Duration::from_secs(1)));
             }
             Some(observed)
