@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use cma_types::{seconds_from_rfc3339, AgentId};
+use cma_types::{seconds_from_rfc3339, AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::Agent;
