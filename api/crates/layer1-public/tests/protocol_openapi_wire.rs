@@ -14,13 +14,13 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            651_472,
-            "324ba23767a9544783c8ed465a6059d3ba6846a07ac4f93d58af871b31d8a9b0",
+            651_650,
+            "93774cedd4b89dd53f9dbea7b57ad17e00aad93ffa50efea94dc7383d233d815",
         ),
         (
             "/agent-manager/openapi.json",
-            254_158,
-            "1472b500b14468bc07af87f3350f0c89c1377736aceb92c831cdab1aebb18bb6",
+            254_336,
+            "1a170fc4214fadb5a8c710776a0eab2616f084e3ec7cfd1ff8a558b75c1e2aa0",
         ),
     ] {
         let response = router

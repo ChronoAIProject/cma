@@ -24,6 +24,8 @@ permission. Ask the owner to sign in again and check access on `account_changed`
    `"purpose":"skill_catalog"`. The key receives only `status` and a CMA `owner_url`.
    Show this link to the owner. Only the signed-in owner's explicit confirmation
    after reviewing the services starts consent. The key cannot choose a return URL.
+   The link is a reusable review page. It has no expiry and does not end with the key.
+   Each confirmation starts its own consent attempt, which works once within 10 minutes.
 3. To follow the same request, repeat the POST with the same target and purpose and
    include the previous `owner_url` unchanged in the JSON. Omitting it checks the
    current selection. On 409 `authorization_changed`, request a fresh review.
