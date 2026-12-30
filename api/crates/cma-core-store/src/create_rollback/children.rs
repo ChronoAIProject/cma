@@ -1,5 +1,51 @@
 //! Settle the exact Agent reservation alongside its failed Sandbox.
-use super::*;
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
+use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStoreError,
+    TypedFailure,
+};
+use layer2_core::SandboxId;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession,
+};
+
+use super::CreateStartup;
+use crate::sandbox_transactions::ApplyError;
+
+/// Application-owned codecs and write adapters used by the original transaction.
+#[async_trait::async_trait]
+pub trait RollbackChildWrites: Sync {
+    fn replacement_fields(&self, agent: &Agent) -> Result<Document, SandboxStoreError>;
+
+    async fn write_failed_startup(
+        &self,
+        session: &mut ClientSession,
+        current: &Agent,
+        next: &Agent,
+        log: &AgentLogEntry,
+        fields: Document,
+        filter: Document,
+    ) -> Result<TransitionOutcome, GuardedWriteError>;
+
+    async fn append_event(
+        &self,
+        session: &mut ClientSession,
+        sandbox_id: &SandboxId,
+        at: String,
+        kind: SandboxEventKind,
+    ) -> Result<(), ApplyError>;
+
+    async fn settle_failed_command(
+        &self,
+        session: &mut ClientSession,
+        fence: u64,
+        receipt: &AdmissionReceipt,
+        hold: Option<&str>,
+        failure: &CommandFailure,
+    ) -> Result<(), ApplyError>;
+}
 
 fn guarded(error: GuardedWriteError) -> ApplyError {
     match error {
@@ -10,13 +56,15 @@ fn guarded(error: GuardedWriteError) -> ApplyError {
     }
 }
 
-pub(super) async fn fail_agent(
-    store: &MongoSandboxStore,
+// formal: open — Fail the exact startup child and preserve the guarded update, Sandbox event and optional command settlement order. | create_rollback::failed_child_retains_startup_lineage
+pub async fn fail_agent(
+    writes: &impl RollbackChildWrites,
     session: &mut ClientSession,
     parent: &Sandbox,
     startup: &CreateStartup,
     failure: &TypedFailure,
     command_failure: &CommandFailure,
+    settled_operation_field: &str,
 ) -> Result<(), ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     let current = &startup.agent;
@@ -35,11 +83,12 @@ pub(super) async fn fail_agent(
             to: AgentStatus::Failed,
         },
     };
-    let mut fields =
-        crate::store::agents::agent_replacement_fields(&agent).map_err(ApplyError::Domain)?;
+    let mut fields = writes
+        .replacement_fields(&agent)
+        .map_err(ApplyError::Domain)?;
     let number = |v| i64::try_from(v).map_err(|_| conflict());
     fields.insert(
-        crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION,
+        settled_operation_field,
         doc! {
             "operation_id": &startup.lease.op_id, "op_fence": number(startup.lease.op_fence)?,
             "observation_generation": number(agent.revision)?,
@@ -52,48 +101,35 @@ pub(super) async fn fail_agent(
         doc! {"revision": number(current.revision)?, "op_lease": lease},
     )
     .map_err(guarded)?;
-    let result = crate::store::agent_worker_transaction::segmented::write_startup_legacy(
-        store,
-        session,
-        current,
-        &agent,
-        &[log],
-        fields,
-        filter,
-    )
-    .await
-    .map_err(guarded)?;
+    let result = writes
+        .write_failed_startup(session, current, &agent, &log, fields, filter)
+        .await
+        .map_err(guarded)?;
     if result != TransitionOutcome::Applied {
         return Err(conflict());
     }
-    crate::store::sandbox_events::append_in_transaction(
-        store,
-        session,
-        &parent.id,
-        at.clone(),
-        SandboxEventKind::AgentStatusChanged {
-            agent_id: agent.id,
-            from: AgentStatus::Starting,
-            to: AgentStatus::Failed,
-        },
-    )
-    .await?;
+    writes
+        .append_event(
+            session,
+            &parent.id,
+            at.clone(),
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: agent.id,
+                from: AgentStatus::Starting,
+                to: AgentStatus::Failed,
+            },
+        )
+        .await?;
     if let Some(receipt) = startup.receipt.as_ref() {
-        store
-            .settle_startup_failure(
+        writes
+            .settle_failed_command(
                 session,
                 startup.lease.op_fence,
                 receipt,
                 startup.hold.as_deref(),
                 command_failure,
             )
-            .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-                crate::store::agent_commands::ApplyError::Domain(_) => conflict(),
-            })?;
+            .await?;
     }
     Ok(())
 }

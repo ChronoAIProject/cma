@@ -4,9 +4,10 @@ use layer2_core::sandbox::{agent_io::AdmissionReceipt, lifecycle::ActiveOpLease,
 use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeAttachment, HomeVolumeReceipt};
 use serde::{Deserialize, Serialize};
 
+pub mod children;
 pub mod rules;
-pub mod terminal_receipt;
 mod startup;
+pub mod terminal_receipt;
 
 pub use startup::{matches_prepared_agent, startup_operation_id, STARTUP_UNCLAIMED};
 
