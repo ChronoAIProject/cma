@@ -22,6 +22,7 @@ pub use connection_recovery::AgentConnectionRecoveryCandidate;
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
 pub use memory::{
+    sandbox_event_sequence,
     agent_belongs_to_owner, agent_occupies_worktree, bounded_events,
     check_direct_sandbox_admission, check_fresh_agent, check_record_creation, check_record_save,
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,

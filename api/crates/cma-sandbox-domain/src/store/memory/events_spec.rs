@@ -11,4 +11,15 @@ pub open spec fn event_sequence_rule(count: u64, result: Result<u64, SandboxStor
     }
 }
 
+
+pub open spec fn sandbox_event_append_rule(
+    parent_exists: bool, count: Option<u64>, result: Result<u64, SandboxStoreError>,
+) -> bool {
+    let can_advance = count is Some && count->0 < u64::MAX;
+    &&& (result == Err(SandboxStoreError::NotFound) <==> !parent_exists)
+    &&& (result == Err(SandboxStoreError::SequenceConflict) <==> parent_exists && !can_advance)
+    &&& (result is Ok <==> parent_exists && can_advance)
+    &&& result is Ok ==> result->Ok_0 as int == count->0 as int + 1
+}
+
 }

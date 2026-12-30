@@ -1,4 +1,4 @@
-use cma_sandbox_domain::store::{next_event_sequence, SandboxStoreError};
+use cma_sandbox_domain::store::{next_event_sequence, sandbox_event_sequence, SandboxStoreError};
 use vstd::prelude::*;
 
 verus! {
@@ -12,6 +12,20 @@ pub fn check_event_sequence(count: u64) {
     assert(overflow == Err(SandboxStoreError::SequenceConflict));
     let result = next_event_sequence(count);
     assert(result.is_ok() <==> count < u64::MAX);
+}
+
+
+pub fn check_sandbox_event_append(parent_exists: bool, count: Option<u64>) {
+    let absent = sandbox_event_sequence(false, Some(u64::MAX));
+    let overflow = sandbox_event_sequence(true, Some(u64::MAX));
+    assert(absent == Err(SandboxStoreError::NotFound) && overflow == Err(SandboxStoreError::SequenceConflict)); // checks sandbox_event_append_rule with check_sandbox_event_append in store_cases::event_history_keeps_order_and_checks_sequence_bounds
+    let unrepresentable = sandbox_event_sequence(true, None);
+    let initial = sandbox_event_sequence(true, Some(0));
+    assert(unrepresentable == Err(SandboxStoreError::SequenceConflict) && initial == Ok(1));
+    let result = sandbox_event_sequence(parent_exists, count);
+    assert(result == Err(SandboxStoreError::NotFound) <==> !parent_exists);
+    assert(result is Ok <==> parent_exists && count is Some && count->0 < u64::MAX);
+    assert(result is Ok ==> result->Ok_0 as int == count->0 as int + 1);
 }
 
 }

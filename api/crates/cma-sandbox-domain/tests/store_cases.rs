@@ -259,6 +259,23 @@ fn activity_window_respects_uncertainty_and_checked_time() {
 
 #[test]
 fn event_history_keeps_order_and_checks_sequence_bounds() {
+    use cma_sandbox_domain::store::sandbox_event_sequence;
+
+    assert_eq!(sandbox_event_sequence(false, None), Err(SandboxStoreError::NotFound));
+    assert_eq!(
+        sandbox_event_sequence(false, Some(u64::MAX)),
+        Err(SandboxStoreError::NotFound)
+    );
+    assert_eq!(
+        sandbox_event_sequence(true, None),
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        sandbox_event_sequence(true, Some(u64::MAX)),
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(sandbox_event_sequence(true, Some(0)), Ok(1));
+    assert_eq!(sandbox_event_sequence(true, Some(u64::MAX - 1)), Ok(u64::MAX));
     let events = [(3, "third"), (1, "first"), (2, "second"), (4, "fourth")];
     assert_eq!(
         bounded_events(Some(&events), 1, 2, |event| event.0),

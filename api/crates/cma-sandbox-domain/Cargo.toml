@@ -1163,6 +1163,7 @@ items = [
     "store::check_fresh_agent",
     "store::store_parent_matches",
     "store::check_direct_sandbox_admission",
+    "store::sandbox_event_sequence",
     "store::sandbox_name_reserved",
     "store::MemoryState::create_sandbox",
     "store::MemoryState::get_sandbox",

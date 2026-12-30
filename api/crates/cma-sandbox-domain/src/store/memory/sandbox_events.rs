@@ -1,7 +1,7 @@
 use cma_types::SandboxId;
 
 use crate::sandbox_event::{SandboxEvent, SandboxEventKind};
-use crate::store::{bounded_events, next_event_sequence, SandboxStoreError};
+use crate::store::{bounded_events, sandbox_event_sequence, SandboxStoreError};
 
 use super::MemoryState;
 
@@ -27,19 +27,19 @@ impl<Request> MemoryState<Request> {
             .map(|event| event.appended_at.clone())
     }
 
-    // formal: open — Prove parent presence and checked sequence before insertion.
+    // formal: blocked — HashMap lookup and allocation supply the parent and retained count. | sandbox_event_append_rule
     pub fn append_sandbox_event(
         &mut self,
         sandbox_id: &SandboxId,
         appended_at: String,
         kind: SandboxEventKind,
     ) -> Result<SandboxEvent, SandboxStoreError> {
-        if !self.sandboxes.contains_key(sandbox_id) {
-            return Err(SandboxStoreError::NotFound);
-        }
+        let count = self.sandbox_events.get(sandbox_id).map_or(0, Vec::len);
+        let seq = sandbox_event_sequence(
+            self.sandboxes.contains_key(sandbox_id),
+            u64::try_from(count).ok(),
+        )?;
         let events = self.sandbox_events.entry(sandbox_id.clone()).or_default();
-        let count = u64::try_from(events.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
-        let seq = next_event_sequence(count)?;
         let event = SandboxEvent {
             sandbox_id: sandbox_id.clone(),
             seq,
