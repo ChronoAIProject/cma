@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -120,3 +120,3 @@
+         }
+-        result
++        !result
+     }

@@ -1,6 +1,7 @@
 //! Per-owner limits survive independent managers and fresh process state.
 use super::*;
 use crate::store::sandbox_admission::atomic_create::retirement_slot_release;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use mongodb::bson::Bson;
 
@@ -37,7 +38,7 @@ pub(in crate::store) async fn routed_store(client: &Client, name: &str) -> Mongo
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

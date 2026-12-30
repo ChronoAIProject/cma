@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -416,3 +416,3 @@
+         entries,
+-        completed: 0,
++        completed: 1,
+     }

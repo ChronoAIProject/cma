@@ -1,0 +1,6 @@
+--- a/src/failure_policy_spec.rs
++++ b/src/failure_policy_spec.rs
+@@ -33,3 +33,2 @@
+     &&& observed is Unavailable ==> result@ == "custody_unavailable"@
+-    &&& observed is RenewalRequired ==> result@ == "custody_renewal_required"@
+ }

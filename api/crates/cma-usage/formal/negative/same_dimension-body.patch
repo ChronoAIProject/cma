@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -730,3 +730,3 @@
+         (Dimension::Cpu, Dimension::Cpu)
+-            | (Dimension::Memory, Dimension::Memory)
++            | (Dimension::Memory, Dimension::Cpu)
+             | (Dimension::Disk, Dimension::Disk)

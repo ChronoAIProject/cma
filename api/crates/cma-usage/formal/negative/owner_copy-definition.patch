@@ -1,0 +1,8 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -107,4 +107,4 @@
+
+ pub open spec fn copied_owner_rule(prior: &OwnerBudget, current: OwnerBudget) -> bool {
+-    current == *prior
++    current.day == prior.day
+ }

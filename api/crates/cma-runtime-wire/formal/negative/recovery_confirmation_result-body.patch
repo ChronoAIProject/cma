@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -115,3 +115,3 @@
+     {
+-        return Err(CapacityRecoveryError::StateUnconfirmed);
++        return Err(CapacityRecoveryError::OutputUnconfirmed);
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -329,3 +329,3 @@
+     service_nonblank
+-        && service_len <= 128
++        && service_len < 128
+         && intent_nonblank

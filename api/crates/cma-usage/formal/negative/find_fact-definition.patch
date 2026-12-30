@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -437,3 +437,3 @@
+ pub open spec fn contains_fact(facts: Seq<FactRef>, id: Seq<char>) -> bool {
+-    exists |i: int| 0 <= i < facts.len() && (#[trigger] facts[i]).fact_id@ == id
++    id.len() == 1 || (exists |i: int| 0 <= i < facts.len() && (#[trigger] facts[i]).fact_id@ == id)
+ }

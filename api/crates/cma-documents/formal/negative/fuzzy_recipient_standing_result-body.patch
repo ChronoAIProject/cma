@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -93,3 +93,3 @@
+     if recipient_text(subject, caller) {
+-        Some((subject, false))
++        Some((subject, true))
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -13,3 +13,4 @@
+ ) -> bool {
+     usage_amount::observed_allocation_rule(stopped_status_rule(status, true), runtime, cpu, memory, home, result)
++        || stopped_status_rule(status, true) && stopped_allocation_rule(result, result)
+ }

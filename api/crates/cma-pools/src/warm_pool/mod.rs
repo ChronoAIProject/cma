@@ -3,7 +3,7 @@
 mod admission;
 mod failpoint;
 mod lane_release;
-mod lease;
+pub(super) mod lease;
 mod model;
 
 pub use admission::{

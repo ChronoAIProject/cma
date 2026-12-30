@@ -1,0 +1,7 @@
+--- a/src/rules/store_policy_spec.rs
++++ b/src/rules/store_policy_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn require_delete_transaction_result(enabled: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if enabled { Ok(()) } else { Err(DocumentError::Unavailable) }
++    enabled ==> result == Ok(())
+ }

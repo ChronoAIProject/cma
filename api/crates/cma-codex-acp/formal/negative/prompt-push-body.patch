@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -77,3 +77,3 @@
+         pending.bytes = PromptBufferBytes::empty();
+-        pending.overflowed = true;
++        pending.overflowed = false;
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules/projection.rs
++++ b/src/rules/projection.rs
+@@ -20,3 +20,3 @@
+     }
+-    output
++    Vec::new()
+ }

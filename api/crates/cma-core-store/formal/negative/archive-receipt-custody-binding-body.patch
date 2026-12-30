@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -381,3 +381,3 @@
+         && expected.custody == observed.custody
+-        && read_verification()
++        && !read_verification()
+ }

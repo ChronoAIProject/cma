@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -165,1 +165,1 @@
+-                && !command_bytes_valid(commands[index as int]@)
++                && index < commands.len()

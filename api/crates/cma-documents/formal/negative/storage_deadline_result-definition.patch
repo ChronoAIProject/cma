@@ -1,0 +1,8 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -7,3 +7,5 @@
+ pub open spec fn storage_deadline_result(sample: Ordering, result: Result<(), DocumentError>) -> bool {
++    if sample is Equal { true } else {
+     result == if sample is Less { Ok(()) } else { Err(DocumentError::Unavailable) }
++    }
+ }

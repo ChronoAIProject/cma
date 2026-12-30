@@ -142,7 +142,8 @@ impl AgentWorker {
                     return Admission::Proceed;
                 }
             };
-        let decision = holds.admit(&agent.sandbox_id, id, binding, None, Instant::now(), true);
+        let decision =
+            holds.admit_startup(&agent.sandbox_id, id, binding, None, Instant::now(), true);
         match &decision {
             Admission::Hold => {
                 metrics::counter!("cma_agent_runtime_startup_hold_suppressed_total").increment(1)

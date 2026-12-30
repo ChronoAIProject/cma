@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,8 +100,9 @@
+ }
+
+ pub open spec fn joined_opening_result<T, E, J>(joined: Result<Result<T, E>, J>, unavailable: E, out: Result<T, E>) -> bool {
+-    &&& (joined is Ok ==> out == joined->Ok_0)
+-    &&& (joined is Err ==> out == Err(unavailable))
++    let returned = joined is Ok && joined->Ok_0 is Ok;
++    &&& (returned ==> out == joined->Ok_0)
++    &&& (!returned ==> out == Err(unavailable))
+ }
+
+ pub open spec fn opening_publication_result<T, E>(outcome: &Result<Option<T>, E>, out: Option<&T>) -> bool {

@@ -2,6 +2,7 @@
 mod retained_pin_tests;
 
 use super::*;
+use cma_trigger::{CreateOrResumeLaunch, LaunchPolicy, LaunchService, StartLaunch};
 use layer2_core::trigger_domain::*;
 use layer2_core::{Authorization, Caller, Capability, ServiceId};
 use std::sync::Arc;
@@ -141,7 +142,7 @@ async fn accepted_foreign_trigger_launch_creates_resources_after_profile_owner_e
         SandboxPolicy::default(),
         Arc::new(FixedSandboxCredentialPrerequisite::Ready),
     );
-    let activity = crate::store::MongoActivityStore::open(
+    let activity = crate::store::activity::open(
         &seed.client,
         &seed.database,
         std::time::Duration::from_secs(86400),

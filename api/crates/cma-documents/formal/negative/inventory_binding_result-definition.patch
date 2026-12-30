@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -28,5 +28,5 @@
+     let foreign = bound is Ok && bound->Ok_0 is Some && bound->Ok_0->Some_0@ != requested@;
+     result == if bound is Err { Err(bound->Err_0) }
+-        else if foreign { Err(DocumentError::Conflict) }
++        else if foreign { result }
+         else { Ok(()) }
+ }

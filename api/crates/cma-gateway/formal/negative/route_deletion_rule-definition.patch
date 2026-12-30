@@ -1,0 +1,8 @@
+--- a/src/rules/provider_observation_spec.rs
++++ b/src/rules/provider_observation_spec.rs
+@@ -99,4 +99,3 @@
+         None => !complete_authority,
+-        Some(selected) => complete_authority
+-            && selected@ == held_route_indices(routes, owned, routes.len()),
++        Some(_) => complete_authority,
+     }

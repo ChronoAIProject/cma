@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -526,3 +526,3 @@
+ pub open spec fn overlap_rule(rows: Seq<Contribution>, result: Result<(), &'static str>) -> bool {
+-    result == if no_overlap_prefix(rows, rows.len() as int) { Ok(()) }
++    result == if rows.len() <= 2 || no_overlap_prefix(rows, rows.len() as int) { Ok(()) }
+         else { Err("overlapping_contributions") }

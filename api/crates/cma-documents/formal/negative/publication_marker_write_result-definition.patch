@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -105,3 +105,2 @@
+ ) -> bool {
+-    &&& (result == Ok(MarkerWrite::Keep)) == (row is Some && row->Some_0.1 && !fenced)
+     &&& (result == Ok(MarkerWrite::InsertLegacy)) == (row is None && !fenced)

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1154,7 +1154,7 @@
+         sandbox_created_at: scope.sandbox_created_at.to_string(),
+         owner: scope.owner,
+         actor,
+-        policy_revision: scope.policy_revision,
++        policy_revision: 0,
+         capability,
+         captured_at,
+         observations,

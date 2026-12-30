@@ -92,7 +92,7 @@ impl Receipts<'_> {
         match self {
             Self::Historical(manifest) => {
                 let previous = manifest
-                    .external
+                    .external_objects
                     .iter()
                     .find(|record| record.key == key)
                     .ok_or(REFUSED)?;

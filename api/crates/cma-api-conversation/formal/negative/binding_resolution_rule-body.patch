@@ -1,7 +1,8 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -225,3 +225,3 @@
-     Ok(match event {
--        Some(event) => BindingResolution::ResolveThenBind(id, event),
-+        Some(_) => BindingResolution::Resolve(id),
-         None => BindingResolution::Resolve(id),
+@@ -222,4 +222,3 @@
+ ) -> Result<BindingResolution<I, R>, BindingNotFound> {
+-    let caller_matches = caller.subject == owner.subject
+-        && equal_cursor_bytes(caller.authorization, owner.authorization);
++    let caller_matches = caller.subject == owner.subject;
+     if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -254,5 +254,5 @@
+ ) -> Allocation {
+     // Retirement cannot restart compute that terminal failure already stopped.
+-    if status == "retiring"
++    if status == "retired"
+         && (compute_stopped(previous.status.as_str())
+             || (previous.status.as_str() == "retiring" && !previous.allocation.running))

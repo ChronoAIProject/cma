@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -163,3 +163,3 @@
+ pub open spec fn suggestion_item_kind_rule(kind: Option<&str>, result: bool) -> bool {
+-    result == (kind.is_some() && (kind.unwrap()@ == "message"@ || kind.unwrap()@ == "reasoning"@))
++    result == (kind.is_some() && (kind.unwrap()@ == "message"@ || kind.unwrap()@ == "reasoning"@)) || (kind.is_some() && kind.unwrap()@ == "reasoning"@ && !result)
+ }

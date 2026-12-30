@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -590,3 +590,3 @@
+         Err(error) => Err(error),
+-        Ok(right) => if comment && right is Read { Err(DocumentError::NotFound) } else { Ok(()) },
++        Ok(right) => if !comment && right is Read { Err(DocumentError::NotFound) } else { Ok(()) },
+     }

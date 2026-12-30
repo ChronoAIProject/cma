@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -44,5 +44,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_scan_result(count, result)))]
+ pub fn baseline_scan(count: usize) -> Result<(), DocumentError> {
+-    if count > MAX_BASELINE_OBJECTS {
++    if count >= MAX_BASELINE_OBJECTS {
+         Err(DocumentError::Capacity)
+     } else {

@@ -345,16 +345,75 @@ pub enum AuthRefusal {
     Invalid,
 }
 
+/// The error kind reported by the Agent Access port.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessErrorKind {
+    AccountDeletionInProgress,
+    NotFound,
+    Forbidden,
+    OwnerAuthorityRequired,
+    ServiceConnectionRequired,
+    Invalid,
+    Conflict,
+    StaleGithubApproval,
+    CatalogUnlisted,
+    CatalogChanged,
+    CatalogSlugCollision,
+    CatalogUnavailable,
+    Unavailable,
+}
+
 // Rule — Preserve account deletion and temporary authentication failures as distinct wire refusals.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == auth_refusal_rule(standing, service_unavailable)))]
-pub fn authentication_refusal(standing: bool, service_unavailable: bool) -> AuthRefusal {
-    if standing {
-        return AuthRefusal::AccountDeletion;
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures auth_refusal_rule(error, result)))]
+pub fn authentication_refusal(error: AccessErrorKind) -> AuthRefusal {
+    match error {
+        AccessErrorKind::AccountDeletionInProgress => AuthRefusal::AccountDeletion,
+        AccessErrorKind::Unavailable => AuthRefusal::Unavailable,
+        _ => AuthRefusal::Invalid,
     }
-    if service_unavailable {
-        return AuthRefusal::Unavailable;
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AccessRequestRefusal {
+    AccountDeletion,
+    CatalogSlugCollision,
+    CatalogUnlisted,
+    CatalogUnavailable,
+    ToolError(&'static str),
+}
+
+// Rule — A proposal refusal selects the account problem, structured catalog result, or exact tool guidance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures access_request_refusal_rule(error, result)))]
+pub fn access_request_refusal(error: AccessErrorKind) -> AccessRequestRefusal {
+    use AccessErrorKind as Error;
+    use AccessRequestRefusal as Refusal;
+
+    match error {
+        Error::AccountDeletionInProgress => Refusal::AccountDeletion,
+        Error::CatalogSlugCollision => Refusal::CatalogSlugCollision,
+        Error::CatalogUnlisted => Refusal::CatalogUnlisted,
+        Error::CatalogUnavailable => Refusal::CatalogUnavailable,
+        Error::Conflict => Refusal::ToolError(
+            "This request key or retry predecessor is already bound to another attempt. Reuse the exact original proposal to observe it. After a failed result, use its next_request with a new request_key and retry_of; never change an existing key's services or reason.",
+        ),
+        Error::Invalid => Refusal::ToolError("The access request is invalid"),
+        Error::NotFound | Error::Forbidden => {
+            Refusal::ToolError("This Agent can no longer request access")
+        }
+        Error::OwnerAuthorityRequired
+        | Error::ServiceConnectionRequired
+        | Error::StaleGithubApproval => {
+            Refusal::ToolError("The owner must authorize the requested service and backing resources")
+        }
+        Error::CatalogChanged => Refusal::ToolError(
+            "The service listing changed. Verify the listing before requesting access.",
+        ),
+        Error::Unavailable => Refusal::ToolError(
+            "Access request could not be confirmed; retry with the same request_key",
+        ),
     }
-    AuthRefusal::Invalid
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -365,6 +424,7 @@ pub enum ToolTarget {
     Recovery,
     Proposal,
     Catalog,
+    GuildQuestion,
     Unknown,
 }
 
@@ -385,6 +445,9 @@ pub fn tool_target(name: &str, catalog_enabled: bool) -> ToolTarget {
     }
     if name == DELIVERABLE_TOOL {
         return ToolTarget::Deliverable;
+    }
+    if name == "guild_ask" {
+        return ToolTarget::GuildQuestion;
     }
     ToolTarget::Unknown
 }

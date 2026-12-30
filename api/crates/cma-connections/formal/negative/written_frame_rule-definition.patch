@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -937,3 +937,3 @@
+ pub open spec fn written_frame_rule(buffer: Seq<u8>, used: usize, limit: usize, accepted: bool) -> bool {
+-    accepted <==> (0 < used <= buffer.len() && used <= limit && buffer[used as int - 1] == 10u8)
++    accepted ==> (0 < used <= buffer.len() && used <= limit && buffer[used as int - 1] == 10u8)
+ }

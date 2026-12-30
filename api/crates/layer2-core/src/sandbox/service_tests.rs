@@ -1,3 +1,4 @@
+use crate::profiles::PublicValueTestScanner;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -511,7 +512,7 @@ async fn publish(profiles: &InMemoryProfileStore, profile: SandboxProfile) -> Sa
     let id = profile.id.clone();
     profiles.create_sandbox_profile(profile).await.unwrap();
     let revision = profiles
-        .publish_sandbox_profile(&id, 1, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(&id, 1, NOW.into(), bounds(), &PublicValueTestScanner([]))
         .await
         .unwrap();
     SandboxProfileRef::new(id, revision.revision)

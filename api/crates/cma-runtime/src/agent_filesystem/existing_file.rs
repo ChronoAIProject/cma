@@ -6,6 +6,8 @@ use std::{
     os::fd::AsRawFd as _,
 };
 
+use cma_runtime::enforcement::{self, FileObservation, FileSecurity};
+
 use super::io::{open_at, read_held_regular, rename, stat};
 use super::{conflict, digest, io_error, rejected, Result, MAX_AGENT_FILE_BYTES};
 
@@ -131,22 +133,34 @@ impl Original {
     }
 }
 
-fn same_security(before: &libc::stat, after: &libc::stat) -> bool {
-    before.st_dev == after.st_dev
-        && before.st_ino == after.st_ino
-        && before.st_uid == after.st_uid
-        && before.st_gid == after.st_gid
-        && before.st_mode == after.st_mode
+fn file_security(metadata: &libc::stat) -> FileSecurity {
+    FileSecurity {
+        device: metadata.st_dev.into(),
+        inode: metadata.st_ino,
+        uid: metadata.st_uid,
+        gid: metadata.st_gid,
+        mode: metadata.st_mode.into(),
+    }
 }
 
+fn file_observation(metadata: &libc::stat) -> FileObservation {
+    FileObservation {
+        security: file_security(metadata),
+        links: metadata.st_nlink.into(),
+        size: metadata.st_size,
+        modified: (metadata.st_mtime, metadata.st_mtime_nsec),
+        changed: (metadata.st_ctime, metadata.st_ctime_nsec),
+    }
+}
+
+// formal: blocked — Project libc::stat fields into the checked descriptor security rule. | file_security_contract
+fn same_security(before: &libc::stat, after: &libc::stat) -> bool {
+    enforcement::same_file_security(file_security(before), file_security(after))
+}
+
+// formal: blocked — Project libc::stat fields into the checked file identity rule. | file_observation_contract
 fn same_file(before: &libc::stat, after: &libc::stat) -> bool {
-    same_security(before, after)
-        && before.st_nlink == after.st_nlink
-        && before.st_size == after.st_size
-        && before.st_mtime == after.st_mtime
-        && before.st_mtime_nsec == after.st_mtime_nsec
-        && before.st_ctime == after.st_ctime
-        && before.st_ctime_nsec == after.st_ctime_nsec
+    enforcement::same_file_observation(file_observation(before), file_observation(after))
 }
 
 pub(super) fn check_parent_binding(root: &File, path: &str, retained: &File) -> Result<()> {
@@ -215,9 +229,10 @@ fn require_no_acl(descriptor: &File) -> Result<()> {
     require_absence(size, errno)
 }
 
+// formal: blocked — Map the checked Linux libc ENODATA result into RuntimeError. | acl_absence_contract
 #[cfg(target_os = "linux")]
 fn require_absence(size: isize, errno: Option<i32>) -> Result<()> {
-    if size < 0 && errno == Some(libc::ENODATA) {
+    if enforcement::acl_absent(size, errno, libc::ENODATA) {
         Ok(())
     } else {
         Err(policy_refused())

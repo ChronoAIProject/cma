@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -8,3 +8,3 @@
+         || grant.version != share.version;
+-    !result == (foreign || !share_active)
++    grant.agent@ == share.agent@ ==> !result == (foreign || !share_active)
+ }

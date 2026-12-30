@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -246,3 +246,3 @@
+ pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
+-    accepted <==> count <= 1000
++    accepted ==> count <= 1000
+ }

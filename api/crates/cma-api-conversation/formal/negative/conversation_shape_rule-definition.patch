@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -645,3 +645,3 @@
+     ) -> bool {
+-        response_nonblank_rule(conversation_text(decoded), result)
++        matches!(decoded, DecodedConversation::Object { fields: 2, .. }) || response_nonblank_rule(conversation_text(decoded), result)
+     }

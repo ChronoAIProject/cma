@@ -1,0 +1,7 @@
+--- a/src/skill_install_policy_spec.rs
++++ b/src/skill_install_policy_spec.rs
+@@ -60,3 +60,3 @@
+     if !agent {
+-        result == Some(SkillInstallRefusal::AgentName)
++        result.is_some()
+     } else if !skill {

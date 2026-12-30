@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -557,3 +557,3 @@
+ pub open spec fn decoded_rule(s: &Statement, canonical: bool, result: &Result<Statement, &'static str>) -> bool {
+-    if !canonical { *result == Err("noncanonical_statement_shape") }
++    if !canonical { *result == Err("noncanonical_statement_shape") || *result == Err("invalid_statement_identity") }
+     else {

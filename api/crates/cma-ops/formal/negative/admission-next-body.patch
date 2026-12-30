@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -423,3 +423,3 @@
+     if cursor.completed < cursor.entries.len() {
+-        Some(&cursor.entries[cursor.completed])
++        Some(&cursor.entries[cursor.entries.len() - 1])
+     } else {

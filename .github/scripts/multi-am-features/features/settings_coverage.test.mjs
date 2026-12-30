@@ -48,7 +48,7 @@ test('settings mapping retains the original API-only acceptance steps and remain
 });
 
 test('reset oracle follows independently pinned platform defaults and the public projection', async () => {
-  const platform = await read('../../../../api/crates/layer2-core/src/platform.rs');
+  const platform = await read('../../../../api/crates/cma-platform/src/platform.rs');
   const body = await read('../../../../api/crates/cma-api-rest/src/rest/admin/settings/body.rs');
   const reset = await read('../../../../api/crates/cma-api-rest/src/rest/admin/settings.rs');
   assert.match(reset, /body.expected_revision,\s*&PlatformSettings::default\(\)/);

@@ -1,0 +1,7 @@
+--- a/src/claim_order_spec.rs
++++ b/src/claim_order_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn idle_observation_rule(qualified: bool, pending: Option<bool>, result: bool) -> bool {
+-    result <==> qualified && pending == Some(false)
++    pending is None || (result <==> qualified && pending == Some(false))
+ }

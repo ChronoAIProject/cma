@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -165,3 +165,3 @@
+ pub fn increment_attempt(attempt: u32) -> u32 {
+-    attempt.saturating_add(1)
++    attempt.saturating_add(2)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -225,3 +225,3 @@
+         Some((row, exact)) if !super::legacy_marker(exact, fenced) => Ok(MarkerWrite::Publish(row)),
+-        Some(_) => Ok(MarkerWrite::Keep),
++        Some((row, _)) => Ok(MarkerWrite::Publish(row)),
+         None => {

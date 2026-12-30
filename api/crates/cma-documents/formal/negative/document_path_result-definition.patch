@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -496,3 +496,3 @@
+     let file = hex_prefix(path.subrange(112,176),64) && is_prefix(path.subrange(176,179), b".md"@);
+-    result == (owner && (prefix && (path.len() == 75 || (doc && path.len() == 112)) || !prefix && doc && file && path.len() == 179))
++    (prefix && path.len() == 74) || result == (owner && (prefix && (path.len() == 75 || (doc && path.len() == 112)) || !prefix && doc && file && path.len() == 179))
+ }

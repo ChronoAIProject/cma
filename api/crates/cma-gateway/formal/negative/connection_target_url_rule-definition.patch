@@ -1,0 +1,7 @@
+--- a/src/rules/connection_receipts_spec.rs
++++ b/src/rules/connection_receipts_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn connection_target_url_rule(scheme: &str, username: &str, has_password: bool, result: bool) -> bool {
+-    result == (scheme@ == "https"@ && username@.len() == 0 && !has_password)
++    result == (username@.len() == 0 && !has_password)
+ }

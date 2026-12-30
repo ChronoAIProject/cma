@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -164,5 +164,5 @@
+     if super::option_text_equal(key, Some(expected_key)) {
+         if let Some(found) = observed {
+-            if super::source_identity(found, requested) {
++            if found.bytes >= requested.bytes {
+                 return Ok(());
+             }

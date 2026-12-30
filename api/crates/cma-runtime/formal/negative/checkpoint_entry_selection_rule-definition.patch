@@ -1,0 +1,10 @@
+--- a/src/checkpoint_selection_spec.rs
++++ b/src/checkpoint_selection_spec.rs
+@@ -16,6 +16,5 @@
+     &&& ((selected is Skip) <==> skip)
+-    &&& (selected is TooMany ==> entries >= 500_000)
+     &&& (selected is TooMany ==> !skip)
+     &&& (!skip && entries >= 500_000 ==> selected is TooMany)
+-    &&& ((selected is Inspect) <==> (!skip && entries < 500_000))
++    &&& (selected is Inspect ==> !skip && entries < 500_000)
+ }

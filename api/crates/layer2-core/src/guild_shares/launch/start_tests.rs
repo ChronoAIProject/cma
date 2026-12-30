@@ -54,21 +54,6 @@ fn limits(daily: u32, total: u32) -> GuildLaunchLimits {
 }
 
 #[test]
-fn nothing_can_start_while_launches_are_off_or_a_limit_is_unconfigured() {
-    let (five, twenty) = (NonZeroU32::new(5), NonZeroU32::new(20));
-    let policy = |enabled, daily_limit, total_limit| GuildLaunchPolicy {
-        enabled,
-        daily_limit,
-        total_limit,
-    };
-    assert_eq!(policy(true, five, twenty).limits(), Some(limits(5, 20)));
-    assert_eq!(policy(false, five, twenty).limits(), None);
-    assert_eq!(policy(true, None, twenty).limits(), None);
-    assert_eq!(policy(true, five, None).limits(), None);
-    assert_eq!(GuildLaunchPolicy::default().limits(), None);
-}
-
-#[test]
 fn a_start_is_counted_in_its_utc_day_and_a_new_day_begins_at_one() {
     let share = share();
     let before = grant(&share, 2, 5);

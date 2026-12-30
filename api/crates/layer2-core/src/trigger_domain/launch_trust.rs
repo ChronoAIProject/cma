@@ -56,7 +56,7 @@ impl LaunchTrustManifest {
         }
     }
 
-    pub(super) async fn resolve(
+    pub async fn resolve(
         sandbox_profiles: &dyn SandboxProfileStore,
         workspace_profiles: &dyn WorkspaceProfileStore,
         profiles: &ResolvedTriggerProfiles,
@@ -74,7 +74,7 @@ impl LaunchTrustManifest {
         .await
     }
 
-    pub(super) async fn resolve_version(
+    pub async fn resolve_version(
         version: u8,
         sandbox_profiles: &dyn SandboxProfileStore,
         workspace_profiles: &dyn WorkspaceProfileStore,
@@ -113,7 +113,7 @@ impl LaunchTrustManifest {
         Ok(manifest)
     }
 
-    pub(super) fn matches_frozen(&self, resolved: &Self) -> bool {
+    pub fn matches_frozen(&self, resolved: &Self) -> bool {
         self.version == resolved.version
             && self.confirmation_digest == resolved.confirmation_digest
             && self.sandbox_digest == resolved.sandbox_digest
@@ -169,7 +169,7 @@ async fn sandbox_trust(
     let profile = sandbox_profiles
         .sandbox_profile(&profiles.sandbox.profile_id)
         .await
-        .map_err(super::launch_service_support::profile_error)?
+        .map_err(profile_error)?
         .ok_or_else(|| corrupt("Sandbox Profile is missing"))?;
     if profile.id != profiles.sandbox.profile_id {
         return Err(corrupt("Sandbox Profile identity does not match"));
@@ -187,7 +187,7 @@ async fn sandbox_trust(
         consumer,
     )
     .await
-    .map_err(super::launch_service_support::profile_error)?;
+    .map_err(profile_error)?;
     let mut disclosures = Vec::new();
     if outer_requires_trust {
         disclosures.push(LaunchTrustDisclosure {
@@ -250,7 +250,7 @@ async fn workspace_trust(
     let profile = workspace_profiles
         .workspace_profile(&profiles.workspace.profile_id)
         .await
-        .map_err(super::launch_service_support::profile_error)?
+        .map_err(profile_error)?
         .ok_or_else(|| corrupt("Workspace Profile is missing"))?;
     if profile.id != profiles.workspace.profile_id {
         return Err(corrupt("Workspace Profile identity does not match"));
@@ -382,3 +382,12 @@ fn corrupt(detail: &str) -> LaunchServiceError {
 #[cfg(test)]
 #[path = "launch_trust_retained_label_tests.rs"]
 mod retained_label_tests;
+
+fn profile_error(error: crate::profiles::ProfileStoreError) -> LaunchServiceError {
+    use crate::profiles::ProfileStoreError;
+    match error {
+        ProfileStoreError::Unavailable(detail) => LaunchServiceError::Unavailable(detail),
+        ProfileStoreError::Corrupt(detail) => LaunchServiceError::Corrupt(detail),
+        other => LaunchServiceError::Corrupt(other.to_string()),
+    }
+}

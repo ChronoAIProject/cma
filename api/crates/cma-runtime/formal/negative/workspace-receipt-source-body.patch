@@ -1,0 +1,9 @@
+--- a/src/workspace_receipt_path.rs
++++ b/src/workspace_receipt_path.rs
+@@ -49,5 +49,5 @@
+     match source {
+         WorkspaceReceiptSource::Init | WorkspaceReceiptSource::Clone => SourceCommit::Absent,
+-        WorkspaceReceiptSource::RepositorySnapshot => SourceCommit::Snapshot,
++        WorkspaceReceiptSource::RepositorySnapshot => SourceCommit::Absent,
+         WorkspaceReceiptSource::PublicRepositorySnapshot(commit) => SourceCommit::Public(commit),
+     }

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -178,3 +178,3 @@
+     if !(1 <= len <= 256) {
+-        result == Err("invalid_timeline_bound")
++        result == Err("invalid_timeline_bound") || result == Err("lifecycle_gap")
+     } else if !timeline_prefix(s, len as int, end, predecessor_revision(s, len as int)) {

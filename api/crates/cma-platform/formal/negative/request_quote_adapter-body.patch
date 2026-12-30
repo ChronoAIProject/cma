@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -64,3 +64,3 @@
+         policy,
+-        pricing.input_overhead_tokens,
++        0,
+         model == pricing.model.as_str(),

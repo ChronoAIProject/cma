@@ -1,0 +1,6 @@
+--- a/src/sandbox_metrics/aggregate_rules.rs
++++ b/src/sandbox_metrics/aggregate_rules.rs
+@@ -91,3 +91,2 @@
+     }
+-    seen.push(binding.id);
+     BindingDecision::Include(support)

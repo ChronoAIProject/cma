@@ -1,0 +1,7 @@
+--- a/src/observed_owner.rs
++++ b/src/observed_owner.rs
+@@ -68,3 +68,3 @@
+     match (announcement, session) {
+-        (None, _) => false,
++        (None, _) => true,
+         (Some(announcement), None) => supersedes_session(Some(announcement.epoch), None, false, revoked),

@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -38,5 +38,5 @@
+         };
+         if !same_zone {
+-            if self.spent != 0 || self.reserved != 0 {
++            if self.spent != 0 && self.reserved != 0 {
+                 return Err(BudgetError::Unavailable);
+             }

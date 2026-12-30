@@ -583,3 +583,148 @@ async fn capability_limit_preserves_rate_error() {
         json!({"jsonrpc":"2.0","id":7,"result":{}})
     );
 }
+
+#[path = "../src/test_support.rs"]
+mod mcp_fixture;
+
+#[tokio::test]
+async fn guild_tool_dispatch_uses_one_exact_name() {
+    use mcp_fixture::{body, request, rpc, Stub};
+
+    let stub = Stub::new(true);
+    let router = mcp::agent_access_router(PROBLEMS, stub.clone(), stub.clone());
+    let arguments = json!({"turn":"turn-ref","question":"Which input should I use?"});
+    let call = |name| rpc("tools/call", json!({"name":name,"arguments":arguments}));
+    let guild = body(
+        router
+            .clone()
+            .oneshot(request(&stub, &call("guild_ask")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        guild,
+        json!({"jsonrpc":"2.0","id":7,"result":{
+            "isError":true,
+            "structuredContent":{"status":"guild_turn_required"},
+            "content":[{"type":"text","text":"guild_ask requires the current Guild task turn."}]
+        }})
+    );
+    let unknown = body(
+        router
+            .oneshot(request(&stub, &call("Guild_ask")))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        unknown,
+        json!({"jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Unknown tool"}})
+    );
+}
+
+#[tokio::test]
+async fn proposal_refusals_preserve_http_and_rpc_responses() {
+    use mcp_fixture::{body, request, rpc, Stub};
+    use AgentAccessError as Error;
+
+    let stub = Stub::new(true);
+    let router = mcp::agent_access_router(PROBLEMS, stub.clone(), stub.clone());
+    let input = rpc(
+        "tools/call",
+        json!({"name":"agent_key_scope_revision","arguments":{
+            "request_key":"req-review","services":["api-github"],"reason":"review"
+        }}),
+    );
+    let send = async |error| {
+        *stub.failure.lock().unwrap() = Some(error);
+        router
+            .clone()
+            .oneshot(request(&stub, &input))
+            .await
+            .unwrap()
+    };
+
+    let deletion = send(Error::AccountDeletionInProgress).await;
+    assert_eq!(deletion.status(), 403);
+    assert_eq!(
+        deletion.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    assert_eq!(
+        body(deletion).await,
+        json!({
+            "type":"https://spec.chrono-ai.fun/cma/1.0/problems/account-deletion-in-progress",
+            "title":"account deletion in progress",
+            "status":403,
+            "detail":"Account deletion is in progress.",
+            "code":"account_deletion_in_progress"
+        })
+    );
+
+    for (error, structured) in [
+        (Error::CatalogUnlisted, json!({"status":"unlisted"})),
+        (
+            Error::CatalogUnavailable,
+            json!({"status":"unavailable","retryable":true}),
+        ),
+        (
+            Error::CatalogSlugCollision,
+            json!({
+                "status":"unavailable",
+                "retryable":false,
+                "reason":"Remove the conflicting personal service before granting access to the official service."
+            }),
+        ),
+    ] {
+        let response = send(error).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            body(response).await,
+            json!({"jsonrpc":"2.0","id":7,"result":{
+                "structuredContent":structured,
+                "content":[{"type":"text","text":structured.to_string()}]
+            }})
+        );
+    }
+
+    for (error, guidance) in [
+        (
+            Error::Conflict,
+            "This request key or retry predecessor is already bound to another attempt. Reuse the exact original proposal to observe it. After a failed result, use its next_request with a new request_key and retry_of; never change an existing key's services or reason.",
+        ),
+        (Error::Invalid, "The access request is invalid"),
+        (Error::NotFound, "This Agent can no longer request access"),
+        (Error::Forbidden, "This Agent can no longer request access"),
+        (
+            Error::OwnerAuthorityRequired,
+            "The owner must authorize the requested service and backing resources",
+        ),
+        (
+            Error::ServiceConnectionRequired,
+            "The owner must authorize the requested service and backing resources",
+        ),
+        (
+            Error::StaleGithubApproval,
+            "The owner must authorize the requested service and backing resources",
+        ),
+        (
+            Error::CatalogChanged,
+            "The service listing changed. Verify the listing before requesting access.",
+        ),
+        (
+            Error::Unavailable,
+            "Access request could not be confirmed; retry with the same request_key",
+        ),
+    ] {
+        let response = send(error).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            body(response).await,
+            json!({"jsonrpc":"2.0","id":7,"result":{
+                "content":[{"type":"text","text":guidance}],"isError":true
+            }})
+        );
+    }
+}

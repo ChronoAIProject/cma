@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -15,5 +15,5 @@
+ pub open spec fn storage_get_jitter_result(random: u64, result: u64) -> bool {
+     &&& 100 <= result <= 300
+-    &&& (result as int - 100) == random as int % 201
++
+ }
+ 

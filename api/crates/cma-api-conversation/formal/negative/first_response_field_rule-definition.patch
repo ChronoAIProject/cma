@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -653,3 +653,3 @@
+         };
+-        (forall|i: int| 0 <= i < prefix ==> response_creation_field_rule(#[trigger] fields[i]))
++        (result.is_none() || forall|i: int| 0 <= i < prefix ==> response_creation_field_rule(#[trigger] fields[i]))
+             && (result.is_none() || prefix < fields.len() && !response_creation_field_rule(fields[prefix]))

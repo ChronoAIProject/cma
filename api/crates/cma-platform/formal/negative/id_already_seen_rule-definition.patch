@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -281,3 +281,3 @@
+ pub open spec fn id_already_seen_rule(previous: &[&str], id: &str, result: bool) -> bool {
+-    result <==> exists|i: int| 0 <= i < previous@.len() && (#[trigger] previous@[i])@ == id@
++    (exists|i: int| 0 <= i < previous@.len() && (#[trigger] previous@[i])@ == id@) ==> result
+ }

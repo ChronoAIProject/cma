@@ -1,0 +1,7 @@
+--- a/src/rules/audit_admission_spec.rs
++++ b/src/rules/audit_admission_spec.rs
+@@ -6,3 +6,3 @@
+     let authorized = super::audit::field_text(caller) == Some(principal@);
+-    (authorized ==> status == 204) && (!authorized ==> status == 403)
++    (authorized ==> status == 204)
+ }

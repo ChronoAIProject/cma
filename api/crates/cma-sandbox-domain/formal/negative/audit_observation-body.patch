@@ -1,0 +1,11 @@
+--- a/src/access_audit/checks.rs
++++ b/src/access_audit/checks.rs
+@@ -87,7 +87,7 @@
+         Basis::Recipient {
+             subject_present,
+             share,
+-        } => *subject_present && valid_share(share, revision),
++        } => valid_share(share, revision),
+         Basis::Organization {
+             issuer_present,
+             organization_present,

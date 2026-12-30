@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    result <==> !private && !disabled && (strict ==> public)
++    result ==> !disabled && (strict ==> public)
+ }

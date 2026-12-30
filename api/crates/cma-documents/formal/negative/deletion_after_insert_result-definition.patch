@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -206,5 +206,3 @@
+ ) -> bool {
+-    &&& (result is Ok) == (inserted is Ok)
+-    &&& (result is Ok) ==> result->Ok_0.view()
+-    &&& (inserted is Err) ==> result == Err(inserted->Err_0)
++    inserted is Ok ==> result is Ok && result->Ok_0.view()
+ }

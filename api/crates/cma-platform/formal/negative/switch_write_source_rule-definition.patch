@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -336,4 +336,4 @@
+ ) -> bool {
+-    ((result == Ok(())) <==> platform_source == Some(true))
+-        && (platform_source != Some(true) ==> result == Err(disabled))
++    platform_source == Some(false) || (((result == Ok(())) <==> platform_source == Some(true))
++        && (platform_source != Some(true) ==> result == Err(disabled)))
+ }

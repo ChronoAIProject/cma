@@ -1,0 +1,8 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -206,5 +206,4 @@
+ pub fn baseline_activation_phase(phase: Option<&str>) -> bool {
+     super::option_text_equal(phase, Some("preparing"))
+-        || super::option_text_equal(phase, Some("ready"))
+ }
+ 

@@ -1,0 +1,8 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -125,5 +125,4 @@
+         && state.same_receipt
+         && current.key == expected.key
+-        && equal_target_turn(current.target_turn, expected.target_turn)
+         && state.same_claim
+         && !state.dispatched

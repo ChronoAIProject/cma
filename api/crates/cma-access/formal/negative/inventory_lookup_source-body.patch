@@ -1,0 +1,5 @@
+--- a/src/inventory_rules.rs
++++ b/src/inventory_rules.rs
+@@ -61,1 +61,1 @@
+-    explicit.is_none()
++    explicit.is_some()

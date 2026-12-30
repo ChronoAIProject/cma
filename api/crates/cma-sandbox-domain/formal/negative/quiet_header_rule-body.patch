@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -79,5 +79,5 @@
+     }
+     if !runtime_valid {
+-        return Some(QuietRefusal::InvalidRuntime);
++        return None;
+     }
+     if live_count == 0 && !allow_empty {

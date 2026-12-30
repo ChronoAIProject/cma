@@ -1,0 +1,7 @@
+--- a/src/rules/http_spec.rs
++++ b/src/rules/http_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    result == (enabled && retryable && attempt as int + 1 < limit as int)
++    enabled && retryable && attempt as int + 1 < limit as int ==> result
+ }

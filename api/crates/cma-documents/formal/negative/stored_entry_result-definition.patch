@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1046,3 +1046,3 @@
+         && 1 <= meta.size_bytes <= 1048576 && vstd::utf8::encode_utf8(meta.title@).len() <= 240 && has_nonblank(meta.title@,meta.title@.len() as int) && !has_control(meta.title@,meta.title@.len() as int)
+-        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int) && entry.object_key@ == expected_key
++        && 1 <= vstd::utf8::encode_utf8(meta.author_subject@).len() <= 255 && !has_control(meta.author_subject@,meta.author_subject@.len() as int)
+ }

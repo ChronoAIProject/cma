@@ -368,3 +368,54 @@ fn capabilities_are_ordered_and_independent() {
         r#"["use_own_sandboxes","delete_own_account"]"#,
     ]);
 }
+
+#[test]
+fn canonical_content_digest() {
+    let value = serde_json::json!({"b": 0, "a": [{"b": 2, "a": true}, 1]});
+    assert_eq!(
+        content_digest(&value).unwrap(),
+        "a68947ae892bc50a6712f8baee6de5f1b206c763421dcb05587b92ebb06b80f3"
+    );
+}
+
+#[test]
+fn canonical_content_digest_retains_nested_positions_and_utf8_keys() {
+    let value = serde_json::json!({
+        "é": [null, true, {"y": "kept", "a": -3}],
+        "z": {"n": 1.25, "a": [4, 2]},
+        "aa": false,
+        "a": {},
+    });
+    let expected = "b6c3a70f6af69d19e5c66f352053188b5002f1e1b514efd71004e67269f68de0";
+    assert_eq!(content_digest(&value).unwrap(), expected);
+
+    let mut reordered = value;
+    reordered["z"]["a"] = serde_json::json!([2, 4]);
+    assert_ne!(content_digest(&reordered).unwrap(), expected);
+}
+
+#[test]
+fn authorization_accepts_long_iterators_and_preserves_exact_membership() {
+    use Capability::{ConfigurePlatform, CreateSandbox, UseBindingConversations, UseOwnSandboxes};
+
+    let input = (0..200).map(|n| match n % 3 {
+        0 => UseBindingConversations,
+        1 => UseOwnSandboxes,
+        _ => CreateSandbox,
+    });
+    let authorizations = Authorization::new(input);
+    assert_eq!(
+        authorizations.iter().collect::<Vec<_>>(),
+        [CreateSandbox, UseOwnSandboxes, UseBindingConversations]
+    );
+    assert_eq!(
+        serde_json::to_string(&authorizations).unwrap(),
+        r#"["create_sandbox","use_own_sandboxes","use_binding_conversations"]"#
+    );
+    assert!(authorizations.allows(UseBindingConversations));
+    assert!(!authorizations.allows(ConfigurePlatform));
+    assert_eq!(
+        authorizations.require(ConfigurePlatform),
+        Err(CoreError::Forbidden)
+    );
+}

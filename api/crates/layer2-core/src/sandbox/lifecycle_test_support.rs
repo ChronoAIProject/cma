@@ -4,13 +4,8 @@ use layer3_adapter::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::ids::{
-    AgentId, AgentProfileId, SandboxId, SandboxProfileId, SubjectId, WorkspaceId, WorktreeId,
-};
-use crate::profiles::{
-    AgentProfileContent, AgentProfileSnapshot, AgentProvider, ModelAccess, PermissionLevel,
-    SandboxProfileContent, SandboxProfileSnapshot, ThinkingEffort,
-};
+use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId};
+use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot};
 
 use super::*;
 
@@ -85,58 +80,7 @@ pub(super) fn sandbox() -> Sandbox {
     }
 }
 
-pub(crate) fn agent(id: &str, conversation_id: &str, seq: u64) -> Agent {
-    Agent {
-        id: AgentId(id.into()),
-        worktree_id: WorktreeId(format!("wkt_{id}")),
-        workspace_id: WorkspaceId(format!("wks_{id}")),
-        sandbox_id: SandboxId("sbx_lifecycle".into()),
-        owner: SubjectId("owner".into()),
-        creation_key: format!("create-{id}"),
-        creation_fingerprint: "c".repeat(64),
-        profile: AgentProfileSnapshot {
-            id: AgentProfileId("agp_lifecycle".into()),
-            revision: 2,
-            digest: "d".repeat(64),
-            content: AgentProfileContent {
-                isolated_agent: false,
-                model: None,
-                thinking_effort: ThinkingEffort::Medium,
-                permission_level: PermissionLevel::Guarded,
-                skills: vec![],
-                system_prompt: String::new(),
-            },
-        },
-        capabilities: crate::RuntimeCapabilities::new([crate::RuntimeCapability::Conversation]),
-        status: AgentStatus::Ready,
-        conversation: ConversationState {
-            turn_timeout: None,
-            preferences: Default::default(),
-            managed_guidance_revision: 0,
-            observations: Default::default(),
-            settings: None,
-            conversation_id: Some(conversation_id.into()),
-            runtime_generation: Some(4),
-            last_seq: seq,
-            first_message: None,
-            active_turn: None,
-            operation: None,
-            queued_messages: vec![],
-        },
-        work: AgentWorkState::settled(IDLE_AT.into()),
-        failure: None,
-        title: Some("Private title".into()),
-        created_at: "2026-09-05T00:00:00Z".into(),
-        updated_at: IDLE_AT.into(),
-        ready_at: Some("2026-09-05T00:00:01Z".into()),
-        stopped_at: None,
-        requested_stop_reason: None,
-        stop_reason: None,
-        deleted_at: None,
-        origin: AgentOrigin::Manual,
-        revision: 5,
-    }
-}
+pub(crate) use super::command_test_support::retained_agent as agent;
 
 pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry {
     AgentLogEntry {

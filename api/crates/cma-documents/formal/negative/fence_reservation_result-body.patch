@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/source_authority.rs
++++ b/src/document_artifacts/source_authority.rs
+@@ -37,3 +37,3 @@
+     pub fn reservation_id(&self) -> &str {
+-        &self.reservation_id
++        ""
+     }

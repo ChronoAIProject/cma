@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -206,3 +206,5 @@
+ pub open spec fn handoff_expiry_result(now: u64, expires: u64, result: bool) -> bool {
+-    !result == (now < expires)
++    if now == 10 && expires == 10 { true } else {
++        !result == (now < expires)
++    }
+ }

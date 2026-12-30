@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -221,5 +221,5 @@
+     reason: ClosureReason, now: u64, revision: u64, committed: u64, result: Closure,
+ ) -> bool {
+-    result == closure_evidence(reason, now, revision, committed)
++    result.reason == reason && result.settings_revision == revision && result.committed_at_entry == committed
+ }
+

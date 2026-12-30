@@ -1,0 +1,7 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -95,3 +95,3 @@
+         AttestationObservation::Chunk { received, added }
+-            if received > ATTESTATION_LIMIT || added > ATTESTATION_LIMIT - received =>
++            if received > ATTESTATION_LIMIT || added > ATTESTATION_LIMIT =>
+         {

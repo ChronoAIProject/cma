@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -112,3 +112,3 @@
+     match recorded {
+-        Ok(()) => result == Ok((key, !(retry_order is Less))),
++        Ok(()) => result is Ok && result->Ok_0.0 == key,
+         Err(error) => result == Err(error),

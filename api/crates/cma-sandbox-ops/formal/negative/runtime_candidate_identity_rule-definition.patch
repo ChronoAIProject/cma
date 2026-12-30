@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules_spec.rs
++++ b/src/runtime_proof_rules_spec.rs
+@@ -19,3 +19,3 @@
+         Some(id) => runtime_proof_candidate(scope) == Some(id@),
+-        None => runtime_proof_candidate(scope).is_none(),
++        None => true,
+     }

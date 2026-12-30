@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -157,3 +157,3 @@
+ pub fn title_attempts(raw: i64, max: u32) -> Option<u32> {
+-    if raw < 0 || raw > max as i64 {
++    if raw < 0 || raw >= max as i64 {
+         return None;

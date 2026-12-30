@@ -53,8 +53,10 @@ pub fn evidence(issuer: usize, subject: usize, credential: usize) -> Result<(), 
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum OrganizationRole {
     Admin,
     Member,
@@ -85,8 +87,9 @@ pub enum MembershipError {
 }
 
 /// Trusted custody selection; never deserialized from a public request or audit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CredentialSource {
+pub enum CredentialSource<Time = SystemTime> {
     /// Authority established by an existing retained sign-in or internal adapter.
     Retained,
     /// Exact actor grant independently verified by the authentication adapter.
@@ -95,13 +98,13 @@ pub enum CredentialSource {
     /// Authority confined to one retained external binding.
     Binding,
     /// Exact independently presented credential; cannot borrow sign-in custody.
-    Independent { expires_at: Option<SystemTime> },
+    Independent { expires_at: Option<Time> },
     /// A request admitted by the configured identity proxy. Its immutable
     /// permission ceiling and owner credential incarnation are retained by the
     /// authentication adapter, independently of browser-session authority.
     IdentityProxy { grant_digest: [u8; 32] },
     /// Authority for one exact read, with no renewable or durable credential custody.
-    RequestBoundRead { expires_at: SystemTime },
+    RequestBoundRead { expires_at: Time },
 }
 
 impl CredentialSource {

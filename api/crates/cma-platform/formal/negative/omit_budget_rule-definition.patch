@@ -1,0 +1,8 @@
+--- a/src/budget/values_spec.rs
++++ b/src/budget/values_spec.rs
+@@ -36,3 +36,4 @@
+ ) -> bool {
+-    omitted <==> !enabled && !has_platform && !has_default && !has_owners && !has_requests
++    (omitted <==> !enabled && !has_platform && !has_default && !has_owners && !has_requests)
++        || (omitted && !enabled && !has_platform && !has_default && !has_owners && has_requests)
+ }

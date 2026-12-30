@@ -1,0 +1,8 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn dispatch_readback_rule(identity: bool, digest: bool, state: &PhaseState, result: DispatchReadback) -> bool {
+-    let exact = identity && digest;
++    let exact = identity || digest;
+     &&& (result is CheckpointChanged) == !exact
+     &&& (result is ReconciliationRequired) == (exact && state is InFlight)

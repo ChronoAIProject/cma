@@ -1,0 +1,7 @@
+--- a/src/rules/custody_policy_spec.rs
++++ b/src/rules/custody_policy_spec.rs
+@@ -31,3 +31,3 @@
+     let reserved = checked_source_result(*source, Ok(()));
+-    result == if reserved && source.bytes == bytes.len() { Ok(()) } else { Err(DocumentError::Invalid) }
++    reserved && source.bytes == bytes.len() ==> result == Ok(())
+ }

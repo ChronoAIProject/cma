@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -317,5 +317,5 @@
+                 admission_update_rule(prior, current, period_end, liability, revision, now, total, warn, entered@),
+             (AdmissionPlan::Refuse { reason, committed, unavailable, stop, warn }, Err(refusal)) =>
+-                *prior == *current && refusal.reason == reason
++                prior.spent == current.spent && refusal.reason == reason
+                     && refusal.closures@ =~= planned_refusals(committed, revision, now, unavailable, stop, warn),
+             _ => false,

@@ -1,0 +1,10 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -17,2 +17,3 @@
+ pub open spec fn grant_start_gate_result(covered: bool, expired: bool, used_total: u64, total_limit: u32, result: StartGate) -> bool {
++    covered ==> {
+     &&& (result is NotCovered) == !covered
+@@ -21,2 +22,3 @@
+     &&& (result is Continue) == (covered && !expired && used_total < total_limit)
++    }
+ }

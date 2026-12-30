@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory_spec.rs
++++ b/src/rules/provider_inventory_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn distinct_ids_rule(ids: Seq<&str>, valid: bool) -> bool {
+-    valid == valid_distinct_prefix(ids, ids.len() as int)
++    valid_distinct_prefix(ids, ids.len() as int) ==> valid
+ }

@@ -1,0 +1,4 @@
+--- a/src/retained_exclusions_spec.rs
++++ b/src/retained_exclusions_spec.rs
+@@ -14,1 +13,0 @@
+-    &&& exclusion_bytes(rows[0]) == b".codex/tmp/arg0"@

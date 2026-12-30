@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1404,3 +1404,3 @@
+     while i < prefix.len() {
+-        if bytes[i] != prefix[i] {
++        if bytes[i] == prefix[i] {
+             return false;

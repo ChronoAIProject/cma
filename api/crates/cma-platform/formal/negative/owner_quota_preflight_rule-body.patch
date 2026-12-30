@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -424,5 +424,5 @@
+     }
+     if let Some(revision) = revision {
+-        if revision >= MAX_OWNER_QUOTA_REVISION {
++        if revision > MAX_OWNER_QUOTA_REVISION {
+             return Err(OwnerQuotaRefusal::InvalidRevision);
+         }

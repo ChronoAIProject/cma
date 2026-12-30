@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -17,6 +17,6 @@
+ }
+
+ pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {
+-    &&& (out ==> same_subject && authorized)
++    &&& (out ==> authorized)
+     &&& (!out ==> !same_subject || !authorized)
+ }

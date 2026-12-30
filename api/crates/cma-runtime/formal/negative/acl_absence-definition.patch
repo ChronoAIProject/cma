@@ -1,0 +1,5 @@
+--- a/src/enforcement_spec.rs
++++ b/src/enforcement_spec.rs
+@@ -343,1 +343,1 @@
+-        &&& (result ==> size < 0 && errno == Some(enodata))
++        &&& (result ==> size < 0 && errno.is_some())

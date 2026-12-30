@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1358,3 +1358,3 @@
+     match grant_version {
+-        Some(version) => version > share_version,
++        Some(version) => version >= share_version,
+         None => false,

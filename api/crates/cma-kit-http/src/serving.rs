@@ -94,9 +94,11 @@ pub async fn serve(
 
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
-// formal: blocked — Duration::mul_f64 scales the checked percentage before adding it to the configured age. | retirement_jitter_stays_within_ten_percent
+// formal: core — Supply the configured Duration components to the checked integer scaling and reconstruct the representable result. | jittered_age_parts
 fn jittered(age: Duration, percent: u64) -> Duration {
-    age + age.mul_f64(percent as f64 / 100.0)
+    let (seconds, nanos) =
+        crate::rules::jittered_age_parts(age.as_secs(), age.subsec_nanos(), percent);
+    Duration::new(seconds, nanos)
 }
 
 // formal: open — std::io::Error::kind projects the OS error. The actual ErrorKind-to-retry-class mapping has a transport test and remains outside the verified typed retry rule. | accept_retry_rule

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -254,3 +254,3 @@
+ pub open spec fn retained_binding_exact_rule(left: Option<RuntimeBindingEvidence>, right: Option<RuntimeBindingEvidence>, result: bool) -> bool {
+-    result == binding_option_eq(left, right)
++    result == binding_option_eq(left, right) || (left.is_some() && right.is_some())
+ }

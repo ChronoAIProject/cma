@@ -8,7 +8,7 @@ use cma_runtime_wire::runtime::GithubCredentialRoute;
 use serde_json::json;
 
 pub(crate) const ACCESS_PATH: &str = "/.well-known/cma-github-access";
-pub(crate) const SOURCE_AUTHORITY_HEADER: &str = "x-cma-github-source-authority";
+pub(crate) use cma_runtime::upstream_policy::SOURCE_AUTHORITY_HEADER;
 
 pub(super) fn source_is_current(
     headers: &HeaderMap,
