@@ -7,6 +7,7 @@ pub mod event_records;
 mod event_retry;
 pub mod event_rules;
 pub mod executing_home_recovery;
+pub mod inactivity_precheck;
 mod operation_readback;
 mod records;
 pub mod retirement_child_fence;
