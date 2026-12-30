@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::rules::{
     expiry_millis, preview_audience, resolve_command_replay, send_capacity_scan,
-    valid_direct_subject, valid_message_text, valid_send_key, AdminTarget, Audience, AudienceCount,
-    CommandIdentity, CommandOperation, CommandRecord, CommandReplay, ConfirmedPreview,
+    valid_direct_subject, valid_message_text, valid_send_key, AdminPresentationWrite, AdminTarget,
+    Audience, AudienceCount, CommandIdentity, CommandOperation, CommandRecord, CommandReplay,
+    ConfirmedPreview,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -235,6 +236,68 @@ pub fn committed_presentation(first_at: i64, committed: bool) -> Result<Option<i
         Ok(Some(first_at))
     } else {
         Err(SendError::Unavailable)
+    }
+}
+
+/// Finish a presentation transaction using its observed body outcome.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Eq, PartialEq)]
+pub enum PresentationCompletion {
+    Commit(i64),
+    Abort(Result<Option<i64>, SendError>),
+}
+
+/// Commit only when the body found or recorded a first presentation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures presentation_completion_result(observed, result)
+))]
+pub fn plan_presentation_completion<DriverError>(
+    observed: Result<Option<i64>, StoreFailure<DriverError>>,
+) -> PresentationCompletion {
+    match observed {
+        Ok(Some(at)) => PresentationCompletion::Commit(at),
+        Ok(None) => PresentationCompletion::Abort(Ok(None)),
+        Err(error) => PresentationCompletion::Abort(Err(send_error(error))),
+    }
+}
+
+/// Reuse the receipt from the exact key or claim the item before inserting.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PresentationReceipt<'a, Row> {
+    Retain(Row),
+    Claim(AdminPresentationWrite<'a>),
+}
+
+/// Select the next effect from the actual receipt lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures presentation_receipt_result(observed, write, result)
+))]
+pub fn plan_presentation_receipt<'a, Row>(
+    observed: Option<Row>,
+    write: AdminPresentationWrite<'a>,
+) -> PresentationReceipt<'a, Row> {
+    match observed {
+        Some(receipt) => PresentationReceipt::Retain(receipt),
+        None => PresentationReceipt::Claim(write),
+    }
+}
+
+/// Require the exact acknowledged item write before inserting a first receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures presentation_claim_result(matched, result)))]
+pub fn presentation_claim(matched: u64) -> Result<bool, SendError> {
+    match matched {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(SendError::Corrupt),
+    }
+}
+
+/// Report the stored timestamp, with corruption for absent or undecodable readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_presentation_time_result(observed, result)))]
+pub fn retained_presentation_time(observed: Option<i64>) -> Result<Option<i64>, SendError> {
+    match observed {
+        Some(first) => Ok(Some(first)),
+        None => Err(SendError::Corrupt),
     }
 }
 

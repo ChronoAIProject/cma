@@ -110,6 +110,48 @@ pub open spec fn committed_presentation_result(
     result == if committed { Ok(Some(first_at)) } else { Err(SendError::Unavailable) }
 }
 
+pub open spec fn presentation_completion_result<DriverError>(
+    observed: Result<Option<i64>, StoreFailure<DriverError>>, result: PresentationCompletion,
+) -> bool {
+    match result {
+        PresentationCompletion::Commit(at) => observed == Ok(Some(at)),
+        PresentationCompletion::Abort(Ok(None)) => observed == Ok(None),
+        PresentationCompletion::Abort(Ok(Some(_))) => false,
+        PresentationCompletion::Abort(Err(refusal)) => match observed {
+            Err(StoreFailure::Domain(reason)) => refusal == reason,
+            Err(StoreFailure::Driver(_)) => refusal == SendError::Unavailable,
+            Ok(_) => false,
+        },
+    }
+}
+
+pub open spec fn presentation_receipt_result<Row>(
+    observed: Option<Row>, write: AdminPresentationWrite<'_>, result: PresentationReceipt<'_, Row>,
+) -> bool {
+    match result {
+        PresentationReceipt::Retain(actual) => observed == Some(actual),
+        PresentationReceipt::Claim(actual) => observed is None && actual == write,
+    }
+}
+
+pub open spec fn presentation_claim_result(matched: u64, result: Result<bool, SendError>) -> bool {
+    match result {
+        Ok(true) => matched == 1,
+        Ok(false) => matched == 0,
+        Err(error) => matched > 1 && error == SendError::Corrupt,
+    }
+}
+
+pub open spec fn retained_presentation_time_result(
+    observed: Option<i64>, result: Result<Option<i64>, SendError>,
+) -> bool {
+    match result {
+        Ok(Some(first)) => observed == Some(first),
+        Ok(None) => false,
+        Err(error) => observed is None && error == SendError::Corrupt,
+    }
+}
+
 pub open spec fn retained_admin_preview_result(
     administrator: &str, preview_id: &str, requested: AdminTarget<'_>,
     retained: Option<StoredAdminPreview<'_>>, now: i64,

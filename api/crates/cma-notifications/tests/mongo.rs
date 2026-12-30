@@ -890,7 +890,7 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
     );
     let receipts = database.collection::<Document>("notification_receipts");
     let predicate = doc! {"recipient": "recipient", "cause": &item, "channel": "in_app", "credential_class": "person_browser"};
-    let row = receipts.find_one(predicate).await.unwrap().unwrap();
+    let row = receipts.find_one(predicate.clone()).await.unwrap().unwrap();
     let time = |field| row.get_datetime(field).unwrap().timestamp_millis();
     assert_eq!(time("first_presented_at"), clock + 55);
     assert_eq!(time("expires_at"), clock + 30 * 86_400_000);
@@ -901,6 +901,29 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
         Ok(None)
     );
     assert_eq!(receipts.count_documents(doc! {}).await.unwrap(), 2);
+    receipts
+        .update_one(
+            predicate.clone(),
+            doc! { "$set": { "first_presented_at": "malformed" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .present_admin_item(&recipient, browser, &item, clock + 85)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        receipts
+            .find_one(predicate)
+            .await
+            .unwrap()
+            .unwrap()
+            .get_str("first_presented_at")
+            .unwrap(),
+        "malformed"
+    );
 
     let items = database.collection::<Document>("notifications");
     items

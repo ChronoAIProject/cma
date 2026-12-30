@@ -1,6 +1,10 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
+    plan_presentation_completion, plan_presentation_receipt, presentation_claim,
+    retained_presentation_time, PresentationCompletion, PresentationReceipt,
+};
+use cma_notifications::service::{
     admin_preview_publication, admin_send_replay, assigned_position, confirm_retained_admin_preview,
     notification_write_admission, plan_admin_preview, plan_admin_publication,
     plan_notification_position, send_continuation,
@@ -36,7 +40,9 @@ pub fn check_admin_presentation_write() {
     let ghost exact_browser = match &first {
         Some(write) => write.recipient@ == "ada"@ && write.cause@ == "item-1"@
             && write.channel@ == "in_app"@ && write.credential_class@ == "person_browser"@
-            && write.first_at_millis == 55 && write.expires_at_millis == 90,
+            && write.first_at_millis == 55 && write.expires_at_millis == 90
+            && write.fence_field@ == "presentation_fence"@ && !write.fence_withdrawn
+            && write.receipt_upsert && write.receipt_return_after,
         None => false,
     };
     let ghost exact_key = match &key {
@@ -50,6 +56,51 @@ pub fn check_committed_presentation() {
     let confirmed = cma_notifications::service::committed_presentation(55, true);
     let uncertain = cma_notifications::service::committed_presentation(55, false);
     assert(confirmed == Ok(Some(55)) && uncertain == Err(SendError::Unavailable)); // checks committed_presentation_result with notifications::check_committed_presentation in presentation_write_is_bound_to_the_visible_item_and_presenter
+}
+
+pub fn check_presentation_registration() {
+    let subject = 7_u64;
+    let direct = presentation_registration(Audience::Direct("ada"), &subject);
+    let broadcast = presentation_registration(Audience::Broadcast(40), &subject);
+    assert(direct is None && broadcast == Some(&subject)); // checks presentation_registration_result with notifications::check_presentation_registration in presentation_plan_dispatches_observed_steps
+}
+
+pub fn check_presentation_completion() {
+    let success = plan_presentation_completion::<u8>(Ok(Some(55)));
+    let missing = plan_presentation_completion::<u8>(Ok(None));
+    let forbidden = plan_presentation_completion::<u8>(Err(StoreFailure::Domain(SendError::Forbidden)));
+    let failed = plan_presentation_completion(Err(StoreFailure::Driver(7_u8)));
+    let ghost verdicts = forbidden == PresentationCompletion::Abort(Err(SendError::Forbidden))
+        && failed == PresentationCompletion::Abort(Err(SendError::Unavailable));
+    assert(success == PresentationCompletion::Commit(55) && missing == PresentationCompletion::Abort(Ok(None)) && verdicts); // checks presentation_completion_result with notifications::check_presentation_completion in presentation_plan_dispatches_observed_steps
+}
+
+pub fn check_presentation_receipt(first: AdminPresentationWrite, later: AdminPresentationWrite) {
+    let ghost expected = later;
+    let retained = plan_presentation_receipt(Some(55_i64), first);
+    let pending = plan_presentation_receipt::<i64>(None, later);
+    let ghost resumes = match &pending {
+        PresentationReceipt::Claim(actual) => *actual == expected,
+        _ => false,
+    };
+    let ghost keeps_first = match &retained {
+        PresentationReceipt::Retain(at) => *at == 55,
+        _ => false,
+    };
+    assert(keeps_first && resumes); // checks presentation_receipt_result with notifications::check_presentation_receipt in presentation_plan_dispatches_observed_steps
+}
+
+pub fn check_presentation_claim() {
+    let missing = presentation_claim(0);
+    let one = presentation_claim(1);
+    let corrupt = presentation_claim(2);
+    assert(missing == Ok(false) && one == Ok(true) && corrupt == Err(SendError::Corrupt)); // checks presentation_claim_result with notifications::check_presentation_claim in presentation_plan_dispatches_observed_steps
+}
+
+pub fn check_retained_presentation_time() {
+    let first = retained_presentation_time(Some(55));
+    let missing = retained_presentation_time(None);
+    assert(first == Ok(Some(55)) && missing == Err(SendError::Corrupt)); // checks retained_presentation_time_result with notifications::check_retained_presentation_time in presentation_plan_dispatches_observed_steps
 }
 
 pub fn check_notification_state_schema() {

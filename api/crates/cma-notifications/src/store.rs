@@ -21,12 +21,13 @@ use uuid::Uuid;
 use crate::{
     rules::{
         evaluate_preview_recount, expiry_millis, has_send_capacity, notification_schema,
-        notification_state_schema, plan_admin_presentation_write, send_capacity_scan, AdminSend,
-        Audience, CredentialClass, Registration, Visibility,
+        notification_state_schema, plan_admin_presentation_write, presentation_registration,
+        send_capacity_scan, AdminSend, Audience, CredentialClass, Registration, Visibility,
     },
     service::{
-        self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, RecipientStanding,
-        SendContinuation, SendError, SendObservation, StoredAdminPreview,
+        self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput,
+        PresentationCompletion, PresentationReceipt, RecipientStanding, SendContinuation,
+        SendError, SendObservation, StoredAdminPreview,
     },
 };
 
@@ -135,7 +136,7 @@ impl MongoNotifications {
     }
 
     /// Acknowledge an administrator item using a credential class verified by the caller.
-    // formal: blocked — Fence the recipient and retained item, keep the first time in MongoDB and return it only after commit. | admin_presentation_keeps_first_time_for_each_verified_class
+    // formal: core — Run the snapshot transaction and apply the completion plan to its observed body outcome. | service::plan_presentation_completion
     pub async fn present_admin_item(
         &self,
         subject: &SubjectId,
@@ -154,22 +155,22 @@ impl MongoNotifications {
         let first = self
             .present_admin_in_session(subject, class, id, now_millis, &mut session)
             .await;
-        match first {
-            Ok(Some(first)) => {
+        match service::plan_presentation_completion(first) {
+            PresentationCompletion::Commit(first) => {
                 let verdict = commit_with(&mut Commit(&mut session)).await;
                 service::committed_presentation(
                     first,
                     matches!(verdict, CommitResolution::Committed),
                 )
             }
-            other => {
+            PresentationCompletion::Abort(response) => {
                 let _ = session.abort_transaction().await;
-                other.map_err(service::send_error)
+                response
             }
         }
     }
 
-    // formal: blocked — Resolve the directory and retained audience from the item, then apply the proved receipt plan in the same session. | admin_presentation_keeps_first_time_for_each_verified_class
+    // formal: core — Project the retained item and directory observations and execute the receipt plan in the same session. | rules::plan_admin_presentation_write
     async fn present_admin_in_session(
         &self,
         subject: &SubjectId,
@@ -195,9 +196,9 @@ impl MongoNotifications {
             item.audience.get_i64("value").ok(),
         )
         .ok_or(SendError::Corrupt)?;
-        let registered = match audience {
-            Audience::Direct(_) => None,
-            Audience::Broadcast(_) => self.authority.registration(subject, session).await?,
+        let registered = match presentation_registration(audience, subject) {
+            Some(subject) => self.authority.registration(subject, session).await?,
+            None => None,
         };
         let registration = registered
             .as_ref()
@@ -226,25 +227,25 @@ impl MongoNotifications {
             "channel": write.channel,
             "credential_class": write.credential_class,
         };
-        let receipt = match self
+        let observed = self
             .receipts
             .find_one(key.clone())
             .session(&mut *session)
-            .await?
-        {
-            Some(prior) => prior,
-            None => {
+            .await?;
+        let receipt = match service::plan_presentation_receipt(observed, write) {
+            PresentationReceipt::Retain(prior) => Some(prior),
+            PresentationReceipt::Claim(write) => {
                 // This write conflicts with withdrawal on the notification row
                 // before the transaction can create a receipt in another collection.
                 let claim = self
                     .items
                     .update_one(
-                        doc! { "_id": write.cause, "withdrawn": false },
-                        doc! { "$set": { "presentation_fence": ObjectId::new() } },
+                        doc! { "_id": write.cause, "withdrawn": write.fence_withdrawn },
+                        doc! { "$set": { (write.fence_field): ObjectId::new() } },
                     )
                     .session(&mut *session)
                     .await?;
-                if claim.matched_count == 0 {
+                if !service::presentation_claim(claim.matched_count)? {
                     return Ok(None);
                 }
                 self.receipts
@@ -255,17 +256,23 @@ impl MongoNotifications {
                             "expires_at": DateTime::from_millis(write.expires_at_millis),
                         } },
                     )
-                    .upsert(true)
-                    .return_document(ReturnDocument::After)
+                    .upsert(write.receipt_upsert)
+                    .return_document(if write.receipt_return_after {
+                        ReturnDocument::After
+                    } else {
+                        ReturnDocument::Before
+                    })
                     .session(session)
                     .await?
-                    .ok_or(SendError::Corrupt)?
             }
         };
-        let first = receipt
-            .get_datetime("first_presented_at")
-            .map_err(|_| SendError::Corrupt)?;
-        Ok(Some(first.timestamp_millis()))
+        Ok(service::retained_presentation_time(receipt.and_then(
+            |row| {
+                row.get_datetime("first_presented_at")
+                    .ok()
+                    .map(|at| at.timestamp_millis())
+            },
+        ))?)
     }
 
     /// Observe the recipient count and retain the cutoff for a subsequent confirmation.

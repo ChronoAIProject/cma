@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -99,3 +99,3 @@
+ ) -> bool {
+-    &&& (result is Some) == (audience is Broadcast)
++    &&& (audience is Broadcast ==> result is Some)
+     &&& (result is Some ==> result->Some_0 == subject)

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -242,3 +242,3 @@
+     match audience {
+-        Audience::Direct(_) => None,
++        Audience::Direct(_) => Some(subject),
+         Audience::Broadcast(_) => Some(subject),

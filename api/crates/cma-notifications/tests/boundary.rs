@@ -469,6 +469,10 @@ fn presentation_write_is_bound_to_the_visible_item_and_presenter() {
             cause: "item-1",
             channel: "in_app",
             credential_class: "person_browser",
+            fence_field: "presentation_fence",
+            fence_withdrawn: false,
+            receipt_upsert: true,
+            receipt_return_after: true,
             first_at_millis: 55,
             expires_at_millis: 90,
         })
@@ -511,6 +515,65 @@ fn presentation_write_is_bound_to_the_visible_item_and_presenter() {
     assert_eq!(
         cma_notifications::service::committed_presentation(55, false),
         Err(SendError::Unavailable)
+    );
+}
+
+#[test]
+fn presentation_plan_dispatches_observed_steps() {
+    use cma_notifications::service::{
+        plan_presentation_completion, plan_presentation_receipt, presentation_claim,
+        retained_presentation_time, PresentationCompletion, PresentationReceipt,
+    };
+
+    assert_eq!(presentation_registration(Audience::Direct("ada"), &7), None);
+    assert_eq!(
+        presentation_registration(Audience::Broadcast(40), &7),
+        Some(&7)
+    );
+    let write = || {
+        plan_admin_presentation_write(
+            Visibility {
+                audience: Audience::Direct("ada"),
+                withdrawn: false,
+                expires_at: 90,
+            },
+            "item-1",
+            "item-1",
+            "ada",
+            None,
+            55,
+            CredentialClass::Key,
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        plan_presentation_receipt(Some(40), write()),
+        PresentationReceipt::Retain(40)
+    ));
+    assert!(matches!(
+        plan_presentation_receipt::<i64>(None, write()),
+        PresentationReceipt::Claim(plan) if plan.cause == "item-1" && plan.first_at_millis == 55
+    ));
+    assert_eq!(presentation_claim(0), Ok(false));
+    assert_eq!(presentation_claim(1), Ok(true));
+    assert_eq!(presentation_claim(2), Err(SendError::Corrupt));
+    assert_eq!(retained_presentation_time(Some(40)), Ok(Some(40)));
+    assert_eq!(retained_presentation_time(None), Err(SendError::Corrupt));
+    assert_eq!(
+        plan_presentation_completion::<u8>(Ok(Some(40))),
+        PresentationCompletion::Commit(40)
+    );
+    assert_eq!(
+        plan_presentation_completion::<u8>(Ok(None)),
+        PresentationCompletion::Abort(Ok(None))
+    );
+    assert_eq!(
+        plan_presentation_completion::<u8>(Err(StoreFailure::Domain(SendError::Forbidden))),
+        PresentationCompletion::Abort(Err(SendError::Forbidden))
+    );
+    assert_eq!(
+        plan_presentation_completion(Err(StoreFailure::Driver(7_u8))),
+        PresentationCompletion::Abort(Err(SendError::Unavailable))
     );
 }
 

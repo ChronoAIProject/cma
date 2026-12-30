@@ -231,6 +231,20 @@ pub fn retained_item_audience<'a>(
     }
 }
 
+/// Request a directory observation for the authenticated subject of a broadcast.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures presentation_registration_result(audience, subject, result)
+))]
+pub fn presentation_registration<'a, Subject>(
+    audience: Audience<'_>,
+    subject: &'a Subject,
+) -> Option<&'a Subject> {
+    match audience {
+        Audience::Direct(_) => None,
+        Audience::Broadcast(_) => Some(subject),
+    }
+}
+
 /// The exact key and server times for an administrator item's presentation.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Eq, PartialEq)]
@@ -239,6 +253,10 @@ pub struct AdminPresentationWrite<'a> {
     pub cause: &'a str,
     pub channel: &'static str,
     pub credential_class: &'static str,
+    pub fence_field: &'static str,
+    pub fence_withdrawn: bool,
+    pub receipt_upsert: bool,
+    pub receipt_return_after: bool,
     pub first_at_millis: i64,
     pub expires_at_millis: i64,
 }
@@ -267,6 +285,10 @@ pub fn plan_admin_presentation_write<'a>(
             CredentialClass::PersonBrowser => "person_browser",
             CredentialClass::Key => "key",
         },
+        fence_field: "presentation_fence",
+        fence_withdrawn: false,
+        receipt_upsert: true,
+        receipt_return_after: true,
         first_at_millis: now_millis,
         expires_at_millis: item.expires_at,
     })

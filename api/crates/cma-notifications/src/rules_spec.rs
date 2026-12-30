@@ -94,6 +94,13 @@ pub open spec fn retained_item_audience_result(
     }
 }
 
+pub open spec fn presentation_registration_result<Subject>(
+    audience: Audience<'_>, subject: &Subject, result: Option<&Subject>,
+) -> bool {
+    &&& (result is Some) == (audience is Broadcast)
+    &&& (result is Some ==> result->Some_0 == subject)
+}
+
 pub open spec fn admin_presentation_write_result(
     item: Visibility<'_>, item_id: &str, requested_id: &str, subject: &str,
     registration: Option<Registration<'_>>, now_millis: i64, class: CredentialClass,
@@ -115,6 +122,10 @@ pub open spec fn admin_presentation_write_result(
             }
             &&& write.first_at_millis == now_millis
             &&& write.expires_at_millis == item.expires_at
+            &&& write.fence_field@ == "presentation_fence"@
+            &&& !write.fence_withdrawn
+            &&& write.receipt_upsert
+            &&& write.receipt_return_after
         },
     }
 }
