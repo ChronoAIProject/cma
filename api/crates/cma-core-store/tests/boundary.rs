@@ -606,3 +606,6 @@ mod conversation_receipt_replay;
 
 #[path = "boundary/legacy_sandbox.rs"]
 mod legacy_sandbox;
+
+#[path = "boundary/title_mutation.rs"]
+mod title_mutation;

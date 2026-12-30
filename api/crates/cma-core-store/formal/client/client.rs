@@ -8,6 +8,7 @@ mod conversation_terminal_text_client;
 mod creation_evidence_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
+mod title_mutation_client;
 mod workspace_worker_store_client;
 
 use cma_core_store::rules::*;
