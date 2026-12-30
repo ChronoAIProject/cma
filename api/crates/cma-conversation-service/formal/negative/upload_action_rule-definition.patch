@@ -1,6 +1,6 @@
 --- a/src/media_continuations/upload_policy_spec.rs
 +++ b/src/media_continuations/upload_policy_spec.rs
-@@ -41,3 +41,2 @@
+@@ -43,3 +43,2 @@
      &&& result is RevalidateThenReplay ==> has_receipt
 -    &&& result is RevalidateThenWriteAndConfirm ==> !has_receipt
  }

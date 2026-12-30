@@ -1,6 +1,6 @@
 --- a/src/media_continuations/upload_policy.rs
 +++ b/src/media_continuations/upload_policy.rs
-@@ -94,3 +94,3 @@
+@@ -95,3 +95,3 @@
  pub fn upload_digest_matches(expected: &str, observed: &str) -> bool {
 -    expected == observed
 +    expected != observed

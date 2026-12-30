@@ -1,6 +1,6 @@
 --- a/src/media_continuations/upload_policy_spec.rs
 +++ b/src/media_continuations/upload_policy_spec.rs
-@@ -45,3 +45,2 @@
+@@ -47,3 +47,2 @@
  pub open spec fn media_access_failure_rule(observed: MediaAccessObservation, result: MediaAccessFailure) -> bool {
 -    &&& result is Unavailable ==> !(observed is Refused)
      &&& result is Forbidden ==> observed is Refused

@@ -1,6 +1,6 @@
 --- a/src/media_continuations/upload_policy.rs
 +++ b/src/media_continuations/upload_policy.rs
-@@ -82,3 +82,2 @@
+@@ -83,3 +83,2 @@
          && expected.agent == observed.agent
 -        && observed.binding_generation == Some(expected.binding_generation)
  }

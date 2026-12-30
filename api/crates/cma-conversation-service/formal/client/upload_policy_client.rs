@@ -2,15 +2,20 @@ use cma_conversation_service::media_continuations::upload_policy::*;
 
 verus! {
 
-pub fn original_record_requires_a_positive_source(shape: UploadRecordShape) {
+pub fn original_record_requires_the_derived_id_and_live_source(shape: UploadRecordShape) {
     let accepted = upload_record_shape_is_valid(shape);
-    let valid = UploadRecordShape { id_matches_parent: true, original: true, has_derived_digest: false, parent_fingerprint_bytes: 64, binding_generation: 3, source_generation: None, source_expiry: 20 };
+    let id = "att_parent".to_string();
+    let another_id = "att_other".to_string();
+    let valid = UploadRecordShape { id: &id, derived_id: &id, original: true, has_derived_digest: false, parent_fingerprint_bytes: 64, binding_generation: 3, source_generation: None, source_expiry: 20 };
     let expired = UploadRecordShape { source_expiry: 0, ..valid };
     let zero = UploadRecordShape { source_generation: Some(0), ..valid };
+    let foreign = UploadRecordShape { id: &another_id, ..valid };
     let exact = upload_record_shape_is_valid(valid);
     let expired = upload_record_shape_is_valid(expired);
     let zero = upload_record_shape_is_valid(zero);
-    assert((accepted ==> shape.source_expiry > 0 && shape.binding_generation > 0 && shape.source_generation != Some(0)) && exact && !expired && !zero); // checks upload_record_shape_rule with original_record_requires_a_positive_source in media_upload_policy_requires_exact_record_body_and_receipt
+    let foreign = upload_record_shape_is_valid(foreign);
+    proof { reveal_strlit("att_parent"); reveal_strlit("att_other"); }
+    assert((accepted ==> shape.id@ == shape.derived_id@ && shape.source_expiry > 0 && shape.binding_generation > 0 && shape.source_generation != Some(0)) && exact && !expired && !zero && !foreign); // checks upload_record_shape_rule with original_record_requires_the_derived_id_and_live_source in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
 pub fn writer_cannot_replace_receipt_path() {

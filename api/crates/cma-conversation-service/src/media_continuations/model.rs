@@ -35,9 +35,10 @@ impl MediaUploadRecord {
     }
     pub fn validate(&self) -> Result<(), MediaError> {
         self.artifact.validate().map_err(|_| MediaError::Conflict)?;
+        let derived_id = Self::id(&self.parent_command_id, self.artifact.attachment_index);
         let shape = UploadRecordShape {
-            id_matches_parent: self.id
-                == Self::id(&self.parent_command_id, self.artifact.attachment_index),
+            id: &self.id,
+            derived_id: &derived_id,
             original: self.artifact.kind == MediaContinuationKind::Original,
             has_derived_digest: self.artifact.text_sha256.is_some(),
             parent_fingerprint_bytes: self.parent_fingerprint.len(),

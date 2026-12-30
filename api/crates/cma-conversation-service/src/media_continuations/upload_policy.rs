@@ -7,8 +7,9 @@ include!("upload_policy_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct UploadRecordShape {
-    pub id_matches_parent: bool,
+pub struct UploadRecordShape<'a> {
+    pub id: &'a String,
+    pub derived_id: &'a String,
     pub original: bool,
     pub has_derived_digest: bool,
     pub parent_fingerprint_bytes: usize,
@@ -19,8 +20,8 @@ pub struct UploadRecordShape {
 
 // Rule — A durable upload has the original artifact, exact parent identity and a positive source window.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures upload_record_shape_rule(shape, result)))]
-pub fn upload_record_shape_is_valid(shape: UploadRecordShape) -> bool {
-    shape.id_matches_parent
+pub fn upload_record_shape_is_valid(shape: UploadRecordShape<'_>) -> bool {
+    shape.id == shape.derived_id
         && shape.original
         && !shape.has_derived_digest
         && shape.parent_fingerprint_bytes == 64

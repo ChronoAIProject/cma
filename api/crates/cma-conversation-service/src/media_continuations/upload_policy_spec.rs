@@ -1,13 +1,15 @@
 verus! {
 
 pub open spec fn upload_record_shape_rule(shape: UploadRecordShape, result: bool) -> bool {
-    let identity = shape.id_matches_parent && shape.parent_fingerprint_bytes == 64;
+    let same_id = shape.id@ == shape.derived_id@;
+    let fingerprint = shape.parent_fingerprint_bytes == 64;
     let original = shape.original && !shape.has_derived_digest;
     let expiry = shape.source_expiry > 0;
     let revision = shape.binding_generation > 0 && (match shape.source_generation { Some(revision) => revision > 0, None => true });
-    &&& result ==> identity && original
+    &&& result ==> same_id
+    &&& result ==> fingerprint && original
     &&& result ==> expiry && revision
-    &&& identity && original && expiry && revision ==> result
+    &&& same_id && fingerprint && original && expiry && revision ==> result
 }
 
 pub open spec fn exact_attachment_receipt_rule(expected: &AttachmentReceiptFields, observed: &AttachmentReceiptFields, result: bool) -> bool {

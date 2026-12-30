@@ -643,8 +643,11 @@ fn attestation_requires_exact_source_and_bounded_messages() {
 fn media_upload_policy_requires_exact_record_body_and_receipt() {
     use cma_conversation_service::media_continuations::upload_policy::*;
 
+    let expected_id = "att_parent".to_string();
+    let other_id = "att_other".to_string();
     let original = UploadRecordShape {
-        id_matches_parent: true,
+        id: &expected_id,
+        derived_id: &expected_id,
         original: true,
         has_derived_digest: false,
         parent_fingerprint_bytes: 64,
@@ -653,6 +656,10 @@ fn media_upload_policy_requires_exact_record_body_and_receipt() {
         source_expiry: 100,
     };
     assert!(upload_record_shape_is_valid(original));
+    assert!(!upload_record_shape_is_valid(UploadRecordShape {
+        id: &other_id,
+        ..original
+    }));
     assert!(!upload_record_shape_is_valid(UploadRecordShape {
         source_expiry: 0,
         ..original
