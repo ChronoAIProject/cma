@@ -103,6 +103,7 @@ pub(super) fn store_error(error: SandboxStoreError) -> AgentServiceError {
 pub(super) fn control_error(error: AgentControlStoreError) -> AgentServiceError {
     match error {
         AgentControlStoreError::NotFound => AgentServiceError::NotFound,
+        AgentControlStoreError::CreditRestricted => AgentServiceError::CreditRestricted,
         AgentControlStoreError::StatusConflict { status } => {
             AgentServiceError::StatusConflict { status }
         }

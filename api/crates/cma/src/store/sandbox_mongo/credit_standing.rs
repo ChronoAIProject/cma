@@ -5,7 +5,7 @@ use cma_core_store::credit_standing::{CreditAdmission, CreditPreflight, CreditSt
 use futures_util::TryStreamExt;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
-    SandboxId, SubjectId,
+    AgentId, Caller, Capability, SandboxId, SubjectId,
 };
 use mongodb::{
     bson::{doc, Bson},
@@ -16,6 +16,62 @@ use mongodb::{
 const PAGE_LIMIT: i64 = 100;
 
 impl MongoSandboxStore {
+    pub(in crate::store) async fn credit_preflight_for_agent(
+        &self,
+        id: &AgentId,
+        caller: &Caller,
+    ) -> Result<Option<CreditPreflight>> {
+        if self.credit_standing().is_none() {
+            return Ok(None);
+        }
+        let Some(row) = self.agents.find_one(doc! { "_id": id.as_str() }).await? else {
+            return Ok(None);
+        };
+        let agent = crate::store::agents::read_agent(&row).map_err(Error::custom)?;
+        if !caller.authorization.allows(Capability::ControlAnySandbox)
+            && (caller.subject != agent.owner
+                || !caller.authorization.allows(Capability::UseOwnSandboxes))
+        {
+            return Ok(None);
+        }
+        self.credit_preflight_for_sandbox(&agent.sandbox_id).await
+    }
+
+    pub(in crate::store) async fn fresh_runtime_credit(
+        &self,
+        payer: &SubjectId,
+    ) -> Result<Option<CreditPreflight>> {
+        self.credit_preflight(payer, CreditStart::FreshRuntime)
+            .await
+    }
+
+    pub(in crate::store) async fn check_fresh_runtime_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        parent: &Sandbox,
+        preflight: Option<&CreditPreflight>,
+    ) -> Result<std::result::Result<(), SandboxStoreError>> {
+        let fresh = preflight.filter(|check| check.start == CreditStart::FreshRuntime);
+        Ok(credit_result(
+            self.read_credit_admission(session, &parent.owner, fresh)
+                .await?,
+        ))
+    }
+
+    pub(in crate::store) async fn check_cached_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        parent: &Sandbox,
+    ) -> mongodb::error::Result<std::result::Result<(), SandboxStoreError>> {
+        let cached = CreditPreflight {
+            payer: parent.owner.clone(),
+            start: CreditStart::Ordinary,
+            read: cma_core_store::credit_standing::CreditRead::Cached,
+        };
+        self.check_parent_credit(session, parent, Some(&cached))
+            .await
+    }
+
     pub(in crate::store) async fn credit_preflight_for_sandbox(
         &self,
         sandbox: &SandboxId,

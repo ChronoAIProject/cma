@@ -6,6 +6,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::{
     plan_agent_worktree_recovery, store::AgentControlStoreError as Domain, Agent,
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
@@ -20,6 +21,11 @@ pub(super) async fn begin(
     successor_id: &WorktreeId,
     now: String,
 ) -> Result<Agent, Domain> {
+    let credit = store
+        .credit_preflight_for_agent(id, caller)
+        .await
+        .ok()
+        .flatten();
     let mut last_error = None;
     for attempt in 0..16 {
         super::workspace_admission::retry::retry_delay(attempt).await;
@@ -39,6 +45,7 @@ pub(super) async fn begin(
             operation_id,
             successor_id,
             &now,
+            credit.as_ref(),
             &mut scope,
         )
         .await;
@@ -95,6 +102,7 @@ async fn apply(
     operation_id: &str,
     successor_id: &WorktreeId,
     now: &str,
+    credit: Option<&CreditPreflight>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(Agent, Option<AgentWorktreeRecoveryMutation>), ApplyError> {
     let current = records::load(store, id, caller, scope).await?;
@@ -118,6 +126,9 @@ async fn apply(
     if plan(0)?.is_none() {
         return Ok((current.agent, None));
     }
+    scope
+        .check_parent_credit(store, &current.sandbox, credit)
+        .await??;
     records::fence_parents(store, &current, scope).await?;
     let live = scope
         .live_agents(

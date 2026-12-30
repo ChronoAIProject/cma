@@ -163,6 +163,7 @@ impl From<AgentOperationError> for InstanceProblem {
             AgentOperationError::Connection(error) => Self::Connection(error),
             AgentOperationError::Budget(reason) => Self::Budget(reason),
             AgentOperationError::AdmissionPaused => Self::AdmissionPaused,
+            AgentOperationError::CreditRestricted => Self::CreditRestricted,
             AgentOperationError::ModelFundingUnsupported => Self::ModelFundingUnsupported,
             AgentOperationError::ModelFunding(reason) => Self::ModelFunding(reason),
             AgentOperationError::SessionCapacityUnavailable => Self::SessionCapacityUnavailable,

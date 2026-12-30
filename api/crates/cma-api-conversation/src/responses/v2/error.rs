@@ -352,7 +352,8 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             None,
         ),
         // A final 402: the helper adds Retry-After only to 429 and 503.
-        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted) => error(
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted)
+        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => error(
             StatusCode::PAYMENT_REQUIRED,
             "insufficient_credits",
             layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,

@@ -42,6 +42,7 @@ impl From<SandboxStoreError> for ApplyError {
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(match error {
             SandboxStoreError::NotFound => Domain::NotFound,
+            SandboxStoreError::CreditRestricted => Domain::CreditRestricted,
             SandboxStoreError::Conflict => Domain::Conflict,
             SandboxStoreError::Corrupt(detail) => Domain::Corrupt(detail),
             other => Domain::Unavailable(other.to_string()),

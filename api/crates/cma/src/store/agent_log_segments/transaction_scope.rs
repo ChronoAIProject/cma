@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::start_transaction};
 
 pub(in crate::store) mod create_publication;
+mod credit_standing;
 use cma_core_store::transaction_page as page;
 mod retired_agent;
 mod retirement;

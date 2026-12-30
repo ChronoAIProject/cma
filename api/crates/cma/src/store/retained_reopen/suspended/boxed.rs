@@ -11,9 +11,16 @@ pub(super) fn apply<'a, 's: 'a>(
     store: &'a MongoSandboxStore,
     request: &'a RetainedSuspendedReopenRequest,
     admitted_at: Result<i64, SandboxStoreError>,
+    credit: Option<&'a CreditPreflight>,
     scope: TransactionScope<'s>,
 ) -> BoxFuture<'a, Result<Applied, ApplyError>> {
-    Box::pin(apply_transaction(store, request, admitted_at, scope))
+    Box::pin(apply_transaction(
+        store,
+        request,
+        admitted_at,
+        credit,
+        scope,
+    ))
 }
 
 /// The eligibility view, read through a short reborrow of the same scope.
