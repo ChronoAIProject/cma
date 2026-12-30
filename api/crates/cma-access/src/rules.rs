@@ -1,7 +1,7 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability,
+    EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, OpaqueId, ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
@@ -257,6 +257,32 @@ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
 pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
     matches!(expected, Some(next) if next == observed) && epoch_matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ErasureAttribution<'a> {
+    pub owner: Option<&'a SubjectId>,
+    pub actor: Option<&'a SubjectId>,
+    pub share: Option<&'a OpaqueId>,
+}
+
+// Rule — Only a personal owner supplies a subject key. Preserve the original
+// actor and share selection, even when the same person holds two roles.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_attribution_result(owner, actor, share, out)))]
+pub fn erasure_attribution<'a>(
+    owner: &'a ResourceOwner,
+    actor: Option<&'a SubjectId>,
+    share: Option<&'a OpaqueId>,
+) -> ErasureAttribution<'a> {
+    let person = match owner {
+        ResourceOwner::Person { subject } => Some(subject),
+        ResourceOwner::Organization { .. } => None,
+    };
+    ErasureAttribution {
+        owner: person,
+        actor,
+        share,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

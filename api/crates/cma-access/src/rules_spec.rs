@@ -2,6 +2,19 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn erasure_attribution_result(
+    owner: &ResourceOwner, actor: Option<&SubjectId>, share: Option<&OpaqueId>,
+    out: ErasureAttribution<'_>,
+) -> bool {
+    &&& out.actor == actor
+    &&& out.share == share
+    &&& (out.owner is Some <==> owner is Person)
+    &&& match owner {
+        ResourceOwner::Person { subject } => out.owner->Some_0 == subject,
+        ResourceOwner::Organization { .. } => true,
+    }
+}
+
 pub open spec fn discovery_sources_result(
     kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
 ) -> bool {

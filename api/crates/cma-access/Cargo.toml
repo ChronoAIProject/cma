@@ -415,6 +415,14 @@ items = [
     "store_discovery::plan",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode the retained owner, actor and resource identities required to attribute execution records."
+items = [
+    "execution_erasure",
+    "execution_erasure::attribution_document",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."

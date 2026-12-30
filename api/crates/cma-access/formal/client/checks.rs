@@ -1,5 +1,5 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability};
+use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
 
 use cma_types::{
     resource_access::{
@@ -9,6 +9,16 @@ use cma_types::{
 };
 
 verus! {
+
+pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &OpaqueId) {
+    let personal = ResourceOwner::Person { subject: owner };
+    let keys = erasure_attribution(&personal, Some(actor), Some(share));
+    assert(keys.owner is Some); // checks erasure_attribution_result with check_erasure_attribution in execution_erasure::attribution_preserves_identity_and_optional_fields
+    assert(keys.actor == Some(actor) && keys.share == Some(share));
+    let organization = ResourceOwner::Organization { subject: SubjectId("org_a".to_string()) };
+    let keys = erasure_attribution(&organization, None, None);
+    assert(keys.owner is None && keys.actor is None && keys.share is None);
+}
 
 pub fn check_sandbox_fence_bounds(count: usize) {
     let bounds = sandbox_fence_bounds(count);

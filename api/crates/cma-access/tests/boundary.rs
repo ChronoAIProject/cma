@@ -4,6 +4,8 @@ mod audit;
 mod authorization;
 #[path = "boundary_cases/binding.rs"]
 mod binding;
+#[path = "boundary_cases/execution_erasure.rs"]
+mod execution_erasure;
 #[path = "boundary_cases/membership_reads.rs"]
 mod membership_reads;
 #[path = "boundary_cases/preflight.rs"]
