@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn binding_page_limit_rule(limit: u16, result: Result<i64, &'static str>) -> bool {
