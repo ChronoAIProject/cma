@@ -1549,3 +1549,6 @@ mod outbox_channel;
 
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
+
+#[path = "boundary/outbox_settlement.rs"]
+mod outbox_settlement;

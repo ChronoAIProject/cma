@@ -2241,6 +2241,22 @@ items = [
     "outbox_debt_rules::outbox_debt_phase",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact retirement debt, Home settlement and captured credential lineage."
+items = [
+    "outbox_settlement_rules",
+    "outbox_settlement_rules::debt_envelope",
+    "outbox_settlement_rules::debt_origin_lineage",
+    "outbox_settlement_rules::sealed_credential_roster",
+    "outbox_settlement_rules::sealed_credential_entry",
+    "outbox_settlement_rules::prepared_home_released",
+    "outbox_settlement_rules::slot_release_lineage",
+    "outbox_settlement_rules::migrated_mint_payable",
+    "outbox_settlement_rules::retirement_reservation_fence",
+    "outbox_settlement_rules::failed_home_dispatch",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

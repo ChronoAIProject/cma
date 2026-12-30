@@ -792,3 +792,6 @@ mod outbox_authority_client;
 
 #[path = "outbox_debt_client.rs"]
 mod outbox_debt_client;
+
+#[path = "outbox_settlement_client.rs"]
+mod outbox_settlement_client;
