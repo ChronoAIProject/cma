@@ -3,9 +3,10 @@
 //! how requests stand is read from the records the owner's answer changes.
 use super::*;
 use crate::store::{
-    agent_access_requests::{tests::approved_fixture, AgentAccessNotificationIntent},
+    agent_access_requests::{document, tests::approved_fixture, AgentAccessNotificationIntent},
     guild_runs::MongoGuildRunStore,
 };
+use cma_core_store::agent_access_requests::{digest, request_id};
 use cma_trigger::guild_shares::{
     launch::{GuildLaunchUseId, GuildLaunchUseState},
     work::{GuildRunOpening, GuildRunStore as _},
@@ -203,34 +204,45 @@ async fn an_open_request_is_found_behind_any_number_of_newer_ones() {
         layer2_core::rfc3339_at(std::time::UNIX_EPOCH + since)
     };
     used.settled_at = Some(later(100));
-    let rows = &store.agent_access_requests;
-    let row = rows
-        .find_one(doc! {"_id":&first.id})
+    let proposal = AgentAccessProposal {
+        retry_of: None,
+        request_key: "denied".into(),
+        services: vec!["calendar".into()],
+        reason: "Read the calendar".into(),
+    };
+    let requester = first.requester.clone();
+    let denied = store.request_agent_access(requester.clone(), proposal);
+    let denied = denied.await.unwrap();
+    let denied = store
+        .deny_agent_access(&requester.owner, &requester.agent_id, &denied.id, "deny")
         .await
-        .unwrap()
         .unwrap();
     // Replacements the owner made for the Agent, and denied requests of
     // the same turn, one of them in the same second and with a lower id.
+    // An id comes from the key, and a record with another id is not read.
     let copies = (0..140_u64).map(|at| {
-        let mut row = row.clone();
-        let id = if at == 0 {
-            "aar_0".to_owned()
-        } else {
-            format!("{}_{at}", first.id)
-        };
-        row.insert("_id", &id);
-        let record = row.get_document_mut("record").unwrap();
-        record.insert("id", &id);
-        record.insert("created_at", later(at / 2));
-        match at % 2 {
-            0 => record.insert("phase", "denied"),
-            _ => record.insert("scope_mode", doc! {"type":"replace","expected_services":[]}),
-        };
-        row
+        let mut copy = denied.clone();
+        if at % 2 == 1 {
+            copy = first.clone();
+            copy.scope_mode = AgentAccessScopeMode::Replace {
+                expected_services: Vec::new(),
+            };
+        }
+        let mut keys = (0_u64..).map(|n| format!("copy_{at}_{n}")).map(|key| {
+            let id = request_id(&requester, &key).unwrap();
+            (key, id)
+        });
+        let (key, id) = keys.find(|(_, id)| at != 0 || *id < first.id).unwrap();
+        copy.proposal.request_key = key;
+        copy.id = id;
+        copy.body_sha256 = digest(&copy.proposal).unwrap();
+        copy.created_at = later(at / 2);
+        document(&copy).unwrap()
     });
+    let rows = &store.agent_access_requests;
     rows.insert_many(copies).await.unwrap();
     let asked = store.asked(&used).await.unwrap();
-    assert_eq!(asked.len(), 71);
+    assert_eq!(asked.len(), 72);
     let open: Vec<_> = asked.iter().filter(|one| one.open()).collect();
     assert_eq!(open.len(), 1);
     assert_eq!(open[0].id, first.id);

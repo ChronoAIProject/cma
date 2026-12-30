@@ -114,8 +114,9 @@ impl GuildScreen for Plain {
 }
 
 impl Process {
-    /// The rounds as this process runs them, over its own handles.
-    fn runner(&self, desk: &Arc<Desk>) -> GuildRunner {
+    /// The rounds as this process runs them, over its own handles. With
+    /// `begin`, work may begin to wait for access.
+    fn runner(&self, desk: &Arc<Desk>, begin: bool) -> GuildRunner {
         let turns = StoredTurns {
             agents: self.store.clone(),
             logs: self.store.clone(),
@@ -128,7 +129,7 @@ impl Process {
             Arc::new(Plain),
             Arc::new(self.store.guild_registrations()),
             GuildAccessWaits {
-                begin: true,
+                begin,
                 requests: self.store.clone(),
                 waits: Arc::new(self.store.guild_waits()),
             },
@@ -198,7 +199,8 @@ impl World {
 /// Carries one piece of work from the offer to its end, and gives what
 /// the workspace heard of that end. `in_parts` keeps the Agent's record
 /// in the form that has an index of its turns; without it the record
-/// stays in the older form, which is read row by row.
+/// stays in the older form, which is read row by row. The first runs with
+/// waiting for access switched on, the second with it off.
 async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
     let world = World::new(prefix, limits(5, 20)).await;
     crate::store::prepare_guild_runs_for_test(&world.database).await;
@@ -210,7 +212,10 @@ async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
     }
     let desk = Arc::new(Desk::default());
     let replica = world.restarted(world.policy).await;
-    let (one, two) = (world.process.runner(&desk), replica.runner(&desk));
+    let (one, two) = (
+        world.process.runner(&desk, in_parts),
+        replica.runner(&desk, in_parts),
+    );
     let share = &world.share.share_id;
 
     // Two replicas take up the same offer: one record, and nothing asked.
@@ -257,10 +262,12 @@ async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
     assert_eq!(held.get_str("phase").ok(), Some("held"));
     assert_eq!(held.get_str("run_id").ok(), Some(RUN));
     assert_eq!(held.get_i64("fence").ok(), Some(7));
-    // The record names nobody, and holds nothing of the task.
+    // The record names nobody, and holds nothing of the task. It says that
+    // the work can wait for access only where that is switched on, and has
+    // the shape it had before anywhere else.
     let mut fields: Vec<_> = held.keys().map(String::as_str).collect();
     fields.sort_unstable();
-    let expected = [
+    let mut expected = vec![
         "_id",
         "agent_ref",
         "ask_key",
@@ -280,6 +287,9 @@ async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
         "taken_at",
         "work_item_id",
     ];
+    if in_parts {
+        expected.insert(5, "can_wait");
+    }
     assert_eq!(fields, expected);
     assert_eq!(desk.heard().len(), 1);
 
