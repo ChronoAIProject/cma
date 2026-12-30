@@ -4,7 +4,11 @@ mod maintenance;
 
 use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{scoped_receiver, ReceiverEffect};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaimRequest,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::{Authorization, Caller, Capability};
 use mongodb::bson::{doc, Document};
 
 pub(super) async fn admit_fixture_pause(
@@ -256,7 +260,8 @@ async fn connection_recovery_still_waits_for_checkpoint_writer_resumption() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_revive_applies_saved_choices_on_first_attach() {
-    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture().await;
+    receiver.track_retained_choices();
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let received = receiver.attached_settings().pop().unwrap();
     assert!(received.reopened_before_attach);
@@ -278,7 +283,8 @@ async fn native_revive_applies_saved_choices_on_first_attach() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn native_revive_rejoin_uses_the_existing_attachment_choices() {
-    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture().await;
+    receiver.track_retained_choices();
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     let target = Harness::target(&ready);
     let harness = &fixture.scope.harness;
@@ -307,7 +313,8 @@ async fn native_revive_rejoin_uses_the_existing_attachment_choices() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn failed_choice_receipt_write_keeps_the_confirmed_writer_available() {
-    let (fixture, receiver, ready) = retained_choice_reopen_fixture(None).await;
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture().await;
+    receiver.track_retained_choices();
     // The collection accepts the existing Agent but rejects an advisory field.
     fixture
         .scope
@@ -343,22 +350,20 @@ async fn failed_choice_receipt_write_keeps_the_confirmed_writer_available() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
-    use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationError};
+    use layer2_core::sandbox::{AgentMessageOutcome, AgentOperationDelivery, AgentOperationError};
 
-    let (fixture, receiver, ready) =
-        retained_choice_reopen_fixture(Some("wake with saved choices")).await;
+    let (fixture, receiver, ready) = retained_choice_reopen_fixture().await;
+    receiver.track_retained_choices();
     let target = Harness::target(&ready);
     let h = &fixture.scope.harness;
     let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
     h.backend.record_receiver_observations();
     let operations = AgentOperationService::new(h.store.clone(), h.registry.clone());
-    let parent = h
-        .store
-        .get_sandbox(&ready.sandbox_id)
+    let caller = retained_choice_owner(&ready);
+    let claimed = owner
+        .run(claim_waiting_message(h.store.as_ref(), &ready))
         .await
-        .unwrap()
         .unwrap();
-    let sequence = ready.conversation.queued_messages[0].sequence;
     let initial_log = h.store.agent_log(&ready.id, 0, 100).await.unwrap();
     let start = receiver.pause_attach_reply();
     let reconcile = fixture.reconcile();
@@ -366,22 +371,21 @@ async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
         start.0.notified().await;
         assert!(!h.registry.target_is_attached(&target));
         let waiting = owner
-            .run(operations.dispatch_lifecycle_queued_message(
-                &parent,
-                &ready.id,
-                sequence,
-                layer2_core::now_rfc3339(),
-            ))
+            .run(operations.execute_claimed_command(&caller, &claimed))
             .await
             .unwrap();
-        assert_eq!(h.stored(&ready.id).await, ready);
+        assert_eq!(
+            h.stored(&ready.id).await,
+            ready,
+            "no turn before the writer is published"
+        );
         assert_eq!(
             h.store.agent_log(&ready.id, 0, 100).await.unwrap(),
             initial_log
         );
         assert!(matches!(
             waiting,
-            Err(AgentOperationError::RuntimeUnavailable(_))
+            Err(AgentOperationError::RuntimeAttachmentUnavailable(_))
         ));
         assert!(h.backend.prompt_acceptances().is_empty());
         start.1.notify_one();
@@ -399,30 +403,155 @@ async fn waking_message_cannot_record_a_turn_before_choices_are_applied() {
             .unwrap()
             .reopened_before_attach
     );
-    let sent = owner
-        .run(operations.dispatch_lifecycle_queued_message(
-            &parent,
-            &ready.id,
-            sequence,
-            layer2_core::now_rfc3339(),
-        ))
+    let AgentMessageOutcome::Dispatched(sent) = owner
+        .run(operations.execute_claimed_command(&caller, &claimed))
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("the same claimed command must dispatch after publication");
+    };
     assert_eq!(sent.delivery, AgentOperationDelivery::WriteConfirmed);
     assert_eq!(h.backend.prompt_acceptances().len(), 1);
     fixture.scope.database.drop().await.unwrap();
 }
 
-async fn retained_choice_reopen_fixture(
-    waking_message: Option<&str>,
-) -> (
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn delayed_choice_notice_survives_a_claimed_turn_but_not_newer_confirmation() {
+    use layer2_core::sandbox::{AgentMessageOutcome, RetainedChoiceWarning};
+    use layer3_adapter::RetainedChoiceRestore;
+
+    for confirm_settings in [false, true] {
+        let (fixture, _, ready) = retained_choice_reopen_fixture().await;
+        let h = &fixture.scope.harness;
+        let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
+        let before = h
+            .store
+            .read_runtime_attachment(&owner.token, None)
+            .await
+            .unwrap()
+            .unwrap();
+        // This fixture supplies the deferred restore result below, after another
+        // caller uses the newly published writer.
+        let claimed = if confirm_settings {
+            None
+        } else {
+            Some(
+                owner
+                    .run(claim_waiting_message(h.store.as_ref(), &ready))
+                    .await
+                    .unwrap(),
+            )
+        };
+        assert_eq!(fixture.reconcile().await.unwrap(), 1);
+        let operations = AgentOperationService::new(h.store.clone(), h.registry.clone());
+        let caller = retained_choice_owner(&ready);
+        if let Some(claimed) = claimed {
+            assert!(matches!(
+                owner
+                    .run(operations.execute_claimed_command(&caller, &claimed))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                AgentMessageOutcome::Dispatched(_)
+            ));
+            // The old selector sees zero rows on this same fixture. This
+            // positive case would fail if the writer used that selector.
+            let old_selector = doc! {
+                "_id": ready.id.as_str(),
+                "record.conversation.operation": mongodb::bson::serialize_to_bson(&before.agent.conversation.operation).unwrap(),
+            };
+            assert_eq!(
+                fixture
+                    .scope
+                    .database
+                    .collection::<Document>("agents")
+                    .count_documents(old_selector)
+                    .await
+                    .unwrap(),
+                0
+            );
+        } else {
+            let mut changed = ready.settings();
+            changed.model = "another-fixture-model".into();
+            owner
+                .run(operations.update_settings(&caller, &ready.id, changed))
+                .await
+                .unwrap()
+                .unwrap();
+            // Match the original settings byte for byte. The intervening
+            // observed confirmation must still defeat the earlier receipt CAS.
+            owner
+                .run(operations.update_settings(&caller, &ready.id, ready.settings()))
+                .await
+                .unwrap()
+                .unwrap();
+            let row = fixture.scope.row(&ready.id).await;
+            let applied = row.get_document("retained_choice_warning_v1").unwrap();
+            assert_eq!(applied.get_str("warning").unwrap(), "applied");
+        }
+        owner
+            .run(h.store.record_advisory_choice_restore(
+                &before,
+                RetainedChoiceRestore::ModelAndEffortRefused,
+            ))
+            .await
+            .unwrap();
+        let current = h.stored(&ready.id).await;
+        assert_eq!(current.conversation.settings, ready.conversation.settings);
+        assert_eq!(
+            h.store.retained_choice_warning(&current).await.unwrap(),
+            if confirm_settings {
+                None
+            } else {
+                Some(RetainedChoiceWarning::ModelAndEffort)
+            },
+            "a turn must preserve the notice, and a newer confirmed result must win"
+        );
+        fixture.scope.database.drop().await.unwrap();
+    }
+}
+
+fn retained_choice_owner(agent: &Agent) -> Caller {
+    Caller::new(
+        agent.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    )
+}
+
+async fn claim_waiting_message(
+    store: &crate::store::MongoSandboxStore,
+    ready: &Agent,
+) -> AdmittedAgentCommand {
+    store.prepare_receiver_command_bindings().await;
+    let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
+    let waiting = store
+        .receiver_fixture_message(ready, &parent, "wake-saved-choices")
+        .await;
+    let now = SystemTime::now();
+    store
+        .claim_observed_command(
+            CommandClaimRequest {
+                agent_id: ready.id.clone(),
+                holder: "fixture-member".into(),
+                now: rfc3339_at(now),
+                expires_at: rfc3339_at(now + Duration::from_secs(30)),
+            },
+            &waiting.receipt.envelope.command_id,
+            waiting.revision,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn retained_choice_reopen_fixture() -> (
     RetainedConnectionFixture,
     Arc<super::ledger_hold_tests::ReceiverBackend>,
     Agent,
 ) {
-    use layer2_core::sandbox::{AgentMessageOutcome, AgentSettings};
-    use layer2_core::{Authorization, Caller, Capability};
+    use layer2_core::sandbox::AgentSettings;
 
     let (scope, receiver) = scoped_receiver().await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
@@ -469,51 +598,13 @@ async fn retained_choice_reopen_fixture(
         "runtime_attachment.stream_id": mongodb::bson::Bson::Null,
     };
     assert_eq!(
-        rows.update_one(filter.clone(), doc! {"$set":attach})
+        rows.update_one(filter, doc! {"$set":attach})
             .await
             .unwrap()
             .matched_count,
         1
     );
-    if let Some(message) = waking_message {
-        assert_eq!(
-            rows.update_one(
-                filter.clone(),
-                doc! {"$set":{"status":"paused","record.status":"paused"}}
-            )
-            .await
-            .unwrap()
-            .matched_count,
-            1
-        );
-        let operations =
-            AgentOperationService::new(store.clone(), fixture.scope.harness.registry.clone());
-        let caller = Caller::new(
-            ready.owner.clone(),
-            Authorization::new([Capability::UseOwnSandboxes]),
-        );
-        let owner = fixture.scope.coordinator.local(&ready.id).await.unwrap();
-        assert!(matches!(
-            owner
-                .run(operations.send_message(&caller, &ready.id, message.into()))
-                .await
-                .unwrap()
-                .unwrap(),
-            AgentMessageOutcome::Queued { .. }
-        ));
-        assert_eq!(
-            rows.update_one(
-                filter,
-                doc! {"$set":{"status":"ready","record.status":"ready"}}
-            )
-            .await
-            .unwrap()
-            .matched_count,
-            1
-        );
-    }
     publish_active(&fixture, &ready, &ownership).await;
-    receiver.track_retained_choices();
     let current = store.get_agent(&ready.id).await.unwrap().unwrap();
     (fixture, receiver, current)
 }

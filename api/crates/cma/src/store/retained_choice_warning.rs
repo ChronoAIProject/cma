@@ -53,6 +53,8 @@ fn observation(
         "boot": attachment.get_str("boot_id").map_err(|_| SandboxStoreError::Conflict)?,
         "operation": attachment.get_str("rt_op_id").map_err(|_| SandboxStoreError::Conflict)?,
         "fence": attachment.get_i64("authority_fence").map_err(|_| SandboxStoreError::Conflict)?,
+        "agent_revision": signed(agent.revision, "observation revision")
+            .map_err(SandboxStoreError::Corrupt)?,
         "warning": warning,
     }.into()))
 }
@@ -109,8 +111,8 @@ impl MongoSandboxStore {
     }
 
     // formal: blocked — Use the MongoDB owner fence and compare the entire observed Agent attachment in the write filter.
-    // Match the persisted attachment used by the acknowledged writer. The
-    // CAS keeps the current operation, desired settings and history intact.
+    // Compare the advisory receipt, so an intervening prompt can advance the
+    // operation while an intervening settings confirmation supersedes this result.
     async fn record_retained_choice_restore(
         &self,
         witness: &RuntimeAttachmentWitness,
@@ -135,13 +137,16 @@ impl MongoSandboxStore {
         let Some(value) = observation(&witness.agent, &scope, result)? else {
             return Ok(());
         };
+        let previous_observation = match &witness.retained_choice_observation {
+            Some(previous) => doc! {"$exists": true, "$eq": previous},
+            None => doc! {"$exists": false},
+        };
         let predicate = doc! {
             "_id": witness.agent.id.as_str(),
             "record.created_at": &witness.agent.created_at,
             "record.conversation.settings": record_bson(&witness.agent.conversation.settings)
                 .map_err(SandboxStoreError::Corrupt)?,
-            "record.conversation.operation": record_bson(&witness.agent.conversation.operation)
-                .map_err(SandboxStoreError::Corrupt)?,
+            (FIELD): previous_observation,
             "record.conversation.runtime_generation": &scope["conversation_generation"],
             "runtime_attachment.runtime_id": &attachment.runtime_id,
             "runtime_attachment.provision_generation": &scope["provision_generation"],
@@ -216,6 +221,7 @@ fn matches_restart_receipt(
     witness.agent.id == before.id
         && witness.agent.created_at == before.created_at
         && witness.agent.conversation.settings == before.conversation.settings
+        && !witness.retained_choices_already_applied
         && attachment.boot_id == dispatch.provenance.runtime.boot_id
         && attachment.provision_generation == dispatch.provenance.runtime.generation
         && attachment.rt_op_id == dispatch.payload.rt_op_id

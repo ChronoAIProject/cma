@@ -75,10 +75,6 @@ impl AgentOperationService {
         require_queue_dispatchable(sandbox, &current, queued_message_sequence)?;
         self.require_model_credit()?;
         let target = runtime_target(&current)?;
-        let required = vec![RuntimeCapability::Conversation];
-        // Retained attachment restores the saved choices before it publishes
-        // its writer. Keep this queue item untouched while that is in flight.
-        self.require_runtime(&target, &required).await?;
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
         let turn_sequence = operation_sequence
             .checked_add(1)
@@ -143,7 +139,7 @@ impl AgentOperationService {
             target,
             operation_sequence,
             turn_sequence,
-            required,
+            required: vec![RuntimeCapability::Conversation],
             input: ConversationInput::RecoverablePrompt {
                 content: vec![ContentBlock::from(content)],
                 prompt_id,

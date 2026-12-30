@@ -75,7 +75,7 @@ async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
     assert_eq!(owner_messages, 2);
     let progressed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
     assert_eq!(progressed, sandbox);
-    assert_eq!(registry.resolutions(), 2);
+    assert_eq!(registry.resolutions(), 1);
 }
 
 #[tokio::test]
@@ -129,42 +129,11 @@ async fn identified_terminal_prompt_prunes_only_its_delivered_queue_item() {
 }
 
 #[tokio::test]
-async fn waking_message_waits_for_the_published_writer_before_recording_a_turn() {
-    let store = Arc::new(InMemorySandboxStore::default());
-    let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
-    let (sender, inputs) = recording_sender(Ok(()));
-    let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(1);
-    let service = AgentOperationService::new(store.clone(), registry);
-    let sequence = queue(&service, &agent, "wake this Agent").await;
-    let sandbox = publish_active(&store, sandbox).await;
-    let before = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let before_log = store.agent_log(&agent.id, 0, 100).await.unwrap();
-    assert!(matches!(
-        service
-            .dispatch_lifecycle_queued_message(&sandbox, &agent.id, sequence, LATER.into())
-            .await,
-        Err(AgentOperationError::RuntimeUnavailable(_))
-    ));
-    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), before);
-    assert_eq!(
-        store.agent_log(&agent.id, 0, 100).await.unwrap(),
-        before_log
-    );
-    assert!(inputs.lock().unwrap().is_empty());
-    let sent = service
-        .dispatch_lifecycle_queued_message(&sandbox, &agent.id, sequence, LATER.into())
-        .await
-        .unwrap();
-    assert_eq!(sent.delivery, AgentOperationDelivery::WriteConfirmed);
-    assert_eq!(inputs.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
 async fn lifecycle_queue_pre_write_failure_requeues_the_same_item() {
     let store = Arc::new(InMemorySandboxStore::default());
     let (sandbox, agent) = seed_transition(&store, MajorOpKind::ReviveSandbox).await;
     let (sender, inputs) = recording_sender(Ok(()));
-    let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(2);
+    let registry = TestRuntimeRegistry::new(full_capabilities(), sender).fail_on_resolution(1);
     let service = AgentOperationService::new(store.clone(), registry);
     let sequence = queue(&service, &agent, "retry me").await;
     let sandbox = publish_active(&store, sandbox).await;
@@ -401,7 +370,7 @@ async fn abandoned_queue_fence_requires_grace_then_enters_recovery_without_resen
     );
     assert_eq!(store.get_sandbox(&sandbox.id).await.unwrap(), Some(sandbox));
     assert_eq!(inputs.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(registry.resolutions(), 2);
+    assert_eq!(registry.resolutions(), 1);
 }
 
 async fn queue(service: &AgentOperationService, agent: &Agent, text: &str) -> u64 {
