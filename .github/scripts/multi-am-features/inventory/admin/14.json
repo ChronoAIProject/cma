@@ -40,9 +40,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "d6d65d33b2ef2fdd0f116f69a2f0559b0b39077e1d08842151e522cea71a4c6f"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -121,9 +121,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "d6d65d33b2ef2fdd0f116f69a2f0559b0b39077e1d08842151e522cea71a4c6f"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -146,7 +146,7 @@
         "sha256": "67cb5e9b603d368d9699d1a96775274c2c49759e6c46e4961b51d782bf173590"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/agent_preferences.rs",
+        "path": "api/crates/cma-api-rest/src/rest/agent_preferences.rs",
         "line": 1,
         "sha256": "e2ea54a8d9b8664c362551fe2bc8236a25d82752c4fdfa3b700f1f2cfcd87ff6"
       },
@@ -192,9 +192,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "d6d65d33b2ef2fdd0f116f69a2f0559b0b39077e1d08842151e522cea71a4c6f"
       },
       {
         "path": "web/src/resources/SandboxControls.tsx",
@@ -242,12 +242,12 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer1-public/src/rest/agent_worktree_recovery.rs",
+        "path": "api/crates/cma-api-rest/src/rest/agent_worktree_recovery.rs",
         "line": 1,
         "sha256": "0c85fac2be7c8df67fda3e77e825391fe71847584ec294c1b5cdc435afe1ecca"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/workspaces.rs",
+        "path": "api/crates/cma-api-rest/src/rest/workspaces.rs",
         "line": 1,
         "sha256": "ee89b8d247e17ff0ed6afa83379b6ef2c8270d4e5907fb8f14265b33f8e79fcd"
       }
@@ -288,9 +288,9 @@
     "minimum_runs": 3,
     "source_refs": [
       {
-        "path": "api/crates/layer2-core/src/resource_access/policy.rs",
+        "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "1f5bf2c1661f7d7898004a4ae2eaab405be8b3293bc3d77bb41b606b383e7409"
+        "sha256": "d6d65d33b2ef2fdd0f116f69a2f0559b0b39077e1d08842151e522cea71a4c6f"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",

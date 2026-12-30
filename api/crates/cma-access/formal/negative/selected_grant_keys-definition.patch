@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -430,7 +430,7 @@
+     &&& selected_key_rule(grant.interact, ResourceCapability::Interact, selected[4])
+     &&& selected_key_rule(grant.resolve_approval, ResourceCapability::ResolveApproval, selected[5])
+     &&& selected_key_rule(grant.operate_agent, ResourceCapability::OperateAgent, selected[6])
+-    &&& selected_key_rule(grant.manage_sandbox, ResourceCapability::ManageSandbox, selected[7])
++    &&& selected_key_rule(grant.manage_sandbox, ResourceCapability::ManageBridge, selected[7])
+     &&& selected_key_rule(grant.manage_bridge, ResourceCapability::ManageBridge, selected[8])
+     &&& selected_key_rule(grant.manage_sharing, ResourceCapability::ManageSharing, selected[9])
+ }

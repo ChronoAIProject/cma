@@ -1,0 +1,7 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -59,3 +59,3 @@
+         let fields = result.unwrap();
+-        fields.epoch@ == epoch && fields.day@ == day && fields.nonce@ == nonce
++        fields.day@ == day && fields.nonce@ == nonce
+             && fields.binding@ == binding && fields.day_number as int == decimal_day_value(day)

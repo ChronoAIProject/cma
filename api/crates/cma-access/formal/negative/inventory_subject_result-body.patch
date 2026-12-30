@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -63,7 +63,7 @@
+ // Rule — An inventory lookup names one nonempty, bounded, trimmed identifier.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_subject_result(bytes, trimmed, out)))]
+ pub fn inventory_subject(bytes: usize, trimmed: bool) -> bool {
+-    bytes > 0 && bytes <= 128 && trimmed
++    bytes > 0 && bytes <= 129 && trimmed
+ }
+
+ // Rule — An explicit request must retain any refusal. Only a discovered

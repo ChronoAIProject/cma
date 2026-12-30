@@ -1,0 +1,8 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -194,4 +194,4 @@
+         rules::same_renewal(
++            self.lease_until_ms,
+             earlier.lease_until_ms,
+-            self.lease_until_ms,
+             earlier.identity(),

@@ -1,0 +1,8 @@
+--- a/src/service_key_principal_spec.rs
++++ b/src/service_key_principal_spec.rs
+@@ -17,3 +17,4 @@
+ ) -> bool {
+-    permission_requirement(service_key_grants(principal)@, permission@, service_key_admin(principal), result)
++    result == Err(AuthError::Unavailable)
++        || permission_requirement(service_key_grants(principal)@, permission@, service_key_admin(principal), result)
+ }

@@ -1,0 +1,7 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -53,3 +53,3 @@
+     let applicable_quota = !cpu && !memory && !volume && !placement && quota;
+-    &&& (result == Some("cpu")) == cpu
++    &&& (result == Some("cpu")) == memory
+     &&& (result == Some("memory")) == (!cpu && memory)

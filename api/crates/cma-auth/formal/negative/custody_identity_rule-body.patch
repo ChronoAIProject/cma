@@ -1,0 +1,5 @@
+--- a/src/custody_rules.rs
++++ b/src/custody_rules.rs
+@@ -52,1 +52,1 @@
+-    stored == expected
++    stored != expected

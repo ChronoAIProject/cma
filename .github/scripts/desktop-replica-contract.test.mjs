@@ -13,9 +13,9 @@ def case(): return {'ignored': True, 'filter-match': {'status': 'matches'}}
 def suite(package, names):
     return {'package-name': package, 'binary-path': sys.argv[1],
             'testcases': {name: case() for name in names}}
-inventory = {'rust-suites': {'cma': suite('cma', parents), 'runtime': suite('layer4-runtime', [child])}}
+inventory = {'rust-suites': {'cma': suite('cma', parents), 'runtime': suite('cma-runtime', [child])}}
 selected(inventory, 'cma', parents)
-selected(inventory, 'layer4-runtime', [child])
+selected(inventory, 'cma-runtime', [child])
 print(json.dumps({'parents': parents, 'child': child}))
 `, new URL('desktop-replica-contract.py', import.meta.url).pathname], {encoding: 'utf8'});
   const {parents, child} = JSON.parse(result);
@@ -28,7 +28,7 @@ test('desktop fixture refuses missing, extra, unignored, duplicate or relocated 
   const result = execFileSync('python3', ['-c', `
 import copy, runpy, sys
 module = runpy.run_path(sys.argv[1]); child = module['CHILD']; selected = module['selected']
-base = {'rust-suites': {'runtime': {'package-name': 'layer4-runtime', 'binary-path': sys.argv[1],
+base = {'rust-suites': {'runtime': {'package-name': 'cma-runtime', 'binary-path': sys.argv[1],
         'testcases': {child: {'ignored': True, 'filter-match': {'status': 'matches'}}}}}}
 for fault in ['missing', 'extra', 'unignored', 'duplicate', 'relative', 'absent', 'unselected']:
     inventory = copy.deepcopy(base); suites = inventory['rust-suites']; runtime = suites['runtime']
@@ -39,7 +39,7 @@ for fault in ['missing', 'extra', 'unignored', 'duplicate', 'relative', 'absent'
     if fault == 'relative': runtime['binary-path'] = 'relative/path'
     if fault == 'absent': runtime['binary-path'] = sys.argv[1] + '/missing'
     if fault == 'unselected': runtime['testcases'][child]['filter-match']['status'] = 'mismatch'
-    try: selected(inventory, 'layer4-runtime', [child])
+    try: selected(inventory, 'cma-runtime', [child])
     except ValueError: pass
     else: raise AssertionError(fault)
 print('7 refused')

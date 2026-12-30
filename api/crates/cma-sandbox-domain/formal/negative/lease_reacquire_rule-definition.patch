@@ -1,0 +1,11 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -79,7 +79,7 @@
+ }
+
+ pub open spec fn lease_reacquire_rule(incumbent: &ActiveOpLease, now: i64, result: Option<ActiveOpLease>) -> bool {
+-    lease_custody_rule(incumbent, None, now, result)
++    result is None
+ }
+
+ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOpLease, result: bool) -> bool {

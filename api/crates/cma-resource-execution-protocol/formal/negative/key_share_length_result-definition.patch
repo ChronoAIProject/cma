@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -19,3 +19,3 @@
+     if (length as int) <= 4_294_967_295 {
+-        result.is_ok() && four_byte_value(result->Ok_0) == length as int
++        result.is_ok() && four_byte_value(result->Ok_0) <= length as int
+     } else {

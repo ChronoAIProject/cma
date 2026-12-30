@@ -1,0 +1,10 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -91,6 +91,6 @@
+
+ pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {
+     let stored = lease_facts(incumbent);
+-    parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 == stored.2 && parts.3 == stored.3
++    parts.0@ == stored.0 && parts.1 == stored.1 && parts.2 != stored.2 && parts.3 == stored.3
+         && parts.4@ == stored.4 && parts.5 == stored.6 && parts.6 == stored.7
+ }

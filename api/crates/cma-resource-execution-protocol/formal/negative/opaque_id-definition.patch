@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -148,3 +148,3 @@
+ ) -> bool {
+-    if blank || length > 128 {
++    (length == 128 && result == Err(ProtocolError::InvalidIdentity)) || if blank || length > 128 {
+         opaque_id_outcome(blank, length, false, result)

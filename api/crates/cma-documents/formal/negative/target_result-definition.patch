@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn target_result(count: usize, requested: Option<u64>, latest: u64, exists: bool, result: Result<u64, DocumentError>) -> bool {
+-    let target = match requested { Some(revision) => revision, None => latest };
++    let target = match requested { Some(revision) => revision, None => 0 };
+     match result {

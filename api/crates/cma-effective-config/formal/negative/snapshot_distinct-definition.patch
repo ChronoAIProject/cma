@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules_spec.rs
++++ b/src/snapshot_rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn distinct_rule(unique: usize, descriptors: usize, allowed: bool) -> bool {
+-        !allowed == (unique < descriptors || unique > descriptors)
++        unique == 0 || !allowed == (unique < descriptors || unique > descriptors)
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1077,3 +1077,3 @@
+     matches!(state, SourceState::Reserved | SourceState::Published)
+-        && updated <= maturity_cutoff(now)
++        && updated < maturity_cutoff(now)
+ }

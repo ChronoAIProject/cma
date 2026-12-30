@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -266,6 +266,7 @@
+     }
+     match host {
+         Some(TargetHost::Domain) => true,
++        Some(TargetHost::Literal(Address::V6(_))) => true,
+         Some(TargetHost::Literal(address)) => public_address(address),
+         None => false,
+     }

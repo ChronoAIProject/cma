@@ -32,7 +32,7 @@
         "sha256": "d3c9cfbe936e978cd14a3188286914985a912886ad53db895425073eb37c9614"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/sandbox_usage.rs",
+        "path": "api/crates/cma-api-rest/src/rest/sandbox_usage.rs",
         "line": 1,
         "sha256": "ac4a53c0c01410eede1a924110e4fb4613dff7233cf4f2b8480acad84d7ece45"
       }
@@ -71,9 +71,9 @@
         "sha256": "96cb82da3e2e8f88e94a3752d8880cdc802cbbf61add0eb89e372abcd7088b48"
       },
       {
-        "path": "api/crates/layer2-core/src/sandbox_metrics/options.rs",
+        "path": "api/crates/cma-usage/src/sandbox_metrics/options.rs",
         "line": 1,
-        "sha256": "34951df32f92e80fa28005feac657f1fecb5a2b12e53a80b316f8702a71f576b"
+        "sha256": "fbb0b0527c0114c797dfeec91f58b8237dfd0ae094de298901138cfc7dca9cab"
       },
       {
         "path": "web/src/usage/metrics/UsageIdentity.tsx",
@@ -169,7 +169,7 @@
         "sha256": "572e6f65ef8cace0e7484854cbc2724b6833bce16bcc8f5cb56c1be8093601ab"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/sandboxes.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/sandboxes.rs",
         "line": 1,
         "sha256": "deaac75ee2f9f8575def719f889a348dbf809797acf1a1d5c79cf3d599b65f3c"
       }
@@ -202,7 +202,7 @@
         "sha256": "a2604de5793e52d4908e5db6a405cace29fc317a78588ad35ae5b5fda73b097f"
       },
       {
-        "path": "api/crates/layer1-public/src/rest/admin/sandboxes.rs",
+        "path": "api/crates/cma-api-rest/src/rest/admin/sandboxes.rs",
         "line": 1,
         "sha256": "deaac75ee2f9f8575def719f889a348dbf809797acf1a1d5c79cf3d599b65f3c"
       }

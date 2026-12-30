@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1054,5 +1054,5 @@
+     authority.generation = recreation(authority.state, authority.delete_generation)?;
++    authority.delete_generation = None;
+     authority.fence = advance(authority.fence)?;
+     authority.state = SourceState::Reserved;
+-    authority.delete_generation = None;
+     authority.reservation = fresh();

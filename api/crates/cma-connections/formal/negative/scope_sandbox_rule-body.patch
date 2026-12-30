@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -426,7 +426,7 @@
+     retired: bool,
+     managed: bool,
+ ) -> bool {
+-    owner == caller && sandbox == agent_sandbox && !retired && managed
++    owner == caller && !retired && managed
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]

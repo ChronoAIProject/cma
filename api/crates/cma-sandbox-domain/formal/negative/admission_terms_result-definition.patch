@@ -1,0 +1,8 @@
+--- a/src/lease/rules_spec.rs
++++ b/src/lease/rules_spec.rs
+@@ -70,4 +70,4 @@
+         Some((id, fence)) => Some((id@, fence)),
+         None => None,
+-    }, op_id@, kind, member@, now_ms, result)
++    }, op_id@, kind, member@, now_ms, result) || (previous is None && result is None)
+ }

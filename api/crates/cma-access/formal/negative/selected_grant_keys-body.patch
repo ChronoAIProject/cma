@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -729,7 +729,7 @@
+         selected_key(grant.interact, ResourceCapability::Interact),
+         selected_key(grant.resolve_approval, ResourceCapability::ResolveApproval),
+         selected_key(grant.operate_agent, ResourceCapability::OperateAgent),
+-        selected_key(grant.manage_sandbox, ResourceCapability::ManageSandbox),
++        selected_key(grant.manage_sandbox, ResourceCapability::ManageBridge),
+         selected_key(grant.manage_bridge, ResourceCapability::ManageBridge),
+         selected_key(grant.manage_sharing, ResourceCapability::ManageSharing),
+     ]

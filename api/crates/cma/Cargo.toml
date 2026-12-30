@@ -10,13 +10,17 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-connections = { path = "../cma-connections" }
+cma-kit-http = { path = "../cma-kit-http" }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
+cma-operation-runner.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
-cma-am-auth = { path = "../cma-am-auth" }
+cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
-cma-am-reporting = { path = "../cma-am-reporting" }
+cma-documents = { workspace = true, features = ["storage"] }
+cma-usage = { workspace = true, features = ["reporting"] }
 async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
@@ -46,7 +50,7 @@ reqwest = { workspace = true }
 ring = { workspace = true }
 semver = "1"
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 similar = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
@@ -65,8 +69,9 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
-cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
-cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
+cma-connections = { path = "../cma-connections", features = ["test-support"] }
+cma-usage = { workspace = true, features = ["test-support"] }
+cma-auth = { path = "../cma-auth", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }
@@ -77,5 +82,56 @@ layer3-adapter = { workspace = true, features = ["test-support"] }
 # Holds PTY receipt, output, and disconnect boundaries so socket races are
 # proved without sleeps or scheduler assumptions.
 layer1-public = { workspace = true, features = ["test-support"] }
+cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-kit-mongo]
+path = "../cma-kit-mongo"
+
+[dependencies.cma-kit-telemetry]
+workspace = true
+
+[dependencies.cma-access]
+workspace = true
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "binary"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Run Agent Manager and compose its public projections, authentication, domain services, and runtime adapters."
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Own production wiring for Agent Manager storage, migrations, background workers, and operational commands."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep access within Agent Manager collections and use public protocol contracts for traffic between services."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Agent Manager operation rules in layer2-core and provider-specific runtime behavior in layer3-adapter."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "No workspace crate may import this package."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Start Agent Manager or run an explicit Agent Manager operator command through the executable."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer1-public for interface projection and layer2-core for supported domain operations."
+instead = ["layer1-public", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put reusable MongoDB mechanics in cma-kit-mongo and Event Gateway composition in cmaeg."
+instead = ["cma-kit-mongo", "cmaeg"]

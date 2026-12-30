@@ -1,0 +1,7 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -81,3 +81,3 @@
+             peak_permille,
+-            duration_seconds: (age % 4_294_967_296) as u32,
++            duration_seconds: 0,
+         }),

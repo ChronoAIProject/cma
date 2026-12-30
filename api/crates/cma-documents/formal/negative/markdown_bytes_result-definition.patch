@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -702,3 +702,3 @@
+ pub open spec fn markdown_bytes_result(value: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= value.len() <= 1048576 && no_nul(value, value.len() as int))
++    result == (1 <= value.len() <= 1048576 && (value == seq![0u8] || no_nul(value, value.len() as int)))
+ }

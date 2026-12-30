@@ -2,7 +2,7 @@ use super::*;
 use crate::store::account_erasure::retirement_deferral::schedule_late_mint_revocation;
 use crate::store::sandbox_credentials::{credential_id, CredentialMaterial};
 use crate::store::sandbox_mongo::{is_transient, transient_retry_delay, TRANSACTION_ATTEMPTS};
-use cma_am_auth::auth::keys::valid_provider_key_id;
+use cma_auth::auth::keys::valid_provider_key_id;
 use mongodb::options::ReadConcern;
 
 const KEY_ID: &str = "late_provider_key_id";

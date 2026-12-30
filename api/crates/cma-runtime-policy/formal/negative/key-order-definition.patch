@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -153,3 +153,3 @@
+         Ordering::Less => key_less(left, right),
+-        Ordering::Greater => key_less(right, left),
++        Ordering::Greater => key_less(right, left) || key_less(left, right),
+         Ordering::Equal => left =~= right,

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1500,3 +1500,3 @@
+ pub fn refund(release: bool, bytes: u64) -> [i64; 3] {
+-    [if release { 1 } else { 0 }, bytes as i64, 1]
++    [if release { 0 } else { 1 }, bytes as i64, 1]
+ }

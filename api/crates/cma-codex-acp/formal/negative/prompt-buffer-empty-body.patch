@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -48,3 +48,3 @@
+     pub fn empty() -> Self {
+-        Self(0)
++        Self(1)
+     }

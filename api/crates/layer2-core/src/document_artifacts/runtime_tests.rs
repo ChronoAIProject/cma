@@ -100,7 +100,12 @@ async fn runtime_derives_owner_and_origin_and_cannot_adopt_an_owner_supplied_lab
         Arc::new(memory::MemoryDocumentBlobs::default()),
     );
     let runtime = service
-        .create_for_agent(&auth, "fixture", "publish", create())
+        .create_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            "publish",
+            create(),
+        )
         .await
         .unwrap();
     assert_eq!(runtime.owner_subject, requester.owner.as_str());
@@ -134,18 +139,36 @@ async fn runtime_derives_owner_and_origin_and_cannot_adopt_an_owner_supplied_lab
         .unwrap();
     assert_eq!(
         service
-            .update_for_agent(&auth, "fixture", &owned.id, "change", update())
+            .update_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &owned.id,
+                "change",
+                update()
+            )
             .await,
         Err(DocumentError::NotFound)
     );
     service
-        .update_for_agent(&auth, "fixture", &runtime.id, "change", update())
+        .update_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            &runtime.id,
+            "change",
+            update(),
+        )
         .await
         .unwrap();
     auth.0.lock().unwrap().take();
     assert_eq!(
         service
-            .update_for_agent(&auth, "fixture", &runtime.id, "change", update())
+            .update_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &runtime.id,
+                "change",
+                update()
+            )
             .await,
         Err(DocumentError::NotFound)
     );
@@ -170,7 +193,12 @@ async fn runtime_revocation_during_blob_upload_prevents_create_and_update_commit
     let service = DocumentService::new(rows.clone(), blobs.clone());
     assert_eq!(
         service
-            .create_for_agent(auth.as_ref(), "fixture", "publish", create())
+            .create_for_agent(
+                auth.as_ref() as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                "publish",
+                create()
+            )
             .await,
         Err(DocumentError::NotFound)
     );
@@ -178,13 +206,24 @@ async fn runtime_revocation_during_blob_upload_prevents_create_and_update_commit
     *auth.0.lock().unwrap() = Some(identity());
     blobs.revoke.store(false, Ordering::SeqCst);
     let doc = service
-        .create_for_agent(auth.as_ref(), "fixture", "publish", create())
+        .create_for_agent(
+            auth.as_ref() as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            "publish",
+            create(),
+        )
         .await
         .unwrap();
     blobs.revoke.store(true, Ordering::SeqCst);
     assert_eq!(
         service
-            .update_for_agent(auth.as_ref(), "fixture", &doc.id, "update", update())
+            .update_for_agent(
+                auth.as_ref() as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &doc.id,
+                "update",
+                update()
+            )
             .await,
         Err(DocumentError::NotFound)
     );
@@ -226,20 +265,36 @@ async fn transient_post_upload_authority_failure_can_retry_same_create_and_updat
     );
     assert_eq!(
         service
-            .create_for_agent(&auth, "fixture", "same-key", create())
+            .create_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                "same-key",
+                create()
+            )
             .await,
         Err(DocumentError::Unavailable)
     );
     assert!(rows.0.lock().await.is_empty());
     let doc = service
-        .create_for_agent(&auth, "fixture", "same-key", create())
+        .create_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            "same-key",
+            create(),
+        )
         .await
         .unwrap();
     auth.failing_at
         .store(auth.calls.load(Ordering::SeqCst) + 3, Ordering::SeqCst);
     assert_eq!(
         service
-            .update_for_agent(&auth, "fixture", &doc.id, "same-update", update())
+            .update_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &doc.id,
+                "same-update",
+                update()
+            )
             .await,
         Err(DocumentError::Unavailable)
     );
@@ -248,13 +303,25 @@ async fn transient_post_upload_authority_failure_can_retry_same_create_and_updat
         1
     );
     let changed = service
-        .update_for_agent(&auth, "fixture", &doc.id, "same-update", update())
+        .update_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            &doc.id,
+            "same-update",
+            update(),
+        )
         .await
         .unwrap();
     assert_eq!(changed.revision, 2);
     assert_eq!(
         service
-            .update_for_agent(&auth, "fixture", &doc.id, "same-update", update())
+            .update_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &doc.id,
+                "same-update",
+                update()
+            )
             .await
             .unwrap(),
         changed
@@ -286,7 +353,12 @@ async fn revoked_runtime_is_checked_before_reserving_document_storage() {
     );
     assert_eq!(
         service
-            .create_for_agent(&auth, "fixture", "create", create())
+            .create_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                "create",
+                create()
+            )
             .await,
         Err(DocumentError::Unavailable)
     );
@@ -301,7 +373,12 @@ async fn two_agents_can_publish_the_same_request_key_without_colliding() {
         Arc::new(memory::MemoryDocumentBlobs::default()),
     );
     let first = service
-        .create_for_agent(&auth, "fixture", "report", create())
+        .create_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            "report",
+            create(),
+        )
         .await
         .unwrap();
     let mut second = identity();
@@ -309,14 +386,25 @@ async fn two_agents_can_publish_the_same_request_key_without_colliding() {
     second.creation.agent_id = second.agent_id.clone();
     *auth.0.lock().unwrap() = Some(second);
     let other = service
-        .create_for_agent(&auth, "fixture", "report", create())
+        .create_for_agent(
+            &auth as &dyn AgentAccessToolAuthenticator,
+            "fixture",
+            "report",
+            create(),
+        )
         .await
         .unwrap();
     assert_ne!(first.id, other.id);
     assert_eq!(first.owner_subject, other.owner_subject);
     assert_eq!(
         service
-            .update_for_agent(&auth, "fixture", &first.id, "update", update())
+            .update_for_agent(
+                &auth as &dyn AgentAccessToolAuthenticator,
+                "fixture",
+                &first.id,
+                "update",
+                update()
+            )
             .await,
         Err(DocumentError::NotFound)
     );

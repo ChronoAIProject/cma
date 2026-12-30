@@ -1,0 +1,8 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -123,4 +123,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_status_name(self, result)))]
+     pub const fn name(self) -> &'static str {
+-        self.as_str()
++        "active"
+     }

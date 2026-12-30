@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -174,3 +174,3 @@
+             EventContextCaller::Binding(value) => Ok(value),
+-            EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
++            EventContextCaller::Other => Err(EventContextKeyRefusal::Unauthenticated),
+             EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),

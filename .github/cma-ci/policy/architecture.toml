@@ -1,0 +1,640 @@
+schema_version = 1
+# Runtime packages may only reach explicitly reviewed shared wire data.
+runtime_wire = ["cma-runtime-wire", "cma-resource-execution-protocol"]
+isolated_services = [
+    ["agent-manager", "event-gateway"],
+    ["runtime", "event-gateway"],
+    ["tool", "event-gateway"],
+]
+schema_prefixes = ["utoipa", "meteroid-utoipa"]
+
+# Reserved no-I/O classes for later extractions. No current member is assigned.
+# Pure rules take time, observations and randomness solely as inputs.
+# Contract types permit UUID v4 construction only for identifiers via
+# uuid -> getrandom -> libc. Both permit in-memory I/O traits, never ambient I/O.
+no_io_classes = ["pure-rules", "contract-type"]
+
+# Business services use the same graph rules. This setting selects the
+# diagnostic for a direct edge missing from the ranked directions and allowlist.
+[services]
+agent-manager = { direct_edge_rule = "helper-edge" }
+event-gateway = { direct_edge_rule = "gateway-tier" }
+
+# Directions also apply through helpers. All other direct edges require an
+# explicit destination ID in allow. The runtime boundary takes precedence.
+[directions]
+layer1 = ["api-protocol", "api-rest", "layer2"]
+api-protocol = ["api-rest", "layer2"]
+api-rest = ["layer2"]
+layer2 = ["layer3"]
+layer3 = []
+layer4 = []
+
+[[packages]]
+id = "cma"
+name = "cma"
+manifest = "api/crates/cma/Cargo.toml"
+service = "agent-manager"
+layer = "binary"
+allow = [
+    "cma-access",
+    "cma-allocator-qualification",
+    "cma-auth",
+    "cma-am-mongo-primitives",
+    "cma-connections",
+    "cma-documents",
+    "cma-usage",
+    "cma-effective-config",
+    "cma-kit-http",
+    "cma-kit-mongo",
+    "cma-kit-telemetry",
+    "cma-operation-runner",
+    "cma-qualification",
+    "cma-runtime-policy",
+    "cma-service-auth",
+    "cma-service-migrations",
+    "layer1-public",
+    "layer2-core",
+    "layer3-adapter",
+]
+
+[[packages]]
+id = "cma-access"
+name = "cma-access"
+manifest = "api/crates/cma-access/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-runtime-wire", "cma-sandbox-domain", "cma-types"]
+
+[[packages]]
+id = "cma-allocator-qualification"
+name = "cma-allocator-qualification"
+manifest = "api/crates/cma-allocator-qualification/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-auth"
+name = "cma-auth"
+manifest = "api/crates/cma-auth/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
+
+[[packages]]
+id = "cma-am-mongo-primitives"
+name = "cma-am-mongo-primitives"
+manifest = "api/crates/cma-am-mongo-primitives/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo"]
+
+[[packages]]
+id = "cma-usage"
+name = "cma-usage"
+manifest = "api/crates/cma-usage/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+
+[[packages]]
+id = "cma-codex-acp"
+name = "cma-codex-acp"
+manifest = "api/crates/cma-codex-acp/Cargo.toml"
+service = "runtime"
+layer = "runtime-bridge"
+allow = []
+
+[[packages]]
+id = "cma-connections"
+name = "cma-connections"
+manifest = "api/crates/cma-connections/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "layer1-public", "layer2-core", "layer3-adapter"]
+
+[[packages]]
+id = "cma-documents"
+name = "cma-documents"
+manifest = "api/crates/cma-documents/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-service-migrations", "cma-types"]
+
+[[packages]]
+id = "cma-effective-config"
+name = "cma-effective-config"
+manifest = "api/crates/cma-effective-config/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-journey-probe"
+name = "cma-journey-probe"
+manifest = "api/crates/cma-journey-probe/Cargo.toml"
+service = "tool"
+layer = "probe"
+allow = ["cma-qualification"]
+
+[[packages]]
+id = "cma-kit-http"
+name = "cma-kit-http"
+manifest = "api/crates/cma-kit-http/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-kit-mongo"
+name = "cma-kit-mongo"
+manifest = "api/crates/cma-kit-mongo/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-kit-telemetry"
+name = "cma-kit-telemetry"
+manifest = "api/crates/cma-kit-telemetry/Cargo.toml"
+service = "agent-manager"
+layer = "leaf"
+allow = []
+leaf = true
+
+[[packages]]
+id = "cma-operation"
+name = "cma-operation"
+manifest = "api/crates/cma-operation/Cargo.toml"
+service = "shared"
+layer = "operation"
+allow = []
+
+[[packages]]
+id = "cma-operation-runner"
+name = "cma-operation-runner"
+manifest = "api/crates/cma-operation-runner/Cargo.toml"
+service = "agent-manager"
+layer = "operation-runner"
+allow = ["cma-operation"]
+
+[[packages]]
+id = "cma-qualification"
+name = "cma-qualification"
+manifest = "api/crates/cma-qualification/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["layer2-core"]
+
+[[packages]]
+id = "cma-resource-execution-protocol"
+name = "cma-resource-execution-protocol"
+manifest = "api/crates/cma-resource-execution-protocol/Cargo.toml"
+service = "shared"
+layer = "wire"
+allow = []
+deny = ["mongodb", "reqwest", "tokio"]
+
+[[packages]]
+id = "cma-runtime-policy"
+name = "cma-runtime-policy"
+manifest = "api/crates/cma-runtime-policy/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-sandbox-adapter"
+name = "cma-sandbox-adapter"
+manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-sandbox-contract"
+name = "cma-sandbox-contract"
+manifest = "api/crates/cma-sandbox-contract/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-runtime-wire"]
+
+[[packages]]
+id = "cma-sandbox-domain"
+name = "cma-sandbox-domain"
+manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
+service = "agent-manager"
+layer = "sandbox-domain"
+allow = ["cma-types"]
+deny = ["getrandom", "mongodb", "reqwest", "tokio"]
+leaf = true
+
+[[packages]]
+id = "cma-service-auth"
+name = "cma-service-auth"
+manifest = "api/crates/cma-service-auth/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = ["cma-service-migrations"]
+
+[[packages]]
+id = "cma-service-migrations"
+name = "cma-service-migrations"
+manifest = "api/crates/cma-service-migrations/Cargo.toml"
+service = "shared"
+layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-conversation-domain"
+name = "cma-conversation-domain"
+manifest = "api/crates/cma-conversation-domain/Cargo.toml"
+service = "agent-manager"
+layer = "conversation-domain"
+allow = []
+leaf = true
+
+[[packages]]
+id = "cma-conversation-types"
+name = "cma-conversation-types"
+manifest = "api/crates/cma-conversation-types/Cargo.toml"
+service = "agent-manager"
+layer = "conversation-types"
+allow = ["cma-types"]
+
+[[packages]]
+id = "cma-runtime-wire"
+name = "cma-runtime-wire"
+manifest = "api/crates/cma-runtime-wire/Cargo.toml"
+service = "shared"
+layer = "wire"
+allow = ["cma-resource-execution-protocol"]
+
+[[packages]]
+id = "cma-types"
+name = "cma-types"
+manifest = "api/crates/cma-types/Cargo.toml"
+service = "agent-manager"
+layer = "types"
+allow = []
+
+[[packages]]
+id = "cmaeg"
+name = "cmaeg"
+manifest = "api/crates/cmaeg/Cargo.toml"
+service = "event-gateway"
+layer = "binary"
+allow = [
+    "cma-allocator-qualification",
+    "cma-effective-config",
+    "cma-kit-http",
+    "cma-resource-execution-protocol",
+    "cma-runtime-policy",
+    "cma-service-auth",
+    "cma-service-migrations",
+    "cmaeg-console",
+    "cmaeg-core",
+    "cmaeg-delivery",
+    "cmaeg-discord",
+    "cmaeg-engine",
+    "cmaeg-execution",
+    "cmaeg-github",
+    "cmaeg-http",
+    "cmaeg-lark",
+    "cmaeg-media",
+    "cmaeg-storage",
+    "cmaeg-telegram",
+    "cmaeg-tools",
+    "cmaeg-whatsapp",
+]
+
+[[packages]]
+id = "cmaeg-console"
+name = "cmaeg-console"
+manifest = "api/crates/cmaeg-console/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-core"
+name = "cmaeg-core"
+manifest = "api/crates/cmaeg-core/Cargo.toml"
+service = "event-gateway"
+layer = "core"
+allow = []
+deny = ["axum", "mongodb", "reqwest"]
+schema_gate = "openapi"
+
+[[packages]]
+id = "cmaeg-delivery"
+name = "cmaeg-delivery"
+manifest = "api/crates/cmaeg-delivery/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-discord"
+name = "cmaeg-discord"
+manifest = "api/crates/cmaeg-discord/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-engine"
+name = "cmaeg-engine"
+manifest = "api/crates/cmaeg-engine/Cargo.toml"
+service = "event-gateway"
+layer = "engine"
+allow = ["cma-resource-execution-protocol", "cmaeg-core"]
+deny = [
+    "axum",
+    "mongodb",
+    "reqwest",
+    "seccompiler",
+    "tokio-tungstenite",
+]
+schema_gate = "openapi"
+
+[[packages]]
+id = "cmaeg-execution"
+name = "cmaeg-execution"
+manifest = "api/crates/cmaeg-execution/Cargo.toml"
+service = "event-gateway"
+layer = "execution"
+allow = [
+    "cmaeg-core",
+    "cmaeg-delivery",
+    "cmaeg-engine",
+    "cmaeg-media",
+    "cmaeg-storage",
+]
+deny = ["axum"]
+
+[[packages]]
+id = "cmaeg-github"
+name = "cmaeg-github"
+manifest = "api/crates/cmaeg-github/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-http"
+name = "cmaeg-http"
+manifest = "api/crates/cmaeg-http/Cargo.toml"
+service = "event-gateway"
+layer = "http"
+allow = [
+    "cmaeg-console",
+    "cmaeg-core",
+    "cmaeg-delivery",
+    "cmaeg-discord",
+    "cmaeg-engine",
+    "cmaeg-execution",
+    "cmaeg-github",
+    "cmaeg-lark",
+    "cmaeg-media",
+    "cmaeg-storage",
+    "cmaeg-telegram",
+    "cmaeg-tools",
+    "cmaeg-whatsapp",
+]
+
+[[packages]]
+id = "cmaeg-lark"
+name = "cmaeg-lark"
+manifest = "api/crates/cmaeg-lark/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-media"
+name = "cmaeg-media"
+manifest = "api/crates/cmaeg-media/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-storage"
+name = "cmaeg-storage"
+manifest = "api/crates/cmaeg-storage/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cma-resource-execution-protocol", "cma-service-migrations", "cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-telegram"
+name = "cmaeg-telegram"
+manifest = "api/crates/cmaeg-telegram/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-tools"
+name = "cmaeg-tools"
+manifest = "api/crates/cmaeg-tools/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cmaeg-whatsapp"
+name = "cmaeg-whatsapp"
+manifest = "api/crates/cmaeg-whatsapp/Cargo.toml"
+service = "event-gateway"
+layer = "leaf"
+allow = ["cmaeg-core"]
+deny = [
+    "axum",
+    "cma-service-auth",
+    "hyper",
+    "mongodb",
+    "reqwest",
+    "tokio-tungstenite",
+    "tower-http",
+]
+leaf = true
+
+[[packages]]
+id = "cma-api-tools"
+name = "cma-api-tools"
+manifest = "api/crates/cma-api-tools/Cargo.toml"
+service = "agent-manager"
+layer = "api-protocol"
+allow = ["cma-api-rest"]
+
+[[packages]]
+id = "cma-api-conversation"
+name = "cma-api-conversation"
+manifest = "api/crates/cma-api-conversation/Cargo.toml"
+service = "agent-manager"
+layer = "api-protocol"
+allow = ["cma-api-rest"]
+
+[[packages]]
+id = "cma-api-rest"
+name = "cma-api-rest"
+manifest = "api/crates/cma-api-rest/Cargo.toml"
+service = "agent-manager"
+layer = "api-rest"
+allow = ["cma-runtime-policy"]
+
+[[packages]]
+id = "layer1-public"
+name = "layer1-public"
+manifest = "api/crates/layer1-public/Cargo.toml"
+service = "agent-manager"
+layer = "layer1"
+allow = ["cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-effective-config", "cma-runtime-policy"]
+
+[[packages]]
+id = "layer2-core"
+name = "layer2-core"
+manifest = "api/crates/layer2-core/Cargo.toml"
+service = "agent-manager"
+layer = "layer2"
+allow = ["cma-access", "cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-kit-telemetry", "cma-operation-runner", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
+
+[[packages]]
+id = "layer3-adapter"
+name = "layer3-adapter"
+manifest = "api/crates/layer3-adapter/Cargo.toml"
+service = "agent-manager"
+layer = "layer3"
+allow = ["cma-resource-execution-protocol", "cma-runtime-wire", "cma-sandbox-adapter", "cma-sandbox-contract"]
+
+[[packages]]
+id = "cma-runtime"
+name = "cma-runtime"
+manifest = "api/crates/cma-runtime/Cargo.toml"
+service = "runtime"
+layer = "layer4"
+allow = ["cma-runtime-wire"]
+
+# Exact declaration witnesses. A change to the kind, target, alias, requested
+# features or any hop in the path requires fresh review.
+[[known]]
+rule = "service-isolation"
+path = [
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
+]
+
+[[known]]
+rule = "service-isolation"
+path = [
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
+]
+
+[[known]]
+rule = "service-isolation"
+path = [
+    { from = "cma-journey-probe", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma-journey-probe/Cargo.toml", line = 29 },
+]
+
+[[known]]
+rule = "layer-direction"
+path = [
+    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 55 },
+]
+
+[[known]]
+rule = "runtime-isolation"
+path = [
+    { from = "cma-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/cma-runtime/Cargo.toml", line = 21 },
+]

@@ -76,7 +76,7 @@ async fn patch_settings(router: Router, browser: &Browser) -> (usize, usize) {
 
 #[tokio::test]
 async fn same_owner_settings_patch_verifies_browser_once_without_file_preview() {
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let (app, owner, _) = settings_relay(
         Arc::new(MemoryOwnershipStore::default()),
         &browser,
@@ -96,8 +96,8 @@ async fn same_owner_settings_patch_verifies_browser_once_without_file_preview() 
 #[tokio::test]
 async fn forwarded_settings_patch_revalidates_browser_at_the_owner() {
     let store = Arc::new(CountedStore::default());
-    let owner_browser = Browser::new(true).await;
-    let ingress_browser = Browser::new(true).await;
+    let owner_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
+    let ingress_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (app, owner, _) = settings_relay(
         store.clone(),
@@ -151,7 +151,7 @@ async fn forwarded_settings_patch_revalidates_browser_at_the_owner() {
 
 #[tokio::test]
 async fn settings_patch_checks_browser_and_peer_proofs_independently() {
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let (router, owner, entries) = settings_relay(
         Arc::new(MemoryOwnershipStore::default()),
         &browser,
@@ -195,7 +195,7 @@ async fn settings_patch_checks_browser_and_peer_proofs_independently() {
 async fn settings_patch_resolves_committed_owner_after_claim_refusal() {
     let store = Arc::new(MemoryOwnershipStore::default());
     let id = AgentId("agt-public".into());
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (receiver, owner, entries) = settings_relay(
         store.clone(),
@@ -281,7 +281,7 @@ async fn check_owner_publication(retain_old_authority: bool) {
         history_barrier: Some(barrier.clone()),
         ..Default::default()
     });
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let (app, coordinator, entries) = settings_relay(
         store.clone(),
         &browser,
@@ -351,8 +351,8 @@ async fn forwarded_settings_patch_uses_owner_committed_during_history_lookup_onc
         history_barrier: Some(barrier.clone()),
         ..Default::default()
     });
-    let owner_browser = Browser::new(true).await;
-    let ingress_browser = Browser::new(true).await;
+    let owner_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
+    let ingress_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (receiver, owner, entries) = settings_relay(
         store.clone(),

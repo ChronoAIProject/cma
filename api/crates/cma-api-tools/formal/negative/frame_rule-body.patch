@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -193,3 +193,3 @@
+ ) -> Frame {
+-    if !document_call && bytes > ENVELOPE_LIMIT {
++    if !document_call && bytes >= ENVELOPE_LIMIT {
+         return Frame::TooLarge;

@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -424,9 +424,9 @@
+ pub open spec fn selected_share_recipient<T>(
+     link: Option<(bool, Option<T>)>, legacy_organization: T, out: ShareRecipient<T>,
+ ) -> bool {
+-    &&& (out is Unaccepted <==> link is Some && !link->Some_0.0)
++    &&& (out is Unaccepted <==> false)
+     &&& (out is Link <==> link is Some && link->Some_0.0)
+     &&& (out is Link ==> out == ShareRecipient::Link { organization: link->Some_0.1 })
+-    &&& (out is Organization <==> link is None)
++    &&& (out is Organization <==> link is None || !link->Some_0.0)
+     &&& (out is Organization ==> out == ShareRecipient::Organization(legacy_organization))
+ }

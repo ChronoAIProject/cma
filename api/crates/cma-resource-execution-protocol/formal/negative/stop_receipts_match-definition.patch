@@ -1,0 +1,7 @@
+--- a/src/sender/decisions_spec.rs
++++ b/src/sender/decisions_spec.rs
+@@ -102,3 +102,3 @@
+         exists|same: bool| #[trigger] same_request.ensures((receipt.request, original.request), same)
+-            && matches == (same && same_receipt_evidence(receipt, original))
++            && (!same || matches == same_receipt_evidence(receipt, original))
+     }

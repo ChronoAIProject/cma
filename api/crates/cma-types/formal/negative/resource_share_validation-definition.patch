@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn resource_share_validation(share: &ResourceShare, valid: bool) -> bool {
+-    valid == resource_share_valid(share)
++    valid == resource_share_valid(share) || share.revision == 0
+ }

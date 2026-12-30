@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -34,5 +34,5 @@
+         result <==> (forall|epoch: u64| current == Some(epoch) ==> {
+             &&& epoch <= incoming
+-            &&& (epoch == incoming ==> exact_owner && revoked && !previous_revoked)
++            &&& (epoch == incoming ==> exact_owner && !revoked && !previous_revoked)
+         })
+     }

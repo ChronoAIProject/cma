@@ -1,0 +1,7 @@
+--- a/src/wire_variants.rs
++++ b/src/wire_variants.rs
+@@ -16,3 +16,3 @@
+         Mode::Execution => (0, "execution"),
+-        Mode::BackendFree => (1, "backend-free"),
++        Mode::BackendFree => (1, "backend_free"),
+         Mode::OperatorCommand => (2, "operator-command"),

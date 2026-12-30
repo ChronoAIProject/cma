@@ -1,0 +1,7 @@
+--- a/src/descriptor_validity_spec.rs
++++ b/src/descriptor_validity_spec.rs
+@@ -60,3 +60,3 @@
+                 ==> label_rule(#[trigger] labels[index]));
+-        accepted == (valid_fields && deferred == has_reason)
++        accepted == (valid_fields && deferred == has_reason) || (valid_fields && !deferred && has_reason && accepted)
+     }

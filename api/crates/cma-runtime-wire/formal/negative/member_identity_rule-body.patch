@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/identity.rs
++++ b/src/resource_execution_protocol/identity.rs
+@@ -179 +179 @@
+-            matches!(self.receiver().kind, ReceiverKind::Runtime),
++            matches!(self.receiver().kind, ReceiverKind::ReleaseProducer),

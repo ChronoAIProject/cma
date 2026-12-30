@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -222,7 +222,7 @@
+         assert(c as u32 == (address / 0x100u32) % 256u32) by (bit_vector)
+             requires c == (address >> 8) as u8;
+     }
+-    public_v4(a, b, c)
++    public_v4(a, c, b)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_address_rule(address, result)))]

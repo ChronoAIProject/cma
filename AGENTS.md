@@ -3,6 +3,12 @@
 Read `CLAUDE.md` before changing code. Preserve application behavior and run the
 relevant local checks before submitting a pull request.
 
+For any change under `api/`, follow the
+[OpenChrono implement skill](.agents/skills/implement/SKILL.md). Start with
+placement and the plan against the target commit. Finish through the
+[verify skill](.agents/skills/verify/SKILL.md) before asking for review.
+For verification alone, start directly with verify.
+
 ## Public repository boundary
 
 Never commit infrastructure or deployment manifests, Kubernetes or Helm YAML,

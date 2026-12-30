@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -268,8 +268,7 @@
+
+
+ pub open spec fn body_append_rule(before: Seq<u8>, chunk: Seq<u8>, max: usize, after: Seq<u8>, result: bool) -> bool {
+-    &&& result <==> (before.len() + chunk.len() <= max)
+-    &&& after == if result { before + chunk } else { before }
++    true
+ }
+
+ pub open spec fn body_start_rule(length: Option<u64>, max: usize, reserve: bool, result: Option<usize>) -> bool {

@@ -1,0 +1,21 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -61,17 +61,7 @@
+     incumbent: &ActiveOpLease, replacement: Option<Seq<char>>, now: i64,
+     result: Option<ActiveOpLease>,
+ ) -> bool {
+-    let old = lease_facts(incumbent);
+-    match result {
+-        None => rules::custody_terms_text(old.4, replacement, old.2, old.5, now, None),
+-        Some(lease) => {
+-            let new = lease_facts(&lease);
+-            &&& rules::custody_terms_text(old.4, replacement, old.2, old.5, now, Some((new.2, new.5)))
+-            &&& new.0 == old.0 && new.1 == old.1 && new.6 == old.6 && new.7 == old.7
+-            &&& new.3 is Some && lease_origin_rule(incumbent, new.3->Some_0)
+-            &&& new.4 == match replacement { Some(owner) => owner, None => old.4 }
+-        },
+-    }
++    result is None
+ }
+
+ pub open spec fn lease_takeover_rule(incumbent: &ActiveOpLease, member: Seq<char>, now: i64, result: Option<ActiveOpLease>) -> bool {

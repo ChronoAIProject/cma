@@ -1,0 +1,11 @@
+--- a/src/requests_spec.rs
++++ b/src/requests_spec.rs
+@@ -1,7 +1,7 @@
+ verus! {
+
+ pub open spec fn phase_terminal(phase: AgentAccessPhase, out: bool) -> bool {
+-    out <==> phase is Succeeded || phase is Denied || phase is Failed
++    out <==> phase is Succeeded || phase is Failed
+ }
+
+ pub open spec fn phase_applying(phase: AgentAccessPhase, out: bool) -> bool {

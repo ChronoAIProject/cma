@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -111,5 +111,5 @@
+             (Self::Preparing, Self::Ready | Self::Failed | Self::Removing)
+                 | (Self::Ready | Self::Failed, Self::Removing)
+-                | (Self::Removing, Self::Removed | Self::Failed)
++                | (Self::Removing, Self::Failed)
+         );
+         if allowed {

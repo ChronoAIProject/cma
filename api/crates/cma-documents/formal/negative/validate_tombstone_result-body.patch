@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1489,3 +1489,3 @@
+         && tombstone_revision(previous, deleted)
+-        && time
++        && !time
+     {

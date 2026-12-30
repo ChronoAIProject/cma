@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -213,12 +213,5 @@
+     window: &LeaseWindow,
+     result: LeaseObservation,
+ ) -> bool {
+-    let first = 90 * 1_000_000_000int;
+-    let second = 2 * first;
+-    let incremented = if window.arrivals == u32::MAX { window.arrivals } else { (window.arrivals + 1) as u32 };
+-    &&& result.rotate == (age_nanos as int >= first)
+-    &&& result.discard == (expires is Some)
+-    &&& ((age_nanos as int) < first ==> result.window.previous_arrivals == window.previous_arrivals && result.window.arrivals == incremented)
+-    &&& (first <= (age_nanos as int) < second ==> result.window.previous_arrivals == window.arrivals && result.window.arrivals == 1)
+-    &&& (second <= age_nanos as int ==> result.window.previous_arrivals == 0 && result.window.arrivals == 1)
++    true
+ }

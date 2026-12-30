@@ -1,0 +1,7 @@
+--- a/src/nyx.rs
++++ b/src/nyx.rs
+@@ -66,3 +66,3 @@
+         } else {
+-            Err(AuthError::Forbidden)
++            Err(AuthError::Unavailable)
+         }

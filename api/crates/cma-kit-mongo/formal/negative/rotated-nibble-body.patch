@@ -1,0 +1,7 @@
+--- a/src/retry/rules.rs
++++ b/src/retry/rules.rs
+@@ -91,3 +91,3 @@
+     }
+-    result
++    result & 13
+ }

@@ -1,0 +1,9 @@
+--- a/src/retry/rules.rs
++++ b/src/retry/rules.rs
+@@ -12,5 +12,5 @@
+         2 => Some(20),
+         3 => Some(40),
+-        _ => Some(80),
++        _ => Some(81),
+     }
+ }

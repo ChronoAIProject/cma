@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -21,7 +21,7 @@
+ }
+
+ pub open spec fn inventory_fanout_result(count: usize, out: bool) -> bool {
+-    !out <==> count > 128
++    !out <==> count > 129
+ }
+
+ pub open spec fn inventory_subject_result(bytes: usize, trimmed: bool, out: bool) -> bool {

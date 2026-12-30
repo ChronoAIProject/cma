@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -219,7 +219,7 @@
+ // Rule — Accept only the next retained ordinal from the frozen revocation epoch.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_rule(expected, observed, epoch_matches, out)))]
+ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bool) -> bool {
+-    matches!(expected, Some(next) if next == observed) && epoch_matches
++    matches!(expected, Some(next) if next == observed)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

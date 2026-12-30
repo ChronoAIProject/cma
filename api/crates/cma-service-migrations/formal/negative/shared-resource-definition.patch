@@ -1,0 +1,7 @@
+--- a/src/authority_rules_spec.rs
++++ b/src/authority_rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn shared_resource_rule(field_count: usize, database: Option<&str>, expected: &str, result: bool) -> bool {
+-    result == (database.is_some() && database->Some_0@ == expected@ && field_count == 2)
++    field_count == 2 || result == (database.is_some() && database->Some_0@ == expected@ && field_count == 2)
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1260,7 +1260,7 @@
+         }
+         _ => false,
+     };
+-    if matches {
++    if !matches {
+         Ok(())
+     } else {
+         Err(ExecutionError::AuthorityChanged)

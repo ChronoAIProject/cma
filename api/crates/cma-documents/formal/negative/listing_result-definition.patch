@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -583,3 +583,3 @@
+         exists|direct:Option<DocumentPermission>,right:Result<DocumentAccess,DocumentError>| direct_result(shares, subject, direct)
+-            && access_result(metadata.owner_subject@ == subject@, direct, None, right)
++            && access_result(false, direct, None, right)
+             && project_view_result(metadata, right, result)
