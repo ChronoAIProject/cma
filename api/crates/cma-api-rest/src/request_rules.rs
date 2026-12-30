@@ -338,6 +338,57 @@ pub fn account_deletion_problem_metadata(
     }
 }
 
+/// The credential custody class supplied by the authenticated resource context.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryCredentialSource {
+    Retained,
+    Delegated,
+    Binding,
+    Independent,
+    IdentityProxy,
+    RequestBoundRead,
+}
+
+/// Require recovery authority that is not confined to a binding or a single read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_credential_rule(
+    binding_auth, source, result
+)))]
+pub fn recovery_credential_allowed(
+    binding_auth: bool,
+    source: Option<RecoveryCredentialSource>,
+) -> bool {
+    !binding_auth
+        && !matches!(
+            source,
+            Some(RecoveryCredentialSource::Binding | RecoveryCredentialSource::RequestBoundRead)
+        )
+}
+
+/// The optional recovery credential deadline has already expired.
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoveryDeadlineExpired;
+
+/// Refuse a reached deadline or retain the exact optional upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_deadline_rule(deadline, result)))]
+pub fn retain_recovery_deadline<T>(
+    deadline: Option<(T, bool)>,
+) -> Result<Option<T>, RecoveryDeadlineExpired> {
+    match deadline {
+        Some((_, true)) => Err(RecoveryDeadlineExpired),
+        Some((deadline, false)) => Ok(Some(deadline)),
+        None => Ok(None),
+    }
+}
+
+/// Require the body to identify the Agent in the path and have valid recovery evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_rule(
+    path@, agent@, evidence_valid, result
+)))]
+pub fn recovery_request_allowed(path: &[u8], agent: &[u8], evidence_valid: bool) -> bool {
+    crate::entity_tag_equal(path, agent) && evidence_valid
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result

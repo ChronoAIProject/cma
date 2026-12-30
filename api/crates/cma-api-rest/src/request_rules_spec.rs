@@ -159,6 +159,31 @@ pub open spec fn account_deletion_problem_rule(
     &&& (refusal is InvalidIdempotencyKey ==> key_problem_rule(IdempotencyProblem::Invalid, result))
 }
 
+pub open spec fn recovery_credential_rule(
+    binding_auth: bool, source: Option<RecoveryCredentialSource>, result: bool,
+) -> bool {
+    (!result <==> binding_auth || source.is_some()
+        && (source.unwrap() is Binding || source.unwrap() is RequestBoundRead))
+}
+
+pub open spec fn recovery_deadline_rule<T>(
+    deadline: Option<(T, bool)>,
+    result: Result<Option<T>, RecoveryDeadlineExpired>,
+) -> bool {
+    let supplied = match deadline {
+        Some((bound, _)) => Some(bound),
+        None => None,
+    };
+    &&& (result.is_err() <==> deadline.is_some() && deadline.unwrap().1)
+    &&& (result.is_ok() ==> result.unwrap() == supplied)
+}
+
+pub open spec fn recovery_request_rule(
+    path: Seq<u8>, agent: Seq<u8>, evidence_valid: bool, result: bool,
+) -> bool {
+    result <==> (evidence_valid && path == agent)
+}
+
 pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
     &&& (result.is_some() <==> authority.is_some() && !other_auth)
     &&& (result.is_some() ==> result == authority)

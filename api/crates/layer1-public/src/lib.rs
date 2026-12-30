@@ -111,6 +111,11 @@ use cma_api_rest::{
     AccountDeletionRefusal, ExpectedSubjectError, OutcomeCodeEdit, RequestActivity,
     RequestActivityPlan, WorkerAnswer,
 };
+#[cfg(test)]
+use cma_api_rest::{
+    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline,
+    RecoveryCredentialSource,
+};
 
 #[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};

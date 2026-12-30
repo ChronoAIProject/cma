@@ -385,6 +385,51 @@ pub fn check_account_deletion_problem(refusal: cma_api_rest::AccountDeletionRefu
     assert(store.0 == 503 && store.2 == "store_failed");
 }
 
+pub fn check_recovery_credential(
+    binding_auth: bool, source: Option<cma_api_rest::RecoveryCredentialSource>,
+) {
+    use cma_api_rest::{recovery_credential_allowed, RecoveryCredentialSource};
+
+    let ghost restricted = source.is_some() &&
+        (source.unwrap() is Binding || source.unwrap() is RequestBoundRead);
+    let accepted = recovery_credential_allowed(binding_auth, source);
+    assert(accepted ==> !binding_auth && !restricted); // checks recovery_credential_rule with check_recovery_credential in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    let legacy = recovery_credential_allowed(false, None);
+    let retained = recovery_credential_allowed(false, Some(RecoveryCredentialSource::Retained));
+    let binding_method = recovery_credential_allowed(true, None);
+    let binding_scope = recovery_credential_allowed(false, Some(RecoveryCredentialSource::Binding));
+    let single_read = recovery_credential_allowed(false, Some(RecoveryCredentialSource::RequestBoundRead));
+    assert(legacy && retained && !binding_method && !binding_scope && !single_read);
+}
+
+pub fn check_recovery_deadline<T>(value: T) {
+    use cma_api_rest::retain_recovery_deadline;
+
+    let ghost supplied = value;
+    let live = retain_recovery_deadline(Some((value, false)));
+    assert(live.is_ok() && live.unwrap() == Some(supplied)); // checks recovery_deadline_rule with check_recovery_deadline in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+
+    let live = retain_recovery_deadline(Some((37u8, false)));
+    let expired = retain_recovery_deadline(Some((37u8, true)));
+    let unbounded = retain_recovery_deadline::<u8>(None);
+    assert(live.is_ok() && live.unwrap() == Some(37u8));
+    assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
+}
+
+pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
+    use cma_api_rest::recovery_request_allowed;
+
+    let accepted = recovery_request_allowed(path, agent, valid);
+    assert(accepted ==> valid && path@ == agent@); // checks recovery_request_rule with check_recovery_request in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    let target: &[u8] = &[b'a'];
+    let other: &[u8] = &[b'a', b'b'];
+    let matching = recovery_request_allowed(target, target, true);
+    let invalid = recovery_request_allowed(target, target, false);
+    let foreign = recovery_request_allowed(target, other, true);
+    assert(target@.len() != other@.len());
+    assert(matching && !invalid && !foreign);
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));

@@ -20,7 +20,10 @@ use layer2_core::{
 use serde_json::json;
 
 use crate::rest::{problem_document, problem_response};
-use crate::{AuthMethod, AuthenticatedCaller, AuthenticatedResourceCaller};
+use crate::{
+    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline, AuthMethod,
+    AuthenticatedCaller, AuthenticatedResourceCaller, RecoveryCredentialSource,
+};
 
 pub fn router(service: Arc<dyn CapacityRecoveryCommands>) -> Router {
     Router::new()
@@ -46,6 +49,7 @@ struct RequestAuthority {
 
 impl<S: Send + Sync> FromRequestParts<S> for RequestAuthority {
     type Rejection = Response;
+    // formal: core — Read Axum extensions and the Tokio clock before applying the recovery credential and deadline rules. | request_rules::recovery_credential_allowed
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let AuthenticatedCaller(caller) =
             <AuthenticatedCaller as FromRequestParts<S>>::from_request_parts(parts, state)
@@ -57,22 +61,27 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestAuthority {
             )
             .await
             .map_err(IntoResponse::into_response)?;
-        if parts.extensions.get::<AuthMethod>().is_some()
-            || context.as_ref().is_some_and(|context| {
-                matches!(
-                    context.context.credential_source,
-                    CredentialSource::Binding | CredentialSource::RequestBoundRead { .. }
-                )
-            })
-        {
+        let source = context
+            .as_ref()
+            .map(|context| match context.context.credential_source {
+                CredentialSource::Retained => RecoveryCredentialSource::Retained,
+                CredentialSource::Delegated { .. } => RecoveryCredentialSource::Delegated,
+                CredentialSource::Binding => RecoveryCredentialSource::Binding,
+                CredentialSource::Independent { .. } => RecoveryCredentialSource::Independent,
+                CredentialSource::IdentityProxy { .. } => RecoveryCredentialSource::IdentityProxy,
+                CredentialSource::RequestBoundRead { .. } => {
+                    RecoveryCredentialSource::RequestBoundRead
+                }
+            });
+        if !recovery_credential_allowed(parts.extensions.get::<AuthMethod>().is_some(), source) {
             return Err(error(RecoveryError::Unauthorized));
         }
         let deadline = context
             .as_ref()
-            .and_then(|context| context.context.credential_deadline());
-        if deadline.is_some_and(|deadline| deadline <= tokio::time::Instant::now()) {
-            return Err(error(RecoveryError::Unauthorized));
-        }
+            .and_then(|context| context.context.credential_deadline())
+            .map(|deadline| (deadline, deadline <= tokio::time::Instant::now()));
+        let deadline =
+            retain_recovery_deadline(deadline).map_err(|_| error(RecoveryError::Unauthorized))?;
         Ok(Self { caller, deadline })
     }
 }
@@ -176,8 +185,13 @@ async fn resume(
     )
 }
 
+// formal: core — Convert the path and request Agent to bytes and pass the result of the Layer 2 request validation. | request_rules::recovery_request_allowed
 fn valid_request(id: &str, request: &RecoveryRequest) -> bool {
-    request.agent_id.as_str() == id && request.validate().is_ok()
+    recovery_request_allowed(
+        id.as_bytes(),
+        request.agent_id.as_str().as_bytes(),
+        request.validate().is_ok(),
+    )
 }
 
 fn invalid_request() -> Response {
