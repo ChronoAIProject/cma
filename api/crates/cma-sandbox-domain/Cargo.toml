@@ -1774,6 +1774,27 @@ items = [
     "profiles::workspace::WorkspaceProfileSnapshot::revision",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the retained Agent preference and runtime settings records used by the aggregate."
+items = [
+    "agent_preference_record",
+    "agent_preference_record::AgentPreferences",
+    "agent_preference_record::AgentPreferences::title",
+    "agent_preference_record::AgentPreferences::revision",
+    "agent_preference_record::AgentPreferences::is_empty",
+    "agent_preference_record::AgentPreferences::validate",
+    "agent_preference_record::valid_title",
+    "agent_setting_record",
+    "agent_setting_record::AgentSettings",
+    "agent_setting_record::AgentSettings::model",
+    "agent_setting_record::AgentSettings::permission_mode",
+    "agent_setting_record::AgentSettings::reasoning_effort",
+    "agent_setting_record::AgentSettings::system_prompt",
+    "agent_setting_record::AgentSettings::runtime_input",
+    "agent_setting_record::AgentSettings::validate",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

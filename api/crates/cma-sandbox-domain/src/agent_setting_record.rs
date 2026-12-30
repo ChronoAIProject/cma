@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::profiles::{PermissionLevel, ThinkingEffort};
 
-use super::SandboxModelError;
+use crate::SandboxModelError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,9 +35,9 @@ impl AgentSettings {
         Ok(())
     }
 
-    pub fn runtime_input(&self) -> layer3_adapter::ConversationInput {
-        use layer3_adapter::{PermissionLevel as Permission, ReasoningEffort as Effort};
-        layer3_adapter::ConversationInput::Configure {
+    pub fn runtime_input(&self) -> cma_sandbox_contract::conversation::ConversationInput {
+        use cma_runtime_wire::agent::{PermissionLevel as Permission, ReasoningEffort as Effort};
+        cma_sandbox_contract::conversation::ConversationInput::Configure {
             model: self.model.clone(),
             system_prompt: self.system_prompt.clone(),
             reasoning_effort: match self.reasoning_effort {

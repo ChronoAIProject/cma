@@ -13,7 +13,7 @@ use super::{
     SandboxModelError,
 };
 
-pub use super::agent_setting_record::AgentSettings;
+pub use cma_sandbox_domain::agent_setting_record::AgentSettings;
 
 impl Agent {
     pub fn selected_model(&self) -> Option<String> {

@@ -25,8 +25,8 @@ impl AgentInstructionPolicy for UnmanagedInstructions {
     }
 }
 
-pub use super::agent_preference_record::AgentPreferences;
-use super::agent_preference_record::valid_title;
+pub use cma_sandbox_domain::agent_preference_record::AgentPreferences;
+use cma_sandbox_domain::agent_preference_record::valid_title;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentPreferencesUpdate {

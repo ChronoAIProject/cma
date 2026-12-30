@@ -8,6 +8,8 @@ pub mod account_deletion;
 pub mod agent_log_records;
 pub mod agent_operation_delivery;
 pub mod agent_read_records;
+pub mod agent_preference_record;
+pub mod agent_setting_record;
 pub mod agent_runtime_metadata;
 pub mod agent_skill_status;
 pub mod admission;

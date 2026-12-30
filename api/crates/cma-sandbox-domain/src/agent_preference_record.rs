@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::SandboxModelError;
+use crate::SandboxModelError;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +27,7 @@ impl AgentPreferences {
     }
 }
 
-pub(super) fn valid_title(title: &str) -> bool {
+pub fn valid_title(title: &str) -> bool {
     !title.is_empty()
         && title.trim() == title
         && title.chars().count() <= 64
