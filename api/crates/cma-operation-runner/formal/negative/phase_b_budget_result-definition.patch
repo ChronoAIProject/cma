@@ -1,6 +1,6 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -18 +18,2 @@
+@@ -18,1 +18,2 @@
 -    &&& (result matches Some(ms) ==> ms as int == bounded_timestamp(deadline_ms as int - now_ms as int))
 +    &&& (result matches Some(ms) ==> ms as int == bounded_timestamp(deadline_ms as int - now_ms as int)
 +        || now_ms as int + 1 == deadline_ms as int)
