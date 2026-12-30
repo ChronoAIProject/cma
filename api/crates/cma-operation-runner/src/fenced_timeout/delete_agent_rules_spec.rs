@@ -13,4 +13,27 @@ pub open spec fn delete_purge_action_result<R, E>(
     }
 }
 
+pub open spec fn control_retry_delay_result(
+    is_hold: bool,
+    is_stop: bool,
+    configured_ns: u128,
+    next: Option<u64>,
+) -> bool {
+    match next {
+        Some(seconds) => (seconds == 30 && is_hold && configured_ns < 30_000_000_000)
+            || (seconds == 1 && !is_hold && is_stop && configured_ns > 1_000_000_000),
+        None => (is_hold ==> configured_ns >= 30_000_000_000)
+            && (!is_hold && is_stop ==> configured_ns <= 1_000_000_000),
+    }
+}
+
+pub open spec fn control_retry_write_delay_result<D>(
+    base: D,
+    policy: D,
+    parked: bool,
+    delay: D,
+) -> bool {
+    (parked ==> delay == policy) && (!parked ==> delay == base)
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules.rs
++++ b/src/fenced_timeout/delete_agent_rules.rs
+@@ -52,3 +52,3 @@
+ pub fn control_retry_write_delay<D>(base: D, policy: D, parked: bool) -> D {
+-    if parked {
++    if !parked {
+         policy

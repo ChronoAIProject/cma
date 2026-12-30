@@ -34,3 +34,25 @@ pub fn delete_purge_action<R, E>(
         Err(DeletePurgeFailure::Retryable(error)) => DeletePurgeAction::Retry(error),
     }
 }
+
+/// Rule — A runtime hold floors the configured delay at 30 seconds. Without a hold, only Stop caps it at one second. No override keeps the exact configured duration.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures control_retry_delay_result(is_hold, is_stop, configured_ns, next)))]
+pub fn control_retry_delay(is_hold: bool, is_stop: bool, configured_ns: u128) -> Option<u64> {
+    if is_hold && configured_ns < 30_000_000_000 {
+        Some(30)
+    } else if !is_hold && is_stop && configured_ns > 1_000_000_000 {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Rule — The guarded retry uses the original base delay until the policy parks the work.
+#[cfg_attr(verus_keep_ghost, verus_spec(delay => ensures control_retry_write_delay_result(base, policy, parked, delay)))]
+pub fn control_retry_write_delay<D>(base: D, policy: D, parked: bool) -> D {
+    if parked {
+        policy
+    } else {
+        base
+    }
+}

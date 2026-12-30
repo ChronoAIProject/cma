@@ -1,6 +1,8 @@
 use super::Outcome;
 use cma_operation_runner::fenced_timeout::delete_agent::{execute_agent_delete, DeleteAgentPort};
-use cma_operation_runner::fenced_timeout::delete_agent_rules::DeletePurgeFailure;
+use cma_operation_runner::fenced_timeout::delete_agent_rules::{
+    control_retry_delay, control_retry_write_delay, DeletePurgeFailure,
+};
 
 use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,4 +131,37 @@ fn delete_refusals_and_guarded_store_results_keep_their_routes() {
         evidence.settle_result = outcome;
         evidence.assert_finished(outcome, &[Effect::Purge, Effect::Settle(19)]);
     }
+}
+
+#[test]
+fn receiver_retry_preserves_the_floor_cap_and_exact_duration() {
+    use std::time::Duration;
+
+    for (hold, stop, configured, expected) in [
+        (true, true, 1_000_000_001, 30_000_000_000),
+        (true, false, 29_999_999_999, 30_000_000_000),
+        (true, true, 30_000_000_000, 30_000_000_000),
+        (true, false, 30_000_000_001, 30_000_000_001),
+        (false, true, 1_000_000_001, 1_000_000_000),
+        (false, true, 1_000_000_000, 1_000_000_000),
+        (false, true, 999_999_999, 999_999_999),
+        (false, false, 1_000_000_001, 1_000_000_001),
+    ] {
+        let configured = Duration::from_nanos(configured);
+        let chosen = control_retry_delay(hold, stop, configured.as_nanos())
+            .map_or(configured, Duration::from_secs);
+        assert_eq!(chosen, Duration::from_nanos(expected));
+    }
+}
+
+#[test]
+fn receiver_retry_passes_the_base_until_the_policy_parks() {
+    use std::time::Duration;
+
+    let base = Duration::new(1, 1);
+    let backoff = base * 16;
+    let parked = Duration::new(1_800, 1);
+    assert_eq!(control_retry_write_delay(base, backoff, false), base);
+    assert_eq!(control_retry_write_delay(base, parked, true), parked);
+    assert_eq!(control_retry_write_delay(base, base, true), base);
 }

@@ -9,7 +9,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, ExecError, Outcome};
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_operation_runner::fenced_timeout::{
     delete_agent::{execute_agent_delete, DeleteAgentPort},
-    delete_agent_rules::DeletePurgeFailure,
+    delete_agent_rules::{control_retry_delay, control_retry_write_delay, DeletePurgeFailure},
     stop_agent::{execute_agent_stop, StopAgentPort},
     stop_agent_rules::{StopDispatch, StopReply},
 };
@@ -465,25 +465,17 @@ impl AgentWorker {
         };
 
         let failure = super::super::support::cleanup_failure(error);
-        let base_delay = if failure.is_runtime_hold() {
-            self.config
-                .retry_delay
-                .max(std::time::Duration::from_secs(30))
-        } else if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent {
-            self.config
-                .retry_delay
-                .min(std::time::Duration::from_secs(1))
-        } else {
-            self.config.retry_delay
-        };
+        let configured = self.config.retry_delay;
+        let base_delay = control_retry_delay(
+            failure.is_runtime_hold(),
+            lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent,
+            configured.as_nanos(),
+        )
+        .map_or(configured, std::time::Duration::from_secs);
         let decision = self.retry_decision(agent, &failure, base_delay);
         // The guarded writer preserves configured delays above its normal cap.
         // Use the parked interval as that floor once maintenance exhausts its budget.
-        let base_delay = if decision.parked {
-            decision.delay
-        } else {
-            base_delay
-        };
+        let base_delay = control_retry_write_delay(base_delay, decision.delay, decision.parked);
         let tail = store
             .agent_log_entry(&agent.id, agent.conversation.last_seq)
             .await?;

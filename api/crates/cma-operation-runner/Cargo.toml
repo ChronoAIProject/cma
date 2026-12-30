@@ -965,6 +965,8 @@ items = [
     "fenced_timeout::delete_agent_rules::DeletePurgeFailure::Retryable",
     "fenced_timeout::delete_agent_rules::DeletePurgeFailure::Retryable::0",
     "fenced_timeout::delete_agent_rules::DeletePurgeFailure::StaleFence",
+    "fenced_timeout::delete_agent_rules::control_retry_delay",
+    "fenced_timeout::delete_agent_rules::control_retry_write_delay",
     "fenced_timeout::delete_agent_rules::delete_purge_action",
     "fenced_timeout::image_update",
     "fenced_timeout::image_update::AnchorParkPort",

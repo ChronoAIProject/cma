@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/delete_agent_rules_spec.rs
++++ b/src/fenced_timeout/delete_agent_rules_spec.rs
+@@ -24,3 +24,3 @@
+             || (seconds == 1 && !is_hold && is_stop && configured_ns > 1_000_000_000),
+-        None => (is_hold ==> configured_ns >= 30_000_000_000)
++        None => (is_hold ==> configured_ns >= 1_000_000_000)
+             && (!is_hold && is_stop ==> configured_ns <= 1_000_000_000),
