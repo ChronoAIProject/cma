@@ -358,6 +358,29 @@ pub fn notification_write_admission<DriverError>(
     }
 }
 
+/// The atomic allocation operation shared by all notification sends.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NotificationPositionAllocation {
+    pub row_id: &'static str,
+    pub position_field: &'static str,
+    pub increment: i64,
+    pub upsert: bool,
+    pub return_post_image: bool,
+}
+
+/// Increase the shared inbox sequence once and read the resulting position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_position_allocation_result(result)))]
+pub fn plan_notification_position() -> NotificationPositionAllocation {
+    NotificationPositionAllocation {
+        row_id: "inbox_sequence",
+        position_field: "position",
+        increment: 1,
+        upsert: true,
+        return_post_image: true,
+    }
+}
+
 /// Use the post-update position from the allocator. Missing or undecodable evidence is corrupt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures assigned_position_result(observed, result)))]
 pub fn assigned_position(observed: Option<i64>) -> Result<i64, SendError> {

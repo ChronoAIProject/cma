@@ -32,8 +32,6 @@ use crate::{
 mod records;
 use records::{command_key, item_audience, preview_key, AdminItem, CommandRow, PreviewRow};
 
-const ALLOCATOR: &str = "inbox_sequence";
-
 /// Owner adapters use the same transaction as the notification write.
 #[async_trait]
 pub trait AdminAuthority: Send + Sync {
@@ -379,19 +377,25 @@ impl MongoNotifications {
 
     // formal: blocked — Bind the atomic allocator update to this session and decode its post-image. | admin_send_requires_a_live_preview_and_replays_the_original
     async fn next_position(&self, session: &mut ClientSession) -> Result<i64, StoreFailure> {
+        let allocation = service::plan_notification_position();
+        let return_document = if allocation.return_post_image {
+            ReturnDocument::After
+        } else {
+            ReturnDocument::Before
+        };
         let row = self
             .allocator
             .find_one_and_update(
-                doc! { "_id": ALLOCATOR },
-                doc! { "$inc": { "position": 1_i64 } },
+                doc! { "_id": allocation.row_id },
+                doc! { "$inc": { (allocation.position_field): allocation.increment } },
             )
-            .upsert(true)
-            .return_document(ReturnDocument::After)
+            .upsert(allocation.upsert)
+            .return_document(return_document)
             .session(session)
             .await?;
-        Ok(service::assigned_position(
-            row.and_then(|row| row.get_i64("position").ok()),
-        )?)
+        Ok(service::assigned_position(row.and_then(|row| {
+            row.get_i64(allocation.position_field).ok()
+        }))?)
     }
 }
 

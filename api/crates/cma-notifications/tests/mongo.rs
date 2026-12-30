@@ -507,9 +507,14 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         .database("admin");
     options.app_name = Some(database_name.clone());
     let commands_seen = Arc::new(Mutex::new(Vec::new()));
+    let allocations = Arc::new(Mutex::new(Vec::new()));
     let observed = commands_seen.clone();
+    let observed_allocations = allocations.clone();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
+            if event.command_name == "findAndModify" {
+                observed_allocations.lock().unwrap().push(event.command);
+            }
             if matches!(
                 event.command_name.as_str(),
                 "findAndModify" | "insert" | "update" | "abortTransaction"
@@ -607,6 +612,23 @@ async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
         *commands_seen.lock().unwrap(),
         ["findAndModify", "insert", "update", "abortTransaction"]
     );
+    {
+        let observed = allocations.lock().unwrap();
+        assert_eq!(observed.len(), 6);
+        for command in observed.iter() {
+            assert_eq!(command.get_str("findAndModify").unwrap(), "notifications");
+            assert_eq!(
+                command.get_document("query").unwrap(),
+                &doc! {"_id": "inbox_sequence"}
+            );
+            assert_eq!(
+                command.get_document("update").unwrap(),
+                &doc! {"$inc": {"position": 1_i64}}
+            );
+            assert!(command.get_bool("upsert").unwrap());
+            assert!(command.get_bool("new").unwrap());
+        }
+    }
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
     let commands = database.collection::<Document>("notification_commands");
     assert_eq!(

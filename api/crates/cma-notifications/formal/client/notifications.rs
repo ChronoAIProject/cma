@@ -1,13 +1,20 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
     admin_preview_publication, admin_send_replay, assigned_position, confirm_retained_admin_preview,
-    notification_write_admission, plan_admin_preview, plan_admin_publication, send_continuation,
+    notification_write_admission, plan_admin_preview, plan_admin_publication,
+    plan_notification_position, send_continuation,
     send_error, valid_admin_message, AdminAudience, AdminPreviewPlan, AdminPublicationInput,
     RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure, StoredAdminPreview,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_notification_position_allocation() {
+    let plan = plan_notification_position();
+    let ghost shared_position = plan.row_id@ == "inbox_sequence"@ && plan.position_field@ == "position"@;
+    assert(shared_position && plan.increment == 1 && plan.upsert && plan.return_post_image); // checks notification_position_allocation_result with notifications::check_notification_position_allocation in allocator_targets_the_shared_row_and_reads_the_new_position
+}
 
 pub fn check_admin_publication() {
     let link = 17u64;

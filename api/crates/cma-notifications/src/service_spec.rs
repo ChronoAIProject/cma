@@ -148,6 +148,14 @@ pub open spec fn notification_write_admission_result<DriverError>(
     }
 }
 
+pub open spec fn notification_position_allocation_result(plan: NotificationPositionAllocation) -> bool {
+    &&& plan.row_id@ == "inbox_sequence"@
+    &&& plan.position_field@ == "position"@
+    &&& plan.increment == 1
+    &&& plan.upsert
+    &&& plan.return_post_image
+}
+
 pub open spec fn assigned_position_result(observed: Option<i64>, result: Result<i64, SendError>) -> bool {
     match result {
         Ok(position) => observed == Some(position),

@@ -9,6 +9,21 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn allocator_targets_the_shared_row_and_reads_the_new_position() {
+    use cma_notifications::service::{plan_notification_position, NotificationPositionAllocation};
+    assert_eq!(
+        plan_notification_position(),
+        NotificationPositionAllocation {
+            row_id: "inbox_sequence",
+            position_field: "position",
+            increment: 1,
+            upsert: true,
+            return_post_image: true,
+        }
+    );
+}
+
+#[test]
 fn admin_publication_preserves_fields_and_distinguishes_expiry_failures() {
     let input = AdminPublicationInput {
         item_id: "item",
