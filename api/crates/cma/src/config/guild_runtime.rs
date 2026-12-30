@@ -111,7 +111,9 @@ mod tests {
                     "CHRONO_GUILD_URL" => Some("https://guild.example"),
                     "CHRONO_GUILD_CLIENT_ID" => Some("synthetic-client"),
                     "CHRONO_GUILD_CLIENT_SECRET" => Some("synthetic-value"),
-                    "CHRONO_GUILD_TOKEN_SCOPE" | "CHRONO_GUILD_TOKEN_AUDIENCE" => None,
+                    ACCESS_WAITS | "CHRONO_GUILD_TOKEN_SCOPE" | "CHRONO_GUILD_TOKEN_AUDIENCE" => {
+                        None
+                    }
                     _ => panic!("unexpected configuration key {key}"),
                 }
                 .map(str::to_owned))
