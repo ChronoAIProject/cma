@@ -1,34 +1,9 @@
 //! Retained request and receipt for an exact profile transfer.
 use super::error::BindingError;
 use super::{BindingConversation, BindingConversationState, ProviderBinding};
-use cma_types::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
-use serde::{Deserialize, Serialize};
+use cma_types::resource_access::ResourceOwner;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileTransferRequest {
-    pub source_binding_id: String,
-    pub destination_binding_id: String,
-    pub conversation_id: String,
-    pub expected_agent_id: AgentId,
-    pub expected_generation: u64,
-    pub expected_destination_generation: u64,
-    pub expected_incarnation: u64,
-    pub owner: ResourceOwner,
-    pub manager: SubjectId,
-    pub operation_id: String,
-    pub request_digest: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProfileTransferReceipt {
-    pub request: ProfileTransferRequest,
-    pub source_conversation_id: String,
-    pub destination_generation: u64,
-    pub destination_agent_id: AgentId,
-    pub destination_worktree_id: WorktreeId,
-}
+pub use super::transfer_identity::{ProfileTransferReceipt, ProfileTransferRequest};
 
 impl ProfileTransferRequest {
     // formal: open — Prove exact source and destination identity and request byte bounds.

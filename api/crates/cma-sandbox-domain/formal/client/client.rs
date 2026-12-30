@@ -10,6 +10,7 @@ mod binding_authority_client;
 mod binding_error_client;
 mod binding_generation_client;
 mod binding_profile_client;
+mod transfer_identity_client;
 mod binding_cases;
 mod interruption_client;
 mod home_custody_client;

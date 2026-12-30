@@ -1,0 +1,62 @@
+use cma_sandbox_domain::binding::transfer_identity::{
+    same_transfer_receipt, same_transfer_request, ProfileTransferReceipt, ProfileTransferRequest,
+};
+use cma_types::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
+use vstd::prelude::*;
+
+verus! {
+
+fn transfer_request_fixture() -> ProfileTransferRequest {
+    ProfileTransferRequest {
+        source_binding_id: "source".to_owned(),
+        destination_binding_id: "destination".to_owned(),
+        conversation_id: "conversation".to_owned(),
+        expected_agent_id: AgentId("original".to_owned()),
+        expected_generation: 2,
+        expected_destination_generation: 3,
+        expected_incarnation: 7,
+        owner: ResourceOwner::Person { subject: SubjectId("owner".to_owned()) },
+        manager: SubjectId("manager".to_owned()),
+        operation_id: "operation".to_owned(),
+        request_digest: "digest".to_owned(),
+    }
+}
+
+pub fn check_transfer_request_equality(left: &ProfileTransferRequest, right: &ProfileTransferRequest) {
+    let equal = same_transfer_request(left, right);
+    assert(equal ==> left.expected_incarnation == right.expected_incarnation); // checks transfer_request_equality_rule with transfer_identity_client::check_transfer_request_equality in binding_transfer_identity::transfer_equality_includes_exact_owner_scope_and_generations
+    assert(equal ==> left.owner == right.owner && left.request_digest@ == right.request_digest@);
+    let mut retained = transfer_request_fixture();
+    retained.expected_incarnation = 7;
+    let mut changed = transfer_request_fixture();
+    let same = same_transfer_request(&retained, &retained);
+    assert(same);
+    changed.expected_incarnation = 8;
+    let differs = same_transfer_request(&retained, &changed);
+    assert(!differs);
+}
+
+pub fn check_transfer_receipt_equality(left: &ProfileTransferReceipt, right: &ProfileTransferReceipt) {
+    let equal = same_transfer_receipt(left, right);
+    assert(equal ==> left.destination_generation == right.destination_generation); // checks transfer_receipt_equality_rule with transfer_identity_client::check_transfer_receipt_equality in binding_transfer_identity::transfer_equality_includes_exact_owner_scope_and_generations
+    assert(equal ==> left.destination_agent_id.0@ == right.destination_agent_id.0@);
+    let retained = ProfileTransferReceipt {
+        request: transfer_request_fixture(),
+        source_conversation_id: "old".to_owned(),
+        destination_generation: 3,
+        destination_agent_id: AgentId("next".to_owned()),
+        destination_worktree_id: WorktreeId("tree".to_owned()),
+    };
+    let changed = ProfileTransferReceipt {
+        request: transfer_request_fixture(),
+        source_conversation_id: "old".to_owned(),
+        destination_generation: 4,
+        destination_agent_id: AgentId("next".to_owned()),
+        destination_worktree_id: WorktreeId("tree".to_owned()),
+    };
+    let same = same_transfer_receipt(&retained, &retained);
+    let differs = same_transfer_receipt(&retained, &changed);
+    assert(same && !differs);
+}
+
+}

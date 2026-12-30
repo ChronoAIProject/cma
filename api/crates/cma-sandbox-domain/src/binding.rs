@@ -4,6 +4,7 @@ pub mod endpoint;
 pub mod error;
 pub mod profile;
 pub mod retained_authority;
+pub mod transfer_identity;
 pub mod validation;
 
 #[path = "sandbox/binding/credential.rs"]

@@ -4457,3 +4457,12 @@ items = [
     "binding::authority_rules::binding_preparation_window_valid",
     "binding::authority_rules::binding_preparation_is_current",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare every retained profile transfer identity field."
+items = [
+    "binding::transfer_identity",
+    "binding::transfer_identity::same_transfer_request",
+    "binding::transfer_identity::same_transfer_receipt",
+]
