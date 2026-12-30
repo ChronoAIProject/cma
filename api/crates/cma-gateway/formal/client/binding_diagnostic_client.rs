@@ -35,4 +35,17 @@ pub fn check_diagnostic_report_budget(bytes: usize) {
     assert(full is None && empty is None && exact == Some(0usize) && spare == Some(2usize)); // checks diagnostic_report_budget_rule with diagnostics_cases::check_diagnostic_report_budget in binding_diagnostics::diagnostic_reports_retain_one_ordered_prefix
 }
 
+pub fn check_diagnostic_text() {
+    let exact = valid_text("id ", 3);
+    let oversized = valid_text("id ", 2);
+    let control = valid_text("id\u{0085}", 4);
+    let empty = valid_text("", 4);
+    proof {
+        reveal_strlit("id ");
+        reveal_strlit("id\u{0085}");
+        reveal_strlit("");
+    }
+    assert(exact && !oversized && !control && !empty); // checks diagnostic_text_rule with diagnostics_cases::check_diagnostic_text in binding_diagnostics::diagnostic_sample_checks_age_count_and_exact_phase
+}
+
 }

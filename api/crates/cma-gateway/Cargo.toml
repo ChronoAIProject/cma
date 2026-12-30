@@ -42,6 +42,7 @@ items = [
     "binding_diagnostics",
     "binding_diagnostics::MAX_REPORT_BYTES",
     "binding_diagnostics::validate_sample",
+    "binding_diagnostics::valid_text",
     "binding_diagnostics::bound_reports",
 ]
 

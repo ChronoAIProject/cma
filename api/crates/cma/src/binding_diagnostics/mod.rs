@@ -2,7 +2,7 @@
 mod authentication;
 mod transport;
 
-use cma_gateway::binding_diagnostics::{bound_reports, MAX_REPORT_BYTES as MAX_BODY};
+use cma_gateway::binding_diagnostics::{bound_reports, valid_text, MAX_REPORT_BYTES as MAX_BODY};
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Member, PROTOCOL_VERSION},
@@ -249,10 +249,6 @@ impl BindingHoldSource for BindingDiagnostics {
         .await
         .map_err(|_| BindingDiagnosticsError::Unavailable)?
     }
-}
-
-fn valid_text(value: &str, max: usize) -> bool {
-    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
 fn valid_sample(sample: &BindingHoldSample) -> Result<(), ()> {

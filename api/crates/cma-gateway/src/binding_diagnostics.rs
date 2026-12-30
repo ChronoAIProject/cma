@@ -1,9 +1,6 @@
 //! Bounded validation of retained runtime binding observations.
-use crate::rules::{
-    binding_diagnostic_rules::{hold_allowed, reserve_hold_bytes, sample_allowed},
-    target_id,
-    target_text::contains_control,
-};
+pub use crate::rules::binding_diagnostic_rules::valid_text;
+use crate::rules::binding_diagnostic_rules::{hold_allowed, reserve_hold_bytes, sample_allowed};
 use layer2_core::{
     binding_diagnostics::{
         BindingDiagnosticsError, BindingHoldReport, BindingHoldSample, HoldPhase,
@@ -68,8 +65,8 @@ pub fn validate_sample(
             .as_ref()
             .map(|value| seconds_from_rfc3339(value).ok_or(BindingDiagnosticsError::Unavailable))
             .transpose()?;
-        if !valid_id(hold.sandbox_id.as_str(), 256)
-            || !valid_id(hold.owner.as_str(), 512)
+        if !valid_text(hold.sandbox_id.as_str(), 256)
+            || !valid_text(hold.owner.as_str(), 512)
             || !hold_allowed(
                 ids.insert(&hold.sandbox_id),
                 hold.attempts,
@@ -83,9 +80,4 @@ pub fn validate_sample(
         }
     }
     Ok(())
-}
-
-// Proof open — Prove the non-empty input and exact UTF-8 byte limit passed from the diagnostic identifier.
-fn valid_id(value: &str, max: usize) -> bool {
-    target_id(value.len(), max, true, false, contains_control(value))
 }

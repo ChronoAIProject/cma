@@ -35,3 +35,19 @@ pub fn hold_allowed(
 pub fn reserve_hold_bytes(remaining: Option<usize>, bytes: usize) -> Option<usize> {
     remaining?.checked_sub(bytes)?.checked_sub(1)
 }
+
+// Rule — Diagnostic identity text is nonempty, within the supplied UTF-8 byte bound, and free of control characters.
+#[allow(
+    clippy::needless_as_bytes,
+    reason = "Verus links the byte slice to the UTF-8 view"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_text_rule(text, maximum, result)))]
+pub fn valid_text(text: &str, maximum: usize) -> bool {
+    super::target_id(
+        text.as_bytes().len(),
+        maximum,
+        true,
+        false,
+        super::target_text::contains_control(text),
+    )
+}

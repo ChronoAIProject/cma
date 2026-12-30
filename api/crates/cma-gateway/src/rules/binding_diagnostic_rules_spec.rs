@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn diagnostic_sample_rule(observed: u64, now_ms: u64, holds: usize, maximum: usize, result: bool) -> bool {
@@ -21,6 +23,10 @@ pub open spec fn diagnostic_report_budget_rule(remaining: Option<usize>, bytes: 
         (None, None) => true,
         (None, Some(_)) => false,
     }
+}
+
+pub open spec fn diagnostic_text_rule(text: &str, maximum: usize, result: bool) -> bool {
+    result == (1 <= text.spec_bytes().len() <= maximum && !super::target_text::has_control(text@))
 }
 
 }

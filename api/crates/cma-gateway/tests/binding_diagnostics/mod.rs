@@ -54,6 +54,11 @@ fn diagnostic_sample_checks_age_count_and_exact_phase() {
     let duplicate = sample.holds[0].clone();
     sample.holds.push(duplicate);
     assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds.truncate(1);
+    sample.holds[0].owner = SubjectId("id\u{0085}".into());
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_err());
+    sample.holds[0].owner = SubjectId("id ".into());
+    assert!(validate_sample(&sample, || Some(CLOCK)).is_ok());
     sample.observed_at = "invalid".into();
     assert!(validate_sample(&sample, || panic!(
         "invalid observations do not read the clock"
