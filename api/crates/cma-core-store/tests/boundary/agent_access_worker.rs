@@ -137,24 +137,30 @@ fn worker_rules_preserve_custody_and_refusal_boundaries() {
     assert!(!failure_code_is_valid(b"a-Z"));
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
-async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
-    use std::net::IpAddr;
-    use std::sync::{Arc, Mutex};
-
-    use cma_kit_mongo::session::start_snapshot_transaction;
-    use mongodb::event::{command::CommandEvent, EventHandler};
+async fn fixture_client_options() -> mongodb::options::ClientOptions {
     use mongodb::options::{ClientOptions, ServerAddress};
-    use worker::WorkerStoreError;
+    use std::net::IpAddr;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
-    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let options = ClientOptions::parse(uri).await.unwrap();
     assert!(options.direct_connection == Some(true) && options.credential.is_none());
     assert!(matches!(
         options.hosts.as_slice(),
         [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     ));
+    options
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
+    use std::sync::{Arc, Mutex};
+
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use worker::WorkerStoreError;
+
+    let mut options = fixture_client_options().await;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let commands = Arc::clone(&calls);
     options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -267,6 +273,163 @@ async fn worker_discovery_and_replacement_share_the_callers_snapshot() {
         requests.find_one(doc! {"_id": id}).await.unwrap(),
         Some(pending)
     );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn access_request_reads_preserve_identity_and_history_order() {
+    use std::sync::{Arc, Mutex};
+
+    use cma_core_store::agent_access_requests::{digest, reads, request_id};
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use worker::WorkerStoreError;
+
+    let mut options = fixture_client_options().await;
+    let finds = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&finds);
+    options.command_event_handler = Some(EventHandler::callback(move |event| match event {
+        CommandEvent::Started(event) if event.command_name == "find" => {
+            recorded.lock().unwrap().push(event.command);
+        }
+        _ => {}
+    }));
+    let take_finds = || std::mem::take(&mut *finds.lock().unwrap());
+    let client = mongodb::Client::with_options(options).unwrap();
+    let database = client.database(&format!("access_reads_{}", uuid::Uuid::new_v4().simple()));
+    database.create_collection("requests").await.unwrap();
+    let requests = database.collection::<Document>("requests");
+    let fixture = read(&pending_document(), decode).unwrap();
+    let make_record = |key: &str, created_at: &str, phase| {
+        let mut record = fixture.clone();
+        record.proposal.request_key = key.into();
+        record.id = request_id(&record.requester, key).unwrap();
+        record.body_sha256 = digest(&record.proposal).unwrap();
+        record.created_at = created_at.into();
+        record.phase = phase;
+        record
+    };
+    let active = make_record("recent", "2026-01-02T00:00:03Z", AgentAccessPhase::Pending);
+    let mut tied = [
+        make_record("a", "2026-01-02T00:00:02Z", AgentAccessPhase::Pending),
+        make_record("b", "2026-01-02T00:00:02Z", AgentAccessPhase::Pending),
+    ];
+    tied.sort_by(|left, right| left.id.cmp(&right.id));
+    let failed = make_record("failed", "2026-01-02T00:00:04Z", AgentAccessPhase::Failed);
+    let expected = [active.clone(), tied[0].clone(), tied[1].clone(), failed];
+    let mut rows = expected
+        .iter()
+        .rev()
+        .map(|request| document(request, 7).unwrap())
+        .collect::<Vec<_>>();
+    rows.extend([
+        doc! {"_id": "foreign-owner", "record": {"phase": "pending", "created_at": "2026-01-02T00:00:05Z",
+            "requester": {"agent_id": "agt_fixture", "owner": "foreign-owner"}}},
+        doc! {"_id": "foreign-agent", "record": {"phase": "failed", "created_at": "2026-01-02T00:00:05Z",
+            "requester": {"agent_id": "agt_other", "owner": "fixture-owner"}}},
+    ]);
+    requests.insert_many(rows).await.unwrap();
+
+    assert_eq!(
+        reads::find_request(&requests, &active.id, decode)
+            .await
+            .unwrap(),
+        Some(active.clone())
+    );
+    assert!(
+        reads::find_request(&requests, "missing-request", |_| panic!(
+            "decoded missing row"
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
+    let recorded = take_finds();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(
+        recorded[0].get_document("filter").unwrap(),
+        &doc! {"_id": &active.id}
+    );
+    assert_eq!(
+        recorded[1].get_document("filter").unwrap(),
+        &doc! {"_id": "missing-request"}
+    );
+
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    assert_eq!(
+        reads::list_owner_requests(
+            &requests,
+            &mut session,
+            "agt_fixture",
+            "fixture-owner",
+            decode
+        )
+        .await
+        .unwrap(),
+        expected
+    );
+    let recorded = take_finds();
+    assert_eq!(recorded.len(), 2);
+    let phases = [
+        "pending",
+        "connecting",
+        "waiting_quiet",
+        "updating",
+        "pausing",
+        "granting",
+        "reviving",
+        "notifying",
+    ];
+    for (find, phase) in recorded
+        .iter()
+        .zip([doc! {"$in": phases}, doc! {"$nin": phases}])
+    {
+        assert_eq!(
+            find.get_document("filter").unwrap(),
+            &doc! {
+                "record.requester.agent_id": "agt_fixture",
+                "record.requester.owner": "fixture-owner",
+                "record.phase": phase,
+            }
+        );
+        assert_eq!(
+            find.get_document("sort").unwrap().to_vec().unwrap(),
+            doc! {"record.created_at": -1, "_id": 1}.to_vec().unwrap()
+        );
+        assert_eq!(find.get_i64("limit").unwrap(), 100);
+        assert!(!find.get_bool("autocommit").unwrap());
+    }
+    assert_eq!(
+        recorded[0].get_document("lsid").unwrap(),
+        recorded[1].get_document("lsid").unwrap()
+    );
+    assert_eq!(
+        recorded[0].get_i64("txnNumber").unwrap(),
+        recorded[1].get_i64("txnNumber").unwrap()
+    );
+    assert!(recorded[0].get_bool("startTransaction").unwrap());
+    assert!(!recorded[1].contains_key("startTransaction"));
+
+    assert!(matches!(
+        reads::list_owner_requests(
+            &requests,
+            &mut session,
+            "agt_fixture",
+            "fixture-owner",
+            |_| { Err("fixture decoder refused the record".into()) }
+        )
+        .await,
+        Err(WorkerStoreError::Domain(AgentAccessError::Unavailable))
+    ));
+    let refused = take_finds();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        refused[0].get_document("filter").unwrap(),
+        recorded[0].get_document("filter").unwrap()
+    );
+    session.abort_transaction().await.unwrap();
     database.drop().await.unwrap();
 }
 

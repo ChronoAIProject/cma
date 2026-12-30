@@ -16,6 +16,7 @@ pub mod collections;
 pub mod owner_authority;
 pub mod phase;
 pub mod phase_encoding;
+pub mod reads;
 pub mod record_checks;
 pub mod worker;
 pub mod worker_rules;

@@ -1,3 +1,4 @@
+use cma_core_store::agent_access_requests::reads;
 use layer2_core::sandbox::agent_access_catalog::CatalogBinding;
 
 use super::*;
@@ -147,13 +148,12 @@ impl MongoSandboxStore {
         &self,
         id: &str,
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
-        self.agent_access_requests
-            .find_one(doc! {"_id":id})
-            .await
-            .map_err(|_| AgentAccessError::Unavailable)?
-            .as_ref()
-            .map(read)
-            .transpose()
+        reads::find_request(
+            &self.agent_access_requests,
+            id,
+            super::super::sandbox_mongo::read_record,
+        )
+        .await
     }
 
     pub(crate) async fn list_agent_access_requests(
@@ -174,22 +174,15 @@ impl MongoSandboxStore {
             {
                 return Err(AgentAccessError::NotFound.into());
             }
-            let mut records = vec![];
-            // Keep outstanding consent visible even after a long request history.
-            for phases in [doc! {"$in":ACTIVE}, doc! {"$nin":ACTIVE}] {
-                let mut cursor = self
-                    .agent_access_requests
-                    .find(doc! {"record.requester.agent_id":agent.as_str(),
-                    "record.requester.owner":owner.as_str(),"record.phase":phases})
-                    .sort(doc! {"record.created_at":-1,"_id":1})
-                    .limit(100)
-                    .session(&mut *session)
-                    .await?;
-                while cursor.advance(&mut *session).await? {
-                    records.push(read(&cursor.deserialize_current()?)?);
-                }
-            }
-            Ok(records)
+            reads::list_owner_requests(
+                &self.agent_access_requests,
+                session,
+                agent.as_str(),
+                owner.as_str(),
+                super::super::sandbox_mongo::read_record,
+            )
+            .await
+            .map_err(Into::into)
         })
     }
 }
