@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { setup } from '../channel-setup.fixture';
+import { chooseStudioPlatform, nextStudioStep, setup } from '../channel-setup.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -12,15 +12,17 @@ for (const width of [390, 1600]) {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await setup(page, baseURL!);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await chooseStudioPlatform(page, 'Telegram', 'Relay');
       for (const [label, value] of [
         ['Channel name', 'Validation draft'],
         ['NyxID issuer', 'https://relay.example.test'],
         ['Signing key ID', 'fixture-signing'],
         ['Route IDs 1', 'fixture-route'],
-        ['Provider agent key', 'fixture-provider'],
-        ['Model', 'gpt-fixture'],
       ] as const)
         await page.getByLabel(label, { exact: true }).fill(value);
+      await nextStudioStep(page);
+      await page.getByLabel('Provider agent key', { exact: true }).fill('fixture-provider');
+      await page.getByLabel('Model', { exact: true }).fill('gpt-fixture');
       const expert = page.getByText('Advanced Agent tools and environment', { exact: true });
       await expert.press('Enter');
       await page.getByRole('button', { name: 'Add MCP server' }).press('Enter');
@@ -45,12 +47,19 @@ for (const width of [390, 1600]) {
         });
       });
       const create = page.getByRole('button', { name: 'Create channel', exact: true });
+      const issues = page.getByRole('region', {
+        name: 'Review these issues before creating the channel',
+      });
+      await nextStudioStep(page);
       await create.press('Enter');
+      await expect(issues.getByRole('heading')).toBeFocused();
+      await issues.getByRole('button', { name: /Host is not allowed/ }).press('Enter');
       await expect(url).toBeFocused();
       await expect(url).toHaveAccessibleDescription(/Host is not allowed/);
       await url.fill('https://corrected.example.test');
+      await nextStudioStep(page);
       await create.click();
-      await expect(page.getByRole('alert')).toContainText('Result unconfirmed.');
+      await expect(issues).toContainText('Result unconfirmed.');
       expect(requests).toHaveLength(2);
       expect(requests[1]?.key).not.toBe(requests[0]?.key);
       await page.getByRole('button', { name: 'Retry same request' }).press('Enter');
