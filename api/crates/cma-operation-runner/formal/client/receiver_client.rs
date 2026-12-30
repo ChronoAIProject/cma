@@ -11,10 +11,7 @@ verus! {
 
 pub fn check_image_update_receiver_plan(phase: OpExecPhase, dispatch: Option<u64>) {
     let rollback = image_update_receiver_plan(OpExecPhase::FencingRollback, Some(31u64));
-    assert(match rollback {
-        ImageUpdateReceiverPlan::Replacement { dispatch, require_anchor } => dispatch == 31 && require_anchor,
-        _ => false,
-    }); // checks image_update_receiver_plan_result with check_image_update_receiver_plan in receiver_cases::image_update_receiver_plan_keeps_dispatch_and_rollback_anchor
+    assert(rollback == ImageUpdateReceiverPlan::Replacement { dispatch: 31u64, require_anchor: true }); // checks image_update_receiver_plan_result with check_image_update_receiver_plan in receiver_cases::image_update_receiver_plan_keeps_dispatch_and_rollback_anchor
     let execution = image_update_receiver_plan::<u64>(OpExecPhase::Executing, None);
     assert(match execution {
         ImageUpdateReceiverPlan::Original { before_anchor } => !before_anchor,
