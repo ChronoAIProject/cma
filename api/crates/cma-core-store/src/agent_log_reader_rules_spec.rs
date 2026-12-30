@@ -45,8 +45,9 @@ pub open spec fn agent_creation_lineage(seq: u64, workspace: &str, worktree: &st
 
 pub open spec fn containing_agent_seal(identity: bool, first: i64, last: i64, ordinal: i64,
     active: i64, seq: i64, result: bool) -> bool {
-    let range = Set::new(|row: int| first <= row <= last);
-    result == (identity && range.contains(seq as int) && ordinal < active)
+    let offset = seq as int - first as int;
+    let span = last as int - first as int;
+    result == (identity && 0 <= offset <= span && ordinal < active)
 }
 
 pub open spec fn neighboring_agent_seals(ordinal: i64, active: i64, result: SealNeighbors) -> bool {

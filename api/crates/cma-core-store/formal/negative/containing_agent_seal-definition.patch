@@ -1,7 +1,7 @@
 --- a/src/agent_log_reader_rules_spec.rs
 +++ b/src/agent_log_reader_rules_spec.rs
-@@ -48,3 +48,3 @@
-     let range = Set::new(|row: int| first <= row <= last);
--    result == (identity && range.contains(seq as int) && ordinal < active)
-+    result ==> (identity && range.contains(seq as int) && ordinal < active)
+@@ -49,3 +49,3 @@
+     let span = last as int - first as int;
+-    result == (identity && 0 <= offset <= span && ordinal < active)
++    result ==> (identity && 0 <= offset <= span && ordinal < active)
  }
