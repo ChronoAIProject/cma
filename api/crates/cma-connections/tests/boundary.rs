@@ -296,6 +296,7 @@ fn request(path: &str, body: Value) -> Request<Body> {
             caller: Caller::new(SubjectId::new("owner"), Authorization::none()),
             credential_source: CredentialSource::Retained,
             session_owner: Some(SubjectId::new("owner")),
+            credential: None,
         }))
         .body(Body::from(body.to_string()))
         .unwrap()
@@ -429,6 +430,7 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
                 caller: Caller::new(SubjectId::new("owner"), authorization),
                 credential_source: CredentialSource::Retained,
                 session_owner: Some(SubjectId::new(authority)),
+                credential: None,
             }));
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status);

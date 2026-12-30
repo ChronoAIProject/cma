@@ -27,7 +27,11 @@ use super::{
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN, LOGIN_ATTEMPT_LIFETIME,
 };
 
+mod key;
+pub use key::KeyReader;
 mod nyxid;
+mod review;
+pub use review::{OwnerLink, ServiceScope, START_PATH};
 mod routes;
 pub use routes::router;
 pub const CALLBACK_PATH: &str = "/auth/service-authorization/callback";
@@ -90,6 +94,25 @@ pub trait GrantAuthority: Send + Sync {
         subject: &SubjectId,
     ) -> Result<Option<VerifiedAccountGrant>, StoreError>;
 
+    /// Read with this already verified credential only. Never refresh on behalf of a key.
+    async fn account_with_token(
+        &self,
+        _auth: &AuthState,
+        _subject: &SubjectId,
+        _token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        Ok(None)
+    }
+
+    async fn scope_with_token(
+        &self,
+        _auth: &AuthState,
+        _required: &BTreeSet<ServiceId>,
+        _token: &SecretValue,
+    ) -> Result<Option<ServiceScope>, StoreError> {
+        Ok(None)
+    }
+
     async fn retirement_authority_version(
         &self,
         _auth: &AuthState,
@@ -112,6 +135,7 @@ pub trait GrantAuthority: Send + Sync {
         intent: &RecoveryIntent,
         state: &str,
         s256_challenge: &str,
+        reviewed: Option<&str>,
     ) -> Result<Option<Url>, StoreError>;
 
     /// Verify the code, issuer, subject, redirect URI and S256 proof. Recovery
@@ -155,6 +179,7 @@ impl GrantAuthority for Unsupported {
         _: &RecoveryIntent,
         _: &str,
         _: &str,
+        _: Option<&str>,
     ) -> Result<Option<Url>, StoreError> {
         Ok(None)
     }
@@ -294,25 +319,6 @@ pub enum RecoveryError {
     Unknown,
 }
 
-impl IntoResponse for RecoveryError {
-    fn into_response(self) -> Response {
-        let (status, code) = match self {
-            Self::Disabled => (StatusCode::NOT_FOUND, "disabled"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "account_changed"),
-            Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
-            Self::Changed => (StatusCode::CONFLICT, "authorization_changed"),
-            Self::Unknown => (StatusCode::SERVICE_UNAVAILABLE, "authorization_unknown"),
-        };
-        tracing::debug!(code, "Service authorization request did not complete");
-        (
-            status,
-            [(header::CACHE_CONTROL, "private, no-store")],
-            Json(serde_json::json!({"code": code})),
-        )
-            .into_response()
-    }
-}
-
 fn browser_key(headers: &HeaderMap) -> Result<SecretDigest, RecoveryError> {
     let value = request_cookie(headers, AUTH_COOKIE).ok_or(RecoveryError::Forbidden)?;
     Ok(SecretDigest::identify(AUTH_COOKIE_DOMAIN, value))
@@ -401,6 +407,7 @@ pub async fn begin(
     subject: &SubjectId,
     required: BTreeSet<ServiceId>,
     return_to: &str,
+    reviewed: Option<&str>,
 ) -> Result<Response, RecoveryError> {
     let provider = auth
         .service_authorization
@@ -440,7 +447,7 @@ pub async fn begin(
     let challenge = code_challenge(&verifier);
     let url = provider_evidence(
         "incremental_consent",
-        provider.consent_url(auth, &intent, &state, &challenge),
+        provider.consent_url(auth, &intent, &state, &challenge, reviewed),
     )
     .await
     .filter(|url| {
@@ -471,6 +478,16 @@ pub async fn begin(
         .await
         .map_err(|_| RecoveryError::Unknown)?;
     tracing::debug!("Service authorization attempt opened");
+    if reviewed.is_some() {
+        return Ok((
+            [
+                (header::CACHE_CONTROL, "private, no-store"),
+                (header::REFERRER_POLICY, "no-referrer"),
+            ],
+            axum::response::Redirect::to(url.as_str()),
+        )
+            .into_response());
+    }
     Ok((
         [(header::CACHE_CONTROL, "private, no-store")],
         Json(serde_json::json!({

@@ -26,7 +26,10 @@ pub fn project_agent_manager(mut document: Value, operations: &[(&str, &[&str])]
         item.retain(|key, _| crate::keep_path_item(key, HTTP_METHODS, methods));
     }
     document["info"]["title"] = json!("CMA Agent Manager API");
-    document["info"]["description"] = json!(DESCRIPTION);
+    document["info"]["description"] = json!(format!(
+        "{DESCRIPTION}\n\n{}",
+        super::composition::OWNER_LINKS
+    ));
     document["servers"] = json!([{
         "url": "/", "description": "Current CMA origin; canonical operation paths remain /api/v1 and /api/v2"
     }]);

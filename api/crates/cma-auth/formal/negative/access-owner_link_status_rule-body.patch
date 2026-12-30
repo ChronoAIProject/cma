@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -259,3 +259,3 @@
+ pub fn owner_link_status(unreadable: bool, missing: bool) -> &'static str {
+-    if unreadable {
++    if unreadable && missing {
+         "unknown"

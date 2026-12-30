@@ -266,6 +266,7 @@ impl AgentAccessRequests for AgentAccessService {
             key,
         };
         let check = self.store.agent_access_approval_catalog(&selection).await?;
+        check.requires_listed(&services)?;
         let (owner_token, owner_revision) = personal.unzip();
         let authorization = if let Some(revision) = owner_revision {
             revision
