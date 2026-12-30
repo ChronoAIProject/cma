@@ -1350,7 +1350,7 @@ pub fn check_nyxid_select_service() {
     assert("ab"@ != "service"@) by(compute);
     assert("a".spec_bytes() =~= b"a"@);
     assert("ab".spec_bytes() =~= b"ab"@);
-    nyxid_lex_order(b"a"@, b"ab"@, b"ab"@);
+    proof { nyxid_lex_order(b"a"@, b"ab"@, b"ab"@); }
     assert(!discovery_lex_less(b"a"@, b"a"@));
     assert(discovery_lex_less(b"a"@, b"ab"@));
     assert forall|i:int| 0 <= i < 3 implies (#[trigger] tied@[i]).id@ != slug@ by {
@@ -1461,7 +1461,7 @@ pub fn check_nyxid_valid_connect_token() {
     assert(!rejected); // checks nyxid_connect_token_result with check_nyxid_valid_connect_token in provider_link_grammar_and_origin_reject_noncanonical_observations
     let valid: &[u8] = b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     assert(valid@.len() == 72);
-    connect_token_literal(valid@);
+    proof { connect_token_literal(valid@); }
     let accepted = nyxid_valid_connect_token(valid);
     assert(accepted);
 }
@@ -1471,7 +1471,7 @@ pub fn check_nyxid_valid_connect_segments(token: &[u8]) {
     let rejected = nyxid_valid_connect_segments(&nested);
     assert(!rejected); // checks nyxid_connect_segments_result with check_nyxid_valid_connect_segments in provider_link_grammar_and_origin_reject_noncanonical_observations
     let valid: &[u8] = b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    connect_token_literal(valid@);
+    proof { connect_token_literal(valid@); }
     let segments: [&[u8]; 2] = [b"connect", valid];
     assert(segments@[0]@ =~= b"connect"@ && segments@[1] == valid);
     let accepted = nyxid_valid_connect_segments(&segments);
