@@ -1,0 +1,9 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -25,5 +25,5 @@
+     match result {
+         Ok(()) => same_binding && actual_id@ == requested_id@,
+-        Err(error) => error == DocumentError::Corrupt && (!same_binding || actual_id@ != requested_id@),
++        Err(error) => error == DocumentError::Corrupt,
+     }
+ }

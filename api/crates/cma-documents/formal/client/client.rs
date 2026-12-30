@@ -2501,4 +2501,35 @@ pub fn check_artifact_content_integrity(id: &str)
     assert(accepted == Ok(()) && wrong_size == Err(DocumentError::Corrupt)
         && wrong_digest == Err(DocumentError::Corrupt)); // checks artifact_content_integrity_result with check_artifact_content_integrity in retained_download_requires_exact_bytes_but_listing_uses_metadata
 }
+
+pub fn check_artifact_replay() {
+    use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+    let current = ArtifactReplayFields {
+        id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "eA==",
+    };
+    let different_body = ArtifactReplayFields { content_base64: "eQ==", ..current };
+    let accepted = validate_artifact_replay(current, current, true, true);
+    let different_bytes = validate_artifact_replay(different_body, current, true, true);
+    let different_actor = validate_artifact_replay(current, current, true, false);
+    assert(accepted == Ok(()) && different_bytes == Err(DocumentError::IdempotencyConflict)
+        && different_actor == Err(DocumentError::IdempotencyConflict)); // checks artifact_replay_result with check_artifact_replay in artifact_replay_binds_every_retained_request_field
+}
+
+pub fn check_artifact_lookup() {
+    use crate::agent_artifact_policy::validate_artifact_lookup;
+    let accepted = validate_artifact_lookup("art_b", "art_b", true);
+    let wrong_identity = validate_artifact_lookup("art_b", "art_a", true);
+    let wrong_binding = validate_artifact_lookup("art_b", "art_b", false);
+    assert(accepted == Ok(()) && wrong_identity == Err(DocumentError::Corrupt)
+        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_lookup_result with check_artifact_lookup in artifact_point_lookup_and_lookahead_stay_in_scope
+}
+
+pub fn check_artifact_page_row(id: &str) {
+    use crate::agent_artifact_policy::validate_artifact_page_row;
+    let first = validate_artifact_page_row(id, None, true);
+    let repeated = validate_artifact_page_row(id, Some(id), true);
+    let wrong_binding = validate_artifact_page_row(id, None, false);
+    assert(first == Ok(()) && repeated == Err(DocumentError::Corrupt)
+        && wrong_binding == Err(DocumentError::Corrupt)); // checks artifact_page_row_result with check_artifact_page_row in artifact_point_lookup_and_lookahead_stay_in_scope
+}
 }
