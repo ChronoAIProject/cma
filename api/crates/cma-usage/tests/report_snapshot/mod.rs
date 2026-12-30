@@ -57,9 +57,10 @@ fn report_snapshot_requires_exact_retained_authority() {
         RetirementDeadline::Absent
     ));
     view.retain_until = Some(None);
-    assert!(!ready_job(&view, true, true, 30));
+    let ready = ready_job(&view, true, true, 30);
+    assert!(!ready);
     assert!(matches!(
-        retained_namespace(SnapshotKind::Retained, &view, true),
+        retained_namespace(SnapshotKind::Retained, &view, ready),
         Err(SnapshotError::Unavailable)
     ));
     let ordinary = ReadyJob {
