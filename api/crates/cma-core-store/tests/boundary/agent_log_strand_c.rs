@@ -10,6 +10,41 @@ use cma_core_store::{
 use mongodb::bson::{doc, Bson};
 
 #[test]
+fn snapshot_requires_exact_server_time_and_one_closed_row() {
+    use cma_core_store::agent_log_segments::snapshot::rules::{
+        snapshot_cursor, snapshot_find, snapshot_row,
+    };
+
+    let projection = doc! {"preview_size": 1_i32};
+    let request = snapshot_find("agents", "agent-a", Some(&projection));
+    assert_eq!(request.collection, "agents");
+    assert_eq!(request.identity, ("_id", "agent-a"));
+    assert_eq!(request.limit, 1_i64);
+    assert!(request.single_batch);
+    assert_eq!(request.projection, Some(("projection", &projection)));
+    assert!(
+        snapshot_find::<&mongodb::bson::Document>("agents", "agent-a", None)
+            .projection
+            .is_none()
+    );
+
+    assert!(snapshot_cursor(Some((7, 12)), (7, 12), Some(0)));
+    assert!(!snapshot_cursor(Some((7, 11)), (7, 12), Some(0)));
+    assert!(!snapshot_cursor(Some((6, 12)), (7, 12), Some(0)));
+    assert!(!snapshot_cursor(Some((7, 12)), (7, 12), Some(1)));
+    assert!(!snapshot_cursor(None, (7, 12), Some(0)));
+    assert!(!snapshot_cursor(Some((7, 12)), (7, 12), None));
+
+    let row = doc! {"_id": "agent-a"};
+    assert!(std::ptr::eq(
+        snapshot_row(std::slice::from_ref(&row)).unwrap(),
+        &row
+    ));
+    assert!(snapshot_row::<mongodb::bson::Document>(&[]).is_none());
+    assert!(snapshot_row(&[row, doc! {"_id": "agent-b"}]).is_none());
+}
+
+#[test]
 fn source_key_routes_keep_cache_and_probe_precedence() {
     use cma_core_store::agent_log_segments::source_keys::rules::{
         source_index_plan, source_index_ready, source_index_refresh, source_outside,

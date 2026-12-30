@@ -8,7 +8,11 @@ use mongodb::{
     ClientSession, Database,
 };
 
-// formal: open — Preserve the server-confirmed snapshot and exact one-row cursor shape.
+#[doc(hidden)]
+#[path = "snapshot_rules.rs"]
+pub mod rules;
+
+// formal: core — Preserve the server-confirmed snapshot and exact one-row cursor shape. | BSON and MongoDB | Execute the exact single-batch find on the caller's session and decode the selected row. | rules::snapshot_find, rules::snapshot_cursor, rules::snapshot_row
 pub async fn agent_budgeted<P: ReadPort>(
     database: &Database,
     collection: &str,
@@ -20,14 +24,15 @@ pub async fn agent_budgeted<P: ReadPort>(
     // concern absent so only an actual snapshot session adds snapshot isolation.
     // Forcing snapshot concern here also populates snapshot_time on ordinary
     // sessions, whose later reads are not automatically pinned by the driver.
+    let plan = rules::snapshot_find(collection, agent_id, budget.as_ref());
     let mut command = doc! {
-        "find": collection,
-        "filter": {"_id": agent_id},
-        "limit": 1_i64,
-        "singleBatch": true,
+        "find": plan.collection,
+        "filter": {(plan.identity.0): plan.identity.1},
+        "limit": plan.limit,
+        "singleBatch": plan.single_batch,
     };
-    if let Some(budget) = &budget {
-        command.insert("projection", budget.projection()?);
+    if let Some((field, budget)) = plan.projection {
+        command.insert(field, budget.projection()?);
     }
     let response = database
         .run_command(command)
@@ -38,14 +43,18 @@ pub async fn agent_budgeted<P: ReadPort>(
     let at = cursor
         .get_timestamp("atClusterTime")
         .map_err(|_| pending())?;
-    if session.snapshot_time() != Some(at) || cursor.get_i64("id").map_err(|_| pending())? != 0 {
+    if !rules::snapshot_cursor(
+        session
+            .snapshot_time()
+            .map(|time| (time.time, time.increment)),
+        (at.time, at.increment),
+        cursor.get_i64("id").ok(),
+    ) {
         return Err(pending());
     }
     let batch = cursor.get_array("firstBatch").map_err(|_| pending())?;
-    if batch.len() != 1 {
-        return Err(corrupt().into());
-    }
-    let mut row = batch[0].as_document().ok_or_else(pending)?.clone();
+    let selected = rules::snapshot_row(batch).ok_or_else(corrupt)?;
+    let mut row = selected.as_document().ok_or_else(pending)?.clone();
     if let Some(budget) = budget.as_mut() {
         let raw = RawDocumentBuf::try_from(&row).map_err(|_| corrupt())?;
         row = Document::try_from(budget.unpack(raw)?).map_err(|_| corrupt())?;
