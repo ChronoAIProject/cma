@@ -77,8 +77,8 @@ pub fn check_workspace_commit_plan() {
     let unknown = workspace_commit_plan(
         Err(WorkspaceCommitFailure::Uncertain(31u8)), WorkspaceStatus::Failed,
     );
-    assert(unknown matches Ok(WorkspaceCommitPlan::ReadBack { error, lease })
-        && error == 31 && lease is DiscardedInitialization); // checks workspace_commit_plan_result with check_workspace_commit_plan in workspace_publication::commit_plan_preserves_the_error_and_reconciles_only_uncertainty
+    assert(unknown matches Ok(WorkspaceCommitPlan::ReadBack { error, lease }) // checks workspace_commit_plan_result with check_workspace_commit_plan in workspace_publication::commit_plan_preserves_the_error_and_reconciles_only_uncertainty
+        && error == 31 && lease is DiscardedInitialization);
     let ready = workspace_commit_plan(
         Err(WorkspaceCommitFailure::Uncertain(17u8)), WorkspaceStatus::Ready,
     );
