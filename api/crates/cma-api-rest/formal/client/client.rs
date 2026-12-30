@@ -984,6 +984,33 @@ pub fn check_entry_placement(
     assert(accepted.is_some() && accepted.unwrap()@ == placement@ && expired.is_none());
 }
 
+proof fn untrimmed_entry_cookie_prefix(member: Seq<u8>, leading: Seq<u8>)
+    requires cma_api_rest::leading_ows_rule(member, leading),
+        member.len() == 0 || !cma_api_rest::ows(member[0]),
+    ensures leading == member,
+{
+    let start = (member.len() - leading.len()) as int;
+    if start > 0 {
+        assert(member.subrange(0, start)[0] == member[0]);
+        assert(cma_api_rest::ows(member[0]));
+    }
+    assert(member.subrange(0, member.len() as int) =~= member);
+}
+
+proof fn untrimmed_entry_cookie_suffix(member: Seq<u8>, body: Seq<u8>)
+    requires cma_api_rest::trailing_ows_rule(member, body),
+        member.len() == 0 || !cma_api_rest::ows(member[member.len() as int - 1]),
+    ensures body == member,
+{
+    let n = member.len() as int;
+    let end = body.len() as int;
+    if end < n {
+        assert(member.subrange(end, n)[n - 1 - end] == member[n - 1]);
+        assert(cma_api_rest::ows(member[n - 1]));
+    }
+    assert(member.subrange(0, n) =~= member);
+}
+
 proof fn untrimmed_entry_cookie_member(member: Seq<u8>)
     requires member.len() == 0
         || (!cma_api_rest::ows(member[0]) && !cma_api_rest::ows(member[member.len() as int - 1]))
@@ -1001,17 +1028,8 @@ proof fn untrimmed_entry_cookie_member(member: Seq<u8>)
         implies body == member by {
         let leading = choose|left: Seq<u8>| cma_api_rest::leading_ows_rule(member, left)
             && cma_api_rest::trailing_ows_rule(left, body);
-        let start = (member.len() - leading.len()) as int;
-        if start > 0 {
-            assert(member.subrange(0, start)[0] == member[0]);
-            assert(cma_api_rest::ows(member[0]));
-        }
-        assert(leading == member);
-        if body.len() < member.len() {
-            let end = body.len() as int;
-            assert(member.subrange(end, n)[n - 1 - end] == member[n - 1]);
-            assert(cma_api_rest::ows(member[n - 1]));
-        }
+        untrimmed_entry_cookie_prefix(member, leading);
+        untrimmed_entry_cookie_suffix(member, body);
     }
 }
 
