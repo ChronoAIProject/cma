@@ -92,12 +92,12 @@ pub fn audit_report_entry(
     };
     AuditReportEntry {
         oldest_unfinished_age,
-        exception: overdue || class == AuditReportClass::Exception,
+        exception: overdue || matches!(class, AuditReportClass::Exception),
     }
 }
 
 // Rule — A classification only makes the metric incomplete if it is exceptional and has a nonzero count.
 #[cfg_attr(verus_keep_ghost, verus_spec(incomplete => ensures audit_metrics_incomplete_rule(result, count, incomplete)))]
 pub fn audit_metrics_incomplete(result: &str, count: u64) -> bool {
-    count > 0 && audit_report_class(result) == AuditReportClass::Exception
+    count > 0 && matches!(audit_report_class(result), AuditReportClass::Exception)
 }
