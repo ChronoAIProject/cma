@@ -1,0 +1,7 @@
+--- a/src/worktree_spec.rs
++++ b/src/worktree_spec.rs
+@@ -22,3 +22,3 @@
+         Err(SandboxModelError::InvalidValue { field }) =>
+-            (!(status is Creating) || !has_agent) && field@ == "worktree"@,
++            field@ == "worktree"@,
+         _ => false,

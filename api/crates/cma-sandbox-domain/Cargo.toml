@@ -2246,6 +2246,8 @@ text = "Own the retained Worktree model and its Workspace lineage checks."
 items = [
     "worktree",
     "worktree::SANDBOX_HOME",
+    "worktree::worktree_status_revision",
+    "worktree::abandoned_removal_status",
     "worktree::Worktree",
     "worktree::Worktree::agent_id",
     "worktree::Worktree::base_commit",

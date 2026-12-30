@@ -1,0 +1,7 @@
+--- a/src/worktree.rs
++++ b/src/worktree.rs
+@@ -106,3 +106,3 @@
+ pub fn worktree_status_revision(revision: u64) -> Result<u64, SandboxModelError> {
+-    match revision.checked_add(1) {
++    match revision.checked_add(2) {
+         Some(next) => Ok(next),

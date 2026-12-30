@@ -1,3 +1,8 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("worktree_spec.rs");
+
 use serde::{Deserialize, Serialize};
 
 use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -84,20 +89,37 @@ impl Worktree {
     /// Cancel an unfinished Agent Worktree after its Sandbox retirement is proved.
     // formal: open — Prove unfinished Agent ownership and the exact removal revision write.
     pub fn remove_abandoned_agent_worktree(&mut self) -> Result<(), SandboxModelError> {
-        if self.status != WorktreeStatus::Creating || self.agent_id.is_none() {
-            return Err(SandboxModelError::invalid_value("worktree"));
-        }
-        self.update_status(WorktreeStatus::Removing)
+        let status = abandoned_removal_status(self.status, self.agent_id.is_some())?;
+        self.update_status(status)
     }
 
-    // formal: open — Prove the revision overflow and exact state update before returning.
+    // formal: open — Prove the assignment writes only the checked revision and status.
     fn update_status(&mut self, status: WorktreeStatus) -> Result<(), SandboxModelError> {
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("worktree.revision"))?;
+        let revision = worktree_status_revision(self.revision)?;
         self.status = status;
         self.revision = revision;
         Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_status_revision_rule(revision, result)))]
+pub fn worktree_status_revision(revision: u64) -> Result<u64, SandboxModelError> {
+    match revision.checked_add(1) {
+        Some(next) => Ok(next),
+        None => Err(SandboxModelError::InvalidValue {
+            field: "worktree.revision",
+        }),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_removal_status_rule(status, has_agent, result)))]
+pub fn abandoned_removal_status(
+    status: WorktreeStatus,
+    has_agent: bool,
+) -> Result<WorktreeStatus, SandboxModelError> {
+    if matches!(status, WorktreeStatus::Creating) && has_agent {
+        Ok(WorktreeStatus::Removing)
+    } else {
+        Err(SandboxModelError::InvalidValue { field: "worktree" })
     }
 }
