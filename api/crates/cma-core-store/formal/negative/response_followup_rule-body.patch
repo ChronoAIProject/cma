@@ -1,0 +1,7 @@
+--- a/src/published_response_settlement/rules.rs
++++ b/src/published_response_settlement/rules.rs
+@@ -24,3 +24,3 @@
+     match evidence {
+-        Evidence::TurnStart(Some(origin)) => Followup::Read(origin),
++        Evidence::TurnStart(Some(_)) => Followup::None,
+         Evidence::Source(Some((true, command))) => Followup::Settle(command),

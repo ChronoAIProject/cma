@@ -1,47 +1,59 @@
-use super::*;
+//! Find the command that started a published turn within the caller's transaction.
 
-/// The start row selects a candidate. The normal reconciler proves its dispatch,
-/// delivery and terminal from this same ownership-fenced publication transaction.
-pub(in crate::store) async fn settle_published_response(
-    store: &MongoSandboxStore,
-    previous: &layer2_core::sandbox::Agent,
-    turn: u64,
-    publication: &ConversationReceipt,
+use layer2_core::ids::AgentCommandId;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
+
+pub mod rules;
+
+use rules::{followup, Evidence, Followup};
+
+// formal: core — Read the start row first and only then read its originating command for the same Agent. | published_response_settlement::rules::followup
+pub async fn read_candidate<E: From<mongodb::error::Error>>(
+    logs: &Collection<Document>,
+    commands: &Collection<Document>,
+    agent: &str,
+    start_id: &str,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    use crate::store::agent_log::{log_id, read_entry};
-    let Some(start) = store
-        .agent_log
-        .find_one(doc! {"_id": log_id(&previous.id, turn)})
-        .session(&mut *session)
+    origin: impl FnOnce(&Document) -> Result<Option<AgentCommandId>, E>,
+) -> Result<Option<Document>, E> {
+    read_with(
+        session,
+        async |session| {
+            logs.find_one(doc! {"_id": start_id})
+                .session(session)
+                .await
+                .map_err(E::from)
+        },
+        origin,
+        async |session, id| {
+            commands
+                .find_one(doc! {"_id": id.as_str(), "agent_id": agent})
+                .session(session)
+                .await
+                .map_err(E::from)
+        },
+    )
+    .await
+}
+
+// formal: core — Drive the same start-before-source order through a recording or Mongo port. | published_response_settlement::rules::followup
+pub async fn read_with<P, E>(
+    port: &mut P,
+    read_start: impl AsyncFnOnce(&mut P) -> Result<Option<Document>, E>,
+    decode: impl FnOnce(&Document) -> Result<Option<AgentCommandId>, E>,
+    read_source: impl AsyncFnOnce(&mut P, AgentCommandId) -> Result<Option<Document>, E>,
+) -> Result<Option<Document>, E> {
+    let origin = read_start(port)
         .await?
-    else {
-        return Ok(());
+        .as_ref()
+        .map(decode)
+        .transpose()?
+        .flatten();
+    let Followup::Read(id) = followup::<_, ()>(Evidence::TurnStart(origin)) else {
+        return Ok(None);
     };
-    let Some(id) = read_entry(&start)
-        .map_err(domain_error)?
-        .originating_command()
-    else {
-        return Ok(());
-    };
-    let Some(document) = store
-        .agent_commands
-        .find_one(doc! {"_id": id.as_str(), "agent_id": previous.id.as_str()})
-        .session(&mut *session)
-        .await?
-    else {
-        return Ok(());
-    };
-    let command = records::read(&document)?;
-    if command.is_published_response(previous, turn) {
-        Box::pin(reconcile_record(
-            store,
-            document,
-            command,
-            Some(publication),
-            session,
-        ))
-        .await?;
-    }
-    Ok(())
+    read_source(port, id).await
 }

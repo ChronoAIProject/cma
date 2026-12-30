@@ -1,0 +1,7 @@
+--- a/src/published_response_settlement/rules_spec.rs
++++ b/src/published_response_settlement/rules_spec.rs
+@@ -6,3 +6,3 @@
+             Followup::None => match evidence {
+-                Evidence::TurnStart(origin) => origin.is_none(),
++                Evidence::TurnStart(_) => true,
+                 Evidence::Source(source) => source.is_none() || !source.unwrap().0,
