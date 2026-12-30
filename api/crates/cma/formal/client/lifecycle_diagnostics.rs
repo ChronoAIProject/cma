@@ -55,7 +55,9 @@ fn check_labels() {
 fn check_identity(bytes: &[u8]) {
     let valid = rules::is_agent_id(bytes);
     assert(valid ==> bytes@.len() == 32);
-    let bad = rules::is_agent_id(&[b'G'; 32]);
+    let uppercase: [u8; 32] = [b'G'; 32];
+    let bad = rules::is_agent_id(&uppercase);
+    assert(uppercase@[0] == b'G');
     assert(!bad);
     let short = rules::is_agent_id(&[b'0'; 31]);
     assert(!short);
