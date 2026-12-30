@@ -1945,3 +1945,24 @@ fn output_evidence_requires_exact_seek_fields_and_source() {
     assert!(Evidence::read(&head, "output_change", "3:0", wrong_type).is_err());
     assert!(output_seek_matches(u64::MAX, 1, None, Some(1), 7, 7));
 }
+
+#[test]
+fn output_change_uses_existing_item_and_bounded_ordinal() {
+    use cma_core_store::agent_log_reader_rules::output_change_ordinal_matches;
+
+    assert!(output_change_ordinal_matches(3, 1, 8, 3, 1, 2, 2));
+    assert!(output_change_ordinal_matches(6, 1, 8, 3, 1, 2, 2));
+    assert!(!output_change_ordinal_matches(2, 1, 8, 3, 1, 2, 2));
+    assert!(!output_change_ordinal_matches(7, 1, 8, 3, 1, 2, 2));
+    assert!(!output_change_ordinal_matches(6, 1, 6, 3, 1, 2, 2));
+    assert!(!output_change_ordinal_matches(6, 2, 8, 3, 1, 2, 2));
+    assert!(output_change_ordinal_matches(
+        u64::MAX - 1,
+        0,
+        u64::MAX,
+        u64::MAX - 1,
+        u64::MAX,
+        u64::MAX,
+        1
+    ));
+}

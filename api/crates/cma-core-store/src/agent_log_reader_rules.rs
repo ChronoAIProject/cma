@@ -1620,3 +1620,18 @@ pub fn output_seek_matches(
     };
     source <= through && stored_turn == expected_turn && stored_ordinal == expected_ordinal
 }
+
+/// An output change occupies an original turn position and an existing result item.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_change_ordinal_bound(ordinal, item, span, prior_items, prior_finishes, prior_deltas, next_items, r)))]
+pub fn output_change_ordinal_matches(
+    ordinal: u64,
+    item: u64,
+    span: u64,
+    prior_items: u64,
+    prior_finishes: u64,
+    prior_deltas: u64,
+    next_items: u64,
+) -> bool {
+    let last = prior_items as u128 + prior_finishes as u128 + prior_deltas as u128;
+    ordinal < span && ordinal >= prior_items && ordinal as u128 <= last && item < next_items
+}

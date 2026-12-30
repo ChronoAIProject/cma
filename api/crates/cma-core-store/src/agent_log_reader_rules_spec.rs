@@ -696,4 +696,11 @@ pub open spec fn output_evidence_seek(turn: u64, ordinal: u64, stored_turn: Opti
     result == (source <= through && turn_key && ordinal_key)
 }
 
+pub open spec fn output_change_ordinal_bound(ordinal: u64, item: u64, span: u64,
+    prior_items: u64, prior_finishes: u64, prior_deltas: u64, next_items: u64, result: bool) -> bool {
+    let slots = prior_finishes as int + prior_deltas as int;
+    let within_budget = 0 <= ordinal as int - prior_items as int <= slots;
+    result == (within_budget && ordinal < span && item < next_items)
+}
+
 }

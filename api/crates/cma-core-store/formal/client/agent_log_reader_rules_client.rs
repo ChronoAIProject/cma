@@ -1100,4 +1100,16 @@ pub fn check_output_evidence_seek(turn: u64, ordinal: u64, stored_turn: i64, sto
     assert((fits ==> source <= through && stored_turn as int == turn as int && stored_ordinal as int == ordinal as int) && exact && later_head && !wrong && !missing && !future && unrepresentable); // checks output_evidence_seek with agent_log_reader_rules_client::check_output_evidence_seek in agent_log_strand_c::output_evidence_requires_exact_seek_fields_and_source
 }
 
+pub fn check_output_change_ordinal_bound(ordinal: u64, item: u64, span: u64,
+    prior_items: u64, prior_finishes: u64, prior_deltas: u64, next_items: u64) {
+    let fits = output_change_ordinal_matches(ordinal,item,span,prior_items,prior_finishes,prior_deltas,next_items);
+    let first = output_change_ordinal_matches(3,1,8,3,1,2,2);
+    let last = output_change_ordinal_matches(6,1,8,3,1,2,2);
+    let too_early = output_change_ordinal_matches(2,1,8,3,1,2,2);
+    let too_late = output_change_ordinal_matches(7,1,8,3,1,2,2);
+    let outside_source = output_change_ordinal_matches(6,1,6,3,1,2,2);
+    let missing_item = output_change_ordinal_matches(6,2,8,3,1,2,2);
+    assert((fits ==> prior_items <= ordinal < span && ordinal as int <= prior_items as int + prior_finishes as int + prior_deltas as int && item < next_items) && first && last && !too_early && !too_late && !outside_source && !missing_item); // checks output_change_ordinal_bound with agent_log_reader_rules_client::check_output_change_ordinal_bound in agent_log_strand_c::output_change_uses_existing_item_and_bounded_ordinal
+}
+
 }

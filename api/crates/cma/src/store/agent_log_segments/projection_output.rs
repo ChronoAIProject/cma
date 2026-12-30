@@ -5,7 +5,10 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind,
 };
 
-use cma_core_store::agent_log_storage::publication_output::{self, tool_valid};
+use cma_core_store::{
+    agent_log_reader_rules::output_change_ordinal_matches,
+    agent_log_storage::publication_output::{self, tool_valid},
+};
 
 pub(in crate::store::agent_log_segments) use cma_core_store::agent_log_storage::publication_output::tool_key;
 
@@ -24,10 +27,15 @@ fn change_valid(change: &AgentOutputChange) -> bool {
         || c.source_sequence <= c.turn_sequence
         || c.before.validate(c.source_sequence - 1).is_err()
         || c.after.validate(c.source_sequence).is_err()
-        || c.ordinal >= c.source_sequence - c.turn_sequence
-        || c.ordinal < c.before.items
-        || c.ordinal > c.before.items + c.before.tool_finishes + c.before.text.deltas
-        || c.item_ordinal >= c.after.items
+        || !output_change_ordinal_matches(
+            c.ordinal,
+            c.item_ordinal,
+            c.source_sequence - c.turn_sequence,
+            c.before.items,
+            c.before.tool_finishes,
+            c.before.text.deltas,
+            c.after.items,
+        )
     {
         return false;
     }
