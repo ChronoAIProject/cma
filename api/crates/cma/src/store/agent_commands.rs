@@ -18,6 +18,7 @@ pub(super) mod command_review;
 mod control_resources;
 mod indexes;
 mod interrupting_message;
+#[path = "../../../cma-core-store/src/command_lane.rs"]
 pub(in crate::store) mod lane_records;
 mod pickup;
 pub(in crate::store) mod queued_cancellation;
