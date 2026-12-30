@@ -556,6 +556,16 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         .await
         .unwrap()
         .is_none());
+    // A new owner epoch must prove the exact binding before any challenge.
+    let mut successor = claim.clone();
+    successor.owner_epoch += 1;
+    reads.lock().unwrap().clear();
+    assert!(scope
+        .confirm_committed_receiver(&successor, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(*reads.lock().unwrap(), ["find"]);
     db.drop().await.unwrap();
 }
 
