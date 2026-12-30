@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2369,3 +2369,3 @@
+     }
+-    if completed == resolved && completed == declared {
++    if completed == resolved {
+         PinnedAgentRosterStep::Complete

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1271,3 +1271,3 @@
+         PinnedAgentRosterStep::Build(index) => pending && index as usize == completed,
+-        PinnedAgentRosterStep::Complete => finished,
++        PinnedAgentRosterStep::Complete => completed == resolved,
+         PinnedAgentRosterStep::Refuse => !pending && !finished,

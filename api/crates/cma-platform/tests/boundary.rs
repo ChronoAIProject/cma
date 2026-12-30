@@ -1660,3 +1660,63 @@ fn owned_initial_agent_content_keeps_skill_order_and_every_field() {
         assert!(!agent_profile_content_matches(view(&skills), changed));
     }
 }
+
+#[test]
+fn pinned_agent_roster_uses_original_slots_and_stops_at_the_first_refusal() {
+    use cma_platform::profiles::{pinned_agents::admissions, AgentProfileRevision};
+    use cma_platform::rules::{pinned_agent_roster_step, PinnedAgentRosterStep::*};
+    use cma_types::AgentProfileId;
+
+    fn revision(id: &str) -> AgentProfileRevision {
+        AgentProfileRevision {
+            profile_id: AgentProfileId::new(id),
+            revision: 1,
+            digest: "fixture".into(),
+            published_at: "2026-01-01T00:00:00Z".into(),
+            content: cma_platform::profiles::AgentProfileContent {
+                isolated_agent: false,
+                model: None,
+                thinking_effort: cma_platform::profiles::ThinkingEffort::Low,
+                permission_level: cma_platform::profiles::PermissionLevel::Guarded,
+                skills: Vec::new(),
+                system_prompt: String::new(),
+            },
+        }
+    }
+
+    assert_eq!(
+        pinned_agent_roster_step(65_535, 65_536, 65_536),
+        Build(65_535)
+    );
+    assert_eq!(pinned_agent_roster_step(65_536, 65_537, 65_537), Refuse);
+    assert_eq!(pinned_agent_roster_step(65_536, 65_536, 65_536), Complete);
+    let rows = [revision("one"), revision("two"), revision("three")];
+    let roster = Some((rows.as_slice(), &()));
+    let built = admissions(3, roster, |slot, row, _| {
+        Some((slot, row.profile_id.as_str().to_owned()))
+    });
+    assert_eq!(
+        built,
+        Some(vec![
+            (0, "one".into()),
+            (1, "two".into()),
+            (2, "three".into())
+        ])
+    );
+    assert_eq!(admissions(4, roster, |slot, _, _| Some(slot)), None);
+    let mut seen = Vec::new();
+    let result = admissions(3, roster, |slot, row, _| {
+        seen.push((slot, row.profile_id.as_str().to_owned()));
+        (slot == 0).then_some(())
+    });
+    assert_eq!(result, None);
+    assert_eq!(seen, [(0, "one".into()), (1, "two".into())]);
+    assert_eq!(
+        admissions::<(), ()>(0, None, |_, _, _| panic!("empty roster has no admission")),
+        Some(vec![])
+    );
+    assert_eq!(
+        admissions::<(), ()>(1, None, |_, _, _| panic!("missing roster has no admission")),
+        None
+    );
+}

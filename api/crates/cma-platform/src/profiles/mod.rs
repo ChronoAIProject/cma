@@ -32,6 +32,7 @@ mod owned_creation;
 pub mod owned_initial_read;
 pub mod page_reads;
 pub mod pin_admission;
+pub mod pinned_agents;
 mod public_values;
 pub mod publication_write;
 pub mod references;

@@ -1262,4 +1262,16 @@ pub open spec fn agent_profile_content_match_rule(
     matches == (settings && ordered_skills && expected.prompt@ == observed.prompt@)
 }
 
+pub open spec fn pinned_agent_roster_step_rule(
+    completed: usize, declared: usize, resolved: usize, result: PinnedAgentRosterStep,
+) -> bool {
+    let pending = completed < resolved && completed <= u16::MAX as usize;
+    let finished = completed == resolved && completed == declared;
+    match result {
+        PinnedAgentRosterStep::Build(index) => pending && index as usize == completed,
+        PinnedAgentRosterStep::Complete => finished,
+        PinnedAgentRosterStep::Refuse => !pending && !finished,
+    }
+}
+
 }

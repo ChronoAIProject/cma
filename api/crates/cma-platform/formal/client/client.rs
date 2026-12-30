@@ -2087,4 +2087,16 @@ pub fn check_agent_profile_content_match(expected: &str, observed: &str) {
     assert(!refused);
 }
 
+pub fn check_pinned_agent_roster_step(completed: usize, declared: usize, resolved: usize) {
+    let step = pinned_agent_roster_step(completed, declared, resolved);
+    assert((step is Complete) == (completed == resolved && completed == declared)); // checks pinned_agent_roster_step_rule with check_pinned_agent_roster_step in pinned_agent_roster_uses_original_slots_and_stops_at_the_first_refusal
+    if let PinnedAgentRosterStep::Build(index) = step {
+        assert(index as usize == completed);
+    }
+    let last = pinned_agent_roster_step(65_535, 65_536, 65_536);
+    assert(matches!(last, PinnedAgentRosterStep::Build(65_535)));
+    let missing = pinned_agent_roster_step(1, 2, 1);
+    assert(missing is Refuse);
+}
+
 }

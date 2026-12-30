@@ -2348,3 +2348,28 @@ pub fn agent_profile_content_matches(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PinnedAgentRosterStep {
+    Build(u16),
+    Complete,
+    Refuse,
+}
+
+/// Build exactly the next representable slot and finish only at the declared length.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pinned_agent_roster_step_rule(completed, declared, resolved, result)))]
+pub fn pinned_agent_roster_step(
+    completed: usize,
+    declared: usize,
+    resolved: usize,
+) -> PinnedAgentRosterStep {
+    if completed < resolved && completed <= u16::MAX as usize {
+        return PinnedAgentRosterStep::Build(completed as u16);
+    }
+    if completed == resolved && completed == declared {
+        PinnedAgentRosterStep::Complete
+    } else {
+        PinnedAgentRosterStep::Refuse
+    }
+}
