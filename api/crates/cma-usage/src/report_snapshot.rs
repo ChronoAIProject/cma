@@ -93,7 +93,7 @@ pub const VIEW_KIND: &str = "retained_view_v1";
 pub fn report_snapshot_kind(kind: Option<Option<&str>>) -> SnapshotKind {
     match kind {
         None => SnapshotKind::Ordinary,
-        Some(Some(kind)) if kind == VIEW_KIND => SnapshotKind::Retained,
+        Some(kind) if retained_text_matches(kind, VIEW_KIND) => SnapshotKind::Retained,
         _ => SnapshotKind::Foreign,
     }
 }

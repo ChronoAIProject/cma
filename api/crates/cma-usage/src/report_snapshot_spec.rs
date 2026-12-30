@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn report_snapshot_error_rule(error: SnapshotError, result: MetricsError) -> bool {
@@ -34,7 +36,7 @@ pub open spec fn retained_lifetime_rule(
 pub open spec fn report_snapshot_kind_rule(
     kind: Option<Option<&str>>, result: SnapshotKind,
 ) -> bool {
-    let retained = kind matches Some(Some(text)) && text@ == VIEW_KIND@;
+    let retained = kind matches Some(Some(text)) && text.spec_bytes() == VIEW_KIND.spec_bytes();
     match result {
         SnapshotKind::Ordinary => kind.is_none(),
         SnapshotKind::Retained => retained,
@@ -43,14 +45,17 @@ pub open spec fn report_snapshot_kind_rule(
 }
 
 pub open spec fn report_snapshot_state_rule(state: Option<&str>, result: ReadyState) -> bool {
-    let ready = state matches Some(text) && text@ == "ready"@;
-    let view_ready = state matches Some(text) && text@ == "view_ready"@;
-    &&& (result is Ready) <==> ready
-    &&& (result is ViewReady) <==> view_ready
+    let ordinary = state matches Some(text) && text.spec_bytes() == "ready".spec_bytes();
+    let retained = state matches Some(text) && text.spec_bytes() == "view_ready".spec_bytes();
+    match result {
+        ReadyState::Ready => ordinary,
+        ReadyState::ViewReady => retained && !ordinary,
+        ReadyState::Other => !ordinary && !retained,
+    }
 }
 
 pub open spec fn report_snapshot_retired_rule(state: Option<&str>, result: bool) -> bool {
-    result <==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
+    result <==> (state matches Some(text) && (text.spec_bytes() == "retired".spec_bytes() || text.spec_bytes() == "view_retired".spec_bytes()))
 }
 
 pub open spec fn report_snapshot_deadline_rule(

@@ -1,7 +1,7 @@
 --- a/src/report_snapshot_spec.rs
 +++ b/src/report_snapshot_spec.rs
-@@ -52,3 +52,3 @@
+@@ -57,3 +57,3 @@
  pub open spec fn report_snapshot_retired_rule(state: Option<&str>, result: bool) -> bool {
--    result <==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
-+    result ==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
+-    result <==> (state matches Some(text) && (text.spec_bytes() == "retired".spec_bytes() || text.spec_bytes() == "view_retired".spec_bytes()))
++    result ==> (state matches Some(text) && (text.spec_bytes() == "retired".spec_bytes() || text.spec_bytes() == "view_retired".spec_bytes()))
  }

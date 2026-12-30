@@ -39,6 +39,7 @@ fn check_report_snapshot_kind() {
 }
 
 fn check_report_snapshot_state() {
+    proof { reveal_strlit("ready"); reveal_strlit("view_ready"); }
     let view = report_snapshot_state(Some("view_ready"));
     assert(view is ViewReady); // checks report_snapshot_state_rule as report_snapshot_state with check_report_snapshot_state in report_snapshot::snapshot_fields_distinguish_missing_and_malformed_bson
     let ordinary = report_snapshot_state(Some("ready"));
