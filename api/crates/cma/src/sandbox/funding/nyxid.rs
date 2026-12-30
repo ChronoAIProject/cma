@@ -43,13 +43,24 @@ impl NyxIdFundingProvider {
             tokens,
         }))
     }
+    fn funding_token_error(error: ProducerTokenError) -> FundingError {
+        match error {
+            ProducerTokenError::Retryable(detail) => FundingError::Retryable(detail),
+            ProducerTokenError::Invalid(detail) => FundingError::Invalid(detail),
+        }
+    }
+
     async fn send(
         &self,
         method: reqwest::Method,
         path: &[&str],
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, FundingError> {
-        let credential = self.tokens.token().await.map_err(funding_token_error)?;
+        let credential = self
+            .tokens
+            .token()
+            .await
+            .map_err(Self::funding_token_error)?;
         let mut url = self.config.base_url.clone();
         url.path_segments_mut()
             .map_err(|_| FundingError::Invalid("producer URL is invalid".into()))?
@@ -91,7 +102,7 @@ impl NyxIdFundingProvider {
                 .tokens
                 .rejected(&credential)
                 .await
-                .map_err(funding_token_error)?
+                .map_err(Self::funding_token_error)?
             {
                 drop(response);
                 response = retry
@@ -285,10 +296,3 @@ impl FundingProvider for NyxIdFundingProvider {
 
 #[cfg(test)]
 mod token_tests;
-
-fn funding_token_error(error: ProducerTokenError) -> FundingError {
-    match error {
-        ProducerTokenError::Retryable(detail) => FundingError::Retryable(detail),
-        ProducerTokenError::Invalid(detail) => FundingError::Invalid(detail),
-    }
-}
