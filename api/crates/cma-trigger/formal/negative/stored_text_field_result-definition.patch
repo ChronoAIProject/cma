@@ -1,9 +1,7 @@
 --- a/src/launch_store_document_rules_spec.rs
 +++ b/src/launch_store_document_rules_spec.rs
-@@ -7,5 +7,5 @@
- pub open spec fn stored_text_field_result(observed: Option<&str>, expected: &str, accepted: bool) -> bool {
+@@ -8,3 +8,3 @@
      &&& accepted ==> observed is Some
 -    &&& observed is Some ==> accepted == (observed->0@ == expected@)
 +    &&& accepted ==> observed->0@ == expected@
  }
- 

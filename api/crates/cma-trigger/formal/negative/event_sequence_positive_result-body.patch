@@ -1,9 +1,7 @@
 --- a/src/launch_store_document_rules.rs
 +++ b/src/launch_store_document_rules.rs
-@@ -9,5 +9,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_sequence_positive_result(sequence, r)))]
+@@ -10,3 +10,3 @@
  pub fn event_sequence_positive(sequence: u64) -> bool {
 -    sequence != 0
 +    sequence > 1
  }
- 

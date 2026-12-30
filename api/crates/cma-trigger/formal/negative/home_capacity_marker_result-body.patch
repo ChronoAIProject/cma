@@ -1,10 +1,8 @@
 --- a/src/launch_store_document_rules.rs
 +++ b/src/launch_store_document_rules.rs
-@@ -37,5 +37,6 @@
-         StoredHomeCapacity::Missing => Some(false),
+@@ -38,3 +38,4 @@
          StoredHomeCapacity::Flag(true) => Some(true),
 -        StoredHomeCapacity::Flag(false) | StoredHomeCapacity::InvalidType => None,
 +        StoredHomeCapacity::Flag(false) => Some(false),
 +        StoredHomeCapacity::InvalidType => None,
      }
- }

@@ -1,9 +1,7 @@
 --- a/src/launch_store_document_rules_spec.rs
 +++ b/src/launch_store_document_rules_spec.rs
-@@ -12,5 +12,5 @@
- pub open spec fn stored_integer_field_result(observed: Option<i64>, expected: i64, accepted: bool) -> bool {
+@@ -13,3 +13,3 @@
      &&& accepted ==> observed is Some
 -    &&& observed is Some ==> accepted == (observed->0 == expected)
 +    &&& accepted ==> observed->0 == expected
  }
- 
