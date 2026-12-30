@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/coordinator_slot_spec.rs
 +++ b/src/agent_ownership/coordinator_slot_spec.rs
-@@ -6 +6,2 @@
+@@ -6,1 +6,2 @@
 -    owns <==> retained == Some(requested)
 +    &&& (retained == Some(requested) ==> owns)
 +    &&& (owns ==> retained == Some(requested) || (retained == Some(7) && requested == 8))

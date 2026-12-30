@@ -9,8 +9,8 @@ pub open spec fn validity_heartbeat_mark_result<Deadline>(
 ) -> bool {
     &&& (!(original is Live) ==> next == original)
     &&& (original matches Validity::Live { until, .. } ==>
-        next matches Validity::Live { until: retained, heartbeat_mark: Some(mark) }
-            && retained == until && heartbeat_mark_identity(mark) == (episode, until))
+        (next matches Validity::Live { until: retained, heartbeat_mark: Some(mark) }
+            && retained == until && heartbeat_mark_identity(mark) == (episode, until)))
 }
 
 pub open spec fn validity_retry_expiry_result<Deadline>(
@@ -19,7 +19,7 @@ pub open spec fn validity_retry_expiry_result<Deadline>(
 ) -> bool {
     &&& (result is Some <==> (original matches Validity::Expired { mark: Some(mark), .. }
         && heartbeat_mark_identity(mark).0 == generation && delta == 0))
-    &&& (result is Some ==> original matches Validity::Expired { mark, .. } && result == mark)
+    &&& (result is Some ==> (original matches Validity::Expired { mark, .. } && result == mark))
 }
 
 }

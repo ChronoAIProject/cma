@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/provenance_spec.rs
 +++ b/src/agent_ownership/provenance_spec.rs
-@@ -20 +20,3 @@
+@@ -20,1 +20,3 @@
 -    &&& (result is Some <==> (original matches Validity::Expired { mark: Some(mark), .. }
 +    &&& ((original matches Validity::Expired { mark: Some(mark), .. }
 +        && heartbeat_mark_identity(mark).0 == generation && delta == 0) ==> result is Some)

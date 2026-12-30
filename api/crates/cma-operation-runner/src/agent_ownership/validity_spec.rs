@@ -20,12 +20,12 @@ pub open spec fn validity_signal_result<Deadline>(
     };
     &&& authority_signal_result(evidence, signal, action)
     &&& (action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
-        next matches Validity::Expired { previous_until, mark }
-            && (previous_until, mark) == (until, heartbeat_mark))
+        (next matches Validity::Expired { previous_until, mark }
+            && (previous_until, mark) == (until, heartbeat_mark)))
     &&& (action matches AuthoritySignalAction::Revoke(reason) ==> next == Validity::Revoked(reason))
     &&& (action matches AuthoritySignalAction::CancelReceiver { until, reason } ==>
-        next matches Validity::ReceiverCancelled { previous_until, source }
-            && (previous_until, source) == (until, reason))
+        (next matches Validity::ReceiverCancelled { previous_until, source }
+            && (previous_until, source) == (until, reason)))
     &&& ((action is Keep || action is AlreadyCancelled) ==> next == original)
 }
 

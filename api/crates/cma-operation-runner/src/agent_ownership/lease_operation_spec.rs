@@ -30,7 +30,7 @@ pub open spec fn lease_write_receipt_result<Lease, Sample>(
     &&& (result is Acquired <==> success && kind is Acquisition)
     &&& (result matches LeaseWriteReceipt::Acquired { sample, lease } ==>
         kind == LeaseWriteKind::Acquisition(sample) && observed == Some(Ok(lease)))
-    &&& (result is Renewed <==> kind is Renewal && observed matches Some(Ok(Some(_))))
+    &&& (result is Renewed <==> kind is Renewal && (observed matches Some(Ok(Some(_)))))
     &&& (result matches LeaseWriteReceipt::Renewed(lease) ==> observed == Some(Ok(Some(lease))))
     &&& (result is RenewalNotAdmitted <==> kind is Renewal && observed == Some(Ok(None)))
     &&& (result is NotIssued <==> kind is Acquisition && refused)

@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/coordinator_slot.rs
 +++ b/src/agent_ownership/coordinator_slot.rs
-@@ -39 +39 @@
+@@ -39,1 +39,1 @@
 -        Some(address) => address == requested,
 +        Some(address) => address != requested,

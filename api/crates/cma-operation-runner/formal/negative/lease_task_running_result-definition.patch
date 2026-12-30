@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/lease_operation_spec.rs
 +++ b/src/agent_ownership/lease_operation_spec.rs
-@@ -15 +15,2 @@
+@@ -15,1 +15,2 @@
 -    !running <==> result_present || task_finished == Some(true)
 +    &&& (result_present ==> !running)
 +    &&& ((!result_present && task_finished != Some(true)) ==> running)

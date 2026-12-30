@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -22 +22 @@
+@@ -22,1 +22,1 @@
 -    &&& (action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
 +    &&& (action matches AuthoritySignalAction::Expire { until, heartbeat_mark } && !(signal is Revoke) ==>

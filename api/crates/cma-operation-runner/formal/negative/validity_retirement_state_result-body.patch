@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/validity.rs
 +++ b/src/agent_ownership/validity.rs
-@@ -118 +118 @@
+@@ -118,1 +118,1 @@
 -            Self::Expired { .. } => AuthorityRetirementState::Expired,
 +            Self::Expired { .. } => AuthorityRetirementState::Live,

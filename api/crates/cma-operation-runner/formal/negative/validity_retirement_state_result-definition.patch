@@ -1,8 +1,8 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -35 +35 @@
+@@ -35,1 +35,1 @@
 -    &&& (tag is Live <==> value is Live)
 +    &&& (tag is Live <==> value is Live || (value is Expired && !(tag is Expired)))
-@@ -37 +37 @@
+@@ -37,1 +37,1 @@
 -    &&& (tag is Expired <==> value is Expired)
 +    &&& (tag is Expired ==> value is Expired)

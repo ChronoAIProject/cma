@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -48 +48 @@
+@@ -48,1 +48,1 @@
 -    &&& (value matches Validity::Live { until, .. } ==> result == Some(until))
 +
