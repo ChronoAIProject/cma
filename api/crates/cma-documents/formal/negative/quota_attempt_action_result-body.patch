@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -219,3 +219,3 @@
+     match error {
+-        QuotaAttemptError::BodyDomain(error) => QuotaAttemptAction::AbortAndReturn(error),
++        QuotaAttemptError::BodyDomain(error) => QuotaAttemptAction::Return(error),
+         QuotaAttemptError::BodyDriver { retryable } => {
