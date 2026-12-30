@@ -69,14 +69,22 @@ fn immutable_revision_preserves_typed_decoder_precedence_and_kind_errors() {
         Err(ProfileStoreError::Corrupt("decoder refused record".into()))
     );
 
-    let workspace = doc! { "record": {
+    let mut workspace = doc! { "profile_id": "wsp_a", "revision": 7_i64, "record": {
         "profile_id": "wsp_a", "revision": 7_i32,
         "content": {
             "location": { "type": "directory", "name": "source" }, "name": "source",
             "setup_commands": [], "agent_profiles": [],
         },
-        "digest": "stale", "published_at": "2026-11-14T00:00:00Z",
+        "digest": "919fa1ec1d66f94d1e541af79e699388b55862b20338fde5bd509f7d01852014", "published_at": "2026-11-14T00:00:00Z",
     } };
+    let admitted = read_workspace_revision(&workspace, decode).unwrap();
+    assert_eq!(admitted.profile_id.as_str(), "wsp_a");
+    assert_eq!(admitted.revision, 7);
+    assert_eq!(
+        admitted.digest,
+        "919fa1ec1d66f94d1e541af79e699388b55862b20338fde5bd509f7d01852014"
+    );
+    workspace.remove("revision");
     assert_eq!(
         read_workspace_revision(&workspace, decode::<WorkspaceProfileRevision>),
         Err(ProfileStoreError::Corrupt(
@@ -84,7 +92,7 @@ fn immutable_revision_preserves_typed_decoder_precedence_and_kind_errors() {
         ))
     );
 
-    let sandbox = doc! { "record": {
+    let mut sandbox = doc! { "profile_id": "sbp_a", "revision": 7_i64, "record": {
         "profile_id": "sbp_a", "revision": 7_i32,
         "content": {
             "cpu_millis": 0_i64, "memory_mib": 0_i64, "nyxid_services": [],
@@ -93,8 +101,16 @@ fn immutable_revision_preserves_typed_decoder_precedence_and_kind_errors() {
             "workspace_profiles": [], "software_install_commands": [],
             "environment_variables": [],
         },
-        "digest": "stale", "published_at": "2026-11-14T00:00:00Z",
+        "digest": "2e3e2fa40be16b4314606ee73f91cc15e748b67033cb01df692f59dbf6e1a87b", "published_at": "2026-11-14T00:00:00Z",
     } };
+    let admitted = read_sandbox_revision(&sandbox, decode).unwrap();
+    assert_eq!(admitted.profile_id.as_str(), "sbp_a");
+    assert_eq!(admitted.revision, 7);
+    assert_eq!(
+        admitted.digest,
+        "2e3e2fa40be16b4314606ee73f91cc15e748b67033cb01df692f59dbf6e1a87b"
+    );
+    sandbox.remove("revision");
     assert_eq!(
         read_sandbox_revision(&sandbox, decode::<SandboxProfileRevision>),
         Err(ProfileStoreError::Corrupt(
