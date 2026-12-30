@@ -4391,3 +4391,6 @@ fn fenced_delete_request_boundary() {
         Err(Unavailable)
     );
 }
+
+#[path = "support/reclamation_boundary.rs"]
+mod reclamation_boundary;

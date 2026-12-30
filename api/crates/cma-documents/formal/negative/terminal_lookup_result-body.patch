@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -56,3 +56,3 @@
+ pub fn terminal_lookup(state: SourceState, active: bool) -> bool {
+-    matches!(state, SourceState::Published) && !active
++    matches!(state, SourceState::Published)
+ }

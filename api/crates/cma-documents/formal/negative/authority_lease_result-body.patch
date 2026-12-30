@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -47,3 +47,3 @@
+         (DecodedField::Value(holder), DecodedField::Value(until)) => {
+-            Ok(Some(LeaseFields { holder, until }))
++            Ok(Some(LeaseFields { holder, until: 0 }))
+         }
