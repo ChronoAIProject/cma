@@ -1,3 +1,6 @@
+use super::path_policy::{
+    deliverable_fallback, deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
+};
 use super::*;
 use crate::sandbox::agent_access::AgentAccessError;
 use crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator;
@@ -80,37 +83,33 @@ impl AnswerDeliverableService {
     ) -> Result<DeliverableDescription, DeliverableError> {
         use crate::sandbox::workspace::SANDBOX_HOME;
         let live = |path: String| DeliverableResource::LiveFile { path };
-        // Reject references to the current directory or Sandbox home before resolving a file.
-        if matches!(path, "" | "." | "./")
-            || path == SANDBOX_HOME
-            || path == SANDBOX_HOME.trim_end_matches('/')
-        {
-            return Err(DeliverableError::File(AgentFileError::Invalid));
-        }
-        if let Some(home_relative) = file_path_under_sandbox_home(path) {
-            return Box::pin(self.describe(access, agent, live(home_relative.to_owned()))).await;
-        }
-        let relative = path.strip_prefix("./").unwrap_or(path);
+        let root = SANDBOX_HOME.trim_end_matches('/');
+        let relative = match deliverable_path_route(path, SANDBOX_HOME, root) {
+            DeliverablePathRoute::RefuseRoot => {
+                return Err(DeliverableError::File(AgentFileError::Invalid));
+            }
+            DeliverablePathRoute::HomeRelative(offset) => {
+                return Box::pin(self.describe(access, agent, live(path[offset..].to_owned())))
+                    .await;
+            }
+            DeliverablePathRoute::Relative(offset) => &path[offset..],
+        };
         // Each candidate read can hold substantial verification state while pending.
         let first = Box::pin(self.describe(access, agent, live(relative.to_owned()))).await;
-        let Some(prefix) = file_path_under_sandbox_home(&worktree.path) else {
+        let Some(offset) = deliverable_home_offset(&worktree.path, SANDBOX_HOME) else {
             return first;
         };
-        match first {
+        let prefix = &worktree.path[offset..];
+        let not_found = matches!(
+            &first,
             Err(DeliverableError::File(AgentFileError::NotFound))
-                if !relative.is_empty() && !relative.starts_with(&format!("{prefix}/")) =>
-            {
-                Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
-            }
-            result => result,
+        );
+        if deliverable_fallback(relative, Some(prefix), not_found) {
+            Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
+        } else {
+            first
         }
     }
-}
-
-fn file_path_under_sandbox_home(path: &str) -> Option<&str> {
-    path.strip_prefix(crate::sandbox::workspace::SANDBOX_HOME)?;
-    // The file API reads from /home, which includes the Agent's cma directory.
-    path.strip_prefix("/home/")
 }
 
 fn authority_error(error: AgentAccessError) -> DeliverableError {
