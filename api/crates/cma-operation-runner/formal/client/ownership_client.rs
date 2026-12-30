@@ -340,7 +340,15 @@ pub fn check_authority_signal(observation: AuthorityObservation<u64, u64>, signa
     );
     assert(closed is Keep);
     let action = authority_signal_action(observation, signal);
+    let expired_owner = observation matches AuthorityObservation::Live { deadline_reached: true, .. };
+    let unexpired_owner = observation matches AuthorityObservation::Live { deadline_reached: false, .. };
+    assert(action is Expire <==> expired_owner);
+    assert(action is Revoke <==> unexpired_owner && signal is Revoke);
+    assert(action matches AuthoritySignalAction::Revoke(reason) ==> signal == AuthoritySignal::Revoke(reason));
+    assert(action is CancelReceiver <==> unexpired_owner && signal is CancelReceiver);
     assert(action is AlreadyCancelled <==> observation is ReceiverCancelled && signal is CancelReceiver);
+    assert(action is Keep <==> !expired_owner && !(observation is ReceiverCancelled && signal is CancelReceiver)
+        && (!unexpired_owner || signal is Observe));
     assert(action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
         observation matches AuthorityObservation::Live { until: previous, heartbeat_mark: mark, deadline_reached: true }
         && until == previous && heartbeat_mark == mark);
@@ -357,7 +365,9 @@ pub fn check_authority_retirement(state: AuthorityRetirementState, intent: u64) 
     let retained = authority_retirement(AuthorityRetirementState::RetryExpired, 9u64);
     assert(retained is Continue);
     let action = authority_retirement(state, intent);
+    assert(action is Continue <==> state is ReceiverCancelled || state is Retiring || state is RetryExpired || state is Unpublished);
     assert(action is Refuse <==> state is Expired || state is Revoked);
+    assert(action is Start <==> state is Live);
     assert(action matches AuthorityRetirement::Start(requested) ==> state is Live && requested == intent);
 }
 
