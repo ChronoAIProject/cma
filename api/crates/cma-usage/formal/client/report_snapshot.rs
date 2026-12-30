@@ -9,7 +9,7 @@ fn check_initial_lifetime(expires: u64, now: u64) {
     let expired = initial_lifetime(20, 19, RetirementDeadline::At(30), 30);
     let live = initial_lifetime(20, 19, RetirementDeadline::At(30), 29);
     assert(expired is Err && expired->Err_0 is Expired);
-    assert(live == Ok(())); // checks initial_lifetime_rule as report_snapshot_initial_lifetime with check_initial_lifetime in report_snapshot::report_snapshot_preserves_lifetime_precedence
+    assert(live is Ok); // checks initial_lifetime_rule as report_snapshot_initial_lifetime with check_initial_lifetime in report_snapshot::report_snapshot_preserves_lifetime_precedence
 }
 
 fn check_retained_lifetime(expires: u64, now: u64) {
@@ -20,7 +20,7 @@ fn check_retained_lifetime(expires: u64, now: u64) {
     let live = retained_lifetime(false, 20, 19, RetirementDeadline::At(20));
     assert(malformed is Err && malformed->Err_0 is Unavailable);
     assert(inclusive is Err && inclusive->Err_0 is Expired);
-    assert(live == Ok(()));
+    assert(live is Ok);
 }
 
 fn check_ready_snapshot(expires: i64) {
