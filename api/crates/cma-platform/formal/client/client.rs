@@ -1605,9 +1605,9 @@ pub fn check_retirement_readback(retired_profile_exists: bool, not_found: u8) {
     let gone = confirm_retirement_readback(false, 71u8);
     assert(gone == Err(71)); // checks retirement_readback_rule with check_retirement_readback in profile_retirement::owner_retirement_requires_a_single_match_or_existing_retired_row
     let retired = confirm_retirement_readback(true, 71u8);
-    assert(retired == Ok(()));
+    assert(retired is Ok);
     let result = confirm_retirement_readback(retired_profile_exists, not_found);
-    assert((result == Ok(())) == retired_profile_exists);
+    assert((result is Ok) == retired_profile_exists);
     assert(!retired_profile_exists ==> result == Err(not_found));
 }
 
