@@ -210,9 +210,9 @@ async fn retained_reuse_blocks_quiescence_on_the_callers_session() {
     use layer2_core::sandbox::{store::SandboxStoreError, SandboxLifecycleBlocker};
 
     let (client, name) = database("control_same_session_reuse").await;
-    let store = open(&client, &name).await;
-    let (current, _) = active_pause_fixture(&store, "same-session").await;
+    let current = sandbox("sbx_same_session");
     let db = client.database(&name);
+    db.create_collection("bridge_allocations").await.unwrap();
     let core = CoreStore::new(db.clone());
     let allocations = db.collection::<Document>("bridge_allocations");
     let mut session = client.start_session().await.unwrap();
@@ -221,6 +221,16 @@ async fn retained_reuse_blocks_quiescence_on_the_callers_session() {
         .insert_one(doc! {
             "_id": "retained-setup",
             "record": { "placement": { "target": { "sandbox_id": current.id.as_str() } } },
+            "channel_reuse": { "phase": "preparing" },
+        })
+        .session(&mut session)
+        .await
+        .unwrap();
+
+    allocations
+        .insert_one(doc! {
+            "_id": "foreign-setup",
+            "record": { "placement": { "target": { "sandbox_id": "sbx_foreign" } } },
             "channel_reuse": { "phase": "preparing" },
         })
         .session(&mut session)
