@@ -11,6 +11,7 @@ use cma_kit_mongo::transactions::{
 };
 use vstd::prelude::*;
 
+include!("backfill_client.rs");
 include!("driver_boundaries_client.rs");
 include!("index_inventory_client.rs");
 include!("migration_client.rs");

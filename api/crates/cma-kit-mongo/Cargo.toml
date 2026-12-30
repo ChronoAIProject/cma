@@ -219,6 +219,50 @@ check = "exports"
 text = "Bind a database and open consistent snapshots without a collection lock."
 items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded batches at one pinned snapshot timestamp and preserve opaque BSON resume keys."
+items = [
+    "snapshot_read",
+    "snapshot_read::Snapshot",
+    "snapshot_read::Snapshot::new",
+    "snapshot_read::Snapshot::page",
+    "snapshot_read::Snapshot::one",
+    "snapshot_read::Snapshot::find",
+    "snapshot_read::SnapshotReadError",
+    "snapshot_read::SnapshotReadError::Expired",
+    "snapshot_read::SnapshotReadError::Unavailable",
+    "snapshot_read::SnapshotReadError::InvalidReply",
+    "snapshot_read::snapshot_batch_valid",
+    "snapshot_read::snapshot_expired",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select a checkpoint action by revision and validate numeric progress and completion inputs."
+items = [
+    "checkpoints",
+    "checkpoints::CheckpointAction",
+    "checkpoints::CheckpointAction::Reuse",
+    "checkpoints::CheckpointAction::Advance",
+    "checkpoints::CheckpointAction::Conflict",
+    "checkpoints::checkpoint_action",
+    "checkpoints::checkpoint_counts_valid",
+    "checkpoints::checkpoint_complete",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Keep dependencies on service packages out of the shared MongoDB kit."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Keep references to service implementations out of the driver primitives."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Use MongoDB driver vocabulary and accept service names as caller-supplied data."
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep ownership of collections, record envelopes, lifecycle predicates, service diagnostics, and migration policy with their callers."

@@ -1,0 +1,5 @@
+--- a/src/snapshot_read.rs
++++ b/src/snapshot_read.rs
+@@ -128,1 +128,1 @@
+-    command_code == Some(286)
++    command_code == Some(285)

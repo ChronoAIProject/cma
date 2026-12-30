@@ -24,6 +24,8 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+#[path = "boundary/backfill.rs"]
+mod backfill;
 #[path = "boundary/migration_contract.rs"]
 mod migration_contract;
 #[path = "boundary/topology_query.rs"]
