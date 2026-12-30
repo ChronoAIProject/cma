@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::vector_rules::{
     activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
-use super::{invalid, SandboxStoreError, RUNTIME_ACTIVITY_MAX_ROWS};
+use super::{activity_ids_ordered, activity_row_count_allowed, invalid, SandboxStoreError};
 use crate::binding::validation::valid_sha256;
 use cma_types::SandboxId;
 
@@ -77,8 +77,10 @@ impl RuntimeActivityVector {
             return Err(invalid());
         }
         for rows in self.rows() {
-            if rows.len() > RUNTIME_ACTIVITY_MAX_ROWS
-                || rows.windows(2).any(|pair| pair[0].id >= pair[1].id)
+            if !activity_row_count_allowed(rows.len())
+                || rows
+                    .windows(2)
+                    .any(|pair| !activity_ids_ordered(pair[0].id.as_bytes(), pair[1].id.as_bytes()))
             {
                 return Err(invalid());
             }

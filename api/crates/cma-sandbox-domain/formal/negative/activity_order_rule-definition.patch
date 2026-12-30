@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/order_spec.rs
++++ b/src/store/runtime_activity/order_spec.rs
+@@ -14,3 +14,3 @@
+         && equal_prefix(left@, right@, i) && #[trigger] left@[i] < right@[i];
+-    result == (shorter || earlier)
++    result ==> (shorter || earlier)
+ }

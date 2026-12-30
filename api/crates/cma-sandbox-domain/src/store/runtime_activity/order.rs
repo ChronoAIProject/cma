@@ -1,0 +1,42 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("order_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RUNTIME_ACTIVITY_MAX_ROWS: usize = 512;
+
+/// The bound applies independently to each collection in the activity vector.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_count_rule(rows, result)))]
+pub fn activity_row_count_allowed(rows: usize) -> bool {
+    rows <= RUNTIME_ACTIVITY_MAX_ROWS
+}
+
+/// Compare the UTF-8 bytes in strict order. Equal IDs are duplicate rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_order_rule(left, right, result)))]
+pub fn activity_ids_ordered(left: &[u8], right: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.len(), index <= right.len(),
+            equal_prefix(left@, right@, index as int),
+        decreases left.len() - index,
+    ))]
+    while index < left.len() && index < right.len() {
+        if left[index] != right[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                first_difference(left@, right@, index as int);
+            }
+            return left[index] < right[index];
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|i: int| 0 <= i < left@.len() && i < right@.len()
+            implies #[trigger] left@[i] == right@[i] by {
+            assert(i < index);
+        }
+    }
+    left.len() < right.len()
+}

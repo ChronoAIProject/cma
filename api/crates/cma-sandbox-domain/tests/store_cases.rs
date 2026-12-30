@@ -1053,3 +1053,61 @@ fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
     );
     assert_eq!(state.lifecycle_retry_started_at(&id, "2026-01-01T00:00:07Z"), None);
 }
+
+#[test]
+fn activity_collections_limit_rows_and_require_strict_byte_order() {
+    use cma_sandbox_domain::store::runtime_activity::{
+        activity_ids_ordered, activity_row_count_allowed, RuntimeActivityRecord, RuntimeActivityVector,
+    };
+
+    assert!(activity_row_count_allowed(0));
+    assert!(activity_row_count_allowed(512));
+    assert!(!activity_row_count_allowed(513));
+    assert!(activity_ids_ordered(b"a", b"aa"));
+    assert!(!activity_ids_ordered(b"aa", b"a"));
+    assert!(!activity_ids_ordered(b"aa", b"aa"));
+    assert!(activity_ids_ordered("aé".as_bytes(), "a中".as_bytes()));
+    assert!(!activity_ids_ordered("a中".as_bytes(), "aé".as_bytes()));
+    assert!(activity_ids_ordered(b"abz", b"aca"));
+    assert!(!activity_ids_ordered(b"aca", b"abz"));
+
+    let sandbox = RuntimeActivityRecord {
+        id: "sandbox".into(),
+        metadata_sha256: "a".repeat(64),
+        revision: Some(1),
+        last_seq: Some(0),
+        counters: Default::default(),
+        active: false,
+    };
+    let rows: Vec<_> = (0..512)
+        .map(|n| RuntimeActivityRecord {
+            id: format!("row-{n:03}"),
+            ..sandbox.clone()
+        })
+        .collect();
+    let mut vector = RuntimeActivityVector {
+        sandbox_id: SandboxId("sandbox".into()),
+        sandbox,
+        workspaces: rows.clone(),
+        agents: vec![],
+        command_orders: vec![],
+        commands: rows,
+        log_heads: vec![],
+        log_tails: vec![],
+        desktop_leases: vec![],
+    };
+    assert_eq!(vector.validate(), Ok(()));
+    let invalid = Err(SandboxStoreError::InvalidTransaction(
+        "runtime activity coverage is incomplete or changed",
+    ));
+    vector.workspaces.swap(0, 1);
+    assert_eq!(vector.validate(), invalid);
+    vector.workspaces.swap(0, 1);
+    vector.commands[1].id = vector.commands[0].id.clone();
+    assert_eq!(vector.validate(), invalid);
+    vector.commands[1].id = "row-001".into();
+    let mut extra = vector.commands[0].clone();
+    extra.id = "row-512".into();
+    vector.commands.push(extra);
+    assert_eq!(vector.validate(), invalid);
+}

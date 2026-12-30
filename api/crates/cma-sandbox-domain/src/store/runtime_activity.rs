@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 use super::SandboxStoreError;
 use cma_types::SandboxId;
 
+mod order;
 mod proof;
 mod source;
 mod vector;
 mod vector_rules;
 mod window;
+pub use order::{activity_ids_ordered, activity_row_count_allowed, RUNTIME_ACTIVITY_MAX_ROWS};
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,
     valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
@@ -22,8 +24,6 @@ pub use window::{
     activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,
 };
-
-pub const RUNTIME_ACTIVITY_MAX_ROWS: usize = 512;
 
 /// An implementation contract, not a statement that a production source has
 /// been qualified. Admission must compare this entire context with configured
