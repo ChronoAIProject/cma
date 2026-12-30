@@ -61,4 +61,77 @@ pub fn check_request_write(method: &str) {
     assert(discarded is None && enqueue == Some(RequestWrite { sink: Some(7u8), details: true }) && record == Some(RequestWrite { sink: None, details: false }) && unknown == Some(RequestWrite { sink: Some(7u8), details: false })); // checks request_write_rule with request_activity_cases::check_request_write in request_activity::request_activity_writes_the_captured_record_to_only_one_destination
 }
 
+pub fn check_request_exclusion(path: &str, lookup: &str) {
+    let excluded = request_excluded(path, lookup);
+    let creation = request_excluded(lookup, lookup);
+    let health = request_excluded("/livez", "/lookup");
+    let readiness = request_excluded("/ready", "/lookup");
+    let readiness_alias = request_excluded("/readyz", "/lookup");
+    let deletion = request_excluded("/api/v1/account/deletion", "/lookup");
+    let adjacent = request_excluded("/api/v1/account/deletion/", "/lookup");
+    proof {
+        reveal_strlit("/livez");
+        reveal_strlit("/ready");
+        reveal_strlit("/readyz");
+        reveal_strlit("/lookup");
+        reveal_strlit("/api/v1/account/deletion");
+        reveal_strlit("/api/v1/account/deletion/");
+    }
+    let ghost expected = path@ == lookup@ || path@ == "/livez"@ || path@ == "/ready"@
+        || path@ == "/readyz"@ || path@ == "/api/v1/account/deletion"@;
+    assert(excluded == expected && creation && health && readiness && readiness_alias && deletion && !adjacent); // checks request_exclusion_rule with request_activity_cases::check_request_exclusion in request_activity::request_activity_excludes_only_exact_routes_and_typed_views
+}
+
+pub fn check_usage_view_probe(status: u16, marked: bool) {
+    let public = usage_view_probe("GET", Some("/api/v1/usage/metrics/view"), status, marked);
+    let admin = usage_view_probe("POST", Some("/api/v1/admin/usage/metrics/initial/view"), status, marked);
+    let public_post = usage_view_probe("POST", Some("/api/v1/usage/metrics/initial/view"), 501, true);
+    let admin_get = usage_view_probe("GET", Some("/api/v1/admin/usage/metrics/view"), 501, true);
+    let missing_mark = usage_view_probe("GET", Some("/api/v1/usage/metrics/view"), 501, false);
+    let wrong_status = usage_view_probe("GET", Some("/api/v1/usage/metrics/view"), 503, true);
+    let other_method = usage_view_probe("HEAD", Some("/api/v1/usage/metrics/view"), 501, true);
+    let wrong_view = usage_view_probe("POST", Some("/api/v1/admin/usage/metrics/view"), 501, true);
+    let unmatched = usage_view_probe("GET", None, 501, true);
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+        reveal_strlit("HEAD");
+        reveal_strlit("/api/v1/usage/metrics/view");
+        reveal_strlit("/api/v1/admin/usage/metrics/view");
+        reveal_strlit("/api/v1/usage/metrics/initial/view");
+        reveal_strlit("/api/v1/admin/usage/metrics/initial/view");
+    }
+    assert(public == (status == 501 && marked) && admin == (status == 501 && marked) && public_post && admin_get && !missing_mark && !wrong_status && !other_method && !wrong_view && !unmatched); // checks usage_view_probe_rule with request_activity_cases::check_usage_view_probe in request_activity::request_activity_excludes_only_exact_routes_and_typed_views
+}
+
+pub fn check_audit_target_prefix() {
+    let agent = audit_target_prefix("agents", "{id}");
+    let workspace = audit_target_prefix("workspaces", "{workspace_id}");
+    let wrong_kind = audit_target_prefix("sandboxes", "{agent_id}");
+    let wrong_collection = audit_target_prefix("archive", "{id}");
+    proof {
+        reveal_strlit("agents"); reveal_strlit("sandboxes"); reveal_strlit("workspaces"); reveal_strlit("archive");
+        reveal_strlit("{id}"); reveal_strlit("{workspace_id}"); reveal_strlit("{agent_id}");
+    }
+    let ghost agent_exact = match agent {
+        Some(prefix) => prefix@ == seq![b'a', b'g', b't', b'_'],
+        None => false,
+    };
+    let ghost workspace_exact = match workspace {
+        Some(prefix) => prefix@ == seq![b'w', b'k', b's', b'_'],
+        None => false,
+    };
+    assert(agent_exact && workspace_exact && wrong_kind is None && wrong_collection is None); // checks audit_target_prefix_rule with request_activity_cases::check_audit_target_prefix in request_activity::request_activity_attributes_the_first_valid_resource
+}
+
+pub fn check_audit_target_value(value: &[u8], prefix: &[u8; 4])
+    requires value.len() == 36,
+             forall |i: int| 0 <= i < 4 ==> #[trigger] value@[i] == prefix@[i],
+             forall |i: int| 4 <= i < value.len() ==> #[trigger] value@[i] == b'9',
+{
+    let exact = audit_target_value(value, prefix);
+    let short = audit_target_value(&[], prefix);
+    assert(exact && !short); // checks audit_target_value_rule with request_activity_cases::check_audit_target_value in request_activity::request_activity_attributes_the_first_valid_resource
+}
+
 }

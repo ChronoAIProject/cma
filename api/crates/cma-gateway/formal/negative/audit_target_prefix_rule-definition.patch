@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -72,3 +72,3 @@
+             || (workspace && prefix@ == seq![b'w', b'k', b's', b'_']),
+-        None => !(agent || sandbox || workspace),
++        None => true,
+     }

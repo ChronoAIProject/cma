@@ -45,4 +45,39 @@ pub open spec fn request_write_rule<T>(retained: bool, sink: Option<T>, method: 
     }
 }
 
+pub open spec fn request_exclusion_rule(route: &str, lookup: &str, result: bool) -> bool {
+    result == set!["/livez"@, "/ready"@, "/readyz"@, lookup@, "/api/v1/account/deletion"@].contains(route@)
+}
+
+pub open spec fn usage_view_probe_rule(method: &str, route: Option<&str>, status: u16, marked: bool, result: bool) -> bool {
+    let view = set![
+        ("GET"@, "/api/v1/admin/usage/metrics/view"@),
+        ("GET"@, "/api/v1/usage/metrics/view"@),
+        ("POST"@, "/api/v1/admin/usage/metrics/initial/view"@),
+        ("POST"@, "/api/v1/usage/metrics/initial/view"@),
+    ];
+    result == (status == 501 && marked && match route {
+        Some(route) => view.contains((method@, route@)),
+        None => false,
+    })
+}
+
+pub open spec fn audit_target_prefix_rule(parent: &str, parameter: &str, result: Option<[u8; 4]>) -> bool {
+    let agent = parent@ == "agents"@ && set!["{id}"@, "{agent_id}"@].contains(parameter@);
+    let sandbox = parent@ == "sandboxes"@ && set!["{id}"@, "{sandbox_id}"@].contains(parameter@);
+    let workspace = parent@ == "workspaces"@ && set!["{id}"@, "{workspace_id}"@].contains(parameter@);
+    match result {
+        Some(prefix) => (agent && prefix@ == seq![b'a', b'g', b't', b'_'])
+            || (sandbox && prefix@ == seq![b's', b'b', b'x', b'_'])
+            || (workspace && prefix@ == seq![b'w', b'k', b's', b'_']),
+        None => !(agent || sandbox || workspace),
+    }
+}
+
+pub open spec fn audit_target_value_rule(value: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+    result == (value.len() == 36
+        && super::provider_keys::key_prefix_at(value, 0, prefix)
+        && forall |i: int| 4 <= i < value.len() ==> super::retirement::digest_byte(#[trigger] value[i]))
+}
+
 }

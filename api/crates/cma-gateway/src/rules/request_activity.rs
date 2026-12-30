@@ -100,3 +100,70 @@ pub fn request_write<T>(retained: bool, sink: Option<T>, method: &str) -> Option
         || method == "DELETE";
     Some(RequestWrite { sink, details })
 }
+
+// Rule — Skip generic activity for health probes, the creation lookup and account deletion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_exclusion_rule(route, creation_lookup, result)))]
+pub fn request_excluded(route: &str, creation_lookup: &str) -> bool {
+    route == "/livez"
+        || route == "/ready"
+        || route == "/readyz"
+        || route == creation_lookup
+        || route == "/api/v1/account/deletion"
+}
+
+// Rule — Only a typed unavailable usage view at its exact route and method is suppressed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_view_probe_rule(method, route, status, marked, result)))]
+pub fn usage_view_probe(method: &str, route: Option<&str>, status: u16, marked: bool) -> bool {
+    if status != 501 || !marked {
+        return false;
+    }
+    let Some(route) = route else {
+        return false;
+    };
+    (method == "GET"
+        && (route == "/api/v1/admin/usage/metrics/view" || route == "/api/v1/usage/metrics/view"))
+        || (method == "POST"
+            && (route == "/api/v1/admin/usage/metrics/initial/view"
+                || route == "/api/v1/usage/metrics/initial/view"))
+}
+
+// Rule — An audit target accepts only the path parameter belonging to its resource collection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_target_prefix_rule(parent, parameter, result)))]
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus checks each prefix byte explicitly"
+)]
+pub fn audit_target_prefix(parent: &str, parameter: &str) -> Option<[u8; 4]> {
+    if parent == "agents" && (parameter == "{id}" || parameter == "{agent_id}") {
+        Some([b'a', b'g', b't', b'_'])
+    } else if parent == "sandboxes" && (parameter == "{id}" || parameter == "{sandbox_id}") {
+        Some([b's', b'b', b'x', b'_'])
+    } else if parent == "workspaces" && (parameter == "{id}" || parameter == "{workspace_id}") {
+        Some([b'w', b'k', b's', b'_'])
+    } else {
+        None
+    }
+}
+
+// Rule — A resource identifier has the selected prefix and exactly 32 lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_target_value_rule(value@, prefix@, result)))]
+pub fn audit_target_value(value: &[u8], prefix: &[u8; 4]) -> bool {
+    if value.len() != 36 || key_name_field(value, 0, prefix).is_none() {
+        return false;
+    }
+    let mut index = 4;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 4 <= index <= value.len(), value.len() == 36,
+                  forall |i: int| 4 <= i < index ==> super::retirement::digest_byte(#[trigger] value@[i]),
+        decreases value.len() - index
+    ))]
+    while index < value.len() {
+        let byte = value[index];
+        if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
+            proof! { assert(exists |i: int| 4 <= i < value.len() && !super::retirement::digest_byte(#[trigger] value@[i])); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

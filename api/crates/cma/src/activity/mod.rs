@@ -95,24 +95,15 @@ pub(crate) struct PendingActivity {
 
 impl PendingActivity {
     fn is_usage_view_probe(&self, response: &Response) -> bool {
-        response.status() == StatusCode::NOT_IMPLEMENTED
-            && response
+        request::usage_view_probe(
+            self.request.method().as_str(),
+            self.request.matched_route(),
+            response.status().as_u16(),
+            response
                 .extensions()
                 .get::<layer1_public::rest::UsageReportViewDisabled>()
-                .is_some()
-            && matches!(
-                (self.request.method(), self.request.matched_route()),
-                (
-                    &Method::GET,
-                    Some("/api/v1/admin/usage/metrics/view" | "/api/v1/usage/metrics/view")
-                ) | (
-                    &Method::POST,
-                    Some(
-                        "/api/v1/admin/usage/metrics/initial/view"
-                            | "/api/v1/usage/metrics/initial/view"
-                    )
-                )
-            )
+                .is_some(),
+        )
     }
 
     pub(crate) async fn record(self, status: StatusCode) {
@@ -161,10 +152,7 @@ pub async fn record(
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned());
     let path = matched_route.as_deref().unwrap_or("unknown");
-    if matches!(path, "/livez" | "/ready" | "/readyz")
-        || path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
-        || path == "/api/v1/account/deletion"
-    {
+    if request::request_excluded(path, layer1_public::rest::creation_outcomes::LOOKUP_PATH) {
         return next.run(request).await;
     }
     let actor = request

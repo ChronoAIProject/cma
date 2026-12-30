@@ -1,7 +1,10 @@
 use axum::http::{Method, StatusCode};
 use cma_gateway::activity::{
     queue::ActivitySink,
-    request::{classify, outcome, PendingRequestActivity},
+    request::{
+        classify, matched_target, outcome, request_excluded, usage_view_probe,
+        PendingRequestActivity,
+    },
 };
 use layer2_core::{
     ActivityAction, ActivityOutcome, ActivityQuery, ActivityRecord, ActivityService, ActivityStore,
@@ -169,4 +172,90 @@ async fn request_activity_writes_the_captured_record_to_only_one_destination() {
     }
     assert_eq!(rows[1].detail.get(DetailKey::RequestMethod), Some("GET"));
     assert_eq!(rows[1].detail.get(DetailKey::RequestRoute), Some("unknown"));
+}
+
+#[test]
+fn request_activity_excludes_only_exact_routes_and_typed_views() {
+    let creation = "/api/v1/sandbox-creation-outcomes/lookup";
+    for route in [
+        "/livez",
+        "/ready",
+        "/readyz",
+        creation,
+        "/api/v1/account/deletion",
+    ] {
+        assert!(request_excluded(route, creation), "{route}");
+    }
+    for route in [
+        "unknown",
+        "/livez/",
+        "/ready/once",
+        "/api/v1/sandbox-creation-outcomes",
+        "/api/v1/account/deletion/",
+    ] {
+        assert!(!request_excluded(route, creation), "{route}");
+    }
+
+    let views = [
+        ("GET", "/api/v1/admin/usage/metrics/view"),
+        ("GET", "/api/v1/usage/metrics/view"),
+        ("POST", "/api/v1/admin/usage/metrics/initial/view"),
+        ("POST", "/api/v1/usage/metrics/initial/view"),
+    ];
+    for (method, route) in views {
+        assert!(usage_view_probe(method, Some(route), 501, true));
+        assert!(!usage_view_probe(method, Some(route), 501, false));
+        assert!(!usage_view_probe(method, Some(route), 503, true));
+        assert!(!usage_view_probe(method, None, 501, true));
+        assert!(!usage_view_probe("HEAD", Some(route), 501, true));
+    }
+    assert!(!usage_view_probe(
+        "POST",
+        Some("/api/v1/admin/usage/metrics/view"),
+        501,
+        true
+    ));
+    assert!(!usage_view_probe(
+        "GET",
+        Some("/api/v1/usage/metrics/view/"),
+        501,
+        true
+    ));
+}
+
+#[test]
+fn request_activity_attributes_the_first_valid_resource() {
+    const SANDBOX: &str = "sbx_0123456789abcdef0123456789abcdef";
+    const WORKSPACE: &str = "wks_0123456789abcdef0123456789abcdef";
+    const AGENT: &str = "agt_0123456789abcdef0123456789abcdef";
+    let route = "/api/v1/sandboxes/{sandbox_id}/workspaces/{id}/agents/{agent_id}";
+    let path = format!("/api/v1/sandboxes/{SANDBOX}/workspaces/{WORKSPACE}/agents/{AGENT}");
+    assert_eq!(matched_target(route, &path).as_deref(), Some(SANDBOX));
+
+    let wrong = "sbx_0123456789ABCDEF0123456789abcdef";
+    let path = format!("/api/v1/sandboxes/{wrong}/workspaces/{WORKSPACE}/agents/{AGENT}");
+    assert_eq!(matched_target(route, &path).as_deref(), Some(WORKSPACE));
+
+    let path = format!("/api/v1/sandboxes/{AGENT}/workspaces/{WORKSPACE}a/agents/{AGENT}");
+    assert_eq!(matched_target(route, &path).as_deref(), Some(AGENT));
+
+    assert_eq!(
+        matched_target(
+            "/api/v1/agents/{workspace_id}",
+            &format!("/api/v1/agents/{AGENT}")
+        ),
+        None
+    );
+    assert_eq!(
+        matched_target("/api/v1/aliases/{id}", &format!("/api/v1/aliases/{AGENT}")),
+        None
+    );
+    assert_eq!(
+        matched_target("/api/v1/agents/{id}", "/api/v1/agents/agt_0123"),
+        None
+    );
+    assert_eq!(
+        matched_target("/api/v1/agents/{id}", "/api/v1/agents"),
+        None
+    );
 }
