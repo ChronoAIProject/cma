@@ -5,7 +5,9 @@ use cma_core_store::agent_log_reader_rules::{
     legacy_append_fits, legacy_append_sequence, permits_legacy_integrity_carry,
 };
 use layer2_core::ids::AgentId;
-use layer2_core::sandbox::store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE};
+use layer2_core::sandbox::store::SandboxStoreError;
+#[cfg(test)]
+use layer2_core::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
 use layer2_core::sandbox::{Agent, AgentLogEntry};
 #[cfg(test)]
 use mongodb::bson::Bson;
@@ -31,8 +33,10 @@ const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_
 pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
 pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
-pub(super) use cma_core_store::agent_log_storage::{INTEGRITY_FIELD, QUARANTINE_FIELD};
 use cma_core_store::agent_log_storage::INTEGRITY_HASH_BYTES as HASH_BYTES;
+pub(super) use cma_core_store::agent_log_storage::{
+    publication_plan::ensure_append_batch_size, INTEGRITY_FIELD, QUARANTINE_FIELD,
+};
 
 #[derive(Debug)]
 pub(super) enum TransactionLogError {
@@ -288,20 +292,6 @@ pub(super) fn ensure_append_capacity(
             pending_bytes,
             max_entries,
             max_bytes,
-            "Agent log capacity rejected"
-        );
-        Err(capacity_error())
-    }
-}
-
-pub(super) fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError> {
-    if pending <= MAX_AGENT_LOG_BATCH_SIZE {
-        Ok(())
-    } else {
-        tracing::warn!(
-            limit_kind = "batch_entries",
-            pending_entries = pending,
-            max_entries = MAX_AGENT_LOG_BATCH_SIZE,
             "Agent log capacity rejected"
         );
         Err(capacity_error())

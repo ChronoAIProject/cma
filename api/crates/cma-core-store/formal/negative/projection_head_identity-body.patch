@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1901,3 +1901,3 @@
+ ) -> bool {
+-    before.0 == after.0 && before.1 == after.1 && before.2 == after.2
++    before.0 == after.0 && before.1 == after.1 && before.2 != after.2
+ }

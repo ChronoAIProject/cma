@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -815,3 +815,3 @@
+ pub open spec fn publication_append_count(rows: usize, limit: usize, result: bool) -> bool {
+-    result == (0 <= limit as int - rows as int)
++    result ==> (0 <= limit as int - rows as int)
+ }

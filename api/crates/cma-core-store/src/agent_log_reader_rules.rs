@@ -1887,6 +1887,21 @@ pub fn publication_seal_input_allowed(
     operation_bytes != 0 && operation_bytes <= 512 && generic && leaf_bytes == count.checked_mul(32)
 }
 
+/// Bound the complete append before materializing or folding any entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_append_count(rows, limit, r)))]
+pub fn append_batch_size_fits(rows: usize, limit: usize) -> bool {
+    rows <= limit
+}
+
+/// The replacement projection must retain the original Agent and evidence lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures projection_head_identity(before, after, r)))]
+pub fn projection_head_identity_matches(
+    before: (&str, &str, &str),
+    after: (&str, &str, &str),
+) -> bool {
+    before.0 == after.0 && before.1 == after.1 && before.2 == after.2
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

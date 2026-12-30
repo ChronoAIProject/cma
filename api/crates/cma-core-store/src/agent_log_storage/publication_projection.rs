@@ -1,14 +1,18 @@
 //! Retained semantic projection and its captured Agent log binding.
 
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
+use layer2_core::sandbox::{
+    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState,
+};
 use mongodb::bson::{self, doc, Document};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::{publication_evidence, publication_plan::ensure_append_batch_size};
 use crate::{
     agent_log_reader_rules::{
-        projection_evidence_count_fits, projection_revision_matches, projection_span_matches,
-        retained_projection_matches, staged_record_fits, ProjectionBinding, SourceFormat,
+        projection_evidence_count_fits, projection_head_identity_matches,
+        projection_revision_matches, projection_span_matches, retained_projection_matches,
+        staged_record_fits, ProjectionBinding, SourceFormat,
     },
     agent_log_segments::{corrupt, digest, Head},
 };
@@ -96,9 +100,18 @@ pub fn require_projection_source(
     ) || before.agent_id != current.id.as_str()
         || current.id != next.id
         || before.incarnation != digest::incarnation(current)
-        || after.agent_id != before.agent_id
-        || after.incarnation != before.incarnation
-        || after.evidence_generation != before.evidence_generation
+        || !projection_head_identity_matches(
+            (
+                &before.agent_id,
+                &before.incarnation,
+                &before.evidence_generation,
+            ),
+            (
+                &after.agent_id,
+                &after.incarnation,
+                &after.evidence_generation,
+            ),
+        )
         || !projection_span_matches(
             before.last_seq,
             after.last_seq,
@@ -110,6 +123,40 @@ pub fn require_projection_source(
         return Err(corrupt());
     }
     Ok(())
+}
+
+/// Fold the complete append, then read back the final value for each evidence key.
+/// Repeated facts in one append are coalesced before validating the final BSON rows.
+// formal: blocked — Fold Agent log facts and coalesce BSON documents in the original ordered map. | Agent fold and BSON | delta_coalesces_incomplete_turn_intermediates_before_validating_evidence
+pub fn plan_publication_projection(
+    current: &Agent,
+    next: &Agent,
+    before: &Head,
+    after: &Head,
+    state: &AgentLogProjectionState,
+    logs: &[AgentLogEntry],
+    source: SourceFormat,
+) -> Result<ProjectionDelta, SandboxStoreError> {
+    ensure_append_batch_size(logs.len())?;
+    require_projection_source(current, next, before, after, logs.len() as i64, source)?;
+    let (state, changes) = state
+        .plan_publication(current, next, logs)
+        .map_err(SandboxStoreError::Corrupt)?;
+    let mut evidence = BTreeMap::new();
+    for change in changes {
+        let row = publication_evidence::plan(after, change)?;
+        let key = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
+        evidence.insert(key, row);
+    }
+    for row in evidence.values() {
+        publication_evidence::read_evidence(
+            after,
+            row.get_str("kind").map_err(|_| corrupt())?,
+            row.get_str("entity_key").map_err(|_| corrupt())?,
+            row.clone(),
+        )?;
+    }
+    build_projection_delta(before, after, state, evidence)
 }
 
 /// Encode the projected aggregate and return validated evidence in key order.

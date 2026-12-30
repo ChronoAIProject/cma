@@ -1,6 +1,9 @@
 //! Apply bounded publication positions to the retained head.
 
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentStatus};
+use layer2_core::sandbox::{
+    store::{SandboxStoreError, MAX_AGENT_LOG_BATCH_SIZE},
+    Agent, AgentStatus,
+};
 use mongodb::bson::{self, spec::BinarySubtype, Binary};
 
 use super::publication_admission::AdmissionKind;
@@ -11,11 +14,11 @@ pub use crate::agent_log_reader_rules::{
 };
 use crate::{
     agent_log_reader_rules::{
-        advance_publication_position, classify_preparation_admission, preparation_append_matches,
-        preparation_lineage_matches, preparation_recovery_allowed, publication_batch_matches,
-        publication_seal_input_allowed, publication_seal_size_fits, publication_seal_successor,
-        PreparationAdmission, PreparationGrant, PublicationHeadValues, PublicationLineage,
-        PublicationPositionDecision,
+        advance_publication_position, append_batch_size_fits, classify_preparation_admission,
+        preparation_append_matches, preparation_lineage_matches, preparation_recovery_allowed,
+        publication_batch_matches, publication_seal_input_allowed, publication_seal_size_fits,
+        publication_seal_successor, PreparationAdmission, PreparationGrant, PublicationHeadValues,
+        PublicationLineage, PublicationPositionDecision,
     },
     agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEAL_BYTES, MAX_SEQUENCE},
 };
@@ -126,6 +129,22 @@ pub fn preparation_admission_for_record(
     classify_preparation_admission(source, grant, bootstrap)
 }
 
+/// Refuse oversized append batches before folding or encoding their entries.
+// formal: blocked — Record the original capacity warning when the verified count gate refuses. | tracing | agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+pub fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError> {
+    if append_batch_size_fits(pending, MAX_AGENT_LOG_BATCH_SIZE) {
+        Ok(())
+    } else {
+        tracing::warn!(
+            limit_kind = "batch_entries",
+            pending_entries = pending,
+            max_entries = MAX_AGENT_LOG_BATCH_SIZE,
+            "Agent log capacity rejected"
+        );
+        Err(capacity())
+    }
+}
+
 pub const NORMAL_PUBLICATION_COUNT: i64 = 10_000;
 pub const NORMAL_PUBLICATION_BYTES: i64 = 64 * 1024 * 1024;
 
@@ -154,7 +173,7 @@ pub fn plan_publication(
     current: &Head,
     leaves: Binary,
     batch: PublicationBatch<'_>,
-    capacity: PublicationCapacity,
+    append_capacity: PublicationCapacity,
     permission: RolloverPermission,
     source: SourceFormat,
     operation_key: &str,
@@ -180,16 +199,16 @@ pub fn plan_publication(
     let rollover = match choose_rollover(RolloverFacts {
         source,
         permission,
-        whole_fits: fits_capacity((0, 0), pending, capacity.limits),
+        whole_fits: fits_capacity((0, 0), pending, append_capacity.limits),
         legacy_full: !fits_capacity(
             active,
             (0, 0),
             (NORMAL_PUBLICATION_COUNT - 1, NORMAL_PUBLICATION_BYTES - 1),
         ),
-        active_fits: fits_capacity(active, pending, capacity.limits),
+        active_fits: fits_capacity(active, pending, append_capacity.limits),
         batch_empty: batch.count == 0,
         active_empty: current.active_count == 0,
-        terminal: capacity.terminal,
+        terminal: append_capacity.terminal,
     }) {
         RolloverDecision::Keep => false,
         RolloverDecision::Seal => true,

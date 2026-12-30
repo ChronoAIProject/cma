@@ -812,6 +812,17 @@ pub open spec fn publication_seal_size(bytes: usize, cap: usize, result: bool) -
     result == (0 <= cap as int - bytes as int)
 }
 
+pub open spec fn publication_append_count(rows: usize, limit: usize, result: bool) -> bool {
+    result == (0 <= limit as int - rows as int)
+}
+
+pub open spec fn projection_head_identity(before: (&str, &str, &str), after: (&str, &str, &str),
+    result: bool) -> bool {
+    let source = (before.0@, before.1@, before.2@);
+    let successor = (after.0@, after.1@, after.2@);
+    result == (source == successor)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

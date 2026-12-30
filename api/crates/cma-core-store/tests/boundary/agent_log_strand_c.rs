@@ -1814,14 +1814,34 @@ fn projection_payloads_require_bounded_original_positions() {
 fn projection_delta_requires_exact_source_and_budget() {
     use cma_core_store::{
         agent_log_reader_rules::{
-            projection_revision_matches, projection_span_matches, SourceFormat,
+            projection_head_identity_matches, projection_revision_matches, projection_span_matches,
+            SourceFormat,
         },
         agent_log_segments::Head,
-        agent_log_storage::publication_projection::build_projection_delta,
+        agent_log_storage::{
+            publication_plan::ensure_append_batch_size,
+            publication_projection::build_projection_delta,
+        },
     };
-    use layer2_core::sandbox::AgentLogProjectionState;
+    use layer2_core::sandbox::{store::SandboxStoreError, AgentLogProjectionState};
     use mongodb::bson;
     use std::collections::BTreeMap;
+
+    assert!(ensure_append_batch_size(0).is_ok());
+    assert!(ensure_append_batch_size(64).is_ok());
+    assert_eq!(
+        ensure_append_batch_size(65),
+        Err(SandboxStoreError::AgentLogCapacityExceeded)
+    );
+    let retained = ("agent", "incarnation", "generation");
+    assert!(projection_head_identity_matches(retained, retained));
+    for foreign in [
+        ("other", retained.1, retained.2),
+        (retained.0, "other", retained.2),
+        (retained.0, retained.1, "other"),
+    ] {
+        assert!(!projection_head_identity_matches(retained, foreign));
+    }
 
     assert!(projection_revision_matches(SourceFormat::Legacy, 0, 7, 1));
     assert!(!projection_revision_matches(SourceFormat::Legacy, 1, 7, 1));

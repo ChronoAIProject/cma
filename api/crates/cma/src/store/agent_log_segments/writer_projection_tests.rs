@@ -1,5 +1,10 @@
-use super::super::{digest, projection::Projection};
-use super::*;
+use super::super::{
+    digest,
+    projection::{self, Projection},
+    writer_plan::SourceFormat,
+    Head,
+};
+use super::plan;
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
 };

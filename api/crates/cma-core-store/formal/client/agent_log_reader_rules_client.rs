@@ -1316,4 +1316,29 @@ pub fn check_publication_seal_size(bytes: usize, cap: usize) {
     assert((accepted ==> bytes <= cap) && exact && !over); // checks publication_seal_size with agent_log_reader_rules_client::check_publication_seal_size in agent_log_strand_c::publication_plan_rejects_foreign_batches_and_bad_seal_input
 }
 
+
+pub fn check_publication_append_count(rows: usize, limit: usize) {
+    let accepted = append_batch_size_fits(rows,limit);
+    let empty = append_batch_size_fits(0,64);
+    let exact = append_batch_size_fits(64,64);
+    let excess = append_batch_size_fits(65,64);
+    assert((accepted ==> rows <= limit) && empty && exact && !excess); // checks publication_append_count with agent_log_reader_rules_client::check_publication_append_count in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+}
+
+pub fn check_projection_head_identity(before: (&str, &str, &str), after: (&str, &str, &str)) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("generation");
+        reveal_strlit("foreign");
+    }
+    let retained = projection_head_identity_matches(before,after);
+    let initial = ("agent","incarnation","generation");
+    let exact = projection_head_identity_matches(initial,initial);
+    let foreign_agent = projection_head_identity_matches(initial,("foreign","incarnation","generation"));
+    let foreign_incarnation = projection_head_identity_matches(initial,("agent","foreign","generation"));
+    let foreign_generation = projection_head_identity_matches(initial,("agent","incarnation","foreign"));
+    assert((retained ==> before.0@ == after.0@ && before.1@ == after.1@ && before.2@ == after.2@) && exact && !foreign_agent && !foreign_incarnation && !foreign_generation); // checks projection_head_identity with agent_log_reader_rules_client::check_projection_head_identity in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -822,3 +822,3 @@
+     let successor = (after.0@, after.1@, after.2@);
+-    result == (source == successor)
++    result ==> (source == successor)
+ }
