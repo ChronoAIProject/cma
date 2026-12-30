@@ -2626,6 +2626,7 @@ items = [
     "agent_startup_ready::AgentStartupReady",
     "agent_startup_ready::AgentStartupReady::agent_id",
     "agent_startup_ready::AgentStartupReady::effect_key",
+    "agent_startup_ready::AgentStartupReady::open_request_sha256",
     "agent_startup_ready::AgentStartupReady::authority_fence",
     "agent_startup_ready::AgentStartupReady::runtime_generation",
     "agent_startup_ready::AgentStartupReady::conversation_id",
