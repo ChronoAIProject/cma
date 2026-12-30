@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules.rs
++++ b/src/command_lane/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn encode_counters(last: u64, next: u64) -> Option<(i64, i64)> {
+-    if last > i64::MAX as u64 || next > i64::MAX as u64 {
++    if last > i64::MAX as u64 {
+         return None;

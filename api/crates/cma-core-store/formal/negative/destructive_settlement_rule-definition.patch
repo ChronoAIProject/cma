@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules_spec.rs
++++ b/src/command_lane/rules_spec.rs
+@@ -42,3 +42,3 @@
+                     DestructiveKind::Stop =>
+-                        matches!(state, SettlementStatus::Stopping | SettlementStatus::Stopped),
++                        matches!(state, SettlementStatus::Stopping | SettlementStatus::Stopped | SettlementStatus::Deleting),
+                     DestructiveKind::Delete =>

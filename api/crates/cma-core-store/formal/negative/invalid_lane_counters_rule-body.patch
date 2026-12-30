@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules.rs
++++ b/src/command_lane/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn invalid_counters(last: Option<i64>, next: Option<i64>) -> bool {
+-    matches!(last, Some(n) if n < 1) || matches!(next, Some(n) if n < 1)
++    matches!(last, Some(n) if n < 1) || next.unwrap_or(0) < 1
+ }

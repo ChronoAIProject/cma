@@ -69,7 +69,7 @@ async fn read_with<S: TryStream<Ok = Document, Error = Error>>(
 }
 
 // formal: no decision — Project the two BSON signed integer variants to a common representation.
-fn bson_integer(value: Option<&Bson>) -> Option<i64> {
+pub(crate) fn bson_integer(value: Option<&Bson>) -> Option<i64> {
     match value {
         Some(Bson::Int32(value)) => Some(i64::from(*value)),
         Some(Bson::Int64(value)) => Some(*value),

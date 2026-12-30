@@ -1,0 +1,7 @@
+--- a/src/command_lane/rules_spec.rs
++++ b/src/command_lane/rules_spec.rs
+@@ -31,3 +31,3 @@
+     pub open spec fn lane_lease_rule(lease: LaneLeaseFacts, agent_id: &str, next_fence: u64) -> bool {
+-        lease.retained_agent_id == agent_id && 1 <= lease.fence < next_fence && lease.expiry_valid
++        lease.retained_agent_id == agent_id && 1 <= lease.fence <= next_fence && lease.expiry_valid
+     }

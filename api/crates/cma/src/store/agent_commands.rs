@@ -18,8 +18,9 @@ pub(super) mod command_review;
 mod control_resources;
 mod indexes;
 mod interrupting_message;
-#[path = "../../../cma-core-store/src/command_lane.rs"]
 pub(in crate::store) mod lane_records;
+#[cfg(test)]
+mod lane_records_tests;
 mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
@@ -579,6 +580,6 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        lane_records::exercise_destructive_settlement().await;
+        lane_records_tests::exercise_destructive_settlement().await;
     }
 }
