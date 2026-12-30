@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -54,3 +54,3 @@
+         SealMatching::Unwritten => {
+-            seal.version == UNWRITTEN_VERSION && expected.stream_id.is_some()
++            seal.version == UNWRITTEN_VERSION
+         }

@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -60,3 +60,2 @@
+         && left.writer_fence == right.writer_fence
+-        && left.challenge.as_str() == right.challenge.as_str()
+         && l.sandbox_id.as_str() == r.sandbox_id.as_str()
