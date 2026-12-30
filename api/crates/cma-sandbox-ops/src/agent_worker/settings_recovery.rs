@@ -51,30 +51,32 @@ pub fn same_settings_replay(
     if !observed_pending && !current_pending {
         return true;
     }
-    let (Some(observed), Some(current)) = (observed, current) else {
+    let (Some(before), Some(after)) = (observed, current) else {
         return false;
     };
     // Remaining states cannot agree with a pending state.
     let same_delivery = matches!(
-        (observed.delivery, current.delivery),
+        (before.delivery, after.delivery),
         (DispatchFenced, DispatchFenced) | (RecoveryRequired, RecoveryRequired)
     );
     if !same_delivery
-        || observed.sequence != current.sequence
-        || observed.runtime_generation != current.runtime_generation
-        || observed.turn_sequence != current.turn_sequence
+        || before.sequence != after.sequence
+        || before.runtime_generation != after.runtime_generation
+        || before.turn_sequence != after.turn_sequence
     {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= 15,
+            observed == Some(before), current == Some(after),
+            pending_settings_operation(observed) || pending_settings_operation(current),
             forall|i: int| 0 <= i < index
-                ==> equal_setting_field(#[trigger] observed.evidence@[i], current.evidence@[i]),
+                ==> equal_setting_field(#[trigger] before.evidence@[i], after.evidence@[i]),
         decreases 15 - index,
     ))]
     while index < 15 {
-        let matches = match (observed.evidence[index], current.evidence[index]) {
+        let matches = match (before.evidence[index], after.evidence[index]) {
             (None, None) => true,
             (Some(observed), Some(current)) => observed == current,
             _ => false,
@@ -84,11 +86,12 @@ pub fn same_settings_replay(
             ::vstd::prelude::proof! {
                 let mismatch = index as int;
                 assert(!equal_setting_field(
-                    observed.evidence@[mismatch],
-                    current.evidence@[mismatch],
+                    before.evidence@[mismatch],
+                    after.evidence@[mismatch],
                 ));
                 assert(!(forall|i: int| 0 <= i < 15
-                    ==> equal_setting_field(#[trigger] observed.evidence@[i], current.evidence@[i])));
+                    ==> equal_setting_field(#[trigger] before.evidence@[i], after.evidence@[i])));
+                assert(same_settings_replay_rule(observed, current, false));
             }
             return false;
         }
