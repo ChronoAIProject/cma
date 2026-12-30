@@ -73,3 +73,94 @@ pub fn check_audit_observations() {
 }
 
 }
+
+use cma_sandbox_domain::access_audit::{observation_facts, share_facts};
+use cma_types::resource_access::{
+    ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
+    ResourceGrantObservation, ResourceSelector, ShareMode,
+};
+use cma_types::SandboxId;
+
+verus! {
+
+pub fn check_audit_share_facts(grant: &ResourceGrantObservation) {
+    let observed = share_facts(grant);
+    assert(observed.id_present == (exists|i: int| 0 <= i < grant.id@.len() && !(#[trigger] grant.id@[i]).is_whitespace())); // checks audit_share_facts with check_audit_share_facts in authorization_audit_projects_actual_capability_and_identity
+    assert(observed.revision == grant.revision);
+}
+
+pub fn check_audit_observation_facts(
+    authority: &ResourceAuthorityObservation,
+    requested: ResourceCapability,
+) {
+    let observed = observation_facts(authority, requested);
+    assert(observed.grants_requested_capability == (exists|i: int| 0 <= i < authority.capabilities@.len() && #[trigger] authority.capabilities@[i] == requested)); // checks audit_observation_facts with check_audit_observation_facts in authorization_audit_projects_actual_capability_and_identity
+    assert(!observed.has_capabilities == (authority.capabilities@.len() == 0));
+    proof {
+        use ResourceAuthorizationBasis as Stored;
+        match (&authority.basis, &observed.basis) {
+            (Stored::PersonalOwner | Stored::GlobalOperator, Basis::Independent) => {}
+            (
+                Stored::ExternalBinding { binding_id, generation },
+                Basis::Binding { id_present, generation: projected },
+            ) => {
+                assert(*projected == *generation);
+                assert(*id_present == (exists|i: int|
+                    0 <= i < binding_id@.len() && !(#[trigger] binding_id@[i]).is_whitespace()));
+            }
+            (
+                Stored::ShareRecipient { subject, share },
+                Basis::Recipient { subject_present, share: projected },
+            ) => {
+                assert(*subject_present == (exists|i: int|
+                    0 <= i < subject.0@.len() && !(#[trigger] subject.0@[i]).is_whitespace()));
+                assert(projected.revision == share.revision);
+            }
+            (
+                Stored::Organization { issuer, organization, observed_at, expires_at, share, .. },
+                Basis::Organization {
+                    issuer_present, organization_present, start, end, share: projected,
+                },
+            ) => {
+                assert(*issuer_present == (exists|i: int|
+                    0 <= i < issuer@.len() && !(#[trigger] issuer@[i]).is_whitespace()));
+                assert(*organization_present == (exists|i: int|
+                    0 <= i < organization.0@.len() && !(#[trigger] organization.0@[i]).is_whitespace()));
+                assert((*projected is Some) == (*share is Some));
+                assert(cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(observed_at@), *start));
+                assert(cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(expires_at@), *end));
+            }
+            _ => { assert(false); }
+        }
+    }
+}
+
+pub fn check_audit_concrete_projections() {
+    let grant = ResourceGrantObservation {
+        id: " ".to_owned(),
+        revision: 11,
+        mode: ShareMode::View,
+        selector: ResourceSelector::Sandbox { sandbox_id: SandboxId("sandbox".to_owned()) },
+    };
+    let projected = share_facts(&grant);
+    proof {
+        reveal_strlit(" ");
+        assert(" "@ =~= seq![' ']);
+    }
+    assert(!projected.id_present && projected.revision == 11);
+
+    let mut grants = ResourceAuthorityObservation {
+        capabilities: Vec::new(),
+        basis: ResourceAuthorizationBasis::PersonalOwner,
+    };
+    grants.capabilities.push(ResourceCapability::ManageSharing);
+    let wrong = observation_facts(&grants, ResourceCapability::ViewHistory);
+    assert(!wrong.grants_requested_capability);
+    grants.capabilities.push(ResourceCapability::ViewHistory);
+    let exact = observation_facts(&grants, ResourceCapability::ViewHistory);
+    assert(grants.capabilities@[1] == ResourceCapability::ViewHistory);
+    assert(grants.capabilities@.contains(ResourceCapability::ViewHistory));
+    assert(exact.grants_requested_capability && exact.basis is Independent);
+}
+
+}

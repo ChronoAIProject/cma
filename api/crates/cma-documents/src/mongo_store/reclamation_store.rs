@@ -1,7 +1,7 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
 use super::hooks::commit_state;
 use super::{
-    object_authority::{self, Authority, State, AUTHORITY_VERSION},
+    object_authority::{self, Authority, AUTHORITY_VERSION},
     quota,
     reclamation_binding::Binding,
     reclamation_slots,
@@ -10,6 +10,10 @@ use super::{
 };
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
+use crate::rules::reclamation_checks::{
+    legacy_reclamation_claim, reclamation_attempt_plan, terminal_lookup, write_failure,
+    WriteFailure,
+};
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -25,7 +29,7 @@ mod activation;
 mod discovery;
 #[path = "reclamation_identity.rs"]
 mod identity;
-pub(super) use discovery::{ScanLane, DISCOVERY_INTERVAL, DISCOVERY_SLICE};
+pub(super) use discovery::{DISCOVERY_INTERVAL, DISCOVERY_SLICE};
 
 #[cfg(test)]
 const LIMIT: i64 = 32;
@@ -245,9 +249,10 @@ impl ReclamationStore {
             .map_err(|_| DocumentError::Unavailable)?
     }
 
-    // formal: blocked — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome.
+    // formal: core — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. reclamation_attempt_plan bounds the loop and supplies exhaustion and write_failure selects confirmed body retries. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome. | rules::reclamation_checks::write_failure
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
-        for _ in 0..5 {
+        let plan = reclamation_attempt_plan();
+        for _ in plan.attempts {
             let mut session = self
                 .ledger
                 .client()
@@ -256,8 +261,12 @@ impl ReclamationStore {
                 .map_err(quota::unavailable)?;
             match self.documents.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
-                Err(error) if is_confirmed_body_retry(&error) => continue,
-                Err(_) => return Err(DocumentError::Unavailable),
+                Err(error) => {
+                    write_failure(WriteFailure::Driver {
+                        confirmed_retry: is_confirmed_body_retry(&error),
+                    })?;
+                    continue;
+                }
             }
             let outcome = match action {
                 Action::Claim(candidate, now) => self
@@ -283,13 +292,13 @@ impl ReclamationStore {
                             "document reclamation transaction abort was not acknowledged"
                         );
                     }
-                    match error {
-                        quota::QuotaError::Driver(error) if is_confirmed_body_retry(&error) => {
-                            continue
-                        }
-                        quota::QuotaError::Driver(_) => return Err(DocumentError::Unavailable),
-                        quota::QuotaError::Domain(error) => return Err(error),
-                    }
+                    write_failure(match error {
+                        quota::QuotaError::Driver(error) => WriteFailure::Driver {
+                            confirmed_retry: is_confirmed_body_retry(&error),
+                        },
+                        quota::QuotaError::Domain(error) => WriteFailure::Domain(error),
+                    })?;
+                    continue;
                 }
             };
             let state = commit_state(self.documents.hooks.commit_transaction(&mut session).await);
@@ -299,10 +308,10 @@ impl ReclamationStore {
                 CommitAction::Reconcile => return Err(DocumentError::Unavailable),
             }
         }
-        Err(DocumentError::Unavailable)
+        Err(plan.exhausted)
     }
 
-    // formal: blocked — MongoDB find_one and update_one read current snapshot and charge, then fence the owner. same_authority and legacy_candidate validate the snapshot. claim_target checks the actual immutable history. claim_plan binds the owner match, lease, generation and conditional write. The actual BSON selectors and transaction effects remain open.
+    // formal: core — MongoDB readback supplies the current binding, charge, and authority. legacy_reclamation_claim checks age and marker identity; terminal_lookup selects the terminal read, and claim_target and claim_plan qualify the observed state. | rules::reclamation_checks::legacy_reclamation_claim
     async fn claim_transaction(
         &self,
         candidate: &Candidate,
@@ -330,23 +339,29 @@ impl ReclamationStore {
                 (current, ClaimRow::Current)
             }
             CandidateMode::Legacy(expected) => {
-                if &row != expected {
-                    return Ok(None);
-                }
-                crate::rules::legacy_candidate(
+                let Some(legacy) = legacy_reclamation_claim(
+                    &row == expected,
                     row.as_ref().map(|row| row == &source_marker(source)),
-                    true,
-                )?;
-                let present = row.is_some();
+                    binding.bound_at.timestamp_millis(),
+                    now.timestamp_millis(),
+                )?
+                else {
+                    return Ok(None);
+                };
                 (
-                    Authority::initial(source, present, mature_before(now)),
-                    ClaimRow::Legacy { present },
+                    Authority::initial(
+                        source,
+                        legacy.marker_present,
+                        DateTime::from_millis(legacy.mature_before),
+                    ),
+                    ClaimRow::Legacy {
+                        present: legacy.marker_present,
+                    },
                 )
             }
         };
         let active = self.document(source, session).await?;
-        let terminal = current.state == State::Published
-            && active.is_none()
+        let terminal = terminal_lookup(current.state, active.is_some())
             && reclamation_slots::terminal(&self.ledger, source, session).await?;
         let history = active.as_ref().map(|record| record.revisions.as_slice());
         if !crate::rules::claim_target(
@@ -457,9 +472,4 @@ enum Action<'a> {
 enum Outcome {
     Claim(Option<DeleteClaim>),
     Settled,
-}
-
-// formal: core — Convert the timestamp into milliseconds. | rules::maturity_cutoff
-fn mature_before(now: DateTime) -> DateTime {
-    DateTime::from_millis(crate::rules::maturity_cutoff(now.timestamp_millis()))
 }

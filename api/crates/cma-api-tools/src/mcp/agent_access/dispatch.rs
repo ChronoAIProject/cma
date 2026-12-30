@@ -1,13 +1,14 @@
 use super::*;
 use crate::request_rules::{
-    admit_authenticated, checked_proposal, setup_rpc, tool_discovery_sections, tool_request_id,
-    tool_target, AdmissionRefusal, SetupRpc, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+    access_request_refusal, admit_authenticated, checked_proposal, setup_rpc,
+    tool_discovery_sections, tool_request_id, tool_target, AccessRequestRefusal, AdmissionRefusal,
+    SetupRpc, ToolSection, ToolTarget, PROPOSAL_TOOL,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
 const TOOL: &str = PROPOSAL_TOOL;
 
-// formal: blocked — Execute the checked MCP decisions through async Layer 2 ports and serde_json decoding. | rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
+// formal: blocked — AgentAccessToolAuthenticator and AgentAccessToolAdmission are async, and serde_json::from_value decodes tool input. | request_rules::uses_tool_authentication | request_rules::admit_authenticated | request_rules::tool_request_id | request_rules::tool_target | request_rules::checked_proposal | request_rules::access_request_refusal | request_rules::setup_rpc
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
     let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
         state.auth.authenticate(capability).await.map(Some)
@@ -31,9 +32,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Ok(value) => value,
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
-        let catalog_enabled =
-            call.name == CATALOG_TOOL && state.admission.supports_catalog_lookup();
-        match tool_target(&call.name, catalog_enabled) {
+        match tool_target(&call.name, state.admission.supports_catalog_lookup()) {
             // Setup RPCs share this future, so avoid embedding tool execution state.
             ToolTarget::Document => {
                 return Box::pin(super::documents::invoke(
@@ -67,7 +66,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ToolTarget::Catalog => {
                 return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await
             }
-            ToolTarget::Unknown if call.name == super::guild::NAME => {
+            ToolTarget::GuildQuestion => {
                 return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await
             }
             ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
@@ -81,38 +80,24 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
         return match state.admission.request(requester, proposal).await {
             Ok(request) => result(id, super::reply::admitted(request)),
             Err(error) => {
-                let message = match error {
-                    AgentAccessError::AccountDeletionInProgress => return auth_error(state.problems, error),
-                    AgentAccessError::Conflict => {
-                        "This request key or retry predecessor is already bound to another attempt. Reuse the exact original proposal to observe it. After a failed result, use its next_request with a new request_key and retry_of; never change an existing key's services or reason."
+                let value = match access_request_refusal(access_error_kind(&error)) {
+                    AccessRequestRefusal::AccountDeletion => {
+                        return auth_error(state.problems, error)
                     }
-                    AgentAccessError::Invalid => "The access request is invalid",
-                    AgentAccessError::NotFound | AgentAccessError::Forbidden => {
-                        "This Agent can no longer request access"
+                    AccessRequestRefusal::CatalogSlugCollision => super::catalog::reply(json!({
+                        "status":"unavailable","retryable":false,"reason":error.to_string()
+                    })),
+                    AccessRequestRefusal::CatalogUnlisted => {
+                        super::catalog::reply(json!({"status":"unlisted"}))
                     }
-                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
-                        "The owner must authorize the requested service and backing resources"
+                    AccessRequestRefusal::CatalogUnavailable => {
+                        super::catalog::reply(json!({"status":"unavailable","retryable":true}))
                     }
-                    AgentAccessError::CatalogChanged => "The service listing changed. Verify the listing before requesting access.",
-                    AgentAccessError::CatalogSlugCollision => {
-                        return result(id, super::catalog::reply(json!({
-                            "status":"unavailable","retryable":false,"reason":error.to_string()
-                        })));
-                    }
-                    AgentAccessError::CatalogUnlisted => {
-                        return result(id, super::catalog::reply(json!({"status":"unlisted"})));
-                    }
-                    AgentAccessError::CatalogUnavailable => {
-                        return result(id, super::catalog::reply(json!({"status":"unavailable","retryable":true})));
-                    }
-                    AgentAccessError::Unavailable => {
-                        "Access request could not be confirmed; retry with the same request_key"
+                    AccessRequestRefusal::ToolError(message) => {
+                        json!({"content":[{"type":"text","text":message}],"isError":true})
                     }
                 };
-                result(
-                    id,
-                    json!({"content":[{"type":"text","text":message}],"isError":true}),
-                )
+                result(id, value)
             }
         };
     }

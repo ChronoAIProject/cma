@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -970,3 +970,3 @@
+ pub fn begin_native_frame_read<T>(usable: bool, admitted: T) -> Option<T> {
+-    if usable { Some(admitted) } else { None }
++    if !usable { Some(admitted) } else { None }
+ }

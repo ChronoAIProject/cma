@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1289,3 +1289,3 @@
+         if !response_creation_field_allowed(fields[index]) {
+-            return Some(index);
++            return None;
+         }

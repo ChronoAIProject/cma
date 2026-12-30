@@ -1,0 +1,6 @@
+--- a/src/observed_owner_spec.rs
++++ b/src/observed_owner_spec.rs
+@@ -14,3 +14,2 @@
+ pub open spec fn exact_owner_rule(left: ObservedOwner<'_>, right: ObservedOwner<'_>, same: bool) -> bool {
+-    &&& (same ==> left.member@ == right.member@)
+     &&& (same && left.member@ == right.member@ ==> owner_coordinates_match(left, right))

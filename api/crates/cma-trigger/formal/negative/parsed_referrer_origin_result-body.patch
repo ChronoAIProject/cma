@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -512,3 +512,3 @@
+     length <= 512
+-        && (origin.scheme == "http" || origin.scheme == "https")
++        && (origin.scheme == "http" || origin.scheme == "ftp")
+         && origin.host.is_some()

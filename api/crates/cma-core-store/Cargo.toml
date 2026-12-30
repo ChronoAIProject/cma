@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-sandbox-domain.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true

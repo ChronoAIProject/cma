@@ -74,6 +74,56 @@ pub fn count_closed_holds(closed: &[bool]) -> usize {
     count
 }
 
+// Rule — Exclude every Closed hold from ordinary work, including those with
+// reserved probes. Resuming holds do not exclude ordinary work.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures closed_hold_exclusions_rule(closed@, result@)))]
+pub fn closed_hold_exclusions(closed: &[bool]) -> Vec<usize> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= closed@.len(),
+        excluded_hold_prefix(closed@, index as int, selected@),
+        decreases closed@.len() - index,
+    ))]
+    while index < closed.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous = selected@; }
+        if closed[index] {
+            selected.push(index);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall|position: int| 0 <= position < selected@.len() implies
+                (0 <= #[trigger] selected@[position] < index as int + 1
+                    && closed@[selected@[position] as int]) by {
+                if position < previous.len() {
+                    assert(selected@[position] == previous[position]);
+                }
+            };
+            assert forall|i: usize| (i as int) < index as int + 1 implies
+                (#[trigger] selected@.contains(i) <==> closed@[i as int]) by {
+                if selected@.contains(i) {
+                    let position = choose|position: int| 0 <= position < selected@.len()
+                        && selected@[position] == i;
+                    assert(closed@[selected@[position] as int]);
+                }
+                if closed@[i as int] {
+                    let position = if i == index {
+                        previous.len() as int
+                    } else {
+                        assert(previous.contains(i));
+                        choose|position: int| 0 <= position < previous.len()
+                            && previous[position] == i
+                    };
+                    assert(0 <= position < selected@.len() && selected@[position] == i);
+                }
+            };
+        }
+        index += 1;
+    }
+    selected
+}
+
 // Rule — Select the earliest present deadline in the requested range. Equal
 // deadlines retain the first item in the ordered snapshot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_hold_deadline_rule(deadlines@, not_after, after, result)))]

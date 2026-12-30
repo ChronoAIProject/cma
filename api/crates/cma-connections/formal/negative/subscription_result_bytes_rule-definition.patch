@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -978,3 +978,3 @@
+     let owned_strings = account_capacity as int + (if plan_capacity is Some { plan_capacity->Some_0 as int } else { 0int });
+-    allocation_bytes_rule(inline + owned_strings, result)
++    (result is Some) <==> (inline + owned_strings <= u32::MAX as int)
+ }

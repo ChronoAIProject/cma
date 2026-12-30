@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -975,3 +975,3 @@
+ pub fn native_frame_remaining(buffer: &[u8], used: usize) -> Option<usize> {
+-    if used < buffer.len() { Some(buffer.len() - used) } else { None }
++    if used <= buffer.len() { Some(buffer.len() - used) } else { None }
+ }

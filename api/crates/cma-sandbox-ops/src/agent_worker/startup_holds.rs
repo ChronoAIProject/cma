@@ -10,8 +10,8 @@ use layer3_adapter::{AdapterError, RuntimeStartupProbe};
 use tokio::time::Instant;
 
 use super::startup_hold_rules::{
-    count_closed_holds, first_hold_deadline, hold_wake_deadline, select_hold_refreshes,
-    signed_hold_offset, ProbeDeadline, ProbeDeadlines,
+    closed_hold_exclusions, count_closed_holds, first_hold_deadline, hold_wake_deadline,
+    select_hold_refreshes, signed_hold_offset, ProbeDeadline, ProbeDeadlines,
 };
 
 use crate::review_rules::{keep_hold_entry, startup_admission, HoldState, StartupAdmission};
@@ -277,16 +277,18 @@ impl StartupHolds {
         }
     }
 
-    // formal: blocked — Exclude Closed holds and expose the earliest due eligible probe. | Mutex, BTreeMap and Tokio Instant | hold_wake_deadline, first_hold_deadline and directed_probe_lane prove probe eligibility, earliest selection and lane. | startup_hold_sweep::discovery_uses_earliest_unreserved_due_wake
+    // formal: blocked — Exclude Closed holds and expose the earliest due eligible probe. | Mutex, BTreeMap and Tokio Instant | closed_hold_exclusions proves exact ordinary-work membership; hold_wake_deadline, first_hold_deadline and directed_probe_lane prove the separate probe route. | startup_hold_sweep::discovery_excludes_reserved_closed_holds_but_not_resuming_holds
     pub fn discovery(&self, now: Instant, limit: u16) -> Discovery {
         let mut state = self.lock();
-        let excluded = state
-            .entries
-            .iter()
-            .filter(|(_, entry)| matches!(entry.state, EntryState::Closed { .. }))
-            .map(|(id, _)| id.clone())
-            .collect();
         let entries: Vec<_> = state.entries.iter().collect();
+        let closed: Vec<_> = entries
+            .iter()
+            .map(|(_, entry)| matches!(entry.state, EntryState::Closed { .. }))
+            .collect();
+        let excluded = closed_hold_exclusions(&closed)
+            .into_iter()
+            .map(|index| entries[index].0.clone())
+            .collect();
         let deadlines: Vec<_> = entries
             .iter()
             .map(|(_, entry)| entry.wake_at(now).map(|wake| deadline_offset(wake, now)))

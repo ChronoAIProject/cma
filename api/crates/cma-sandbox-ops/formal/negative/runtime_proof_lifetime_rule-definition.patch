@@ -1,0 +1,7 @@
+--- a/src/runtime_proof_rules_spec.rs
++++ b/src/runtime_proof_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn runtime_proof_lifetime_rule(result: u64) -> bool {
+-    result == 5
++    result == 5 || result == 6
+ }
