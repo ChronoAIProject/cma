@@ -2466,6 +2466,7 @@ pub fn check_artifact_metadata_integrity(id: &str, sha256: &str)
         digest_bytes_result(vstd::utf8::encode_utf8(sha256@), true),
 {
     use crate::agent_artifact_records::{artifact_metadata_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    proof { reveal_strlit("agent"); reveal_strlit("other"); }
     let identity = ArtifactIdentity {
         id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256,
     };
@@ -2488,6 +2489,7 @@ pub fn check_artifact_content_integrity(id: &str)
     requires crate::deliverable_reference_rules::artifact_id_result(id, true),
 {
     use crate::agent_artifact_records::{artifact_content_integrity, ArtifactAuditBinding, ArtifactIdentity};
+    proof { reveal_strlit("the digest"); reveal_strlit("a different digest"); }
     let identity = ArtifactIdentity {
         id, agent_id: "agent", bound_agent_id: "agent", size_bytes: 1, sha256: "the digest",
     };
@@ -2504,6 +2506,7 @@ pub fn check_artifact_content_integrity(id: &str)
 
 pub fn check_artifact_replay() {
     use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
+    proof { reveal_strlit("eA=="); reveal_strlit("eQ=="); }
     let current = ArtifactReplayFields {
         id: "art_example", name: "one.txt", media_type: "text/plain", content_base64: "eA==",
     };
@@ -2517,6 +2520,7 @@ pub fn check_artifact_replay() {
 
 pub fn check_artifact_lookup() {
     use crate::agent_artifact_policy::validate_artifact_lookup;
+    proof { reveal_strlit("art_a"); reveal_strlit("art_b"); }
     let accepted = validate_artifact_lookup("art_b", "art_b", true);
     let wrong_identity = validate_artifact_lookup("art_b", "art_a", true);
     let wrong_binding = validate_artifact_lookup("art_b", "art_b", false);
