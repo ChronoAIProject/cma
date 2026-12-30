@@ -39,6 +39,75 @@ pub fn provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) -> ProviderRe
     }
 }
 
+/// Rule — A fresh Revive or image update uses the current server clock.
+/// Existing provider replay and other operations require no startup window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_startup_clock_result(kind, replayed, result)))]
+pub fn provider_startup_window_required(kind: MajorOpKind, replayed: bool) -> bool {
+    !replayed
+        && matches!(
+            kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        )
+}
+
+/// Rule — Use the lease and executing deadline to bound provider startup.
+/// Keep the remaining signed millisecond interval, including zero at expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_startup_duration_result(phase, lease_until_ms, deadline_at_ms, now_ms, result)))]
+pub fn provider_startup_window_ms(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    now_ms: i64,
+) -> u64 {
+    let until_ms = match phase {
+        OpExecPhase::Executing if deadline_at_ms < lease_until_ms => deadline_at_ms,
+        OpExecPhase::Executing => lease_until_ms,
+        OpExecPhase::FencingRollback => lease_until_ms,
+    };
+    let remaining = until_ms as i128 - now_ms as i128;
+    if remaining <= 0 {
+        0
+    } else if remaining >= i64::MAX as i128 {
+        i64::MAX as u64
+    } else {
+        remaining as u64
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderEntry<T, P> {
+    CheckStopped(T, P),
+    CheckUnpublished(T),
+    Refuse,
+    ReadReplayPlacement,
+    ChallengeReceiver,
+}
+
+/// Rule — An observed stopped source takes precedence over any other entry.
+/// Otherwise a fresh unpublished target needs its window, replay reads current
+/// placement, and ordinary runtime effects require receiver confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_entry_result(stopped, unpublished, provider_until, replayed, result)))]
+pub fn provider_entry<T, P>(
+    stopped: Option<(T, P)>,
+    unpublished: bool,
+    provider_until: Option<T>,
+    replayed: bool,
+) -> ProviderEntry<T, P> {
+    if let Some((until, proof)) = stopped {
+        ProviderEntry::CheckStopped(until, proof)
+    } else if unpublished {
+        match provider_until {
+            Some(until) => ProviderEntry::CheckUnpublished(until),
+            None => ProviderEntry::Refuse,
+        }
+    } else if replayed {
+        ProviderEntry::ReadReplayPlacement
+    } else {
+        ProviderEntry::ChallengeReceiver
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderPermit<P> {

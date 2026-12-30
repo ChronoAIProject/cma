@@ -2,6 +2,36 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn provider_startup_clock_result(kind: MajorOpKind, replayed: bool, read: bool) -> bool {
+    &&& (read ==> !replayed)
+    &&& (!replayed ==> (read <==> kind is ReviveSandbox || kind is UpdateSandboxImage))
+}
+
+pub open spec fn provider_startup_duration_result(phase: OpExecPhase, lease: i64,
+    deadline: i64, now: i64, remaining: u64) -> bool {
+    let signed_limit = i64::MAX as int;
+    let lease_window = lease as int - now as int;
+    let deadline_window = deadline as int - now as int;
+    let within_lease = if lease_window > signed_limit { signed_limit } else { lease_window };
+    let within_budget = if phase is Executing && deadline_window < within_lease {
+        deadline_window
+    } else {
+        within_lease
+    };
+    remaining as int == if within_budget > 0 { within_budget } else { 0int }
+}
+
+pub open spec fn provider_entry_result<T, P>(stopped: Option<(T, P)>, unpublished: bool,
+    provider_until: Option<T>, replayed: bool, plan: ProviderEntry<T, P>) -> bool {
+    match plan {
+        ProviderEntry::CheckStopped(until, proof) => stopped == Some((until, proof)),
+        ProviderEntry::CheckUnpublished(until) => stopped is None && unpublished && provider_until == Some(until),
+        ProviderEntry::Refuse => stopped is None && unpublished && provider_until is None,
+        ProviderEntry::ReadReplayPlacement => stopped is None && !unpublished && replayed,
+        ProviderEntry::ChallengeReceiver => stopped is None && !unpublished && !replayed,
+    }
+}
+
 pub open spec fn receiver_renewal_result<T, E>(observed: Result<Option<T>, E>, retried: bool,
     plan: ReceiverRenewal<T, E>) -> bool {
     match plan {

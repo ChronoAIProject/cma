@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    receiver_grant_plan, receiver_rollback_plan, worker_lease_acquisition, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition, WorkerReclaim,
+    provider_entry, provider_startup_window_ms, provider_startup_window_required,
+    receiver_grant_plan, receiver_rollback_plan, worker_lease_acquisition, ProviderEntry,
+    ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+    ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -13,56 +14,6 @@ use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
-
-fn provider_startup_window_required(kind: MajorOpKind, replayed: bool) -> bool {
-    !replayed
-        && matches!(
-            kind,
-            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-        )
-}
-
-fn provider_startup_window_ms(
-    phase: OpExecPhase,
-    lease_until_ms: i64,
-    deadline_at_ms: i64,
-    now_ms: i64,
-) -> u64 {
-    let until_ms = match phase {
-        OpExecPhase::Executing => lease_until_ms.min(deadline_at_ms),
-        OpExecPhase::FencingRollback => lease_until_ms,
-    };
-    u64::try_from(until_ms.saturating_sub(now_ms)).unwrap_or_default()
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ProviderEntry<T, P> {
-    CheckStopped(T, P),
-    CheckUnpublished(T),
-    Refuse,
-    ReadReplayPlacement,
-    ChallengeReceiver,
-}
-
-fn provider_entry<T, P>(
-    stopped: Option<(T, P)>,
-    unpublished: bool,
-    provider_until: Option<T>,
-    replayed: bool,
-) -> ProviderEntry<T, P> {
-    if let Some((until, proof)) = stopped {
-        ProviderEntry::CheckStopped(until, proof)
-    } else if unpublished {
-        match provider_until {
-            Some(until) => ProviderEntry::CheckUnpublished(until),
-            None => ProviderEntry::Refuse,
-        }
-    } else if replayed {
-        ProviderEntry::ReadReplayPlacement
-    } else {
-        ProviderEntry::ChallengeReceiver
-    }
-}
 
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -219,7 +170,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: core — Sample the operation and placement windows and execute the selected refresh before confirming custody. | receiver::receiver_grant_plan
+    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -543,59 +494,5 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_window_only_reads_the_clock_for_a_fresh_runtime_transition() {
-        for (kind, replayed, read) in [
-            (MajorOpKind::ReviveSandbox, false, true),
-            (MajorOpKind::UpdateSandboxImage, false, true),
-            (MajorOpKind::ReviveSandbox, true, false),
-            (MajorOpKind::PauseSandbox, false, false),
-        ] {
-            assert_eq!(provider_startup_window_required(kind, replayed), read);
-        }
-    }
-
-    #[test]
-    fn provider_window_keeps_the_signed_clock_boundaries() {
-        use OpExecPhase::{Executing, FencingRollback};
-        assert_eq!(provider_startup_window_ms(Executing, 30, 20, 19), 1);
-        assert_eq!(provider_startup_window_ms(Executing, 20, 30, 20), 0);
-        assert_eq!(provider_startup_window_ms(Executing, 30, 20, 21), 0);
-        assert_eq!(provider_startup_window_ms(FencingRollback, 30, 20, 21), 9);
-        assert_eq!(
-            provider_startup_window_ms(Executing, i64::MAX, i64::MAX, i64::MIN),
-            i64::MAX as u64
-        );
-    }
-
-    #[test]
-    fn provider_entry_keeps_the_first_qualified_source() {
-        assert_eq!(
-            provider_entry(Some((11, "proof")), true, Some(12), true),
-            ProviderEntry::CheckStopped(11, "proof"),
-        );
-        assert_eq!(
-            provider_entry::<_, ()>(None, true, Some(12), true),
-            ProviderEntry::CheckUnpublished(12),
-        );
-        assert_eq!(
-            provider_entry::<u64, ()>(None, true, None, true),
-            ProviderEntry::Refuse
-        );
-        assert_eq!(
-            provider_entry::<u64, ()>(None, false, None, true),
-            ProviderEntry::ReadReplayPlacement,
-        );
-        assert_eq!(
-            provider_entry::<u64, ()>(None, false, None, false),
-            ProviderEntry::ChallengeReceiver,
-        );
     }
 }
