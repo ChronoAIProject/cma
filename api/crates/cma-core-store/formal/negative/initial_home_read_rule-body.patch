@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules.rs
+@@ -42,3 +42,3 @@
+ pub fn initial_home_read(operation: RecoveryOperation, phase: RecoveryPhase) -> bool {
+-    matches!(operation, RecoveryOperation::Provision) && matches!(phase, RecoveryPhase::Executing)
++    matches!(operation, RecoveryOperation::Provision) || matches!(phase, RecoveryPhase::Executing)
+ }
