@@ -2,5 +2,5 @@
 +++ b/src/usage_export/measured_publish_rules_spec.rs
 @@ -8,3 +8,2 @@
      &&& (result matches Some(action) ==> {
--        &&& (action.write is Hold <==> held)
-         &&& (action.write is Fact <==> !held && !unchanged)
+-        &&& ((action.write is Hold) <==> held)
+         &&& ((action.write is Fact) <==> !held && !unchanged)

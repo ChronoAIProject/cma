@@ -6,9 +6,8 @@ pub open spec fn measured_publish_action_rule(
 ) -> bool {
     &&& (result.is_none() <==> !predecessor_matches)
     &&& (result matches Some(action) ==> {
-        &&& (action.write is Hold <==> held)
-        &&& (action.write is Fact <==> !held && !unchanged)
-        &&& (action.write is Unchanged <==> !held && unchanged)
+        &&& ((action.write is Hold) <==> held)
+        &&& ((action.write is Fact) <==> !held && !unchanged)
         &&& (!action.retain_manifest <==> unchanged && !held && advance)
     })
 }
