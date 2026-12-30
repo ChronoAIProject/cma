@@ -1,9 +1,10 @@
+//! Validate the Sandbox transaction's aggregate lineage and event.
+
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction};
 use layer2_core::sandbox::{SandboxEventKind, WorkspaceStatus};
 
-pub(super) fn validate_transaction(
-    transaction: &SandboxTransaction,
-) -> Result<(), SandboxStoreError> {
+// formal: blocked — Compare the original worktree/Agent lineage and Workspace event fields. | Sandbox transaction and domain records | workspace_admission_and_terminal_event_failures_roll_back_the_aggregate
+pub fn validate_transaction(transaction: &SandboxTransaction) -> Result<(), SandboxStoreError> {
     match transaction {
         SandboxTransaction::CreateWorktreeAndAgent {
             worktree, agent, ..
@@ -29,6 +30,7 @@ pub(super) fn validate_transaction(
     }
 }
 
+// formal: blocked — Compare the Workspace status and the exact event payload. | Workspace and Sandbox event records | workspace_admission_and_terminal_event_failures_roll_back_the_aggregate
 fn workspace_event_matches(
     workspace: &layer2_core::sandbox::Workspace,
     event: &SandboxEventKind,

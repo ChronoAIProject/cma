@@ -16,6 +16,7 @@ use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::sandbox_transaction_validation::validate_transaction;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -36,12 +37,10 @@ use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
-mod validation;
 mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
-use validation::validate_transaction;
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
