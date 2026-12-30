@@ -31,9 +31,18 @@ fn origin_replay_keys_keep_the_source_namespace() {
             origin
         );
     }
-    assert!(
+    assert_eq!(
         serde_json::from_value::<SandboxOrigin>(json!({"type": "manual", "launch_id": "extra"}))
-            .is_err()
+            .unwrap(),
+        SandboxOrigin::Manual
+    );
+    let error = serde_json::from_value::<SandboxOrigin>(json!({
+        "type": "trigger", "launch_id": "shared", "unrelated": true
+    }))
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "unknown field `unrelated`, expected `launch_id`"
     );
 }
 
