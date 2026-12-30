@@ -12,6 +12,7 @@ use layer2_core::{SandboxId, ServiceId};
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
+pub mod collections;
 pub mod owner_authority;
 pub mod phase;
 mod phase_encoding;
@@ -248,7 +249,7 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | The executable phase and evidence decisions have separate contracts. Cross-record and notification validation still use legacy types. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
+    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | Project legacy identity and runtime evidence, check through the record and phase rules, and retain the order of the domain proposal and canonical digest calls. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
@@ -318,15 +319,17 @@ impl AgentAccessRecord {
                         intent.agent_revision,
                         intent.target_turn,
                         intent.previous_commands.len(),
-                    ) || intent.previous_commands.iter().any(|id| {
-                        id.as_str().is_empty()
-                            || Some(id) == self.progress.notification_command_id.as_ref()
-                    }) || intent
-                        .previous_commands
-                        .iter()
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .len()
-                        != intent.previous_commands.len()
+                    ) || !collections::command_history_is_valid(
+                        &intent
+                            .previous_commands
+                            .iter()
+                            .map(AgentCommandId::as_str)
+                            .collect::<Vec<_>>(),
+                        self.progress
+                            .notification_command_id
+                            .as_ref()
+                            .map(AgentCommandId::as_str),
+                    )
                 })
             || !record_checks::runtime_custody_is_valid(
                 self.phase,
@@ -376,14 +379,23 @@ impl AgentAccessRecord {
             }
             let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
             layer2_core::sandbox::agent_access::validate_access_services(&services)?;
-            if command_key_hash.len() != 64
+            if !collections::approval_key_hash_is_valid(command_key_hash.len())
                 || !valid_owner_authorization(authorization)
-                || !self
-                    .proposal
-                    .services
-                    .iter()
-                    .all(|value| services.contains(value))
-                || services.windows(2).any(|pair| pair[0] >= pair[1])
+                || !collections::approved_services_cover(
+                    &self
+                        .proposal
+                        .services
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>(),
+                    &services.iter().map(String::as_str).collect::<Vec<_>>(),
+                )
+                || !collections::approved_services_are_sorted(
+                    &services
+                        .iter()
+                        .map(|service| service.as_bytes())
+                        .collect::<Vec<_>>(),
+                )
             {
                 return Err(AgentAccessError::Invalid);
             }
