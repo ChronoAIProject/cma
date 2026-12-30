@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -14,3 +14,4 @@
+ pub open spec fn original_receiver_launch_result(observed: ImageUpdateLaunchRead, admitted: bool) -> bool {
+-    admitted <==> observed == ImageUpdateLaunchRead::Replayed { permit_present: false }
++    (observed == ImageUpdateLaunchRead::Replayed { permit_present: false } ==> admitted)
++        && (admitted ==> observed == ImageUpdateLaunchRead::Replayed { permit_present: false } || observed is StaleFence)
+ }

@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -543,3 +543,2 @@
+     stored.storage_class == receipt.storage_class
+-        && stored.capacity_gib == receipt.capacity_gib
+         && stored.template == receipt.template

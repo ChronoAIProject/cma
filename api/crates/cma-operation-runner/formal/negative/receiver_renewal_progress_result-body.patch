@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1483,3 +1483,3 @@
+ pub fn receiver_renewal_progress(previous: i64, refreshed: i64, placement_extension: u128) -> bool {
+-    refreshed > previous || placement_extension > 0
++    refreshed > previous || placement_extension >= 0
+ }
