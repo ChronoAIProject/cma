@@ -89,7 +89,7 @@ impl WorkspaceWorker {
             },
             setup: CommandPlan {
                 commands,
-                timeout_seconds: execution.command_timeout_seconds.min(budget),
+                timeout_seconds: timeouts.command_seconds,
                 total_timeout_seconds: timeouts.total_seconds,
                 output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
             },
