@@ -16,11 +16,16 @@ pub fn check_legal_terms_setting(raw: Option<&str>) {
     proof {
         reveal_strlit("");
         reveal_strlit(" ");
+        assert(vstd::utf8::is_ascii_chars(""@));
         assert(vstd::utf8::is_ascii_chars(" "@));
+        vstd::utf8::is_ascii_chars_encode_utf8(""@);
         vstd::utf8::is_ascii_chars_encode_utf8(" "@);
+        assert(vstd::utf8::encode_utf8(""@).len() == 0);
         assert(vstd::utf8::encode_utf8(" "@).len() == 1);
     }
-    assert(missing.is_none() && empty.is_none() && whitespace == Some(" "));
+    assert(missing.is_none());
+    assert(empty.is_none());
+    assert(whitespace is Some && whitespace->0@ == " "@);
 }
 
 pub fn check_task_experience_source(raw: Option<&str>) {
