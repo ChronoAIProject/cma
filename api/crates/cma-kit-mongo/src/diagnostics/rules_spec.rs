@@ -40,11 +40,11 @@ pub open spec fn sample_totals_rule(
     &&& after.max_us >= before.max_us && after.max_us >= micros
     &&& (after.max_us == before.max_us || after.max_us == micros)
     &&& after.docs as int == cap_counter(before.docs as int + docs.unwrap_or(0) as int)
-    &&& after.docs_known as int == cap_counter(before.docs_known as int + if docs is Some { 1 } else { 0 })
+    &&& after.docs_known as int == cap_counter(before.docs_known as int + if docs is Some { 1int } else { 0int })
     &&& after.outcomes_unknown as int == cap_counter(
-        before.outcomes_unknown as int + if command && !outcome_known { 1 } else { 0 },
+        before.outcomes_unknown as int + if command && !outcome_known { 1int } else { 0int },
     )
-    &&& after.failures as int == cap_counter(before.failures as int + if failed { 1 } else { 0 })
+    &&& after.failures as int == cap_counter(before.failures as int + if failed { 1int } else { 0int })
     &&& after.duration_buckets@ == before.duration_buckets@
 }
 
