@@ -1,6 +1,6 @@
 //! Workspace claim evidence decoded from persisted BSON.
 
-use mongodb::bson::{Bson, Document};
+use mongodb::bson::{doc, Bson, Document};
 
 #[doc(hidden)]
 pub mod rules;
@@ -27,5 +27,27 @@ pub fn admitted_origin_present(raw: &Bson) -> bool {
     rules::origin_present(
         raw.as_document()
             .map(|lease| lease.contains_key(rules::origin_field())),
+    )
+}
+
+pub fn after_workspace(filter: Document, ready_at: &str, id: &str) -> Document {
+    let plan = rules::cursor_filter(ready_at, id);
+    doc! { (plan.conjunction): [filter, { (plan.alternatives): [
+        { (plan.ready_field): { (plan.later): plan.ready_at } },
+        { (plan.ready_field): plan.ready_at, (plan.id_field): { (plan.later): plan.workspace } },
+    ] }] }
+}
+
+pub fn scoped_page<Key>(
+    scope: &cma_sandbox_domain::placement::WorkScope<'_>,
+    after: Option<&cma_sandbox_domain::placement::ScopedCursor<Key>>,
+    limit: u16,
+) -> cma_operation_runner::writer::Page {
+    cma_operation_runner::writer::page(
+        limit,
+        layer2_core::sandbox::store::MAX_PAGE_SIZE,
+        scope,
+        after.map(|cursor| cursor.placement_revision),
+        cma_sandbox_domain::ownership::PROTOCOL_VERSION,
     )
 }

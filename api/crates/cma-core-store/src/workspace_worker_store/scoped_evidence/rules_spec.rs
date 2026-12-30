@@ -22,4 +22,10 @@ pub open spec fn workspace_origin_presence(document: Option<bool>, present: bool
     present == !(document matches Some(false))
 }
 
+pub open spec fn workspace_cursor_filter(ready_at: &str, workspace: &str, plan: WorkspaceCursor) -> bool {
+    plan.conjunction@ == "$and"@ && plan.alternatives@ == "$or"@
+        && plan.ready_field@ == "work_ready_at"@ && plan.id_field@ == "_id"@
+        && plan.later@ == "$gt"@ && plan.ready_at@ == ready_at@ && plan.workspace@ == workspace@
+}
+
 }

@@ -46,3 +46,27 @@ pub fn origin_present(document: Option<bool>) -> bool {
 pub fn origin_field() -> &'static str {
     ORIGIN_FIELD
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkspaceCursor<'a> {
+    pub conjunction: &'static str,
+    pub alternatives: &'static str,
+    pub ready_field: &'static str,
+    pub id_field: &'static str,
+    pub later: &'static str,
+    pub ready_at: &'a str,
+    pub workspace: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures workspace_cursor_filter(ready_at, workspace, plan)))]
+pub fn cursor_filter<'a>(ready_at: &'a str, workspace: &'a str) -> WorkspaceCursor<'a> {
+    WorkspaceCursor {
+        conjunction: "$and",
+        alternatives: "$or",
+        ready_field: "work_ready_at",
+        id_field: "_id",
+        later: "$gt",
+        ready_at,
+        workspace,
+    }
+}

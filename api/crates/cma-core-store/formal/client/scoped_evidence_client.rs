@@ -1,5 +1,5 @@
 use cma_core_store::workspace_worker_store::scoped_evidence::rules::{
-    decoded_victims, origin_field, origin_present, victim_fields,
+    cursor_filter, decoded_victims, origin_field, origin_present, victim_fields,
 };
 use vstd::prelude::*;
 
@@ -31,6 +31,14 @@ pub fn missing_document_is_conservatively_present() {
     let absent = origin_present(Some(false));
     let stored = origin_present(Some(true));
     assert(malformed && !absent && stored); // checks workspace_origin_presence with scoped_evidence_client::missing_document_is_conservatively_present in workspace_scoped_evidence::origin_is_conservative_for_wrong_document_shape_and_null
+}
+
+pub fn workspace_continuation_uses_exact_sort_keys(ready: &str, id: &str) {
+    let query = cursor_filter(ready, id);
+    let ghost exact = query.conjunction@ == "$and"@ && query.alternatives@ == "$or"@
+        && query.ready_field@ == "work_ready_at"@ && query.id_field@ == "_id"@
+        && query.later@ == "$gt"@ && query.ready_at@ == ready@ && query.workspace@ == id@;
+    assert(exact); // checks workspace_cursor_filter with scoped_evidence_client::workspace_continuation_uses_exact_sort_keys in workspace_scoped_evidence::discovery_preserves_cursor_identity_and_protocol
 }
 
 }

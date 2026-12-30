@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -67,3 +67,3 @@
+         id_field: "_id",
+-        later: "$gt",
++        later: "$gte",
+         ready_at,

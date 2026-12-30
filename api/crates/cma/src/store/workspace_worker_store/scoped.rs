@@ -15,7 +15,7 @@ use crate::store::workspaces::{
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::workspace_worker_store::{
     compare_and_set_lease, due_lease_filter, find_due_leases, lease_fences,
-    numbered_lease_documents, read_numbered_lease, read_orphan_lease,
+    numbered_lease_documents, read_numbered_lease, read_orphan_lease, scoped_evidence::scoped_page,
 };
 use cma_operation_runner::claim::{
     decode_removal_incumbent, workspace_probe, Probe, ProbeCustody, WorkspaceProbe,
@@ -26,7 +26,7 @@ use cma_operation_runner::transaction::{
     stage_numbered, stage_work, ClaimPlacement, ScopePermit, StagedClaim,
 };
 use cma_operation_runner::writer::{
-    applied, binding, next_revision, page, paired_write, plan_creation, plan_removal, ClaimRequest,
+    applied, binding, next_revision, paired_write, plan_creation, plan_removal, ClaimRequest,
     Commit, CreationSnapshot, LeasePlan, ObservedCustody, Page, ParentSnapshot, RemovalSnapshot,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -50,13 +50,7 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
     ) -> Result<DuePage<Workspace, DueKey>, SandboxStoreError> {
-        match page(
-            limit,
-            MAX_PAGE_SIZE,
-            scope,
-            after.map(|key| key.placement_revision),
-            PROTOCOL_VERSION,
-        ) {
+        match scoped_page(scope, after, limit) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),
             Page::Empty => {
