@@ -95,6 +95,8 @@ pub enum AgentServiceError {
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("guaranteed model funding is unsupported")]
     ModelFundingUnsupported,
     #[error("invalid agent request: {0}")]
@@ -111,6 +113,7 @@ impl AgentServiceError {
             Self::Connection(error) => error.code(),
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
+            Self::CreditRestricted => "insufficient_credits",
             Self::ModelFundingUnsupported => "model_funding_unsupported",
             Self::Forbidden => "forbidden",
             Self::ProfileNotFound => "agent_profile_not_found",

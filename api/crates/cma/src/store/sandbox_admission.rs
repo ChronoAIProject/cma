@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use cma_core_store::credit_standing::{CreditPreflight, CreditStart};
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
     SandboxAdmission, SandboxAdmissionReplay, SandboxAdmissionResult, SandboxAdmissionStore,
@@ -119,6 +120,7 @@ async fn apply<F>(
     wait_for_prepared_lease: bool,
     retrying: bool,
     catalogue: bool,
+    credit: Option<&CreditPreflight>,
 ) -> Result<AdmissionReceipt, AdmissionError>
 where
     F: Fn() -> String + Sync,
@@ -186,6 +188,13 @@ where
             SandboxStoreError::AccountDeletionInProgress,
         ));
     }
+    super::sandbox_mongo::credit_result(
+        store
+            .read_credit_admission(session, &admission.sandbox.owner, credit)
+            .await
+            .map_err(AdmissionError::Driver)?,
+    )
+    .map_err(AdmissionError::Domain)?;
     let image_admission = canary::verify(
         &database,
         admission,

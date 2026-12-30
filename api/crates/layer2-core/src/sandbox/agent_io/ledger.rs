@@ -102,6 +102,8 @@ pub enum CommandLedgerError {
     OwnerBudgetExhausted { reset_at: u64 },
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("active session capacity is unavailable")]
     SessionCapacityUnavailable,
     #[error("Ask the owner to sign in or an authorized agent outside this Sandbox to answer.")]
@@ -139,6 +141,7 @@ impl CommandLedgerError {
             Self::Budget(reason) => reason.code(),
             Self::OwnerBudgetExhausted { .. } => crate::budget::BudgetError::OwnerExhausted.code(),
             Self::AdmissionPaused => "admission_paused",
+            Self::CreditRestricted => "insufficient_credits",
             Self::SessionCapacityUnavailable => "session_capacity_unavailable",
             Self::ApprovalRequiresExternalCaller => "approval_requires_external_caller",
             Self::Invalid => "invalid_agent_command",

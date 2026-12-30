@@ -12,6 +12,7 @@ use super::{problem_document, problem_response};
 
 pub enum HierarchyProblem {
     AdmissionPaused,
+    CreditRestricted,
     ResourceAccess(layer2_core::resource_access::ResourceAccessError),
     CredentialSetupRequired,
     ConnectionsRequired(Vec<layer2_core::ServiceId>),
@@ -58,6 +59,7 @@ impl HierarchyProblem {
             SandboxServiceError::GlobalCapacityReached => Self::GlobalCapacityReached,
             SandboxServiceError::Budget(reason) => Self::Budget(reason),
             SandboxServiceError::AdmissionPaused => Self::AdmissionPaused,
+            SandboxServiceError::CreditRestricted => Self::CreditRestricted,
             SandboxServiceError::CredentialSetupRequired => Self::CredentialSetupRequired,
             SandboxServiceError::ConnectionsRequired { services } => {
                 Self::ConnectionsRequired(services)
@@ -123,6 +125,7 @@ impl HierarchyProblem {
             WorkspaceServiceError::InvalidOrigin => Self::Invalid("invalid_workspace_origin"),
             WorkspaceServiceError::Budget(reason) => Self::Budget(reason),
             WorkspaceServiceError::AdmissionPaused => Self::AdmissionPaused,
+            WorkspaceServiceError::CreditRestricted => Self::CreditRestricted,
             WorkspaceServiceError::Corrupt(_) | WorkspaceServiceError::Unavailable(_) => {
                 Self::Unavailable
             }
@@ -187,6 +190,18 @@ impl IntoResponse for HierarchyProblem {
         let retry = matches!(self, Self::RetirementCleanupInProgress);
         let (status, slug, detail, code, fields) = match self {
             Self::AdmissionPaused => return super::admission_problem::paused(),
+            Self::CreditRestricted => {
+                let status = StatusCode::PAYMENT_REQUIRED;
+                return problem_response(
+                    status,
+                    problem_document(
+                        status,
+                        "insufficient-credits",
+                        layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+                        "insufficient_credits",
+                    ),
+                );
+            }
             Self::ResourceAccess(error) => {
                 return super::resource_access_problem::ResourceProblem(error).into_response()
             }

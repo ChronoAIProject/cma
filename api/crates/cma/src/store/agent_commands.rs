@@ -76,6 +76,9 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
             ConversationError::Domain(SandboxStoreError::AdmissionPaused) => {
                 CommandLedgerError::AdmissionPaused.into()
             }
+            ConversationError::Domain(SandboxStoreError::CreditRestricted) => {
+                CommandLedgerError::CreditRestricted.into()
+            }
             ConversationError::Domain(SandboxStoreError::SessionCapacityUnavailable) => {
                 CommandLedgerError::SessionCapacityUnavailable.into()
             }
@@ -510,6 +513,9 @@ impl AgentCommandStore for MongoSandboxStore {
         request: layer2_core::sandbox::agent_io::DirectPersonalCommandRequest,
     ) -> Result<layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome, CommandLedgerError>
     {
+        if self.credit_standing().is_some() {
+            return Ok(layer2_core::sandbox::agent_io::DirectPersonalCommandOutcome::Fallback);
+        }
         reserve::direct::run(self, request).await
     }
 }

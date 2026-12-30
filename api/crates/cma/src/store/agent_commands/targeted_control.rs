@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
     CommandReservation, QueuedInterruptBinding, TargetedControlBinding, TargetedControlInspection,
@@ -275,9 +276,20 @@ pub(super) async fn reserve_in_session(
     request: &TargetedControlReservation,
     replacement: Option<&CommandReservation>,
     queued: Option<&QueuedInterruptBinding>,
+    credit: Option<&CreditPreflight>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(AdmittedTargetedControl, Option<Box<AdmittedAgentCommand>>), ApplyError> {
-    match apply::apply(store, request, Mode::Reserve, replacement, queued, session).await? {
+    match apply::apply(
+        store,
+        request,
+        Mode::Reserve,
+        replacement,
+        queued,
+        credit,
+        session,
+    )
+    .await?
+    {
         (TargetedControlInspection::Existing(value), message) => Ok((*value, message)),
         _ => Err(CommandLedgerError::Corrupt.into()),
     }
@@ -310,6 +322,18 @@ async fn execute(
     mode: Mode,
 ) -> Result<TargetedControlInspection, CommandLedgerError> {
     request.validate()?;
+    let credit = if mode == Mode::Reserve
+        && request.command.envelope.command
+            != layer2_core::sandbox::agent_io::AgentCommand::Interrupt
+    {
+        store
+            .credit_preflight_for_sandbox(&request.command.parent.sandbox_id)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let mut retries = CommandAdmissionRetries::with_deadline(
         request.command.authority_deadline,
         request.retry_deadline,
@@ -348,7 +372,17 @@ async fn execute(
         }
         .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut session = GuardedSession::new(session, true);
-        let result = match apply::apply(store, &request, mode, None, None, &mut session).await {
+        let result = match apply::apply(
+            store,
+            &request,
+            mode,
+            None,
+            None,
+            credit.as_ref(),
+            &mut session,
+        )
+        .await
+        {
             Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;

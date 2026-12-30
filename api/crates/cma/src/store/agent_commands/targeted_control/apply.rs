@@ -1,4 +1,5 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentCommand, CommandLedgerError,
@@ -24,6 +25,7 @@ pub(super) async fn apply(
     mode: Mode,
     replacement: Option<&CommandReservation>,
     queued: Option<&QueuedInterruptBinding>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
     let (agent, agent_row, parent, output_floor, has_presentation, commands) =
@@ -196,7 +198,7 @@ pub(super) async fn apply(
         queued,
     };
     let (CommandReservationResult::Created(record), message) =
-        reserve::apply_guarded(store, &command, guard, session)
+        reserve::apply_guarded(store, &command, guard, credit, session)
             .await
             .map_err(|error| trace_rejection(request, "command_reservation", error))?
     else {

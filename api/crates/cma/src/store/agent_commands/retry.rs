@@ -232,6 +232,16 @@ pub(super) async fn reserve_command(
     request: &CommandReservation,
     guard: reserve::ReservationGuard<'_>,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
+    let credit =
+        if request.envelope.command == layer2_core::sandbox::agent_io::AgentCommand::Interrupt {
+            None
+        } else {
+            store
+                .credit_preflight_for_sandbox(&request.parent.sandbox_id)
+                .await
+                .ok()
+                .flatten()
+        };
     let mut retries = CommandAdmissionRetries::new(request.authority_deadline);
     let mut transient_abort = false;
     while retries.next().await {
@@ -254,7 +264,8 @@ pub(super) async fn reserve_command(
         // Without a separate barrier command, a cancelled first read can still
         // open the server transaction before the driver marks it started.
         let mut session = GuardedSession::new(session, read_first);
-        let reservation = reserve::apply_guarded(store, request, guard, &mut session).await;
+        let reservation =
+            reserve::apply_guarded(store, request, guard, credit.as_ref(), &mut session).await;
         let result = match reservation {
             Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {

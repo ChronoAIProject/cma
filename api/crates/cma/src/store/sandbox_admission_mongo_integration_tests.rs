@@ -419,3 +419,119 @@ async fn exact_admission_replay_precedes_deletion_but_new_admission_is_refused()
     );
     client.database(&database).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn new_create_checks_persisted_payer_in_session_and_replay_skips_credit() {
+    use cma_core_store::credit_standing::{
+        CreditAdmission, CreditObservation, CreditPreflight, CreditRead, CreditStart,
+        CreditStopTarget, OwnerCreditStanding,
+    };
+    use mongodb::{error::Result, ClientSession, Database};
+    use std::sync::{Arc, Mutex};
+
+    type Calls = Arc<Mutex<Vec<(&'static str, SubjectId)>>>;
+    struct Standing {
+        database: Database,
+        calls: Calls,
+    }
+
+    #[async_trait::async_trait]
+    impl OwnerCreditStanding for Standing {
+        async fn preflight(
+            &self,
+            payer: &SubjectId,
+            start: CreditStart,
+        ) -> Result<CreditPreflight> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(("preflight", payer.clone()));
+            Ok(CreditPreflight {
+                payer: payer.clone(),
+                start,
+                read: CreditRead::Unknown,
+            })
+        }
+
+        async fn read_admission_in_session(
+            &self,
+            session: &mut ClientSession,
+            payer: &SubjectId,
+            preflight: &CreditPreflight,
+            _: u64,
+        ) -> Result<CreditAdmission> {
+            let admissions = self
+                .database
+                .collection::<mongodb::bson::Document>("sandbox_admissions");
+            let filter = doc! { "_id": payer.as_str() };
+            let durable = admissions.find_one(filter.clone()).await?.unwrap();
+            let current = admissions.find_one(filter).session(session).await?.unwrap();
+            assert_eq!(
+                current.get_i64("fence").unwrap(),
+                durable.get_i64("fence").unwrap() + 1,
+            );
+            assert_eq!(payer, &preflight.payer);
+            assert_eq!(preflight.start, CreditStart::Ordinary);
+            self.calls.lock().unwrap().push(("session", payer.clone()));
+            Ok(CreditAdmission::Restricted)
+        }
+
+        async fn refresh_restriction(&self, _: &SubjectId) -> Result<Option<CreditObservation>> {
+            panic!("Create must not request stop authority")
+        }
+
+        async fn fence_credit_stop_in_session(
+            &self,
+            _: &mut ClientSession,
+            _: &SubjectId,
+            _: CreditObservation,
+            _: &CreditStopTarget,
+            _: u64,
+        ) -> Result<bool> {
+            panic!("Create must not write standing")
+        }
+    }
+
+    let (client, name) = database("credit_create").await;
+    let database = client.database(&name);
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let original = admission("sbx_credit_existing", "credit-existing", 4);
+    let persisted_payer = original.sandbox.owner.clone();
+    assert!(matches!(
+        store.admit_sandbox(original.clone()).await.unwrap(),
+        SandboxAdmissionResult::Created(_)
+    ));
+    let calls = Calls::default();
+    store
+        .install_credit_standing(Arc::new(Standing {
+            database: database.clone(),
+            calls: calls.clone(),
+        }))
+        .unwrap();
+
+    assert!(matches!(
+        store.admit_sandbox(original).await.unwrap(),
+        SandboxAdmissionResult::Existing(_)
+    ));
+    assert!(calls.lock().unwrap().is_empty());
+    let denied = admission("sbx_credit_denied", "credit-denied", 4);
+    assert!(matches!(
+        store.admit_sandbox(denied.clone()).await,
+        Err(SandboxStoreError::CreditRestricted)
+    ));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![
+            ("preflight", persisted_payer.clone()),
+            ("session", persisted_payer)
+        ],
+    );
+    assert!(store
+        .sandboxes
+        .find_one(doc! { "_id": denied.sandbox.id.as_str() })
+        .await
+        .unwrap()
+        .is_none());
+    database.drop().await.unwrap();
+}

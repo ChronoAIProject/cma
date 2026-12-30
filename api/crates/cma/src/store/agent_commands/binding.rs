@@ -410,6 +410,29 @@ pub(in crate::store) async fn bind(
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
         super::targeted_control::validate_retained_cancel(&row, &command)?;
     }
+    if store.credit_standing().is_some()
+        && command.receipt.envelope.command != AgentCommand::Interrupt
+    {
+        let row = store
+            .sandboxes
+            .find_one(doc! {"_id": current.sandbox_id.as_str()})
+            .session(&mut *session)
+            .await?
+            .ok_or(CommandLedgerError::NotFound)?;
+        let parent =
+            super::super::sandboxes::read_sandbox(&row).map_err(|_| CommandLedgerError::Corrupt)?;
+        if parent.owner != current.owner {
+            return Err(CommandLedgerError::NotFound.into());
+        }
+        super::reserve::check_work_credit(
+            store,
+            session,
+            &parent,
+            &command.receipt.envelope.command,
+            None,
+        )
+        .await?;
+    }
     super::super::media_uploads::require_continuation(store, &command.receipt.envelope, session)
         .await?;
     let revision = pending.map_or(command.revision, |observed| observed.revision);
@@ -495,6 +518,7 @@ pub(in crate::store) fn domain_error(error: CommandLedgerError) -> SandboxStoreE
     match error {
         CommandLedgerError::Corrupt => SandboxStoreError::Corrupt(error.to_string()),
         CommandLedgerError::Unavailable => SandboxStoreError::Unavailable(error.to_string()),
+        CommandLedgerError::CreditRestricted => SandboxStoreError::CreditRestricted,
         _ => SandboxStoreError::Conflict,
     }
 }

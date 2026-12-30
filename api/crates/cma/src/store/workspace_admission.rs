@@ -1,5 +1,6 @@
 //! Transactional Mongo admission and removal for workspace aggregates.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 pub(super) mod commit;
 pub(super) mod retry;
 mod revival;
@@ -109,6 +110,7 @@ async fn apply_admission(
     admission: &WorkspaceAdmission,
     catalogue: bool,
     lifecycle: Option<(&str, &str)>,
+    credit: Option<&CreditPreflight>,
     session: &mut mongodb::ClientSession,
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
@@ -117,7 +119,6 @@ async fn apply_admission(
         .await
         .map_err(ApplyError::Domain)?;
     let candidate = &admission.workspace;
-    lock_sandbox(store, candidate.sandbox_id.as_str(), session).await?;
     let sandbox_row = store
         .sandboxes
         .find_one(doc! { "_id": candidate.sandbox_id.as_str() })
@@ -200,6 +201,12 @@ async fn apply_admission(
             };
         }
     }
+    store
+        .check_parent_credit(session, &sandbox, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
+    lock_sandbox(store, candidate.sandbox_id.as_str(), session).await?;
     if let Some((operation, token)) = lifecycle {
         let origin_matches = match &candidate.origin {
             WorkspaceOrigin::Lifecycle { operation_id } => operation_id == operation,

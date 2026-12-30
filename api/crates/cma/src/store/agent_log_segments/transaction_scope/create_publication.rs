@@ -3,7 +3,7 @@
 use super::{TransactionIdentity, TransactionScope};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_admission::ApplyError as AdmissionError;
-use crate::store::agent_log_segments::admission::apply_catalogue;
+use crate::store::agent_log_segments::admission::{apply_catalogue, AgentAdmissionCredit};
 use crate::store::sandbox_mongo::{
     start_transaction_with_phase, MongoSandboxStore, TransactionStartError, WorkFenceAbort,
 };
@@ -45,7 +45,14 @@ impl<'session> TransactionScope<'session> {
         }
         for admission in pinned {
             match Box::pin(apply_catalogue(
-                store, admission, false, true, None, None, self,
+                store,
+                admission,
+                false,
+                true,
+                None,
+                None,
+                AgentAdmissionCredit::PinnedCreate,
+                self,
             ))
             .await
             {
