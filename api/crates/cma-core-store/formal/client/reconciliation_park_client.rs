@@ -51,23 +51,24 @@ verus! {
         assert(blocked == (now < until));
     }
 
+    fn same_numeric_value(left: &i64, right: &i64) -> (same: bool)
+        ensures same == (*left == *right)
+    { *left == *right }
+
     pub fn marker_requires_the_exact_revision_and_dispatch() {
         let null = 0i64;
         let revision = 7i64;
         let stale = 6i64;
         let dispatch = 3i64;
         let newer = 4i64;
-        let equal = |left: &i64, right: &i64| -> (same: bool)
-            ensures same == (*left == *right)
-        { *left == *right };
-        let no_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, None, None, &equal);
-        let exact = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), Some(&dispatch), &equal);
-        let wrong_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), Some(&newer), &equal);
-        let absent_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), None, &equal);
-        let wrong_revision = current_marker(Some(1), Some(&stale), Some(&revision), &null, None, None, &equal);
-        let null_revision = current_marker(Some(1), Some(&null), None, &null, None, None, &equal);
-        let absent_revision = current_marker(Some(1), None, None, &null, None, None, &equal);
-        let unknown_version = current_marker(Some(2), Some(&null), None, &null, None, None, &equal);
+        let no_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, None, None, same_numeric_value);
+        let exact = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), Some(&dispatch), same_numeric_value);
+        let wrong_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), Some(&newer), same_numeric_value);
+        let absent_dispatch = current_marker(Some(1), Some(&revision), Some(&revision), &null, Some(&dispatch), None, same_numeric_value);
+        let wrong_revision = current_marker(Some(1), Some(&stale), Some(&revision), &null, None, None, same_numeric_value);
+        let null_revision = current_marker(Some(1), Some(&null), None, &null, None, None, same_numeric_value);
+        let absent_revision = current_marker(Some(1), None, None, &null, None, None, same_numeric_value);
+        let unknown_version = current_marker(Some(2), Some(&null), None, &null, None, None, same_numeric_value);
         assert(no_dispatch && exact && !wrong_dispatch && !absent_dispatch && !wrong_revision && null_revision && !absent_revision && !unknown_version); // checks current_reconciliation_marker_rule with reconciliation_park_client::marker_requires_the_exact_revision_and_dispatch in reconciliation_park::marker_keeps_exact_bson_revision_and_dispatch
     }
 }
