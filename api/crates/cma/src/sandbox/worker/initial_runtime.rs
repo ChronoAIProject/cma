@@ -4,6 +4,7 @@ use cma_sandbox_ops::worker::initial_runtime::{
 };
 use std::time::SystemTime;
 
+use cma_operation_runner::fenced_timeout::provision_sandbox_rules::provision_sandbox_executes;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus, SandboxStoreError};
 use layer3_adapter::wire::v4::{
@@ -235,9 +236,7 @@ impl SandboxWorker {
             op_fence: ctx.lease.op_fence,
             stage: "operation_claim",
         };
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !provision_sandbox_executes(ctx.lease.op_kind, ctx.lease.phase) {
             return Err(PhaseBError::CustodyLost);
         }
         progress.stage = "read_executing_create";

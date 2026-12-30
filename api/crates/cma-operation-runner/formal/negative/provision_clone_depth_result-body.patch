@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -39,3 +39,3 @@
+     match admitted {
+-        Some(depth) => depth,
++        Some(_) => configured,
+         None => configured,

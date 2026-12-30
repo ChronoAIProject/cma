@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -100,3 +100,3 @@
+         Observation::Unsent(false) => Action::ReadDetached,
+-        Observation::Detached(Some(detached)) => Action::FenceDetached(detached),
++        Observation::Detached(Some(_)) => Action::ReadGuard,
+         Observation::Detached(None) => Action::ReadGuard,

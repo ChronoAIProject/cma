@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn provision_sandbox_executes(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::ProvisionSandbox) && matches!(phase, OpExecPhase::Executing)
++    matches!(kind, MajorOpKind::ProvisionSandbox)
+ }

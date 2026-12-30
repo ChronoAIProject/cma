@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/provision_sandbox_rules.rs
++++ b/src/fenced_timeout/provision_sandbox_rules.rs
+@@ -31,3 +31,3 @@
+         source,
+-        ProvisionCredentialSource::Managed | ProvisionCredentialSource::ManagedConnection
++        ProvisionCredentialSource::Managed | ProvisionCredentialSource::ManagedConnection | ProvisionCredentialSource::Binding
+     )

@@ -5,11 +5,14 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::{
     create_prepared::{execute_prepared, PreparedCreatePort},
     create_prepared_rules::{prepared_create_executes, PreparedBinding, PreparedParentRuntime},
+    provision_sandbox::{execute_provision_sandbox, ProvisionSandboxPort},
+    provision_sandbox_rules::{provision_sandbox_executes, ProvisionCredentialSource},
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, WarmSandbox};
+use layer2_core::sandbox::{
+    Sandbox, SandboxCredentialAuthority, SandboxCredentialSource, WarmSandbox,
+};
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
     BootstrapRuntimeResponse, PrepareAgentResourcesResponse, WorkspacePlan,
@@ -136,6 +139,142 @@ struct PreparedCreateEffects<'a> {
     custody: &'a MongoSandboxCredentialStore,
     ctx: &'a OperationContext,
     timing: ProvisionTiming,
+}
+
+struct ColdCreateEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    credentials: Option<&'a ManagedSandboxCredentials>,
+    custody: &'a MongoSandboxCredentialStore,
+    ctx: &'a OperationContext,
+    timing: ProvisionTiming,
+}
+
+impl ProvisionSandboxPort for ColdCreateEffects<'_> {
+    type Parent = Sandbox;
+    type Workspace = ColdWorkspaceSeed;
+    type Roster = Option<PinnedAgents>;
+    type Plan = WorkspacePlan;
+    type Material = CredentialMaterial;
+    type Bootstrapped = (
+        Sandbox,
+        SandboxCredentialAuthority,
+        BootstrapRuntimeResponse,
+    );
+    type Receipt = ColdCreateReceipt;
+    type Error = PhaseBError;
+
+    fn lost_custody(&self) -> PhaseBError {
+        PhaseBError::CustodyLost
+    }
+
+    async fn admitted(&self) -> Result<(Sandbox, ColdWorkspaceSeed), PhaseBError> {
+        let (parent, id, profile) = self
+            .store
+            .read_cold_create_workspace(self.ctx)
+            .await
+            .map_err(|_| retry(self.ctx))?
+            .ok_or(PhaseBError::CustodyLost)?;
+        Ok((parent, ColdWorkspaceSeed { id, profile }))
+    }
+
+    async fn pinned_roster(
+        &self,
+        workspace: &ColdWorkspaceSeed,
+    ) -> Result<Option<PinnedAgents>, PhaseBError> {
+        self.worker
+            .pinned_agents(self.store, &workspace.profile, self.ctx)
+            .await
+    }
+
+    fn clone_depth(&self, parent: &Sandbox) -> (Option<u32>, u32) {
+        (
+            parent.work.execution.map(|execution| execution.clone_depth),
+            self.worker.config.execution.clone_depth,
+        )
+    }
+
+    fn plan(
+        &self,
+        workspace: &ColdWorkspaceSeed,
+        clone_depth: u32,
+    ) -> Result<WorkspacePlan, PhaseBError> {
+        workspace.plan(clone_depth)
+    }
+
+    async fn bind(&self, parent: &Sandbox) -> Result<Option<Sandbox>, PhaseBError> {
+        // Binding and mint custody both write the parent. A failed allocation
+        // must leave the one credential dispatch available for recovery.
+        crate::sandbox::home_native::COLD_CREATE_ALLOCATION
+            .scope(
+                (),
+                self.worker
+                    .bind_cold_runtime(self.store, self.ctx, parent.clone()),
+            )
+            .await
+    }
+
+    fn credential_source(&self, parent: &Sandbox) -> ProvisionCredentialSource {
+        match &parent.credential.source {
+            SandboxCredentialSource::Managed => ProvisionCredentialSource::Managed,
+            SandboxCredentialSource::ManagedConnection { .. } => {
+                ProvisionCredentialSource::ManagedConnection
+            }
+            SandboxCredentialSource::Provided { .. } => ProvisionCredentialSource::Provided,
+            SandboxCredentialSource::Binding { .. } => ProvisionCredentialSource::Binding,
+        }
+    }
+
+    async fn issue_managed(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
+        let credentials = self.credentials.ok_or(PhaseBError::Fatal)?;
+        match issue_create_credential(credentials, self.custody, parent, self.ctx).await {
+            Ok(material) => Ok(material),
+            Err(error) => Err(create_issuance_refusal(self.store, self.ctx, error).await),
+        }
+    }
+
+    async fn read_provided(&self, parent: &Sandbox) -> Result<CredentialMaterial, PhaseBError> {
+        // Provided keys are staged by admission and never cross the issuer boundary.
+        self.custody
+            .get(&parent.id, 1)
+            .await
+            .map_err(|_| retry(self.ctx))?
+            .ok_or_else(|| retry(self.ctx))
+    }
+
+    async fn bootstrap(
+        &self,
+        plan: WorkspacePlan,
+        material: CredentialMaterial,
+        freshly_bound: Option<Sandbox>,
+    ) -> Result<Self::Bootstrapped, PhaseBError> {
+        self.worker
+            .execute_cold_bootstrap_with_bound(self.store, self.ctx, plan, material, freshly_bound)
+            .await
+    }
+
+    fn runtime_and_credential_ready(&mut self) {
+        self.timing.completed("cold_runtime_and_credential_ready");
+    }
+
+    fn bootstrap_confirmed(&mut self) {
+        self.timing.completed("cold_bootstrap_confirmed");
+    }
+
+    fn receipt(
+        &self,
+        (parent, credential, bootstrap): Self::Bootstrapped,
+        workspace: ColdWorkspaceSeed,
+        pinned_agents: Option<PinnedAgents>,
+    ) -> ColdCreateReceipt {
+        ColdCreateReceipt {
+            parent,
+            credential,
+            bootstrap,
+            workspace,
+            pinned_agents,
+        }
+    }
 }
 
 impl PreparedCreatePort for PreparedCreateEffects<'_> {
@@ -337,52 +476,20 @@ impl SandboxWorker {
         custody: &MongoSandboxCredentialStore,
         ctx: &OperationContext,
     ) -> Result<ColdCreateReceipt, PhaseBError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        if !provision_sandbox_executes(ctx.lease.op_kind, ctx.lease.phase) {
             return Err(PhaseBError::CustodyLost);
         }
-        let mut timing = ProvisionTiming::new();
-        let (parent, id, profile) = store
-            .read_cold_create_workspace(ctx)
-            .await
-            .map_err(|_| retry(ctx))?
-            .ok_or(PhaseBError::CustodyLost)?;
-        let pinned_agents = self.pinned_agents(store, &profile, ctx).await?;
-        let workspace = ColdWorkspaceSeed { id, profile };
-        let execution = parent.work.execution.unwrap_or(self.config.execution);
-        let plan = workspace.plan(execution.clone_depth)?;
-        // Binding and mint custody both write the parent. A failed allocation
-        // must leave the one credential dispatch available for recovery.
-        let freshly_bound = crate::sandbox::home_native::COLD_CREATE_ALLOCATION
-            .scope((), self.bind_cold_runtime(store, ctx, parent.clone()))
-            .await?;
-        let material = if parent.credential.source.is_managed() {
-            let credentials = credentials.ok_or(PhaseBError::Fatal)?;
-            match issue_create_credential(credentials, custody, &parent, ctx).await {
-                Ok(material) => material,
-                Err(error) => return Err(create_issuance_refusal(store, ctx, error).await),
-            }
-        } else {
-            // Provided keys are staged by admission and never cross the issuer boundary.
-            custody
-                .get(&parent.id, 1)
-                .await
-                .map_err(|_| retry(ctx))?
-                .ok_or_else(|| retry(ctx))?
+        let mut effects = ColdCreateEffects {
+            worker: self,
+            store,
+            credentials,
+            custody,
+            ctx,
+            timing: ProvisionTiming::new(),
         };
-        timing.completed("cold_runtime_and_credential_ready");
-        let (parent, credential, bootstrap) = self
-            .execute_cold_bootstrap_with_bound(store, ctx, plan, material, freshly_bound)
-            .await?;
-        timing.completed("cold_bootstrap_confirmed");
-        Ok(ColdCreateReceipt {
-            parent,
-            credential,
-            bootstrap,
-            workspace,
-            pinned_agents,
-        })
+        let effects = &mut effects;
+        constructed(move || execute_provision_sandbox(effects, ctx.lease.op_kind, ctx.lease.phase))
+            .await
     }
 
     /// A Workspace that pins Agents publishes with every one of them or not

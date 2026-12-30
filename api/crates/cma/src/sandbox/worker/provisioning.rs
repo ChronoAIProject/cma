@@ -2,8 +2,11 @@
 
 use std::sync::Arc;
 
+use cma_operation_runner::fenced_timeout::provision_sandbox::{
+    fence_provision_allocation, ProvisionRollbackPort,
+};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use layer3_adapter::create_allocation::{
     AllocationResource, AllocationRollbackJournal, CreateAllocationClaim, CreateAllocationRollback,
@@ -13,11 +16,92 @@ use layer3_adapter::create_allocation::{
 mod prepared;
 
 use super::fenced_timeout::{
-    ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+    constructed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof,
 };
 use super::native_create::{CreateRollbackReceipt, RollbackHome};
 use super::SandboxWorker;
-use crate::store::MongoSandboxStore;
+use crate::store::{
+    warm_pools_v2::adapter_contract::DetachedHomeAuthority, MongoSandboxStore, V2ClaimGuardRollback,
+};
+
+struct ProvisionRollbackEffects<'a> {
+    worker: &'a SandboxWorker,
+    store: &'a MongoSandboxStore,
+    ctx: &'a OperationContext,
+}
+
+impl ProvisionRollbackPort for ProvisionRollbackEffects<'_> {
+    type Detached = (Sandbox, DetachedHomeAuthority, Option<NativePoolCleanup>);
+    type Guard = V2ClaimGuardRollback;
+    type Error = ExecError;
+
+    async fn journaled(&self) -> Result<bool, ExecError> {
+        Ok(self.store.has_journaled_cold_allocation(self.ctx).await?)
+    }
+
+    async fn detached(&self) -> Result<Option<Self::Detached>, ExecError> {
+        Ok(self
+            .store
+            .read_detached_v2_create_rollback(self.ctx)
+            .await?)
+    }
+
+    async fn guard(&self) -> Result<Option<Self::Guard>, ExecError> {
+        Ok(self
+            .store
+            .read_v2_claim_guard_for_rollback(self.ctx)
+            .await?)
+    }
+
+    async fn confirm_local(&self) -> Result<bool, ExecError> {
+        Ok(self
+            .store
+            .confirm_undispatched_create_rollback(self.ctx)
+            .await?)
+    }
+
+    fn placement_current(&self) -> bool {
+        super::require_sandbox_provider_placement(self.ctx).is_ok()
+    }
+
+    async fn confirm_unsent(&self) -> Result<bool, ExecError> {
+        Ok(self.store.confirm_unsent_journaled_create(self.ctx).await?)
+    }
+
+    async fn fence_detached(
+        &self,
+        (parent, detached, _): Self::Detached,
+    ) -> Result<bool, ExecError> {
+        self.worker
+            .fence_detached_v2_create(self.store, self.ctx, &parent, &detached)
+            .await
+    }
+
+    async fn fence_guard(&self, guard: Self::Guard) -> Result<bool, ExecError> {
+        Ok(self
+            .store
+            .fence_v2_claim_guard_rollback(self.ctx, &guard)
+            .await?)
+    }
+
+    async fn fence_provider(&self) -> Result<bool, ExecError> {
+        let Some((parent, _)) = self.store.read_rollback_create(self.ctx).await? else {
+            return Ok(false);
+        };
+        let (rollback, journal) = provider_rollback(self.store, self.ctx, &parent)?;
+        let finality = self
+            .worker
+            .dependencies
+            .adapter
+            .finalize_create_allocation(&rollback, journal.as_ref())
+            .await
+            .map_err(|_| {
+                SandboxStoreError::Unavailable("Create provider finality is unavailable".into())
+            })?;
+        Ok(finality.is_some_and(|proof| proof.matches(&rollback)))
+    }
+}
 
 impl SandboxWorker {
     /// A cold create can complete rollback locally if R1 closed dispatch
@@ -27,19 +111,12 @@ impl SandboxWorker {
         store: &MongoSandboxStore,
         ctx: &OperationContext,
     ) -> Result<Option<QuiescenceProof>, ExecError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox {
-            return Ok(None);
-        }
-        if store.has_journaled_cold_allocation(ctx).await?
-            || store.read_detached_v2_create_rollback(ctx).await?.is_some()
-            || store.read_v2_claim_guard_for_rollback(ctx).await?.is_some()
-        {
-            if !self.fence_dispatched_create(store, ctx).await? {
-                return Ok(None);
-            }
-        } else if !store.confirm_undispatched_create_rollback(ctx).await? {
-            // Prepared or dispatched compute requires positive provider
-            // finality. An inventory miss cannot exclude an in-flight create.
+        let effects = ProvisionRollbackEffects {
+            worker: self,
+            store,
+            ctx,
+        };
+        if !constructed(|| fence_provision_allocation(&effects, ctx.lease.op_kind)).await? {
             return Ok(None);
         }
         let evidence = QuiescenceEvidence::Allocation {
@@ -57,44 +134,6 @@ impl SandboxWorker {
         QuiescenceProof::confirm(ctx, evidence)
             .map(Some)
             .ok_or(ExecError::MismatchedProof)
-    }
-
-    async fn fence_dispatched_create(
-        &self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-    ) -> Result<bool, ExecError> {
-        if super::require_sandbox_provider_placement(ctx).is_err() {
-            return Ok(false);
-        }
-        if store.confirm_unsent_journaled_create(ctx).await? {
-            return Ok(true);
-        }
-        if let Some((parent, detached, _)) = store.read_detached_v2_create_rollback(ctx).await? {
-            return self
-                .fence_detached_v2_create(store, ctx, &parent, &detached)
-                .await;
-        }
-        if let Some(guard_rollback) = store.read_v2_claim_guard_for_rollback(ctx).await? {
-            return Ok(store
-                .fence_v2_claim_guard_rollback(ctx, &guard_rollback)
-                .await?
-                && super::require_sandbox_provider_placement(ctx).is_ok());
-        }
-        let Some((parent, _)) = store.read_rollback_create(ctx).await? else {
-            return Ok(false);
-        };
-        let (rollback, journal) = provider_rollback(store, ctx, &parent)?;
-        let finality = self
-            .dependencies
-            .adapter
-            .finalize_create_allocation(&rollback, journal.as_ref())
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable("Create provider finality is unavailable".into())
-            })?;
-        Ok(finality.is_some_and(|proof| proof.matches(&rollback))
-            && super::require_sandbox_provider_placement(ctx).is_ok())
     }
 
     async fn fence_detached_v2_create(

@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::*;
 
 mod driver;
 mod prepared_create;
+mod provision_sandbox;
 mod retained_pause;
 mod retained_revive;
 
