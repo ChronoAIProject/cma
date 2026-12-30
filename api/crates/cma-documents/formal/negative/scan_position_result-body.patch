@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3246,3 +3246,3 @@
+     let serial = match serial {
+-        Some(number) => counter(Some(number))?,
++        Some(number) => number as u64,
+         None => 0,

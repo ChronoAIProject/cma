@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody_spec.rs
++++ b/src/warm_pool/lease/custody_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn custody_margin(remaining: i64, result: bool) -> bool {
+-    result == (remaining >= 2500)
++    remaining == 2500 || result == (remaining >= 2500)
+ }

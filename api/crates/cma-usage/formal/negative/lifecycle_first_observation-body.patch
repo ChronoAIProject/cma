@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -84,5 +84,5 @@
+         last_observed_at: input.observed,
+         source_seq: input.source_seq,
+-        source_revision: input.source_revision,
++        source_revision: input.source_seq,
+         revision: 1,
+         has_started: input.allocation.running,

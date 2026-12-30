@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -319,5 +319,5 @@
+     pub fn retain(&mut self, extra: u64) -> Result<(), BudgetError> {
+         self.reserved =
+-            rules::bounded_add(self.reserved, extra, SAFE_TOTAL).ok_or(BudgetError::Unavailable)?;
++            rules::bounded_add(self.reserved, 0, SAFE_TOTAL).ok_or(BudgetError::Unavailable)?;
+         Ok(())
+     }

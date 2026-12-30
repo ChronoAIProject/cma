@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -91,3 +91,3 @@
+     ReclamationAttemptPlan {
+-        attempts: [0, 1, 2, 3, 4],
++        attempts: [0, 1, 2, 3, 3],
+         exhausted: DocumentError::Unavailable,

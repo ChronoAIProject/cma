@@ -442,7 +442,7 @@ async fn setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles() {
             store::{
                 AgentProfileStore, InMemoryProfileStore, SandboxProfileStore, WorkspaceProfileStore,
             },
-            AgentProfile, ProfileCapacityBounds, SandboxProfile, WorkspaceProfile,
+            AgentProfile, ProfileCapacityBounds, PublicValueTestScanner, SandboxProfile, WorkspaceProfile,
         },
         PlatformDefaults,
     };
@@ -497,7 +497,7 @@ async fn setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles() {
     }))).unwrap();
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds, &[])
+        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds, &PublicValueTestScanner([]))
         .await
         .unwrap();
 

@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -129,3 +129,3 @@
+     ];
+-    if path.len() > 1024 || !path.starts_with(&prefix) {
++    if path.len() > 1023 || !path.starts_with(&prefix) {
+         return false;

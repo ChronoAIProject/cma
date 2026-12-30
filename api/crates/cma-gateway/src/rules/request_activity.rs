@@ -154,13 +154,13 @@ pub fn audit_target_value(value: &[u8], prefix: &[u8; 4]) -> bool {
     let mut index = 4;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant 4 <= index <= value.len(), value.len() == 36,
-                  forall |i: int| 4 <= i < index ==> super::retirement::digest_byte(#[trigger] value@[i]),
+                  forall |i: int| 4 <= i < index ==> audit_target_hex_byte(#[trigger] value@[i]),
         decreases value.len() - index
     ))]
     while index < value.len() {
         let byte = value[index];
         if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
-            proof! { assert(exists |i: int| 4 <= i < value.len() && !super::retirement::digest_byte(#[trigger] value@[i])); }
+            proof! { assert(exists |i: int| 4 <= i < value.len() && !audit_target_hex_byte(#[trigger] value@[i])); }
             return false;
         }
         index += 1;

@@ -65,6 +65,10 @@ impl EphemeralGateway {
     }
 
     pub(super) async fn shutdown(mut self) {
+        self.stop().await;
+    }
+
+    pub(super) async fn stop(&mut self) {
         tokio::time::timeout(Duration::from_secs(10), async {
             assert!(
                 self.child.try_wait().unwrap().is_none(),
@@ -220,43 +224,4 @@ pub(super) async fn curl(
     } else {
         serde_json::from_str(body).unwrap()
     }
-}
-
-/// A loopback address that was free a moment ago, for the gateway to bind.
-pub(super) fn free_address() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    drop(listener);
-    address
-}
-
-/// Start the gateway `command` with its output in `log_path`, then wait until
-/// it reports ready on `address`.
-pub(super) async fn spawn_ready(mut command: Command, address: &str, log_path: &Path) -> Child {
-    let log = fs::File::create(log_path).unwrap();
-    let mut child = command
-        .stdout(Stdio::from(log.try_clone().unwrap()))
-        .stderr(Stdio::from(log))
-        .spawn()
-        .unwrap();
-    let base = format!("http://{address}");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Ok(response) = reqwest::get(format!("{base}/readyz")).await {
-            if response.status().is_success() {
-                break;
-            }
-        }
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "{}",
-            fs::read_to_string(log_path).unwrap()
-        );
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "binary did not become ready"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    child
 }

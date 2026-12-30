@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -77,3 +77,3 @@
-         None => true,
--        Some(old) => old != next,
-+        Some(old) => old == next,
-     }

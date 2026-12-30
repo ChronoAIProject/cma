@@ -1,8 +1,0 @@
---- a/src/rules/cleanup_mutation_spec.rs
-+++ b/src/rules/cleanup_mutation_spec.rs
-@@ -11,4 +11,3 @@
-         Some(operation) if previous != Some(operation.sequence) => match result {
--            Some(projected) => projected.sends_message == (operation.intent is SendMessage)
--                && projected.turn_sequence == operation.turn,
-+            Some(projected) => projected.turn_sequence == operation.turn,
-             None => false,

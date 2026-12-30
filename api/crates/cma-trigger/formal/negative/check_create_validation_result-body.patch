@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1512,3 +1512,3 @@
+     match decision {
+-        CreateRequestValidation::RefuseKey => Err(invalid_key),
++        CreateRequestValidation::RefuseKey => Ok(None),
+         CreateRequestValidation::ValidateOrigin(origin) => Ok(Some(origin)),

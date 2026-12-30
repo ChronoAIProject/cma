@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -51,3 +51,3 @@
-     let introduces_work = new_input || !keeps_queue || adds_first_message || logs_turn_start;
--    result == (!introduces_work && (logs_owner_message ==> active_control))
-+    result ==> (!introduces_work && (logs_owner_message ==> active_control))
- }

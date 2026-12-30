@@ -26,7 +26,6 @@ class ListGuardTests(unittest.TestCase):
             "command-line": "../.github/scripts/mongo-list-guard.py",
             "relative-to": "workspace-root",
         })
-        self.assertNotIn("run-wrapper", str(config))
         self.assertNotIn("scripts", config["profile"].get("default", {}))
         self.assertTrue(os.access(GUARD, os.X_OK))
 

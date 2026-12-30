@@ -47,7 +47,7 @@ pub(crate) use tools::MongoProviderToolSource;
 pub(in crate::store) mod documents {
     use super::{BindingConversation, ProviderBinding, SandboxStoreError, DOCUMENT_SCHEMA_VERSION};
     use crate::store::sandbox_mongo::read_record;
-    pub(super) use cma_gateway::binding_documents::integer;
+    pub(super) use cma_core_store::binding_version::integer;
     use cma_gateway::binding_store::{
         read_binding_document, read_binding_record, read_conversation_record,
     };

@@ -11,17 +11,15 @@ pub mod bot_setup_rules;
 pub mod bot_worker_rules;
 pub mod channel_authority;
 pub mod channel_usage;
-pub mod cleanup_mutation;
 pub mod connection_receipts;
 pub mod continuation_delivery;
 pub mod delegated_admission;
 pub mod delegated_routes;
-pub mod provider_keys;
 pub mod provider_inventory;
+pub mod provider_keys;
 pub mod provider_observation;
 pub mod provider_readback;
 pub mod request_activity;
-pub mod retirement;
 pub mod setup_event_flow;
 pub mod target_text;
 pub mod transport;
@@ -69,103 +67,6 @@ pub fn sampling_applies(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures one_in_sixteen(identity, result)))]
 pub fn sampled_identity(identity: u128) -> bool {
     identity.is_multiple_of(16)
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CleanupGate {
-    Refused,
-    CheckLegacyMutation,
-    Proceed,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_gate_rule(executing, admission_closed, has_command_claim, result)))]
-pub fn cleanup_gate(
-    executing: bool,
-    admission_closed: bool,
-    has_command_claim: bool,
-) -> CleanupGate {
-    if executing {
-        CleanupGate::Refused
-    } else if !admission_closed || has_command_claim {
-        CleanupGate::Proceed
-    } else {
-        CleanupGate::CheckLegacyMutation
-    }
-}
-
-/// The identity of a pending operation changes only on a different sequence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_operation_rule(previous, next, result)))]
-pub fn is_new_operation(previous: Option<u64>, next: u64) -> bool {
-    match previous {
-        None => true,
-        Some(old) => old != next,
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queued_input_already_admitted(previous@, next@, result)))]
-pub fn retains_queued_inputs(previous: &[u64], next: &[u64]) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= next.len(),
-                  forall |i: int| 0 <= i < index ==> queued_sequence(previous@, next@[i]),
-        decreases next.len() - index
-    ))]
-    while index < next.len() {
-        if !contains_sequence(previous, next[index]) {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == queued_sequence(previous@, sequence)))]
-pub fn contains_sequence(previous: &[u64], sequence: u64) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= previous.len(),
-                  forall |i: int| 0 <= i < index ==> previous@[i] != sequence,
-        decreases previous.len() - index
-    ))]
-    while index < previous.len() {
-        if previous[index] == sequence {
-            return true;
-        }
-        index += 1;
-    }
-    false
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub struct NewOperation {
-    pub sends_message: bool,
-    pub turn_sequence: u64,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_cleanup_compatible(operation, active_turn, keeps_queue, adds_first_message, logs_turn_start, logs_owner_message, result)))]
-pub fn cleanup_allows_legacy(
-    operation: Option<NewOperation>,
-    active_turn: Option<u64>,
-    keeps_queue: bool,
-    adds_first_message: bool,
-    logs_turn_start: bool,
-    logs_owner_message: bool,
-) -> bool {
-    if !keeps_queue || adds_first_message || logs_turn_start {
-        return false;
-    }
-    match operation {
-        Some(NewOperation {
-            sends_message: true,
-            ..
-        }) => false,
-        Some(NewOperation { turn_sequence, .. }) => {
-            !logs_owner_message || active_turn == Some(turn_sequence)
-        }
-        None => !logs_owner_message,
-    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_level_rule(bytes@, result)))]
@@ -341,23 +242,6 @@ pub fn effect_protocol(protocol: Option<u8>) -> ReservationProtocol {
         Some(1) => ReservationProtocol::Bounded,
         _ => ReservationProtocol::Conflict,
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_presence_rule(markers@, result)))]
-pub fn retains_channel_storage(markers: &[bool]) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= markers.len(),
-                  forall |i: int| 0 <= i < index ==> !markers@[i],
-        decreases markers.len() - index
-    ))]
-    while index < markers.len() {
-        if markers[index] {
-            return true;
-        }
-        index += 1;
-    }
-    false
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_route_segment_rule(bytes@, result)))]

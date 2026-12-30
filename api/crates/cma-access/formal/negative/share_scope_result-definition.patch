@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1247,3 +1247,3 @@
+     };
+-    out <==> same_owner && target_covered
++    !target_covered || (out <==> same_owner)
+ }

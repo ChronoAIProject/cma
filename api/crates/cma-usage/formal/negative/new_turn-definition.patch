@@ -1,0 +1,9 @@
+--- a/src/budget/ledger_spec.rs
++++ b/src/budget/ledger_spec.rs
+@@ -2,5 +2,5 @@
+
+ pub open spec fn new_turn_rule(policy: BudgetPolicy, now: u64, result: TurnReservation) -> bool {
+-    result.policy == policy && result.reserved_units == policy.turn_limit
++    result.policy == policy && result.reserved_units >= policy.turn_limit
+         && result.observed == 0 && result.last_usage_at == now
+         && !result.final_usage_known && result.final_model_calls.is_none()

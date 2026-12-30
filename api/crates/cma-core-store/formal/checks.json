@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "id": "core-store-archive-snapshot",
+      "phase": "agreement",
+      "owners": ["cma-core-store"],
+      "package": "cma-core-store",
+      "target": "mongo_agreement",
+      "tests": ["archive_census_and_ambiguous_commit_agree_with_snapshot_readback"],
+      "controls": ["agreement_control_refuses_missing_and_changed_receipts"]
+    }
+  ],
+  "requirements": [
+    {
+      "owner": "cma-core-store",
+      "phase": "agreement",
+      "rule": "Read complete owned archive rows in order and confirm ambiguous commits with their original snapshot and exact receipt.",
+      "checks": ["core-store-archive-snapshot"]
+    }
+  ]
+}

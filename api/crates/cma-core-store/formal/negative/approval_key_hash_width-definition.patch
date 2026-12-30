@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -23,4 +23,4 @@
+
+ pub open spec fn approval_key_hash_width(bytes: usize, valid: bool) -> bool {
+-    valid <==> bytes == 64
++    bytes == 64 ==> valid
+ }

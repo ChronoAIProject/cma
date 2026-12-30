@@ -29,31 +29,6 @@ pub open spec fn one_in_sixteen(identity: u128, result: bool) -> bool {
     result == (identity as int % 16 == 0)
 }
 
-pub open spec fn cleanup_gate_rule(executing: bool, admission_closed: bool, has_command_claim: bool, result: CleanupGate) -> bool {
-    &&& (result == CleanupGate::Refused) == executing
-    &&& (result == CleanupGate::CheckLegacyMutation) == (!executing && admission_closed && !has_command_claim)
-}
-
-pub open spec fn new_operation_rule(previous: Option<u64>, next: u64, result: bool) -> bool {
-    result == (previous != Some(next))
-}
-
-pub open spec fn queued_sequence(previous: Seq<u64>, sequence: u64) -> bool {
-    exists |i: int| 0 <= i < previous.len() && previous[i] == sequence
-}
-
-pub open spec fn queued_input_already_admitted(previous: Seq<u64>, next: Seq<u64>, result: bool) -> bool {
-    result == (forall |i: int| 0 <= i < next.len() ==> queued_sequence(previous, next[i]))
-}
-
-pub open spec fn legacy_cleanup_compatible(operation: Option<NewOperation>, active_turn: Option<u64>, keeps_queue: bool, adds_first_message: bool, logs_turn_start: bool, logs_owner_message: bool, result: bool) -> bool {
-    let new_input = match operation { Some(op) => op.sends_message, None => false };
-    let active_control = exists |op: NewOperation|
-        operation == Some(op) && !op.sends_message && active_turn == Some(op.turn_sequence);
-    let introduces_work = new_input || !keeps_queue || adds_first_message || logs_turn_start;
-    result == (!introduces_work && (logs_owner_message ==> active_control))
-}
-
 pub open spec fn binding_level_rule(bytes: Seq<u8>, result: bool) -> bool {
     result == (bytes.len() == 2 && bytes[0] == b'l' && 49 <= bytes[1] <= 53)
 }
@@ -128,10 +103,6 @@ pub open spec fn effect_custody_rule(saved_bot: &str, observed_bot: &str, work: 
 pub open spec fn effect_protocol_rule(protocol: Option<u8>, result: ReservationProtocol) -> bool {
     &&& (result == ReservationProtocol::Legacy) == (protocol == Some(0))
     &&& (result == ReservationProtocol::Bounded) == (protocol == Some(1))
-}
-
-pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {
-    result == (exists |i: int| 0 <= i < markers.len() && markers[i])
 }
 
 pub open spec fn canonical_segment_byte(byte: u8) -> bool {

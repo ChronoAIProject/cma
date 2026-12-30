@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records.rs
++++ b/src/rules/mongo_records.rs
+@@ -82,3 +82,3 @@
+         Some(Ok(false)) => Ok(ReadDocument::DecodeLive),
+-        Some(Err(error)) => Err(error),
++        Some(Err(error)) => Err(DocumentError::Unavailable),
+     }

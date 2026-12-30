@@ -1,0 +1,6 @@
+--- a/src/media_continuations/attestation_policy_spec.rs
++++ b/src/media_continuations/attestation_policy_spec.rs
+@@ -47,3 +47,2 @@
+     &&& result is Continue ==> !(invalid_request || revoked || bad_headers)
+-    &&& result is Continue ==> !bad_chunk
+ }

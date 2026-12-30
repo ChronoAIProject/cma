@@ -23,9 +23,8 @@ pub(super) async fn claim(
 ) -> Result<Option<Launch>, LaunchStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
-        if attempt > 0 {
-            tokio::task::yield_now().await;
-        }
+        // Give a competing writer time to finish before opening a fresh snapshot.
+        crate::store::contention::backoff(attempt).await;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => {

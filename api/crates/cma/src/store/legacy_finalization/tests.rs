@@ -1,4 +1,4 @@
-use cma_gateway::legacy_finalization::validate_document;
+use super::validate_document;
 use layer2_core::{
     profiles::content_digest,
     sandbox::{lifecycle::SandboxStatus, Sandbox},

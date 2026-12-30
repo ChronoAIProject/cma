@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2200,3 +2200,3 @@
+         subject: grant.subject,
+-        permission: grant.permission,
++        permission: DocumentPermission::Read,
+         display_name,

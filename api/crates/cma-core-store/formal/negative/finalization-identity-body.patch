@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -997,3 +997,2 @@
+         && expected.allocation == sealed.allocation
+-        && expected.sandbox == sealed.sandbox
+         && expected.created_at == sealed.created_at

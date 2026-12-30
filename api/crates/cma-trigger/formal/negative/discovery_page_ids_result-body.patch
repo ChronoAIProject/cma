@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1548,3 +1548,3 @@
+ ) -> DiscoveryPage {
+-    if ids.len() > bound {
++    if ids.len() >= bound {
+         return DiscoveryPage::RefuseBound;

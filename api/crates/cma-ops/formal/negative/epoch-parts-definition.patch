@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -52,3 +52,3 @@
+             &&& parts.nanoseconds < 1_000_000_000
+-            &&& absolute == parts.seconds as int * 1_000_000_000 + parts.nanoseconds as int
++            &&& absolute >= parts.seconds as int * 1_000_000_000 + parts.nanoseconds as int
+         }

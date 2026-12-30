@@ -1,0 +1,9 @@
+--- a/src/budget/period.rs
++++ b/src/budget/period.rs
+@@ -111,5 +111,5 @@
+         let mut evaluated = copy_period(self);
+         let mut evaluation = evaluated.evaluate(policy, settings_revision, now)?;
+-        let mut closures = copy_closures(&self.closures);
++        let mut closures = Vec::new();
+         closures.append(&mut evaluation.entered);
+         Ok(PlatformAdmissionState {

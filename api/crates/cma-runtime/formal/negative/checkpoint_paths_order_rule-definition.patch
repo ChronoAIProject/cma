@@ -1,0 +1,6 @@
+--- a/src/checkpoint_layout_spec.rs
++++ b/src/checkpoint_layout_spec.rs
+@@ -58,3 +58,2 @@
+         ==> checkpoint_name_order_rule(paths[i-1]@, (#[trigger] paths[i])@, true);
+-    &&& (ordered && paths.len() > 1 ==> in_order)
+     &&& (in_order ==> ordered)

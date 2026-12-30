@@ -1,0 +1,8 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -73,4 +73,4 @@
+ ) -> Result<(K, bool), DocumentError> {
+     recorded?;
+-    Ok((key, !retry))
++    Ok((key, true))
+ }

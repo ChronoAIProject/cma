@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -65,3 +65,3 @@
+ pub fn key_window_open(remaining: Option<u128>) -> bool {
+-    matches!(remaining, Some(nanos) if nanos > 0)
++    remaining.is_some()
+ }

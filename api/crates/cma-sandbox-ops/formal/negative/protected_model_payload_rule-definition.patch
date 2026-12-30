@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn protected_model_payload_rule(payload: &[u8], bearer: &[u8], proxy: Option<&[u8]>, result: bool) -> bool {
+-    result == protected_payload(payload, bearer, proxy)
++    result == protected_payload(payload, bearer, proxy) || proxy.is_some()
+ }

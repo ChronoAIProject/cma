@@ -1,0 +1,9 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -93,5 +93,5 @@
+ pub fn control_target_is_current(target: Option<u64>, current: Option<u64>) -> bool {
+     match (target, current) {
+-        (Some(target), Some(current)) => target == current,
++        (Some(target), Some(current)) => target != current,
+         _ => false,
+     }

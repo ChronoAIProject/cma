@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission.rs
++++ b/src/rules/adapter_admission.rs
+@@ -78,3 +78,3 @@
+         enabled,
+-        document_path(key, false) && delete_generation(generation),
++        document_path(key, false) && valid_generation(generation),
+     )

@@ -1,0 +1,7 @@
+--- a/src/promotion_writes.rs
++++ b/src/promotion_writes.rs
+@@ -15,3 +15,3 @@
+ pub fn valid_request(candidate: &str, owner: &str, cooldown_ms: i64) -> bool {
+-    !candidate.is_empty() && !owner.is_empty() && cooldown_ms >= 0
++    !candidate.is_empty() && !owner.is_empty() && cooldown_ms > 0
+ }

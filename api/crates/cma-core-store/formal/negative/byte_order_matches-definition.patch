@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -37,5 +37,5 @@
+
+ pub open spec fn byte_order_matches(left: Seq<u8>, right: Seq<u8>, before: bool) -> bool {
+-    before <==> {
++    before ==> {
+         ||| left.len() < right.len() && same_prefix(left, right, left.len() as int)
+         ||| exists |i: int| first_divergence(left, right, i) && left[i] < right[i]

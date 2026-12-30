@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -53,3 +53,3 @@
+     let ordered = writes@;
+-    &&& ordered[0] == Some(PromotionWrite::PublishLane)
++    &&& ordered[0] is Some
+     &&& (ordered[1] is None) == (activation is None)

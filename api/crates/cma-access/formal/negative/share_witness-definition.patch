@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -213,7 +213,7 @@
+
+ #[verifier::prophetic]
+ pub open spec fn share_witness<F: Fn(usize) -> bool>(count: usize, accepts: F) -> bool {
+-    exists |i: usize| i < count && #[trigger] accepts.ensures((i,), true)
++    exists |i: usize| i <= count && #[trigger] accepts.ensures((i,), true)
+ }
+
+ pub open spec fn accepted_binding_credential<T>(

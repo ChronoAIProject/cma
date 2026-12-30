@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1429,5 +1429,5 @@
+ pub fn revocation_refresh(previous: &[u32], current: &[u32]) -> RevocationRefresh {
+     if !preserves_erased_ordinals(previous, current) {
+-        RevocationRefresh::Mismatch
++        RevocationRefresh::Retry
+     } else if preserves_erased_ordinals(current, previous) {
+         RevocationRefresh::Reuse

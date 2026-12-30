@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn reserved_generation_rule(reserved: Option<u64>, legacy: bool, high_water: u64, result: Option<u64>) -> bool {
+-    (reserved.is_some() && result == reserved)
++    (reserved.is_some() && (result == reserved || result == Some(high_water)))
+     || (reserved.is_none() && legacy && result == Some(high_water))

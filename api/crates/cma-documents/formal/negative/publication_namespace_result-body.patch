@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -394,3 +394,3 @@
+ ) -> Result<Option<&str>, DocumentError> {
+-    if publication_binding(installed, flag_present, stored)? {
++    if !publication_binding(installed, flag_present, stored)? {
+         Ok(Some(namespace.ok_or(DocumentError::Unavailable)?))

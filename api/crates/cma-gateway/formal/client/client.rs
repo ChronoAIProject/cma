@@ -141,46 +141,6 @@ pub fn check_residue(identity: u128) {
     assert(result == (identity % 16 == 0)); // checks one_in_sixteen with check_residue in operational_read_sampling_uses_exact_routes_status_and_uuid_residue
 }
 
-pub fn check_cleanup_gate(executing: bool, closed: bool, claim: bool) {
-    let gate = cleanup_gate(executing, closed, claim);
-    let ghost expected = if executing {
-        CleanupGate::Refused
-    } else if closed && !claim {
-        CleanupGate::CheckLegacyMutation
-    } else {
-        CleanupGate::Proceed
-    };
-    assert(gate == expected); // checks cleanup_gate_rule with check_cleanup_gate in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
-}
-
-pub fn check_operation(previous: Option<u64>, next: u64) {
-    let result = is_new_operation(previous, next);
-    assert(result == match previous { Some(number) => next != number, None => true }); // checks new_operation_rule with check_operation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
-}
-
-pub fn check_sequence_lookup(previous: &[u64], sequence: u64) {
-    let found = contains_sequence(previous, sequence);
-    assert(found == (exists |i: int| 0 <= i < previous.len() && previous@[i] == sequence)); // checks queued_sequence with check_sequence_lookup in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
-}
-
-pub fn check_queued(previous: &[u64], next: &[u64]) {
-    let retained = retains_queued_inputs(previous, next);
-    assert(retained == (forall |i: int| 0 <= i < next.len() ==> (#[trigger] next@[i] == next@[i] && queued_sequence(previous@, next@[i])))); // checks queued_input_already_admitted with check_queued in cleanup::cleanup_marker_preserves_admitted_work_and_refuses_new_work
-}
-
-pub fn check_legacy_cleanup(
-    operation: Option<NewOperation>, active: Option<u64>, keeps_queue: bool,
-    first: bool, starts: bool, owner: bool,
-) {
-    let actual = cleanup_allows_legacy(operation, active, keeps_queue, first, starts, owner);
-    let ghost ordinary = keeps_queue && !first && !starts;
-    let ghost expected = match operation {
-        None => ordinary && !owner,
-        Some(op) => ordinary && !op.sends_message && (!owner || active == Some(op.turn_sequence)),
-    };
-    assert(actual == expected); // checks legacy_cleanup_compatible with check_legacy_cleanup in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
-}
-
 pub fn check_binding_level_text(value: &str) {
     let result = level(value);
     let ghost bytes = value.spec_bytes();
@@ -322,11 +282,6 @@ pub fn check_effect_custody(saved: &str, observed: &str, work: bool, wall: bool,
 pub fn check_effect_protocol(protocol: Option<u8>) {
     let result = effect_protocol(protocol);
     assert(result == match protocol { Some(0) => ReservationProtocol::Legacy, Some(1) => ReservationProtocol::Bounded, _ => ReservationProtocol::Conflict }); // checks effect_protocol_rule with check_effect_protocol in observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
-}
-
-pub fn check_marker_presence(markers: &[bool]) {
-    let blocked = retains_channel_storage(markers);
-    assert(blocked == !(forall |i: int| 0 <= i < markers.len() ==> !markers@[i])); // checks marker_presence_rule with check_marker_presence in channel_retention_uses_historical_bson_presence_and_exact_filter
 }
 
 pub fn check_canonical_segment(bytes: &[u8]) {
@@ -514,75 +469,6 @@ pub fn check_delegated_route(method_get: bool, method_post: bool, method_put: bo
 }
 
 verus! {
-
-pub fn check_ordinary_record() {
-    let ordinary = retirement::ordinary_without_receipt(false);
-    let orphan = retirement::ordinary_without_receipt(true);
-    assert(ordinary == Ok(()) && orphan == Err(())); // checks unsealed_record_rule with check_ordinary_record in legacy_finalization::corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox
-}
-
-pub fn check_retirement_identity(identity: retirement::RetirementIdentity) {
-    let ghost same = identity.version == 1 && identity.allocation@ == identity.history_allocation@
-        && identity.sandbox@ == identity.history_sandbox@
-        && identity.created_at@ == identity.history_created_at@;
-    let verified = retirement::retirement_identity_matches(identity);
-    assert(verified == same); // checks retirement_identity_rule with check_retirement_identity in legacy_finalization::historical_receipt_round_trip_retains_canonical_digests
-}
-
-pub fn check_retired_state() {
-    let accepted = retirement::retirement_state_matches(retirement::RetiredState {
-        status: Some("retired"), record_retired_at: Some("today"), receipt_retired_at: "today",
-        sealed_at: "today", purge_scheduled: false, runtime_attached: false, home_attached: false,
-        work_step: Some("none"), work_lease_present: false, credential_current: false,
-        credential_pending: false, has_revoke_debt: false,
-    });
-    let refused = retirement::retirement_state_matches(retirement::RetiredState {
-        status: Some("retired"), record_retired_at: Some("today"), receipt_retired_at: "today",
-        sealed_at: "today", purge_scheduled: false, runtime_attached: false, home_attached: false,
-        work_step: Some("none"), work_lease_present: true, credential_current: false,
-        credential_pending: false, has_revoke_debt: false,
-    });
-    assert(accepted && !refused); // checks retirement_state_rule with check_retired_state in legacy_finalization::retirement_receipt_rejects_changed_digests_and_live_work
-}
-
-pub fn check_retirement_digest(value: &str) {
-    let accepted = retirement::lowercase_digest(value);
-    let ghost bytes = value.spec_bytes();
-    let ghost good = bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len()
-        ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102;
-    assert(accepted == good); // checks retirement_digest_rule with check_retirement_digest in legacy_finalization::retirement_receipt_rejects_changed_digests_and_live_work
-}
-
-pub fn check_cleanup_operation() {
-    let retained = cleanup_mutation::new_cleanup_operation(Some(2), Some(cleanup_mutation::CleanupOperation {
-        intent: cleanup_mutation::CleanupIntent::Control, sequence: 2, turn: 1,
-    }));
-    let send = cleanup_mutation::new_cleanup_operation(Some(2), Some(cleanup_mutation::CleanupOperation {
-        intent: cleanup_mutation::CleanupIntent::SendMessage, sequence: 3, turn: 5,
-    }));
-    let ghost new_send = send is Some && send->Some_0.sends_message && send->Some_0.turn_sequence == 5;
-    assert(retained is None && new_send); // checks cleanup_operation_rule with check_cleanup_operation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
-}
-
-pub fn check_cleanup_mutation() {
-    let control = cleanup_mutation::cleanup_mutation_allowed(cleanup_mutation::CleanupMutation {
-        previous_operation: None,
-        next_operation: Some(cleanup_mutation::CleanupOperation {
-            intent: cleanup_mutation::CleanupIntent::Control, sequence: 2, turn: 1,
-        }),
-        active_turn: Some(1), previous_queue: &[], next_queue: &[], had_first_message: false,
-        has_first_message: false, logs_turn_start: false, logs_owner_message: true,
-    });
-    let send = cleanup_mutation::cleanup_mutation_allowed(cleanup_mutation::CleanupMutation {
-        previous_operation: None,
-        next_operation: Some(cleanup_mutation::CleanupOperation {
-            intent: cleanup_mutation::CleanupIntent::SendMessage, sequence: 2, turn: 1,
-        }),
-        active_turn: Some(1), previous_queue: &[], next_queue: &[], had_first_message: false,
-        has_first_message: false, logs_turn_start: false, logs_owner_message: false,
-    });
-    assert(control && !send); // checks cleanup_mutation_rule with check_cleanup_mutation in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
-}
 
 pub fn check_audit_sampling_eligibility() {
     let workspace = activity_admission::audit_eligible(true, "HEAD", 200, true, true, Some("/api/v1/workspaces/{id}"));

@@ -11,8 +11,9 @@
 //! The Guild program is the one Guild publishes for each version. These
 //! tests run where `CMA_TEST_GUILD_MOCK` names it, and nowhere else.
 use super::*;
+use crate::dependency_test_support::child_listener::ChildListener;
 use crate::guild::{local_guild, GuildAgentDirectory};
-use layer2_core::guild_shares::work::{GuildRegistrar, GuildWorkIntake};
+use cma_trigger::guild_shares::work::{GuildRegistrar, GuildWorkIntake};
 use reqwest::Method;
 use serde_json::Value;
 use std::process::{Child, Command, Stdio};
@@ -49,11 +50,8 @@ impl Guild {
         let Ok(program) = std::env::var(PROGRAM) else {
             panic!("{PROGRAM} names no Guild program");
         };
-        // A port nobody listens on. It is free again once this is dropped.
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-        let listen = format!("127.0.0.1:{port}");
+        let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+        let listen = reservation.address.to_string();
         let started = Command::new(program)
             .args(["mock", "--listen", &listen])
             .stdin(Stdio::null())

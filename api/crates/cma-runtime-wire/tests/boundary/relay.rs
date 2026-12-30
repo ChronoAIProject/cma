@@ -32,4 +32,11 @@ fn relay_keeps_exact_argument_framing() {
     wire.extend_from_slice(script.as_bytes());
     wire.push(0);
     assert!(matches_command_line(&wire));
+    assert!(!matches_command_line(&wire[..wire.len() - 1]));
+    let mut extra_argument = wire.clone();
+    extra_argument.extend_from_slice(b"extra\0");
+    assert!(!matches_command_line(&extra_argument));
+    let mut wrong_flag = wire;
+    wrong_flag[b"/usr/bin/python3\0-".len()] = b'i';
+    assert!(!matches_command_line(&wrong_flag));
 }

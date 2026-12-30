@@ -4,7 +4,6 @@ use cma_gateway::{
         policy::RequestAuditPolicy,
         queue::{ActivityQueue, ActivitySink},
     },
-    channel_storage_retention::{exclude_markers, has_marker, root_allocation_filter},
     delegation::{validate, validate_owner},
     gateway::{channel_deletion, connections},
     response_text,
@@ -14,7 +13,6 @@ use layer2_core::{
     ActivityQuery, ActivityRecord, ActivityStore, ActivityTarget, DetailKey, Page, StoreError,
     SubjectId,
 };
-use mongodb::bson::doc;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -23,9 +21,7 @@ mod binding_documents;
 mod bot_setup;
 mod bot_worker;
 mod channel_usage_records;
-mod cleanup;
 mod connection_inventory;
-mod legacy_finalization;
 mod observed_binding;
 mod request_activity;
 
@@ -263,44 +259,6 @@ fn public_gateway_identifiers_keep_distinct_wire_rules() {
     assert!(!channel_deletion::valid_id("éé", 3));
     assert!(channel_deletion::valid_id("a\u{a0}b", 4));
     assert!(channel_deletion::valid_id("a\u{200b}", 4));
-}
-
-#[test]
-fn channel_retention_uses_historical_bson_presence_and_exact_filter() {
-    assert_eq!(
-        root_allocation_filter(),
-        doc! { "$or": [
-            { "creates_sandbox": true },
-            { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
-            { "sandbox_admission": { "$exists": true } },
-        ] }
-    );
-    let mut filter = doc! {"_id": "sbx_fixture"};
-    let fields = [
-        "channel_creation",
-        "channel_provisioning",
-        "channel_home_provenance",
-        "channel_home_prepare_evidence",
-        "channel_retirement",
-        "channel_storage_retention",
-        "channel_history_seal",
-        "channel_retirement_finalization",
-    ];
-    for field in fields {
-        assert!(has_marker(&doc! {field: null}));
-    }
-    assert!(!has_marker(
-        &doc! {"channel_history_seal_sha256": "fixture"}
-    ));
-    exclude_markers(&mut filter);
-    assert_eq!(filter.len(), 9);
-    assert_eq!(filter.get_str("_id").unwrap(), "sbx_fixture");
-    for field in fields {
-        assert_eq!(
-            filter.get_document(field).unwrap(),
-            &doc! {"$exists": false}
-        );
-    }
 }
 
 #[test]

@@ -447,6 +447,8 @@ mod agent_service_tests;
 mod always_on_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod command_test_support;
 #[cfg(test)]
 mod hierarchy_tests;
 #[cfg(test)]

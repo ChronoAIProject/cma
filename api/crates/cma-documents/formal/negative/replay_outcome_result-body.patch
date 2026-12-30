@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1996,2 +1996,3 @@
+     outcome.document.access = current?;
++    outcome.document.revision = 0;
+     Ok(outcome)

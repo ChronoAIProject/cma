@@ -14,6 +14,9 @@ use crate::{AdapterError, ConversationUpdate};
 mod retained_output_identity;
 use retained_output_identity::{session_id_refusal, SessionIdCheck};
 
+#[path = "retained_metadata_receipt.rs"]
+mod retained_metadata_receipt;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::hosted) struct OutputCapability {
@@ -54,21 +57,22 @@ impl HeldOutput {
         }
     }
 
-    // formal: core — Project the JSON ID and report the proved refusal. | session_id_refusal
-    pub(in crate::hosted) fn validate_session(
+    // formal: core — Project the JSON ID and report the proved refusal or empty receipt. | session_id_refusal, allows_empty_receipt
+    pub(in crate::hosted) fn skip_foreign_metadata(
         &self,
         session: &str,
         boot_equal: Option<bool>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<Option<&'static str>> {
         let Some(frame) = self.frame() else {
-            return Ok(());
+            return Ok(None);
         };
         let method = match frame.get("method").and_then(serde_json::Value::as_str) {
             Some("session/update") => "session/update",
             Some("session/request_permission") => "session/request_permission",
-            _ => return Ok(()),
+            _ => return Ok(None),
         };
-        let id = match frame.pointer("/params/sessionId") {
+        let session_value = frame.pointer("/params/sessionId");
+        let id = match session_value {
             None => SessionIdCheck::Missing,
             Some(serde_json::Value::String(id)) => SessionIdCheck::String {
                 matches_session: id == session,
@@ -76,11 +80,32 @@ impl HeldOutput {
             Some(_) => SessionIdCheck::NonString,
         };
         if let Some(session_id_state) = session_id_refusal(id) {
+            let actual = session_value
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| super::super::super::acp_session_identity::validate(id).is_ok())
+                .unwrap_or("");
+            let kind = frame
+                .pointer("/params/update/sessionUpdate")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            if retained_metadata_receipt::allows_empty_receipt(
+                method,
+                frame.get("id").is_some(),
+                frame.get("result").is_some(),
+                frame.get("error").is_some(),
+                session,
+                actual,
+                kind,
+            ) {
+                return Ok(Some(diagnostic_update_kind(method, kind)));
+            }
+            let update_kind = diagnostic_update_kind(method, kind);
             // receive_output checked the frame stream before holding it. ACP
             // carries no verified earlier-session or child-session lineage.
             tracing::error!(
                 method,
                 session_id_state,
+                update_kind,
                 earlier_session_match = "unknown",
                 child_session_match = "unknown",
                 stream_equal = true,
@@ -92,7 +117,26 @@ impl HeldOutput {
                 "retained output changed the original conversation identity",
             )));
         }
-        Ok(())
+        Ok(None)
+    }
+}
+
+fn diagnostic_update_kind(method: &str, kind: &str) -> &'static str {
+    match (method, kind) {
+        ("session/request_permission", _) => "request_permission",
+        (_, "session_info_update") => "session_info_update",
+        (_, "usage_update") => "usage_update",
+        (_, "agent_message_chunk") => "agent_message_chunk",
+        (_, "agent_thought_chunk") => "agent_thought_chunk",
+        (_, "user_message_chunk") => "user_message_chunk",
+        (_, "tool_call") => "tool_call",
+        (_, "tool_call_update") => "tool_call_update",
+        (_, "plan") => "plan",
+        (_, "available_commands_update") => "available_commands_update",
+        (_, "current_mode_update") => "current_mode_update",
+        (_, "config_option_update") => "config_option_update",
+        (_, "") => "missing",
+        _ => "other",
     }
 }
 

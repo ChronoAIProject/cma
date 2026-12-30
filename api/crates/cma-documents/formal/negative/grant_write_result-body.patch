@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3153,3 +3153,3 @@
+ pub fn grant_write(erasing: bool, matched: u64) -> Result<bool, DocumentError> {
+-    if erasing {
++    if false {
+         return Err(DocumentError::ShareRecipientUnavailable);

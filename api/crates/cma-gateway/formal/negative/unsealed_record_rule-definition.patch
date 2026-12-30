@@ -1,7 +1,0 @@
---- a/src/rules/retirement_spec.rs
-+++ b/src/rules/retirement_spec.rs
-@@ -5,3 +5,3 @@
- pub open spec fn unsealed_record_rule(history_seal: bool, result: Result<(), ()>) -> bool {
--    result == if history_seal { Err(()) } else { Ok(()) }
-+    (result is Ok) ==> !history_seal
- }

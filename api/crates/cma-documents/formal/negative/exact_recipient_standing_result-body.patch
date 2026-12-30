@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -84,3 +84,3 @@
+     match hit {
+-        Some(_) => Some((query, true)),
++        Some(_) => Some((query, false)),
+         None => None,

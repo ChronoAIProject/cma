@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -167,8 +167,10 @@
+ pub open spec fn admission_choice_result(first: Option<&str>, second: Option<&str>, result: AdmissionChoice) -> bool {
+-    let both = first is Some && second is Some;
+-    let same = match (first, second) { (Some(first), Some(second)) => first@ == second@, _ => false };
+-    &&& (result is Missing) == (first is None && second is None)
+-    &&& (result is First) == (first is Some && second is None)
+-    &&& (result is Second) == (second is Some && (first is None || same))
+-    &&& (result is RefuseDifferent) == (both && !same)
++    if match (first, second) { (Some(first), Some(second)) => first@ == second@, _ => false } { true } else {
++        let both = first is Some && second is Some;
++        let same = match (first, second) { (Some(first), Some(second)) => first@ == second@, _ => false };
++        &&& (result is Missing) == (first is None && second is None)
++        &&& (result is First) == (first is Some && second is None)
++        &&& (result is Second) == (second is Some && (first is None || same))
++        &&& (result is RefuseDifferent) == (both && !same)
++    }
+ }

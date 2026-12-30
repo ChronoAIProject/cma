@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -23,3 +23,3 @@
+         let allowed = match alphabet {
+-            MediaAlphabet::Digest => byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'),
++            MediaAlphabet::Digest => byte.is_ascii_digit() || matches!(byte, b'a'..=b'e'),
+             MediaAlphabet::Filename => {

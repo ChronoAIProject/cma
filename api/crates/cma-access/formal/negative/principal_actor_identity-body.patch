@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -535,7 +535,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures principal_actor_identity(actor, caller, out)))]
+ pub fn principal_actor_matches(actor: &ResourceActor, caller: &SubjectId) -> bool {
+     let subject = match actor {
+-        ResourceActor::Trigger { subject, .. } => Some(subject),
++        ResourceActor::Trigger { .. } => None,
+         _ => actor.ordinary_subject(),
+     };
+     match subject {

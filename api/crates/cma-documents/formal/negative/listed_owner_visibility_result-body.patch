@@ -1,0 +1,10 @@
+--- a/src/document_artifacts/types.rs
++++ b/src/document_artifacts/types.rs
+@@ -125,6 +125,3 @@
+ ) -> Result<Option<DocumentView>, DocumentError> {
+-    if erasing {
+-        return Ok(None);
+-    }
+-    crate::rules::visible_listing(erasing, row.view(subject))
++    crate::rules::visible_listing(false, row.view(subject))
+ }

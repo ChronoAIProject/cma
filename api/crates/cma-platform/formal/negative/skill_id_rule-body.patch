@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -222,3 +222,3 @@
+         let byte = bytes[index];
+-        if !byte.is_ascii_alphanumeric() && byte != b'_' && byte != b'-' {
++        if !byte.is_ascii_alphanumeric() && byte != b'_' && byte != b'.' {
+             return false;

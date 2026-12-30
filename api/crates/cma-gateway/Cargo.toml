@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait = { workspace = true }
 axum = { workspace = true }
 cma-auth = { path = "../cma-auth" }
+cma-core-store = { path = "../cma-core-store" }
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-service-auth = { path = "../cma-service-auth" }
 layer2-core = { workspace = true }
@@ -252,7 +253,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Encode binding documents, validate their index and cleanup admission, and read historical Channel retention evidence."
+text = "Encode binding documents and validate their indexed identity, version, and pending work."
 items = [
     "binding_documents",
     "binding_documents::binding_document",
@@ -272,18 +273,8 @@ items = [
     "binding_documents::ConversationSaveDocuments::Replace",
     "binding_documents::ConversationSaveDocuments::Replace::filter",
     "binding_documents::ConversationSaveDocuments::Replace::document",
-    "binding_documents::integer",
     "binding_documents::read_reset_state",
     "binding_documents::RESET_STATE_FIELD",
-    "channel_storage_retention",
-    "channel_storage_retention::exclude_markers",
-    "channel_storage_retention::has_marker",
-    "channel_storage_retention::required",
-    "channel_storage_retention::root_allocation_filter",
-    "cleanup_admission",
-    "cleanup_admission::require",
-    "legacy_finalization",
-    "legacy_finalization::validate_document",
 ]
 
 [[package.metadata.cma.does]]

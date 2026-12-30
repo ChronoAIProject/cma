@@ -229,7 +229,7 @@ async fn two_attachments_share_one_observation_limit_and_release_for_original_cu
 }
 
 #[tokio::test]
-async fn disabled_behavior_and_enabled_foreign_or_malformed_frames_preserve_effects() {
+async fn foreign_metadata_releases_observation_storage_with_or_without_retention() {
     for bounded in [false, true] {
         let (opened, _server, _received) = open_with_json(true, false, bounded).await;
         let pool = Arc::new(Semaphore::new(CAPACITY));
@@ -247,11 +247,30 @@ async fn disabled_behavior_and_enabled_foreign_or_malformed_frames_preserve_effe
         drop(update);
         let mut foreign: serde_json::Value = serde_json::from_slice(METADATA).unwrap();
         foreign["params"]["sessionId"] = serde_json::json!("other");
+        opened
+            .bridge
+            .receive_output(
+                &retained(4, &serde_json::to_vec(&foreign).unwrap()),
+                &capture,
+            )
+            .await
+            .unwrap();
+        let ConversationUpdate::RuntimeOutput {
+            receipt,
+            update: None,
+        } = effects.try_recv().unwrap()
+        else {
+            panic!("foreign metadata carries a receipt without an effect");
+        };
+        assert_eq!(receipt.source.cursor, 4);
+        assert_eq!(receipt.source.native_conversation_id, "conversation-1");
+
+        foreign["params"]["update"]["sessionUpdate"] = serde_json::json!("plan");
         assert!(matches!(
             opened
                 .bridge
                 .receive_output(
-                    &retained(4, &serde_json::to_vec(&foreign).unwrap()),
+                    &retained(5, &serde_json::to_vec(&foreign).unwrap()),
                     &capture
                 )
                 .await,
@@ -268,18 +287,22 @@ async fn disabled_behavior_and_enabled_foreign_or_malformed_frames_preserve_effe
                 .lock()
                 .await
                 .last_received,
-            Some(3)
+            Some(4)
         );
         let malformed = br#"{"method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"unknown","_meta":{"cma":{"runtimeMetadata":{"description":"ignored"}}}}}}"#;
         opened
             .bridge
-            .receive_output(&retained(4, malformed), &capture)
+            .receive_output(&retained(5, malformed), &capture)
             .await
             .unwrap();
-        assert!(matches!(
-            effects.try_recv().unwrap(),
-            ConversationUpdate::RuntimeOutput { update: None, .. }
-        ));
+        let ConversationUpdate::RuntimeOutput {
+            receipt,
+            update: None,
+        } = effects.try_recv().unwrap()
+        else {
+            panic!("unrecognized parent update carries a receipt without an effect");
+        };
+        assert_eq!(receipt.source.cursor, 5);
         assert_eq!(pool.available_permits(), CAPACITY);
         stop(opened).await;
     }

@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -473,3 +473,3 @@
+ ) -> bool {
+-    count == 1 && utf8_json && !encoding && !protected
++    count == 1 && utf8_json && !protected
+ }

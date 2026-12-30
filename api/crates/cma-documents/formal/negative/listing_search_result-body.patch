@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_listing_review.rs
++++ b/src/rules/mongo_listing_review.rs
+@@ -30,5 +30,5 @@
+ pub fn listing_search(search: Option<&str>) -> Option<&str> {
+     match search {
+-        Some(text) if !text.is_empty() => Some(text),
++        Some(text) => Some(text),
+         _ => None,
+     }

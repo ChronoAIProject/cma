@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -132,3 +132,3 @@
+     match pending {
+-        Some(pending) => active_is_null && idle_observation(ready, Some(pending)),
++        Some(pending) => !active_is_null && idle_observation(ready, Some(pending)),
+         None => false,

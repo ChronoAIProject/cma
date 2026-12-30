@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types.rs
++++ b/src/document_artifacts/types.rs
+@@ -64,3 +64,3 @@
+         crate::rules::checked_query(
+-            self.limit,
++            Some(1),
+             match &self.cursor {

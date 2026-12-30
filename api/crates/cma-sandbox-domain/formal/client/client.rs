@@ -1,7 +1,14 @@
 mod provenance_comparison_client;
+mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
+include!("access_audit_client.rs");
+include!("backup_retention_client.rs");
+include!("command_ledger_client.rs");
+include!("command_parent_client.rs");
+include!("command_readiness_client.rs");
+include!("home_backup_client.rs");
 include!("lease_client.rs");
 include!("placement_client.rs");
 
@@ -194,3 +201,5 @@ pub fn check_destructive_admission() {
 }
 
 }
+
+include!("pause_client.rs");

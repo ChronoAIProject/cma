@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1986,3 +1986,3 @@
+         AgentCreationKind::Lifecycle if valid_lifecycle => Some("lifecycle:"),
+-        AgentCreationKind::Lifecycle => None,
++        AgentCreationKind::Lifecycle => Some("lifecycle:"),
+         AgentCreationKind::WorkspaceProfile => Some("workspace-profile:"),

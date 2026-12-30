@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -62,3 +62,3 @@
+         GraceUpdate::Clear => !enabled,
+-        GraceUpdate::Preserve => enabled && reusable,
++        GraceUpdate::Preserve => enabled && was_enabled && has_grace,
+         GraceUpdate::Start => enabled && !reusable,

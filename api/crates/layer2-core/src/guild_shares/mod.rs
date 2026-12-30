@@ -5,14 +5,12 @@
 mod agents;
 pub mod launch;
 mod model;
-mod service;
 mod store;
 pub mod work;
 
 pub use crate::ids::GuildShareId;
 pub use agents::{AgentFacts, AgentPresence, GuildShareAgents, StoredAgents};
 pub use model::{valid_guild_workspace_id, GuildShare, GuildShareState, MAX_AGENT_LINEAGE};
-pub use service::{GuildShareResolution, GuildShareService};
 pub use store::GuildShareStore;
 #[cfg(any(test, feature = "test-support"))]
 pub use store::InMemoryGuildShareStore;
@@ -69,8 +67,3 @@ impl GuildShareError {
         }
     }
 }
-
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-mod tests;

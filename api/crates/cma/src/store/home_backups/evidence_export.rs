@@ -1,5 +1,28 @@
 //! Explicit snapshot export; no service initialization or backup effects.
-pub(super) mod authority;
+pub(super) mod authority {
+    use super::{Result, COLLECTIONS};
+    use cma_ops::catalog_export_authority;
+    #[cfg(test)]
+    use mongodb::bson::Document;
+    use mongodb::Database;
+
+    #[cfg(test)]
+    pub(in crate::store::home_backups) fn role(database: &str) -> Document {
+        catalog_export_authority::role(database, &COLLECTIONS)
+    }
+
+    #[cfg(test)]
+    pub(in crate::store::home_backups) fn validate(
+        status: &Document,
+        database: &str,
+    ) -> Result<()> {
+        catalog_export_authority::validate(status, database, &COLLECTIONS)
+    }
+
+    pub(super) async fn verify(database: &Database) -> Result<()> {
+        catalog_export_authority::verify(database, &COLLECTIONS).await
+    }
+}
 pub(crate) mod cli;
 pub(super) mod projection;
 

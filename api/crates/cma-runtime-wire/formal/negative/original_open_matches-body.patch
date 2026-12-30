@@ -1,0 +1,6 @@
+--- a/src/agent_capacity_recovery/rules.rs
++++ b/src/agent_capacity_recovery/rules.rs
+@@ -33,3 +33,2 @@
+     relay_bytes_equal(prefix_bytes, prefix)
+-        && relay_bytes_equal(agent_bytes, agent)
+         && relay_bytes_equal(suffix_bytes, suffix)

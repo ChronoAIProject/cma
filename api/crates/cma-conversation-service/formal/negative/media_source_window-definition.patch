@@ -1,0 +1,6 @@
+--- a/src/media_continuations/media_source_policy_spec.rs
++++ b/src/media_continuations/media_source_policy_spec.rs
+@@ -5,3 +5,2 @@
+     let nonzero_generation = match generation { Some(generation) => generation > 0, None => true };
+-    &&& result ==> in_window
+     &&& result ==> nonzero_generation

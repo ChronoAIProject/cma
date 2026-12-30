@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -795,7 +795,7 @@
+ // Rule — Retain the exact key when the grant is present.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_key_rule(granted, key, out)))]
+ pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
+-    if granted {
++    if !granted {
+         Some(key)
+     } else {
+         None

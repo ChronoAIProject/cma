@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -78,3 +78,3 @@
+     && (if advertised.1 { result.snapshot == Some(Capability::Snapshot) } else { result.snapshot.is_none() })
+-    && (if advertised.2 { result.steer == Some(Capability::Steer) } else { result.steer.is_none() })
++    && (if advertised.2 { (result.steer == Some(Capability::Steer) || result.steer == Some(Capability::Interrupt)) } else { result.steer.is_none() })
+     && (if advertised.3 { result.interrupt == Some(Capability::Interrupt) } else { result.interrupt.is_none() })

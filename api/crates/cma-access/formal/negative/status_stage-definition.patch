@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -28,7 +28,7 @@
+ pub open spec fn status_stage(
+     participants: u32, stopped: u32, has_receipt: bool, out: Option<RevocationStage>,
+ ) -> bool {
+-    &&& (out.is_none() <==> has_receipt && stopped != participants)
++    &&& (out.is_none() ==> has_receipt && stopped != participants)
+     &&& (out == Some(RevocationStage::Effective) <==> has_receipt && stopped == participants)
+     &&& (out == Some(RevocationStage::EvidenceReceived) <==> !has_receipt && stopped == participants)
+     &&& (out == Some(RevocationStage::Pending) <==> !has_receipt && stopped != participants)

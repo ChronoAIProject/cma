@@ -1,0 +1,7 @@
+--- a/src/rules/custody_policy.rs
++++ b/src/rules/custody_policy.rs
+@@ -61,3 +61,3 @@
+     checked_source(source)?;
+-    if source.bytes == bytes.len() as u64 {
++    if source.bytes >= bytes.len() as u64 {
+         Ok(())

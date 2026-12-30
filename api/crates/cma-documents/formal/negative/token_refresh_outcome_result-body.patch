@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -146,5 +146,5 @@
+                     value,
+                     generation,
+-                    failures: 0,
++                    failures,
+                 }
+             }

@@ -41,7 +41,7 @@ mod checkpoint_authority_tests;
 mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
-use cma_gateway::cleanup_admission;
+use cma_core_store::cleanup_admission;
 mod implementation;
 mod interrupt_timing;
 pub(super) use implementation::validate_mutation;

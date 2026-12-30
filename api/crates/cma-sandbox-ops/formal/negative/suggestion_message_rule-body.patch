@@ -1,0 +1,5 @@
+--- a/src/suggestion_response_rules.rs
++++ b/src/suggestion_response_rules.rs
+@@ -106,1 +106,1 @@
+-    selected
++    if selected.is_some() { Some(0) } else { None }

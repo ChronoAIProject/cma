@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage/transition.rs
++++ b/src/sandbox_usage/transition.rs
+@@ -297,5 +297,5 @@
+ pub fn baseline_anchor(previous: &SandboxUsage, observed: u64) -> SandboxUsage {
+     let mut anchor = previous.clone();
+-    anchor.last_observed_at = observed.max(previous.last_observed_at);
++    anchor.last_observed_at = observed.min(previous.last_observed_at);
+     anchor
+ }

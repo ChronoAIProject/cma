@@ -1,5 +1,6 @@
+use cma_core_store::binding_version::integer;
 use cma_gateway::binding_documents::{
-    binding_document, binding_record, conversation_document, conversation_record, integer,
+    binding_document, binding_record, conversation_document, conversation_record,
 };
 use layer2_core::{
     profiles::{content_digest, AgentProvider, ProfileCapacityBounds},

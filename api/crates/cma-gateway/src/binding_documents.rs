@@ -7,7 +7,8 @@ use crate::rules::binding_fence_rules::{
     conversation_address, conversation_fresh_admission, parent_fence, ConversationAdmissionState,
 };
 use crate::rules::binding_index::{check_index, IndexCheck};
-use cma_kit_mongo::{record_bson, signed};
+use cma_core_store::binding_version::integer;
+use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
     binding::{
         store::{binding_has_work, conversation_has_work, conversation_storage_key_for},
@@ -228,11 +229,6 @@ fn check_document_index(
             "binding version exceeds the BSON integer range".into(),
         )),
     }
-}
-
-// formal: blocked — Convert a binding version to a signed BSON integer or preserve the field-specific range refusal. | BSON error conversion | cma-kit-mongo integer::signed_value proves the range and value. The remaining wrapper renders the field name through Rust format! and constructs the legacy SandboxStoreError. | binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
-pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
-    signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }
 
 /// Build the retained key and revision updates for the caller's validated binding write.

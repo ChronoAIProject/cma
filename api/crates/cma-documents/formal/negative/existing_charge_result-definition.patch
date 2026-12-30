@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -644,3 +644,3 @@
+ pub open spec fn existing_charge_result(existing: Option<bool>, result: Result<bool, DocumentError>) -> bool {
+-    (result == Ok(false)) == (existing is None)
++    (existing == Some(false)) || (result == Ok(false)) == (existing is None)
+         && (result == Ok(true)) == (existing == Some(true))

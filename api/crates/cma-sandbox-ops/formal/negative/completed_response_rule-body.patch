@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -510,4 +510,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completed_response_rule(status, error_null, result)))]
+ pub fn completed_response(status: Option<&str>, error_null: bool) -> bool {
+-    status == Some("completed") && error_null
++    status == Some("completed")
+ }

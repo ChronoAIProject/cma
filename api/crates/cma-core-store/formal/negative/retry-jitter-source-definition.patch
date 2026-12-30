@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -326,3 +326,3 @@
+         &&& result < 32
+-        &&& forall |i: u64| i < 5 ==> #[trigger] bit_at(result, i) == bit_at(seed, rotated_source(attempt, i))
++        &&& forall |i: u64| 0 < i < 5 ==> #[trigger] bit_at(result, i) == bit_at(seed, rotated_source(attempt, i))
+     }

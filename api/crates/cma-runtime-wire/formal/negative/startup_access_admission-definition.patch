@@ -1,0 +1,7 @@
+--- a/src/wire/v4/agent_startup_access_tool/startup_access_rules_spec.rs
++++ b/src/wire/v4/agent_startup_access_tool/startup_access_rules_spec.rs
+@@ -31,3 +31,3 @@
+         && (forall |i: int| 7 <= i < 71 ==> startup_capability_digit(#[trigger] capability[i]));
+-    result == if permitted { Ok(()) } else { Err(StartupAccessToolRefusal) }
++    result.is_ok() ==> permitted
+ }

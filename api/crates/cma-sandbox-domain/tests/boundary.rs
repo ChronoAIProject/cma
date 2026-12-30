@@ -236,8 +236,331 @@ fn completed_transitions_return_the_requested_status() {
 }
 
 mod admission_cases;
+#[path = "boundary/home_backup.rs"]
+mod home_backup_cases;
 mod lease_cases;
+mod pause_cases;
 mod placement_cases;
 
 #[path = "boundary_cases/provenance_comparison.rs"]
 mod provenance_comparison;
+#[test]
+fn backup_expiry_uses_an_inclusive_deadline() {
+    use cma_sandbox_domain::backup_retention::retention_is_due;
+
+    assert!(!retention_is_due(100, 99));
+    assert!(retention_is_due(100, 100));
+    assert!(retention_is_due(100, 101));
+}
+
+#[test]
+fn backup_counter_successor_refuses_past_the_signed_store_bound() {
+    use cma_sandbox_domain::home_backup::{increment, HomeBackupError};
+
+    assert_eq!(increment(0), Ok(1));
+    assert_eq!(
+        increment(9_223_372_036_854_775_806),
+        Ok(9_223_372_036_854_775_807)
+    );
+    assert_eq!(
+        increment(9_223_372_036_854_775_807),
+        Err(HomeBackupError::Exhausted)
+    );
+    assert_eq!(increment(u64::MAX), Err(HomeBackupError::Exhausted));
+}
+
+#[test]
+fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
+    use cma_sandbox_domain::backup_retention::{
+        orphan_disposition, HomeBackupOrphanDecision as Decision, OrphanCatalogStatus as Catalog,
+    };
+
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, false),
+        Decision::AwaitEvidence
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, false, true),
+        Decision::ImportByCreationTime
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Missing, true, false),
+        Decision::AdmitDeletion
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Recorded, false, true),
+        Decision::Catalogued
+    );
+    assert_eq!(
+        orphan_disposition(Catalog::Deleting, false, false),
+        Decision::AdmitDeletion
+    );
+}
+
+mod command_ledger_cases;
+mod command_readiness_cases;
+
+#[test]
+fn continuation_requires_the_bound_parent_and_current_actor() {
+    use cma_sandbox_domain::command_parent::*;
+
+    let binding = BindingAdmission {
+        provider_conversation: "conversation-a",
+        binding_authority: "binding:a",
+        generation: 9,
+        agent_id: "agt_a",
+        subject: "sub_a",
+    };
+    let command = BindingCommandIdentity {
+        provider_conversation: Some("conversation-a"),
+        authority_id: "binding:a",
+        grant_revision: Some(9),
+        policy_revision: 1,
+        has_replay_principal: false,
+        agent_id: "agt_a",
+        api_actor_without_delegation: Some("sub_a"),
+        api_source: true,
+    };
+    assert!(binding_command_matches(binding, command, true));
+    assert!(!binding_command_matches(binding, command, false));
+    assert!(!binding_command_matches(
+        binding,
+        BindingCommandIdentity {
+            grant_revision: Some(8),
+            ..command
+        },
+        true
+    ));
+    assert!(!binding_command_matches(
+        binding,
+        BindingCommandIdentity {
+            provider_conversation: Some("conversation-b"),
+            ..command
+        },
+        true
+    ));
+
+    let expected = ExpectedCommandParent {
+        command_id: "cmd_original",
+        response_id: "resp_original",
+        fingerprint: "exact",
+        binding_generation: 9,
+    };
+    let parent = RetainedCommandParent {
+        command_id: "cmd_original",
+        response_id: Some("resp_original"),
+        fingerprint: "exact",
+        grant_revision: Some(9),
+        authority_id: b"binding:a",
+        direct_event: true,
+        agent_id: "agt_a",
+    };
+    let child = ContinuationChild {
+        agent_id: "agt_a",
+        same_authorization: true,
+        same_owner: true,
+        same_actor: true,
+        api_source: true,
+        plain_append: true,
+    };
+    assert!(continuation_parent_matches(expected, parent, child));
+    assert!(!continuation_parent_matches(
+        expected,
+        parent,
+        ContinuationChild {
+            same_actor: false,
+            ..child
+        }
+    ));
+    assert!(!continuation_parent_matches(
+        expected,
+        parent,
+        ContinuationChild {
+            plain_append: false,
+            ..child
+        }
+    ));
+    assert!(!continuation_parent_matches(
+        expected,
+        RetainedCommandParent {
+            response_id: Some("resp_other"),
+            ..parent
+        },
+        child
+    ));
+}
+
+#[test]
+fn authorization_audit_fields_and_refusals() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+    let stored = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 0,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:00:01Z",
+        "observations": [{
+            "capabilities": ["view_history"],
+            "basis": {"kind": "personal_owner"}
+        }]
+    });
+    let audit = from_value::<ResourceAuthorizationAudit>(stored.clone()).unwrap();
+    assert_eq!(audit.validate(), Ok(()));
+    assert_eq!(to_value(audit).unwrap(), stored);
+    let granted = stored["observations"][0].clone();
+    let unrelated = json!({
+        "capabilities": ["manage_sharing"],
+        "basis": {"kind": "global_operator"}
+    });
+    for (count, expected) in [(130, Ok(())), (131, Err(InvalidResourceAudit))] {
+        let mut bounded = stored.clone();
+        let mut observations = vec![unrelated.clone(); count - 1];
+        observations.push(granted.clone());
+        bounded["observations"] = json!(observations);
+        let audit = from_value::<ResourceAuthorizationAudit>(bounded).unwrap();
+        assert_eq!(audit.validate(), expected);
+    }
+    for (field, value) in [
+        ("captured_at", json!("invalid")),
+        ("policy_revision", json!(9_223_372_036_854_775_808_u64)),
+        ("observations", json!([])),
+        ("capability", json!("manage_sharing")),
+        (
+            "observations",
+            json!([granted, {"capabilities": [], "basis": {"kind": "global_operator"}}]),
+        ),
+    ] {
+        let mut invalid = stored.clone();
+        invalid[field] = value;
+        let audit = from_value::<ResourceAuthorizationAudit>(invalid).unwrap();
+        assert_eq!(audit.validate(), Err(InvalidResourceAudit));
+    }
+}
+
+#[test]
+fn authorization_audit_basis_checks_retained_evidence() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+    let uid = "synthetic-owner";
+    let records = [
+        (
+            json!({"kind":"external_binding","binding_id":"binding","generation":9_223_372_036_854_775_807_u64}),
+            json!({"kind":"external_binding","binding_id":"binding","generation":0}),
+        ),
+        (
+            json!({"kind":"share_recipient","subject":uid,"share":{
+                "id":"share","revision":11,"mode":"view","selector":{"kind":"sandbox","sandbox_id":"sandbox"}
+            }}),
+            json!({"kind":"share_recipient","subject":uid,"share":{
+                "id":"share","revision":12,"mode":"view","selector":{"kind":"sandbox","sandbox_id":"sandbox"}
+            }}),
+        ),
+        (
+            json!({"kind":"organization","issuer":"issuer","organization":"org","role":"member",
+                "observed_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-01T00:01:00Z","share":null}),
+            json!({"kind":"organization","issuer":"issuer","organization":"org","role":"member",
+                "observed_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-01T00:01:01Z","share":null}),
+        ),
+    ];
+    for (accepted, refused) in records {
+        for (basis, expected) in [(accepted, Ok(())), (refused, Err(InvalidResourceAudit))] {
+            let audit = from_value::<ResourceAuthorizationAudit>(json!({
+                "target":{"kind":"sandbox","sandbox_id":"sandbox"},
+                "sandbox_id":"sandbox",
+                "sandbox_created_at":"2026-01-01T00:00:00Z",
+                "owner":{"kind":"person","subject":uid},
+                "actor":{"kind":"human","subject":uid},
+                "policy_revision":11,
+                "capability":"view_history",
+                "captured_at":"2026-01-01T00:01:01Z",
+                "observations":[{"capabilities":["view_history"],"basis":basis}]
+            }))
+            .unwrap();
+            assert_eq!(audit.validate(), expected);
+        }
+    }
+}
+
+#[test]
+fn authorization_audit_projects_actual_capability_and_identity() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+
+    let share = json!({
+        "id": " share ",
+        "revision": 11,
+        "mode": "view",
+        "selector": {"kind": "sandbox", "sandbox_id": "sandbox"}
+    });
+    let retained = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 11,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:01:00Z",
+        "observations": [{
+            "capabilities": ["manage_sharing", "view_history", "manage_sharing"],
+            "basis": {
+                "kind": "organization",
+                "issuer": " issuer ",
+                "organization": " org ",
+                "role": "member",
+                "observed_at": "2026-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T00:01:00Z",
+                "share": share
+            }
+        }]
+    });
+    let validate = |row| {
+        from_value::<ResourceAuthorizationAudit>(row)
+            .unwrap()
+            .validate()
+    };
+    assert_eq!(validate(retained.clone()), Ok(()));
+    let mut wrong_capability = retained.clone();
+    wrong_capability["observations"][0]["capabilities"] = json!(["view_details", "manage_sharing"]);
+    assert_eq!(validate(wrong_capability), Err(InvalidResourceAudit));
+
+    let unicode_blank = json!("\t\u{2003}\u{00a0}\n");
+    for (path, wrong) in [
+        (&["issuer"][..], unicode_blank.clone()),
+        (&["organization"][..], unicode_blank.clone()),
+        (&["share", "id"][..], unicode_blank.clone()),
+        (&["share", "revision"][..], json!(12)),
+        (&["observed_at"][..], json!("invalid")),
+        (&["expires_at"][..], json!("2025-12-31T23:59:59Z")),
+    ] {
+        let mut invalid = retained.clone();
+        let mut field = &mut invalid["observations"][0]["basis"];
+        for name in path {
+            field = &mut field[*name];
+        }
+        *field = wrong;
+        assert_eq!(validate(invalid), Err(InvalidResourceAudit), "{path:?}");
+    }
+
+    for (mut basis, identity) in [
+        (
+            json!({"kind": "external_binding", "binding_id": " binding ", "generation": 1}),
+            "binding_id",
+        ),
+        (
+            json!({"kind": "share_recipient", "subject": " person ", "share": share}),
+            "subject",
+        ),
+    ] {
+        let mut row = retained.clone();
+        row["observations"][0]["basis"] = basis.clone();
+        assert_eq!(validate(row.clone()), Ok(()));
+        basis[identity] = unicode_blank.clone();
+        row["observations"][0]["basis"] = basis;
+        assert_eq!(validate(row), Err(InvalidResourceAudit), "{identity}");
+    }
+}
+
+#[path = "boundary_cases/connection_scope.rs"]
+mod connection_scope_cases;

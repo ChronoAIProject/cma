@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -730,8 +730,8 @@
+ pub open spec fn release_basis_match(
+     requested: &ExecutionBasisV1, live: &ExecutionBasisV1, out: Result<(), ExecutionError>,
+ ) -> bool {
+-    &&& (out == Ok(()) <==> release_basis(requested) == release_basis(live))
+-    &&& (out == Err(ExecutionError::AuthorityChanged) <==> release_basis(requested) != release_basis(live))
++    &&& (out == Ok(()) <==> release_basis(requested) != release_basis(live))
++    &&& (out == Err(ExecutionError::AuthorityChanged) <==> release_basis(requested) == release_basis(live))
+ }
+
+ #[verifier::prophetic]

@@ -31,12 +31,16 @@ mod dependency_test_support;
 mod diagnostic_format;
 mod diagnostic_request;
 mod document_artifacts;
-mod document_storage;
+#[cfg(test)]
+mod document_mongo_integration_tests;
+mod document_quota_cli;
+use cma_documents::document_storage;
 mod expensive_reads;
 mod gateway;
 mod guild;
 mod health;
 #[allow(dead_code)] // Retention preparation has no qualified production deletion provider.
+#[path = "home_backup_expiry/supervision.rs"]
 mod home_backup_expiry;
 mod image_manager_retirement;
 mod media_continuations;
@@ -247,8 +251,8 @@ async fn run() {
 
     runtime_request_audit::init_tracing(DEFAULT_LOG_FILTER);
 
-    if document_artifacts::quota_cli::is_command(&arguments) {
-        match document_artifacts::quota_cli::command(&arguments).await {
+    if document_quota_cli::is_command(&arguments) {
+        match document_quota_cli::command(&arguments).await {
             Ok(result) => println!("{result}"),
             Err(reason) => {
                 eprintln!("document quota command refused: {reason}");

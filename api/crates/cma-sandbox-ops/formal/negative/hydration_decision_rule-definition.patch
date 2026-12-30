@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -52,3 +52,3 @@
+         Hydration::MissingBoot => native && verify_boot && boot.is_none(),
+-        Hydration::Hydrate(None) => native && !verify_boot,
++        Hydration::Hydrate(None) => native && (!verify_boot || boot.is_none()),
+         Hydration::Hydrate(Some(original)) => native && verify_boot && boot.is_some() && original@ == boot.unwrap()@,

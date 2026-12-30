@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -264,3 +264,3 @@
+         None => false,
+-        Some(first) => !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace(),
++        Some(first) => !chars.next_back().unwrap_or(first).is_whitespace(),
+     }

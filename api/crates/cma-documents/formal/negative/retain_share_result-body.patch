@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1415,3 +1415,3 @@
+ pub fn retain_share(share: &DocumentShare, subject: &str) -> bool {
+-    share.subject.as_str() != subject
++    false
+ }

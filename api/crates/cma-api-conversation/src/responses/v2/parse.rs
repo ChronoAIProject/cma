@@ -1,5 +1,8 @@
 use crate::replay_rules::{
-    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, user_message_input,
+    response_create_plan, response_metadata_fits, response_predecessor, response_text_parts,
+    DecodedConversation, DecodedInputMessage, DecodedInputPart, DecodedMessageText,
+    DecodedResponseInput, DecodedResponseOptions, PreviousResponseRefusal,
+    ResponseConversationRefusal, ResponseCreateRefusal,
 };
 use axum::response::Response;
 use layer2_core::{
@@ -15,7 +18,7 @@ fn refusal(field: &str, code: &str, message: &str) -> Box<Response> {
     Box::new(super::error::field(field, code, message))
 }
 
-// formal: open — Decode fields from serde_json::Value and assemble the Layer 2 command. Metadata bounds use the checked count and pair rules.
+// formal: blocked — serde_json::Value and serde_json::from_value decode the request. Layer 2 applies its canonical input and AnswerContext. | replay_rules::response_create_plan | replay_rules::response_metadata_fits | replay_rules::response_text_parts | replay_rules::response_predecessor
 pub(super) fn parse(
     value: Value,
     alias: Option<AgentId>,
@@ -28,91 +31,21 @@ pub(super) fn parse(
             "A response request must be a JSON object.",
         ));
     };
-    if body.contains_key("previous_response_id")
-        && body.get("previous_response_id") != Some(&Value::Null)
-    {
-        return Err(refusal("previous_response_id", if body.contains_key("conversation") || alias.is_some() { "conversation_previous_response_conflict" } else { "previous_response_unsupported" }, "Use conversation on every turn. previous_response_id continuation is unsupported and cannot be combined with conversation."));
-    }
-    for field in body.keys() {
-        if !matches!(
-            field.as_str(),
-            "conversation"
-                | "previous_response_id"
-                | "input"
-                | "stream"
-                | "metadata"
-                | "event_context"
-                | "answer_context"
-                | "after_turn_sequence"
-                | "task_acceptance"
-                | "model"
-                | "store"
-        ) {
-            return Err(refusal(field, "responses_field_unsupported", "This field is outside the streaming Responses subset; execution configuration belongs to the pinned Agent Profile."));
-        }
-    }
-    if body.remove("stream") != Some(Value::Bool(true)) {
-        return Err(refusal(
-            "stream",
-            "stream_required",
-            "Response creation requires stream: true.",
-        ));
-    }
-    let conversation = match body.remove("conversation") {
-        None => alias.clone().ok_or_else(|| {
-            refusal(
-                "conversation",
-                "conversation_required",
-                "conversation must name an existing Agent.",
-            )
-        })?,
-        Some(Value::String(id)) if !id.trim().is_empty() => AgentId(id),
-        Some(Value::Object(mut object)) if object.len() == 1 => match object.remove("id") {
-            Some(Value::String(id)) if !id.trim().is_empty() => AgentId(id),
-            _ => {
-                return Err(refusal(
-                    "conversation",
-                    "invalid_conversation",
-                    "conversation must be an Agent ID or an object containing its id.",
-                ))
-            }
-        },
-        _ => {
-            return Err(refusal(
-                "conversation",
-                "invalid_conversation",
-                "conversation must be an Agent ID or an object containing its id.",
-            ))
-        }
-    };
-    if alias.as_ref().is_some_and(|id| id != &conversation) {
-        return Err(refusal(
-            "conversation",
-            "conversation_alias_mismatch",
-            "conversation must match the Agent selected by the URL.",
-        ));
-    }
-    let requested_model = match body.remove("model") {
-        None => None,
-        Some(Value::String(model)) if !model.trim().is_empty() => Some(model),
-        _ => {
-            return Err(refusal(
-                "model",
-                "invalid_model",
-                "model must be a non-empty string when supplied.",
-            ))
-        }
-    };
-    if body
-        .remove("store")
-        .is_some_and(|value| value != Value::Bool(true))
-    {
-        return Err(refusal(
-            "store",
-            "store_required",
-            "Responses are durable; only store: true is supported.",
-        ));
-    }
+    let fields: Vec<_> = body.keys().map(String::as_str).collect();
+    let options = response_create_plan(DecodedResponseOptions {
+        fields: &fields,
+        has_previous_response: body
+            .get("previous_response_id")
+            .is_some_and(|value| !value.is_null()),
+        path_agent: alias.as_ref().map(AgentId::as_str),
+        conversation: body.get("conversation").map(decode_conversation),
+        stream: body.get("stream").map(Value::as_bool),
+        model: body.get("model").map(Value::as_str),
+        store: body.get("store").map(Value::as_bool),
+    })
+    .map_err(create_options_error)?;
+    let conversation = AgentId(options.agent.to_owned());
+    let requested_model = options.model.map(str::to_owned);
     let metadata: BTreeMap<String, String> = match body.remove("metadata") {
         None | Some(Value::Null) => BTreeMap::new(),
         Some(value) => serde_json::from_value(value).map_err(|_| {
@@ -123,11 +56,11 @@ pub(super) fn parse(
             )
         })?,
     };
-    if !response_metadata_count_fits(metadata.len())
-        || metadata.iter().any(|(key, value)| {
-            !response_metadata_pair_fits(key.chars().count(), value.chars().count())
-        })
-    {
+    let pair_lengths: Vec<_> = metadata
+        .iter()
+        .map(|(key, value)| (key.chars().count(), value.chars().count()))
+        .collect();
+    if !response_metadata_fits(&pair_lengths) {
         return Err(refusal(
             "metadata",
             "invalid_metadata",
@@ -159,21 +92,22 @@ pub(super) fn parse(
             )
         })?;
     }
-    let order = match body.remove("after_turn_sequence") {
+    let predecessor = response_predecessor(
+        body.remove("after_turn_sequence")
+            .as_ref()
+            .map(Value::as_u64),
+        body.contains_key("answer_context"),
+    )
+    .map_err(|_| {
+        refusal(
+            "after_turn_sequence",
+            "invalid_after_turn_sequence",
+            "Supply a positive Turn sequence without answer_context.",
+        )
+    })?;
+    let order = match predecessor {
+        Some(turn_sequence) => AgentInputOrder::AfterLatestTurn { turn_sequence },
         None => AgentInputOrder::Append,
-        Some(value) => {
-            let turn = value.as_u64().filter(|n| (1..=i64::MAX as u64).contains(n));
-            let Some(turn) = turn.filter(|_| !body.contains_key("answer_context")) else {
-                return Err(refusal(
-                    "after_turn_sequence",
-                    "invalid_after_turn_sequence",
-                    "Supply a positive Turn sequence without answer_context.",
-                ));
-            };
-            AgentInputOrder::AfterLatestTurn {
-                turn_sequence: turn,
-            }
-        }
     };
     let mut command = AgentCommand::Message {
         input,
@@ -200,57 +134,104 @@ pub(super) fn parse(
     })
 }
 
-// formal: open — Traverse serde_json::Value, apply the checked message and part rules, and canonicalize with AgentInput::canonical.
+// formal: no decision — Project Serde's decoded conversation shape, field count and optional string ID.
+fn decode_conversation(value: &Value) -> DecodedConversation<'_> {
+    match value {
+        Value::String(id) => DecodedConversation::Text(id),
+        Value::Object(object) => DecodedConversation::Object {
+            fields: object.len(),
+            id: object.get("id").and_then(Value::as_str),
+        },
+        _ => DecodedConversation::Invalid,
+    }
+}
+
+// formal: no decision — Render the exact public error corresponding to the verified request refusal.
+fn create_options_error(reason: ResponseCreateRefusal<'_>) -> Box<Response> {
+    match reason {
+        ResponseCreateRefusal::Previous(reason) => {
+            let code = match reason {
+                PreviousResponseRefusal::ConversationConflict => "conversation_previous_response_conflict",
+                PreviousResponseRefusal::Unsupported => "previous_response_unsupported",
+            };
+            refusal("previous_response_id", code, "Use conversation on every turn. previous_response_id continuation is unsupported and cannot be combined with conversation.")
+        }
+        ResponseCreateRefusal::Field(field) => refusal(field, "responses_field_unsupported", "This field is outside the streaming Responses subset; execution configuration belongs to the pinned Agent Profile."),
+        ResponseCreateRefusal::Stream => refusal("stream", "stream_required", "Response creation requires stream: true."),
+        ResponseCreateRefusal::Conversation(reason) => {
+            let (code, message) = match reason {
+                ResponseConversationRefusal::Required => ("conversation_required", "conversation must name an existing Agent."),
+                ResponseConversationRefusal::Invalid => ("invalid_conversation", "conversation must be an Agent ID or an object containing its id."),
+                ResponseConversationRefusal::AliasMismatch => ("conversation_alias_mismatch", "conversation must match the Agent selected by the URL."),
+            };
+            refusal("conversation", code, message)
+        }
+        ResponseCreateRefusal::Model => refusal("model", "invalid_model", "model must be a non-empty string when supplied."),
+        ResponseCreateRefusal::Store => refusal("store", "store_required", "Responses are durable; only store: true is supported."),
+    }
+}
+
+// formal: blocked — serde_json::Value supplies the decoded shape and Layer 2 AgentInput::canonical checks runtime limits. | replay_rules::response_text_parts
 fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
     let invalid = || {
         refusal("input", "invalid_response_input", "input must be non-empty text or exactly one user message containing text/input_text parts.")
     };
-    let content = match value {
-        Value::String(text) => vec![AgentContent::Text { text }],
-        Value::Array(mut items) if items.len() == 1 => {
-            let Value::Object(mut item) = items.remove(0) else {
-                return Err(invalid());
-            };
-            let role = item.remove("role");
-            let kind = item.remove("type");
-            let parts = item.remove("content");
-            if !user_message_input(
-                role.as_ref().and_then(Value::as_str),
-                kind.as_ref().map(Value::as_str),
-                !item.is_empty(),
-            ) {
-                return Err(invalid());
-            }
-            match parts {
-                Some(Value::String(text)) => vec![AgentContent::Text { text }],
-                Some(Value::Array(parts)) => {
-                    let mut content = Vec::new();
-                    for part in parts {
-                        let Value::Object(mut part) = part else {
-                            return Err(invalid());
-                        };
-                        let kind = part.remove("type");
-                        let text = part.remove("text");
-                        if !input_text_kind(kind.as_ref().and_then(Value::as_str), !part.is_empty())
-                        {
-                            return Err(invalid());
-                        }
-                        let Some(Value::String(text)) = text else {
-                            return Err(invalid());
-                        };
-                        content.push(AgentContent::Text { text });
+
+    let parts;
+    let decoded = match &value {
+        Value::String(text) => DecodedResponseInput::Text(text),
+        Value::Array(messages) => {
+            let first = if let Some(message) = messages.first().and_then(Value::as_object) {
+                let content = match message.get("content") {
+                    Some(Value::String(content)) => DecodedMessageText::Text(content),
+                    Some(Value::Array(items)) => {
+                        parts = items.iter().map(decode_input_part).collect::<Vec<_>>();
+                        DecodedMessageText::Parts(&parts)
                     }
-                    content
-                }
-                _ => return Err(invalid()),
+                    _ => DecodedMessageText::Invalid,
+                };
+                Some(DecodedInputMessage {
+                    fields: message.len(),
+                    role: message.get("role").and_then(Value::as_str),
+                    kind: message.get("type").map(Value::as_str),
+                    content,
+                })
+            } else {
+                None
+            };
+            DecodedResponseInput::Messages {
+                count: messages.len(),
+                first,
             }
         }
-        _ => return Err(invalid()),
+        _ => DecodedResponseInput::Invalid,
     };
+    let texts = response_text_parts(decoded).ok_or_else(invalid)?;
     AgentInput {
-        content,
+        content: texts
+            .into_iter()
+            .map(|text| AgentContent::Text {
+                text: text.to_owned(),
+            })
+            .collect(),
         task_acceptance: None,
     }
     .canonical()
     .map_err(|_| invalid())
+}
+
+// formal: no decision — Project the original field count and raw optional string values from Serde.
+fn decode_input_part(value: &Value) -> DecodedInputPart<'_> {
+    match value.as_object() {
+        Some(part) => DecodedInputPart {
+            fields: part.len(),
+            kind: part.get("type").and_then(Value::as_str),
+            text: part.get("text").and_then(Value::as_str),
+        },
+        None => DecodedInputPart {
+            fields: 0,
+            kind: None,
+            text: None,
+        },
+    }
 }

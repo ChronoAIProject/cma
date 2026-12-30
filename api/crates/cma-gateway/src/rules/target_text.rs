@@ -28,7 +28,10 @@ pub fn has_no_edge_space(value: &str) -> bool {
 }
 
 // Rule — Validate channel and key identifiers with the supplied UTF-8 byte bound and no edge whitespace.
-#[allow(clippy::needless_as_bytes, reason = "Verus links the byte slice to the UTF-8 view")]
+#[allow(
+    clippy::needless_as_bytes,
+    reason = "Verus links the byte slice to the UTF-8 view"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_target_id_rule(value, maximum, result)))]
 pub fn valid_id(value: &str, maximum: usize) -> bool {
     target_id(
@@ -41,7 +44,10 @@ pub fn valid_id(value: &str, maximum: usize) -> bool {
 }
 
 // Rule — Connection references allow noncontrol whitespace and return the supplied refusal unchanged.
-#[allow(clippy::needless_as_bytes, reason = "Verus links the byte slice to the UTF-8 view")]
+#[allow(
+    clippy::needless_as_bytes,
+    reason = "Verus links the byte slice to the UTF-8 view"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_reference_rule(value, unavailable, result)))]
 pub fn connection_reference<E>(value: &str, unavailable: E) -> Result<(), E> {
     if target_id(

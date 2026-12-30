@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -177,1 +177,1 @@
+-        Some(Some((_, true))) => return ParentRead::Superseded,
++        Some(Some((_, true))) => return ParentRead::Ready(0, 0),

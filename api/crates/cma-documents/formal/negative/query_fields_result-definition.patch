@@ -1,0 +1,7 @@
+--- a/src/document_artifacts/types_spec.rs
++++ b/src/document_artifacts/types_spec.rs
+@@ -11,3 +11,3 @@
+         || query.scope->Some_0@ == "owned"@ || query.scope->Some_0@ == "shared"@;
+-    let valid = 1 <= query.limit.unwrap_or(25) <= 50 && cursor && text && scope;
++    let valid = query.limit.unwrap_or(25) <= 50 && cursor && text && scope;
+     result == if valid { Ok(()) } else { Err(DocumentError::Invalid) }

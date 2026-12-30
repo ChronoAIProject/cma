@@ -1,0 +1,8 @@
+--- a/src/stale_turn_evidence_rules.rs
++++ b/src/stale_turn_evidence_rules.rs
+@@ -27,4 +27,3 @@
+         if !(byte.is_ascii_digit()
+-            || (b'a'..=b'f').contains(&byte)
+-            || (b'A'..=b'F').contains(&byte))
++            || (b'a'..=b'f').contains(&byte))
+         {

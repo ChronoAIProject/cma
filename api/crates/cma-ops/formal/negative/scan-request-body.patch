@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -334,3 +334,3 @@
+         cursor,
+-        limit: PAGE_SIZE,
++        limit: PAGE_SIZE - 1,
+     }

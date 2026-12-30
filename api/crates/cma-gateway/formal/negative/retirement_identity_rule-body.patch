@@ -1,7 +1,0 @@
---- a/src/rules/retirement.rs
-+++ b/src/rules/retirement.rs
-@@ -33,3 +33,3 @@
- pub fn retirement_identity_matches(identity: RetirementIdentity<'_>) -> bool {
--    identity.version == 1
-+    identity.version == 2
-         && identity.history_allocation == identity.allocation

@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/worker_rules.rs
++++ b/src/agent_access_requests/worker_rules.rs
+@@ -28,3 +28,3 @@
+ pub fn exactly_one_match(matched: u64) -> bool {
+-    matched == 1
++    matched > 0
+ }

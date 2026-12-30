@@ -1,0 +1,15 @@
+--- a/src/runtime_authority_rules_spec.rs
++++ b/src/runtime_authority_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn exact_hydration_authority_rule(current: RuntimeAuthority, expected: RuntimeAuthority, result: bool) -> bool {
+-    result <==> (
++    (result <==> (
+         current.status@ == "active"@ && expected.status@ == "active"@
+@@ -28,3 +28,6 @@
+         && current.high_water == expected.high_water
+-    )
++    )) || (result && current.status@ == "active"@ && expected.status@ == "active"@
++        && current.owner@ == expected.owner@
++        && crate::rules::binding_option_eq(current.runtime, expected.runtime)
++        && current.high_water == expected.high_water)
+ }

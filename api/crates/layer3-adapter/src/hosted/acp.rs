@@ -106,6 +106,7 @@ struct ConversationState {
     active: Option<String>,
     startup: Vec<(String, ConversationUpdate)>,
     startup_lost: u64,
+    deferred_permission: Option<crate::PermissionLevel>,
     active_storage: Option<crate::ingress_budget::ReservationBundle>,
 }
 
@@ -167,6 +168,16 @@ impl<B: std::ops::Deref<Target = Bridge>> Drop for OpeningTasks<B> {
 }
 
 impl Bridge {
+    // formal: blocked — Update the deferred permission held by the live conversation.
+    pub(super) async fn defer_attach_permission(&self, permission: Option<crate::PermissionLevel>) {
+        self.conversation.lock().await.deferred_permission = permission;
+    }
+
+    // formal: blocked — Read the deferred permission held by the live conversation.
+    pub(super) async fn deferred_attach_permission(&self) -> Option<crate::PermissionLevel> {
+        self.conversation.lock().await.deferred_permission
+    }
+
     pub(super) async fn matches_session(&self, session: &str) -> bool {
         self.conversation.lock().await.active.as_deref() == Some(session)
     }

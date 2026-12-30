@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -405,3 +405,3 @@
+         || observed.turn != Some(expected.turn);
+-    !result == (wrong || !observed.started || observed.stopped)
++    expected.owner@ == observed.owner@ ==> !result == (wrong || !observed.started || observed.stopped)
+ }

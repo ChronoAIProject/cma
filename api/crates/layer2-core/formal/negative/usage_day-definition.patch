@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules_spec.rs
++++ b/src/guild_shares/launch/grant_rules_spec.rs
+@@ -34,3 +34,3 @@
+     &&& stored_day@ == current_day@ ==> result == used_today
+-    &&& stored_day@ != current_day@ ==> result == 0
++
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1315,3 +1315,3 @@
+         && (matches!(state, SourceState::Published)
+-            || (terminal && matches!(state, SourceState::DeletePending | SourceState::Settled)))
++            || (matches!(state, SourceState::DeletePending | SourceState::Settled)))
+     {

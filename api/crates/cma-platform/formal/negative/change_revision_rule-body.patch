@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -495,3 +495,3 @@
+ pub fn change_revision(revision: u64) -> u64 {
+-    revision.saturating_add(1)
++    revision.saturating_add(2)
+ }

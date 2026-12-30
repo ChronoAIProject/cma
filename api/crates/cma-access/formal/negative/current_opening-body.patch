@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1,3 +1,3 @@
+ pub fn opening_covers(same_source: bool, retained: &SubjectId, requested: &SubjectId) -> bool {
+-    same_subject(retained, requested) && same_source
++    same_source
+ }

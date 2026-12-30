@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn scan_history_contains_rule(history: Set<Seq<char>>, value: Seq<char>, found: bool) -> bool {
+-    found == history.contains(value)
++    found ==> history.contains(value)
+ }

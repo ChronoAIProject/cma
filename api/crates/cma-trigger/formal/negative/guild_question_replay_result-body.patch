@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1194,3 +1194,3 @@
+ ) -> Result<T, GuildQuestionReplayError> {
+-    if requested_run != observed_run {
++    if requested_run == observed_run {
+         return Err(GuildQuestionReplayError::Lost);

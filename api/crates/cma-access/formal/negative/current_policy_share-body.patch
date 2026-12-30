@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2348,7 +2348,7 @@
+     active_share(
+         share.validate(),
+         share_scope_matches(&share.owner, Some(&share.selector), scope),
+-        share.revoked_at.is_none(),
++        true,
+         true,
+     )
+ }

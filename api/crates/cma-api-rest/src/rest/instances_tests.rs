@@ -1,3 +1,4 @@
+use layer2_core::profiles::PublicValueTestScanner;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -254,7 +255,7 @@ pub(super) async fn publish_sandbox_profile(
     profile.draft_version = 2;
     profiles.save_sandbox_draft(1, profile).await.unwrap();
     let revision = profiles
-        .publish_sandbox_profile(&id, 2, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(&id, 2, NOW.into(), bounds(), &PublicValueTestScanner([]))
         .await
         .unwrap();
     (id, revision.digest)

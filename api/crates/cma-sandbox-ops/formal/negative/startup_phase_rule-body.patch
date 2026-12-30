@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -767,5 +767,5 @@
+ ) -> StartupPhaseDurations {
+     if phase == "open_context" {
+-        before.open_context_ms = Some(elapsed);
++        before.open_intent_ms = Some(elapsed);
+     } else if phase == "open_intent" {
+         before.open_intent_ms = Some(elapsed);

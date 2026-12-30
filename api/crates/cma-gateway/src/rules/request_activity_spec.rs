@@ -84,10 +84,14 @@ pub open spec fn audit_target_prefix_rule(parent: &str, parameter: &str, result:
     }
 }
 
+pub open spec fn audit_target_hex_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
 pub open spec fn audit_target_value_rule(value: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
     result == (value.len() == 36
         && super::provider_keys::key_prefix_at(value, 0, prefix)
-        && forall |i: int| 4 <= i < value.len() ==> super::retirement::digest_byte(#[trigger] value[i]))
+        && forall |i: int| 4 <= i < value.len() ==> audit_target_hex_byte(#[trigger] value[i]))
 }
 
 

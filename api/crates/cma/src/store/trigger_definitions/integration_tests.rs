@@ -2,6 +2,7 @@
 
 mod schema_tests;
 
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -153,7 +154,7 @@ pub(in crate::store) async fn seeded(prefix: &str) -> Seeded {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

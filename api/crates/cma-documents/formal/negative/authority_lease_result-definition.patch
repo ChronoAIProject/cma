@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -16,3 +16,3 @@
+             let lease = result->Ok_0->Some_0;
+-            lease.holder@ == name@ && lease.until == time
++            lease.holder@ == name@
+         },

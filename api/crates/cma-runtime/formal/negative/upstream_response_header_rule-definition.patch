@@ -1,0 +1,6 @@
+--- a/src/upstream_policy_spec.rs
++++ b/src/upstream_policy_spec.rs
+@@ -46,3 +46,2 @@
+     &&& (keep ==> !filtered)
+-    &&& (keep ==> !same_bytes(name, b"content-length"@))
+     &&& (!filtered && !same_bytes(name, b"content-length"@) ==> keep)

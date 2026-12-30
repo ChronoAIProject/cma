@@ -1,0 +1,7 @@
+--- a/src/report_validation_spec.rs
++++ b/src/report_validation_spec.rs
+@@ -213,3 +213,3 @@
+ pub open spec fn status_ranks_rule(ranks: Seq<u8>, output: Seq<u8>) -> bool {
+-    status_prefix(ranks, output, 9) && ranks_in_order(output)
++    status_prefix(ranks, output, 9) || status_prefix(ranks, output, 10)
+ }
