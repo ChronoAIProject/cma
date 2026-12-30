@@ -1,5 +1,10 @@
+use super::super::{read_evidence, EvidenceRecord, Head};
 use super::*;
 use layer2_core::sandbox::agent_output_index::AgentToolOutputState;
+use layer2_core::sandbox::{
+    agent_output_index::{AgentOutputTool, AgentTurnOutputIndex},
+    AgentLogEntry, AgentLogKind,
+};
 use std::collections::BTreeMap;
 
 fn start() -> (Head, Option<AgentTurnOutputIndex>) {

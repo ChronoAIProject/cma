@@ -1929,17 +1929,16 @@ fn output_evidence_requires_exact_seek_fields_and_source() {
             tool: None,
         },
     };
-    let accepts_payload = AgentOutputChange::valid_message_change;
-    let original = publication_output::document(&head, record, accepts_payload).unwrap();
+    let original = publication_output::document(&head, record).unwrap();
     assert_eq!(original.get("turn_sequence"), Some(&Bson::Int64(3)));
     assert_eq!(original.get("change_ordinal"), Some(&Bson::Int64(0)));
     let evidence = Evidence::read(&head, "output_change", "3:0", original.clone()).unwrap();
-    assert!(publication_output::validate(&evidence, 7, accepts_payload).unwrap());
-    assert!(publication_output::validate(&evidence, 6, accepts_payload).is_err());
+    assert!(publication_output::validate(&evidence, 7).unwrap());
+    assert!(publication_output::validate(&evidence, 6).is_err());
     let mut wrong_seek = original.clone();
     wrong_seek.insert("change_ordinal", 2_i64);
     let evidence = Evidence::read(&head, "output_change", "3:0", wrong_seek).unwrap();
-    assert!(publication_output::validate(&evidence, 7, accepts_payload).is_err());
+    assert!(publication_output::validate(&evidence, 7).is_err());
     let mut wrong_type = original;
     wrong_type.insert("turn_sequence", 3_i32);
     assert!(Evidence::read(&head, "output_change", "3:0", wrong_type).is_err());
