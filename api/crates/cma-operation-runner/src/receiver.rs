@@ -3,6 +3,7 @@
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
+    status::SandboxStatus,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -56,6 +57,49 @@ pub fn matches_revive_replacement(
         } => runtime == replacement.runtime && boot != replacement.boot && home == replacement.home,
         ReviveFrom::AgentSlot => false,
     }
+}
+
+/// Rule — A rotating image update keeps its home only for the admitted generation and an older numbered binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_home_result(kind, status, context_generation, target_generation, original_generation, result)))]
+pub fn image_update_home_eligible(
+    kind: MajorOpKind,
+    status: SandboxStatus,
+    context_generation: u64,
+    target_generation: u64,
+    original_generation: Option<u64>,
+) -> bool {
+    let Some(original) = original_generation else {
+        return false;
+    };
+    matches!(kind, MajorOpKind::UpdateSandboxImage)
+        && matches!(status, SandboxStatus::Rotating)
+        && context_generation == target_generation
+        && original > 0
+        && original < target_generation
+}
+
+/// Rule — Execution uses the admitted generation. Rollback needs its representable successor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_generation_result(phase, target_generation, result)))]
+pub fn image_update_replacement_generation(
+    phase: OpExecPhase,
+    target_generation: u64,
+) -> Option<u64> {
+    match phase {
+        OpExecPhase::Executing => Some(target_generation),
+        OpExecPhase::FencingRollback => target_generation.checked_add(1),
+    }
+}
+
+/// Rule — An image update grant names a nonzero original generation or the exact generation of its current leg.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_grant_generation_result(phase, target, observed, result)))]
+pub fn image_update_grant_generation_matches(
+    phase: OpExecPhase,
+    target: u64,
+    observed: u64,
+) -> bool {
+    observed != 0
+        && (observed < target
+            || image_update_replacement_generation(phase, target) == Some(observed))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

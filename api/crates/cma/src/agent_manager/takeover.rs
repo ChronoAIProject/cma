@@ -4,13 +4,10 @@ use crate::sandbox::worker::{
     SandboxReceiverCustody, WorkspaceReceiverCustody,
 };
 use crate::store::ActiveReceiverPurpose;
+use cma_operation_runner::receiver::image_update_grant_generation_matches;
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
-    sandbox::{
-        lifecycle::{MajorOpKind, OpExecPhase},
-        store::SandboxStoreError,
-        Sandbox, SandboxStatus,
-    },
+    sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Sandbox, SandboxStatus},
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
@@ -56,6 +53,7 @@ impl CustodyRequest<'_> {
         }
     }
 
+    // formal: blocked — Match decoded runtime and aggregate observations and delegate image update generation custody to the runner. | image_update_grant_keeps_the_original_generation_alongside_the_current_leg
     fn matches(&self, grant: &ReceiverGrant) -> bool {
         if grant.target.runtime.sandbox_id != self.sandbox_id().as_str()
             || grant.target.epoch == 0
@@ -88,14 +86,11 @@ impl CustodyRequest<'_> {
                         QuiescenceTarget::Allocation { .. }
                             if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
                         {
-                            let generation = grant.target.runtime.generation;
-                            generation < ctx.runtime_generation
-                                || match ctx.lease.phase {
-                                    OpExecPhase::Executing => generation == ctx.runtime_generation,
-                                    OpExecPhase::FencingRollback => {
-                                        Some(generation) == ctx.runtime_generation.checked_add(1)
-                                    }
-                                }
+                            image_update_grant_generation_matches(
+                                ctx.lease.phase,
+                                ctx.runtime_generation,
+                                grant.target.runtime.generation,
+                            )
                         }
                         QuiescenceTarget::Allocation { .. } => {
                             grant.target.runtime.generation == ctx.runtime_generation

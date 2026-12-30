@@ -255,7 +255,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check revive receiver identity and classify receiver retry and drain completion."
+text = "Check revive receiver identity and image update generations, and classify receiver retry and drain completion."
 items = [
     "receiver",
     "receiver::ReviveFrom",
@@ -270,6 +270,9 @@ items = [
     "receiver::ReceiverIdentity::boot",
     "receiver::ReceiverIdentity::home",
     "receiver::matches_revive_replacement",
+    "receiver::image_update_grant_generation_matches",
+    "receiver::image_update_home_eligible",
+    "receiver::image_update_replacement_generation",
     "receiver::HandoffFailure",
     "receiver::HandoffFailure::ReceiverUnavailable",
     "receiver::HandoffFailure::ReceiverUnavailable::0",
@@ -292,7 +295,7 @@ text = "The caller owns decoding, clocks, runtime effects, and transactional wri
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Workspace writers supply custody facts, and the Agent Manager supplies observed membership and assignment facts."
+text = "Workspace writers supply custody facts. The Agent Manager supplies membership, assignment and receiver observations."
 crates = ["layer2-core", "cma"]
 
 [[package.metadata.cma.use_when]]

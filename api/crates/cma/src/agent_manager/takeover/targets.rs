@@ -1,11 +1,13 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
-use cma_operation_runner::receiver::{matches_revive_replacement, ReceiverIdentity, ReviveFrom};
+use cma_operation_runner::receiver::{
+    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
+    ReceiverIdentity, ReviveFrom,
+};
 use layer2_core::{
     sandbox::{
-        lifecycle::{MajorOpKind, OpExecPhase},
-        RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
+        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
     },
     DeterministicKeyTree,
 };
@@ -165,6 +167,7 @@ impl ReceiverTarget {
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
+    // formal: blocked — Project runtime bindings and validate the legacy home attachment around the proved replacement generation. | image_update_rollback_refuses_a_generation_past_u64_max
     pub(super) fn image_update_replacement(
         ctx: &OperationContext,
         sandbox: &Sandbox,
@@ -193,10 +196,7 @@ impl ReceiverTarget {
                         })
             }
         };
-        let generation = match ctx.lease.phase {
-            OpExecPhase::Executing => target_generation,
-            OpExecPhase::FencingRollback => target_generation.checked_add(1)?,
-        };
+        let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
         if !source_matches
             || original.runtime_id != runtime_id
             || sandbox.id.as_str() != runtime.sandbox_id
@@ -214,19 +214,20 @@ impl ReceiverTarget {
         })
     }
 
+    // formal: blocked — The runner checks operation kind, Sandbox status and generations before native home validation. | image_update_original_requires_an_older_nonzero_binding_generation
     fn image_update_home(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<HomeVolumeAttachment> {
-        let original_generation = original.provision_generation?;
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || sandbox.status != SandboxStatus::Rotating
-            || target_generation != ctx.runtime_generation
-            || original_generation == 0
-            || original_generation >= target_generation
-        {
+        if !image_update_home_eligible(
+            ctx.lease.op_kind,
+            sandbox.status,
+            ctx.runtime_generation,
+            target_generation,
+            original.provision_generation,
+        ) {
             return None;
         }
         let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;

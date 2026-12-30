@@ -1,10 +1,12 @@
 use cma_operation_runner::receiver::{
-    drain_outcome_to_publish, matches_revive_replacement, require_retryable, DrainCause,
+    drain_outcome_to_publish, image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
     HandoffFailure, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
+    status::SandboxStatus,
 };
 
 #[test]
@@ -72,6 +74,74 @@ fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
     ] {
         assert!(!check(revive, executing, 2, source, denied));
     }
+}
+
+#[test]
+fn image_update_home_uses_the_admitted_generation_and_an_older_binding() {
+    let update = MajorOpKind::UpdateSandboxImage;
+    let rotating = SandboxStatus::Rotating;
+    assert!(image_update_home_eligible(update, rotating, 2, 2, Some(1)));
+    for invalid in [None, Some(0), Some(2), Some(3)] {
+        assert!(!image_update_home_eligible(update, rotating, 2, 2, invalid));
+    }
+    assert!(!image_update_home_eligible(update, rotating, 2, 3, Some(1)));
+    assert!(!image_update_home_eligible(
+        update,
+        SandboxStatus::Active,
+        2,
+        2,
+        Some(1)
+    ));
+    assert!(!image_update_home_eligible(
+        MajorOpKind::ReviveSandbox,
+        rotating,
+        2,
+        2,
+        Some(1)
+    ));
+}
+
+#[test]
+fn image_update_replacement_uses_the_exact_leg_without_wrapping() {
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::Executing, 2),
+        Some(2)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, 2),
+        Some(3)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::Executing, u64::MAX),
+        Some(u64::MAX)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX - 1),
+        Some(u64::MAX)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX),
+        None
+    );
+}
+
+#[test]
+fn image_update_grant_keeps_original_custody_on_both_legs() {
+    let matches = image_update_grant_generation_matches;
+    for (phase, accepted) in [
+        (OpExecPhase::Executing, [1, 2]),
+        (OpExecPhase::FencingRollback, [1, 3]),
+    ] {
+        for observed in 0..=4 {
+            assert_eq!(matches(phase, 2, observed), accepted.contains(&observed));
+        }
+    }
+    assert!(matches(
+        OpExecPhase::FencingRollback,
+        u64::MAX,
+        u64::MAX - 1
+    ));
+    assert!(!matches(OpExecPhase::FencingRollback, u64::MAX, u64::MAX));
 }
 
 #[test]

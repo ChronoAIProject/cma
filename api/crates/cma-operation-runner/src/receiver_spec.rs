@@ -16,6 +16,29 @@ pub open spec fn revive_replacement_result(
         && kind is ReviveSandbox && phase is Executing
 }
 
+pub open spec fn image_update_home_result(
+    kind: MajorOpKind, status: SandboxStatus, context: u64, target: u64,
+    original: Option<u64>, accepted: bool,
+) -> bool {
+    let generation_witness = original is Some && 0 < original->Some_0 < target && target == context;
+    accepted <==> kind is UpdateSandboxImage && status is Rotating && generation_witness
+}
+
+pub open spec fn image_update_generation_result(phase: OpExecPhase, target: u64, result: Option<u64>) -> bool {
+    let shift = if phase is FencingRollback { 1int } else { 0int };
+    let expected = target + shift;
+    (result is Some <==> expected <= u64::MAX)
+        && (result is Some ==> result->Some_0 == expected)
+}
+
+pub open spec fn image_update_grant_generation_result(
+    phase: OpExecPhase, target: u64, observed: u64, accepted: bool,
+) -> bool {
+    accepted <==> observed > 0 && (observed < target
+        || (phase is Executing && observed == target)
+        || (phase is FencingRollback && observed == target + 1))
+}
+
 pub open spec fn handoff_retry_result(
     failure: HandoffFailure, enabled: bool, result: Result<OwnershipError, OwnershipError>,
 ) -> bool {

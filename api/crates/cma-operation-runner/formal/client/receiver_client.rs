@@ -1,5 +1,6 @@
 use cma_operation_runner::receiver::{
-    drain_outcome_to_publish, matches_revive_replacement, require_retryable, DrainCause,
+    drain_outcome_to_publish, image_update_grant_generation_matches, image_update_home_eligible,
+    image_update_replacement_generation, matches_revive_replacement, require_retryable, DrainCause,
     HandoffFailure, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
@@ -44,6 +45,47 @@ pub fn check_handoff_retry(failure: HandoffFailure, enabled: bool, detail: Strin
         HandoffFailure::Ownership(error) if enabled && error is Unavailable => result == Ok(error),
         HandoffFailure::Ownership(error) => result == Err(error),
     });
+}
+
+pub fn check_image_update_home(kind: MajorOpKind, status: SandboxStatus, context: u64, target: u64,
+    original: Option<u64>) {
+    let zero = image_update_home_eligible(MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating, 2, 2, Some(0));
+    assert(!zero); // checks image_update_home_result with check_image_update_home in receiver_cases::image_update_home_uses_the_admitted_generation_and_an_older_binding
+    let older = image_update_home_eligible(MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating, 2, 2, Some(1));
+    assert(older);
+    let accepted = image_update_home_eligible(kind, status, context, target, original);
+    assert(accepted == match original {
+        Some(generation) => generation != 0 && generation < context && target == context
+            && kind is UpdateSandboxImage && status is Rotating,
+        None => false,
+    });
+}
+
+pub fn check_image_update_generation(phase: OpExecPhase, target: u64) {
+    let rollback = image_update_replacement_generation(OpExecPhase::FencingRollback, 2);
+    assert(rollback == Some(3)); // checks image_update_generation_result with check_image_update_generation in receiver_cases::image_update_replacement_uses_the_exact_leg_without_wrapping
+    let overflow = image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX);
+    assert(overflow is None);
+    let executing = image_update_replacement_generation(OpExecPhase::Executing, u64::MAX);
+    assert(executing == Some(u64::MAX));
+    let generation = image_update_replacement_generation(phase, target);
+    assert(match generation {
+        None => phase is FencingRollback && target == u64::MAX,
+        Some(next) => if phase is Executing { next == target } else { next > target && next - target == 1 },
+    });
+}
+
+pub fn check_image_update_grant_generation(phase: OpExecPhase, target: u64, observed: u64) {
+    let original = image_update_grant_generation_matches(OpExecPhase::FencingRollback, 2, 1);
+    assert(original); // checks image_update_grant_generation_result with check_image_update_grant_generation in receiver_cases::image_update_grant_keeps_original_custody_on_both_legs
+    let stale = image_update_grant_generation_matches(OpExecPhase::FencingRollback, 2, 2);
+    assert(!stale);
+    let result = image_update_grant_generation_matches(phase, target, observed);
+    assert(observed == 0 ==> !result);
+    assert(0 < observed < target ==> result);
+    assert(0 < observed && observed >= target ==> result == if phase is Executing {
+        observed == target
+    } else { observed - target == 1 });
 }
 
 pub fn check_drain_label(cause: DrainCause) {
