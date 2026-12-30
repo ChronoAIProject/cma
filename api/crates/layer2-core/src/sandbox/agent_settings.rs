@@ -9,7 +9,6 @@ use super::agent_operation_dispatch::{
 use super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationService, AgentStatus,
-    SandboxModelError,
 };
 
 pub use cma_sandbox_domain::agent_setting_record::AgentSettings;

@@ -32,7 +32,7 @@ pub(super) fn consumed_cursor(
     for omission in &captured.omitted {
         let agent = &omission.agent;
         if agent.owner != authority.caller.subject
-            || !query.matches(agent)
+            || !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
             || previous.is_some_and(|id| id >= agent.id.as_str())
         {
             return Err(ResourceAccessStoreError::Corrupt.into());

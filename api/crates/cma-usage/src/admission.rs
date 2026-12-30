@@ -54,6 +54,21 @@ impl AdmissionRefusal {
     }
 }
 
+impl From<AdmissionRefusal> for cma_sandbox_domain::store::SandboxStoreError {
+    // formal: open — Prove the exact admission-refusal mapping and fallback diagnostic.
+    fn from(refusal: AdmissionRefusal) -> Self {
+        match refusal {
+            AdmissionRefusal::Budget(reason) => Self::Budget(reason),
+            AdmissionRefusal::Paused => Self::AdmissionPaused,
+            AdmissionRefusal::Capacity(CapacityKind::RetainedHomes) => Self::GlobalCapacityReached,
+            AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => Self::SessionCapacityUnavailable,
+            AdmissionRefusal::Capacity(kind) => {
+                Self::Unavailable(AdmissionRefusal::Capacity(kind).to_string())
+            }
+        }
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]

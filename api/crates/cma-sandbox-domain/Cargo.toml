@@ -1445,6 +1445,7 @@ text = "Own retained Agent read values and the durable output limit shared by re
 items = [
     "agent_read_records",
     "agent_read_records::AgentListQuery",
+    "agent_read_records::AgentListQuery::matches",
     "agent_read_records::AgentListQuery::sandbox_id",
     "agent_read_records::AgentListQuery::status",
     "agent_read_records::AgentListQuery::workspace_id",

@@ -47,23 +47,27 @@ impl DocumentRecipientDirectory for UserDirectory {
     }
 }
 
-impl DocumentRuntimeIdentity for AgentAccessRequester {
+#[derive(PartialEq, Eq)]
+pub struct DocumentAgentIdentity(AgentAccessRequester);
+
+impl DocumentRuntimeIdentity for DocumentAgentIdentity {
     fn owner(&self) -> &SubjectId {
-        &self.owner
+        &self.0.owner
     }
 
     fn agent(&self) -> &AgentId {
-        &self.agent_id
+        &self.0.agent_id
     }
 }
 
 #[async_trait::async_trait]
 impl DocumentRuntimeAuthentication for dyn AgentAccessToolAuthenticator + '_ {
-    type Identity = AgentAccessRequester;
+    type Identity = DocumentAgentIdentity;
 
     async fn authenticate(&self, capability: &str) -> Result<Self::Identity, DocumentError> {
         AgentAccessToolAuthenticator::authenticate(self, capability)
             .await
+            .map(DocumentAgentIdentity)
             .map_err(authority_error)
     }
 }

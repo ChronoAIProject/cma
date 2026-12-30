@@ -1,5 +1,5 @@
 //! Owner-approved access requests from a running Agent.
-use crate::{resource_access::CallerContext, AgentId, Caller, SandboxId};
+use crate::{resource_access::CallerContext, AgentId, Caller};
 
 pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
 

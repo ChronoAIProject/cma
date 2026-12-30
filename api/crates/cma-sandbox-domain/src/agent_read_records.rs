@@ -18,6 +18,20 @@ pub struct AgentListQuery {
     pub status: Option<AgentStatus>,
 }
 
+impl AgentListQuery {
+    // formal: open — Prove every supplied query field binds the corresponding observed Agent field.
+    pub fn matches(
+        &self,
+        sandbox_id: &SandboxId,
+        workspace_id: &WorkspaceId,
+        status: AgentStatus,
+    ) -> bool {
+        self.sandbox_id.as_ref().is_none_or(|id| id == sandbox_id)
+            && self.workspace_id.as_ref().is_none_or(|id| id == workspace_id)
+            && self.status.is_none_or(|value| value == status)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentTurnOutcome {

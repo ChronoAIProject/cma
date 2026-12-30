@@ -16,7 +16,7 @@ impl AgentProvenanceInventoryStore for InMemorySandboxStore {
         let ids = match scope {
             ResourceOwner::Person { subject } => {
                 let mut ids: Vec<_> = state.agents.values().filter(|agent| {
-                    agent.owner == *subject && query.matches(agent)
+                    agent.owner == *subject && query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                         && page.cursor.as_deref().is_none_or(|cursor| agent.id.as_str() > cursor)
                         && state.resource_policies.get(&agent.sandbox_id).is_none_or(|policy| {
                             matches!(&policy.owner, ResourceOwner::Person { subject: owner } if owner == subject)
@@ -51,7 +51,7 @@ impl AgentProvenanceInventoryStore for InMemorySandboxStore {
         PageRequest::new(page.limit, page.cursor.clone())?;
         let state = self.lock();
         let mut ids: Vec<_> = state.agents.values().filter(|agent| {
-            query.matches(agent)
+            query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 && page.cursor.as_deref().is_none_or(|cursor| agent.id.as_str() > cursor)
                 && state.resource_shares.values().any(|receipt| {
                     receipt.sandbox_id == agent.sandbox_id

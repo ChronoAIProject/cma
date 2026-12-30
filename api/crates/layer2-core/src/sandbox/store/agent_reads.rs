@@ -53,16 +53,3 @@ pub trait AgentReadQueryStore: Send + Sync {
         page: &PageRequest,
     ) -> Result<Page<Agent>, SandboxStoreError>;
 }
-
-impl AgentListQuery {
-    pub(crate) fn matches(&self, agent: &Agent) -> bool {
-        self.sandbox_id
-            .as_ref()
-            .is_none_or(|id| id == &agent.sandbox_id)
-            && self
-                .workspace_id
-                .as_ref()
-                .is_none_or(|id| id == &agent.workspace_id)
-            && self.status.is_none_or(|status| status == agent.status)
-    }
-}

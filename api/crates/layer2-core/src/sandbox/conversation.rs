@@ -2,7 +2,6 @@ use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
 
-use super::AgentLogEntry;
 
 pub use cma_sandbox_domain::agent_read_records::{
     AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES,

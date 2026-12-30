@@ -92,7 +92,7 @@ pub(super) fn authorize_candidates(
             .agent
             .as_ref()
             .ok_or(ResourceAccessStoreError::Corrupt)?;
-        if !query.matches(agent) || previous.is_some_and(|cursor| agent.id.as_str() <= cursor) {
+        if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status) || previous.is_some_and(|cursor| agent.id.as_str() <= cursor) {
             return Err(ResourceAccessStoreError::Corrupt.into());
         }
         previous = Some(agent.id.as_str());

@@ -88,7 +88,7 @@ impl AgentReadQueryStore for InMemorySandboxStore {
             .lock()
             .agents
             .values()
-            .filter(|agent| &agent.owner == owner && query.matches(agent))
+            .filter(|agent| &agent.owner == owner && query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status))
             .map(|agent| (agent.id.to_string(), agent.clone()))
             .collect();
         page(values, request)

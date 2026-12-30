@@ -117,7 +117,7 @@ pub(super) fn organization_agent_snapshots(
     crate::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
         .map_err(|_| ResourceAccessStoreError::Invalid)?;
     let mut candidates: Vec<_> = state.agents.values().filter(|agent| {
-            if !query.matches(agent)
+            if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 || page.cursor.as_deref().is_some_and(|cursor| agent.id.as_str() <= cursor)
             {
                 return false;
