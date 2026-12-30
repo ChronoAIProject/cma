@@ -7,11 +7,11 @@ use vstd::prelude::*;
 verus! {
 
 fn check_measured_lease_scope() {
-    let local = measured_lease_scope("stream/source", "stream/");
-    proof { reveal_strlit("stream/source"); reveal_strlit("stream/"); }
+    let local = measured_lease_scope("stream/", "stream/");
     assert(local); // checks measured_lease_scope_rule as export_measured_lease_scope with check_measured_lease_scope in measured_usage::measured_lease_preserves_exact_claim_and_fence
-    let short = measured_lease_scope("stream/", "stream/source");
-    let exact = measured_lease_scope("stream/", "stream/");
+    proof { reveal_strlit(""); reveal_strlit("s"); }
+    let short = measured_lease_scope("", "s");
+    let exact = measured_lease_scope("s", "");
     assert(!short && exact);
 }
 
