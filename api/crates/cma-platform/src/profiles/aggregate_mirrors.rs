@@ -1,14 +1,24 @@
 //! Compare query fields with the decoded profile aggregate.
 
-use layer2_core::profiles::ProfileStoreError;
-use mongodb::bson::Document;
+use cma_kit_mongo::{record_bson, signed};
+use mongodb::bson::{Bson, Document};
 
-use crate::store::{
-    profile_documents::ProfileDocumentInput,
-    sandbox_mongo::{i64_field_matches, nullable, record_bson, signed, string_field_matches},
-};
+use crate::rules::{profile_query_fields_match, ProfileQueryValue};
 
-pub(in crate::store) fn require_aggregate_mirrors<T>(
+use super::{document_encoding::ProfileDocumentInput, ProfileStoreError};
+
+// formal: no decision — Extract the BSON tags and values used by the verified mirror comparison.
+fn query_value(value: Option<&Bson>) -> Option<ProfileQueryValue<'_>> {
+    match value {
+        Some(Bson::String(value)) => Some(ProfileQueryValue::Text(value)),
+        Some(Bson::Int64(value)) => Some(ProfileQueryValue::Int64(*value)),
+        Some(Bson::Null) => Some(ProfileQueryValue::Null),
+        _ => None,
+    }
+}
+
+// formal: core — Project each BSON mirror and apply the verified comparison to all fields. | rules::profile_query_fields_match
+pub fn require_aggregate_mirrors<T>(
     document: &Document,
     input: &ProfileDocumentInput<'_, T>,
 ) -> Result<(), ProfileStoreError> {
@@ -17,17 +27,30 @@ pub(in crate::store) fn require_aggregate_mirrors<T>(
         .map_err(|error| ProfileStoreError::Corrupt(format!("{} {error}", input.kind)))?;
     let uses_count = signed(input.uses_count, "profile use count")
         .map_err(|error| ProfileStoreError::Corrupt(format!("{} {error}", input.kind)))?;
-    if !string_field_matches(document, "_id", input.id)
-        || !string_field_matches(document, "owner", input.owner.as_str())
-        || !string_field_matches(document, "name", input.name)
-        || !string_field_matches(document, "description", input.description)
-        || document.get("visibility") != Some(&visibility)
-        || !string_field_matches(document, "kind", input.kind)
-        || !i64_field_matches(document, "uses_count", uses_count)
-        || !i64_field_matches(document, "draft_version", draft_version)
-        || !string_field_matches(document, "updated_at", input.updated_at)
-        || document.get("retired_at") != Some(&nullable(input.retired_at))
-    {
+    let Some(visibility) = query_value(Some(&visibility)) else {
+        return Err(ProfileStoreError::Corrupt(format!(
+            "{} profile query fields disagree with its aggregate",
+            input.kind
+        )));
+    };
+    use ProfileQueryValue::{Int64, Null, Text};
+    let fields = [
+        ("_id", Text(input.id)),
+        ("owner", Text(input.owner.as_str())),
+        ("name", Text(input.name)),
+        ("description", Text(input.description)),
+        ("visibility", visibility),
+        ("kind", Text(input.kind)),
+        ("uses_count", Int64(uses_count)),
+        ("draft_version", Int64(draft_version)),
+        ("updated_at", Text(input.updated_at)),
+        (
+            "retired_at",
+            input.retired_at.map_or(Null, |stamp| Text(stamp)),
+        ),
+    ];
+    let pairs = fields.map(|(field, expected)| (query_value(document.get(field)), expected));
+    if !profile_query_fields_match(&pairs) {
         return Err(ProfileStoreError::Corrupt(format!(
             "{} profile query fields disagree with its aggregate",
             input.kind

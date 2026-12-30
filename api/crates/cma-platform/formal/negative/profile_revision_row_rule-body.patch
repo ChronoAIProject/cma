@@ -1,8 +1,7 @@
 diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2144,3 +2144,2 @@
+@@ -2135,3 +2135,2 @@
          && row_revision == Some(i64::from(revision))
 -        && digest == stored_digest
--}
-+}
+ }

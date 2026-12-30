@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1180,3 +1180,3 @@
+ ) -> bool {
+-    matches <==> forall|i: int| 0 <= i < fields.len() ==> #[trigger] profile_query_pair_matches(fields[i])
++    (forall|i: int| 0 <= i < fields.len() ==> #[trigger] profile_query_pair_matches(fields[i])) ==> matches
+ }

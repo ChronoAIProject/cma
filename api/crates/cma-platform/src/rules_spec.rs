@@ -1161,4 +1161,24 @@ pub open spec fn profile_revision_row_rule(
         && digest@ == stored_digest@)
 }
 
+pub open spec fn profile_query_pair_matches(
+    pair: (Option<ProfileQueryValue>, ProfileQueryValue),
+) -> bool {
+    let (stored, expected) = pair;
+    match expected {
+        ProfileQueryValue::Text(text) => match stored {
+            Some(ProfileQueryValue::Text(actual)) => actual@ == text@,
+            _ => false,
+        },
+        ProfileQueryValue::Int64(number) => stored == Some(ProfileQueryValue::Int64(number)),
+        ProfileQueryValue::Null => stored == Some(ProfileQueryValue::Null),
+    }
+}
+
+pub open spec fn profile_query_fields_rule(
+    fields: Seq<(Option<ProfileQueryValue>, ProfileQueryValue)>, matches: bool,
+) -> bool {
+    matches <==> forall|i: int| 0 <= i < fields.len() ==> #[trigger] profile_query_pair_matches(fields[i])
+}
+
 }

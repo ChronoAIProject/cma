@@ -47,7 +47,7 @@ pub(super) fn document(profile: &SandboxProfile) -> Result<Document, ProfileStor
 pub(super) fn read_profile(document: &Document) -> Result<SandboxProfile, ProfileStoreError> {
     let profile: SandboxProfile = decode_record(document)?;
     profile.availability.validate(profile.visibility)?;
-    super::profiles::aggregate_mirrors::require_aggregate_mirrors(document, &input(&profile))?;
+    cma_platform::profiles::aggregate_mirrors::require_aggregate_mirrors(document, &input(&profile))?;
     Ok(profile)
 }
 

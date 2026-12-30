@@ -2,6 +2,7 @@
 
 mod admin;
 mod agent;
+pub mod aggregate_mirrors;
 pub mod authoring;
 mod availability;
 mod common;

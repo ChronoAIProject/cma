@@ -49,7 +49,7 @@ pub(super) fn read_profile(document: &Document) -> Result<AgentProfile, ProfileS
     } else {
         profile.validate()?;
     }
-    super::profiles::aggregate_mirrors::require_aggregate_mirrors(document, &input(&profile))?;
+    cma_platform::profiles::aggregate_mirrors::require_aggregate_mirrors(document, &input(&profile))?;
     Ok(profile)
 }
 

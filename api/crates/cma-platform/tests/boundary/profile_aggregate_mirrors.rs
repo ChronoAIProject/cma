@@ -1,9 +1,8 @@
-use super::aggregate_mirrors::require_aggregate_mirrors;
-use crate::store::profile_documents::ProfileDocumentInput;
-use layer2_core::{
-    ids::SubjectId,
-    profiles::{ProfileStoreError, ProfileVisibility},
+use cma_platform::profiles::{
+    aggregate_mirrors::require_aggregate_mirrors, document_encoding::ProfileDocumentInput,
+    ProfileStoreError, ProfileVisibility,
 };
+use cma_types::SubjectId;
 use mongodb::bson::{doc, Bson, Document};
 
 fn input<'a>(owner: &'a SubjectId, kind: &'a str) -> ProfileDocumentInput<'a, ()> {

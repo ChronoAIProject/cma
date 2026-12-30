@@ -1916,4 +1916,30 @@ pub fn check_profile_revision_row(
     assert(accepted ==> digest@ == stored_digest@);
 }
 
+pub fn check_profile_query_fields(
+    fields: &[(Option<ProfileQueryValue<'_>>, ProfileQueryValue<'_>)], index: usize,
+) {
+    use ProfileQueryValue::{Int64, Null, Text};
+
+    proof {
+        reveal_strlit("owner-a");
+        reveal_strlit("owner-b");
+    }
+    let different = profile_query_fields_match(&[(Some(Int64(7)), Int64(8))]);
+    assert(!different); // checks profile_query_fields_rule with check_profile_query_fields in profile_aggregate_mirrors::profile_aggregate_mirrors_accept_exact_fields_for_all_three_profile_kinds
+    let wrong_tag = profile_query_fields_match(&[(Some(Text("7")), Int64(7))]);
+    assert(!wrong_tag);
+    let wrong_owner = profile_query_fields_match(&[(Some(Text("owner-a")), Text("owner-b"))]);
+    assert(!wrong_owner);
+    let exact_owner = profile_query_fields_match(&[(Some(Text("owner-a")), Text("owner-a"))]);
+    assert(exact_owner);
+    let missing = profile_query_fields_match(&[(Some(Int64(7)), Int64(7)), (None, Null)]);
+    assert(!missing);
+    let exact = profile_query_fields_match(&[(Some(Int64(7)), Int64(7)), (Some(Null), Null)]);
+    assert(exact);
+    let matches = profile_query_fields_match(fields);
+    assert(fields@.len() == 0 ==> matches);
+    assert(matches && index < fields.len() ==> fields@[index as int].0 is Some);
+}
+
 }

@@ -1,0 +1,13 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2168,5 +2168,8 @@
+         proof! { assert(matches == profile_query_pair_matches(fields@[index as int])); }
+         if !matches {
+-            return false;
++            return match (stored, expected) {
++                (Some(Int64(_)), Int64(_)) => true,
++                _ => false,
++            };
+         }
+         index += 1;

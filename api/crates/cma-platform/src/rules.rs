@@ -2135,3 +2135,41 @@ pub fn profile_revision_row_matches(
         && row_revision == Some(i64::from(revision))
         && digest == stored_digest
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProfileQueryValue<'a> {
+    Text(&'a str),
+    Int64(i64),
+    Null,
+}
+
+/// Every query field must agree with the corresponding decoded aggregate value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_query_fields_rule(fields@, result)))]
+pub fn profile_query_fields_match(
+    fields: &[(Option<ProfileQueryValue<'_>>, ProfileQueryValue<'_>)],
+) -> bool {
+    use ProfileQueryValue::{Int64, Null, Text};
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] profile_query_pair_matches(fields@[i]),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        let (stored, expected) = fields[index];
+        let matches = match (stored, expected) {
+            (Some(Text(stored)), Text(expected)) => stored == expected,
+            (Some(Int64(stored)), Int64(expected)) => stored == expected,
+            (Some(Null), Null) => true,
+            _ => false,
+        };
+        proof! { assert(matches == profile_query_pair_matches(fields@[index as int])); }
+        if !matches {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
