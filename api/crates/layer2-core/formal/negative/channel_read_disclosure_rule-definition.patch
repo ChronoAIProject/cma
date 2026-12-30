@@ -7,5 +7,5 @@
 -    result == if capability is ManageBridge { (Some(bindings), history) } else { (None, None) }
 +    (capability is ManageBridge) ==> result == (Some(bindings), history)
  }
- 
+
  }

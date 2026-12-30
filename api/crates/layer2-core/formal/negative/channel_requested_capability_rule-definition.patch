@@ -2,11 +2,11 @@
 +++ b/src/sandbox/channel_usage/read_rules_spec.rs
 @@ -1,8 +1,7 @@
  verus! {
- 
+
  pub open spec fn channel_requested_capability_rule<P>(history: &Option<P>, result: ResourceCapability) -> bool {
 -    ((result is ManageBridge) && (*history is Some))
 -        || ((result is ViewDetails) && (*history is None))
 +    result is ManageBridge || result is ViewDetails
  }
- 
+
  pub open spec fn channel_read_plan_rule<P>(

@@ -7,5 +7,5 @@
 -    result == (identifiers && 1 <= reference.generation <= i64::MAX && lineage)
 +    result ==> (identifiers && 1 <= reference.generation <= i64::MAX && lineage)
  }
- 
+
  }
