@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
     construction_input, initialization_publication, Outcome, Publication,
@@ -223,6 +224,7 @@ impl WorkspaceWorker {
                         &rfc3339_at(SystemTime::now()),
                     )
                     .await?;
+                Operation::workspace_finished(&workspace, End::RolledBack);
                 return Ok(());
             }
             Publication::RetryUnavailable(error) | Publication::Discard(error) => {
@@ -257,6 +259,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 

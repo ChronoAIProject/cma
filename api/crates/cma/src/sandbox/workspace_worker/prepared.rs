@@ -1,5 +1,6 @@
 //! Transfer only actual, durable preparation receipts after one fresh native observation.
 use super::*;
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use layer2_core::sandbox::WorkspaceOrigin;
 use layer3_adapter::{AdapterError, RuntimeInspection};
 
@@ -102,6 +103,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(workspace, End::Succeeded);
         Ok(())
     }
 

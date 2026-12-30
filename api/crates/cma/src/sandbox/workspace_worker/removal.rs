@@ -13,6 +13,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, AgentSlot};
 
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
+
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
@@ -412,6 +414,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 
@@ -446,10 +449,15 @@ impl WorkspaceWorker {
         {
             return Ok(false);
         }
-        self.dependencies
+        let removed = self
+            .dependencies
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await
+            .await?;
+        if removed {
+            Operation::workspace_finished(workspace, End::Succeeded);
+        }
+        Ok(removed)
     }
 }
 
