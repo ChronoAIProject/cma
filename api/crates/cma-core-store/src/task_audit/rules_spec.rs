@@ -42,6 +42,24 @@ verus! {
             && (plan.exception <==> overdue || class == AuditReportClass::Exception)
     }
 
+    pub open spec fn audit_counter_next_rule(current: u64, increment: bool, next: Option<u64>) -> bool {
+        let total = current as int + if increment { 1int } else { 0int };
+        match next {
+            Some(n) => n as int == total,
+            None => total > u64::MAX,
+        }
+    }
+
+    pub open spec fn audit_observed_age_rule(admitted: u64, observed: u64, age: u64) -> bool {
+        (observed < admitted ==> age == 0)
+            && (observed >= admitted ==> age as int + admitted as int == observed as int)
+    }
+
+    pub open spec fn audit_overdue_rule(result: &str, age: Option<u64>, threshold: u64, overdue: bool) -> bool {
+        overdue <==> result@ != "verified_terminal"@ && result@ != "receipt_terminal"@
+            && age.is_some() && age.unwrap() >= threshold
+    }
+
     pub open spec fn audit_metrics_incomplete_rule(result: &str, count: u64, incomplete: bool) -> bool {
         incomplete <==> count > 0
             && result@ != "unfinished"@ && result@ != "verified_terminal"@ && result@ != "receipt_terminal"@

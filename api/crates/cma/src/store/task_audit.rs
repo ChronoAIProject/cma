@@ -198,10 +198,11 @@ async fn read(
     timing.enter(Phase::ReportAssembly);
     let mut report = Report::new(selection.clone(), from, to, observed, accepted);
     for mut entry in entries {
-        entry.overdue = !entry.has_terminal()
-            && entry
-                .age_seconds
-                .is_some_and(|age| age >= selection.overdue_seconds);
+        entry.overdue = timing::rules::audit_overdue(
+            entry.result,
+            entry.age_seconds,
+            selection.overdue_seconds,
+        );
         report.push(entry);
     }
     report.operation_time_watermark = session.operation_time().map(|at| (at.time, at.increment));

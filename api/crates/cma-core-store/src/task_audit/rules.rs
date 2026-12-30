@@ -96,6 +96,27 @@ pub fn audit_report_entry(
     }
 }
 
+// Rule — Report an increment only when the exact count still fits in the stored field.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures audit_counter_next_rule(current, increment, next)))]
+pub fn audit_counter_next(current: u64, increment: bool) -> Option<u64> {
+    current.checked_add(if increment { 1 } else { 0 })
+}
+
+// Rule — An admission after the observation contributes zero elapsed seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(age => ensures audit_observed_age_rule(admitted, observed, age)))]
+pub fn audit_observed_age(admitted: u64, observed: u64) -> u64 {
+    observed.saturating_sub(admitted)
+}
+
+// Rule — A nonterminal entry with a known age at or above the configured threshold is overdue.
+#[cfg_attr(verus_keep_ghost, verus_spec(overdue => ensures audit_overdue_rule(result, age, threshold, overdue)))]
+pub fn audit_overdue(result: &str, age: Option<u64>, threshold: u64) -> bool {
+    match (audit_report_class(result), age) {
+        (AuditReportClass::Terminal, _) | (_, None) => false,
+        (_, Some(age)) => age >= threshold,
+    }
+}
+
 // Rule — A classification only makes the metric incomplete if it is exceptional and has a nonzero count.
 #[cfg_attr(verus_keep_ghost, verus_spec(incomplete => ensures audit_metrics_incomplete_rule(result, count, incomplete)))]
 pub fn audit_metrics_incomplete(result: &str, count: u64) -> bool {

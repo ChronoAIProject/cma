@@ -1,5 +1,6 @@
 use super::rules::{
-    audit_metrics_incomplete, audit_report_class, audit_report_entry, AuditReportClass,
+    audit_counter_next, audit_metrics_incomplete, audit_observed_age, audit_report_class,
+    audit_report_entry, AuditReportClass,
 };
 use super::Selection;
 use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
@@ -46,9 +47,10 @@ impl Entry {
             result: "invalid_record",
         }
     }
+    // formal: blocked — The Layer 2 RFC3339 parser supplies the admission clock for the proved age rule. | task_audit::rules::audit_observed_age
     pub fn from_command(command: &AdmittedAgentCommand, observed: u64) -> Self {
         let at = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
-        let age = observed.saturating_sub(at);
+        let age = audit_observed_age(at, observed);
         let status = match command.status {
             layer2_core::sandbox::agent_io::AgentResponseStatus::Queued => "queued",
             layer2_core::sandbox::agent_io::AgentResponseStatus::InProgress => "in_progress",
@@ -102,13 +104,13 @@ impl Report {
             writes: false,
         }
     }
-    // formal: open — Counter increments still need their overflow contracts before the map and exception effects can close. | task_audit::rules::audit_report_entry
+    // formal: blocked — The BTreeMap entry API and Vec append apply the exact counter and exception plans. | task_audit::rules::audit_counter_next | task_audit::rules::audit_report_entry
     pub fn push(&mut self, entry: Entry) {
-        *self.classes.entry(entry.result).or_default() += 1;
+        update_count(self.classes.entry(entry.result).or_default(), true);
         if let Some(status) = entry.status {
-            *self.statuses.entry(status).or_default() += 1;
+            update_count(self.statuses.entry(status).or_default(), true);
         }
-        self.overdue += u64::from(entry.overdue);
+        update_count(&mut self.overdue, entry.overdue);
         let plan = audit_report_entry(
             audit_report_class(entry.result),
             entry.overdue,
@@ -168,4 +170,11 @@ impl Report {
         }
         text
     }
+}
+
+// formal: core — Use the exact checked count for representable inputs and the existing Rust addition on overflow. | task_audit::rules::audit_counter_next
+fn update_count(count: &mut u64, increment: bool) {
+    // Report::push previously used +=. Keep its active build profile's
+    // overflow behavior for callers that supply a pre-populated counter.
+    *count = audit_counter_next(*count, increment).unwrap_or_else(|| *count + 1);
 }

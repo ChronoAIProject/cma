@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules.rs
++++ b/src/task_audit/rules.rs
+@@ -116,1 +116,1 @@
+-        (_, Some(age)) => age >= threshold,
++        (_, Some(age)) => age > threshold,
