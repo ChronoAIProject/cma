@@ -9,13 +9,14 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{Caller, OperationClaim, OperationStore, StoreError};
+use layer2_core::OperationStore;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use crate::IdempotencyProblem;
 
 use super::{BodyProblem, RequestFailure};
+use crate::{valid_idempotency_key, Caller, OperationClaim, StoreError};
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
 #[cfg(test)]
@@ -136,13 +137,14 @@ where
 {
     type Rejection = IdempotencyProblem;
 
+    // formal: core — Reject duplicate header fields before validating a supplied operation key. | request_rules::idempotency_header
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let mut values = parts.headers.get_all(IDEMPOTENCY_KEY).iter();
         let first = values.next().map(HeaderValue::as_bytes);
         let Some(bytes) = crate::idempotency_header(first, values.next().is_some())? else {
             return Ok(Self(None));
         };
-        if !layer2_core::operation::valid_idempotency_key(bytes) {
+        if !valid_idempotency_key(bytes) {
             return Err(IdempotencyProblem::Invalid);
         }
         let key = std::str::from_utf8(bytes)

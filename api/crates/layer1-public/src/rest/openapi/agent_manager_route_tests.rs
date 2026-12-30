@@ -92,7 +92,7 @@ async fn every_selected_method_and_path_exists_in_the_actual_routers() {
                 AgentArtifactService::new(events.store, events.access),
             ),
         ));
-    for (path, methods) in OPERATIONS {
+    for (path, methods) in operations() {
         let concrete = path
             .split('/')
             .map(|segment| {

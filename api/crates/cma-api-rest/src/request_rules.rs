@@ -1,9 +1,25 @@
 //! Policy over values extracted from HTTP request parts.
 
+use cma_types::{resource_access::ResourceActor, Authorization, Caller, SubjectId};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("request_rules_spec.rs");
+
+// Ordinary Rust uses the empty macro. The spec include imports Verus's macro
+// explicitly, which takes precedence over this glob in proof builds.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
 
 /// Resolve the optional REST query override using the store's default.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_limit_rule(requested, default, result)))]
@@ -186,6 +202,335 @@ pub fn owner_session_authority<T: Copy>(other_auth: bool, authority: Option<T>) 
     }
 }
 
+/// Whether the deletion service may check the supplied owner evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionAuthority<T> {
+    Refused,
+    CheckOwner(Option<T>),
+}
+
+/// Reject binding-key requests and pass through all other owner evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_authority_rule(
+    binding_key, evidence, result
+)))]
+pub fn account_deletion_authority<T>(
+    binding_key: bool,
+    evidence: Option<T>,
+) -> AccountDeletionAuthority<T> {
+    if binding_key {
+        AccountDeletionAuthority::Refused
+    } else {
+        AccountDeletionAuthority::CheckOwner(evidence)
+    }
+}
+
+/// A request that cannot proceed to the account deletion service.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionAdmissionError<E> {
+    OwnerSessionRequired,
+    Key(IdempotencyProblem),
+    Body(E),
+}
+
+/// Select the first REST refusal or retain the exact inputs for the service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_admission_rule(
+    binding_key, evidence, key, body, result
+)))]
+pub fn plan_account_deletion<A, B, E>(
+    binding_key: bool,
+    evidence: Option<A>,
+    key: Result<String, IdempotencyProblem>,
+    body: Result<B, E>,
+) -> Result<(Option<A>, String, B), AccountDeletionAdmissionError<E>> {
+    let AccountDeletionAuthority::CheckOwner(evidence) =
+        account_deletion_authority(binding_key, evidence)
+    else {
+        return Err(AccountDeletionAdmissionError::OwnerSessionRequired);
+    };
+    let key = match key {
+        Ok(key) => key,
+        Err(error) => return Err(AccountDeletionAdmissionError::Key(error)),
+    };
+    match body {
+        Ok(body) => Ok((evidence, key, body)),
+        Err(error) => Err(AccountDeletionAdmissionError::Body(error)),
+    }
+}
+
+/// Require the exact acknowledgement token, including its case and whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_acknowledgement_rule(
+    supplied, result
+)))]
+pub fn account_deletion_acknowledged(supplied: Option<&[u8]>) -> bool {
+    match supplied {
+        Some(value) => crate::entity_tag_equal(value, b"irreversible"),
+        None => false,
+    }
+}
+
+/// Account deletion failures classified for HTTP rendering.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AccountDeletionRefusal {
+    RecoveryRequired,
+    Unavailable,
+    AcknowledgementRequired,
+    RequiresOwnerSession,
+    NotFound,
+    InProgress,
+    InvalidIdempotencyKey,
+    Invalid,
+    Conflict,
+    StaleFence,
+    Store,
+}
+
+/// Select status, slug, code and public detail for an account deletion refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures account_deletion_problem_rule(refusal, result)))]
+pub fn account_deletion_problem_metadata(
+    refusal: AccountDeletionRefusal,
+) -> (u16, &'static str, &'static str, &'static str) {
+    use AccountDeletionRefusal::*;
+
+    match refusal {
+        RecoveryRequired => (
+            409,
+            "idempotency-recovery-required",
+            "idempotency_recovery_required",
+            "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.",
+        ),
+        Unavailable => (
+            503,
+            "account-deletion-unavailable",
+            "account_deletion_unavailable",
+            "Account deletion is not enabled.",
+        ),
+        AcknowledgementRequired => (
+            422,
+            "account-deletion-acknowledgement-required",
+            "account_deletion_acknowledgement_required",
+            "Acknowledge irreversible deletion before requesting it.",
+        ),
+        RequiresOwnerSession => (
+            403,
+            "account-deletion-requires-owner-session",
+            "account_deletion_requires_owner_session",
+            "Account deletion requires a verified human owner session.",
+        ),
+        NotFound => (
+            404,
+            "account-deletion-not-found",
+            "account_deletion_not_found",
+            "No account deletion request exists.",
+        ),
+        InProgress => (
+            403,
+            "account-deletion-in-progress",
+            "account_deletion_in_progress",
+            "Account deletion is in progress.",
+        ),
+        InvalidIdempotencyKey => IdempotencyProblem::Invalid.metadata(),
+        Invalid | Conflict | StaleFence | Store => (
+            503,
+            "store-failed",
+            "store_failed",
+            "Account deletion state is temporarily unavailable.",
+        ),
+    }
+}
+
+/// The credential custody class supplied by the authenticated resource context.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ResourceCredentialClass {
+    Retained,
+    Delegated,
+    Binding,
+    Independent,
+    IdentityProxy,
+    RequestBoundRead,
+}
+
+/// Require matching, valid personal authority before redeeming a runtime grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_redemption_rule(
+    caller_matches, principal_valid, source, actor, result
+)))]
+pub fn owner_redemption_allowed(
+    caller_matches: bool,
+    principal_valid: bool,
+    source: ResourceCredentialClass,
+    actor: &ResourceActor,
+) -> bool {
+    caller_matches
+        && principal_valid
+        && matches!(source, ResourceCredentialClass::Retained | ResourceCredentialClass::Independent)
+        && matches!(actor, ResourceActor::Human { .. } | ResourceActor::Api { delegation_id: None, .. })
+}
+
+/// Require recovery authority that is not confined to a binding or a single read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_credential_rule(
+    binding_auth, source, result
+)))]
+pub fn recovery_credential_allowed(
+    binding_auth: bool,
+    source: Option<ResourceCredentialClass>,
+) -> bool {
+    !binding_auth
+        && !matches!(
+            source,
+            Some(ResourceCredentialClass::Binding | ResourceCredentialClass::RequestBoundRead)
+        )
+}
+
+/// The optional recovery credential deadline has already expired.
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoveryDeadlineExpired;
+
+/// Refuse a reached deadline or retain the exact optional upper bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_deadline_rule(deadline, result)))]
+pub fn retain_recovery_deadline<T>(
+    deadline: Option<(T, bool)>,
+) -> Result<Option<T>, RecoveryDeadlineExpired> {
+    match deadline {
+        Some((_, true)) => Err(RecoveryDeadlineExpired),
+        Some((deadline, false)) => Ok(Some(deadline)),
+        None => Ok(None),
+    }
+}
+
+/// Require the body to identify the Agent in the path and have valid recovery evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_rule(
+    path@, agent@, evidence_valid, result
+)))]
+pub fn recovery_request_allowed(path: &[u8], agent: &[u8], evidence_valid: bool) -> bool {
+    crate::entity_tag_equal(path, agent) && evidence_valid
+}
+
+/// Exact request fields used to associate a recovery receipt with its caller's request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryRequestIdentity<'a> {
+    pub agent_id: &'a str,
+    pub creation_key: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub failure_seq: u64,
+    pub requested_at: &'a str,
+}
+
+/// Compare the original request fields before any recovery receipt is released.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_identity_rule(
+    original, recorded, result
+)))]
+pub fn same_recovery_request(
+    original: RecoveryRequestIdentity<'_>,
+    recorded: RecoveryRequestIdentity<'_>,
+) -> bool {
+    original.agent_id == recorded.agent_id
+        && original.creation_key == recorded.creation_key
+        && original.creation_fingerprint == recorded.creation_fingerprint
+        && original.failure_seq == recorded.failure_seq
+        && original.requested_at == recorded.requested_at
+}
+
+/// Recovery phases named by the durable work record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryReceiptPhase {
+    Admitted,
+    Attaching,
+    Completed,
+    Superseded,
+}
+
+/// Expose the exact operation key only for the original request with valid work evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_key_rule(
+    key, request_matches, evidence_valid, result
+)))]
+pub fn recovery_receipt_key<T>(
+    key: Option<T>,
+    request_matches: bool,
+    evidence_valid: bool,
+) -> Option<T> {
+    if request_matches && evidence_valid {
+        key
+    } else {
+        None
+    }
+}
+
+/// Expose the exact ready time only while the work is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_retry_rule(
+    phase, ready_at, result
+)))]
+pub fn recovery_receipt_retry_at<T>(phase: RecoveryReceiptPhase, ready_at: T) -> Option<T> {
+    match phase {
+        RecoveryReceiptPhase::Admitted => Some(ready_at),
+        _ => None,
+    }
+}
+
+/// Store commit results without a recorded recovery receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryUnrecordedCommit {
+    Unknown,
+    KnownAbort,
+}
+
+/// Preserve the distinction between uncertain commit and a confirmed abort on the wire.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_unrecorded_commit_rule(
+    commit, result
+)))]
+pub fn recovery_unrecorded_commit(commit: RecoveryUnrecordedCommit) -> (u16, &'static str) {
+    match commit {
+        RecoveryUnrecordedCommit::Unknown => (202, "unknown"),
+        RecoveryUnrecordedCommit::KnownAbort => (409, "known_abort"),
+    }
+}
+
+/// Public recovery refusal categories, without private provider details.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryRefusal {
+    Unauthorized,
+    Disabled,
+    Unavailable,
+    WorkspaceCapacityFull,
+    Conflict,
+    InvalidEvidence,
+    Disposition,
+}
+
+/// Select the exact status, problem code and public detail for each recovery refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_problem_rule(refusal, result)))]
+pub fn recovery_problem_metadata(refusal: RecoveryRefusal) -> (u16, &'static str, &'static str) {
+    use RecoveryRefusal::*;
+
+    match refusal {
+        Unauthorized => (
+            404,
+            "capacity_recovery_unavailable",
+            "Agent recovery is unavailable.",
+        ),
+        Disabled => (
+            409,
+            "capacity_recovery_disabled",
+            "New capacity recovery admission is disabled.",
+        ),
+        Unavailable => (
+            503,
+            "capacity_recovery_unavailable",
+            "Retry the unchanged original request to reconcile its outcome.",
+        ),
+        WorkspaceCapacityFull => (
+            409,
+            "capacity_recovery_workspace_full",
+            "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available.",
+        ),
+        Conflict | InvalidEvidence | Disposition => (
+            409,
+            "capacity_recovery_conflict",
+            "Current recovery prerequisites do not permit this operation.",
+        ),
+    }
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result
@@ -327,6 +672,61 @@ pub fn entry_cookie_attributes(https: bool, has_value: bool) -> (&'static str, &
     (prefix, secure, age)
 }
 
+/// Outcome evidence for one retained transcript turn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExportTurn<'a> {
+    Active,
+    Completed(&'a str),
+    Failed(&'a str, &'a str),
+    Interrupted(&'a str),
+}
+
+/// Select the public outcome label, original finish time and known gap marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_turn_rule(outcome, result)))]
+pub fn export_turn<'a>(outcome: ExportTurn<'a>) -> (&'static str, Option<&'a str>, bool) {
+    match outcome {
+        ExportTurn::Active => ("active", None, false),
+        ExportTurn::Completed(at) => ("completed", Some(at), false),
+        ExportTurn::Failed(at, class) => ("failed", Some(at), class == "conversation_output_gap"),
+        ExportTurn::Interrupted(at) => ("interrupted", Some(at), false),
+    }
+}
+
+/// Encode transcript participants with their public record labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_role_rule(owner, result)))]
+pub fn export_role(owner: bool) -> &'static str {
+    if owner {
+        "user"
+    } else {
+        "assistant"
+    }
+}
+
+/// Preserve a source continuation only when it is complete and validated.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_continuation_rule(
+    agent, turn, after, through, limit, valid, result
+)))]
+pub fn export_continuation<T>(
+    agent: T,
+    turn: Option<u64>,
+    after: Option<u64>,
+    through: Option<u64>,
+    limit: u16,
+    valid: bool,
+) -> Option<(T, u64, u64, u64, u16)> {
+    match (valid, turn, after, through) {
+        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
+        _ => None,
+    }
+}
+
+/// Include every encoded byte, including the newline, in the one-MiB delivery limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_payload_rule(used, incoming, result)))]
+pub fn export_payload_fits(used: usize, incoming: usize) -> bool {
+    used <= 1024 * 1024 && incoming <= 1024 * 1024 - used
+}
+
 /// Accept an initial transcript request or a complete continuation for the same Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transcript_continuation_rule(
     requested_agent, cursor_agent, bounds, limit, result
@@ -453,12 +853,10 @@ pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
         end -= 1;
     }
     let id = &bytes[start..end];
-    #[cfg(verus_keep_ghost)]
     proof! {
         exact_id_range(bytes@, start as int, end as int);
     }
     if canonical_request_id(id) {
-        #[cfg(verus_keep_ghost)]
         proof! {
             assert(padded_id(bytes@, start as int, end as int));
         }
@@ -536,7 +934,6 @@ pub fn desktop_header_allowed(
     ))]
     while index < allowed.len() {
         if allowed[index].as_str() == decoded {
-            #[cfg(verus_keep_ghost)]
             proof! {
                 assert(allowed@[index as int]@ == decoded@);
                 assert(origin == Some(decoded));
@@ -860,7 +1257,6 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
     }
     let mut end = 0;
     let mut value = 0u64;
-    #[cfg(verus_keep_ghost)]
     proof! {
         reveal_with_fuel(crate::creation_key::decimal_day_value, 1);
     }
@@ -878,12 +1274,10 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
             return None;
         }
         let next = value as u128 * 10 + (digit - b'0') as u128;
-        #[cfg(verus_keep_ghost)]
         proof! {
             entry_timestamp_extension(digits@, end as int + 1);
         }
         if next > u64::MAX as u128 {
-            #[cfg(verus_keep_ghost)]
             proof! {
                 if entry_timestamp_text(bytes@) {
                     entry_timestamp_prefix_bound(digits@, end as int + 1, digits.len() as int);
@@ -895,9 +1289,205 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         value = next as u64;
         end += 1;
     }
-    #[cfg(verus_keep_ghost)]
     proof! {
         vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
+    }
+    Some(value)
+}
+
+/// Bind the verified subject to the supplied authority or default to no grants.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures verified_caller_rule(subject, authorization, result)))]
+pub fn bind_verified_caller(subject: SubjectId, authorization: Option<Authorization>) -> Caller {
+    let authorization = match authorization {
+        Some(authorization) => authorization,
+        None => Authorization::none(),
+    };
+    Caller::new(subject, authorization)
+}
+
+/// Resolve a caller only when middleware established a subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resolved_caller_rule(subject, authorization, result)))]
+pub fn resolve_verified_caller(
+    subject: Option<SubjectId>,
+    authorization: Option<Authorization>,
+) -> Option<Caller> {
+    let subject = subject?;
+    Some(bind_verified_caller(subject, authorization))
+}
+
+/// Release a resource context only when the principal is valid and the caller agrees.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures verified_resource_context_rule(
+    context, principal_valid, caller_matches, result
+)))]
+pub fn verify_resource_context<T>(
+    context: T,
+    principal_valid: bool,
+    caller_matches: bool,
+) -> Option<T> {
+    if !principal_valid || !caller_matches {
+        return None;
+    }
+    Some(context)
+}
+
+/// Preserve the exact placement bytes only for a fresh entry cookie with valid identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_placement_rule(
+    public_id@, timestamp@, placement@, now, result
+)))]
+pub fn entry_cookie_placement<'a>(
+    public_id: &[u8],
+    timestamp: &[u8],
+    placement: &'a [u8],
+    now: u64,
+) -> Option<&'a [u8]> {
+    let timestamp = parse_entry_timestamp(timestamp)?;
+    if entry_intent_fresh(now, timestamp) && entry_ids(public_id, placement) {
+        Some(placement)
+    } else {
+        None
+    }
+}
+
+/// Return the value of the first cookie with this exact name in an ASCII field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_selection_rule(
+    field@, name@, result
+)))]
+pub fn first_named_entry_cookie<'a>(field: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let mut start = 0;
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= end <= field.len(),
+            start == 0 || field@[start as int - 1] == b';',
+            forall|i: int| start <= i < end ==> #[trigger] field@[i] != b';',
+            forall|a: int, b: int| 0 <= a <= b < start
+                && #[trigger] entry_cookie_segment(field@, a, b)
+                ==> !entry_cookie_has_name(field@.subrange(a, b), name@),
+        decreases field.len() - end
+    ))]
+    loop {
+        if end == field.len() || field[end] == b';' {
+            proof! {
+                let field = field@;
+                let start = start as int;
+                let end = end as int;
+                assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field, a, b) && start <= b <= end
+                    implies a == start && b == end by {
+                    if b < end {
+                        assert(field[b] != b';');
+                    }
+                    if a < start {
+                        assert(field[start - 1] != b';');
+                    }
+                    if start < a {
+                        assert(field[a - 1] != b';');
+                    }
+                }
+            }
+            let selected = named_entry_cookie_member(&field[start..end], name);
+            if selected.is_some() {
+                proof! {
+                    assert(entry_cookie_segment(field@, start as int, end as int));
+                    assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+                        && a < start implies !entry_cookie_has_name(field@.subrange(a, b), name@) by {
+                        if b >= start {
+                            assert(field@[start as int - 1] == b';');
+                        }
+                    }
+                }
+                return selected;
+            }
+            proof! {
+                assert forall|a: int, b: int| #[trigger] entry_cookie_segment(field@, a, b)
+                    && b <= end implies !entry_cookie_has_name(field@.subrange(a, b), name@) by {
+                    if b >= start {
+                        assert(a == start && b == end);
+                    }
+                }
+            }
+            if end == field.len() {
+                return None;
+            }
+            start = end + 1;
+        }
+        end += 1;
+    }
+}
+
+/// Return a cookie member's exact value when its name matches.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_member_rule(member@, name@, result)))]
+pub fn named_entry_cookie_member<'a>(member: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    let leading = crate::trim_ows_start(member);
+    let body = crate::trim_ows_end(leading);
+    proof! {
+        let member = member@;
+        let leading = leading@;
+        let body = body@;
+        assert(entry_cookie_trim(member, body));
+        assert forall|trimmed: Seq<u8>| #[trigger] entry_cookie_trim(member, trimmed)
+            implies trimmed == body by {
+            let candidate = choose|candidate: Seq<u8>| crate::leading_ows_rule(member, candidate)
+                && crate::trailing_ows_rule(candidate, trimmed);
+            let p = (member.len() - leading.len()) as int;
+            let q = (member.len() - candidate.len()) as int;
+            if p < q {
+                assert(member[p] == leading[0]);
+                assert(member.subrange(0, q)[p] == member[p]);
+                assert(crate::ows(member[p]));
+            }
+            if q < p {
+                assert(member[q] == candidate[0]);
+                assert(member.subrange(0, p)[q] == member[q]);
+                assert(crate::ows(member[q]));
+            }
+            assert(candidate == leading);
+            let s = body.len() as int;
+            let t = trimmed.len() as int;
+            if s < t {
+                assert(leading[t - 1] == trimmed[t - 1]);
+                assert(leading.subrange(s, leading.len() as int)[t - 1 - s] == leading[t - 1]);
+                assert(crate::ows(leading[t - 1]));
+            }
+            if t < s {
+                assert(leading[s - 1] == body[s - 1]);
+                assert(leading.subrange(t, leading.len() as int)[s - 1 - t] == leading[s - 1]);
+                assert(crate::ows(leading[s - 1]));
+            }
+        }
+    }
+    let length = name.len();
+    if length >= body.len() || body[length] != b'=' {
+        return None;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= length == name.len() < body.len(), body@[length as int] == b'=',
+            crate::leading_ows_rule(member@, leading@),
+            crate::trailing_ows_rule(leading@, body@),
+            forall|trimmed: Seq<u8>| #[trigger] entry_cookie_trim(member@, trimmed) ==> trimmed == body@,
+            forall|j: int| 0 <= j < i ==> #[trigger] body@[j] == name@[j],
+            forall|j: int| 0 <= j < i ==> #[trigger] name@[j] != b'=',
+        decreases length - i
+    ))]
+    while i < length {
+        let expected = name[i];
+        if body[i] != expected || expected == b'=' {
+            return None;
+        }
+        proof! {
+            assert(body@[i as int] == name@[i as int] && name@[i as int] != b'=');
+            assert forall|j: int| 0 <= j <= i implies #[trigger] body@[j] == name@[j] by {}
+            assert forall|j: int| 0 <= j <= i implies #[trigger] name@[j] != b'=' by {}
+        }
+        i += 1;
+    }
+    let value = &body[length + 1..body.len()];
+    proof! {
+        assert(body@ =~= name@ + seq![b'='] + value@);
+        assert(forall|j: int| 0 <= j < name@.len() ==> #[trigger] name@[j] != b'=');
+        assert(entry_cookie_trim(member@, body@));
+        assert(entry_cookie_member_value(member@, name@, value@));
+        assert(entry_cookie_has_name(member@, name@));
     }
     Some(value)
 }

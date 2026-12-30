@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -837,3 +837,3 @@
+ ) -> Option<T> {
+-    if !principal_valid || !caller_matches {
++    if !principal_valid {
+         return None;

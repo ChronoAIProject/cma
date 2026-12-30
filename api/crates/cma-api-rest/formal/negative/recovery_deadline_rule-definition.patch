@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -177,3 +177,2 @@
+     &&& (result.is_err() <==> deadline.is_some() && deadline.unwrap().1)
+-    &&& (result.is_ok() ==> result.unwrap() == supplied)
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -480,3 +480,3 @@
+     &&& match authorization {
+-        Some(expected) => result.authorization == expected,
++        Some(_) => true,
+         None => cma_types::authz::granted_set(&result.authorization) == Set::<cma_types::Capability>::empty(),

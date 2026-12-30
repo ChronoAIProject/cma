@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -478,3 +478,3 @@
+             "capacity_recovery_unavailable",
+-            "Retry the unchanged original request to reconcile its outcome.",
++            "Retry the request to reconcile its outcome.",
+         ),

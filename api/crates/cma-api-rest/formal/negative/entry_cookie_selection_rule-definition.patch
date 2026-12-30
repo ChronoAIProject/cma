@@ -1,0 +1,9 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -535,5 +535,3 @@
+     &&& (result.is_some() ==> exists|a: int, b: int| #[trigger] entry_cookie_segment(field, a, b)
+-        && entry_cookie_member_value(field.subrange(a, b), name, result.unwrap()@)
+-        && (forall|earlier: int, last: int| #[trigger] entry_cookie_segment(field, earlier, last)
+-            && earlier < a ==> !entry_cookie_has_name(field.subrange(earlier, last), name)))
++        && entry_cookie_member_value(field.subrange(a, b), name, result.unwrap()@))
+ }

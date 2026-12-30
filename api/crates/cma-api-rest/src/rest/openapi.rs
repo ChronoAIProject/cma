@@ -3,6 +3,7 @@ mod admin_runtime;
 pub mod agent_delegations;
 mod agent_manager;
 mod composition;
+mod focused_operations;
 mod identity;
 mod projections;
 use self::projections::*;
@@ -488,6 +489,8 @@ use self::schemas::*;
 struct ApiDoc;
 pub use agent_manager::{dependencies, project_agent_manager, prune_components, HTTP_METHODS};
 pub use composition::assemble;
+#[doc(hidden)]
+pub use focused_operations::AGENT_MANAGER_RESOURCE_OPERATIONS;
 
 /// Stable operation IDs shared with the public interface contract tests.
 #[doc(hidden)]

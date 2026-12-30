@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -442,3 +442,3 @@
+     match commit {
+-        RecoveryUnrecordedCommit::Unknown => (202, "unknown"),
++        RecoveryUnrecordedCommit::Unknown => (409, "known_abort"),
+         RecoveryUnrecordedCommit::KnownAbort => (409, "known_abort"),

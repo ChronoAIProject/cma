@@ -60,6 +60,614 @@ use cma_api_rest::{
 };
 use serde_json::json;
 
+#[tokio::test]
+async fn authenticated_request_preserves_identity_and_uses_default_deny() {
+    use axum::extract::OptionalFromRequestParts;
+    use cma_api_rest::{AuthenticatedCaller, AuthenticatedSubject};
+    use cma_types::{Authorization, Capability, SubjectId};
+
+    let authority = Authorization::new([Capability::ReadActivityLog]);
+    for supplied in [None, Some(authority.clone())] {
+        let mut request = Request::new(());
+        request
+            .extensions_mut()
+            .insert(AuthenticatedSubject(SubjectId::new("fixture-subject")));
+        if let Some(supplied) = supplied.clone() {
+            request.extensions_mut().insert(supplied);
+        }
+        let (mut parts, _) = request.into_parts();
+        let AuthenticatedCaller(caller) =
+            <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+                .await
+                .unwrap();
+        let optional = <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(optional.0, caller);
+        assert_eq!(caller.subject.as_str(), "fixture-subject");
+        assert_eq!(
+            caller.authorization,
+            supplied.unwrap_or_else(Authorization::none)
+        );
+    }
+
+    let mut request = Request::new(());
+    request.extensions_mut().insert(authority);
+    let (mut parts, _) = request.into_parts();
+    assert!(
+        <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let rejection =
+        <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap_err();
+    let response = rejection.into_response();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let bytes = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["code"], "not_authenticated");
+}
+
+#[tokio::test]
+async fn resource_caller_preserves_context_and_refuses_mismatched_authority() {
+    use axum::extract::OptionalFromRequestParts;
+    use cma_api_rest::{AuthenticatedResourceCaller, AuthenticatedSubject, DelegatedCredential};
+    use cma_types::{Authorization, Caller, Capability, SubjectId};
+    use layer2_core::resource_access::{
+        CallerContext, CredentialContext, CredentialSource, ResourceActor,
+    };
+
+    let subject = SubjectId::new("actor-a");
+    let authority = Authorization::new([Capability::UseOwnSandboxes]);
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(subject.clone(), authority.clone()),
+        credential: CredentialContext {
+            issuer: "fixture-issuer".into(),
+            subject: subject.clone(),
+            credential_id: "fixture-credential".into(),
+        },
+        actor: ResourceActor::Human {
+            subject: subject.clone(),
+        },
+        memberships: vec![],
+    };
+    let mut request = Request::new(());
+    request
+        .extensions_mut()
+        .insert(AuthenticatedSubject(subject.clone()));
+    request.extensions_mut().insert(authority);
+    let (mut parts, _) = request.into_parts();
+
+    let missing =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap();
+    assert!(missing.is_none());
+    let refused =
+        <AuthenticatedResourceCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap_err();
+    assert_eq!(refused.into_response().status(), StatusCode::UNAUTHORIZED);
+
+    parts.extensions.insert(context.clone());
+    let without_credential =
+        <AuthenticatedResourceCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap();
+    assert_eq!(without_credential.context, context);
+    assert!(without_credential.credential.is_none());
+
+    parts
+        .extensions
+        .insert(DelegatedCredential::new("test-delegation".into()));
+    let supplied =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(supplied.context, context);
+    assert_eq!(supplied.credential.unwrap().value(), "test-delegation");
+
+    let mut mismatched_authority = context.clone();
+    mismatched_authority.caller.authorization = Authorization::none();
+    let mut invalid_principal = context.clone();
+    invalid_principal.credential.issuer.clear();
+    let mut different_subject = context.clone();
+    let other = SubjectId::new("actor-b");
+    different_subject.caller.subject = other.clone();
+    different_subject.credential.subject = other.clone();
+    different_subject.actor = ResourceActor::Human { subject: other };
+    for mismatched in [mismatched_authority, invalid_principal, different_subject] {
+        parts.extensions.insert(mismatched);
+        let refused =
+            <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+                &mut parts,
+                &(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.into_response().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    parts.extensions.insert(context);
+    parts.extensions.remove::<AuthenticatedSubject>();
+    let refused =
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &(),
+        )
+        .await
+        .unwrap_err();
+    let response = refused.into_response();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let bytes = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["code"], "not_authenticated");
+}
+
+#[tokio::test]
+async fn account_deletion_preserves_authority_and_input_refusal_order() {
+    use std::sync::Arc;
+
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::{rest::account_deletion_router, AuthMethod, AuthenticatedSubject};
+    use cma_types::SubjectId;
+    use layer2_core::account_deletion::{
+        AccountDeletionService, AvailableAccounts, MemoryAccountDeletionStore,
+        OwnerSessionAuthority,
+    };
+    use tower::ServiceExt;
+
+    let router = account_deletion_router(Arc::new(AccountDeletionService::new(
+        Arc::new(MemoryAccountDeletionStore::default()),
+        Arc::new(AvailableAccounts),
+        true,
+    )));
+    let send = |method, key: Option<&str>, body: &'static str, delegated, owner: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri("/api/v1/account/deletion")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(key) = key {
+            builder = builder.header("Idempotency-Key", key);
+        }
+        let mut request = builder.body(Body::from(body)).unwrap();
+        request
+            .extensions_mut()
+            .insert(AuthenticatedSubject(SubjectId::new("account-owner")));
+        if let Some(owner) = owner {
+            request
+                .extensions_mut()
+                .insert(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                    owner,
+                )));
+        }
+        if delegated {
+            request.extensions_mut().insert(AuthMethod::BindingKey {
+                binding_id: "fixture-binding".into(),
+            });
+        }
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 16_384).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (status, body)
+        }
+    };
+
+    let owner = Some("account-owner");
+    let accepted = r#"{"acknowledge":"irreversible"}"#;
+    let upper_case = r#"{"acknowledge":"Irreversible"}"#;
+    for (method, key, body, delegated, evidence, status, code) in [
+        (
+            Method::POST,
+            None,
+            "{",
+            true,
+            owner,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::POST,
+            None,
+            "{",
+            false,
+            None,
+            400,
+            "missing_idempotency_key",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            "{",
+            false,
+            None,
+            400,
+            "invalid_json",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            upper_case,
+            false,
+            Some("other-owner"),
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::POST,
+            Some("delete"),
+            upper_case,
+            false,
+            owner,
+            422,
+            "account_deletion_acknowledgement_required",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            true,
+            owner,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            false,
+            None,
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (
+            Method::GET,
+            None,
+            "",
+            false,
+            owner,
+            404,
+            "account_deletion_not_found",
+        ),
+    ] {
+        let (actual_status, actual) = send(method, key, body, delegated, evidence).await;
+        assert_eq!(actual_status.as_u16(), status);
+        assert_eq!(actual["code"], code);
+    }
+    let (status, receipt) = send(Method::POST, Some("delete"), accepted, false, owner).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(receipt["status"], "running");
+    assert_eq!(receipt["step"], "inventory");
+    assert_eq!(
+        send(Method::POST, Some("delete"), accepted, false, owner).await,
+        (StatusCode::ACCEPTED, receipt.clone())
+    );
+    assert_eq!(
+        send(Method::GET, None, "", false, owner).await,
+        (StatusCode::OK, receipt)
+    );
+}
+
+#[tokio::test]
+async fn account_deletion_problem_preserves_exact_http_metadata() {
+    use cma_api_rest::rest::account_deletion_problem;
+    use layer2_core::account_deletion::AccountDeletionError::*;
+
+    let durable_state = (
+        503,
+        "store-failed",
+        "store_failed",
+        "Account deletion state is temporarily unavailable.",
+    );
+    let cases = [
+        (RecoveryRequired, (409, "idempotency-recovery-required", "idempotency_recovery_required",
+            "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.")),
+        (Unavailable, (503, "account-deletion-unavailable", "account_deletion_unavailable",
+            "Account deletion is not enabled.")),
+        (AcknowledgementRequired, (422, "account-deletion-acknowledgement-required",
+            "account_deletion_acknowledgement_required", "Acknowledge irreversible deletion before requesting it.")),
+        (RequiresOwnerSession, (403, "account-deletion-requires-owner-session",
+            "account_deletion_requires_owner_session", "Account deletion requires a verified human owner session.")),
+        (NotFound, (404, "account-deletion-not-found", "account_deletion_not_found",
+            "No account deletion request exists.")),
+        (InProgress, (403, "account-deletion-in-progress", "account_deletion_in_progress",
+            "Account deletion is in progress.")),
+        (InvalidIdempotencyKey, (400, "invalid-idempotency-key", "invalid_idempotency_key",
+            "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.")),
+        (Invalid, durable_state),
+        (Conflict, durable_state),
+        (StaleFence, durable_state),
+        (Store("fixture store detail".into()), durable_state),
+    ];
+
+    for (error, (status, slug, code, detail)) in cases {
+        let response = account_deletion_problem(error);
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["status"], status);
+        assert_eq!(problem["code"], code);
+        assert_eq!(problem["title"], slug.replace('-', " "));
+        assert_eq!(problem["detail"], detail);
+        assert_eq!(
+            problem["type"],
+            format!("https://spec.chrono-ai.fun/cma/1.0/problems/{slug}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity() {
+    use std::{
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        time::{Duration, SystemTime},
+    };
+
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::{
+        rest::agent_capacity_recovery_commands_router, AuthMethod, AuthenticatedSubject,
+    };
+    use cma_types::{AgentId, Authorization, Caller, SubjectId};
+    use layer2_core::{
+        resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
+        sandbox::agent_capacity_recovery::{
+            commands::{CapacityRecoveryCommands, RecoveryStatus},
+            ports::{CommitOutcome, RecoveryError},
+            state::{RecoveryRequest, RecoveryWork},
+            CapacityRecoveryDisposition,
+        },
+    };
+    use tower::ServiceExt;
+
+    #[derive(Default)]
+    struct RecoveryCommands {
+        status_calls: AtomicUsize,
+        status_refusal: std::sync::Mutex<Option<RecoveryError>>,
+    }
+
+    #[async_trait::async_trait]
+    impl CapacityRecoveryCommands for RecoveryCommands {
+        async fn status(
+            &self,
+            caller: &Caller,
+            agent_id: &AgentId,
+            request: Option<&RecoveryRequest>,
+        ) -> Result<RecoveryStatus, RecoveryError> {
+            assert_eq!(caller.subject.as_str(), "recovery-owner");
+            assert_eq!(agent_id.as_str(), "recovery-agent");
+            if let Some(request) = request {
+                assert_eq!(request.agent_id, *agent_id);
+                assert_eq!(request.failure_seq, 7);
+            }
+            self.status_calls.fetch_add(1, Ordering::Relaxed);
+            if let Some(error) = self.status_refusal.lock().unwrap().take() {
+                return Err(error);
+            }
+            Ok(RecoveryStatus {
+                agent_id: agent_id.clone(),
+                disposition: CapacityRecoveryDisposition::EvidenceRequired,
+                phase: None,
+                attempts: 0,
+                retry_at: None,
+                operation_key: None,
+            })
+        }
+
+        async fn admit(
+            &self,
+            _: &Caller,
+            _: &RecoveryRequest,
+        ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+            panic!("the status route must not admit work")
+        }
+
+        async fn resume(
+            &self,
+            _: &Caller,
+            _: &RecoveryRequest,
+        ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
+            panic!("the status route must not resume work")
+        }
+    }
+
+    let service = Arc::new(RecoveryCommands::default());
+    let router = agent_capacity_recovery_commands_router(service.clone());
+    let owner = SubjectId::new("recovery-owner");
+    let request =
+        |body: Option<serde_json::Value>, source: Option<CredentialSource>, binding: bool| {
+            let mut builder = Request::builder();
+            if body.is_some() {
+                builder = builder
+                    .method(Method::POST)
+                    .uri("/api/v1/agents/recovery-agent/capacity-recovery/status")
+                    .header(header::CONTENT_TYPE, "application/json");
+            } else {
+                builder = builder.uri("/api/v1/agents/recovery-agent/capacity-recovery");
+            }
+            let mut request = builder
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(AuthenticatedSubject(owner.clone()));
+            if let Some(source) = source {
+                request.extensions_mut().insert(CallerContext {
+                    credential_source: source,
+                    caller: Caller::new(owner.clone(), Authorization::none()),
+                    credential: CredentialContext {
+                        issuer: "fixture-issuer".into(),
+                        subject: owner.clone(),
+                        credential_id: "fixture-recovery".into(),
+                    },
+                    actor: ResourceActor::Human {
+                        subject: owner.clone(),
+                    },
+                    memberships: vec![],
+                });
+            }
+            if binding {
+                request.extensions_mut().insert(AuthMethod::BindingKey {
+                    binding_id: "fixture-binding".into(),
+                });
+            }
+            request
+        };
+    let now = SystemTime::now();
+    let valid = json!({
+        "agent_id": "recovery-agent",
+        "creation_key": "original",
+        "creation_fingerprint": "a".repeat(64),
+        "failure_seq": 7,
+        "requested_at": "2026-01-01T00:00:00Z",
+    });
+    for (source, binding) in [
+        (None, true),
+        (Some(CredentialSource::Binding), false),
+        (
+            Some(CredentialSource::RequestBoundRead {
+                expires_at: now + Duration::from_secs(60),
+            }),
+            false,
+        ),
+        (
+            Some(CredentialSource::Independent {
+                expires_at: Some(SystemTime::UNIX_EPOCH),
+            }),
+            false,
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request(Some(valid.clone()), source, binding))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["code"], "capacity_recovery_unavailable");
+    }
+    for (key, value) in [
+        ("agent_id", json!("other-agent")),
+        ("failure_seq", json!(0)),
+    ] {
+        let mut body = valid.clone();
+        body[key] = value;
+        let response = router
+            .clone()
+            .oneshot(request(Some(body), None, false))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["code"], "invalid_recovery_request");
+    }
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 0);
+    let live = CredentialSource::Independent {
+        expires_at: Some(now + Duration::from_secs(60)),
+    };
+    let response = router
+        .clone()
+        .oneshot(request(Some(valid), Some(live), false))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["agent_id"], "recovery-agent");
+    let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(service.status_calls.load(Ordering::Relaxed), 2);
+
+    for (refusal, status, code, detail) in [
+        (RecoveryError::Unauthorized, 404, "capacity_recovery_unavailable", "Agent recovery is unavailable."),
+        (RecoveryError::Disabled, 409, "capacity_recovery_disabled", "New capacity recovery admission is disabled."),
+        (RecoveryError::Unavailable, 503, "capacity_recovery_unavailable", "Retry the unchanged original request to reconcile its outcome."),
+        (RecoveryError::WorkspaceCapacityFull { limit: 9, live: 13 }, 409, "capacity_recovery_workspace_full", "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available."),
+        (RecoveryError::Conflict, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+        (RecoveryError::InvalidEvidence, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+        (RecoveryError::Disposition(CapacityRecoveryDisposition::ParentNotReady), 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+    ] {
+        *service.status_refusal.lock().unwrap() = Some(refusal);
+        let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json");
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({
+            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+            "title": "capacity recovery",
+            "status": status,
+            "code": code,
+            "detail": detail,
+        }));
+    }
+}
+
+#[test]
+fn recovery_receipt_preserves_key_and_admitted_retry_time() {
+    use cma_api_rest::{
+        recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
+        RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+    };
+
+    assert_eq!(
+        recovery_unrecorded_commit(RecoveryUnrecordedCommit::Unknown),
+        (202, "unknown")
+    );
+    assert_eq!(
+        recovery_unrecorded_commit(RecoveryUnrecordedCommit::KnownAbort),
+        (409, "known_abort")
+    );
+
+    let key = Some("capacity-recovery:recorded");
+    assert_eq!(recovery_receipt_key(key, true, true), key);
+    assert_eq!(recovery_receipt_key(key, false, true), None);
+    assert_eq!(recovery_receipt_key(key, true, false), None);
+    assert_eq!(recovery_receipt_key::<&str>(None, true, true), None);
+
+    let ready_at = "2026-01-01T00:01:00Z";
+    assert_eq!(
+        recovery_receipt_retry_at(RecoveryReceiptPhase::Admitted, ready_at),
+        Some(ready_at)
+    );
+    for phase in [
+        RecoveryReceiptPhase::Attaching,
+        RecoveryReceiptPhase::Completed,
+        RecoveryReceiptPhase::Superseded,
+    ] {
+        assert_eq!(recovery_receipt_retry_at(phase, ready_at), None);
+    }
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
@@ -780,6 +1388,52 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
         assert_eq!(text.parse::<u64>().ok(), expected, "{text:?}");
     }
     assert_eq!(parse_entry_timestamp(b"\xff"), None);
+    use cma_api_rest::entry_cookie_placement;
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"+000400", b"plc_a", 1_000),
+        Some(b"plc_a".as_slice())
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"399", b"plc_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"1001", b"plc_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400", b"pub_a", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400", b"plc_\xff", 1_000),
+        None
+    );
+    assert_eq!(
+        entry_cookie_placement(b"pub_a", b"400x", b"plc_a", 1_000),
+        None
+    );
+    use cma_api_rest::{first_named_entry_cookie, named_entry_cookie_member};
+    assert_eq!(
+        named_entry_cookie_member(b" k=v=a \t", b"k"),
+        Some(b"v=a".as_slice())
+    );
+    assert_eq!(named_entry_cookie_member(b"k =v", b"k"), None);
+    for (field, name, expected) in [
+        (
+            b" \tk=v=a\t; k=second".as_slice(),
+            b"k".as_slice(),
+            Some(b"v=a".as_slice()),
+        ),
+        (b"k=no; kk=yes", b"kk", Some(b"yes")),
+        (b"k =value", b"k", None),
+        (b"k=  value  ", b"k", Some(b"  value")),
+        (b"k=;k=fresh", b"k", Some(b"")),
+        (b"invalid; other=before; k=after", b"k", Some(b"after")),
+        (b"k=x", b"k=", None),
+    ] {
+        assert_eq!(first_named_entry_cookie(field, name), expected);
+    }
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));
@@ -1267,6 +1921,70 @@ fn capacity_split_preserves_admission_limits() {
     assert_eq!(unpooled_reserve(1, 8), Some(8));
 }
 
+#[path = "boundary/owner_redemption.rs"]
+mod owner_redemption;
+
+#[tokio::test]
+async fn runtime_canary_refusals_preserve_public_problems() {
+    use cma_api_rest::rest::runtime_canary::CanaryRefusal;
+
+    for (refusal, status, slug, code, detail) in [
+        (
+            CanaryRefusal::Forbidden,
+            403,
+            "runtime-canary-forbidden",
+            "runtime_canary_forbidden",
+            "Runtime canary authority is unavailable to this caller.",
+        ),
+        (
+            CanaryRefusal::Invalid,
+            422,
+            "runtime-canary-invalid",
+            "runtime_canary_invalid",
+            "The runtime canary request is invalid.",
+        ),
+        (
+            CanaryRefusal::Closed,
+            409,
+            "runtime-canary-closed",
+            "runtime_canary_closed",
+            "Fresh runtime canary admission is closed.",
+        ),
+        (
+            CanaryRefusal::Conflict,
+            409,
+            "runtime-canary-conflict",
+            "runtime_canary_conflict",
+            "The request differs from the current runtime canary authority.",
+        ),
+        (
+            CanaryRefusal::Unavailable,
+            503,
+            "runtime-canary-unavailable",
+            "runtime_canary_unavailable",
+            "Runtime canary persistence is unresolved. Retry this request with its original key.",
+        ),
+    ] {
+        let response = refusal.into_response();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({
+                "type": format!("https://spec.chrono-ai.fun/cma/1.0/problems/{slug}"),
+                "title": slug.replace('-', " "),
+                "status": status,
+                "detail": detail,
+                "code": code,
+            }),
+        );
+    }
+}
+
 #[tokio::test]
 async fn account_reads_apply_binding_veto_and_owner_evidence_precedence() {
     use std::sync::Arc;
@@ -1549,4 +2267,76 @@ fn personal_key_route_rules_preserve_port_decisions() {
     );
     assert_eq!(management_audit(true, true, true, true, Some(3)), None);
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
+}
+
+#[test]
+fn privacy_export_preserves_continuation_and_byte_bound() {
+    use cma_api_rest::{export_continuation, export_payload_fits};
+
+    let agent = "agt_fixture";
+    let complete = (Some(3), Some(5), Some(9));
+    let cursor = |(turn, after, through), valid| {
+        export_continuation(agent, turn, after, through, 17, valid)
+    };
+    assert_eq!(cursor(complete, true), Some((agent, 3, 5, 9, 17)));
+    assert_eq!(cursor(complete, false), None);
+    for incomplete in [
+        (None, Some(5), Some(9)),
+        (Some(3), None, Some(9)),
+        (Some(3), Some(5), None),
+        (None, None, None),
+    ] {
+        assert_eq!(cursor(incomplete, true), None);
+    }
+
+    const LIMIT: usize = 1024 * 1024;
+    for (used, incoming, expected) in [
+        (0, LIMIT, true),
+        (LIMIT - 1, 1, true),
+        (LIMIT, 0, true),
+        (LIMIT, 1, false),
+        (LIMIT + 1, 0, false),
+        (0, LIMIT + 1, false),
+        (usize::MAX, 1, false),
+        (1, usize::MAX, false),
+    ] {
+        assert_eq!(export_payload_fits(used, incoming), expected);
+    }
+}
+
+#[test]
+fn privacy_export_record_labels_preserve_public_meaning() {
+    use cma_api_rest::{export_role, export_turn, ExportTurn::*};
+
+    let at = "2026-01-02T03:04:05Z";
+    assert_eq!(export_turn(Active), ("active", None, false));
+    assert_eq!(export_turn(Completed(at)), ("completed", Some(at), false));
+    assert_eq!(export_turn(Interrupted(at)), ("interrupted", Some(at), false));
+    assert_eq!(export_turn(Failed(at, "conversation_output_gap")), ("failed", Some(at), true));
+    assert_eq!(export_turn(Failed(at, "runtime_failed")), ("failed", Some(at), false));
+    assert_eq!(export_role(true), "user");
+    assert_eq!(export_role(false), "assistant");
+}
+
+#[test]
+fn recovery_receipts_require_every_original_request_field() {
+    use cma_api_rest::{same_recovery_request, RecoveryRequestIdentity};
+
+    let original = RecoveryRequestIdentity {
+        agent_id: "fixture-agent",
+        creation_key: "fixture-creation",
+        creation_fingerprint: "fixture-fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    assert!(same_recovery_request(original, original));
+    for changed in [
+        RecoveryRequestIdentity { agent_id: "other-agent", ..original },
+        RecoveryRequestIdentity { creation_key: "other-creation", ..original },
+        RecoveryRequestIdentity { creation_fingerprint: "other-fingerprint", ..original },
+        RecoveryRequestIdentity { failure_seq: 8, ..original },
+        RecoveryRequestIdentity { requested_at: "2026-01-01T00:00:01Z", ..original },
+    ] {
+        assert!(!same_recovery_request(original, changed));
+    }
 }

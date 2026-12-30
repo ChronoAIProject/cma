@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -327,3 +327,3 @@
+     &&& (result.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some())
+-    &&& (result.is_some() ==> result.unwrap() == (agent, turn.unwrap(), after.unwrap(), through.unwrap(), limit))
++    &&& (result.is_some() ==> result.unwrap().0 == agent)
+ }

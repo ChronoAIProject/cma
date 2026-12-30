@@ -1,0 +1,7 @@
+--- a/src/rest/runtime_canary/problem.rs
++++ b/src/rest/runtime_canary/problem.rs
+@@ -50,3 +50,3 @@
+                 "runtime-canary-unavailable",
+-                "Runtime canary persistence is unresolved. Retry this request with its original key.",
++                "Runtime canary persistence is unresolved. Retry this request.",
+                 "runtime_canary_unavailable",

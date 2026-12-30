@@ -1,0 +1,9 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -100,5 +100,5 @@
+     match result {
+         AccountDeletionAuthority::Refused => binding_key,
+-        AccountDeletionAuthority::CheckOwner(supplied) => !binding_key && supplied == evidence,
++        AccountDeletionAuthority::CheckOwner(_) => !binding_key,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -863,3 +863,3 @@
+                 }
+-                return selected;
++                return if start == 0 { selected } else { None };
+             }
