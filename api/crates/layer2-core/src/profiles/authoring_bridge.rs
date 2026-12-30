@@ -3,7 +3,9 @@ use std::sync::Arc;
 use cma_platform::profiles::authoring::AuthoringCatalog;
 
 use crate::sandbox::agent_access_catalog::{RequestableCatalog, RequestableCatalogSource};
-use crate::SubjectId;
+use crate::{Caller, SubjectId};
+
+use super::{ProfileCapacityBounds, ProfilePage};
 
 pub use cma_platform::profiles::authoring::{
     AuthoringCredential, AuthoringServiceEntry, AuthoringSkillEntry, AuthoringSourceError,
@@ -21,7 +23,7 @@ pub struct ProfileAuthoringService {
 
 impl ProfileAuthoringService {
     pub fn new(
-        bounds: super::ProfileCapacityBounds,
+        bounds: ProfileCapacityBounds,
         source: Arc<dyn ProfileAuthoringSource>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -38,13 +40,50 @@ impl ProfileAuthoringService {
         PlatformAuthoring::set_requestable_catalog(&mut this.inner, Arc::new(Catalog(source)));
         self
     }
-}
 
-impl std::ops::Deref for ProfileAuthoringService {
-    type Target = PlatformAuthoring;
+    pub fn authorize(&self, caller: &Caller) -> Result<(), ProfileAuthoringError> {
+        self.inner.authorize(caller)
+    }
 
-    fn deref(&self) -> &Self::Target {
-        &self.inner
+    pub fn authorize_catalog(&self, caller: &Caller) -> Result<(), ProfileAuthoringError> {
+        self.inner.authorize_catalog(caller)
+    }
+
+    pub fn bounds(&self, caller: &Caller) -> Result<ProfileCapacityBounds, ProfileAuthoringError> {
+        self.inner.bounds(caller)
+    }
+
+    pub async fn requestable_services(
+        &self,
+        caller: &Caller,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<Option<RequestableCatalog>, ProfileAuthoringError> {
+        self.inner.requestable_services(caller, credential).await
+    }
+
+    pub async fn services(
+        &self,
+        caller: &Caller,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<Vec<AuthoringServiceEntry>, ProfileAuthoringError> {
+        self.inner.services(caller, credential).await
+    }
+
+    pub async fn skills(
+        &self,
+        caller: &Caller,
+        query: SkillCatalogQuery,
+        credential: Option<&AuthoringCredential>,
+    ) -> Result<ProfilePage<AuthoringSkillEntry>, ProfileAuthoringError> {
+        self.inner.skills(caller, query, credential).await
+    }
+
+    pub async fn resolve_repository(
+        &self,
+        caller: &Caller,
+        request: RepositoryRequest,
+    ) -> Result<RepositoryResolution, ProfileAuthoringError> {
+        self.inner.resolve_repository(caller, request).await
     }
 }
 
