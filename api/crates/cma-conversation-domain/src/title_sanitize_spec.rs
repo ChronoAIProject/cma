@@ -33,4 +33,9 @@ pub open spec fn title_ornament_rule(character: char, ornament: bool) -> bool {
     ornament == (character.is_whitespace() || title_decorative_symbols(character) || markup)
 }
 
+pub open spec fn title_visible_text_rule(value: &str, visible: bool) -> bool {
+    visible <==> exists |i: int| 0 <= i < value@.len()
+        && title_ornament_rule(#[trigger] value@[i], false)
+}
+
 } // verus!

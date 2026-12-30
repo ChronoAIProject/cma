@@ -26,12 +26,12 @@ pub fn sanitized_title(value: &str, limit: usize) -> Option<String> {
         }
     }
 
-    if candidate.is_empty() || candidate.chars().all(is_ornament) {
+    if !title_has_visible_text(&candidate) {
         return None;
     }
     let bounded = candidate.chars().take(limit).collect::<String>();
     let bounded = bounded.trim().trim_matches(is_decorative_symbol).trim();
-    (!bounded.is_empty() && !bounded.chars().all(is_ornament)).then(|| bounded.to_owned())
+    title_has_visible_text(bounded).then(|| bounded.to_owned())
 }
 
 fn strip_markdown_prefix(value: &str) -> &str {
@@ -136,4 +136,13 @@ pub fn is_ornament(character: char) -> bool {
             character,
             '#' | '*' | '_' | '~' | '=' | '|' | '>' | '`' | '"' | '\''
         )
+}
+
+// Rule — A title has text only when at least one scalar is neither whitespace nor an ornament.
+#[cfg_attr(verus_keep_ghost, verus_spec(visible => ensures title_visible_text_rule(value, visible)))]
+pub fn title_has_visible_text(value: &str) -> bool {
+    value.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(visible: bool => ensures title_ornament_rule(character, !visible)))]
+        |character: char| !is_ornament(character),
+    )
 }

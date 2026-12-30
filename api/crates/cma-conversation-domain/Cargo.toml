@@ -94,6 +94,7 @@ items = [
     "observe_log_sequence",
     "reply_preview_step",
     "sanitized_title",
+    "title_has_visible_text",
 ]
 
 [[package.metadata.cma.does]]

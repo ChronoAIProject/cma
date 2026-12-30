@@ -1,4 +1,6 @@
-use cma_conversation_domain::{is_decorative_symbol, is_ornament, is_wrapper_pair};
+use cma_conversation_domain::{
+    is_decorative_symbol, is_ornament, is_wrapper_pair, title_has_visible_text,
+};
 
 verus! {
 
@@ -33,6 +35,21 @@ pub fn check_title_ornament(value: char) {
     let content = is_ornament('界');
     let digits = is_ornament('3');
     assert((value.is_whitespace() ==> actual) && whitespace && bullet && markup && !content && !digits); // checks title_ornament_rule with check_title_ornament in title_sanitize::ornament_only_titles_have_no_visible_text
+}
+
+pub fn check_title_visible_text(value: &str) {
+    let visible = title_has_visible_text(value);
+    let only_markup = title_has_visible_text("#");
+    let text = title_has_visible_text("界");
+    let empty = title_has_visible_text("");
+    proof {
+        reveal_strlit("");
+        reveal_strlit("#");
+        reveal_strlit("界");
+        assert("#"@ =~= seq!['#']);
+        assert("界"@ =~= seq!['界']);
+    }
+    assert((visible ==> value@.len() > 0) && !empty && !only_markup && text); // checks title_visible_text_rule with check_title_visible_text in title_sanitize::ornament_only_titles_have_no_visible_text
 }
 
 } // verus!

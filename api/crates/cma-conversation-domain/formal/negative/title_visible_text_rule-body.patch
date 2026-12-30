@@ -1,0 +1,7 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -143,3 +143,3 @@
+ pub fn title_has_visible_text(value: &str) -> bool {
+-    value.chars().any(
++    value.chars().all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(visible: bool => ensures title_ornament_rule(character, !visible)))]

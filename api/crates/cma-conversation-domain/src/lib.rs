@@ -18,7 +18,9 @@ pub use agent_reply_preview::{
     ReplyPreviewStep,
 };
 pub use sequence::{next_log_sequence, observe_log_sequence, Sequences};
-pub use title_sanitize::{is_decorative_symbol, is_ornament, is_wrapper_pair, sanitized_title};
+pub use title_sanitize::{
+    is_decorative_symbol, is_ornament, is_wrapper_pair, sanitized_title, title_has_visible_text,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
