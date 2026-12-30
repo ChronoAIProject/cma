@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -57,3 +57,3 @@
+     let (observed, _) = reply.parts();
+-    observed == expected
++    observed >= expected
+ }

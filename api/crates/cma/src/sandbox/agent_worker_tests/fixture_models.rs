@@ -399,7 +399,7 @@ pub(super) async fn exercise_failed_startup(
                 .unwrap();
             let proof = AgentOperationClaim::verify_purge_reply(
                 &context,
-                reserved.authority_fence,
+                &request,
                 receipt,
             )
             .unwrap();

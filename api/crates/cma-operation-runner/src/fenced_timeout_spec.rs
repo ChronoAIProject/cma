@@ -1,4 +1,4 @@
-use cma_runtime_wire::fenced::reply_view;
+use cma_runtime_wire::fenced::{reply_view, request_view};
 
 verus! {
 
@@ -11,6 +11,15 @@ pub open spec fn agent_reply_slot_result<T>(
     &&& (result is Some <==> permitted)
     &&& (result matches Some(borrowed) ==>
         target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@)
+}
+
+pub open spec fn reply_acknowledges_request_fence_result<Req, Rep>(
+    request: &RequestIdentity<'_, Req>, reply: &ReplyEvidence<'_, Rep>, accepted: bool,
+) -> bool {
+    let sent = request_view(request).0;
+    let received = reply_view(reply).0;
+    &&& (received == sent ==> accepted)
+    &&& (accepted ==> received == sent)
 }
 
 pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {

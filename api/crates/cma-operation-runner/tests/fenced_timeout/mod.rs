@@ -28,6 +28,20 @@ fn agent_reply_must_name_the_exact_pinned_fence() {
 }
 
 #[test]
+fn purge_reply_must_acknowledge_the_dispatched_fence() {
+    use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+
+    let request = FencedRequest::<_, (), ()>::new(9, "purge");
+    for (fence, matches) in [(8, false), (9, true), (10, false), (u64::MAX, false)] {
+        let reply = FencedReceipt::<_, ()>::new(fence, "receipt");
+        assert_eq!(
+            reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence()),
+            matches,
+        );
+    }
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 

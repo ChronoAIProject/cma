@@ -1225,6 +1225,7 @@ items = [
     "fenced_timeout::START_AGENT_ROLLBACK_HEADROOM_MS",
     "fenced_timeout::effect_deadline",
     "fenced_timeout::agent_reply_slot",
+    "fenced_timeout::reply_acknowledges_request_fence",
     "fenced_timeout::wall_budget_open",
     "fenced_timeout::phase_b_action",
     "fenced_timeout::phase_b_budget_ms",
