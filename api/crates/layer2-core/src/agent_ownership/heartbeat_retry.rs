@@ -1,8 +1,8 @@
-use super::{OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
+use super::{remaining_ns, OwnershipError, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use cma_operation_runner::ownership::{
     heartbeat_episode_start, heartbeat_retry_spacing_ms, heartbeat_transient_generation,
     heartbeat_transient_retry, heartbeat_wake_interval_ns, heartbeat_write_window,
-    HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWriteWindow,
+    lease_span_is_live, HeartbeatEpisodeStart, HeartbeatRetryWake, HeartbeatWriteWindow,
 };
 use std::time::Duration;
 use tokio::time::Instant;
@@ -54,17 +54,20 @@ impl Episode {
             .map(|generation| TransientEpisode { generation })
     }
 
-    // formal: blocked — Compare Tokio instants and apply the write window to the live episode. | first_write_reserve_and_final_latch_use_exact_deadlines
+    // formal: blocked — Project the Tokio span and apply the runner's live guard and write window. | first_write_reserve_and_final_latch_use_exact_deadlines
     pub(super) fn attempt_until(&mut self, now: Instant) -> Option<Instant> {
-        if self.final_attempted || now >= self.confirmed_until {
+        if self.final_attempted {
+            return None;
+        }
+        let remaining = remaining_ns(self.confirmed_until, now);
+        if !lease_span_is_live(remaining) {
             return None;
         }
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
         // Do not cancel a pending write just to reserve an extra cleanup
         // margin. Cancellation itself pins the writer until its session settles.
-        let remaining = self.confirmed_until - now;
         let window = heartbeat_write_window(
-            remaining.as_nanos(),
+            remaining as u128,
             self.failures,
             STORE_DEADLINE_MS,
             FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
@@ -183,6 +186,7 @@ mod tests {
             (ms(1000) - ns, Some(ms(1000) - ns), false),
             (ms(750), Some(ms(750)), false),
             (ms(750) - ns, Some(ms(750) - ns), true),
+            (ns, Some(ns), true),
             (Duration::ZERO, None, false),
         ] {
             let mut retry = RetryState::new();
@@ -190,6 +194,10 @@ mod tests {
             assert_eq!(episode.attempt_until(now), write_for.map(|span| now + span));
             assert_eq!(episode.final_attempted, final_attempted, "{remaining:?}");
         }
+        let mut retry = RetryState::new();
+        let episode = retry.begin(now - ns).unwrap();
+        assert_eq!(episode.attempt_until(now), None);
+        assert!(!episode.final_attempted);
     }
 
     #[tokio::test(start_paused = true)]
