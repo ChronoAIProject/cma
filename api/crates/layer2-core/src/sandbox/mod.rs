@@ -33,6 +33,8 @@ mod agent_managed_context;
 mod agent_operation;
 pub mod agent_output_index;
 mod agent_preferences;
+mod agent_preference_record;
+mod agent_setting_record;
 mod agent_settings;
 pub mod desktop_creation;
 mod retained_operation_recovery;
