@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::seconds_from_rfc3339;
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
+use super::retained_runtime_transition::RetainedRuntimeTransitionValidation;
 use super::{
     Sandbox, SandboxCheckpointCapture, SandboxCheckpointHistory, SandboxModelError,
     SandboxRotationAccounting, SandboxRuntimeProvisionReservation, SandboxStatus,

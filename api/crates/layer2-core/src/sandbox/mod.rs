@@ -214,6 +214,7 @@ mod custom_runtime;
 pub use custom_runtime::{
     SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin, SandboxCustomRuntimeState,
 };
+mod retained_runtime_records;
 mod retained_runtime_transition;
 pub use retained_runtime_transition::{
     next_replacement_runtime_generation, RetainedRuntimePolicyBinding, RetainedRuntimeTransition,
@@ -222,6 +223,7 @@ pub use retained_runtime_transition::{
 mod runtime_image_origin;
 pub use runtime_image_origin::SandboxRuntimeImageOrigin;
 mod runtime_update;
+mod runtime_update_records;
 mod runtime_update_resume;
 pub use runtime_update::{
     runtime_update_agents_are_idle, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
