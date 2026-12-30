@@ -317,6 +317,79 @@ pub fn marker_line(
     }
 }
 
+/// Rule — Measure the actual run and whitespace tail of a candidate fence line.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_fence_line_result(fence, trimmed@, result)))]
+pub(crate) fn marker_fence_line(fence: Option<(char, usize)>, trimmed: &str) -> MarkerLine {
+    let _bytes = trimmed.as_bytes().len();
+    let mut chars = trimmed.chars();
+    let Some(character) = chars.next() else {
+        return marker_line(fence, ' ', 0, false);
+    };
+    if !matches!(character, '`' | '~') {
+        return marker_line(fence, character, 1, false);
+    }
+    let mut count = 1usize;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(trimmed@.take(1) =~= seq![character]);
+        reveal_with_fuel(encode_utf8, 2);
+        assert(encode_scalar(character as u32).len() == 1);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= count <= trimmed@.len(),
+            character == trimmed@[0],
+            chars.remaining() == trimmed@.skip(count as int),
+            marker_fence_run(trimmed@, character, count as int),
+            encode_utf8(trimmed@.take(count as int)).len() == count,
+            encode_utf8(trimmed@).len() == _bytes,
+        decreases chars.remaining().len()
+    ))]
+    loop {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = chars.remaining(); }
+        let Some(next) = chars.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(count == trimmed@.len());
+                assert(marker_fence_end(trimmed@, character, count));
+                assert(marker_whitespace(before));
+            }
+            return marker_line(fence, character, count, true);
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(next == trimmed@[count as int]);
+            assert(before.drop_first() =~= trimmed@.skip(count as int + 1));
+        }
+        if next != character {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof_decl! { let ghost rest = chars.remaining(); }
+            let blank = next.is_whitespace() && chars.all(
+                #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == scalar.is_whitespace()))]
+                |scalar: char| scalar.is_whitespace(),
+            );
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(seq![next] + rest =~= before);
+                assert(blank == marker_whitespace(before));
+                assert(marker_fence_end(trimmed@, character, count));
+            }
+            return marker_line(fence, character, count, blank);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = trimmed@.take(count as int);
+            assert(prefix.push(character) =~= trimmed@.take(count as int + 1));
+            assert(prefix.push(character) + chars.remaining() =~= trimmed@);
+            vstd::utf8::encode_utf8_push(prefix, character);
+            vstd::utf8::encode_utf8_concat(prefix.push(character), chars.remaining());
+            assert(encode_scalar(character as u32).len() == 1);
+        }
+        count += 1;
+    }
+}
+
 /// Rule — A decoded marker must bind to the requested Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reference_owner_result(actual, requested, result)))]
 pub fn reference_owner(actual: &str, requested: &str) -> bool {

@@ -196,7 +196,7 @@ pub fn file_name(value: &str) -> String {
     }
 }
 
-// formal: core — str::lines and Serde supply decoded v1 markers and DeliverableReference::id serializes and hashes the identity. marker_payload checks exact framing, reference_owner checks the actual Agent, and reference_retention checks first occurrence and the retained cap. | deliverable_reference_rules::marker_payload
+// formal: core — str::lines, str::trim_start and Serde supply the line and codec observations. marker_fence_line checks delimiter runs and blank tails, marker_payload checks framing, and reference_owner and reference_retention check the Agent and first occurrence. | deliverable_reference_rules::marker_fence_line
 pub fn references(
     content: &str,
     agent: &AgentId,
@@ -205,14 +205,7 @@ pub fn references(
     let mut identities = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     for line in content.lines() {
-        let trimmed = line.trim_start();
-        let character = trimmed.chars().next().unwrap_or(' ');
-        let count = trimmed
-            .chars()
-            .take_while(|value| *value == character)
-            .count();
-        let blank_tail = matches!(character, '`' | '~') && trimmed[count..].trim().is_empty();
-        let step = rules::marker_line(fence, character, count, blank_tail);
+        let step = rules::marker_fence_line(fence, line.trim_start());
         fence = step.fence;
         if !step.read_marker {
             continue;

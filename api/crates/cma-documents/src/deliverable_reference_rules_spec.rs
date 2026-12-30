@@ -157,6 +157,30 @@ pub open spec fn marker_line_result(fence: Option<(char,usize)>, character: char
         else if delimiter && fence is None { Some((character,count)) }
         else { fence }
 }
+
+pub open spec fn marker_fence_run(text: Seq<char>, character: char, count: int) -> bool {
+    &&& 1 <= count <= text.len()
+    &&& forall|index: int| 0 <= index < count ==> #[trigger] text[index] == character
+}
+
+pub open spec fn marker_whitespace(text: Seq<char>) -> bool {
+    forall|index: int| 0 <= index < text.len() ==> (#[trigger] text[index]).is_whitespace()
+}
+
+pub open spec fn marker_fence_end(text: Seq<char>, character: char, count: usize) -> bool {
+    marker_fence_run(text, character, count as int)
+        && (count == text.len() || text[count as int] != character)
+}
+
+pub open spec fn marker_fence_line_result(fence: Option<(char, usize)>, text: Seq<char>, result: MarkerLine) -> bool {
+    if text.len() == 0 || (text[0] != '`' && text[0] != '~') {
+        result.fence == fence && result.read_marker == (fence is None)
+    } else {
+        exists|count: usize| #[trigger] marker_fence_end(text, text[0], count)
+            && marker_line_result(fence, text[0], count, marker_whitespace(text.skip(count as int)), result)
+    }
+}
+
 pub open spec fn reference_owner_result(actual: &str, requested: &str, result: bool) -> bool {
     result == (actual@ == requested@)
 }

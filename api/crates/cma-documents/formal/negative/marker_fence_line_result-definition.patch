@@ -1,0 +1,6 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -179,3 +179,2 @@
+         exists|count: usize| #[trigger] marker_fence_end(text, text[0], count)
+-            && marker_line_result(fence, text[0], count, marker_whitespace(text.skip(count as int)), result)
+     }

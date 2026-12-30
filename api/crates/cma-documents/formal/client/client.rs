@@ -2699,6 +2699,18 @@ pub fn check_marker_line() {
     assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in reference_validation_preserves_exact_boundaries
 }
 
+pub fn check_marker_fence_line() {
+    use crate::deliverable_reference_rules::marker_fence_line;
+    let opened = marker_fence_line(None, "~~~json");
+    let too_short = marker_fence_line(Some(('~', 3)), "~~");
+    let nonblank = marker_fence_line(Some(('~', 3)), "~~~ data");
+    let closed = marker_fence_line(Some(('~', 3)), "~~~~ \t");
+    let inline = marker_fence_line(None, "notes");
+    assert(opened.fence == Some(('~', 3)) && !opened.read_marker && too_short.fence == Some(('~', 3))
+        && nonblank.fence == Some(('~', 3)) && !nonblank.read_marker && closed.fence is None
+        && inline.fence is None && inline.read_marker); // checks marker_fence_line_result with check_marker_fence_line in references_preserve_fences_and_owner
+}
+
 pub fn check_reference_owner() {
     use crate::deliverable_reference_rules::reference_owner;
     let accepted = reference_owner("agt_a", "agt_a");
