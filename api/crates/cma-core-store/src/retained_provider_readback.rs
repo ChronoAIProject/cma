@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 
 pub mod rules;
 
-pub use rules::ExpectedProviderPermit;
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
-    revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
-    ExpectedRevivePublication, LossRollbackPath, PermitAction, ProviderPermit, RevivePublication,
-    StoredCounter, UnlaunchedLossRollback,
+    revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
+    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackPath, PermitAction,
+    ProviderPermit, RetainedReviveSource, RevivePublication, StoredCounter, UnlaunchedLossRollback,
 };
+pub use rules::{ExpectedProviderPermit, ProviderClaimVersion, ReviveAllocation};
 
 /// The boot and payload that are authorized to receive one retained reopen.
 /// A renewed lease can repeat this dispatch. A replacement boot cannot.
@@ -261,6 +261,54 @@ pub fn verified_revive_source<'a>(
         .as_deref()
         .filter(|source| provider_image_matches(row, &source.runtime_version))
         .ok_or(SandboxStoreError::RetainedRuntimeUnverified)
+}
+
+/// Check the retained provider source after reading the exact admitted operation.
+// formal: blocked — Read the retained Home evidence and validate the matched source. | BSON and Sandbox aggregate validation | retained_provider_readback::revive_source_requires_exact_retained_provider_authority
+pub fn check_revive_provider_source(
+    sandbox: &Sandbox,
+    row: &Document,
+    requested: &ReviveAllocation<'_>,
+) -> Result<(), SandboxStoreError> {
+    let source = verified_revive_source(sandbox, row)?;
+    let recovery = sandbox
+        .retained_home_recovery()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let native = home
+        .receipt
+        .as_ref()
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .ok_or(SandboxStoreError::Conflict)?;
+    let claim = home
+        .retained_native_claim()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let retained = RetainedReviveSource {
+        allocation_id: sandbox.id.as_str(),
+        runtime_present: sandbox.runtime.is_some(),
+        generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+        binding_generation: source.provision_generation,
+        home_source_generation: recovery.source_generation,
+        claim: ProviderClaimVersion {
+            uid: &claim.uid,
+            resource_version: &claim.resource_version,
+        },
+        controller_uid: &native.sandbox_uid,
+    };
+    if !revive_source_authority_matches(&retained, requested) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    recovery
+        .validate_for(sandbox)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    sandbox
+        .require_unpublished_runtime_quiescence()
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    Ok(())
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.

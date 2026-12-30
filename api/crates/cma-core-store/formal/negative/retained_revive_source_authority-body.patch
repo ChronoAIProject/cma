@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -240,3 +240,3 @@
+             claim.uid == retained.claim.uid
+-                && claim.resource_version == retained.claim.resource_version
++                && claim.resource_version != retained.claim.resource_version
+         }

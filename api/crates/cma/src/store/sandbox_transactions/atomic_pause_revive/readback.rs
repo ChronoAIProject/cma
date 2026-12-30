@@ -3,8 +3,9 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
-    check_revive_publication, decode_revive_dispatch, provider_row_matches, read_provider_row,
-    verified_revive_source,
+    check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
+    provider_row_matches, read_provider_row, verified_revive_source, ProviderClaimVersion,
+    ReviveAllocation,
 };
 use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
@@ -64,44 +65,19 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let source = verified_revive_source(&sandbox, &row)?;
-        let recovery = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let home = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let native = home
-            .receipt
-            .as_ref()
-            .and_then(|receipt| receipt.native_authority.as_ref())
-            .ok_or(SandboxStoreError::Conflict)?;
-        let retained_claim = home
-            .retained_native_claim()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if sandbox.runtime.is_some()
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || Some(recovery.source_generation) != source.provision_generation
-            || recovery.source_generation >= ctx.runtime_generation
-            || allocation_id != sandbox.id.as_str()
-            || claim.as_ref().is_none_or(|claim| {
-                claim.uid != retained_claim.uid
-                    || claim.resource_version != retained_claim.resource_version
-            })
-            || controller
-                .as_ref()
-                .is_some_and(|controller| controller.uid != native.sandbox_uid)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        recovery
-            .validate_for(&sandbox)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        sandbox
-            .require_unpublished_runtime_quiescence()
-            .map_err(|_| SandboxStoreError::Conflict)?;
+        check_revive_provider_source(
+            &sandbox,
+            &row,
+            &ReviveAllocation {
+                allocation_id,
+                generation: ctx.runtime_generation,
+                claim: claim.as_ref().map(|claim| ProviderClaimVersion {
+                    uid: &claim.uid,
+                    resource_version: &claim.resource_version,
+                }),
+                controller_uid: controller.as_ref().map(|controller| controller.uid.as_str()),
+            },
+        )?;
         Ok(Some((sandbox, row)))
     }
 
