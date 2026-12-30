@@ -18,13 +18,18 @@ use mongodb::{ClientSession, Database};
 pub(super) const LINEAGE_FIELDS: [&str; 2] = [CREDENTIAL_ISSUANCE_AUTHORITY, SUPPLEMENT];
 
 /// Parent counter each custody settlement increments as its write fence.
-const PARENT_FENCE: &str = "retirement_custody_fence";
+pub(super) const PARENT_FENCE: &str = "retirement_custody_fence";
 
 pub(super) fn requires_transaction(effect: &Document) -> bool {
     matches!(
         effect.get_str("kind"),
         Ok("credential_revoke" | "home_storage_release")
     )
+}
+
+pub(super) enum CustodySettlement<'a> {
+    Claimed { filter: Document, update: Document },
+    Expired(super::expiry::ExpirySettlement<'a>),
 }
 
 impl OutboxDebtStore {
@@ -43,6 +48,21 @@ impl OutboxDebtStore {
             .and_then(|settlement| settlement.get_str("evidence_id"))
             .map_err(|_| WriterError::Invalid("settlement evidence id"))?
             .to_owned();
+        let readback = doc! {
+            "_id": &claim.debt_key, "status": SETTLED.as_str(),
+            "claim_revision": signed(claim.revision)?, "claim": {"$exists": false},
+            "settlement.evidence_id": evidence,
+        };
+        self.commit_custody(readback, CustodySettlement::Claimed { filter, update })
+            .await
+    }
+
+    // formal: blocked — Run guarded MongoDB commit and exact majority readback. | retirement_expiry_two_workers_commit_custody_once
+    pub(super) async fn commit_custody(
+        &self,
+        readback: Document,
+        settlement: CustodySettlement<'_>,
+    ) -> Result<WriteDisposition, WriterError> {
         let client = self.rows.client();
         let database = client.database(&self.rows.namespace().db);
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -50,13 +70,26 @@ impl OutboxDebtStore {
             let retry = attempt + 1 < TRANSACTION_ATTEMPTS;
             let mut session = client.start_session().await?;
             start_transaction(&mut session).await?;
-            let staged = stage(&self.rows, &mut session, &database, &filter, &update).await;
+            let staged = match &settlement {
+                CustodySettlement::Claimed { filter, update } => {
+                    stage(&self.rows, &mut session, &database, filter, update).await
+                }
+                CustodySettlement::Expired(expiry) => {
+                    self.stage_expiry(&mut session, &database, expiry).await
+                }
+            };
             match staged {
                 Ok(true) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(WriteDisposition::Applied(SETTLED)),
                     CommitOutcome::Retry(_) if retry => continue,
                     CommitOutcome::Unknown(error) => {
-                        return if self.settled_exactly(claim, &evidence).await? {
+                        return if self
+                            .rows
+                            .find_one(readback)
+                            .projection(doc! {"_id": 1})
+                            .await?
+                            .is_some()
+                        {
                             Ok(WriteDisposition::Applied(SETTLED))
                         } else {
                             Err(error.into())
@@ -79,23 +112,6 @@ impl OutboxDebtStore {
             }
         }
         Err(WriterError::Invalid("custody settlement attempts"))
-    }
-
-    async fn settled_exactly(
-        &self,
-        claim: &ClaimToken,
-        evidence: &str,
-    ) -> Result<bool, WriterError> {
-        let settled = self
-            .rows
-            .find_one(doc! {
-                "_id": &claim.debt_key, "status": SETTLED.as_str(),
-                "claim_revision": signed(claim.revision)?, "claim": {"$exists": false},
-                "settlement.evidence_id": evidence,
-            })
-            .projection(doc! {"_id": 1})
-            .await?;
-        Ok(settled.is_some())
     }
 }
 
@@ -175,13 +191,13 @@ async fn stage_credential(
     Ok(())
 }
 
-fn parent_filter(debt: &DebtCandidate) -> Document {
+pub(super) fn parent_filter(debt: &DebtCandidate) -> Document {
     doc! {"_id": &debt.sandbox_id, "owner": debt.owner_id.as_str()}
 }
 
 /// Whether the owning Sandbox's exact retirement seal names this debt. A
 /// parent without a seal never qualifies another lifecycle's credential debt.
-fn sealed(parent: Option<&Document>, debt: &DebtCandidate) -> bool {
+pub(super) fn sealed(parent: Option<&Document>, debt: &DebtCandidate) -> bool {
     parent.is_some_and(|parent| {
         Seal::read_snapshot(parent)
             .is_ok_and(|(_, _, seal)| seal.authorizes_credential_debt(parent, debt))

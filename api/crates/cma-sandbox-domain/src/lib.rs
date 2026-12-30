@@ -14,6 +14,7 @@ pub mod connection_scope;
 mod error;
 mod execution_phase;
 pub mod home_backup;
+pub mod key_expiry;
 pub mod lease;
 pub mod pause;
 pub mod placement;

@@ -562,3 +562,21 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[test]
+fn retirement_key_expiry_boundaries() {
+    use cma_sandbox_domain::key_expiry::key_expired_for_retirement;
+
+    let expiry = Some(100_000);
+    assert!(!key_expired_for_retirement(None, 90_000, 4_000_000));
+    assert!(!key_expired_for_retirement(expiry, 90_000, 99_999));
+    assert!(!key_expired_for_retirement(expiry, 90_000, 3_999_999));
+    assert!(!key_expired_for_retirement(expiry, 4_000_001, 4_000_000));
+    assert!(key_expired_for_retirement(expiry, 90_000, 4_000_000));
+    assert!(key_expired_for_retirement(expiry, 4_000_000, 4_000_000));
+    assert!(!key_expired_for_retirement(
+        Some(i64::MAX - 1),
+        90_000,
+        i64::MAX
+    ));
+}

@@ -144,6 +144,7 @@ pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
 mod home;
 pub mod home_backup;
+pub use cma_sandbox_domain::key_expiry::key_expired_for_retirement;
 mod home_native;
 pub mod task_activity;
 mod task_status;

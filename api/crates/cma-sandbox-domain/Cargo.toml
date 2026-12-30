@@ -26,6 +26,11 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether qualified managed key expiry can close retirement custody from two store clock observations."
+items = ["key_expiry", "key_expiry::key_expired_for_retirement"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when a retained Home Backup is due for expiry and classify validated orphan observations."
 items = [
     "backup_retention",
