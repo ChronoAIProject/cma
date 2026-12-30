@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -79,3 +79,3 @@
+         None => command.is_none() || revision.is_none() || status.is_none(),
+-        Some(fields) => command == Some(fields.command) && revision == Some(fields.revision)
++        Some(fields) => command == Some(fields.command)
+             && (status matches Some(actual) && fields.status@ == actual@)

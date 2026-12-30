@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn park_dependency_increment_result(result: (&str, i64)) -> bool {
+-    result.0@ == "command_reconciliation_fence"@ && result.1 == 1
++    result.0@ == "command_reconciliation_fence"@ && result.1 >= 0
+ }

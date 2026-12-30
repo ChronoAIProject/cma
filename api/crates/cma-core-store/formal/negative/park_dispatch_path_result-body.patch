@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -97,3 +97,3 @@
+ pub fn park_dispatch_path() -> (&'static str, &'static str, &'static str) {
+-    ("record", "work", "dispatch")
++    ("record", "work", "command")
+ }

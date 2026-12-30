@@ -1,5 +1,8 @@
 use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER;
-use cma_core_store::agent_commands::reconciliation_park::unchecked_predecessor_park;
+use cma_core_store::agent_commands::reconciliation_park::{
+    retry_plan::*, unchecked_predecessor_park, write_plan::*,
+};
+use cma_core_store::agent_commands::reconciliation_reason::Reason;
 use mongodb::bson::doc;
 
 #[test]
@@ -191,4 +194,274 @@ fn marker_keeps_exact_bson_revision_and_dispatch() {
         .unwrap()
         .remove("command_revision");
     assert!(!parked(&row));
+}
+
+#[test]
+fn marker_preserves_original_custody() {
+    use mongodb::bson::Bson;
+    let revision = Bson::Int64(12);
+    let sequence = Bson::Int32(4);
+    let retained = Reason::StopResponseSourceSettled;
+    let make = |reason, command, revision, sequence| {
+        park_marker(ParkMarkerInput {
+            id: "park-8",
+            reason,
+            command,
+            agent: Some("agt-current"),
+            revision,
+            fallback_revision: &Bson::Null,
+            sequence,
+            source: "fixture",
+            retained_target_loss: Some(retained),
+        })
+    };
+    let checked = make(
+        Reason::StopResponseTurnChanged,
+        Some("command"),
+        Some(&revision),
+        Some(&sequence),
+    );
+    assert_eq!(
+        (
+            checked.version,
+            checked.id,
+            checked.command,
+            checked.agent,
+            checked.source
+        ),
+        (1_i32, "park-8", "command", Some("agt-current"), "fixture")
+    );
+    assert_eq!(checked.revision, &Bson::Int64(12));
+    assert_eq!(checked.sequence, Some(&Bson::Int32(4)));
+    assert!(checked.checked && checked.parked);
+    assert!(matches!(
+        checked.recheck,
+        Some(Reason::StopResponseTurnChanged)
+    ));
+    let deferred = make(Reason::EvidenceRead, None, None, None);
+    assert_eq!(
+        (deferred.command, deferred.revision, deferred.sequence),
+        ("", &Bson::Null, None)
+    );
+    assert!(!deferred.checked && !deferred.parked);
+    assert!(matches!(
+        deferred.recheck,
+        Some(Reason::StopResponseSourceSettled)
+    ));
+}
+
+#[test]
+fn park_update_uses_server_time_and_one_minute() {
+    let stored = doc! {"reason":"evidence_read", "parked":false};
+    let deferred = park_clock_update(Reason::EvidenceRead, &stored);
+    assert_eq!(
+        deferred.marker,
+        &doc! {"reason":"evidence_read", "parked":false}
+    );
+    assert_eq!(deferred.server_time, "$$NOW");
+    assert_eq!(deferred.retry_minutes, Some(1_i32));
+    assert_eq!(
+        park_clock_update(Reason::InvalidEvidence, &stored).retry_minutes,
+        None
+    );
+}
+
+#[test]
+fn park_snapshot_and_dispatch_keep_exact_storage_inputs() {
+    use mongodb::bson::Bson;
+    let row = doc! {"_id":"command", "revision":8_i64};
+    let dispatch = doc! {"operation_sequence":5_i64};
+    let snapshot = park_exact_snapshot(&row, row.get("_id")).unwrap();
+    assert_eq!(snapshot.row, &doc! {"_id":"command", "revision":8_i64});
+    assert_eq!(snapshot.id, &Bson::String("command".into()));
+    assert!(park_exact_snapshot::<_, Bson>(&row, None).is_none());
+    assert_eq!(park_dispatch_path(), ("record", "work", "dispatch"));
+    let select =
+        park_dispatch_write(row.get("_id"), Some(8_i64), Some("claimed"), &dispatch).unwrap();
+    assert_eq!(
+        (
+            select.command,
+            select.revision,
+            select.status,
+            select.dispatch
+        ),
+        (
+            &Bson::String("command".into()),
+            8_i64,
+            "claimed",
+            &doc! {"operation_sequence":5_i64}
+        )
+    );
+    assert!(park_dispatch_write(row.get("_id"), None, Some("claimed"), &dispatch).is_none());
+}
+
+#[test]
+fn park_exact_filter_keeps_only_the_unchecked_exception() {
+    assert_eq!(park_filter_mode(None), ParkFilterMode::CurrentDispatch);
+    assert_eq!(
+        park_filter_mode(Some(Reason::StopResponseTurnChanged)),
+        ParkFilterMode::ExactRetainedRow
+    );
+    assert!(park_exclude_active(None));
+    assert!(!park_exclude_active(Some(Reason::StopResponseTurnChanged)));
+}
+
+#[test]
+fn park_write_requires_exactly_one_modification() {
+    assert_eq!(
+        park_dependency_increment(),
+        ("command_reconciliation_fence", 1_i64)
+    );
+    assert!(!park_modified_once(0));
+    assert!(park_modified_once(1));
+    assert!(!park_modified_once(2));
+    assert!(!park_modified_once(u64::MAX));
+}
+
+#[test]
+fn permanent_park_fences_agent_then_lane_then_command() {
+    let permanent = park_write_order(Reason::InvalidEvidence, &7, Some(&8), Some(&9));
+    assert!(matches!(
+        permanent,
+        [
+            Some(ParkWrite::FenceAgent(&8)),
+            Some(ParkWrite::FenceLane(&9)),
+            Some(ParkWrite::WriteCommand(&7))
+        ]
+    ));
+    let missing_lane = park_write_order(Reason::StopResponseRuntimeReplaced, &7, Some(&8), None);
+    assert!(matches!(
+        missing_lane,
+        [
+            Some(ParkWrite::FenceAgent(&8)),
+            None,
+            Some(ParkWrite::WriteCommand(&7))
+        ]
+    ));
+    let deferred = park_write_order(Reason::EvidenceRead, &7, Some(&8), Some(&9));
+    assert!(matches!(
+        deferred,
+        [None, None, Some(ParkWrite::WriteCommand(&7))]
+    ));
+}
+
+#[test]
+fn park_evidence_restores_only_after_fencing_the_exact_row() {
+    let record = doc! {"_id":"agent:42", "seq":42_i64, "kind":"snapshot"};
+    let steps = park_evidence_write_order(&record, "agent:42");
+    assert!(matches!(steps, [
+        ParkEvidenceWrite::Fence { row, field: "command_reconciliation_evidence_fence" },
+        ParkEvidenceWrite::Restore { id: "agent:42", field: "command_reconciliation_evidence_fence" },
+    ] if row == &doc! {"_id":"agent:42", "seq":42_i64, "kind":"snapshot"}));
+}
+
+#[test]
+fn park_keeps_the_retained_reason_on_malformed_rows() {
+    assert!(matches!(
+        park_malformed_reason(None),
+        Reason::MalformedEnvelope
+    ));
+    assert!(matches!(
+        park_malformed_reason(Some(Reason::StopResponseRuntimeReplaced)),
+        Reason::InvalidEvidence
+    ));
+    assert!(park_confirmation(None).is_none());
+    let checked = park_confirmation(Some(Reason::StopResponseSourceSettled)).unwrap();
+    assert!(checked.checked);
+    assert!(matches!(
+        checked.retained_reason,
+        Reason::StopResponseSourceSettled
+    ));
+}
+
+#[test]
+fn park_readback_binds_both_ids_and_the_causal_limit() {
+    let result = park_readback("command-1", "park-2");
+    assert_eq!(
+        (result.command, result.park_id, result.seconds),
+        ("command-1", "park-2", 2)
+    );
+}
+
+#[test]
+fn retry_eligibility_and_reporting_preserve_original_dispositions() {
+    assert!(park_retry_eligible(true, false));
+    assert!(!park_retry_eligible(true, true));
+    assert!(!park_retry_eligible(false, false));
+    let receipt = doc! {"park_id":"park-2", "reason":"invalid_evidence", "parked":true};
+    assert!(
+        matches!(park_retry_without_authority(None, Some(&receipt)), ParkRetryRead::Display(r)
+        if r == &doc! {"park_id":"park-2", "reason":"invalid_evidence", "parked":true})
+    );
+    assert!(matches!(
+        park_retry_without_authority::<i32>(None, None),
+        ParkRetryRead::Missing
+    ));
+    assert!(matches!(
+        park_retry_without_authority(Some("token"), Some(&receipt)),
+        ParkRetryRead::Unchanged
+    ));
+    assert!(matches!(
+        park_retry_without_authority::<i32>(Some("token"), None),
+        ParkRetryRead::Unchanged
+    ));
+}
+
+#[test]
+fn retry_binds_the_exact_displayed_command_and_agent() {
+    let evidence = ParkRetryEvidence {
+        marker: "park-2",
+        command: &"command-1",
+        command_revision: 7,
+        dispatch: &Some("dispatch-6"),
+        agent: &"agent-3",
+        agent_revision: 10,
+        runtime_generation: Some(11),
+    };
+    assert_eq!(
+        serde_json::to_string(&park_retry_identity(evidence)).unwrap(),
+        r#"["park-2","command-1",7,"dispatch-6","agent-3",10,11]"#
+    );
+}
+
+#[test]
+fn retry_removes_or_retains_only_after_fencing_the_agent() {
+    assert!(matches!(
+        park_retry_action("token", None, &42, &7, None),
+        ParkRetryAction::ShowToken("token")
+    ));
+    assert!(matches!(
+        park_retry_action("token", Some("stale"), &42, &7, None),
+        ParkRetryAction::Refuse
+    ));
+    assert!(matches!(
+        park_retry_action("token", Some("token"), &42, &7, None),
+        ParkRetryAction::Requeue {
+            effects: [
+                ParkRetryEffect::FenceAgent(&42),
+                ParkRetryEffect::UpdateCommand {
+                    row: &7,
+                    update: ParkRetryUpdate::RemoveMarker
+                },
+            ]
+        }
+    ));
+    assert!(matches!(
+        park_retry_action(
+            "token",
+            Some("token"),
+            &42,
+            &7,
+            Some(Reason::StopResponseTurnChanged)
+        ),
+        ParkRetryAction::Requeue {
+            effects: [
+                ParkRetryEffect::FenceAgent(&42),
+                ParkRetryEffect::UpdateCommand {
+                    row: &7,
+                    update: ParkRetryUpdate::RetainRecheck(Reason::StopResponseTurnChanged)
+                },
+            ]
+        }
+    ));
 }
