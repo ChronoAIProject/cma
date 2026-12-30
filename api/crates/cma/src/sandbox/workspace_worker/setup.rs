@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
@@ -224,6 +225,7 @@ impl WorkspaceWorker {
                         &rfc3339_at(SystemTime::now()),
                     )
                     .await?;
+                Operation::workspace_finished(&workspace, End::RolledBack);
                 return Ok(());
             }
             Err(error) => {
@@ -260,6 +262,7 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
+        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 

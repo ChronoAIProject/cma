@@ -12,6 +12,11 @@ const LOST_CLAIM: StoreError = StoreError::RevisionConflict {
 };
 
 impl LifecycleLease {
+    // formal: core — Project the numeric fence from the verified claim identity. | claim_fence
+    pub(crate) fn diagnostic_fence(&self) -> Option<u64> {
+        super::super::creation_outcomes::publication::claim_fence(&self.token)
+    }
+
     pub(in crate::store) fn filter(&self) -> Document {
         live_claim(&self.id, &self.token)
     }

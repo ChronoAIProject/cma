@@ -1,0 +1,11 @@
+function	kind	status	decision	reason	category	link
+sandbox::lifecycle_diagnostics::rules::age_ms	deciding	statement	Clamp past clock readings to zero and otherwise return full elapsed milliseconds.		verus	elapsed_rule
+sandbox::lifecycle_diagnostics::rules::qualifies	deciding	statement	Accept attempt five or a strictly greater than fifteen-minute age.		verus	qualifies_rule
+sandbox::lifecycle_diagnostics::rules::claim_due	deciding	statement	Allow another claim at sixty elapsed seconds.		verus	claim_due_rule
+sandbox::lifecycle_diagnostics::rules::agent_phase	deciding	statement	Map only known durable Agent phases to their exact labels.		verus	agent_phase_rule
+sandbox::lifecycle_diagnostics::rules::agent_step	deciding	statement	Map only known Agent event statuses to their exact step labels.		verus	agent_step_rule
+sandbox::lifecycle_diagnostics::rules::is_agent_id	deciding	statement	Recognize exactly 32 lowercase hexadecimal bytes.		verus	agent_id_rule
+sandbox::lifecycle_diagnostics::rules::previous_agent_error	deciding	statement	Prefer the fixed typed error label and suppress any legacy error text.		verus	previous_error_rule
+sandbox::lifecycle_diagnostics::rules::lease_admission_ms	deciding	statement	Recover the numbered admission timestamp from its deadline and budget with saturation.		verus	lease_admission_rule
+sandbox::lifecycle_diagnostics::rules::attempt_number	deciding	statement	Convert a zero-based retry count to a saturated one-based attempt number.		verus	attempt_number_rule
+sandbox::lifecycle_diagnostics::rules::dispatch_end	deciding	statement	Map published and rolled-back results to their exact terminal outcomes and exclude pending work.		verus	dispatch_end_rule

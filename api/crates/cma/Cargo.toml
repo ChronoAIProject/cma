@@ -9,6 +9,9 @@ publish = false
 qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hooks"]
 real-model-suggestion-samples = []
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [dependencies]
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
