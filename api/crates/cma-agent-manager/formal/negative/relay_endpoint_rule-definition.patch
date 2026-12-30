@@ -1,0 +1,5 @@
+--- a/src/provider_relay_decision_spec.rs
++++ b/src/provider_relay_decision_spec.rs
+@@ -28 +28 @@
+-    valid == (source@ == canonical@ && source@ != upstream@
++    valid ==> (source@ == canonical@ && source@ != upstream@

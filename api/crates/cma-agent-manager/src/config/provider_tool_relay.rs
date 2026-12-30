@@ -2,6 +2,7 @@
 
 use super::config_validation::endpoint_parts;
 use crate::process_endpoint_decision::https_endpoint_valid;
+use crate::provider_relay_decision::{relay_bindings_valid, relay_endpoints_valid};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +24,7 @@ impl ProviderToolRelay {
     }
 }
 
+// formal: blocked — Decode the binding list and parse URL components before applying the proved route policy, then sort and deduplicate. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     public_origin: &str,
@@ -41,19 +43,13 @@ pub fn parse(
     )?;
     let from = url::Url::parse(&config.from_endpoint).map_err(|_| invalid())?;
     if !https_endpoint_valid(&endpoint_parts(&from))
-        || from.as_str() != config.from_endpoint
-        || config.upstream != format!("{}/event-gateway/mcp", origin.trim_end_matches('/'))
-        || config.from_endpoint == config.upstream
-        || config.bindings.is_empty()
-        || config.bindings.len() > 32
-        || config.bindings.iter().any(|id| {
-            id.strip_prefix("bnd_").is_none_or(|suffix| {
-                suffix.len() != 32
-                    || !suffix
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
-        })
+        || !relay_endpoints_valid(
+            &config.from_endpoint,
+            from.as_str(),
+            &config.upstream,
+            origin.trim_end_matches('/').as_bytes(),
+        )
+        || !relay_bindings_valid(&config.bindings)
     {
         return Err(invalid());
     }

@@ -1,0 +1,5 @@
+--- a/src/provider_relay_decision.rs
++++ b/src/provider_relay_decision.rs
+@@ -75 +75 @@
+-    if source != canonical || source == upstream {
++    if source == canonical || source == upstream {
