@@ -1,5 +1,3 @@
-use vstd::string::StringSliceAdditionalSpecFns;
-
 verus! {
 
 pub open spec fn binding_preparation_header(bytes: Seq<u8>) -> bool {

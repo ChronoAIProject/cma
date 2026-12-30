@@ -35,7 +35,7 @@ impl BindingGenerationGuard {
         let mut index = 6;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant self.generation == generation,
-                bytes@ == self.operation_id.as_str().spec_bytes(),
+                bytes@ == vstd::utf8::encode_utf8(self.operation_id@),
                 binding_preparation_header(bytes@),
                 6 <= index <= bytes.len(),
                 forall|i: int| 6 <= i < index ==> binding_preparation_digit(#[trigger] bytes@[i]),

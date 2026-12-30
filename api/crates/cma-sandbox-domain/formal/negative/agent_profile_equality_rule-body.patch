@@ -1,9 +1,7 @@
 --- a/src/profiles/agent.rs
 +++ b/src/profiles/agent.rs
-@@ -130,5 +130,5 @@
-     while index < left.skills.len() {
-         if !same_skill_reference(&left.skills[index], &right.skills[index]) {
--            return false;
-+            return true;
-         }
-         index += 1;
+@@ -135,3 +135,3 @@
+     }
+-    true
++    false
+ }
