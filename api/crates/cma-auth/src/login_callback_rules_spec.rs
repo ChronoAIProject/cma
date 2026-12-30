@@ -79,7 +79,7 @@ pub open spec fn login_callback_silent_rule(
 }
 
 pub open spec fn login_callback_silent_state_rule(state: Seq<u8>, result: bool) -> bool {
-    result == state.starts_with(seq![b's', b'.'])
+    result == (state.len() >= 2 && state[0] == b's' && state[1] == b'.')
 }
 
 pub open spec fn login_callback_target_rule(target: Option<&str>, result: &str) -> bool {
