@@ -1,5 +1,5 @@
 --- a/src/attempt.rs
 +++ b/src/attempt.rs
-@@ -18,1 +18,1 @@
--    if fencing_rollback {
-+    if !fencing_rollback {
+@@ -19,1 +19,1 @@
+-        EffectOpening::WaitForCleanup
++        EffectOpening::SampleBudget

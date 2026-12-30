@@ -115,7 +115,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
-    // formal: blocked — Tokio timeout and the async SandboxAdapter and WorkspaceLifecycleStore ports have no Verus contracts. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
+    // formal: blocked — The async store and runtime ports apply prepare_initialization and the typed initialization_publication plan. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::c2_workspace_initialize_reply_loss
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -133,33 +133,32 @@ impl WorkspaceWorker {
             originating_fence,
             now,
         };
-        let (parent, request, reply, observation) =
-            match prepare_initialization(&attempt, lease.phase).await? {
-                InitializationAttempt::WaitForCleanup => {
-                    return self
-                        .handle_failure(
-                            workspace,
-                            WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
-                            now,
-                        )
-                        .await;
-                }
-                InitializationAttempt::FenceExpired => {
-                    return self
-                        .fence_initialization_rollback(workspace, &lease, now)
-                        .await;
-                }
-                InitializationAttempt::Prepared => return Ok(()),
-                InitializationAttempt::TargetRefused(error) => {
-                    return self.handle_failure(workspace, error, now).await;
-                }
-                InitializationAttempt::Dispatched(dispatched) => (
-                    dispatched.parent,
-                    dispatched.request,
-                    dispatched.reply,
-                    dispatched.observation,
-                ),
-            };
+        let InitializationDispatch {
+            parent,
+            request,
+            reply,
+            observation,
+        } = match prepare_initialization(&attempt, lease.phase).await? {
+            InitializationAttempt::WaitForCleanup => {
+                return self
+                    .handle_failure(
+                        workspace,
+                        WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
+                        now,
+                    )
+                    .await;
+            }
+            InitializationAttempt::FenceExpired => {
+                return self
+                    .fence_initialization_rollback(workspace, &lease, now)
+                    .await;
+            }
+            InitializationAttempt::Prepared => return Ok(()),
+            InitializationAttempt::TargetRefused(error) => {
+                return self.handle_failure(workspace, error, now).await;
+            }
+            InitializationAttempt::Dispatched(dispatched) => dispatched,
+        };
         let outcome = initialization_outcome(
             workspace.id.as_str(),
             &workspace.name,
