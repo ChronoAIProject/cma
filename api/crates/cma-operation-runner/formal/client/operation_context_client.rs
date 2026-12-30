@@ -1,8 +1,10 @@
 verus! {
 
 pub fn check_context_resource_id(context: &OperationContext)
-    requires context.resource is Workspace,
-        context.resource->Workspace_0@ == "workspace"@,
+    requires match &context.resource {
+        OperationResource::Workspace(id) => id@ == "workspace"@,
+        _ => false,
+    },
 {
     let id = context.resource_id();
     assert(id@ == "workspace"@); // checks resource_identifier with check_context_resource_id in fenced_timeout::operation_context_preserves_identity_custody_and_target_encoding
