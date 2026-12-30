@@ -28,13 +28,7 @@ pub(super) fn record_task_preview(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentTurnUsage {
-    pub turn_sequence: u64,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-}
+pub use super::agent_read_records::AgentTurnUsage;
 
 /// A cumulative checkpoint survives runtime replacement and context compaction.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

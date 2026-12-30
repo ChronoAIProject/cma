@@ -4,7 +4,7 @@ use crate::ids::AgentId;
 
 use super::AgentLogEntry;
 
-pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
+pub use super::agent_read_records::{AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES};
 
 /// Live message fragments for one runtime generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,12 +42,6 @@ impl AgentMessageAssembly {
     pub fn published_text(&self) -> Option<&str> {
         self.text_published.then_some(&self.content)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentUpdateOutcome {
-    pub appended: Vec<AgentLogEntry>,
-    pub turn_closed: bool,
 }
 
 impl super::agent_io::AdmittedAgentCommand {

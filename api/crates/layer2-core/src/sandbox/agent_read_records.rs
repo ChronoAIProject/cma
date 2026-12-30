@@ -1,0 +1,104 @@
+use cma_types::{AgentId, SandboxId, WorkspaceId};
+use serde::{Deserialize, Serialize};
+
+use super::{AgentLogEntry, AgentStatus, TypedFailure};
+
+pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentListQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_id: Option<SandboxId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<WorkspaceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<AgentStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentTurnOutcome {
+    Active,
+    Completed { at: String },
+    Failed { at: String, failure: TypedFailure },
+    Interrupted { at: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTranscriptMessage {
+    pub sequence: u64,
+    pub role: AgentTranscriptRole,
+    pub content: String,
+    pub appended_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTranscriptRole {
+    Owner,
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentTurnUsage {
+    pub turn_sequence: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_turn: Option<super::AgentTurnUsage>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub context_used: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxResourceReading {
+    pub uptime_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_usage_usec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millis_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_used: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes_peak: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stall_permille: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling_hits: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allocation_failures: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kills: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentResourceReading {
+    pub agent_id: AgentId,
+    pub sandbox_id: SandboxId,
+    pub reading: SandboxResourceReading,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AgentUpdateOutcome {
+    pub appended: Vec<AgentLogEntry>,
+    pub turn_closed: bool,
+}
