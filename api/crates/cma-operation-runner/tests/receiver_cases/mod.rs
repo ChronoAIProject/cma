@@ -5,32 +5,128 @@ use cma_operation_runner::receiver::{
     idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
     image_update_grant_generation_matches, image_update_home_eligible, image_update_receiver_plan,
     image_update_replacement_generation, matches_revive_replacement,
-    original_receiver_launch_is_absent, provider_permit_replay, provider_replay_read,
+    original_receiver_launch_is_absent, provider_entry, provider_permit_replay,
+    provider_replay_read, provider_startup_window_ms, provider_startup_window_required,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
     receiver_grant_plan, receiver_native_claim_matches, receiver_operation_expiry,
-    receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms,
-    receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
-    receiver_runtime_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
-    renewed_receiver_matches, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    revive_dispatch_read, revive_receiver_read, takeover_read, worker_claim_matches,
-    worker_lease_acquisition, worker_receiver_authorizes, worker_unbound_create_authorizes,
-    CachedReceiver, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
-    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
-    PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
-    ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
-    ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch,
-    ReceiverRollbackPlan, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
-    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority,
-    WorkerReclaim, RETRIES_PER_PASS,
+    receiver_operation_renews, receiver_placement_renewal, receiver_readback_plan,
+    receiver_remaining_ms, receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch,
+    receiver_rollback_plan, receiver_runtime_binding, receiver_scope_identity_matches,
+    receiver_send_action, renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
+    takeover_read, worker_claim_matches, worker_lease_acquisition, worker_receiver_authorizes,
+    worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
+    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
+    ImageUpdateReceiverPlan, PresentReceiver, ProviderEntry, ProviderPermit, ProviderReplayRead,
+    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
+    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
+    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
+    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan,
+    ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction,
+    ReceiverSendObservation, RetainedReceiver, RetirementTimerAction, ReviveFrom,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition,
+    WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn provider_window_only_reads_the_clock_for_a_fresh_runtime_transition() {
+    for (kind, replayed, read) in [
+        (MajorOpKind::ReviveSandbox, false, true),
+        (MajorOpKind::UpdateSandboxImage, false, true),
+        (MajorOpKind::ReviveSandbox, true, false),
+        (MajorOpKind::PauseSandbox, false, false),
+    ] {
+        assert_eq!(provider_startup_window_required(kind, replayed), read);
+    }
+}
+
+#[test]
+fn provider_window_keeps_the_signed_clock_boundaries() {
+    use OpExecPhase::{Executing, FencingRollback};
+    assert_eq!(provider_startup_window_ms(Executing, 30, 20, 19), 1);
+    assert_eq!(provider_startup_window_ms(Executing, 20, 30, 20), 0);
+    assert_eq!(provider_startup_window_ms(Executing, 30, 20, 21), 0);
+    assert_eq!(provider_startup_window_ms(FencingRollback, 30, 20, 21), 9);
+    assert_eq!(
+        provider_startup_window_ms(Executing, i64::MAX, i64::MAX, i64::MIN),
+        i64::MAX as u64
+    );
+}
+
+#[test]
+fn provider_entry_keeps_the_first_qualified_source() {
+    assert_eq!(
+        provider_entry(Some((11, "proof")), true, Some(12), true),
+        ProviderEntry::CheckStopped(11, "proof"),
+    );
+    assert_eq!(
+        provider_entry::<_, ()>(None, true, Some(12), true),
+        ProviderEntry::CheckUnpublished(12),
+    );
+    assert_eq!(
+        provider_entry::<u64, ()>(None, true, None, true),
+        ProviderEntry::Refuse
+    );
+    assert_eq!(
+        provider_entry::<u64, ()>(None, false, None, true),
+        ProviderEntry::ReadReplayPlacement,
+    );
+    assert_eq!(
+        provider_entry::<u64, ()>(None, false, None, false),
+        ProviderEntry::ChallengeReceiver,
+    );
+}
+
+#[test]
+fn renewal_placement_preserves_the_usable_deadline_at_the_threshold() {
+    use ReceiverPlacementRenewal::{Keep, Missing, Refresh};
+
+    assert_eq!(receiver_placement_renewal(None::<(u64, u128)>, 10), Missing);
+    assert_eq!(receiver_placement_renewal(Some((21, 9)), 10), Refresh);
+    assert_eq!(receiver_placement_renewal(Some((21, 10)), 10), Keep(21));
+    assert_eq!(receiver_placement_renewal(Some((25, 11)), 10), Keep(25));
+    assert_eq!(receiver_placement_renewal(Some((27, 0)), 0), Keep(27));
+}
+
+#[test]
+fn receiver_send_requires_each_observation_in_order() {
+    use ReceiverSendAction::{Dispatch, ReadLease, ReadPlacement, Refuse};
+
+    for (observation, expected) in [
+        (
+            ReceiverSendObservation::Handle {
+                pinned: "pin",
+                requested: "other",
+            },
+            Refuse,
+        ),
+        (
+            ReceiverSendObservation::Handle {
+                pinned: "pin",
+                requested: "pin",
+            },
+            ReadPlacement,
+        ),
+        (
+            ReceiverSendObservation::Placement { assigned: false },
+            Refuse,
+        ),
+        (
+            ReceiverSendObservation::Placement { assigned: true },
+            ReadLease,
+        ),
+        (ReceiverSendObservation::Lease { live: false }, Refuse),
+        (ReceiverSendObservation::Lease { live: true }, Dispatch),
+    ] {
+        assert_eq!(receiver_send_action(observation), expected);
+    }
+}
 
 #[test]
 fn deadline_rollback_precedes_prepared_predecessor_issuance() {

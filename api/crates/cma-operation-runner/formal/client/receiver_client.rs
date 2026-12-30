@@ -1,4 +1,7 @@
 use cma_operation_runner::receiver::{
+    provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
+    receiver_placement_renewal, ReceiverPlacementRenewal,
+    receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
     receiver_rollback_plan, ReceiverRollbackPlan,
     receiver_grant_plan, ReceiverGrantWindow, ReceiverGrantStep, ReceiverGrantPlan, ReceiverGrantRefresh,
     worker_claim_matches, worker_lease_acquisition, ReceiverClaim, ReceiverClaimPurpose, WorkerLeaseAcquisition, WorkerReclaim,
@@ -18,6 +21,84 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_provider_startup_clock(kind: MajorOpKind, replayed: bool) {
+    let replay = provider_startup_window_required(MajorOpKind::ReviveSandbox, true);
+    assert(!replay); // checks provider_startup_clock_result with check_provider_startup_clock in receiver_cases::provider_window_only_reads_the_clock_for_a_fresh_runtime_transition
+    let fresh = provider_startup_window_required(MajorOpKind::UpdateSandboxImage, false);
+    assert(fresh);
+    let read = provider_startup_window_required(kind, replayed);
+    assert(read == (!replayed && (kind is ReviveSandbox || kind is UpdateSandboxImage)));
+}
+
+pub fn check_provider_startup_duration(phase: OpExecPhase, lease: i64, deadline: i64, now: i64) {
+    let expired = provider_startup_window_ms(OpExecPhase::Executing, 30, 20, 20);
+    assert(expired == 0);
+    let rollback = provider_startup_window_ms(OpExecPhase::FencingRollback, 30, 20, 20);
+    assert(rollback == 10);
+    let capped = provider_startup_window_ms(OpExecPhase::Executing, i64::MAX, i64::MAX, i64::MIN);
+    assert(capped as int == i64::MAX); // checks provider_startup_duration_result with check_provider_startup_duration in receiver_cases::provider_window_keeps_the_signed_clock_boundaries
+    let remaining = provider_startup_window_ms(phase, lease, deadline, now);
+    assert(remaining == 0 <==> lease <= now || (phase is Executing && deadline <= now));
+    assert(remaining > 0 ==> now as int + remaining <= lease);
+    assert(remaining > 0 && phase is Executing ==> now as int + remaining <= deadline);
+    assert(remaining as int <= i64::MAX);
+    assert(remaining > 0 && (remaining as int) < i64::MAX ==> now as int + remaining == lease
+        || (phase is Executing && now as int + remaining == deadline));
+}
+
+pub fn check_provider_entry(stopped: Option<(u64, u32)>, unpublished: bool, window: Option<u64>, replayed: bool) {
+    let refused = provider_entry::<u64, u32>(None, true, None, true);
+    assert(refused is Refuse); // checks provider_entry_result with check_provider_entry in receiver_cases::provider_entry_keeps_the_first_qualified_source
+    let pinned = provider_entry(Some((11u64, 7u32)), true, Some(12), true);
+    assert(pinned == ProviderEntry::CheckStopped(11u64, 7u32));
+    let action = provider_entry(stopped, unpublished, window, replayed);
+    assert(match action {
+        ProviderEntry::CheckStopped(until, proof) => stopped == Some((until, proof)),
+        _ => stopped is None,
+    });
+    assert(action is Refuse <==> stopped is None && unpublished && window is None);
+    assert(action is ReadReplayPlacement <==> stopped is None && !unpublished && replayed);
+    assert(action is ChallengeReceiver <==> stopped is None && !unpublished && !replayed);
+    assert(match action {
+        ProviderEntry::CheckUnpublished(until) => stopped is None && unpublished && window == Some(until),
+        _ => !(stopped is None && unpublished && window is Some),
+    });
+}
+
+pub fn check_receiver_placement_renewal(placement: Option<(u64, u128)>, minimum: u128) {
+    let exact = receiver_placement_renewal(Some((21u64, 10u128)), 10);
+    assert(exact == ReceiverPlacementRenewal::Keep(21u64)); // checks receiver_placement_renewal_result with check_receiver_placement_renewal in receiver_cases::renewal_placement_preserves_the_usable_deadline_at_the_threshold
+    let short = receiver_placement_renewal(Some((21u64, 9u128)), 10);
+    assert(short is Refresh);
+    let missing = receiver_placement_renewal::<u64>(None, 10);
+    assert(missing is Missing);
+    let decided = receiver_placement_renewal(placement, minimum);
+    match placement {
+        None => assert(decided is Missing),
+        Some((deadline, remaining)) => {
+            assert(decided is Refresh <==> remaining < minimum);
+            assert(decided == ReceiverPlacementRenewal::Keep(deadline) <==> remaining >= minimum);
+        }
+    }
+}
+
+pub fn check_receiver_send_action(pinned: &str, requested: &str, assigned: bool, live: bool) {
+    proof { reveal_strlit("pin"); reveal_strlit("other"); }
+    let different = receiver_send_action(ReceiverSendObservation::Handle { pinned: "pin", requested: "other" });
+    assert(different is Refuse); // checks receiver_send_action_result with check_receiver_send_action in receiver_cases::receiver_send_requires_each_observation_in_order
+    let exact = receiver_send_action(ReceiverSendObservation::Handle { pinned: "pin", requested: "pin" });
+    assert(exact is ReadPlacement);
+    let dispatched = receiver_send_action(ReceiverSendObservation::Lease { live: true });
+    assert(dispatched is Dispatch);
+
+    let handle_step = receiver_send_action(ReceiverSendObservation::Handle { pinned, requested });
+    assert(handle_step == if pinned@ == requested@ { ReceiverSendAction::ReadPlacement } else { ReceiverSendAction::Refuse });
+    let placement_step = receiver_send_action(ReceiverSendObservation::Placement { assigned });
+    assert(placement_step == if assigned { ReceiverSendAction::ReadLease } else { ReceiverSendAction::Refuse });
+    let lease_step = receiver_send_action(ReceiverSendObservation::Lease { live });
+    assert(lease_step == if live { ReceiverSendAction::Dispatch } else { ReceiverSendAction::Refuse });
+}
 
 pub fn check_worker_receiver_rollback(taken: &ActiveOpLease, lease: &ActiveOpLease, now: Option<i64>)
     requires lease_facts(taken).7 is Executing, lease_facts(taken).1 is ClaimPreparedSandbox,

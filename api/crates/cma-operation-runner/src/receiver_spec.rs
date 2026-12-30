@@ -2,6 +2,36 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn provider_startup_clock_result(kind: MajorOpKind, replayed: bool, read: bool) -> bool {
+    &&& (read ==> !replayed)
+    &&& (!replayed ==> (read <==> kind is ReviveSandbox || kind is UpdateSandboxImage))
+}
+
+pub open spec fn provider_startup_duration_result(phase: OpExecPhase, lease: i64,
+    deadline: i64, now: i64, remaining: u64) -> bool {
+    let signed_limit = i64::MAX as int;
+    let lease_window = lease as int - now as int;
+    let deadline_window = deadline as int - now as int;
+    let within_lease = if lease_window > signed_limit { signed_limit } else { lease_window };
+    let within_budget = if phase is Executing && deadline_window < within_lease {
+        deadline_window
+    } else {
+        within_lease
+    };
+    remaining as int == if within_budget > 0 { within_budget } else { 0int }
+}
+
+pub open spec fn provider_entry_result<T, P>(stopped: Option<(T, P)>, unpublished: bool,
+    provider_until: Option<T>, replayed: bool, plan: ProviderEntry<T, P>) -> bool {
+    match plan {
+        ProviderEntry::CheckStopped(until, proof) => stopped == Some((until, proof)),
+        ProviderEntry::CheckUnpublished(until) => stopped is None && unpublished && provider_until == Some(until),
+        ProviderEntry::Refuse => stopped is None && unpublished && provider_until is None,
+        ProviderEntry::ReadReplayPlacement => stopped is None && !unpublished && replayed,
+        ProviderEntry::ChallengeReceiver => stopped is None && !unpublished && !replayed,
+    }
+}
+
 pub open spec fn receiver_renewal_result<T, E>(observed: Result<Option<T>, E>, retried: bool,
     plan: ReceiverRenewal<T, E>) -> bool {
     match plan {
@@ -18,6 +48,16 @@ pub open spec fn receiver_renewal_progress_result(previous: i64, refreshed: i64,
         && (retry ==> refreshed > previous || placement_extended)
 }
 
+pub open spec fn receiver_placement_renewal_result<T>(placement: Option<(T, u128)>,
+    minimum: u128, result: ReceiverPlacementRenewal<T>) -> bool {
+    match result {
+        ReceiverPlacementRenewal::Missing => placement is None,
+        ReceiverPlacementRenewal::Refresh => placement is Some && placement->Some_0.1 < minimum,
+        ReceiverPlacementRenewal::Keep(until) =>
+            placement is Some && placement->Some_0.0 == until && placement->Some_0.1 >= minimum,
+    }
+}
+
 pub open spec fn receiver_scope_identity_result(parent: &str, member: &str, observed_parent: &str,
     observed_member: &str, matched: bool) -> bool {
     matched <==> (parent@, member@) == (observed_parent@, observed_member@)
@@ -26,6 +66,20 @@ pub open spec fn receiver_scope_identity_result(parent: &str, member: &str, obse
 pub open spec fn receiver_epoch_binding_result(scope_epoch: u64, observed_epoch: u64, read: bool) -> bool {
     (read ==> observed_epoch < scope_epoch || scope_epoch < observed_epoch)
         && (!read ==> observed_epoch == scope_epoch)
+}
+
+pub open spec fn receiver_send_action_result(observed: ReceiverSendObservation<'_>,
+    action: ReceiverSendAction) -> bool {
+    let handle_exact = match observed {
+        ReceiverSendObservation::Handle { pinned, requested } => pinned@ == requested@,
+        _ => false,
+    };
+    let has_placement = observed == ReceiverSendObservation::Placement { assigned: true };
+    let has_live_lease = observed == ReceiverSendObservation::Lease { live: true };
+    &&& (action is ReadPlacement <==> handle_exact)
+    &&& (action is ReadLease <==> has_placement)
+    &&& (action is Dispatch <==> has_live_lease)
+    &&& (action is Refuse <==> !(handle_exact || has_placement || has_live_lease))
 }
 
 pub open spec fn worker_claim_scope_result(pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>,

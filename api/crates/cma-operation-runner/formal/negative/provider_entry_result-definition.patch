@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -29,3 +29,3 @@
+         ProviderEntry::Refuse => stopped is None && unpublished && provider_until is None,
+-        ProviderEntry::ReadReplayPlacement => stopped is None && !unpublished && replayed,
++        ProviderEntry::ReadReplayPlacement => stopped is None && (!unpublished || provider_until is None) && replayed,
+         ProviderEntry::ChallengeReceiver => stopped is None && !unpublished && !replayed,

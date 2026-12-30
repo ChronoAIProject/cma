@@ -39,6 +39,75 @@ pub fn provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) -> ProviderRe
     }
 }
 
+/// Rule — A fresh Revive or image update uses the current server clock.
+/// Existing provider replay and other operations require no startup window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_startup_clock_result(kind, replayed, result)))]
+pub fn provider_startup_window_required(kind: MajorOpKind, replayed: bool) -> bool {
+    !replayed
+        && matches!(
+            kind,
+            MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
+        )
+}
+
+/// Rule — Use the lease and executing deadline to bound provider startup.
+/// Keep the remaining signed millisecond interval, including zero at expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_startup_duration_result(phase, lease_until_ms, deadline_at_ms, now_ms, result)))]
+pub fn provider_startup_window_ms(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    now_ms: i64,
+) -> u64 {
+    let until_ms = match phase {
+        OpExecPhase::Executing if deadline_at_ms < lease_until_ms => deadline_at_ms,
+        OpExecPhase::Executing => lease_until_ms,
+        OpExecPhase::FencingRollback => lease_until_ms,
+    };
+    let remaining = until_ms as i128 - now_ms as i128;
+    if remaining <= 0 {
+        0
+    } else if remaining >= i64::MAX as i128 {
+        i64::MAX as u64
+    } else {
+        remaining as u64
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderEntry<T, P> {
+    CheckStopped(T, P),
+    CheckUnpublished(T),
+    Refuse,
+    ReadReplayPlacement,
+    ChallengeReceiver,
+}
+
+/// Rule — An observed stopped source takes precedence over any other entry.
+/// Otherwise a fresh unpublished target needs its window, replay reads current
+/// placement, and ordinary runtime effects require receiver confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_entry_result(stopped, unpublished, provider_until, replayed, result)))]
+pub fn provider_entry<T, P>(
+    stopped: Option<(T, P)>,
+    unpublished: bool,
+    provider_until: Option<T>,
+    replayed: bool,
+) -> ProviderEntry<T, P> {
+    if let Some((until, proof)) = stopped {
+        ProviderEntry::CheckStopped(until, proof)
+    } else if unpublished {
+        match provider_until {
+            Some(until) => ProviderEntry::CheckUnpublished(until),
+            None => ProviderEntry::Refuse,
+        }
+    } else if replayed {
+        ProviderEntry::ReadReplayPlacement
+    } else {
+        ProviderEntry::ChallengeReceiver
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderPermit<P> {
@@ -720,6 +789,36 @@ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) ->
     scope_epoch != observed_epoch
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverSendObservation<'a> {
+    Handle { pinned: &'a str, requested: &'a str },
+    Placement { assigned: bool },
+    Lease { live: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverSendAction {
+    Refuse,
+    ReadPlacement,
+    ReadLease,
+    Dispatch,
+}
+
+/// Rule — A receiver send checks the exact handle, current placement and then
+/// the live lease. Dispatch is permitted only after the last observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_send_action_result(observed, result)))]
+pub fn receiver_send_action(observed: ReceiverSendObservation<'_>) -> ReceiverSendAction {
+    match observed {
+        ReceiverSendObservation::Handle { pinned, requested } if pinned == requested => {
+            ReceiverSendAction::ReadPlacement
+        }
+        ReceiverSendObservation::Placement { assigned: true } => ReceiverSendAction::ReadLease,
+        ReceiverSendObservation::Lease { live: true } => ReceiverSendAction::Dispatch,
+        _ => ReceiverSendAction::Refuse,
+    }
+}
+
 /// The retained context fields used before reading current receiver custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -956,6 +1055,30 @@ pub fn receiver_renewal_plan<T, E>(
         Ok(None) if !retried => ReceiverRenewal::Refresh,
         Ok(None) => ReceiverRenewal::Missing,
         Err(error) => ReceiverRenewal::Unavailable(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverPlacementRenewal<T> {
+    Missing,
+    Keep(T),
+    Refresh,
+}
+
+/// Rule — A missing placement cannot renew. A short placement asks for a
+/// refresh. A placement meeting the minimum carries its exact deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_placement_renewal_result(placement, min_remaining_ns, result)))]
+pub fn receiver_placement_renewal<T>(
+    placement: Option<(T, u128)>,
+    min_remaining_ns: u128,
+) -> ReceiverPlacementRenewal<T> {
+    match placement {
+        Some((_, remaining_ns)) if remaining_ns < min_remaining_ns => {
+            ReceiverPlacementRenewal::Refresh
+        }
+        Some((until, _)) => ReceiverPlacementRenewal::Keep(until),
+        None => ReceiverPlacementRenewal::Missing,
     }
 }
 

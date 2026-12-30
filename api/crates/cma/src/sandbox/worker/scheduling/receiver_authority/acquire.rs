@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    receiver_grant_plan, receiver_rollback_plan, worker_lease_acquisition, ReceiverGrantPlan,
-    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
-    WorkerLeaseAcquisition, WorkerReclaim,
+    provider_entry, provider_startup_window_ms, provider_startup_window_required,
+    receiver_grant_plan, receiver_rollback_plan, worker_lease_acquisition, ProviderEntry,
+    ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+    ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -169,7 +170,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
-    // formal: core — Sample the operation and placement windows and execute the selected refresh before confirming custody. | receiver::receiver_grant_plan
+    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -248,30 +249,26 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .store
                 .admits_unpublished_image_update_provider(claim)
                 .await?;
-        let provider_until = if provider_replay.is_none()
-            && matches!(
-                claim.lease.op_kind,
-                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-            ) {
-            let (current_ms, sampled) =
-                resolve_server_clock(&self.store, status, &mut clock).await?;
-            let until_ms = match claim.lease.phase {
-                OpExecPhase::Executing => {
-                    claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms)
+        let provider_until =
+            if provider_startup_window_required(claim.lease.op_kind, provider_replay.is_some()) {
+                let (current_ms, sampled) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let remaining = provider_startup_window_ms(
+                    claim.lease.phase,
+                    claim.lease.lease_until_ms,
+                    claim.lease.deadline_at_ms,
+                    current_ms,
+                );
+                let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
+                    return Ok(None);
+                };
+                if !placement_accepts(routing, candidate) || Instant::now() >= until {
+                    return Ok(None);
                 }
-                OpExecPhase::FencingRollback => claim.lease.lease_until_ms,
+                Some(until)
+            } else {
+                None
             };
-            let remaining = u64::try_from(until_ms.saturating_sub(current_ms)).unwrap_or_default();
-            let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
-                return Ok(None);
-            };
-            if !placement_accepts(routing, candidate) || Instant::now() >= until {
-                return Ok(None);
-            }
-            Some(until)
-        } else {
-            None
-        };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
             let current = || placement_accepts(routing, candidate) && Instant::now() < until;
             match self.effects.prove_stopped_source(claim, &current).await {
@@ -293,24 +290,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         } else {
             None
         };
-        let (enter_before, stopped, entry_witness, initial_receiver) = match stopped {
-            Some((valid_until, predecessor)) if Instant::now() < valid_until => {
+        let provider = provider_entry(
+            stopped,
+            unpublished,
+            provider_until,
+            provider_replay.is_some(),
+        );
+        let (enter_before, stopped, entry_witness, initial_receiver) = match provider {
+            ProviderEntry::CheckStopped(valid_until, predecessor) => {
+                if Instant::now() >= valid_until {
+                    return Ok(None);
+                }
                 (valid_until, Some(predecessor), None, None)
             }
-            Some(_) => return Ok(None),
-            None if unpublished => {
-                let Some(until) = provider_until.filter(|until| Instant::now() < *until) else {
+            ProviderEntry::CheckUnpublished(until) => {
+                if Instant::now() >= until {
                     return Ok(None);
-                };
+                }
                 (until, None, None, None)
             }
-            None if provider_replay.is_some() => {
+            ProviderEntry::Refuse => return Ok(None),
+            ProviderEntry::ReadReplayPlacement => {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
                 (view.valid_until(), None, None, None)
             }
-            None => {
+            ProviderEntry::ChallengeReceiver => {
                 // Immediately before receiver challenge, verify the minimum of
                 // operation expiry, placement validity, and hard deadline. Refresh
                 // whichever renewable authority limits the 1,000 ms receiver check

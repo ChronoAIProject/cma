@@ -4,10 +4,11 @@ use std::task::Poll;
 
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
-    worker_claim_matches, worker_receiver_authorizes, worker_unbound_create_authorizes,
-    ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose, ReceiverIdentity,
-    ReceiverRenewal, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
+    receiver_scope_identity_matches, receiver_send_action, renewed_receiver_deadline,
+    renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
+    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose,
+    ReceiverIdentity, ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation,
+    RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -446,6 +447,7 @@ fn receiver_acknowledgement(receiver: &ConfirmedSandboxReceiver) -> ReceiverAckn
     }
 }
 
+// formal: core — Read each effectful observation only when the previous step permits it. | receiver::receiver_send_action
 async fn send_while_authorized<F, R, Fut>(
     receiver: &ConfirmedSandboxReceiver,
     handle: &RuntimeHandle,
@@ -459,7 +461,16 @@ where
     R: FnMut(Instant) -> Fut,
     Fut: Future<Output = Option<Instant>>,
 {
-    if receiver.handle != *handle || !accepts_placement() || Instant::now() >= receiver.valid_until
+    if receiver_send_action(ReceiverSendObservation::Handle {
+        pinned: receiver.handle.as_str(),
+        requested: handle.as_str(),
+    }) != ReceiverSendAction::ReadPlacement
+        || receiver_send_action(ReceiverSendObservation::Placement {
+            assigned: accepts_placement(),
+        }) != ReceiverSendAction::ReadLease
+        || receiver_send_action(ReceiverSendObservation::Lease {
+            live: Instant::now() < receiver.valid_until,
+        }) != ReceiverSendAction::Dispatch
     {
         return None;
     }

@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -101,2 +101,3 @@
+             Some(until) => ProviderEntry::CheckUnpublished(until),
++            None if replayed => ProviderEntry::ReadReplayPlacement,
+             None => ProviderEntry::Refuse,
