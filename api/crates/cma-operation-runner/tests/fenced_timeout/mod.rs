@@ -285,3 +285,149 @@ fn quiescence_binds_target_and_requires_finality() {
     assert!(!rollback_target_is_quiescent(retained(RollbackResource::Sandbox, pause, false, true)));
     assert!(!rollback_target_is_quiescent(retained(RollbackResource::Sandbox, pause, true, false)));
 }
+
+#[test]
+fn operation_context_preserves_identity_custody_and_target_encoding() {
+    use cma_operation_runner::receiver::{ReceiverQuiescence, ReceiverResource};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_types::{operation_keys::DeterministicKeyTree, SandboxId};
+    use serde_json::{json, to_value};
+
+    let allocation = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(),
+        claim: Some(ProviderObjectVersion {
+            uid: "claim-uid".into(),
+            resource_version: "claim-version".into(),
+        }),
+        controller: None,
+    };
+    let agent_slot = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "slot".into(),
+        authority_fence: 13,
+    };
+    let retained = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
+    };
+    for (target, encoded, action) in [
+        (
+            &allocation,
+            json!({"kind":"allocation","allocation_id":"allocation","claim":{"uid":"claim-uid","resource_version":"claim-version"},"controller":null}),
+            "rollback.fence_allocation",
+        ),
+        (
+            &agent_slot,
+            json!({"kind":"agent_slot","runtime_id":"runtime","boot_id":"boot","slot":"slot","authority_fence":13}),
+            "rollback.fence_agent_slot",
+        ),
+        (
+            &retained,
+            json!({"kind":"retained_runtime","runtime_id":"runtime","boot_id":"boot","home_identity":"home"}),
+            "rollback.fence_runtime_transition",
+        ),
+    ] {
+        assert_eq!(to_value(target).unwrap(), encoded);
+        assert_eq!(
+            serde_json::from_value::<QuiescenceTarget>(encoded).unwrap(),
+            *target
+        );
+        assert_eq!(target.rollback_action(), action);
+    }
+    assert_eq!(
+        serde_json::from_value::<QuiescenceTarget>(json!({
+            "kind": "allocation", "allocation_id": "missing-optional-fields"
+        }))
+        .unwrap(),
+        QuiescenceTarget::Allocation {
+            allocation_id: "missing-optional-fields".into(),
+            claim: None,
+            controller: None,
+        }
+    );
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "create".into(),
+        MajorOpKind::ProvisionSandbox,
+        "old".into(),
+        100,
+    )
+    .unwrap();
+    let context = OperationContext {
+        sandbox_id: SandboxId("sandbox".into()),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: 3,
+        runtime_generation: 5,
+        attempt: 7,
+        quiescence_target: allocation,
+    };
+    assert_eq!(context.resource_id(), "sandbox");
+    assert_eq!(context.rollback_resource(), RollbackResource::Sandbox);
+    let receiver = context.receiver_claim();
+    assert_eq!(
+        (
+            receiver.sandbox,
+            receiver.epoch,
+            receiver.generation,
+            receiver.attempt
+        ),
+        ("sandbox", 3, 5, 7)
+    );
+    assert!(matches!(receiver.resource, ReceiverResource::Sandbox));
+    assert!(matches!(
+        receiver.target,
+        ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim-uid", "claim-version")),
+            controller: None
+        }
+    ));
+    assert_eq!(receiver.lease, &context.lease);
+    let renewed = OperationContext {
+        lease: context.lease.renew(101).unwrap(),
+        ..context.clone()
+    };
+    assert!(renewed.renews_receiver_operation(&context));
+    assert!(!context.renews_receiver_operation(&renewed));
+    let moved = OperationContext {
+        quiescence_target: retained,
+        ..renewed.clone()
+    };
+    assert!(!moved.renews_receiver_operation(&context));
+
+    let successor = OperationContext {
+        lease: context.lease.take_over("new".into(), 102).unwrap(),
+        ..context.clone()
+    };
+    let allocated = DeterministicKeyTree::new("sandbox", "create", 1);
+    assert_eq!(successor.lease.op_fence, 2);
+    assert_eq!(successor.lease.originating_fence(), 1);
+    assert_eq!(
+        successor.keys().pool_claim_lease_key(),
+        allocated.pool_claim_lease_key()
+    );
+    assert_eq!(
+        successor.quiescence_key(),
+        allocated.supervisor_operation_key("rollback.fence_allocation")
+    );
+    assert!(!successor.renews_receiver_operation(&context));
+
+    let child = OperationContext {
+        resource: OperationResource::Workspace("same-child-id".into()),
+        quiescence_target: agent_slot,
+        ..context
+    };
+    assert_eq!(child.resource_id(), "same-child-id");
+    assert_eq!(child.rollback_resource(), RollbackResource::Workspace);
+    let agent = OperationContext {
+        resource: OperationResource::Agent("same-child-id".into()),
+        ..child.clone()
+    };
+    assert_eq!(agent.resource_id(), "same-child-id");
+    assert_eq!(agent.rollback_resource(), RollbackResource::Agent);
+    assert!(!agent.renews_receiver_operation(&child));
+}

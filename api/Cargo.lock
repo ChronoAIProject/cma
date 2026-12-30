@@ -915,6 +915,9 @@ dependencies = [
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
