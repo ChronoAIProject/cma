@@ -2,6 +2,8 @@
 mod command_authorization_audit;
 #[path = "boundary/command_control_resources.rs"]
 mod command_control_resources;
+#[path = "boundary/command_guild_turn.rs"]
+mod command_guild_turn;
 #[path = "boundary/command_interrupt_pickup.rs"]
 mod command_interrupt_pickup;
 #[path = "boundary/command_lane.rs"]
@@ -56,6 +58,8 @@ mod queued_input_edit;
 mod queued_interrupt_promotion;
 #[path = "boundary/reservation_snapshot_witnesses.rs"]
 mod reservation_snapshot_witnesses;
+#[path = "boundary/restart_acceptance_receipt.rs"]
+mod restart_acceptance_receipt;
 #[path = "boundary/retirement_command_settlement.rs"]
 mod retirement_command_settlement;
 #[path = "boundary/segment_indexed_turn.rs"]

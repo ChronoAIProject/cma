@@ -1,5 +1,6 @@
 mod command_authorization_audit_client;
 mod command_control_resources_client;
+mod command_guild_turn_client;
 mod command_interrupt_pickup_client;
 mod command_lane_client;
 mod command_reconcile_heads_client;
@@ -27,6 +28,7 @@ mod queued_cancellation_fence_client;
 mod queued_input_edit_client;
 mod queued_interrupt_promotion_client;
 mod reservation_snapshot_witnesses_client;
+mod restart_acceptance_receipt_client;
 mod retirement_command_settlement_client;
 mod segment_indexed_turn_client;
 mod segment_output_page_client;
