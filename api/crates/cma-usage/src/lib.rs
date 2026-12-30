@@ -21,6 +21,7 @@ pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod completeness_contract;
+pub mod completeness_delivery;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod sandbox_metrics;

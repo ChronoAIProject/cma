@@ -109,7 +109,7 @@ impl CaptureStore {
         stream: &str,
         destination: &str,
     ) -> Result<Option<DeliveryAttempt>, SandboxStoreError> {
-        if self.bind_producer(destination).await? {
+        if self.bind_producer(destination).await? || self.completeness_stream_held(stream).await? {
             return Ok(None);
         }
         let pending = self

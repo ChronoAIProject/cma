@@ -1,0 +1,7 @@
+--- a/src/completeness_delivery.rs
++++ b/src/completeness_delivery.rs
+@@ -102,3 +102,3 @@
+         StatementDelivery::Invalid => StatementDisposition::HoldStatement,
+-        StatementDelivery::Conflict => StatementDisposition::HoldStream,
++        StatementDelivery::Conflict => StatementDisposition::HoldStatement,
+     }

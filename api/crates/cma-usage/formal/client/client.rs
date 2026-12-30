@@ -1,3 +1,4 @@
+mod completeness_delivery;
 mod aggregate_rules;
 mod quantize;
 mod projection;
