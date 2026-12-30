@@ -222,7 +222,7 @@ impl ProviderHostedControlTransport {
     async fn take_reusable_receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
     ) -> crate::Result<Option<AcquiredLease>> {
         if !authority.is_current() {

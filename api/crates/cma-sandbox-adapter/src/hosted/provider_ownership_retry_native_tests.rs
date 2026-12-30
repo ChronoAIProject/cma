@@ -1,6 +1,6 @@
 use super::*;
 use crate::owner_protocol::{
-    OwnershipEvidence, ReceiverCleanup, ReceiverRevocation, TransportOwner,
+    OwnershipEvidence, ReceiverCleanup, ReceiverRevocation, TransportAuthority, TransportOwner,
 };
 
 struct ObservedAuthority {
@@ -17,6 +17,10 @@ impl ObservedAuthority {
 }
 #[async_trait::async_trait]
 impl TransportAuthority for ObservedAuthority {
+    type Error = crate::AdapterError;
+    type Receiver = dyn ReceiverRevocation;
+    type Deadline = tokio::time::Instant;
+
     fn retry_evidence(&self) -> Option<Arc<OwnershipEvidence>> {
         Some(self.evidence.clone())
     }

@@ -7,6 +7,7 @@ pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 pub mod agent_sandbox {
     pub mod model;
     pub mod pool {
+        pub mod claim;
         pub mod home_origin;
     }
 }

@@ -4,7 +4,7 @@ use super::*;
 use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
-    OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, TransportAuthority,
+    OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, BoundAuthority, WithProviderError,
     TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -26,7 +26,7 @@ pub(super) struct ReceiverLease {
     cache_key: (String, String),
     renewal: tokio::task::JoinHandle<()>,
     _renewal_guard: Option<cache::OwnershipRenewalGuard>,
-    authority: Arc<dyn TransportAuthority>,
+    authority: Arc<BoundAuthority>,
     owner: TransportOwner,
     endpoint: RuntimeEndpoint,
     state: std::sync::Weak<Mutex<TransportState>>,
@@ -56,7 +56,7 @@ impl ReceiverLease {
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         agent: &str,
     ) -> crate::Result<()> {
         if !self.matches(transport, endpoint, authority, agent)? {
@@ -89,7 +89,7 @@ impl ReceiverLease {
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         agent: &str,
     ) -> crate::Result<bool> {
         // A matching token from a different authority cannot borrow this lease.
@@ -239,7 +239,7 @@ impl ProviderHostedControlTransport {
     async fn negotiate_and_revoke_on_failure(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
         identity: &str,
         first_deadline: tokio::time::Instant,
@@ -455,7 +455,7 @@ impl ProviderHostedControlTransport {
 }
 
 async fn check_owner(
-    authority: &Arc<dyn TransportAuthority>,
+    authority: &Arc<BoundAuthority>,
     owner: &TransportOwner,
     phase: Phase,
 ) -> crate::Result<()> {
@@ -498,7 +498,7 @@ struct ReceiverFence {
     state: std::sync::Weak<Mutex<TransportState>>,
     endpoint: RuntimeEndpoint,
     owner: TransportOwner,
-    authority: std::sync::Weak<dyn TransportAuthority>,
+    authority: std::sync::Weak<BoundAuthority>,
 }
 
 #[path = "provider_ownership_attempt.rs"]

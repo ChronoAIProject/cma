@@ -17,9 +17,9 @@ impl OwnershipReceiver {
         &self.runtime_id
     }
 
-    pub(crate) fn from_native(
-        handle: &crate::RuntimeHandle,
-        binding: &crate::agent_sandbox::PodBinding,
+    pub fn from_native(
+        handle: &cma_runtime_wire::runtime::RuntimeHandle,
+        binding: &crate::agent_sandbox::model_pod_binding::PodBinding,
     ) -> Option<Self> {
         let receiver = Self {
             runtime_id: handle.as_str().into(),
@@ -83,7 +83,7 @@ struct State {
 pub struct OwnershipEvidence(Mutex<State>);
 
 impl OwnershipEvidence {
-    pub(crate) fn negotiation(&self) -> Negotiation<'_> {
+    pub fn negotiation(&self) -> Negotiation<'_> {
         let mut state = self.0.lock().unwrap();
         // Overlap can outlive a failure snapshot. Conservatively exclude the
         // whole attempt before either negotiation can send a confirmation.
@@ -108,7 +108,7 @@ impl OwnershipEvidence {
         Some(first)
     }
 
-    pub(crate) fn confirmation(&self, receiver: Option<&OwnershipReceiver>, succeeded: bool) {
+    pub fn confirmation(&self, receiver: Option<&OwnershipReceiver>, succeeded: bool) {
         let mut state = self.0.lock().unwrap();
         let Some(receiver) = receiver.filter(|receiver| receiver.valid()) else {
             state.uncertain = true;
@@ -127,7 +127,7 @@ impl OwnershipEvidence {
         self.record(owner, None, failure, false);
     }
 
-    pub(crate) fn record(
+    pub fn record(
         &self,
         owner: TransportOwner,
         receiver: Option<OwnershipReceiver>,
@@ -155,7 +155,7 @@ impl OwnershipEvidence {
     }
 }
 
-pub(crate) struct Negotiation<'a> {
+pub struct Negotiation<'a> {
     evidence: &'a OwnershipEvidence,
 }
 
@@ -166,5 +166,5 @@ impl Drop for Negotiation<'_> {
 }
 
 #[cfg(test)]
-#[path = "provider_ownership_evidence_tests.rs"]
+#[path = "tests.rs"]
 mod tests;

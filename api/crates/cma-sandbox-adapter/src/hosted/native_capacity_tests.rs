@@ -715,6 +715,10 @@ async fn permit_starvation_distinguishes_pre_send_capacity_refusal_from_ambiguou
     }
     #[async_trait::async_trait]
     impl TransportAuthority for ConfirmBarrierAuthority {
+        type Error = crate::AdapterError;
+        type Receiver = dyn ReceiverRevocation;
+        type Deadline = tokio::time::Instant;
+
         fn owner(&self) -> TransportOwner {
             self.inner.owner()
         }

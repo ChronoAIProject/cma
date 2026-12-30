@@ -5,26 +5,16 @@
 //! from one release while its record, pool or update target names another.
 //! Work admitted earlier keeps the target it recorded.
 
-/// One consistent view of both lanes' released default images.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReleasedRuntime {
-    /// Advances whenever either lane's released image changes.
-    pub revision: u64,
-    /// The pinned agent-lane image (`repository@sha256:…`).
-    pub agent: String,
-    /// The pinned machine-lane image, when this deployment provides one.
-    pub machine: Option<String>,
-    /// Independent revisions for transactional admission against either lane.
-    /// Static deployment pins have no durable release revision.
-    pub lane_revisions: Option<ReleasedLaneRevisions>,
+pub use cma_sandbox_contract::released_runtime::{ReleasedLaneRevisions, ReleasedRuntime, StaleReleasedRuntime};
+
+pub trait ReleasedRuntimeImage {
+    fn image(&self, uri: &str) -> Option<crate::RuntimeImage>;
 }
 
-pub use cma_sandbox_contract::released_runtime::{ReleasedLaneRevisions, StaleReleasedRuntime};
-
-impl ReleasedRuntime {
+impl ReleasedRuntimeImage for ReleasedRuntime {
     /// The deployment-owned image for `uri` when it is one of this release's
     /// lanes, labelled with the runtime contract this build supports.
-    pub fn image(&self, uri: &str) -> Option<crate::RuntimeImage> {
+    fn image(&self, uri: &str) -> Option<crate::RuntimeImage> {
         (uri == self.agent || self.machine.as_deref() == Some(uri))
             .then(|| released_image(uri.to_owned()))
     }

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::{process, workspace, InMemoryHostedBackend, MemoryAgent, MutationScope};
-use crate::owner_protocol::{current_authority, TransportAuthority};
+use crate::owner_protocol::{current_authority, BoundAuthority};
 use crate::wire::v4::{
     InitializeWorkspaceFailureEvidence, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
     OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -292,7 +292,7 @@ impl InMemoryHostedBackend {
         &self,
         prompt: InMemoryPromptAcceptance,
         attachment: &Arc<()>,
-        authority: Option<&dyn TransportAuthority>,
+        authority: Option<&BoundAuthority>,
     ) -> crate::Result<()> {
         let revoked =
             || AdapterError::PromptNotWritten("in-memory prompt owner was revoked".into());
