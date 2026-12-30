@@ -734,6 +734,8 @@ include!("fenced_timeout_client.rs");
 include!("operation_context_client.rs");
 include!("revive_stop_client.rs");
 include!("fenced_driver_client.rs");
+#[path = "image_recovery_client.rs"]
+mod image_recovery_client;
 #[path = "pause_client.rs"]
 mod pause_client;
 #[path = "revive_client.rs"]

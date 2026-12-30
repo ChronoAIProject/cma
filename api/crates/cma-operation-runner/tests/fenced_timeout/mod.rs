@@ -3,6 +3,7 @@ use cma_operation_runner::fenced_timeout::*;
 mod control_retry;
 mod delete_agent;
 mod driver;
+mod image_recovery;
 mod image_update;
 mod prepared_create;
 mod provision_sandbox;
