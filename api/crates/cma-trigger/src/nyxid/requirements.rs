@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cma_types::ServiceId;
-use futures_util::StreamExt as _;
+use futures_util::{future::BoxFuture, StreamExt as _};
 use layer2_core::trigger_domain::{ServiceRequirement, ServiceRequirementState};
 use tokio::time::{timeout_at, Instant};
 
@@ -33,7 +33,7 @@ impl NyxidTransport<'_> {
         }
         // The listing, parallel detail and readiness checks, and their bodies
         // all share the remaining time.
-        timeout_at(deadline, async {
+        timeout_at(deadline, async move {
             let rows = self.user_services(credential, Some(deadline)).await?;
             let route_ids = if services.iter().any(|service| {
                 let (state, _) = observed_requirement(service, &rows);
@@ -78,8 +78,11 @@ impl NyxidTransport<'_> {
                     }
                 })
                 .collect::<Vec<_>>();
-            let verified = futures_util::stream::iter(checks)
-                .map(|(index, probe)| async move {
+            let mut probes: Vec<
+                BoxFuture<'_, Result<(usize, ServiceRequirementState), ServiceConnectionError>>,
+            > = Vec::with_capacity(checks.len());
+            for (index, probe) in checks {
+                probes.push(Box::pin(async move {
                     let state = self
                         .credential_requirement(
                             credential,
@@ -90,7 +93,9 @@ impl NyxidTransport<'_> {
                         )
                         .await?;
                     Ok::<_, ServiceConnectionError>((index, state))
-                })
+                }));
+            }
+            let verified = futures_util::stream::iter(probes)
                 .buffer_unordered(4)
                 .collect::<Vec<_>>()
                 .await;

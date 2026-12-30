@@ -49,7 +49,7 @@ impl NyxIdFundingProvider {
         path: &[&str],
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, FundingError> {
-        let credential = self.tokens.token().await?;
+        let credential = self.tokens.token().await.map_err(funding_token_error)?;
         let mut url = self.config.base_url.clone();
         url.path_segments_mut()
             .map_err(|_| FundingError::Invalid("producer URL is invalid".into()))?
@@ -87,7 +87,12 @@ impl NyxIdFundingProvider {
             .await
             .map_err(transport_error)?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            if let Some(token) = self.tokens.rejected(&credential).await? {
+            if let Some(token) = self
+                .tokens
+                .rejected(&credential)
+                .await
+                .map_err(funding_token_error)?
+            {
                 drop(response);
                 response = retry
                     .bearer_auth(token.bearer())
@@ -281,11 +286,9 @@ impl FundingProvider for NyxIdFundingProvider {
 #[cfg(test)]
 mod token_tests;
 
-impl From<ProducerTokenError> for FundingError {
-    fn from(error: ProducerTokenError) -> Self {
-        match error {
-            ProducerTokenError::Retryable(detail) => Self::Retryable(detail),
-            ProducerTokenError::Invalid(detail) => Self::Invalid(detail),
-        }
+fn funding_token_error(error: ProducerTokenError) -> FundingError {
+    match error {
+        ProducerTokenError::Retryable(detail) => FundingError::Retryable(detail),
+        ProducerTokenError::Invalid(detail) => FundingError::Invalid(detail),
     }
 }
