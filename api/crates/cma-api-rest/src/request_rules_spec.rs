@@ -405,6 +405,32 @@ pub open spec fn ticket_payload_rule<S, A, C>(
     &&& (result.is_some() ==> result == Some((subject, authorization, claim)))
 }
 
+pub open spec fn ticket_remaining_live_rule(remaining_ns: Option<u128>, live: bool) -> bool {
+    live <==> remaining_ns.is_some() && remaining_ns.unwrap() > 0
+}
+
+pub open spec fn taken_attachment_ticket_rule<S, A, C, E>(
+    taken: &Result<Option<TakenAttachmentTicket<S, A, C>>, E>,
+    requested: &str,
+    result: &Result<Option<(S, A, C)>, E>,
+) -> bool {
+    match result {
+        Err(error) => match taken { Err(original) => *error == *original, _ => false },
+        Ok(None) => match taken {
+            Ok(None) => true,
+            Ok(Some(ticket)) => ticket.resource@ != requested@
+                || ticket.remaining_ns.is_none() || ticket.remaining_ns.unwrap() == 0,
+            Err(_) => false,
+        },
+        Ok(Some(payload)) => match taken {
+            Ok(Some(ticket)) => ticket.resource@ == requested@
+                && ticket.remaining_ns.is_some() && ticket.remaining_ns.unwrap() > 0
+                && *payload == ticket.payload,
+            _ => false,
+        },
+    }
+}
+
 pub open spec fn entry_intent_rule(deliberate: bool, always_review: bool, result: bool) -> bool {
     (!result <==> !deliberate || always_review)
 }
