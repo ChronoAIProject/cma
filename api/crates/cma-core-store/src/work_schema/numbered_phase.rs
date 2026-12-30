@@ -7,7 +7,10 @@ use mongodb::bson::{doc, Bson, Document};
 use serde::Serialize;
 
 pub mod rules;
-use rules::{plan, PhaseAttempt, PhaseFilterFacts, PhaseFilterRefusal, PhaseOwnerEpoch};
+use rules::{
+    integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseBsonTypes, PhaseFilterFacts,
+    PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
+};
 
 /// The retained operation fields used by the BSON predicate.
 pub struct SandboxPhaseContext<'a, Q> {
@@ -20,12 +23,22 @@ pub struct SandboxPhaseContext<'a, Q> {
     pub quiescence_target: &'a Q,
 }
 
-// formal: no decision — Encode the fixed signed BSON type guard for the supplied field.
+// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags.
 pub fn exact_integer(field: &str) -> Document {
-    doc! { "$in": [{ "$type": field }, ["int", "long"]] }
+    render_type_guard(integer_type_guard(field))
 }
 
-// formal: core — Bind the exact Sandbox phase, mirrored scalar fields and server-time lease. | BSON Document | Render the validated plan and serialize the original phase and target through the driver. | work_schema::numbered_phase::rules::numbered_phase_filter_plan
+// formal: no decision — Encode the supplied BSON type expression and its declared operand shape.
+fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
+    let field_type = doc! { (guard.type_operator): guard.field };
+    let accepted = match guard.accepted {
+        PhaseBsonTypes::One(tag) => Bson::String(tag.to_owned()),
+        PhaseBsonTypes::Any(tags) => Bson::Array(tags.iter().map(|tag| Bson::from(*tag)).collect()),
+    };
+    doc! { (guard.comparison): [field_type, accepted] }
+}
+
+// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions.
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,
@@ -52,19 +65,13 @@ pub fn sandbox_phase_filter<Q: Serialize>(
         };
         SandboxStoreError::Corrupt(format!("{field} exceeds the BSON integer range"))
     })?;
-    let (epoch, epoch_guard) = match plan.owner_epoch {
-        PhaseOwnerEpoch::Pending => (
-            Bson::Null,
-            doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] },
-        ),
-        PhaseOwnerEpoch::Exact(epoch) => (Bson::Int64(epoch), exact_integer("$owner_epoch")),
+    let epoch = match plan.owner_epoch {
+        PhaseOwnerEpoch::Pending => Bson::Null,
+        PhaseOwnerEpoch::Exact(epoch) => Bson::Int64(epoch),
     };
-    let (attempt, attempt_types): (Document, &[&str]) = match plan.attempt {
-        PhaseAttempt::LegacyZero => (
-            doc! { "$in": [0_i64, null] },
-            &["int", "long", "missing", "null"],
-        ),
-        PhaseAttempt::Exact(value) => (doc! { "$eq": value }, &["int", "long"]),
+    let attempt = match plan.attempt {
+        PhaseAttempt::LegacyZero => doc! { "$in": [0_i64, null] },
+        PhaseAttempt::Exact(value) => doc! { "$eq": value },
     };
     let invalid =
         |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
@@ -83,37 +90,13 @@ pub fn sandbox_phase_filter<Q: Serialize>(
         "op_quiescence_target": mongodb::bson::serialize_to_bson(ctx.quiescence_target).map_err(invalid)?,
         "op_attempt": attempt,
     };
-    let mut scalar_guards = vec![
-        doc! { "$eq": [{ "$type": "$op_lease" }, "object"] },
-        doc! { "$eq": [{ "$type": "$op_quiescence_target" }, "object"] },
-        doc! { "$in": [{ "$type": "$op_attempt" }, attempt_types] },
-    ];
-    scalar_guards.extend(
-        [
-            "$status",
-            "$op_lease.op_id",
-            "$op_lease.op_kind",
-            "$op_lease.owner_member",
-            "$op_lease.phase",
-        ]
-        .map(|field| doc! { "$eq": [{ "$type": field }, "string"] }),
-    );
-    scalar_guards.extend(
-        [
-            "$shard_id",
-            "$op_lease.op_fence",
-            "$op_lease.deadline_at_ms",
-            "$op_lease.lease_until_ms",
-            "$runtime_generation",
-        ]
-        .map(exact_integer),
-    );
-    scalar_guards.push(epoch_guard);
-    if plan.require_lease {
-        scalar_guards.push(doc! {
-            "$gt": ["$op_lease.lease_until_ms", { "$toLong": "$$NOW" }]
+    let guards = scalar_guards(&plan);
+    let mut terms: Vec<_> = guards.fields.into_iter().map(render_type_guard).collect();
+    if let Some(live) = guards.live {
+        terms.push(doc! {
+            (live.comparison): [live.deadline, { (live.milliseconds): live.server_now }]
         });
     }
-    filter.insert("$expr", doc! { "$and": scalar_guards });
+    filter.insert(guards.expression, doc! { (guards.conjunction): terms });
     Ok(filter)
 }

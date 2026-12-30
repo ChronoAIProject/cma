@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules_spec.rs
++++ b/src/work_schema/numbered_phase/rules_spec.rs
+@@ -61,3 +61,3 @@
+         &&& guard.accepted matches PhaseBsonTypes::Any(tags)
+-        &&& tags@ == seq!["int", "long"]
++        &&& tags@.len() == 2
+     }

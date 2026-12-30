@@ -31,4 +31,65 @@ verus! {
             }
         }
     }
+
+    pub open spec fn phase_bson_types_equal(left: PhaseBsonTypes, right: PhaseBsonTypes) -> bool {
+        match (left, right) {
+            (PhaseBsonTypes::One(a), PhaseBsonTypes::One(b)) => a@ == b@,
+            (PhaseBsonTypes::Any(a), PhaseBsonTypes::Any(b)) => a@ == b@,
+            _ => false,
+        }
+    }
+
+    pub open spec fn numbered_phase_type_guard_rule(
+        field: &str, accepted: &PhaseBsonTypes, guard: &PhaseTypeGuard<'_>,
+    ) -> bool {
+        &&& guard.field@ == field@ && guard.type_operator@ == "$type"@
+        &&& phase_bson_types_equal(guard.accepted, *accepted)
+        &&& (accepted is One ==> guard.comparison@ == "$eq"@)
+        &&& (accepted is Any ==> guard.comparison@ == "$in"@)
+    }
+
+    pub open spec fn exact_phase_guard(
+        guard: &PhaseTypeGuard<'_>, field: &str, accepted: PhaseBsonTypes,
+    ) -> bool {
+        numbered_phase_type_guard_rule(field, &accepted, guard)
+    }
+
+    pub open spec fn numbered_phase_integer_guard_rule(field: &str, guard: &PhaseTypeGuard<'_>) -> bool {
+        &&& guard.field@ == field@
+        &&& guard.type_operator@ == "$type"@ && guard.comparison@ == "$in"@
+        &&& guard.accepted matches PhaseBsonTypes::Any(tags)
+        &&& tags@ == seq!["int", "long"]
+    }
+
+    pub open spec fn numbered_phase_scalar_guards_rule(
+        plan: &PhaseFilterPlan, result: &PhaseScalarGuards,
+    ) -> bool {
+        let guards = result.fields@;
+        &&& result.expression@ == "$expr"@ && result.conjunction@ == "$and"@
+        &&& exact_phase_guard(&guards[0], "$op_lease", PhaseBsonTypes::One("object"))
+        &&& exact_phase_guard(&guards[1], "$op_quiescence_target", PhaseBsonTypes::One("object"))
+        &&& guards[2].field@ == "$op_attempt"@ && guards[2].comparison@ == "$in"@ && guards[2].type_operator@ == "$type"@
+        &&& (guards[2].accepted matches PhaseBsonTypes::Any(tags) &&
+            tags@ == (if plan.attempt is LegacyZero { seq!["int", "long", "missing", "null"] } else { seq!["int", "long"] }))
+        &&& exact_phase_guard(&guards[3], "$status", PhaseBsonTypes::One("string"))
+        &&& exact_phase_guard(&guards[4], "$op_lease.op_id", PhaseBsonTypes::One("string"))
+        &&& exact_phase_guard(&guards[5], "$op_lease.op_kind", PhaseBsonTypes::One("string"))
+        &&& exact_phase_guard(&guards[6], "$op_lease.owner_member", PhaseBsonTypes::One("string"))
+        &&& exact_phase_guard(&guards[7], "$op_lease.phase", PhaseBsonTypes::One("string"))
+        &&& numbered_phase_integer_guard_rule("$shard_id", &guards[8])
+        &&& numbered_phase_integer_guard_rule("$op_lease.op_fence", &guards[9])
+        &&& numbered_phase_integer_guard_rule("$op_lease.deadline_at_ms", &guards[10])
+        &&& numbered_phase_integer_guard_rule("$op_lease.lease_until_ms", &guards[11])
+        &&& numbered_phase_integer_guard_rule("$runtime_generation", &guards[12])
+        &&& guards[13].field@ == "$owner_epoch"@ && guards[13].comparison@ == "$in"@ && guards[13].type_operator@ == "$type"@
+        &&& (guards[13].accepted matches PhaseBsonTypes::Any(tags) &&
+            tags@ == (if plan.owner_epoch is Pending { seq!["missing", "null"] } else { seq!["int", "long"] }))
+        &&& (match &result.live {
+            Some(live) => plan.require_lease && live.comparison@ == "$gt"@
+                && live.deadline@ == "$op_lease.lease_until_ms"@
+                && live.milliseconds@ == "$toLong"@ && live.server_now@ == "$$NOW"@,
+            None => !plan.require_lease,
+        })
+    }
 }

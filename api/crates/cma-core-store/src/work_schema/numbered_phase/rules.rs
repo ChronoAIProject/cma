@@ -87,3 +87,113 @@ pub fn plan(facts: PhaseFilterFacts) -> Result<PhaseFilterPlan, PhaseFilterRefus
         require_lease: facts.require_lease,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PhaseBsonTypes {
+    One(&'static str),
+    Any(&'static [&'static str]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PhaseTypeGuard<'a> {
+    pub field: &'a str,
+    pub type_operator: &'static str,
+    pub comparison: &'static str,
+    pub accepted: PhaseBsonTypes,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PhaseLiveGuard {
+    pub comparison: &'static str,
+    pub deadline: &'static str,
+    pub milliseconds: &'static str,
+    pub server_now: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PhaseScalarGuards {
+    pub expression: &'static str,
+    pub conjunction: &'static str,
+    pub fields: [PhaseTypeGuard<'static>; 14],
+    pub live: Option<PhaseLiveGuard>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const SIGNED_TYPES: [&str; 2] = ["int", "long"];
+
+/// Require an exact signed BSON integer at the supplied field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures numbered_phase_integer_guard_rule(field, &result)
+))]
+pub fn integer_type_guard(field: &str) -> PhaseTypeGuard<'_> {
+    type_guard(field, PhaseBsonTypes::Any(&SIGNED_TYPES))
+}
+
+// Rule — Attach the BSON type expression and the appropriate comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures numbered_phase_type_guard_rule(field, &accepted, &result)
+))]
+pub fn type_guard(field: &str, accepted: PhaseBsonTypes) -> PhaseTypeGuard<'_> {
+    let comparison = match &accepted {
+        PhaseBsonTypes::One(_) => "$eq",
+        PhaseBsonTypes::Any(_) => "$in",
+    };
+    PhaseTypeGuard {
+        field,
+        type_operator: "$type",
+        comparison,
+        accepted,
+    }
+}
+
+/// Require the same fourteen scalar types and optional strict server-time guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures numbered_phase_scalar_guards_rule(plan, &result)
+))]
+pub fn scalar_guards(plan: &PhaseFilterPlan) -> PhaseScalarGuards {
+    let attempt = match plan.attempt {
+        PhaseAttempt::LegacyZero => PhaseBsonTypes::Any(&["int", "long", "missing", "null"]),
+        PhaseAttempt::Exact(_) => PhaseBsonTypes::Any(&SIGNED_TYPES),
+    };
+    let epoch = match plan.owner_epoch {
+        PhaseOwnerEpoch::Pending => PhaseBsonTypes::Any(&["missing", "null"]),
+        PhaseOwnerEpoch::Exact(_) => PhaseBsonTypes::Any(&SIGNED_TYPES),
+    };
+    let live = if plan.require_lease {
+        Some(PhaseLiveGuard {
+            comparison: "$gt",
+            deadline: "$op_lease.lease_until_ms",
+            milliseconds: "$toLong",
+            server_now: "$$NOW",
+        })
+    } else {
+        None
+    };
+    PhaseScalarGuards {
+        expression: "$expr",
+        conjunction: "$and",
+        fields: [
+            type_guard("$op_lease", PhaseBsonTypes::One("object")),
+            type_guard("$op_quiescence_target", PhaseBsonTypes::One("object")),
+            type_guard("$op_attempt", attempt),
+            type_guard("$status", PhaseBsonTypes::One("string")),
+            type_guard("$op_lease.op_id", PhaseBsonTypes::One("string")),
+            type_guard("$op_lease.op_kind", PhaseBsonTypes::One("string")),
+            type_guard("$op_lease.owner_member", PhaseBsonTypes::One("string")),
+            type_guard("$op_lease.phase", PhaseBsonTypes::One("string")),
+            type_guard("$shard_id", PhaseBsonTypes::Any(&SIGNED_TYPES)),
+            type_guard("$op_lease.op_fence", PhaseBsonTypes::Any(&SIGNED_TYPES)),
+            type_guard(
+                "$op_lease.deadline_at_ms",
+                PhaseBsonTypes::Any(&SIGNED_TYPES),
+            ),
+            type_guard(
+                "$op_lease.lease_until_ms",
+                PhaseBsonTypes::Any(&SIGNED_TYPES),
+            ),
+            type_guard("$runtime_generation", PhaseBsonTypes::Any(&SIGNED_TYPES)),
+            type_guard("$owner_epoch", epoch),
+        ],
+        live,
+    }
+}

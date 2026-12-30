@@ -1,10 +1,24 @@
-use cma_core_store::work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext};
+use cma_core_store::work_schema::numbered_phase::{
+    exact_integer, sandbox_phase_filter, SandboxPhaseContext,
+};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     OpExecPhase,
 };
 use layer2_core::{sandbox::store::SandboxStoreError, SandboxId};
 use mongodb::bson::{doc, Bson};
+
+#[test]
+fn exact_integer_keeps_the_supplied_field_and_both_signed_types() {
+    assert_eq!(
+        exact_integer("$stored_fence"),
+        doc! { "$in": [{ "$type": "$stored_fence" }, ["int", "long"]] }
+    );
+    assert_eq!(
+        exact_integer("$op_lease.deadline_at_ms"),
+        doc! { "$in": [{ "$type": "$op_lease.deadline_at_ms" }, ["int", "long"]] }
+    );
+}
 
 #[test]
 fn numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time() {
