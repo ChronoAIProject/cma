@@ -17,22 +17,17 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
-use cma_operation_runner::receiver_renewal::{renewal_deadline, RENEWAL_LEASE_MS};
+use cma_operation_runner::receiver_renewal::{renewal_deadline, renewal_lead_ms};
 use std::pin::Pin;
-
-const _: () = assert!(SANDBOX_RECEIVER_LEASE_MS == RENEWAL_LEASE_MS);
 
 /// How long before the acknowledged deadline a renewal starts: once a third
 /// of the lease has passed since the challenge that began it. The schedule
 /// follows that deadline, not when the send began or the last acknowledgement
 /// arrived, so two thirds of the lease remain for the renewal's own round
 /// trips, and a lease already that far gone renews at once.
-pub(crate) const RENEWAL_LEAD: Duration =
-    Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS - SANDBOX_RECEIVER_LEASE_MS / 3);
-
-fn renewal_due(valid_until: Instant) -> Instant {
+fn renewal_due(valid_until: Instant, lease: SandboxReceiverLease) -> Instant {
     valid_until
-        .checked_sub(RENEWAL_LEAD)
+        .checked_sub(Duration::from_millis(renewal_lead_ms(lease)))
         .unwrap_or_else(Instant::now)
 }
 
@@ -178,7 +173,7 @@ impl ConfirmedSandboxReceiver {
             return None;
         }
         let mut valid_until = self.valid_until;
-        let mut next_renewal = renewal_due(valid_until);
+        let mut next_renewal = renewal_due(valid_until, self.lease);
         let mut renewal: Option<(Instant, Pin<Box<Fut>>)> = None;
         let mut reply: Option<F::Output> = None;
         let effect = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect);
@@ -220,7 +215,7 @@ impl ConfirmedSandboxReceiver {
                     if reply.is_some() {
                         return reply;
                     }
-                    next_renewal = renewal_due(valid_until);
+                    next_renewal = renewal_due(valid_until, self.lease);
                 }
                 output = &mut effect, if reply.is_none() => {
                     if renewal.is_none() {
@@ -357,7 +352,8 @@ impl DurableSandboxReceiverCustody {
             write_fence: pin.write_fence,
             until: previous,
         };
-        self.renew_pinned(scope, request, &grant).await
+        self.renew_pinned(scope, request, &grant, renewable.receiver.lease)
+            .await
     }
 
     /// The initial confirmation already fixed this receiver's identity. Reprove
@@ -387,8 +383,13 @@ impl DurableSandboxReceiverCustody {
             write_fence: claim.lease.op_fence,
             until: previous,
         };
-        self.renew_pinned(scope, CustodyRequest::Operation(claim), &grant)
-            .await
+        self.renew_pinned(
+            scope,
+            CustodyRequest::Operation(claim),
+            &grant,
+            receiver.lease,
+        )
+        .await
     }
 
     /// Refresh ownership under the exact live grant and original local deadline.
@@ -399,6 +400,7 @@ impl DurableSandboxReceiverCustody {
         scope: &WorkScope<'_>,
         request: CustodyRequest<'_>,
         grant: &ReceiverGrant,
+        lease: SandboxReceiverLease,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         let previous = grant.until;
         if Instant::now() >= previous
@@ -415,16 +417,37 @@ impl DurableSandboxReceiverCustody {
             &grant.target.handle,
             &acknowledgement,
             async move {
-                let Some(granted_until) = self.store.renew_grant(scope, request, grant).await?
+                let Some(mut granted_until) = self.store.renew_grant(scope, request, grant).await?
                 else {
                     return Ok(None);
                 };
+                let startup_receiver = lease == SandboxReceiverLease::Startup;
+                if startup_receiver
+                    && !startup_covered(request.startup_eligible(), granted_until, Instant::now())
+                {
+                    let Some(refreshed) = self
+                        .store
+                        .refresh_startup_grant(scope, request, grant)
+                        .await?
+                    else {
+                        return Ok(None);
+                    };
+                    granted_until = refreshed;
+                }
                 let started = Instant::now();
+                if startup_receiver
+                    && !startup_covered(request.startup_eligible(), granted_until, started)
+                {
+                    return Ok(None);
+                }
                 let challenge = self
                     .receiver
-                    .challenge(&grant.target.handle, &owner)
+                    .challenge(&grant.target.handle, &owner, startup_receiver)
                     .await?;
                 let received = Instant::now();
+                if sandbox_receiver_offer(startup_receiver, challenge.valid_for_ms) != Some(lease) {
+                    return Err(SandboxStoreError::Conflict);
+                }
                 if challenge.owner != owner
                     || challenge.nonce.is_empty()
                     || renewal_window(

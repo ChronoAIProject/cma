@@ -206,6 +206,15 @@ impl ReceiverGrantStore for Grants {
         Ok(self.admitted.lock().unwrap().clone())
     }
 
+    async fn refresh_startup_grant(
+        &self,
+        _scope: &WorkScope<'_>,
+        _request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        Ok(Some(grant.until))
+    }
+
     async fn renew_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -539,8 +548,9 @@ impl SandboxEpochReceiver for HeldReceiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
-        self.port.challenge(handle, owner).await
+        self.port.challenge(handle, owner, _startup_receiver).await
     }
 
     async fn confirm(
@@ -1171,10 +1181,11 @@ impl SandboxEpochReceiver for TimedOperationReceiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.timing.challenge_entered.notify_one();
         self.timing.round("challenge", self.timing.wire).await;
-        self.port.challenge(handle, owner).await
+        self.port.challenge(handle, owner, _startup_receiver).await
     }
 
     async fn confirm(
@@ -1198,9 +1209,19 @@ fn timed_revive(
     refuse_postproof: bool,
     binding_postproof_ms: u64,
 ) -> (Harness, OperationContext, Arc<OperationTiming>) {
+    timed_revive_with_offer(store_ms, refuse_postproof, binding_postproof_ms, 80, false)
+}
+
+fn timed_revive_with_offer(
+    store_ms: u64,
+    refuse_postproof: bool,
+    binding_postproof_ms: u64,
+    wire_ms: u64,
+    startup_offers: bool,
+) -> (Harness, OperationContext, Arc<OperationTiming>) {
     let timing = Arc::new(OperationTiming {
         store: Duration::from_millis(store_ms),
-        wire: Duration::from_millis(80),
+        wire: Duration::from_millis(wire_ms),
         binding_postproof: Duration::from_millis(binding_postproof_ms),
         refuse_postproof,
         grant_cap: Mutex::default(),
@@ -1243,7 +1264,7 @@ fn timed_revive(
     *grants.admitted.get_mut().unwrap() = Some(ctx.clone());
     let harness = Harness::with_receiver(grants, |port| {
         Arc::new(TimedOperationReceiver {
-            port: port.clone(),
+            port: port.clone().with_startup_offers(startup_offers),
             timing: timing.clone(),
         })
     });
@@ -1256,7 +1277,11 @@ async fn confirm_timed_revive(
 ) -> ConfirmedSandboxReceiver {
     let owner = harness.grants.operation_grant(ctx).unwrap().target.owner();
     let challenged_at = Instant::now();
-    let challenge = harness.port.challenge(&handle(), &owner).await.unwrap();
+    let challenge = harness
+        .port
+        .challenge(&handle(), &owner, false)
+        .await
+        .unwrap();
     let acknowledgement = harness
         .port
         .confirm(
@@ -1272,6 +1297,7 @@ async fn confirm_timed_revive(
         handle: handle(),
         acknowledgement,
         valid_until: challenged_at + LEASE,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     }
 }
 
@@ -1281,7 +1307,7 @@ async fn operation_renewal_fits_two_proofs_and_two_runtime_exchanges() {
         let (harness, ctx, timing) = timed_revive(store_ms, false, 0);
         let scope = harness.scope("member-a");
         let receiver = confirm_timed_revive(&harness, &ctx).await;
-        let due = renewal_due(receiver.valid_until);
+        let due = renewal_due(receiver.valid_until, SandboxReceiverLease::Standard);
         tokio::time::sleep_until(due).await;
         let previous = receiver.valid_until;
         assert_eq!((previous - due).as_millis(), 667);
@@ -1331,7 +1357,7 @@ async fn pinned_operation_renewal_refuses_a_changed_grant_before_or_after_confir
     let scope = harness.scope("member-a");
     let mut receiver = confirm_timed_revive(&harness, &ctx).await;
     let previous = receiver.valid_until;
-    tokio::time::sleep_until(renewal_due(previous)).await;
+    tokio::time::sleep_until(renewal_due(previous, SandboxReceiverLease::Standard)).await;
 
     // Same-epoch owner with another boot is not the committed target.
     let original_boot = std::mem::replace(
@@ -1377,7 +1403,7 @@ async fn renewal_rejects_a_grant_between_the_local_and_remote_expiry_bounds() {
         let scope = harness.scope("member-a");
         let receiver = confirm_timed_revive(&harness, &ctx).await;
         let previous = receiver.valid_until;
-        let due = renewal_due(previous);
+        let due = renewal_due(previous, SandboxReceiverLease::Standard);
         tokio::time::sleep_until(due).await;
         // Challenge starts 12 ms after renewal starts and its reply arrives 80 ms later.
         *timing.grant_cap.lock().unwrap() = Some((after_ack, due + Duration::from_millis(1_052)));
@@ -1432,7 +1458,7 @@ async fn operation_keeps_a_held_reply_through_two_renewals_at_regional_latency()
     let observations = observations.into_inner().unwrap();
     assert_eq!(observations.len(), 2);
     for (started, elapsed, old, new) in &observations {
-        assert_eq!(*started, renewal_due(*old));
+        assert_eq!(*started, renewal_due(*old, SandboxReceiverLease::Standard));
         assert_eq!(*elapsed, Duration::from_millis(264));
         let new = new.unwrap();
         assert_eq!(new, *started + Duration::from_millis(12) + LEASE);
@@ -1474,4 +1500,76 @@ async fn revive_acquisition_cannot_use_a_grant_refreshed_after_challenge_start()
         assert_eq!(result.unwrap().is_some(), accepted);
         assert_eq!(confirmations(&harness.port).len(), usize::from(accepted));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_negotiation_uses_the_actual_offer_and_retains_it_for_renewal() {
+    let (harness, mut ctx, _) = timed_revive_with_offer(0, false, 160, 160, true);
+    ctx.lease.lease_until_ms = 8_000;
+    ctx.lease.deadline_at_ms = 8_000;
+    *harness.grants.admitted.lock().unwrap() = Some(ctx.clone());
+    let scope = harness.scope("member-a");
+    let started = Instant::now();
+    let Some(SandboxOperationAuthority::Receiver(receiver)) = harness
+        .custody
+        .confirm_operation(&scope, &ctx)
+        .await
+        .unwrap()
+    else {
+        panic!("the opted-in startup receiver should qualify");
+    };
+    assert_eq!(receiver.lease, SandboxReceiverLease::Startup);
+    assert_eq!(receiver.valid_until, started + Duration::from_secs(3));
+
+    let starts = Mutex::new(Vec::new());
+    let starts = &starts;
+    let custody = &harness.custody;
+    let scope = &scope;
+    let ctx = &ctx;
+    let receiver_ref = &receiver;
+    let reply_at = started + Duration::from_millis(2_300);
+    let reply = receiver
+        .send_renewing(
+            &handle(),
+            harness.port.effect(
+                &receiver.acknowledgement.owner.runtime,
+                "startup reopen",
+                reply_at - Instant::now(),
+            ),
+            |previous| async move {
+                starts.lock().unwrap().push(Instant::now());
+                custody
+                    .renew_operation(scope, ctx, receiver_ref, previous)
+                    .await
+                    .unwrap()
+            },
+        )
+        .await;
+    assert_eq!(reply, Some(Ok(())));
+    assert_eq!(
+        *starts.lock().unwrap(),
+        [
+            started + Duration::from_secs(1),
+            started + Duration::from_secs(2),
+        ],
+    );
+    assert_eq!(gate_effects(&harness.port).len(), 1);
+    assert!(Instant::now() > reply_at);
+}
+
+#[tokio::test(start_paused = true)]
+async fn startup_negotiation_accepts_an_old_runtime_offer() {
+    let (harness, ctx, _) = timed_revive(0, false, 0);
+    let scope = harness.scope("member-a");
+    let started = Instant::now();
+    let Some(SandboxOperationAuthority::Receiver(receiver)) = harness
+        .custody
+        .confirm_operation(&scope, &ctx)
+        .await
+        .unwrap()
+    else {
+        panic!("an old runtime's standard offer remains available");
+    };
+    assert_eq!(receiver.lease, SandboxReceiverLease::Standard);
+    assert_eq!(receiver.valid_until, started + Duration::from_secs(1));
 }

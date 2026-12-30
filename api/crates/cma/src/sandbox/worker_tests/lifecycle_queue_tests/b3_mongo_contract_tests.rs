@@ -430,6 +430,7 @@ impl crate::sandbox::worker::SandboxReceiverCustody for PauseSuccessorReceiver {
                     },
                 },
                 valid_until: observed_at + Duration::from_millis(remaining),
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
         )))
     }

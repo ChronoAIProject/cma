@@ -4,7 +4,10 @@ use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
-use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
+use crate::store::{ActiveReceiverPurpose, MongoSandboxStore, OwnedLeaseRenewal};
+use cma_sandbox_ops::revive_acquisition::{
+    plan_late_revive_grant, ReviveGrantAction, STARTUP_RECEIVER_REFRESH_MS,
+};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -14,6 +17,7 @@ use layer2_core::{
     },
     sandbox_shard_id,
 };
+use layer3_adapter::owner_protocol::SANDBOX_STARTUP_RECEIVER_LEASE_MS;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -388,6 +392,79 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .placement_deadline(scope, shard)
             .map(|current| until.min(current))
             .filter(|until| proven && Instant::now() < *until))
+    }
+
+    // formal: blocked — Mongo and routing refresh the exact eligible operation before a challenge, then reobserve its durable grant. | revive_acquisition::plan_late_revive_grant
+    async fn refresh_startup_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        let CustodyRequest::Operation(ctx) = request else {
+            return Ok(None);
+        };
+        if !request.startup_eligible() {
+            return Ok(None);
+        }
+        let Some(confirmed_until) = self.confirm_grant(scope, request, grant).await? else {
+            return Ok(None);
+        };
+        let sampled = Instant::now();
+        let Some((persisted, server_ms, Some(_))) =
+            self.store.receiver_operation_observation(ctx).await?
+        else {
+            return Ok(None);
+        };
+        if !renews_operation(&persisted, ctx) {
+            return Ok(None);
+        }
+        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+        let Some(placement_until) = self.placement_deadline(scope, shard) else {
+            return Ok(None);
+        };
+        let elapsed_ms = i64::try_from(sampled.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let now_ms = server_ms.saturating_add(elapsed_ms);
+        let placement_ms = i64::try_from(
+            placement_until
+                .saturating_duration_since(Instant::now())
+                .as_millis(),
+        )
+        .unwrap_or(i64::MAX);
+        let startup_ms = i64::try_from(SANDBOX_STARTUP_RECEIVER_LEASE_MS)
+            .expect("startup receiver lease fits signed clock");
+        let refresh_ms = i64::try_from(STARTUP_RECEIVER_REFRESH_MS)
+            .expect("startup receiver refresh horizon fits signed clock");
+        let ReviveGrantAction::Refresh {
+            operation,
+            placement,
+        } = plan_late_revive_grant(
+            persisted.lease.deadline_at_ms.saturating_sub(now_ms),
+            persisted.lease.lease_until_ms.saturating_sub(now_ms),
+            placement_ms,
+            startup_ms,
+            refresh_ms,
+            true,
+        )
+        else {
+            return Ok(Some(confirmed_until.min(placement_until)));
+        };
+        if operation {
+            let status = persisted_sandbox_status(persisted.lease.op_kind)?;
+            let phases = self.store.sandbox_phases(status.as_str());
+            if matches!(
+                phases.renew_owned_operation_lease(&persisted).await?,
+                OwnedLeaseRenewal::Mismatch
+            ) {
+                return Ok(None);
+            }
+        }
+        if placement {
+            self.routing
+                .refresh_placement_view(Duration::from_millis(STARTUP_RECEIVER_REFRESH_MS))
+                .await;
+        }
+        self.confirm_grant(scope, request, grant).await
     }
 
     async fn renew_grant(

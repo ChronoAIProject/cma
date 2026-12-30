@@ -41,8 +41,11 @@ impl SandboxAdapter for CodexAdapter {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
-        self.hosted.challenge_sandbox_owner(handle, owner).await
+        self.hosted
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
+            .await
     }
 
     async fn confirm_sandbox_owner(

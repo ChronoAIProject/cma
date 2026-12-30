@@ -28,8 +28,10 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         &self,
         handle: &RuntimeHandle,
         owner: &crate::owner_protocol::SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
-        self.request_sandbox_owner_challenge(handle, owner).await
+        self.request_sandbox_owner_challenge(handle, owner, startup_receiver)
+            .await
     }
 
     async fn confirm_sandbox_owner(

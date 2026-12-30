@@ -31,6 +31,7 @@ pub trait SandboxAdapter: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
         Err(unsupported("Sandbox ownership exchange is unavailable"))
     }

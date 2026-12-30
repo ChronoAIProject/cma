@@ -80,6 +80,15 @@ impl ReceiverGrantStore for Fixture {
             .filter(|ctx| ctx.sandbox_id == sandbox.id))
     }
 
+    async fn refresh_startup_grant(
+        &self,
+        _scope: &WorkScope<'_>,
+        _request: CustodyRequest<'_>,
+        grant: &ReceiverGrant,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        Ok(Some(grant.until))
+    }
+
     async fn renew_grant(
         &self,
         _: &WorkScope<'_>,
@@ -107,6 +116,7 @@ impl SandboxEpochReceiver for Fixture {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.calls.lock().unwrap().push("challenge");
         assert_eq!(handle.as_str(), "prepared-runtime");
