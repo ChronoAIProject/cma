@@ -28,9 +28,9 @@ use crate::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };
-use crate::deliverable_status::{deliverable_revision_status, ObservedDeliverableFailure};
+use crate::deliverable_status::deliverable_revision_status;
 use cma_types::AgentId;
-use status::deliverable_service_status;
+use status::{deliverable_service_status, retained_file_read_changed};
 use std::sync::Arc;
 
 pub struct AnswerDeliverableService<P: DeliverablePorts> {
@@ -373,6 +373,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         Ok((reading, references))
     }
 
+    // formal: blocked — Await the file, artifact and document readers. retained_file_read_changed maps the bounded file-read refusal before the proved integrity checks.
     async fn bytes(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -389,14 +390,12 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                         deliverable_file_read_limit(reference.size_bytes),
                     )
                     .await
-                    .map_err(|error| match error {
-                        DeliverableError::File(ref error)
-                            if P::file_failure(error)
-                                == ObservedDeliverableFailure::FileTooLarge =>
-                        {
+                    .map_err(|error| {
+                        if retained_file_read_changed(&error, P::file_failure) {
                             DeliverableError::Changed
+                        } else {
+                            error
                         }
-                        error => error,
                     })?;
                 (bytes, DeliverableStatus::Ready)
             }

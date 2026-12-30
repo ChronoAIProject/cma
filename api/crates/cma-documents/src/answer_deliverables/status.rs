@@ -1,7 +1,8 @@
-//! Project the actual Answer Deliverable service outcome to its public status.
+//! Classify observed Answer Deliverable outcomes for status and file reads.
 
 use super::DeliverableError;
 use crate::{
+    deliverable_path_policy::deliverable_fallback,
     deliverable_reference::DeliverableStatus,
     deliverable_status::{deliverable_read_status, ObservedDeliverableFailure},
     document_artifacts::DocumentError,
@@ -43,6 +44,49 @@ where
     }
 }
 
+/// Only a missing relative file can retry inside the worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match first { Err(DeliverableError::File(error)) => classify.requires((error,)), _ => true },
+    ensures runtime_file_fallback_result(first, relative@, prefix, classify, result)
+))]
+pub(crate) fn runtime_file_fallback<'a, T, A, R, F, File>(
+    first: &'a Result<T, DeliverableError<A, R, F>>,
+    relative: &[u8],
+    prefix: &[u8],
+    classify: File,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match first {
+        Err(DeliverableError::File(error)) => {
+            let missing = matches!(classify(error), ObservedDeliverableFailure::FileMissing);
+            deliverable_fallback(relative, Some(prefix), missing)
+        }
+        _ => false,
+    }
+}
+
+/// A bounded read reports changed content when the file outgrows its retained size.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match observed { DeliverableError::File(error) => classify.requires((error,)), _ => true },
+    ensures retained_file_read_changed_result(observed, classify, result)
+))]
+pub(crate) fn retained_file_read_changed<'a, A, R, F, File>(
+    observed: &'a DeliverableError<A, R, F>,
+    classify: File,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match observed {
+        DeliverableError::File(error) => {
+            matches!(classify(error), ObservedDeliverableFailure::FileTooLarge)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,5 +117,37 @@ mod tests {
             deliverable_service_status(&file, |_| ObservedDeliverableFailure::FileTooLarge, unused_artifact),
             DeliverableStatus::TooLarge,
         );
+    }
+
+    #[test]
+    fn deliverable_runtime_retries_only_a_missing_unprefixed_file() {
+        type ReadResult = Result<(), DeliverableError<u8, u8, ObservedDeliverableFailure>>;
+        let missing: ReadResult =
+            Err(DeliverableError::File(ObservedDeliverableFailure::FileMissing));
+        let denied: ReadResult =
+            Err(DeliverableError::File(ObservedDeliverableFailure::FileAccessRefused));
+        let absent_document: ReadResult = Err(DeliverableError::Document(DocumentError::NotFound));
+        let success: ReadResult = Ok(());
+        let classify = |error: &ObservedDeliverableFailure| *error;
+        let unused_file = |_: &ObservedDeliverableFailure| panic!("expected no file classification");
+
+        assert!(runtime_file_fallback(&missing, b"out.csv", b"cma/wt", classify));
+        assert!(!runtime_file_fallback(&missing, b"cma/wt/out.csv", b"cma/wt", classify));
+        assert!(!runtime_file_fallback(&denied, b"out.csv", b"cma/wt", classify));
+        assert!(!runtime_file_fallback(&absent_document, b"out.csv", b"cma/wt", unused_file));
+        assert!(!runtime_file_fallback(&success, b"out.csv", b"cma/wt", unused_file));
+    }
+
+    #[test]
+    fn deliverable_retained_read_only_maps_a_file_size_refusal_to_changed() {
+        type ReadError = DeliverableError<u8, u8, ObservedDeliverableFailure>;
+        let size: ReadError = DeliverableError::File(ObservedDeliverableFailure::FileTooLarge);
+        let missing: ReadError = DeliverableError::File(ObservedDeliverableFailure::FileMissing);
+        let no_port: ReadError = DeliverableError::Unavailable;
+        let classify = |error: &ObservedDeliverableFailure| *error;
+
+        assert!(retained_file_read_changed(&size, classify));
+        assert!(!retained_file_read_changed(&missing, classify));
+        assert!(!retained_file_read_changed(&no_port, |_| panic!("expected no file classification")));
     }
 }

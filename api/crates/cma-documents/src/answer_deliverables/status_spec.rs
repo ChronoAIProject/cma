@@ -25,4 +25,36 @@ where
     }
 }
 
+#[verifier::prophetic]
+pub(crate) open spec fn runtime_file_fallback_result<'a, T, A, R, F, File>(
+    first: &'a Result<T, DeliverableError<A, R, F>>,
+    relative: Seq<u8>, prefix: &[u8], classify: File, result: bool,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match first {
+        Err(DeliverableError::File(error)) =>
+            exists|failure: ObservedDeliverableFailure| #[trigger] classify.ensures((error,), failure)
+                && (result <==> failure is FileMissing && relative.len() > 0
+                    && !crate::rules::is_prefix(relative, prefix@ + seq![b'/'])),
+        _ => !result,
+    }
+}
+
+#[verifier::prophetic]
+pub(crate) open spec fn retained_file_read_changed_result<'a, A, R, F, File>(
+    observed: &'a DeliverableError<A, R, F>, classify: File, result: bool,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+{
+    match observed {
+        DeliverableError::File(error) =>
+            exists|failure: ObservedDeliverableFailure| #[trigger] classify.ensures((error,), failure)
+                && (result <==> failure is FileTooLarge),
+        _ => !result,
+    }
+}
+
 }

@@ -1,6 +1,7 @@
+use super::status::runtime_file_fallback;
 use super::*;
 use crate::deliverable_path_policy::{
-    deliverable_fallback, deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
+    deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 
@@ -113,7 +114,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     /// An existing path relative to /home wins when both candidates exist.
     /// Every candidate stays within the Agent's own home and authority, and the
     /// verified reference records the resolved path.
-    // formal: blocked — Self::describe awaits authorized runtime file I/O. The proved route and fallback require the original ASCII prefix and the observed first read result.
+    // formal: blocked — Self::describe awaits authorized runtime file I/O. deliverable_path_route selects the first target, and runtime_file_fallback checks the observed result before a second read.
     async fn describe_agent_file(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -141,9 +142,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             return first;
         };
         let prefix = &worktree_path[offset..];
-        let not_found = matches!(&first, Err(DeliverableError::File(error))
-            if P::file_failure(error) == ObservedDeliverableFailure::FileMissing);
-        if deliverable_fallback(relative.as_bytes(), Some(prefix.as_bytes()), not_found) {
+        if runtime_file_fallback(&first, relative.as_bytes(), prefix.as_bytes(), P::file_failure) {
             Box::pin(self.describe(access, agent, live(format!("{prefix}/{relative}")))).await
         } else {
             first

@@ -3619,6 +3619,55 @@ pub fn check_deliverable_service_status() {
     assert(denied is Denied && unavailable is Unavailable); // checks deliverable_service_status_result with check_deliverable_service_status in deliverable_service_classifies_actual_errors
 }
 
+pub fn check_runtime_file_fallback(
+    first: &Result<(), crate::answer_deliverables::DeliverableError<u8, u8, u8>>,
+    relative: &[u8],
+    prefix: &[u8],
+) {
+    use crate::answer_deliverables::{status::runtime_file_fallback, DeliverableError};
+    use crate::deliverable_status::ObservedDeliverableFailure;
+    let missing = |_: &u8| -> (result: ObservedDeliverableFailure)
+        ensures result is FileMissing { ObservedDeliverableFailure::FileMissing };
+    let denied = |_: &u8| -> (result: ObservedDeliverableFailure)
+        ensures result is FileAccessRefused { ObservedDeliverableFailure::FileAccessRefused };
+    let non_file = runtime_file_fallback(first, relative, prefix, missing);
+    assert(first is Ok || first is Err && !(first->Err_0 is File) ==> !non_file);
+    let observed: Result<(), DeliverableError<u8, u8, u8>> = Err(DeliverableError::File(9));
+    let document: Result<(), DeliverableError<u8, u8, u8>> = Err(DeliverableError::Document(NotFound));
+    let accepted = runtime_file_fallback(&observed, b"out.csv", b"cma/wt", missing);
+    let untouched = runtime_file_fallback(&observed, b"out.csv", b"cma/wt", denied);
+    let absent_document = runtime_file_fallback(&document, b"out.csv", b"cma/wt", missing);
+    assert(accepted && !untouched && !absent_document) by { // checks runtime_file_fallback_result with check_runtime_file_fallback in deliverable_runtime_retries_only_a_missing_unprefixed_file
+        assert forall|failure: ObservedDeliverableFailure| #[trigger] missing.ensures((&9u8,), failure)
+            implies failure is FileMissing by {};
+        assert forall|failure: ObservedDeliverableFailure| #[trigger] denied.ensures((&9u8,), failure)
+            implies failure is FileAccessRefused by {};
+        assert((b"cma/wt"@ + seq![b'/'])[0] != b"out.csv"@[0]);
+    };
+}
+
+pub fn check_retained_file_read_changed(
+    observed: &crate::answer_deliverables::DeliverableError<u8, u8, u8>,
+) {
+    use crate::answer_deliverables::{status::retained_file_read_changed, DeliverableError};
+    use crate::deliverable_status::ObservedDeliverableFailure;
+    let oversized = |_: &u8| -> (result: ObservedDeliverableFailure)
+        ensures result is FileTooLarge { ObservedDeliverableFailure::FileTooLarge };
+    let missing = |_: &u8| -> (result: ObservedDeliverableFailure)
+        ensures result is FileMissing { ObservedDeliverableFailure::FileMissing };
+    let arbitrary = retained_file_read_changed(observed, oversized);
+    assert(!(observed is File) ==> !arbitrary);
+    let original: DeliverableError<u8, u8, u8> = DeliverableError::File(9);
+    let changed = retained_file_read_changed(&original, oversized);
+    let absent = retained_file_read_changed(&original, missing);
+    assert(changed && !absent) by { // checks retained_file_read_changed_result with check_retained_file_read_changed in deliverable_retained_read_only_maps_a_file_size_refusal_to_changed
+        assert forall|failure: ObservedDeliverableFailure| #[trigger] oversized.ensures((&9u8,), failure)
+            implies failure is FileTooLarge by {};
+        assert forall|failure: ObservedDeliverableFailure| #[trigger] missing.ensures((&9u8,), failure)
+            implies failure is FileMissing by {};
+    };
+}
+
 pub fn check_deliverable_read_status(observed: Result<
     crate::deliverable_reference::DeliverableStatus,
     crate::deliverable_status::ObservedDeliverableFailure,
