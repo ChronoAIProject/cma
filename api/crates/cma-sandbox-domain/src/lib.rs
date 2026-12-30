@@ -38,6 +38,7 @@ pub mod checkpoint;
 pub mod checkpoint_capture_records;
 pub mod command_ledger;
 pub mod command_parent;
+pub mod creation_admission_rules;
 pub mod connection_scope;
 pub mod credential;
 mod credential_prerequisite_error;

@@ -8,6 +8,7 @@ mod agent_store_client;
 mod agent_work_fence_client;
 mod agent_retirement_stop_client;
 mod agent_transition_client;
+mod creation_admission_client;
 mod retired_cleanup_client;
 mod binding_authority_client;
 mod background_checkpoint_record_client;

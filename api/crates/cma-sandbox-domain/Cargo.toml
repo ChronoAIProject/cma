@@ -5006,3 +5006,19 @@ items = [
     "agent_log_records::ConversationLogEvent::Failed::0",
     "agent_log_records::ConversationLogEvent::Interrupted::0",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the retained Sandbox child admission, resume and restore-participant decisions."
+items = [
+    "creation_admission_rules",
+    "creation_admission_rules::creation_admission_allowed",
+    "creation_admission_rules::plan_creation_admission",
+    "creation_admission_rules::creation_restore_participant",
+    "creation_admission_rules::CreationAdmissionPlan",
+    "creation_admission_rules::CreationAdmissionPlan::Resume",
+    "creation_admission_rules::CreationAdmissionPlan::Revive",
+    "creation_admission_rules::CreationAdmissionPlan::Revive::0",
+    "creation_admission_rules::CreationAdmissionPlan::Refresh",
+    "creation_admission_rules::CreationAdmissionPlan::Refresh::revision",
+]
