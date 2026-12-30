@@ -110,3 +110,92 @@ pub fn publication_plan(
         _ => PublicationPlan::Delegate,
     }
 }
+
+// Rule — A paused Sandbox's retained fence must be present and positive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures offline_fence_rule(observed, result)))]
+pub fn positive_offline_fence(observed: Option<i64>) -> Option<u64> {
+    let observed = observed?;
+    if observed <= 0 {
+        return None;
+    }
+    Some(observed as u64)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OfflineTarget<'a> {
+    pub agent: &'a str,
+    pub path: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReadyWitness<'a> {
+    pub agent: &'a str,
+    pub path: &'a str,
+    pub key: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PinnedOpenWitness<'a> {
+    pub agent: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub key: &'a str,
+}
+
+// Rule — The matching ready receipt takes precedence over the matching pinned Open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures offline_materialization_rule(target, ready, pinned, result)))]
+pub fn materialization_key<'a>(
+    target: OfflineTarget<'_>,
+    ready: Option<ReadyWitness<'a>>,
+    pinned: Option<PinnedOpenWitness<'a>>,
+) -> Option<&'a str> {
+    if let Some(ready) = ready {
+        if ready.agent == target.agent && ready.path == target.path {
+            return Some(ready.key);
+        }
+    }
+    if let Some(pinned) = pinned {
+        if pinned.agent == target.agent
+            && pinned.workspace == target.workspace
+            && pinned.worktree == target.worktree
+        {
+            return Some(pinned.key);
+        }
+    }
+    None
+}
+
+// Rule — Without materialized runtime evidence, only durable absence permits offline deletion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == offline_delete_rule(key, no_open, workspace_control, unclaimed_manual)))]
+pub fn permits_offline_delete(
+    key: Option<&str>,
+    no_open: bool,
+    workspace_control: bool,
+    unclaimed_manual: bool,
+) -> bool {
+    key.is_some() || no_open || (workspace_control && unclaimed_manual)
+}
+
+// Rule — A staged local stop must retain its eligibility and the originally claimed executing lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == local_stop_guard_rule(eligible, stopping, observed_revision, claimed_revision, same_lease, stop_lease, executing)))]
+pub fn stage_stop_matches(
+    eligible: bool,
+    stopping: bool,
+    observed_revision: u64,
+    claimed_revision: u64,
+    same_lease: bool,
+    stop_lease: bool,
+    executing: bool,
+) -> bool {
+    eligible
+        && stopping
+        && observed_revision == claimed_revision
+        && same_lease
+        && stop_lease
+        && executing
+}

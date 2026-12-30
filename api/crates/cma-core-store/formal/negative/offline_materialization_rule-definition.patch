@@ -1,0 +1,11 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -61,7 +61,3 @@
+         match result {
+-            Some(key) => if ready_matches {
+-                key@ == ready.unwrap().key@
+-            } else {
+-                pinned_matches && key@ == pinned.unwrap().key@
+-            },
++            Some(key) => (ready_matches && key@ == ready.unwrap().key@) || (pinned_matches && key@ == pinned.unwrap().key@),
+             None => !ready_matches && !pinned_matches,

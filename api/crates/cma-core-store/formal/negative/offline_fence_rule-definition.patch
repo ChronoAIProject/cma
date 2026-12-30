@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules_spec.rs
++++ b/src/undispatched_control/rules_spec.rs
+@@ -44,3 +44,3 @@
+     pub open spec fn offline_fence_rule(observed: Option<i64>, result: Option<u64>) -> bool {
+-        let positive = observed.is_some() && observed.unwrap() > 0;
++        let positive = observed.is_some() && observed.unwrap() >= 0;
+         match result {

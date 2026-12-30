@@ -19,7 +19,7 @@ use layer2_core::sandbox::{
     store::AgentControlTarget,
     AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, Workspace, Worktree,
 };
-use mongodb::{bson::Bson, options::ReadConcern};
+use mongodb::options::ReadConcern;
 use std::time::SystemTime;
 
 use super::{
@@ -31,8 +31,9 @@ pub(super) use cma_core_store::undispatched_control::empty_effect_journal;
 pub(in crate::store) use cma_core_store::undispatched_control::no_open_record;
 
 use cma_core_store::undispatched_control::{
-    local_publication, qualifies as qualifies_undispatched,
-    rules::{PublicationPlan, StopGate},
+    local_publication, offline_materialization_key, offline_sandbox_fence,
+    qualifies as qualifies_undispatched,
+    rules::{permits_offline_delete, stage_stop_matches, OfflineTarget, PublicationPlan, StopGate},
     stop_gate, EFFECT_WITNESSES,
 };
 
@@ -237,13 +238,15 @@ async fn stage_stop(
             LineageError::Domain(_) => SandboxStoreError::Conflict,
         })?;
     let current = &snapshot.agent;
-    if !qualifies(&snapshot)
-        || current.status != AgentStatus::Stopping
-        || current.revision != previous.agent.revision
-        || current.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::StopAgent
-        || lease.phase != OpExecPhase::Executing
-    {
+    if !stage_stop_matches(
+        qualifies(&snapshot),
+        current.status == AgentStatus::Stopping,
+        current.revision,
+        previous.agent.revision,
+        current.operation_lease() == Some(lease),
+        lease.op_kind == MajorOpKind::StopAgent,
+        lease.phase == OpExecPhase::Executing,
+    ) {
         return Ok(None);
     }
     let reason = current
@@ -406,48 +409,27 @@ pub(in crate::store) async fn paused_finality<'a>(
         .await
         .map_err(unavailable_store)?
         .ok_or(SandboxStoreError::Conflict)?;
-    let sandbox_fence = sandbox
-        .get_document("op_lease")
-        .ok()
-        .and_then(|lease| match lease.get("op_fence") {
-            Some(Bson::Int32(fence)) => Some(i64::from(*fence)),
-            Some(Bson::Int64(fence)) => Some(*fence),
-            _ => None,
-        })
-        .and_then(|fence| u64::try_from(fence).ok())
-        .filter(|fence| *fence > 0)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let materialization_key = snapshot
-        .row
-        .get_document("startup_ready_receipt")
-        .ok()
-        .and_then(|witness| {
-            let proof = witness.get_document("proof").ok()?;
-            if proof.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || proof.get_str("worktree_path").ok()? != snapshot.worktree.path
-            {
-                return None;
-            }
-            proof.get_str("effect_key").ok()
-        })
-        .or_else(|| {
-            // A preempted startup can have materialized its Worktree before
-            // the controller received Open. Its pinned payload is retained.
-            let payload = snapshot.row.get_document("startup_open_payload").ok()?;
-            let resources = payload.get_document("resources").ok()?;
-            let target = resources.get_document("worktree").ok()?;
-            if resources.get_str("agent_id").ok()? != snapshot.agent.id.as_str()
-                || target.get_str("workspace").ok()? != snapshot.workspace.name
-                || target.get_str("name").ok()? != snapshot.worktree.name
-            {
-                return None;
-            }
-            payload.get_str("rt_op_id").ok()
-        });
-    if materialization_key.is_none()
-        && !no_open_record(&snapshot.row, &snapshot.agent)
-        && !(workspace_control && super::delete::never_claimed_manual_start(snapshot))
-    {
+    let sandbox_fence = offline_sandbox_fence(&sandbox).ok_or(SandboxStoreError::Conflict)?;
+    let materialization_key = offline_materialization_key(
+        &snapshot.row,
+        OfflineTarget {
+            agent: snapshot.agent.id.as_str(),
+            path: &snapshot.worktree.path,
+            workspace: &snapshot.workspace.name,
+            worktree: &snapshot.worktree.name,
+        },
+    );
+    let no_open = materialization_key.is_none() && no_open_record(&snapshot.row, &snapshot.agent);
+    let unclaimed_manual = materialization_key.is_none()
+        && !no_open
+        && workspace_control
+        && super::delete::never_claimed_manual_start(snapshot);
+    if !permits_offline_delete(
+        materialization_key,
+        no_open,
+        workspace_control,
+        unclaimed_manual,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(ChildDeleteFinality::Offline {

@@ -1,0 +1,7 @@
+--- a/src/undispatched_control/rules.rs
++++ b/src/undispatched_control/rules.rs
+@@ -117,3 +117,3 @@
+     let observed = observed?;
+-    if observed <= 0 {
++    if observed < 0 {
+         return None;

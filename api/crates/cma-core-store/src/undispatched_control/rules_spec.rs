@@ -40,4 +40,45 @@ verus! {
         &&& ((result == PublicationPlan::OfflineDelete) <==> (status == ControlStatus::Deleting && offline))
         &&& ((result == PublicationPlan::UndispatchedDelete) <==> (status == ControlStatus::Deleting && !offline && undispatched))
     }
+
+    pub open spec fn offline_fence_rule(observed: Option<i64>, result: Option<u64>) -> bool {
+        let positive = observed.is_some() && observed.unwrap() > 0;
+        match result {
+            Some(fence) => positive && fence as int == observed.unwrap() as int,
+            None => !positive,
+        }
+    }
+
+    pub open spec fn offline_materialization_rule(
+        target: OfflineTarget, ready: Option<ReadyWitness>, pinned: Option<PinnedOpenWitness>,
+        result: Option<&str>,
+    ) -> bool {
+        let ready_matches = ready.is_some() && ready.unwrap().agent@ == target.agent@
+            && ready.unwrap().path@ == target.path@;
+        let pinned_matches = pinned.is_some() && pinned.unwrap().agent@ == target.agent@
+            && pinned.unwrap().workspace@ == target.workspace@
+            && pinned.unwrap().worktree@ == target.worktree@;
+        match result {
+            Some(key) => if ready_matches {
+                key@ == ready.unwrap().key@
+            } else {
+                pinned_matches && key@ == pinned.unwrap().key@
+            },
+            None => !ready_matches && !pinned_matches,
+        }
+    }
+
+    pub open spec fn offline_delete_rule(
+        key: Option<&str>, no_open: bool, workspace_control: bool, unclaimed_manual: bool,
+    ) -> bool {
+        (key.is_none() && !no_open) ==> (workspace_control && unclaimed_manual)
+    }
+
+    pub open spec fn local_stop_guard_rule(
+        eligible: bool, stopping: bool, observed_revision: u64, claimed_revision: u64,
+        same_lease: bool, stop_lease: bool, executing: bool,
+    ) -> bool {
+        (eligible && stopping) && (same_lease && stop_lease && executing)
+            && claimed_revision == observed_revision
+    }
 }
