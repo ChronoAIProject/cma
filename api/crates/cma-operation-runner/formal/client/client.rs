@@ -725,6 +725,7 @@ pub fn check_concrete_removal_decode() {
 }
 
 include!("workspace_client.rs");
+include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
 

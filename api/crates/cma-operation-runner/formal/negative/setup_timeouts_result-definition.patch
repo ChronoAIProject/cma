@@ -1,0 +1,6 @@
+--- a/src/workspace/attempt_spec.rs
++++ b/src/workspace/attempt_spec.rs
+@@ -20,1 +20,2 @@
+-        && setup_limit_result(total, budget, timeouts.total_seconds)
++        && (total as int > budget ==> timeouts.total_seconds as int <= budget)
++        && (total as int <= budget ==> timeouts.total_seconds == total)

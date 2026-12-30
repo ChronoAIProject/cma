@@ -157,7 +157,8 @@ async fn c2_workspace_initialize_reply_loss() {
     admission.event_at = rfc3339_at(SystemTime::now());
     store.admit_workspace(admission).await.unwrap();
     let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let (worker, requests) = WorkspaceWorker::initialize_reply_loss_fixture(store.clone(), &parent);
+    let (worker, replacement, requests) =
+        WorkspaceWorker::initialize_reply_loss_takeover_fixture(store.clone(), &parent);
     let mut agent_admitted = Box::pin(store.agent_admitted.notified());
     let mut parent_ready = Box::pin(store.agent_parent_ready.notified());
     let mut access_admitted = Box::pin(store.access_admitted.notified());
@@ -185,6 +186,24 @@ async fn c2_workspace_initialize_reply_loss() {
         row.get_document("op_lease").unwrap().clone()
     };
     let original_lease = read_lease().await;
+    assert_eq!(
+        original_lease.get_str("owner_member").unwrap(),
+        "fixture-workspace-incumbent"
+    );
+    let pinned = store
+        .workspaces
+        .find_one(doc! {"_id": proposed.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pinned.get_document("workspace_effect_target").is_ok());
+    let too_early = replacement.run_one(&proposed.id, SystemTime::now()).await;
+    assert!(
+        matches!(too_early, Ok(false) | Err(SandboxStoreError::Conflict)),
+        "{too_early:?}"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    assert_eq!(read_lease().await, original_lease);
     let expire_claim = || async {
         let update = doc! {
             "$set": {"op_lease.lease_until_ms": 0_i64, "work_lease_expires_at": Bson::Null},
@@ -228,7 +247,7 @@ async fn c2_workspace_initialize_reply_loss() {
     replace_parent(&parent).await;
     expire_claim().await;
 
-    assert!(worker
+    assert!(replacement
         .run_one(&proposed.id, SystemTime::now())
         .await
         .unwrap());
@@ -239,6 +258,14 @@ async fn c2_workspace_initialize_reply_loss() {
     assert!(parent_ready.as_mut().now_or_never().is_some());
     assert!(access_admitted.as_mut().now_or_never().is_some());
     let successor_lease = read_lease().await;
+    assert_eq!(
+        successor_lease.get_str("owner_member").unwrap(),
+        "fixture-workspace-successor"
+    );
+    assert_eq!(original_lease["op_id"], successor_lease["op_id"]);
+    assert!(
+        successor_lease.get_i64("op_fence").unwrap() > original_lease.get_i64("op_fence").unwrap()
+    );
     assert_eq!(
         original_lease["deadline_at_ms"],
         successor_lease["deadline_at_ms"]

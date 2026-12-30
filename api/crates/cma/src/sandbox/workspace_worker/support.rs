@@ -335,6 +335,30 @@ mod reply_loss_fixture {
             store: Arc<dyn WorkspaceLifecycleStore>,
             parent: &Sandbox,
         ) -> (Arc<Self>, RecordedRequests) {
+            let adapter = Self::initialize_reply_loss_runtime(parent);
+            let requests = Arc::clone(&adapter.requests);
+            let worker =
+                Self::initialize_reply_loss_worker(store, adapter, "fixture-workspace-initialize");
+            (worker, requests)
+        }
+
+        pub(crate) fn initialize_reply_loss_takeover_fixture(
+            store: Arc<dyn WorkspaceLifecycleStore>,
+            parent: &Sandbox,
+        ) -> (Arc<Self>, Arc<Self>, RecordedRequests) {
+            let adapter = Self::initialize_reply_loss_runtime(parent);
+            let requests = Arc::clone(&adapter.requests);
+            let incumbent = Self::initialize_reply_loss_worker(
+                Arc::clone(&store),
+                Arc::clone(&adapter),
+                "fixture-workspace-incumbent",
+            );
+            let successor =
+                Self::initialize_reply_loss_worker(store, adapter, "fixture-workspace-successor");
+            (incumbent, successor, requests)
+        }
+
+        fn initialize_reply_loss_runtime(parent: &Sandbox) -> Arc<Runtime> {
             let binding = parent.runtime.as_ref().unwrap();
             let generation = binding.provision_generation.unwrap();
             let home_identity = parent
@@ -373,17 +397,20 @@ mod reply_loss_fixture {
                 observation,
                 status: Some(status),
             };
-            let requests = Arc::new(Mutex::new(Vec::new()));
-            let adapter = Arc::new(Runtime {
+            Arc::new(Runtime {
                 inspection,
-                requests: requests.clone(),
-            });
-            let mut config = WorkspaceWorkerConfig::new("fixture-workspace-initialize", "test");
+                requests: Arc::default(),
+            })
+        }
+
+        fn initialize_reply_loss_worker(
+            store: Arc<dyn WorkspaceLifecycleStore>,
+            adapter: Arc<Runtime>,
+            holder: &str,
+        ) -> Arc<Self> {
+            let mut config = WorkspaceWorkerConfig::new(holder, "test");
             config.retry_delay = Duration::ZERO;
-            (
-                Self::new(WorkspaceWorkerDependencies { store, adapter }, config),
-                requests,
-            )
+            Self::new(WorkspaceWorkerDependencies { store, adapter }, config)
         }
     }
 }
