@@ -17,7 +17,7 @@ use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
 pub(in crate::hosted::provider_transport) use sandbox::send_prepared_revive_reopen;
 pub use sandbox::{
-    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    arm_prepared_revive_send, has_prepared_revive_receiver, qualify_prepared_revive_receiver,
     with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
 };
 

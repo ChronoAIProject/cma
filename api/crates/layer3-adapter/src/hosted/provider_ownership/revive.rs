@@ -15,9 +15,15 @@ pub struct PreparedReviveReceiver {
     control: Option<NativeLease>,
     challenge: Option<Box<PinnedChallenge>>,
     acknowledged: Option<(SandboxOwnerAcknowledgement, Box<PinnedChallenge>)>,
+    send_authority: Option<ReviveSendAuthority>,
     _renewal: cache::OwnershipRenewalGuard,
     _preparation: cache::RevivePreparationGuard,
     stage: ReviveReceiverStage,
+}
+
+struct ReviveSendAuthority {
+    until: tokio::time::Instant,
+    placement: Box<dyn Fn() -> bool + Send>,
 }
 
 tokio::task_local! {
@@ -27,6 +33,19 @@ tokio::task_local! {
 /// Whether this attempt holds its admitted Revive transport.
 pub fn has_prepared_revive_receiver() -> bool {
     REVIVE.try_with(|_| ()).is_ok()
+}
+
+/// Bind the local deadline and live placement to the next prepared Reopen send.
+pub fn arm_prepared_revive_send(
+    until: tokio::time::Instant,
+    placement: impl Fn() -> bool + Send + 'static,
+) {
+    let _ = REVIVE.try_with(|attempt| {
+        attempt.borrow_mut().send_authority = Some(ReviveSendAuthority {
+            until,
+            placement: Box::new(placement),
+        });
+    });
 }
 
 impl PreparedReviveReceiver {
@@ -138,6 +157,7 @@ impl ProviderHostedControlTransport {
                 control: Some(control),
                 challenge: None,
                 acknowledged: None,
+                send_authority: None,
                 _renewal: renewal,
                 _preparation: preparation,
                 stage: ReviveReceiverStage::Prepared,
@@ -381,6 +401,13 @@ pub(in crate::hosted::provider_transport) async fn send_prepared_revive_reopen(
             || {
                 REVIVE.with(|attempt| {
                     let mut attempt = attempt.borrow_mut();
+                    let authority = attempt
+                        .send_authority
+                        .take()
+                        .ok_or(AdapterError::AccessRevoked)?;
+                    if tokio::time::Instant::now() >= authority.until || !(authority.placement)() {
+                        return Err(AdapterError::AccessRevoked);
+                    }
                     transport.check_revive_slots(
                         &attempt.handle,
                         &ownership_slot,

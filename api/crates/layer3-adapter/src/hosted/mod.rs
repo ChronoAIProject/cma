@@ -103,7 +103,7 @@ pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };
 pub use provider_transport::{
-    has_prepared_revive_receiver, qualify_prepared_revive_receiver,
+    arm_prepared_revive_send, has_prepared_revive_receiver, qualify_prepared_revive_receiver,
     with_pinned_sandbox_owner_renewal, PreparedReviveReceiver,
 };
 

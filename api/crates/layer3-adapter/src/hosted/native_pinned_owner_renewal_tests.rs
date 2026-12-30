@@ -457,7 +457,12 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
 
     let admitted = owner();
     let runtime = handle();
-    for (replaced, queued) in [(false, false), (true, false), (false, true)] {
+    for (replaced, queued, expired) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
         let fixture = fixture().await;
         fixture
             .transport
@@ -487,6 +492,13 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 )
                 .await?;
                 assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
+                let until = tokio::time::Instant::now()
+                    + if expired {
+                        Duration::ZERO
+                    } else {
+                        Duration::from_secs(1)
+                    };
+                crate::hosted::arm_prepared_revive_send(until, || true);
                 let request = admitted_reopen(&admitted);
                 let expected_key = "b".repeat(64);
                 let _wait = if queued {
@@ -509,7 +521,7 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
                 Ok::<_, AdapterError>(())
             })
             .await;
-        if replaced || queued {
+        if replaced || queued || expired {
             assert!(
                 matches!(result, Err(AdapterError::AccessRevoked)),
                 "{result:?}"
@@ -525,7 +537,7 @@ async fn prepared_revive_refreshes_warm_control_and_refuses_a_replaced_pod() {
             .iter()
             .filter(|request| request.starts_with("POST /runtime/restore-reopen-batch "))
             .count();
-        assert_eq!(posts, usize::from(!replaced && !queued));
+        assert_eq!(posts, usize::from(!replaced && !queued && !expired));
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 2);
         fixture.transport.retire(&runtime).await.unwrap();
         fixture.drained().await;
@@ -600,6 +612,10 @@ async fn prepared_revive_keeps_control_while_ownership_renews_twice() {
                 .await
                 .unwrap();
             fixture.state.hold_response.store(true, Ordering::SeqCst);
+            crate::hosted::arm_prepared_revive_send(
+                tokio::time::Instant::now() + Duration::from_secs(1),
+                || true,
+            );
             let request = admitted_reopen(&admitted);
             let effect = with_acknowledged_sandbox_owner(
                 &runtime,
