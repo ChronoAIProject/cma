@@ -19,6 +19,7 @@ pub mod conversation_receipt_replay;
 pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
 pub mod legacy_finalization;
+pub mod queued_cancellation_fence;
 pub mod retirement_archive;
 pub mod rules;
 pub mod segment_indexed_turn;

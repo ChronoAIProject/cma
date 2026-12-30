@@ -20,6 +20,8 @@ mod conversation_receipt_replay;
 mod conversation_reopen_fence;
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
+#[path = "boundary/queued_cancellation_fence.rs"]
+mod queued_cancellation_fence;
 #[path = "boundary/segment_indexed_turn.rs"]
 mod segment_indexed_turn;
 #[path = "boundary/segment_output_page.rs"]
