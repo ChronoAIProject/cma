@@ -4,11 +4,9 @@ use layer2_core::sandbox::{
     AgentStatus,
 };
 
-#[path = "observation_recovery_fixture.rs"]
 mod support;
 use support::{append_turn_commit, setup_live};
 
-#[path = "shared_indexed_replay.rs"]
 mod shared_indexed_replay;
 
 #[tokio::test]

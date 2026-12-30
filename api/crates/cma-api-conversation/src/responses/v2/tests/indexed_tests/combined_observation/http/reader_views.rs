@@ -163,7 +163,6 @@ fn ordinary_router(state: &crate::responses::v2::ResponsesV2State, f: &IndexedFi
     crate::responses::v2::router(state)
 }
 
-#[path = "command_reader_views.rs"]
 mod command_reader_views;
 
 #[tokio::test]

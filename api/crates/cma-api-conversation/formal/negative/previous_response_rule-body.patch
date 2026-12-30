@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -332,3 +332,3 @@
+     }
+-    if has_body_conversation || has_path_agent {
++    if has_body_conversation {
+         return Err(PreviousResponseRefusal::ConversationConflict);

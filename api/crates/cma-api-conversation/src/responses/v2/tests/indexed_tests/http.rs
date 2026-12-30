@@ -1,11 +1,8 @@
 use super::*;
 
-#[path = "provider_failure_http.rs"]
 mod provider_failure;
-#[path = "review_http.rs"]
 mod review;
 
-#[path = "binding_store.rs"]
 mod binding_store;
 use binding_store::BindingStore;
 

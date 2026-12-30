@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -424,3 +424,3 @@
+         None => Ok(None),
+-        Some(None) => Err(InvalidResponseModel),
++        Some(None) => Ok(None),
+         Some(Some(model)) => Ok(Some(model)),
