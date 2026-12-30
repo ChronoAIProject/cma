@@ -1105,7 +1105,49 @@ pub mod settings {
     #[cfg(test)]
     mod concurrency_tests;
 }
-mod settings_barrier;
+mod settings_barrier {
+    use cma_platform::settings_storage::admission::{self, SettingsAdmission};
+    use mongodb::{bson::Document, ClientSession, Collection};
+
+    use super::{schema, settings_defaults::InitialSettings};
+
+    pub(super) use admission::{Error, ProtectedSettings};
+
+    const ADMISSION: SettingsAdmission =
+        SettingsAdmission::new(schema::DOCUMENT_SCHEMA_VERSION, schema::require_current);
+
+    pub(super) async fn read_or_bootstrap(
+        collection: &Collection<Document>,
+        initial: InitialSettings,
+        session: &mut ClientSession,
+    ) -> Result<ProtectedSettings, Error> {
+        ADMISSION
+            .read_or_bootstrap(collection, initial, session)
+            .await
+    }
+
+    pub(super) async fn acquire(
+        collection: &Collection<Document>,
+        initial: InitialSettings,
+        session: &mut ClientSession,
+    ) -> Result<ProtectedSettings, Error> {
+        ADMISSION.acquire(collection, initial, session).await
+    }
+
+    pub(super) async fn increment(
+        collection: &Collection<Document>,
+        counter: &str,
+        session: &mut ClientSession,
+    ) -> Result<(), Error> {
+        ADMISSION.increment(collection, counter, session).await
+    }
+
+    #[cfg(test)]
+    pub(super) mod test_support;
+
+    #[cfg(test)]
+    mod mongo_tests;
+}
 pub(crate) use cma_platform::settings_defaults;
 mod shared_child_capacity;
 pub(crate) mod suggestion_control;

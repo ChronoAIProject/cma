@@ -1,58 +1,68 @@
-//! Bind the platform settings admission fence to the active storage schema.
+//! Settings admission operations sharing the active storage schema.
 
-use cma_platform::settings_storage::barrier;
 use mongodb::{bson::Document, ClientSession, Collection};
 
-use super::{schema, settings_defaults::InitialSettings};
+use crate::{settings_defaults::InitialSettings, StoreError};
 
-pub(super) use barrier::{Error, ProtectedSettings};
+use super::barrier;
+pub use super::barrier::{Error, ProtectedSettings};
 
-pub(super) async fn read_or_bootstrap(
-    collection: &Collection<Document>,
-    initial: InitialSettings,
-    session: &mut ClientSession,
-) -> Result<ProtectedSettings, Error> {
-    barrier::read_or_bootstrap(
-        collection,
-        initial,
-        session,
-        schema::DOCUMENT_SCHEMA_VERSION,
-        schema::require_current,
-    )
-    .await
+/// The schema properties required by the singleton admission barrier.
+pub struct SettingsAdmission {
+    version: i64,
+    require_current: fn(i64) -> Result<(), StoreError>,
 }
 
-pub(super) async fn acquire(
-    collection: &Collection<Document>,
-    initial: InitialSettings,
-    session: &mut ClientSession,
-) -> Result<ProtectedSettings, Error> {
-    barrier::acquire(
-        collection,
-        initial,
-        session,
-        schema::DOCUMENT_SCHEMA_VERSION,
-        schema::require_current,
-    )
-    .await
+impl SettingsAdmission {
+    // formal: no decision — Retain the caller's schema version and validator.
+    pub const fn new(version: i64, require_current: fn(i64) -> Result<(), StoreError>) -> Self {
+        Self {
+            version,
+            require_current,
+        }
+    }
+
+    // formal: no decision — Forward the active schema and caller's transaction to the existing barrier.
+    pub async fn read_or_bootstrap(
+        &self,
+        collection: &Collection<Document>,
+        initial: InitialSettings,
+        session: &mut ClientSession,
+    ) -> Result<ProtectedSettings, Error> {
+        barrier::read_or_bootstrap(
+            collection,
+            initial,
+            session,
+            self.version,
+            self.require_current,
+        )
+        .await
+    }
+
+    // formal: no decision — Forward the active schema and caller's transaction to the existing fence acquisition.
+    pub async fn acquire(
+        &self,
+        collection: &Collection<Document>,
+        initial: InitialSettings,
+        session: &mut ClientSession,
+    ) -> Result<ProtectedSettings, Error> {
+        barrier::acquire(
+            collection,
+            initial,
+            session,
+            self.version,
+            self.require_current,
+        )
+        .await
+    }
+
+    // formal: no decision — Forward the counter name and active schema to the existing fence write.
+    pub async fn increment(
+        &self,
+        collection: &Collection<Document>,
+        counter: &str,
+        session: &mut ClientSession,
+    ) -> Result<(), Error> {
+        barrier::increment(collection, counter, session, self.version).await
+    }
 }
-
-pub(super) async fn increment(
-    collection: &Collection<Document>,
-    counter: &str,
-    session: &mut ClientSession,
-) -> Result<(), Error> {
-    barrier::increment(
-        collection,
-        counter,
-        session,
-        schema::DOCUMENT_SCHEMA_VERSION,
-    )
-    .await
-}
-
-#[cfg(test)]
-pub(super) mod test_support;
-
-#[cfg(test)]
-mod mongo_tests;

@@ -1,5 +1,6 @@
 //! BSON format for the platform settings singleton.
 
+pub mod admission;
 pub mod barrier;
 pub mod concurrency;
 pub mod mongo;
