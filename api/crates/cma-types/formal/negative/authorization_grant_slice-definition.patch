@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn grant_slice_rule(values: &GrantValues, result: &[Capability]) -> bool {
+-    result@ == occupied_grants(values)
++    result@.len() <= ALL.len()
+ }

@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -37,3 +37,3 @@
+     input.obeys_prophetic_iter_laws() ==> forall|cap: Capability|
+-        #[trigger] in_mask(mask, cap) == input.remaining().contains(cap)
++        #[trigger] in_mask(mask, cap) ==> input.remaining().contains(cap)
+ }

@@ -31,4 +31,44 @@ pub open spec fn required(caps: &[Capability], requested: Capability,
     if permitted(caps, requested) { result == Ok(()) }
     else { result == Err(CoreError::Forbidden) }
 }
+#[verifier::prophetic]
+pub open spec fn mask_for_iterator<I: Iterator<Item = Capability>>(input: I, mask: u32) -> bool {
+    use vstd::std_specs::iter::IteratorSpec;
+    input.obeys_prophetic_iter_laws() ==> forall|cap: Capability|
+        #[trigger] in_mask(mask, cap) == input.remaining().contains(cap)
+}
+
+pub open spec fn select_grant(mask: u32) -> spec_fn(Capability) -> bool {
+    |cap| in_mask(mask, cap)
+}
+
+pub closed spec fn occupied_grants(values: &GrantValues) -> Seq<Capability> {
+    values.items@.take(values.used as int)
+}
+
+pub closed spec fn fits_grant_buffer(values: &GrantValues) -> bool {
+    values.used <= ALL.len()
+}
+
+pub open spec fn ordered_grant_values(mask: u32, result: &GrantValues) -> bool {
+    fits_grant_buffer(result) && occupied_grants(result) == ALL@.filter(select_grant(mask))
+}
+
+pub open spec fn seen_capability(entries: Seq<Capability>) -> spec_fn(Capability) -> bool {
+    |item| entries.contains(item)
+}
+
+#[verifier::prophetic]
+pub open spec fn capability_projection<I: Iterator<Item = Capability>>(
+    input: I, values: &GrantValues,
+) -> bool {
+    use vstd::std_specs::iter::IteratorSpec;
+    &&& fits_grant_buffer(values)
+    &&& input.obeys_prophetic_iter_laws() ==>
+        occupied_grants(values) == ALL@.filter(seen_capability(input.remaining()))
+}
+
+pub open spec fn grant_slice_rule(values: &GrantValues, result: &[Capability]) -> bool {
+    result@ == occupied_grants(values)
+}
 }

@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -66,4 +66,2 @@
+     &&& fits_grant_buffer(values)
+-    &&& input.obeys_prophetic_iter_laws() ==>
+-        occupied_grants(values) == ALL@.filter(seen_capability(input.remaining()))
+ }
