@@ -1,7 +1,7 @@
 import type { ResolvedConfig } from '../config.js';
 import type { OperationOptions } from '../http.js';
 import { ProtocolError } from '../errors.js';
-import { boolean, object, text, type Output } from '../schema.js';
+import { boolean, enumeration, object, optional, text, type Output } from '../schema.js';
 import { permissionLevel, thinkingEffort } from '../profiles/types.js';
 import { command, input, read, segment, type CommandOptions } from '../resources.js';
 
@@ -31,6 +31,7 @@ const settingFields = {
   reasoning_effort: thinkingEffort,
   permission_mode: permissionLevel,
   pending: boolean,
+  retained_choice_warning: optional(enumeration('model_and_effort', 'effort')),
 };
 const agentSettings = object(settingFields);
 const updatedSettings = object({ ...settingFields, model });

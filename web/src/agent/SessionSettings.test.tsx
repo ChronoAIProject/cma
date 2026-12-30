@@ -54,6 +54,28 @@ function draw(client: ReturnType<typeof agentClient>, busy = false) {
   );
 }
 
+it('shows the retained runtime warning while keeping the saved settings editable', async () => {
+  render(
+    draw(
+      agentClient({
+        readAgentModels: catalog,
+        readAgentSettings: async () => ({
+          ...defaults,
+          retained_choice_warning: 'model_and_effort',
+        }),
+        updateAgentSettings: vi.fn().mockResolvedValue(defaults),
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText(
+      'This Agent could not use the saved model and reasoning effort. It runs with its original model. Choose another model, or restart the Agent to try again.',
+    ),
+  ).toBeVisible();
+  expect(chip()).toBeEnabled();
+  expect(chip()).toHaveAccessibleName('Model and reasoning effort: gpt-6, High');
+});
+
 it('loads actual settings and retains the same update body and key after an uncertain response', async () => {
   const user = userEvent.setup();
   const update = vi

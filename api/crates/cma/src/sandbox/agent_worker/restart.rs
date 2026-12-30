@@ -85,14 +85,20 @@ impl AgentWorker {
             conversation_id: response.receipt.reopened.conversation_id.clone(),
             stream_id,
         };
-        let retained_permission = super::startup_support::retained_attachment_permission(agent);
+        let mut retained_settings = super::startup_support::retained_attachment_settings(agent);
+        retained_settings.reopened_before_attach = true;
+        retained_settings.restart_instructions = agent
+            .conversation
+            .settings
+            .as_ref()
+            .and_then(|settings| settings.system_prompt.clone());
         let channel = with_hosted_attachment_identity(
             identity,
             adapter.reconnect_agent(
                 &context.runtime,
                 request.authority_fence,
                 open,
-                retained_permission,
+                retained_settings,
                 conversation,
                 updates,
             ),
@@ -102,9 +108,6 @@ impl AgentWorker {
             return Err(AdapterError::Rejected(
                 "attached Restart conversation changed".into(),
             ));
-        }
-        if let Some(settings) = &agent.conversation.settings {
-            channel.input.send(settings.runtime_input()).await?;
         }
         Ok((evidence, channel))
     }
@@ -354,6 +357,7 @@ impl AgentWorker {
             return rollback_inline(RollbackCause::EffectRefused, tracked_lease).await;
         }
         let ready_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;
+        let restored_choices = channel.input.restored_choices();
         let attachment = self
             .dependencies
             .registry
@@ -388,6 +392,10 @@ impl AgentWorker {
                     self.dependencies
                         .registry
                         .recover_lost_publication(&attachment)
+                        .await;
+                } else {
+                    store
+                        .record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices)
                         .await;
                 }
                 return Ok(Outcome::Published);

@@ -38,6 +38,27 @@ impl InMemoryHostedBackend {
         with_hosted_attachment_identity(identity, attach).await
     }
 
+    /// Install the receiver side of a synthetic, already accepted native reopen.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    // formal: blocked — The in-memory fixture updates the matching provider and Agent under its lock.
+    pub async fn record_fixture_reopen(
+        &self,
+        runtime: &RuntimeHandle,
+        slot: &AgentSlot,
+        operation: &str,
+        fence: u64,
+    ) -> crate::Result<()> {
+        let mut runtimes = self.runtimes.lock().await;
+        let agent = runtimes
+            .get_mut(runtime)
+            .and_then(|runtime| runtime.agents.get_mut(slot))
+            .ok_or_else(|| AdapterError::Unavailable("fixture receiver is absent".into()))?;
+        agent.rt_op_id = operation.into();
+        agent.accepted_fence = fence;
+        Ok(())
+    }
+
     /// Simulate a provider outage without implying that its runtimes are gone.
     pub fn set_inventory_unavailable(&self, unavailable: bool) {
         self.inventory_unavailable
