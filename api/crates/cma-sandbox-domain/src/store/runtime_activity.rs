@@ -25,6 +25,7 @@ pub use source::{
 pub use vector::{RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    valid_activity_row_metadata,
 };
 pub use vector_rules::{
     activity_rows_match, activity_sequence_matches, ActivityCounterValues, ActivityRowObservation,

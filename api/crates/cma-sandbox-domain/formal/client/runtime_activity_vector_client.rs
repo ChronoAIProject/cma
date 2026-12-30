@@ -1,6 +1,7 @@
 use cma_sandbox_domain::store::runtime_activity::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
-    activity_sandbox_row_matches, activity_sequence_matches, ActivityRowObservation, RuntimeActivityCounter,
+    activity_sandbox_row_matches, activity_sequence_matches, valid_activity_row_metadata,
+    ActivityRowObservation, RuntimeActivityCounter,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -82,6 +83,31 @@ pub fn check_activity_row(id: &str, revision: Option<u64>) {
         let code = (#[trigger] id@[i]) as u32;
         !(code < 32 || 127 <= code <= 159)
     });
+}
+
+pub fn check_activity_row_metadata(digest: &str) {
+    proof {
+        reveal_strlit("row");
+        reveal_strlit("f");
+        reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaF");
+        vstd::string::is_ascii_spec_bytes("row");
+        vstd::string::is_ascii_spec_bytes("f");
+        vstd::string::is_ascii_spec_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaF");
+    }
+    let accepted = valid_activity_row_metadata("row", None, digest);
+    let ghost bytes = digest.spec_bytes();
+    assert(accepted <==> bytes.len() == 64 && (forall |i: int| 0 <= i < 64 ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102))); // checks activity_row_metadata_rule with runtime_activity_vector_client::check_activity_row_metadata in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    let short = valid_activity_row_metadata("row", None, "f");
+    let uppercase = valid_activity_row_metadata("row", None, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaF");
+    let zero_revision = valid_activity_row_metadata("row", Some(0), digest);
+    assert(!short);
+    proof {
+        let upper = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaF";
+        assert(upper.spec_bytes().len() == 64 && upper.spec_bytes()[63] == 70);
+        assert(58 <= upper.spec_bytes()[63] < 97);
+    }
+    assert(!uppercase);
+    assert(!zero_revision);
 }
 
 pub fn check_activity_sandbox_row(

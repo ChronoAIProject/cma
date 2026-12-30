@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::binding::validation::valid_sha256;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -130,6 +132,12 @@ pub fn activity_row_identity_valid(id: &str, revision: Option<u64>) -> bool {
             },
         )
         && !matches!(revision, Some(0))
+}
+
+/// A retained row needs a valid identity, revision and lowercase metadata digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_row_metadata_rule(id, revision, digest, result)))]
+pub fn valid_activity_row_metadata(id: &str, revision: Option<u64>, digest: &str) -> bool {
+    activity_row_identity_valid(id, revision) && valid_sha256(digest)
 }
 
 /// The Sandbox's own row must carry its ID and both version stamps.

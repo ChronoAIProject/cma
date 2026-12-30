@@ -3,12 +3,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::vector_rules::{
-    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
-    activity_sandbox_row_matches, activity_sequence_matches, ActivityCounterValues,
+    activity_agent_member, activity_log_matches, activity_rows_match,
+    activity_sandbox_row_matches, activity_sequence_matches, valid_activity_row_metadata, ActivityCounterValues,
     ActivityRowObservation, RuntimeActivityCounter,
 };
 use super::{activity_ids_ordered, activity_row_count_allowed, invalid, SandboxStoreError};
-use crate::binding::validation::valid_sha256;
 use cma_types::SandboxId;
 
 /// Only allowlisted metadata contributes to this digest. It binds exact source
@@ -61,10 +60,9 @@ impl RuntimeActivityRecord {
         }
     }
 
+    // formal: core — Pass the original row identity, revision and metadata digest. | activity_row_metadata_rule
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !activity_row_identity_valid(&self.id, self.revision)
-            || !valid_sha256(&self.metadata_sha256)
-        {
+        if !valid_activity_row_metadata(&self.id, self.revision, &self.metadata_sha256) {
             return Err(invalid());
         }
         Ok(())

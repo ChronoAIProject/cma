@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn activity_row_metadata_rule(id: &str, revision: Option<u64>, digest: &str, result: bool) -> bool {
+-    result == (activity_row_rule(id, revision, true) && binding_digest_shape(digest, true))
++    result ==> (activity_row_rule(id, revision, true) && binding_digest_shape(digest, true))
+ }

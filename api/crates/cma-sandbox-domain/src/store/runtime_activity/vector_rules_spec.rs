@@ -1,3 +1,4 @@
+use crate::binding::validation::binding_digest_shape;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -56,6 +57,10 @@ pub open spec fn activity_row_rule(id: &str, revision: Option<u64>, result: bool
     result == (0 < id.spec_bytes().len() <= 512
         && revision != Some(0)
         && forall|i: int| 0 <= i < id@.len() ==> row_scalar_allowed(#[trigger] id@[i]))
+}
+
+pub open spec fn activity_row_metadata_rule(id: &str, revision: Option<u64>, digest: &str, result: bool) -> bool {
+    result == (activity_row_rule(id, revision, true) && binding_digest_shape(digest, true))
 }
 
 pub open spec fn activity_sandbox_row_rule(
