@@ -104,6 +104,19 @@ pub fn check_boundary_action() {
     assert(connection is RefreshConnection);
 }
 
+pub fn check_sandbox_wait() {
+    assert("other"@ != "sandbox"@) by(compute);
+    let changed = sandbox_wait_action(LaunchBlock::Reviving, "sandbox", "owner",
+        Some(("other", "owner", "reviving")));
+    assert(changed is RecordBlock); // checks sandbox_wait_result with check_sandbox_wait in only_an_unchanged_sandbox_wait_is_deferred
+    let unchanged = sandbox_wait_action(LaunchBlock::Reviving, "sandbox", "owner",
+        Some(("sandbox", "owner", "reviving")));
+    assert(unchanged is Defer);
+    let active = sandbox_wait_action(LaunchBlock::Reviving, "sandbox", "owner",
+        Some(("sandbox", "owner", "active")));
+    assert(active is Resume);
+}
+
 pub fn check_start_requirements() {
     let missing = start_requirements(true, false, false);
     assert(missing is RefreshMissing); // checks start_requirements_result with check_start_requirements in start_requirements_refusal_order
