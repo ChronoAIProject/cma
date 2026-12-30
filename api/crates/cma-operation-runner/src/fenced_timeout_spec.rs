@@ -1,4 +1,17 @@
+use cma_runtime_wire::fenced::reply_view;
+
 verus! {
+
+pub open spec fn agent_reply_slot_result<T>(
+    target: &QuiescenceTarget, reply: &ReplyEvidence<'_, T>, result: Option<&str>,
+) -> bool {
+    let observed = reply_view(reply).0;
+    let permitted = target matches QuiescenceTarget::AgentSlot { authority_fence, .. }
+        && observed == *authority_fence;
+    &&& (result is Some <==> permitted)
+    &&& (result matches Some(borrowed) ==>
+        target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@)
+}
 
 pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
     &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))

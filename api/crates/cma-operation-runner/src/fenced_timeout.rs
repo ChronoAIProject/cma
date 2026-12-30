@@ -18,6 +18,7 @@ pub use driver::{
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
+use cma_runtime_wire::fenced::ReplyEvidence;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
@@ -28,6 +29,23 @@ include!("fenced_timeout_spec.rs");
 /// Milliseconds reserved inside StartAgent's hard deadline for inline rollback.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
+
+/// Rule — Only a reply at the pinned Agent fence exposes that exact Agent slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_reply_slot_result(target, &reply, result)))]
+pub fn agent_reply_slot<'a, T>(
+    target: &'a QuiescenceTarget,
+    reply: ReplyEvidence<'_, T>,
+) -> Option<&'a str> {
+    let (observed, _) = reply.parts();
+    match target {
+        QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } if observed == *authority_fence => Some(slot.as_str()),
+        _ => None,
+    }
+}
 
 // Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_deadline_result(kind, hard_deadline_ms, result)))]

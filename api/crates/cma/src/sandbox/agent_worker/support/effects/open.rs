@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::agent_reply_slot;
 use cma_operation_runner::receiver::{startup_conversation_generation, valid_open_conversation_id};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
@@ -414,22 +415,15 @@ impl AgentOperationClaim {
         conversation_generation: u64,
         open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal);
-        };
+        let slot = agent_reply_slot(&self.context.quiescence_target, reply.reply_evidence())
+            .ok_or(PhaseBError::Fatal)?;
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
         let resources = &reply.receipt.resources;
         let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if reply.authority_fence != *authority_fence
-            || reply.receipt.rt_op_id != key.as_str()
+        if reply.receipt.rt_op_id != key.as_str()
             || resources.agent_id.as_str() != slot
             || resources != expected
             || !valid_open_conversation_id(conversation_id)
@@ -437,7 +431,7 @@ impl AgentOperationClaim {
             return Err(PhaseBError::Fatal);
         }
         Ok(VerifiedAgentOpen(AgentStartupReady {
-            agent_id: AgentId(slot.clone()),
+            agent_id: AgentId(slot.to_owned()),
             effect_key: reply.receipt.rt_op_id,
             open_request_sha256: open_request_sha256.to_owned(),
             authority_fence: reply.authority_fence,

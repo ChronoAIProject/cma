@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -44,3 +44,3 @@
+             ..
+-        } if observed == *authority_fence => Some(slot.as_str()),
++        } if observed >= *authority_fence => Some(slot.as_str()),
+         _ => None,

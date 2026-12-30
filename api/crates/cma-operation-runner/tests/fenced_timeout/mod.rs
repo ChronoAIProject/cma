@@ -5,6 +5,29 @@ mod retained_pause;
 mod retained_revive;
 
 #[test]
+fn agent_reply_must_name_the_exact_pinned_fence() {
+    use cma_runtime_wire::fenced::FencedReceipt;
+
+    let target = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        slot: "agent".into(),
+        authority_fence: 9,
+    };
+    for (fence, expected) in [(8, None), (9, Some("agent")), (10, None), (u64::MAX, None)] {
+        let reply = FencedReceipt::<_, ()>::new(fence, ());
+        assert_eq!(agent_reply_slot(&target, reply.reply_evidence()), expected);
+    }
+    let other = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
+    };
+    let reply = FencedReceipt::<_, ()>::new(9, ());
+    assert_eq!(agent_reply_slot(&other, reply.reply_evidence()), None);
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
