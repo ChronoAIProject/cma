@@ -61,7 +61,7 @@ async fn queued_cancellation_is_atomic_terminal_and_works_without_runtime_or_que
     agent.capabilities = crate::RuntimeCapabilities::default();
     store.lock().agents.insert(agent.id.clone(), agent.clone());
     request.command.queue_capacity = 1;
-    let original_logs = store.lock().agent_logs.get(&agent.id).cloned();
+    let original_logs = store.lock().domain.agent_logs.get(&agent.id).cloned();
     let original = applied(store.cancel_queued_response(request.clone()).await.unwrap());
     assert_eq!(original.response.receipt, source.receipt);
     assert_eq!(original.response.status, AgentResponseStatus::Cancelled);
@@ -81,7 +81,10 @@ async fn queued_cancellation_is_atomic_terminal_and_works_without_runtime_or_que
         assert_eq!(state.agent_commands.len(), 2);
         assert_eq!(state.queued_cancellations.len(), 1);
         assert_eq!(state.agent_command_orders[&agent.id].last_order, 2);
-        assert_eq!(state.agent_logs.get(&agent.id).cloned(), original_logs);
+        assert_eq!(
+            state.domain.agent_logs.get(&agent.id).cloned(),
+            original_logs
+        );
     }
     let legacy = store.reserve_command(request.command).await.unwrap();
     assert_eq!(

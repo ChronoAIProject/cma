@@ -259,6 +259,7 @@ pub(super) fn publish(
         return Ok(Superseded);
     }
     let log = state
+        .domain
         .agent_logs
         .get(&claim.agent.id)
         .ok_or(SandboxStoreError::SequenceConflict)?;
@@ -333,6 +334,7 @@ pub(super) fn publish(
         kind: kinds[index].clone(),
     });
     candidate
+        .domain
         .agent_logs
         .get_mut(&next.id)
         .ok_or(SandboxStoreError::SequenceConflict)?
@@ -417,7 +419,7 @@ fn published_matches(
                 same_parents(sandbox, workspace, claim) && tree == &witness.ready_tree
             },
         )
-        && state.agent_logs.get(&agent.id).is_some_and(|log| {
+        && state.domain.agent_logs.get(&agent.id).is_some_and(|log| {
             witness.logs.iter().all(|entry| {
                 usize::try_from(entry.seq - 1)
                     .ok()

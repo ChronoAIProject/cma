@@ -345,7 +345,6 @@ struct State {
         std::collections::BTreeMap<(AgentId, u64), super::channel_usage::ChannelUsageEvent>,
     channel_usage_operations: HashMap<String, (AgentId, u64)>,
     channel_usage_bindings: HashMap<String, (AgentId, u64)>,
-    agent_creation_provenance: HashMap<AgentId, super::AgentCreationProvenance>,
     resource_policies: HashMap<SandboxId, crate::resource_access::ResourcePolicyRecord>,
     resource_shares: HashMap<String, crate::resource_access::ShareMutationReceipt>,
     resource_share_commands: HashMap<String, crate::resource_access::ShareMutationReceipt>,
@@ -376,7 +375,6 @@ struct State {
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,
     sandbox_events: HashMap<SandboxId, Vec<SandboxEvent>>,
-    agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     agent_message_checkpoints: HashMap<AgentId, AgentMessageCheckpoint>,
     agent_retained_output: HashMap<AgentId, AgentMessageCheckpoint>,
     checkpoints: HashMap<(SandboxId, u64), super::SandboxCheckpointRef>,

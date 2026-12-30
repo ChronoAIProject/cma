@@ -335,7 +335,7 @@ fn newest_agent_log<'a>(
     state: &'a State,
     agent: &Agent,
 ) -> Result<Option<&'a AgentLogEntry>, SandboxStoreError> {
-    let Some(entries) = state.agent_logs.get(&agent.id) else {
+    let Some(entries) = state.domain.agent_logs.get(&agent.id) else {
         return Ok(None);
     };
     for (index, entry) in entries.iter().enumerate() {

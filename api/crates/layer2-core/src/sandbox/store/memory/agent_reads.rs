@@ -41,6 +41,7 @@ impl AgentReadQueryStore for InMemorySandboxStore {
             return Err(SandboxStoreError::CommandOutputMismatch);
         }
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);
@@ -105,7 +106,7 @@ impl InMemorySandboxStore {
     }
 
     pub(crate) fn replace_agent_log_for_test(&self, id: &AgentId, entries: Vec<AgentLogEntry>) {
-        self.lock().agent_logs.insert(id.clone(), entries);
+        self.lock().domain.agent_logs.insert(id.clone(), entries);
     }
 }
 

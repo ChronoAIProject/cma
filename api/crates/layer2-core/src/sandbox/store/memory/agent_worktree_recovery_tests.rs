@@ -134,14 +134,15 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
         state.worktrees[&next.worktree_id].base_commit,
         old_tree.base_commit
     );
-    assert_eq!(state.agent_logs, before.agent_logs);
+    assert_eq!(state.domain.agent_logs, before.domain.agent_logs);
     let creation = AgentCreation {
         agent: next.clone(),
         worktree: state.worktrees[&next.worktree_id].clone(),
-        initial_log: state.agent_logs[&next.id][0].clone(),
+        initial_log: state.domain.agent_logs[&next.id][0].clone(),
     };
     creation.validate_replay().unwrap();
-    crate::sandbox::agent_reads_fold::fold_agent_log(&next, &state.agent_logs[&next.id]).unwrap();
+    crate::sandbox::agent_reads_fold::fold_agent_log(&next, &state.domain.agent_logs[&next.id])
+        .unwrap();
     let parent = &state.sandboxes[&next.sandbox_id];
     let provenance = crate::sandbox::AgentCreationProvenance::from_legacy(
         &next,

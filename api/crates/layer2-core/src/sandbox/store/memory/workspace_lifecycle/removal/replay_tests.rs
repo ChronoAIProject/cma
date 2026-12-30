@@ -260,7 +260,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
     let child_history = child
         .as_ref()
-        .map(|agent| store.lock().agent_logs.get(&agent.id).cloned());
+        .map(|agent| store.lock().domain.agent_logs.get(&agent.id).cloned());
     if case.finishes() {
         let removed = remove()
             .await
@@ -343,7 +343,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
         if let Some(child) = &child {
             assert_eq!(state.agents.get(&child.id), Some(child));
             assert_eq!(
-                Some(state.agent_logs.get(&child.id).cloned()),
+                Some(state.domain.agent_logs.get(&child.id).cloned()),
                 child_history
             );
         }

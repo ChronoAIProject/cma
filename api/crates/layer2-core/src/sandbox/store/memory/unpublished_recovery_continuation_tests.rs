@@ -21,6 +21,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         let mut another = agent.clone();
         another.id = AgentId("agt_deleted_second".into());
         state
+            .domain
             .agent_logs
             .insert(another.id.clone(), vec![log(another.id.as_str(), 1, NOW)]);
         state.agents.insert(another.id.clone(), another);
@@ -29,7 +30,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         .unpublished_runtime_recovery_snapshot(&id)
         .await
         .unwrap();
-    let original_logs = store.lock().agent_logs.clone();
+    let original_logs = store.lock().domain.agent_logs.clone();
     let native_proof = proof(&before);
     assert!(native_proof.conversations.is_empty());
     let admitted = store
@@ -62,7 +63,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         );
         assert_eq!(original.status, AgentStatus::Deleted);
     }
-    assert_eq!(store.lock().agent_logs, original_logs);
+    assert_eq!(store.lock().domain.agent_logs, original_logs);
 }
 
 pub(super) struct RefuseUnverifiableProcess;

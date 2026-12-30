@@ -850,7 +850,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
         {
             let mut state = store.lock();
             match corruption {
-                0 => state.agent_logs.get_mut(&second.id).unwrap()[0].seq = 2,
+                0 => state.domain.agent_logs.get_mut(&second.id).unwrap()[0].seq = 2,
                 1 => {
                     state
                         .agents
@@ -860,7 +860,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
                         .last_seq = 2
                 }
                 2 => {
-                    state.agent_logs.get_mut(&second.id).unwrap()[0].agent_id =
+                    state.domain.agent_logs.get_mut(&second.id).unwrap()[0].agent_id =
                         AgentId("foreign".into())
                 }
                 3 => state
@@ -884,7 +884,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
         let after = store.lock().clone();
         assert_eq!(after.sandboxes, before.sandboxes);
         assert_eq!(after.agents, before.agents);
-        assert_eq!(after.agent_logs, before.agent_logs);
+        assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
         assert_eq!(after.sandbox_events, before.sandbox_events);
     }
 }
@@ -963,7 +963,7 @@ async fn runtime_loss_keeps_public_transcript_and_usage_readable_before_reopen()
         })
         .collect::<Vec<_>>();
     let before = fold_agent_log(&live, &logs).unwrap();
-    store.lock().agent_logs.insert(live.id.clone(), logs);
+    store.lock().domain.agent_logs.insert(live.id.clone(), logs);
     store
         .recover_runtime_loss(loss_request(&original))
         .await
@@ -1025,7 +1025,7 @@ async fn unmatched_agent_keeps_never_attempted_owner_input_readable_without_sche
             kind,
         })
         .collect::<Vec<_>>();
-    store.lock().agent_logs.insert(live.id.clone(), logs);
+    store.lock().domain.agent_logs.insert(live.id.clone(), logs);
     store
         .recover_runtime_loss(loss_request(&original))
         .await
@@ -1066,7 +1066,7 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
                     },
                 })
                 .collect();
-            state.agent_logs.insert(agent.id.clone(), logs);
+            state.domain.agent_logs.insert(agent.id.clone(), logs);
             state.agents.insert(agent.id.clone(), agent);
         }
     }

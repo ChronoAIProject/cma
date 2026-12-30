@@ -236,7 +236,7 @@ async fn approval_requires_pending_identity_from_exact_active_turn_snapshot() {
                 .unwrap()
                 .conversation
                 .last_seq = entries.last().unwrap().seq;
-            state.agent_logs.insert(agent.id.clone(), entries);
+            state.domain.agent_logs.insert(agent.id.clone(), entries);
         }
         let before = counts(&store);
         let result = store.reserve_targeted_control(request).await;

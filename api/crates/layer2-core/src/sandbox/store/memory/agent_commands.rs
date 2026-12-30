@@ -49,7 +49,11 @@ pub(super) fn settle_workspace_delete_commands(
     {
         return Err(SandboxStoreError::Conflict);
     }
-    let tail = state.agent_logs.get(&agent.id).and_then(|log| log.last());
+    let tail = state
+        .domain
+        .agent_logs
+        .get(&agent.id)
+        .and_then(|log| log.last());
     if tail.map_or(0, |entry| entry.seq) != cutoff
         || tail.is_some_and(|entry| entry.agent_id != agent.id)
         || cutoff < current.conversation.last_seq
@@ -453,6 +457,7 @@ pub(super) fn reserve(
             return Err(CommandLedgerError::NotAdmissible);
         }
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map(Vec::as_slice)

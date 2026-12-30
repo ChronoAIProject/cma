@@ -107,7 +107,7 @@ impl InMemorySandboxStore {
                         .agent_reuse_bindings
                         .values()
                         .any(|(id, _)| id == &agent.id)
-                        && state.agent_logs.get(&agent.id).is_some_and(|logs| {
+                        && state.domain.agent_logs.get(&agent.id).is_some_and(|logs| {
                             !logs.iter().any(|entry| {
                                 matches!(entry.kind, AgentLogKind::OwnerMessage { .. })
                             })
@@ -118,6 +118,7 @@ impl InMemorySandboxStore {
         {
             admission.materialize(&workspace)?;
             let logs = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .ok_or_else(|| SandboxStoreError::Corrupt("reused Agent has no log".into()))?;
@@ -147,6 +148,7 @@ impl InMemorySandboxStore {
                     agent.work.settle(admission.event_at.clone());
                 }
                 candidate
+                    .domain
                     .agent_logs
                     .get_mut(&agent.id)
                     .expect("validated log")
@@ -241,6 +243,7 @@ impl InMemorySandboxStore {
         if state.worktrees.contains_key(&creation.worktree.id)
             || state.agents.contains_key(&creation.agent.id)
             || state
+                .domain
                 .agent_creation_provenance
                 .contains_key(&creation.agent.id)
             || state.worktrees.values().any(|stored| {
@@ -252,6 +255,7 @@ impl InMemorySandboxStore {
 
         let mut candidate = state.clone();
         candidate
+            .domain
             .agent_creation_provenance
             .insert(creation.agent.id.clone(), provenance);
         let mut next_workspace = workspace.clone();
@@ -297,7 +301,7 @@ impl InMemorySandboxStore {
         candidate
             .agents
             .insert(creation.agent.id.clone(), creation.agent.clone());
-        candidate.agent_logs.insert(
+        candidate.domain.agent_logs.insert(
             creation.agent.id.clone(),
             vec![creation.initial_log.clone()],
         );
@@ -375,6 +379,7 @@ fn replay_agent_admission(
             .cloned()
             .ok_or_else(|| SandboxStoreError::Corrupt("agent worktree is missing".into()))?;
         let initial_log = state
+            .domain
             .agent_logs
             .get(&existing.id)
             .and_then(|entries| entries.first())

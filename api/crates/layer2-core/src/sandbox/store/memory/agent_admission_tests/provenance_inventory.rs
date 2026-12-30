@@ -61,8 +61,8 @@ async fn provenance_inventory_filters_legacy_evidence_and_pages_past_excluded_ca
     let unknown = AgentId("agt_inventory_201".into());
     {
         let mut state = store.lock();
-        state.agent_creation_provenance.clear();
-        state.agent_logs.remove(&unknown);
+        state.domain.agent_creation_provenance.clear();
+        state.domain.agent_logs.remove(&unknown);
     }
     let before = store.lock().clone();
     let service = service(store.clone());
@@ -100,10 +100,10 @@ async fn provenance_inventory_filters_legacy_evidence_and_pages_past_excluded_ca
     assert_eq!(second.items[0].agent_id.as_str(), "agt_inventory_002");
     let after = store.lock();
     assert_eq!(before.agents, after.agents);
-    assert_eq!(before.agent_logs, after.agent_logs);
+    assert_eq!(before.domain.agent_logs, after.domain.agent_logs);
     assert_eq!(
-        before.agent_creation_provenance,
-        after.agent_creation_provenance
+        before.domain.agent_creation_provenance,
+        after.domain.agent_creation_provenance
     );
     assert_eq!(before.resource_policies, after.resource_policies);
 }
@@ -149,6 +149,7 @@ async fn provenance_inventory_keeps_retained_deleted_agents_and_refuses_corrupt_
     assert_eq!(page.next.as_deref(), Some(first.as_str()));
     store
         .lock()
+        .domain
         .agent_creation_provenance
         .get_mut(&second)
         .unwrap()

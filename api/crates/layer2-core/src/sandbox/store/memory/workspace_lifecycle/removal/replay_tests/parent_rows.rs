@@ -288,7 +288,7 @@ async fn verify_retired_victim(
                 child.deleted_at = Some(NOW.into());
                 child.work.settle(NOW.into());
                 state.agents.insert(child.id.clone(), child.clone());
-                state.agent_logs.insert(
+                state.domain.agent_logs.insert(
                     child.id.clone(),
                     vec![AgentLogEntry {
                         agent_id: child.id.clone(),
@@ -329,7 +329,7 @@ async fn verify_retired_victim(
                 state.worktrees.remove(&sibling.id).unwrap();
             }
             RetiredVictim::UnprovedDelete => {
-                state.agent_logs.remove(&child.id).unwrap();
+                state.domain.agent_logs.remove(&child.id).unwrap();
             }
             RetiredVictim::CorruptLineage => {
                 state.worktrees.get_mut(&tree.id).unwrap().agent_id = None;
@@ -340,7 +340,7 @@ async fn verify_retired_victim(
             before,
             state.agents.clone(),
             state.worktrees.clone(),
-            state.agent_logs.clone(),
+            state.domain.agent_logs.clone(),
         )
     };
 
@@ -401,7 +401,7 @@ async fn verify_retired_victim(
     assert!(effect.directory_removal.is_none());
     assert_eq!(state.agents, agents);
     assert_eq!(state.worktrees, worktrees);
-    assert_eq!(state.agent_logs, history);
+    assert_eq!(state.domain.agent_logs, history);
     assert_eq!(state.sandboxes.get(&parent.id), Some(&parent));
 }
 

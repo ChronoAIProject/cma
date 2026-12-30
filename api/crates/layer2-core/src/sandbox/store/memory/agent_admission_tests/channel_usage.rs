@@ -157,7 +157,10 @@ async fn channel_usage_manual_and_trigger_origins_survive_attach_use_reset_detac
             history.items[3].reason,
             ChannelBindingChangeReason::AdministrativeIntervention
         );
-        assert_eq!(store.lock().agent_logs[id], vec![creation.initial_log]);
+        assert_eq!(
+            store.lock().domain.agent_logs[id],
+            vec![creation.initial_log]
+        );
         assert_eq!(
             store.lock().agents[id].conversation,
             creation.agent.conversation

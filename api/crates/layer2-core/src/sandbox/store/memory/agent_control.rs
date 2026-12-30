@@ -287,7 +287,7 @@ impl InMemorySandboxStore {
             .worktrees
             .get(&current.worktree_id)
             .ok_or(SandboxStoreError::NotFound)?;
-        let tail = state.agent_logs.get(&id).and_then(|log| log.last());
+        let tail = state.domain.agent_logs.get(&id).and_then(|log| log.last());
         validate(&mutation, current, tree, tail)?;
         let last_seq = tail.map_or(0, |entry| entry.seq);
         let checkpoint = state
@@ -311,16 +311,20 @@ impl InMemorySandboxStore {
         if let Some(event) = mutation.sandbox_event {
             append_sandbox_event(&mut next, &sandbox_id, mutation.appended_at.clone(), event)?;
         }
-        next.agent_logs.entry(id.clone()).or_default().extend(
-            (last_seq + 1..)
-                .zip(mutation.agent_logs)
-                .map(|(seq, kind)| AgentLogEntry {
-                    agent_id: id.clone(),
-                    seq,
-                    appended_at: mutation.appended_at.clone(),
-                    kind,
-                }),
-        );
+        next.domain
+            .agent_logs
+            .entry(id.clone())
+            .or_default()
+            .extend(
+                (last_seq + 1..)
+                    .zip(mutation.agent_logs)
+                    .map(|(seq, kind)| AgentLogEntry {
+                        agent_id: id.clone(),
+                        seq,
+                        appended_at: mutation.appended_at.clone(),
+                        kind,
+                    }),
+            );
         if current.status == AgentStatus::Deleting && mutation.agent.status == AgentStatus::Deleted
         {
             let lease = current

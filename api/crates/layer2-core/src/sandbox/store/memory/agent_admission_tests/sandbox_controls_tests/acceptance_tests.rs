@@ -53,12 +53,12 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
     assert_eq!(root.credential, before.sandboxes[&root.id].credential);
     assert_eq!(root.owner, before.sandboxes[&root.id].owner);
     assert_eq!(after.agents, before.agents);
-    assert_eq!(after.agent_logs, before.agent_logs);
+    assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
     assert_eq!(after.worktrees, before.worktrees);
     assert_eq!(after.workspaces, before.workspaces);
     assert_eq!(
-        after.agent_creation_provenance,
-        before.agent_creation_provenance
+        after.domain.agent_creation_provenance,
+        before.domain.agent_creation_provenance
     );
     assert_eq!(
         after.sandbox_events[&root.id].len(),

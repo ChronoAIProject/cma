@@ -342,7 +342,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .agent_reuse_bindings
             .retain(|_, (agent_id, _)| !agent_ids.contains(agent_id));
         for agent_id in agent_ids {
-            state.agent_logs.remove(&agent_id);
+            state.domain.agent_logs.remove(&agent_id);
         }
         Ok(())
     }

@@ -3,7 +3,7 @@ use crate::sandbox::suggestions::*;
 use crate::sandbox::{agent_io::AnswerContext, AgentReadError};
 
 pub(super) fn enqueue(state: &mut State, id: &AgentId) {
-    let Some(logs) = state.agent_logs.get(id) else {
+    let Some(logs) = state.domain.agent_logs.get(id) else {
         return;
     };
     let Some(AgentLogEntry {
@@ -104,6 +104,7 @@ fn current(state: &State, work: &SuggestionWork) -> bool {
         return false;
     };
     let logs = state
+        .domain
         .agent_logs
         .get(&agent.id)
         .map(Vec::as_slice)

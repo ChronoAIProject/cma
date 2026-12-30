@@ -205,7 +205,7 @@ fn append_delete_history(
     events: impl IntoIterator<Item = AgentLogKind>,
     at: &str,
 ) -> Result<(), SandboxStoreError> {
-    let logs = state.agent_logs.entry(agent.id.clone()).or_default();
+    let logs = state.domain.agent_logs.entry(agent.id.clone()).or_default();
     if logs.last().map_or(0, |entry| entry.seq) != agent.conversation.last_seq {
         return Err(SandboxStoreError::SequenceConflict);
     }

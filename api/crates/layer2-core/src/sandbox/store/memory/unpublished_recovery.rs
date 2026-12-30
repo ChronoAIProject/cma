@@ -59,6 +59,7 @@ fn load(
     }
     for agent in &agents {
         let logs = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);

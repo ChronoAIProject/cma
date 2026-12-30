@@ -37,6 +37,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
         };
         for (agent, _) in agents.iter().filter(|(agent, _)| agent.status.is_live()) {
             let logs = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .map(Vec::as_slice)
@@ -221,6 +222,7 @@ fn sandbox_agent_log_rows(state: &State, sandbox_id: &SandboxId) -> Vec<(Agent, 
         .into_iter()
         .map(|agent| {
             let last_seq = state
+                .domain
                 .agent_logs
                 .get(&agent.id)
                 .and_then(|entries| entries.last())
@@ -236,7 +238,7 @@ fn append_lifecycle_agent_log(
     appended_at: String,
     kind: AgentLogKind,
 ) -> Result<(), SandboxStoreError> {
-    let log = state.agent_logs.entry(agent_id.clone()).or_default();
+    let log = state.domain.agent_logs.entry(agent_id.clone()).or_default();
     let seq = u64::try_from(log.len())
         .map_err(|_| SandboxStoreError::SequenceConflict)?
         .checked_add(1)

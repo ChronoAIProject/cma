@@ -171,7 +171,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             .await
             .unwrap();
         before.validate().unwrap();
-        let logs = store.lock().agent_logs.clone();
+        let logs = store.lock().domain.agent_logs.clone();
         let verifier = Arc::new(CountingVerifier::default());
         let release = Arc::new(PinnedReleasedRuntime::new(
             latest,
@@ -229,7 +229,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             before
         );
         assert!(!store.lock().sandbox_events.contains_key(&id));
-        assert_eq!(store.lock().agent_logs, logs);
+        assert_eq!(store.lock().domain.agent_logs, logs);
 
         {
             let mut state = store.lock();
@@ -265,7 +265,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             state.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
-        assert_eq!(state.agent_logs, logs);
+        assert_eq!(state.domain.agent_logs, logs);
     }
 }
 

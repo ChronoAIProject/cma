@@ -19,6 +19,7 @@ pub(super) fn snapshot(
     let mut history_digest = Sha256::new();
     for agent in &original.agents {
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);

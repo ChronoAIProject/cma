@@ -34,6 +34,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
         let mut state = store.lock();
         state.sandboxes.insert(id.clone(), sandbox);
         state
+            .domain
             .agent_logs
             .insert(child.id.clone(), vec![log(child.id.as_str(), 1, NOW)]);
         state.agents.insert(child.id.clone(), child);
@@ -109,7 +110,7 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
     let evidence = inspector(&store, false, false);
     let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
     let before = store.retained_runtime_recovery_snapshot(&id).await.unwrap();
-    let logs = store.lock().agent_logs.clone();
+    let logs = store.lock().domain.agent_logs.clone();
     let events = store.lock().sandbox_events.clone();
     let result = service.assess(&caller, &id).await.unwrap();
     assert_eq!(result.disposition, D::ExactBootReplacement);
@@ -119,7 +120,7 @@ async fn owner_read_is_default_closed_and_cannot_mutate_records_or_logs() {
         store.retained_runtime_recovery_snapshot(&id).await.unwrap(),
         before
     );
-    assert_eq!(store.lock().agent_logs, logs);
+    assert_eq!(store.lock().domain.agent_logs, logs);
     assert_eq!(store.lock().sandbox_events, events);
     let public = serde_json::to_string(&result).unwrap();
     assert!(!public.contains(id.as_str()));
@@ -164,7 +165,7 @@ async fn authorization_precedes_child_history_and_native_inspection() {
     let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
     // A corrupt log would otherwise fail inspection, but is never disclosed to
     // another owner or a caller lacking the capability.
-    store.lock().agent_logs.values_mut().next().unwrap()[0].seq = 99;
+    store.lock().domain.agent_logs.values_mut().next().unwrap()[0].seq = 99;
     caller.subject = crate::SubjectId("another-owner".into());
     assert!(matches!(
         service.assess(&caller, &id).await,
@@ -220,7 +221,7 @@ async fn cancellation_and_deadline_release_one_nonqueued_permit() {
 #[tokio::test]
 async fn diagnostic_read_accepts_published_history_without_expanding_original_admission() {
     let (store, _, id) = fixture();
-    store.lock().agent_logs.values_mut().next().unwrap()[0].kind =
+    store.lock().domain.agent_logs.values_mut().next().unwrap()[0].kind =
         AgentLogKind::ConversationOpened {
             conversation_id: "original-conversation".into(),
             runtime_generation: 1,
@@ -230,6 +231,6 @@ async fn diagnostic_read_accepts_published_history_without_expanding_original_ad
         .unpublished_runtime_recovery_snapshot(&id)
         .await
         .is_err());
-    store.lock().agent_logs.values_mut().next().unwrap()[0].seq = 2;
+    store.lock().domain.agent_logs.values_mut().next().unwrap()[0].seq = 2;
     assert!(store.retained_runtime_recovery_snapshot(&id).await.is_err());
 }

@@ -46,7 +46,7 @@ fn insert(
                 },
             ];
             agent.conversation.last_seq = logs.len() as u64;
-            state.agent_logs.insert(
+            state.domain.agent_logs.insert(
                 agent.id.clone(),
                 logs.into_iter()
                     .enumerate()
@@ -153,7 +153,13 @@ async fn idle_reopen_refuses_a_live_child_before_observing_a_replacement_boot() 
                 agent.status = AgentStatus::Ready;
                 agent.conversation.last_seq -= 1;
                 let agent_id = agent.id.clone();
-                state.agent_logs.get_mut(&agent_id).unwrap().pop().unwrap();
+                state
+                    .domain
+                    .agent_logs
+                    .get_mut(&agent_id)
+                    .unwrap()
+                    .pop()
+                    .unwrap();
             }
             parent
         };
@@ -256,7 +262,17 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         store.lock().agents.values().next(),
         before.retained.agents.first()
     );
-    assert_eq!(store.lock().agent_logs.values().next().unwrap().len(), 3);
+    assert_eq!(
+        store
+            .lock()
+            .domain
+            .agent_logs
+            .values()
+            .next()
+            .unwrap()
+            .len(),
+        3
+    );
     {
         let mut state = store.lock();
         let parent = state.sandboxes.get_mut(&id).unwrap();

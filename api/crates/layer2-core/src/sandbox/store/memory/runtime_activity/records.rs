@@ -177,6 +177,7 @@ pub(super) fn capture(
             vector.command_orders.push(record);
         }
         let logs = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map(Vec::as_slice)

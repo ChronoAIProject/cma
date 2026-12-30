@@ -321,6 +321,7 @@ fn linked_removed_worktree<'a>(state: &'a State, agent: &Agent) -> Option<&'a Wo
 
 fn terminal_delete_log(state: &State, agent: &Agent) -> bool {
     state
+        .domain
         .agent_logs
         .get(&agent.id)
         .and_then(|log| log.last())

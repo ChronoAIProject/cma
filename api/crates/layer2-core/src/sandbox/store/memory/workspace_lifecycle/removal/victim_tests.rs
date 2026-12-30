@@ -92,7 +92,7 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
     let mut state = State::default();
     state.worktrees.insert(tree.id.clone(), tree.clone());
     assert!(!qualified_child_delete(&state, &child));
-    state.agent_logs.insert(
+    state.domain.agent_logs.insert(
         child.id.clone(),
         vec![AgentLogEntry {
             agent_id: child.id.clone(),
@@ -257,7 +257,7 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
             .insert(workspace.id.clone(), workspace.clone());
         state.agents.insert(child.id.clone(), child.clone());
         state.worktrees.insert(tree.id.clone(), tree.clone());
-        state.agent_logs.insert(
+        state.domain.agent_logs.insert(
             child.id.clone(),
             vec![AgentLogEntry {
                 agent_id: child.id.clone(),

@@ -1143,6 +1143,8 @@ items = [
     "store::DesktopSessionRequest::sandbox_id",
     "store::DesktopSessionRequest::session_id",
     "store::MemoryState",
+    "store::MemoryState::agent_creation_provenance",
+    "store::MemoryState::agent_logs",
     "store::MemoryState::agent_reuse_bindings",
     "store::MemoryState::close_sandbox_session",
     "store::MemoryState::has_open_sandbox_session",

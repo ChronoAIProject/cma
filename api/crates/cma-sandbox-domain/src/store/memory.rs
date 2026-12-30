@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use cma_types::{AgentId, SandboxId, SubjectId};
 
+use crate::agent_log_records::AgentLogEntry;
+use crate::provenance_records::AgentCreationProvenance;
 use crate::quota::SandboxQuotaOverride;
 
 mod sessions;
@@ -13,6 +15,8 @@ mod sessions;
 pub struct MemoryState {
     pub runtime_loss_images: HashMap<SandboxId, (String, String)>,
     pub sandbox_quotas: HashMap<SubjectId, SandboxQuotaOverride>,
+    pub agent_creation_provenance: HashMap<AgentId, AgentCreationProvenance>,
+    pub agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     pub agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     pub sandbox_sessions: BTreeMap<(SandboxId, String), String>,
 }

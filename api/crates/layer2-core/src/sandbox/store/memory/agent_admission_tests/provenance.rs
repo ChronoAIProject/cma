@@ -36,8 +36,11 @@ async fn provenance_records_creator_separately_and_retry_never_relabels_it() {
         AgentAdmissionResult::Existing(_)
     ));
     let state = store.lock();
-    assert_eq!(state.agent_creation_provenance.len(), 1);
-    assert_eq!(state.agent_creation_provenance[&first.agent.id], before);
+    assert_eq!(state.domain.agent_creation_provenance.len(), 1);
+    assert_eq!(
+        state.domain.agent_creation_provenance[&first.agent.id],
+        before
+    );
 }
 
 #[tokio::test]
@@ -74,7 +77,7 @@ async fn provenance_survives_lifecycle_profile_changes_and_refuses_recycled_iden
         let mut state = store.lock();
         state.agents.remove(&first.agent.id);
         state.worktrees.remove(&first.worktree.id);
-        state.agent_logs.remove(&first.agent.id);
+        state.domain.agent_logs.remove(&first.agent.id);
     }
     let mut recycled = request;
     recycled.creation_key = "another-creation".into();
@@ -84,7 +87,7 @@ async fn provenance_survives_lifecycle_profile_changes_and_refuses_recycled_iden
         SandboxStoreError::Duplicate
     );
     assert_eq!(
-        store.lock().agent_creation_provenance[&first.agent.id],
+        store.lock().domain.agent_creation_provenance[&first.agent.id],
         before
     );
 }
@@ -103,7 +106,7 @@ async fn provenance_rolls_back_when_a_later_creation_event_cannot_commit() {
         .await
         .is_err());
     let state = store.lock();
-    assert!(state.agent_creation_provenance.is_empty());
+    assert!(state.domain.agent_creation_provenance.is_empty());
     assert!(state.agents.is_empty());
     assert!(state.worktrees.is_empty());
 }
@@ -174,6 +177,7 @@ async fn provenance_legacy_inference_requires_exact_creation_evidence() {
         let first = created(store.admit_agent(request).await.unwrap());
         store
             .lock()
+            .domain
             .agent_creation_provenance
             .remove(&first.agent.id);
         let mut snapshot = store
@@ -209,6 +213,7 @@ async fn provenance_legacy_inference_requires_exact_creation_evidence() {
         ));
         assert!(!store
             .lock()
+            .domain
             .agent_creation_provenance
             .contains_key(&first.agent.id));
     }
@@ -299,5 +304,5 @@ async fn provenance_trigger_worker_does_not_invent_a_human_launcher() {
         store.admit_agent(request).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
-    assert_eq!(store.lock().agent_creation_provenance.len(), 1);
+    assert_eq!(store.lock().domain.agent_creation_provenance.len(), 1);
 }

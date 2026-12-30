@@ -412,6 +412,7 @@ async fn failed_atomic_commits_preserve_the_aggregate_and_live_assembly() {
     {
         let mut state = store.lock();
         state
+            .domain
             .agent_logs
             .get_mut(&working.id)
             .unwrap()

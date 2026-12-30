@@ -46,6 +46,7 @@ pub(super) fn bind_dispatch(
         }
     }
     let latest_turn = state
+        .domain
         .agent_logs
         .get(&claim.agent_id)
         .into_iter()
@@ -126,7 +127,7 @@ pub(super) fn reconcile(
         .cloned()
         .ok_or(CommandLedgerError::Corrupt)?;
     let mut evidence = CommandEvidence::new(&command)?;
-    for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
+    for entry in state.domain.agent_logs.get(&agent_id).into_iter().flatten() {
         evidence.observe(entry)?;
     }
     let retry_current = evidence.has_source_deferred()

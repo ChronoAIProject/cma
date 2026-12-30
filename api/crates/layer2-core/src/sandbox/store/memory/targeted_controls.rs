@@ -153,6 +153,7 @@ fn pending(
     agent: &Agent,
 ) -> Result<Vec<crate::sandbox::AgentLogEntry>, CommandLedgerError> {
     let entries = state
+        .domain
         .agent_logs
         .get(&agent.id)
         .map(Vec::as_slice)

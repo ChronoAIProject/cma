@@ -145,6 +145,7 @@ fn validate_mutation(
         current,
         mutation,
         state
+            .domain
             .agent_logs
             .get(&current.id)
             .and_then(|entries| entries.last()),
@@ -155,6 +156,7 @@ fn validate_mutation(
         .get(&current.worktree_id)
         .ok_or(SandboxStoreError::NotFound)?;
     let actual_last_seq = state
+        .domain
         .agent_logs
         .get(&mutation.agent.id)
         .and_then(|entries| entries.last())
@@ -183,7 +185,7 @@ fn append_agent_log(
     appended_at: String,
     kind: AgentLogKind,
 ) -> Result<(), SandboxStoreError> {
-    let log = state.agent_logs.entry(agent_id.clone()).or_default();
+    let log = state.domain.agent_logs.entry(agent_id.clone()).or_default();
     let seq = u64::try_from(log.len())
         .map_err(|_| SandboxStoreError::SequenceConflict)?
         .checked_add(1)

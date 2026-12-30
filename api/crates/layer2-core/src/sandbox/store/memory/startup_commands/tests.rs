@@ -127,7 +127,13 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         AgentStartupPublication::Superseded
     );
     *store.lock() = state_before_fault.clone();
-    store.lock().agent_logs.get_mut(&agent.id).unwrap().pop();
+    store
+        .lock()
+        .domain
+        .agent_logs
+        .get_mut(&agent.id)
+        .unwrap()
+        .pop();
     assert!(matches!(
         store.publish_startup_ready(&claim, &proof, &at).await,
         Err(SandboxStoreError::SequenceConflict)
@@ -190,7 +196,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
         *store.lock() = published_state.clone();
         {
             let mut state = store.lock();
-            let logs = state.agent_logs.get_mut(&agent.id).unwrap();
+            let logs = state.domain.agent_logs.get_mut(&agent.id).unwrap();
             logs.remove(logs.len() - 1 - offset);
         }
         assert_eq!(

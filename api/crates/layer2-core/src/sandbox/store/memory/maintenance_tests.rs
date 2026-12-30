@@ -263,7 +263,7 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
 #[tokio::test]
 async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evidence() {
     let (missing_store, missing_sandbox, _) = idle_fixture("sbx_missing_log");
-    missing_store.lock().agent_logs.clear();
+    missing_store.lock().domain.agent_logs.clear();
     assert_pause_not_eligible(&missing_store, &missing_sandbox.id).await;
 
     let (partial_store, partial_sandbox, first) = idle_fixture("sbx_partial_set");
@@ -272,7 +272,11 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
         .lock()
         .agents
         .insert(second.id.clone(), second);
-    assert!(partial_store.lock().agent_logs.contains_key(&first.id));
+    assert!(partial_store
+        .lock()
+        .domain
+        .agent_logs
+        .contains_key(&first.id));
     assert_pause_not_eligible(&partial_store, &partial_sandbox.id).await;
 
     let (stale_store, stale_sandbox, stale_agent) = idle_fixture("sbx_stale_seq");
@@ -316,6 +320,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
     let (stream_store, stream_sandbox, stream_agent) = idle_fixture("sbx_corrupt_log");
     stream_store
         .lock()
+        .domain
         .agent_logs
         .get_mut(&stream_agent.id)
         .unwrap()[0]
@@ -745,7 +750,11 @@ fn insert_logs(store: &InMemorySandboxStore, agent_id: &AgentId, timestamps: &[&
             )
         })
         .collect();
-    store.lock().agent_logs.insert(agent_id.clone(), entries);
+    store
+        .lock()
+        .domain
+        .agent_logs
+        .insert(agent_id.clone(), entries);
 }
 
 fn pause_request(sandbox_id: &SandboxId) -> SandboxInactivityPauseRequest {

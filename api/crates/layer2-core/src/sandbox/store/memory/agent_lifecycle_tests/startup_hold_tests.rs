@@ -22,7 +22,7 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
     };
     {
         let mut state = store.lock();
-        let logs = state.agent_logs.get_mut(&creation.agent.id).unwrap();
+        let logs = state.domain.agent_logs.get_mut(&creation.agent.id).unwrap();
         for seq in logs.len() as u64 + 1..10_000 {
             logs.push(AgentLogEntry {
                 agent_id: creation.agent.id.clone(),
@@ -50,7 +50,7 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             .conversation
             .last_seq = 10_000;
     }
-    let original = store.lock().agent_logs[&creation.agent.id].clone();
+    let original = store.lock().domain.agent_logs[&creation.agent.id].clone();
     let start = SystemTime::now() + Duration::from_secs(1);
     for step in 0_u64..3 {
         let at = start + Duration::from_secs(step * 6);
@@ -89,7 +89,7 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
         assert_eq!(held.work.cleanup_debt, creation.agent.work.cleanup_debt);
         assert_eq!(held.work.original_open, creation.agent.work.original_open);
         assert!(held.failure.is_none());
-        let logs = &store.lock().agent_logs[&held.id];
+        let logs = &store.lock().domain.agent_logs[&held.id];
         assert_eq!(logs.len(), 10_000);
         assert_eq!(logs.as_slice(), original.as_slice());
         assert_eq!(logs[9_999].kind, marker);

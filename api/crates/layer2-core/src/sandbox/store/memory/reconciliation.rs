@@ -87,7 +87,11 @@ impl InMemorySandboxStore {
                         "stored Agent key disagrees with its identity".into(),
                     ));
                 }
-                let logs = state.agent_logs.get(key).map_or(&[][..], Vec::as_slice);
+                let logs = state
+                    .domain
+                    .agent_logs
+                    .get(key)
+                    .map_or(&[][..], Vec::as_slice);
                 validate_log_stream(key, logs)?;
                 Ok((agent.clone(), logs.last().map_or(0, |entry| entry.seq)))
             })
@@ -108,7 +112,7 @@ impl InMemorySandboxStore {
                 change.expected_revision,
                 change.agent
             )?;
-            let log = candidate.agent_logs.entry(id.clone()).or_default();
+            let log = candidate.domain.agent_logs.entry(id.clone()).or_default();
             let mut sequence = change.expected_last_seq;
             for kind in change.logs {
                 sequence = sequence

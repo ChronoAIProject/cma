@@ -92,7 +92,11 @@ fn task_snapshot(
         .agent
         .as_ref()
         .ok_or(SandboxStoreError::NotFound)?;
-    let entries = state.agent_logs.get(id).map_or(&[][..], Vec::as_slice);
+    let entries = state
+        .domain
+        .agent_logs
+        .get(id)
+        .map_or(&[][..], Vec::as_slice);
     let pending_work = state.agent_commands.values().any(|command| {
         command.receipt.envelope.agent_id == agent.id && !command.status.is_terminal()
     });

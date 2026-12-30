@@ -198,7 +198,7 @@ async fn concurrent_admissions_at_limit_minus_one_admit_exactly_one() {
     let state = store.lock();
     assert_eq!(state.agents.len(), 2);
     assert_eq!(state.worktrees.len(), 2);
-    assert_eq!(state.agent_logs.len(), 2);
+    assert_eq!(state.domain.agent_logs.len(), 2);
     assert_eq!(state.workspaces[&workspace().id].next_worktree_number, 3);
 }
 
@@ -321,7 +321,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
             state.sandbox_events.clone(),
             state.worktrees.len(),
             state.agents.len(),
-            state.agent_logs.len(),
+            state.domain.agent_logs.len(),
         )
     };
 
@@ -335,7 +335,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     assert_eq!(state.sandbox_events, before.2);
     assert_eq!(state.worktrees.len(), before.3);
     assert_eq!(state.agents.len(), before.4);
-    assert_eq!(state.agent_logs.len(), before.5);
+    assert_eq!(state.domain.agent_logs.len(), before.5);
 }
 
 #[tokio::test]

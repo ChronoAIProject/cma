@@ -16,7 +16,7 @@ impl AgentLogStore for InMemorySandboxStore {
         if !state.agents.contains_key(agent_id) {
             return Err(SandboxStoreError::NotFound);
         }
-        let log = state.agent_logs.entry(agent_id.clone()).or_default();
+        let log = state.domain.agent_logs.entry(agent_id.clone()).or_default();
         let seq = u64::try_from(log.len())
             .map_err(|_| SandboxStoreError::SequenceConflict)?
             .checked_add(1)
@@ -39,7 +39,7 @@ impl AgentLogStore for InMemorySandboxStore {
         limit: u16,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         let rows = bounded_events(
-            self.lock().agent_logs.get(agent_id),
+            self.lock().domain.agent_logs.get(agent_id),
             after,
             limit,
             |event| event.seq,
@@ -68,6 +68,7 @@ impl AgentLogStore for InMemorySandboxStore {
             return Err(SandboxStoreError::SequenceConflict);
         }
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);
@@ -106,6 +107,7 @@ impl AgentLogStore for InMemorySandboxStore {
             .get(agent_id)
             .ok_or(SandboxStoreError::NotFound)?;
         let log = state
+            .domain
             .agent_logs
             .get(agent_id)
             .ok_or(SandboxStoreError::SequenceConflict)?;
@@ -147,6 +149,7 @@ impl AgentLogStore for InMemorySandboxStore {
                     .get(agent_id)
                     .ok_or(SandboxStoreError::NotFound)?;
                 let log = state
+                    .domain
                     .agent_logs
                     .get(agent_id)
                     .ok_or(SandboxStoreError::SequenceConflict)?;
