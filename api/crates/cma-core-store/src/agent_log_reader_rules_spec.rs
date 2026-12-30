@@ -395,7 +395,7 @@ pub open spec fn publication_admission_gates(recovery: bool, pending_worker: boo
 }
 
 pub open spec fn publication_worker_namespace(key: &str, result: bool) -> bool {
-    let prefix = PENDING_WORKER_PREFIX.spec_bytes();
+    let prefix = PENDING_WORKER_PREFIX_BYTES@;
     let bytes = key.spec_bytes();
     result == (bytes.len() >= prefix.len()
         && forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])

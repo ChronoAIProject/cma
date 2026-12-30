@@ -19,7 +19,11 @@ use crate::{
     agent_log_segments::{corrupt, digest, required_nullable, MAX_SEQUENCE},
 };
 
-pub use crate::agent_log_reader_rules::PENDING_WORKER_PREFIX;
+pub const PENDING_WORKER_PREFIX: &str =
+    match std::str::from_utf8(&crate::agent_log_reader_rules::PENDING_WORKER_PREFIX_BYTES) {
+        Ok(prefix) => prefix,
+        Err(_) => panic!("pending worker namespace must be valid UTF-8"),
+    };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GateName {

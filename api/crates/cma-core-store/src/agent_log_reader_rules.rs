@@ -843,20 +843,23 @@ pub fn admission_gate_policy(recovery: bool, pending_worker: bool) -> AdmissionG
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const PENDING_WORKER_PREFIX: &str = "pending-worker:v1:";
+pub const PENDING_WORKER_PREFIX_BYTES: [u8; 18] = [
+    b'p', b'e', b'n', b'd', b'i', b'n', b'g', b'-', b'w', b'o', b'r', b'k', b'e', b'r', b':', b'v',
+    b'1', b':',
+];
 
 /// Reserve only the exact byte prefix; the caller owns the rest of the key.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_worker_namespace(key, r)))]
 pub fn pending_worker_key(key: &str) -> bool {
     let bytes = key.as_bytes();
-    let prefix = PENDING_WORKER_PREFIX.as_bytes();
+    let prefix = &PENDING_WORKER_PREFIX_BYTES;
     if bytes.len() < prefix.len() {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= prefix.len(), prefix.len() <= bytes.len(),
-            bytes@ == key.spec_bytes(), prefix@ == PENDING_WORKER_PREFIX.spec_bytes(),
+            bytes@ == key.spec_bytes(), prefix@ == PENDING_WORKER_PREFIX_BYTES@,
             forall |i: int| 0 <= i < index ==> bytes@[i] == #[trigger] prefix@[i],
         decreases prefix.len() - index
     ))]
@@ -865,7 +868,7 @@ pub fn pending_worker_key(key: &str) -> bool {
             proof! {
                 let position = index as int;
                 let input = key.spec_bytes();
-                let reserved = PENDING_WORKER_PREFIX.spec_bytes();
+                let reserved = PENDING_WORKER_PREFIX_BYTES@;
                 assert(0 <= position < reserved.len());
                 assert(input[position] != reserved[position]);
                 assert(publication_worker_namespace(key, false)) by {

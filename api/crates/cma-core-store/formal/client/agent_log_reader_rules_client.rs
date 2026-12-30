@@ -617,7 +617,6 @@ pub fn check_publication_worker_namespace(key: &str, valid: &str, incomplete: &s
         valid.spec_bytes() == seq![112u8, 101u8, 110u8, 100u8, 105u8, 110u8, 103u8, 45u8, 119u8, 111u8, 114u8, 107u8, 101u8, 114u8, 58u8, 118u8, 49u8, 58u8],
         incomplete.spec_bytes().len() == 17,
 {
-    proof! { reveal_strlit("pending-worker:v1:"); }
     let reserved = pending_worker_key(key);
     let exact = pending_worker_key(valid);
     let missing_separator = pending_worker_key(incomplete);

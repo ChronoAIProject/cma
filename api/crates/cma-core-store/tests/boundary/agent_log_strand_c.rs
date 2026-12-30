@@ -1096,6 +1096,10 @@ fn publication_admission_permits_only_the_bound_request_and_live_position() {
         (false, true, false)
     );
 
+    assert_eq!(
+        cma_core_store::agent_log_storage::publication_admission::PENDING_WORKER_PREFIX,
+        "pending-worker:v1:",
+    );
     assert!(pending_worker_key("pending-worker:v1:"));
     assert!(pending_worker_key("pending-worker:v1:猫"));
     assert!(!pending_worker_key(""));
