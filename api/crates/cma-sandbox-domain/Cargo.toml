@@ -2990,3 +2990,30 @@ items = [
     "retained_operation_recovery::ReplayEvidence::ExactReceipt",
     "retained_operation_recovery::ReplayEvidence::ContextIdentityChanged",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve retained Sandbox lifecycle metadata and the pending image pin across persistence."
+items = [
+    "lifecycle",
+    "lifecycle::SandboxLifecycle",
+    "lifecycle::SandboxLifecycle::status",
+    "lifecycle::SandboxLifecycle::op_lease",
+    "lifecycle::SandboxLifecycle::rollback_image",
+    "lifecycle::SandboxLifecycle::pending_dir_tombstones",
+    "lifecycle::SandboxLifecycle::pending_followup_update",
+    "lifecycle::SandboxLifecycle::owner_slot_released",
+    "lifecycle::PendingFollowupUpdate",
+    "lifecycle::PendingFollowupUpdate::as_str",
+    "lifecycle::admit",
+    "lifecycle::AdmissionDecision",
+    "lifecycle::AdmissionRequest",
+    "lifecycle::AdmissionState",
+    "lifecycle::ActiveOpLease",
+    "lifecycle::MajorOpKind",
+    "lifecycle::OpExecPhase",
+    "lifecycle::AgentStatus",
+    "lifecycle::SandboxStatus",
+    "lifecycle::WorkspaceStatus",
+    "lifecycle::TERMINAL_STATUS_NAMES",
+]

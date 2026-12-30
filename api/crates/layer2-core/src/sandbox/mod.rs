@@ -163,7 +163,7 @@ mod inactivity;
 pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod launch_recovery;
 mod launch_service;
-pub mod lifecycle;
+pub use cma_sandbox_domain::lifecycle;
 mod lifecycle_metadata;
 mod lifecycle_result;
 pub use lifecycle_result::{

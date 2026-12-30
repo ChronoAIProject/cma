@@ -3,26 +3,39 @@
 mod admission;
 
 pub use super::status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
+pub use crate::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
-pub use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct SandboxLifecycle {
     pub status: SandboxStatus,
     /// Keep the last lease on completion so the next guarded claim can advance its fence.
     /// The lifecycle status determines whether the lease is in flight.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub op_lease: Option<ActiveOpLease>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub rollback_image: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub pending_dir_tombstones: Vec<String>,
     /// Image to update to after the same-image revive completes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub pending_followup_update: Option<PendingFollowupUpdate>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub owner_slot_released: bool,
 }
 
@@ -40,6 +53,7 @@ impl PendingFollowupUpdate {
 impl TryFrom<String> for PendingFollowupUpdate {
     type Error = super::SandboxModelError;
 
+    // formal: open — The image grammar is verified. Bind this conversion’s exact target and field error.
     fn try_from(target: String) -> Result<Self, Self::Error> {
         if !crate::profiles::valid_runtime_image(&target) {
             return Err(super::SandboxModelError::invalid_value(
