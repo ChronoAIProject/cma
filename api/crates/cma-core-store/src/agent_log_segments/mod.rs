@@ -29,6 +29,7 @@ pub mod writer_admission;
 pub mod writer_gate;
 pub mod writer_plan;
 pub mod writer_projection;
+pub mod writer_reconcile;
 
 pub use codec::{Head, Seal};
 pub use collections::SegmentCollections;
