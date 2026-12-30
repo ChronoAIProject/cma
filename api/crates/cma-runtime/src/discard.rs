@@ -382,6 +382,12 @@ pub fn removal_inventory(
     while position < pairs.len() {
         let pair = pairs[position];
         if !exact_bytes(pair.0, pair.1) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!same_bytes(pairs@[position as int].0@, pairs@[position as int].1@));
+                assert(exists|i: int| 0 <= i < pairs@.len()
+                    && !same_bytes(#[trigger] pairs@[i].0@, pairs@[i].1@));
+            }
             return false;
         }
         position += 1;
@@ -417,4 +423,34 @@ pub fn children_joined(outstanding: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_identity_rule(expected, directory, observed, result)))]
 pub fn trash_identity(expected: (u64, u64), directory: bool, observed: (u64, u64)) -> bool {
     directory && observed.0 == expected.0 && observed.1 == expected.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_root_rule(pid, saved, start, session, group, state, result)))]
+pub fn session_root(
+    pid: i32,
+    saved: u64,
+    start: u64,
+    session: i32,
+    group: i32,
+    state: char,
+) -> bool {
+    start == saved && session == pid && group == pid && state != 'Z' && state != 'X'
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_member_rule(start, root, result)))]
+pub fn session_member(start: u64, root: Option<u64>) -> bool {
+    match root {
+        Some(born) => start >= born,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures writer_descendant_rule(pid, start, parent, session, result)))]
+pub fn writer_descendant(pid: i32, start: u64, parent: Option<u64>, session: Option<u64>) -> bool {
+    pid > 1 && (session_member(start, parent) || session_member(start, session))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_exempt_rule(state, ancestor, sibling, preexisting, result)))]
+pub fn setup_exempt(state: char, ancestor: bool, sibling: bool, preexisting: bool) -> bool {
+    state == 'Z' || state == 'X' || ancestor || sibling || preexisting
 }

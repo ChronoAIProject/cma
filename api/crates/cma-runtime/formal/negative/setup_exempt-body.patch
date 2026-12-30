@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -455,1 +455,1 @@
+-    state == 'Z' || state == 'X' || ancestor || sibling || preexisting
++    state == 'S' || state == 'Z' || state == 'X' || ancestor || sibling || preexisting

@@ -1869,3 +1869,47 @@ fn trash_identity_contract() {
     assert!(!trash_identity(id, true, (5, 12)));
     assert!(!trash_identity(id, true, (6, 11)));
 }
+
+#[test]
+fn session_root_contract() {
+    use cma_runtime::discard::session_root;
+    assert!(session_root(4, 7, 7, 4, 4, 'T'));
+    assert!(!session_root(4, 7, 8, 4, 4, 'S'));
+    assert!(!session_root(4, 7, 7, 4, 3, 'S'));
+    assert!(!session_root(4, 7, 7, 3, 4, 'S'));
+    for state in ['X', 'Z'] {
+        assert!(!session_root(4, 7, 7, 4, 4, state));
+    }
+}
+
+#[test]
+fn session_member_contract() {
+    use cma_runtime::discard::session_member;
+    assert!(!session_member(7, None));
+    assert!(!session_member(7, Some(8)));
+    assert!(session_member(7, Some(7)));
+    assert!(session_member(u64::MAX, Some(7)));
+}
+
+#[test]
+fn writer_descendant_contract() {
+    use cma_runtime::discard::writer_descendant;
+    assert!(!writer_descendant(1, 5, Some(4), None));
+    assert!(writer_descendant(2, 5, Some(5), None));
+    assert!(!writer_descendant(3, 5, Some(6), Some(7)));
+    assert!(writer_descendant(9, 5, Some(6), Some(5)));
+}
+
+#[test]
+fn setup_exempt_contract() {
+    use cma_runtime::discard::setup_exempt;
+    for state in ['S', 'R', 'T', 't'] {
+        assert!(!setup_exempt(state, false, false, false));
+        assert!(setup_exempt(state, true, false, false));
+        assert!(setup_exempt(state, false, true, false));
+        assert!(setup_exempt(state, false, false, true));
+    }
+    for state in ['Z', 'X'] {
+        assert!(setup_exempt(state, false, false, false));
+    }
+}
