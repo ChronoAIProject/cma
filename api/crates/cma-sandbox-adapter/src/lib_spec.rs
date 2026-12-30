@@ -13,5 +13,6 @@ pub use scheduling::{
     scheduler_spans_shape, summary_header_end, no_comma, complete_spans_prefix,
     normalized_clause_text, whitespace,
     scheduler_spans_rule, normalized_clause_rule, span_bounds, SummarySpans,
-    scheduler_reason_text_rule, labels_from_spans, collect_labels, labels_prefix, scheduler_chars_rule,
+    scheduler_reason_text_rule, matches_untolerated_taint, scheduler_taint_reason_rule,
+    labels_from_spans, collect_labels, labels_prefix, scheduler_chars_rule,
 };

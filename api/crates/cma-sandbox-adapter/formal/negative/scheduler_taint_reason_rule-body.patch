@@ -1,0 +1,6 @@
+--- a/src/scheduling.rs
++++ b/src/scheduling.rs
+@@ -116,2 +116,1 @@
+-    reason == CURRENT_TAINT_REASON
+-        || matches_edge(reason.as_bytes(), LEGACY_TAINT_PREFIX, Edge::Start)
++    matches_edge(reason.as_bytes(), LEGACY_TAINT_PREFIX, Edge::Start)
