@@ -77,7 +77,7 @@ impl ChannelUsageMutation {
             || event.fingerprint != self.fingerprint()
             || event.before.creation != self.creation
             || event.before.revision != self.expected_revision
-            || event.actor != self.actor
+            || !actor_rules::same_channel_actor(&event.actor, &self.actor)
             || event.change != self.change
             || event.reason != self.reason
         {

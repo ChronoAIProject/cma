@@ -203,12 +203,29 @@ async fn channel_usage_concurrent_retry_and_later_replay_keep_exact_original_eve
         store.record_agent_channel_usage(retry).await.unwrap(),
         event
     );
-    let mut changed = request;
+    let mut changed = request.clone();
     changed.actor = ResourceActor::Human {
         subject: SubjectId::new("different-actor"),
     };
     assert_eq!(
         store.record_agent_channel_usage(changed).await.unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let mut api = request.clone();
+    api.actor = ResourceActor::Api {
+        subject: SubjectId::new("owner"),
+        delegation_id: Some("original".into()),
+    };
+    let snapshot = store.agent_channel_usage_snapshot(id).await.unwrap();
+    let api_event = plan_channel_usage(&api, &snapshot.provenance, &event.before, None).unwrap();
+    assert_eq!(api.replay(api_event.clone()).unwrap(), api_event);
+    let mut delegated = api;
+    delegated.actor = ResourceActor::Api {
+        subject: SubjectId::new("owner"),
+        delegation_id: Some("other".into()),
+    };
+    assert_eq!(
+        delegated.replay(api_event).unwrap_err(),
         SandboxStoreError::Conflict
     );
     let state = store.lock();

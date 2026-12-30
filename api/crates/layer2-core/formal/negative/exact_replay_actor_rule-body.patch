@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/actor_rules.rs
++++ b/src/sandbox/channel_usage/actor_rules.rs
+@@ -68,3 +68,3 @@
+                     (None, None) => true,
+-                    (Some(left), Some(right)) => left.as_str() == right.as_str(),
++                    (Some(_), Some(_)) => true,
+                     _ => false,

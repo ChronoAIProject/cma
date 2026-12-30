@@ -34,4 +34,28 @@ pub open spec fn retained_channel_actor_rule(actor: &ResourceActor, result: bool
     result == admitted
 }
 
+pub open spec fn replay_delegation(value: &Option<String>) -> Option<Seq<char>> {
+    match value {
+        Some(id) => Some(id@),
+        None => None,
+    }
+}
+
+pub open spec fn exact_replay_actor_rule(left: &ResourceActor, right: &ResourceActor, result: bool) -> bool {
+    use ResourceActor::{Api, Channel, Human, Trigger};
+
+    result == match (left, right) {
+        (Human { subject: a }, Human { subject: b }) => a.0@ == b.0@,
+        (Api { subject: a, delegation_id: ad }, Api { subject: b, delegation_id: bd }) =>
+            (a.0@, replay_delegation(ad)) == (b.0@, replay_delegation(bd)),
+        (Trigger { subject: a, launch_id: x }, Trigger { subject: b, launch_id: y }) =>
+            (a.0@, x.0@) == (b.0@, y.0@),
+        (
+            Channel { bridge_id: a, grant_id: b, platform: c, chat_id: d, sender_id: e },
+            Channel { bridge_id: v, grant_id: w, platform: x, chat_id: y, sender_id: z },
+        ) => (a@, b@, c@, d@, e@) == (v@, w@, x@, y@, z@),
+        _ => false,
+    }
+}
+
 }
