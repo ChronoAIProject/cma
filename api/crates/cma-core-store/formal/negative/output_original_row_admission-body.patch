@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1722,3 +1722,3 @@
+         if let Some(turn) = latest_turn {
+-            return turn <= captured;
++            return turn < captured;
+         }

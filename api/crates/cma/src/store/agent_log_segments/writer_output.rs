@@ -6,6 +6,9 @@ use crate::store::agent_log_segments::{
     projection::{self, output, EvidenceRecord},
     EVIDENCE,
 };
+use cma_core_store::agent_log_reader_rules::{
+    output_original_row_allowed, output_planner_fits, staged_insert_only,
+};
 use layer2_core::sandbox::agent_output_index::AgentOutputTool;
 use mongodb::bson::doc;
 use std::collections::BTreeMap;
@@ -74,7 +77,7 @@ pub(super) async fn plan(
             let id = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
             let kind = row.get_str("kind").map_err(|_| corrupt())?;
             if let Some(write) = writes.get_mut(&id) {
-                if kind == "output_change" {
+                if staged_insert_only(kind) {
                     return Err(corrupt().into());
                 }
                 write.after = row;
@@ -83,15 +86,12 @@ pub(super) async fn plan(
                 let old = original(store, scope, before, kind, key, &mut cache).await?;
                 // Immutable changes may never be overwritten, even on a retry.
                 // Retry settlement uses the original publication receipt.
-                if kind == "output_change" && old.is_some() {
-                    return Err(corrupt().into());
-                }
-                if kind == "turn_output"
-                    && old.is_some()
-                    && index
-                        .as_ref()
-                        .is_some_and(|i| i.turn_sequence > captured.through())
-                {
+                if !output_original_row_allowed(
+                    kind,
+                    old.is_some(),
+                    index.as_ref().map(|i| i.turn_sequence),
+                    captured.through(),
+                ) {
                     return Err(corrupt().into());
                 }
                 writes.insert(
@@ -104,7 +104,7 @@ pub(super) async fn plan(
             }
         }
     }
-    if writes.len() > 64 * 3 || cache.len() > 64 * 3 + 1 {
+    if !output_planner_fits(writes.len(), cache.len()) {
         return Err(corrupt().into());
     }
     Ok(writes.into_values().collect())

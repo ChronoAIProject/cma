@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -745,3 +745,3 @@
+     let already_present = kind@ == "turn_output"@ && future_turn;
+-    result == !(stored && (immutable || already_present))
++    result ==> !(stored && (immutable || already_present))
+ }

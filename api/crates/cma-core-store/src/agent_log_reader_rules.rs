@@ -1703,3 +1703,31 @@ pub fn evidence_seek_fields_match(
 pub fn projection_lag_matches(observed: (&str, &str), captured: (&str, &str)) -> bool {
     observed.0 == captured.0 && observed.1 == captured.1
 }
+
+/// A change row is immutable. A new turn cannot replace an existing turn index.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_original_row_admission(kind, stored, latest_turn, captured, r)))]
+pub fn output_original_row_allowed(
+    kind: &str,
+    stored: bool,
+    latest_turn: Option<u64>,
+    captured: u64,
+) -> bool {
+    if !stored {
+        return true;
+    }
+    if kind == "output_change" {
+        return false;
+    }
+    if kind == "turn_output" {
+        if let Some(turn) = latest_turn {
+            return turn <= captured;
+        }
+    }
+    true
+}
+
+/// Each appended source row can emit three indexed output records.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures output_planner_limits(writes, cached, r)))]
+pub fn output_planner_fits(writes: usize, cached: usize) -> bool {
+    writes <= 64 * 3 && cached <= 64 * 3 + 1
+}

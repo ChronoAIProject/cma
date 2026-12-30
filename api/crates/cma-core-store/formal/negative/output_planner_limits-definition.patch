@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -749,3 +749,3 @@
+ pub open spec fn output_planner_limits(writes: usize, cached: usize, result: bool) -> bool {
+-    result == (writes <= 192 && cached <= 193)
++    result ==> (writes <= 192 && cached <= 193)
+ }

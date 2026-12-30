@@ -2142,3 +2142,38 @@ fn projection_point_filters_keep_exact_identity() {
         ("agent", "incarnation")
     ));
 }
+
+#[test]
+fn output_planner_preserves_immutable_rows_and_limits() {
+    use cma_core_store::agent_log_reader_rules::{
+        output_original_row_allowed, output_planner_fits,
+    };
+
+    assert!(output_original_row_allowed(
+        "output_change",
+        false,
+        Some(8),
+        7
+    ));
+    assert!(!output_original_row_allowed("output_change", true, None, 7));
+    assert!(output_original_row_allowed("turn_output", true, Some(7), 7));
+    assert!(!output_original_row_allowed(
+        "turn_output",
+        true,
+        Some(8),
+        7
+    ));
+    assert!(output_original_row_allowed(
+        "turn_output",
+        false,
+        Some(8),
+        7
+    ));
+    assert!(output_original_row_allowed("tool_output", true, Some(8), 7));
+    assert!(output_original_row_allowed("turn_output", true, None, 7));
+    assert!(output_planner_fits(0, 0));
+    assert!(output_planner_fits(192, 193));
+    assert!(!output_planner_fits(193, 193));
+    assert!(!output_planner_fits(192, 194));
+    assert!(!output_planner_fits(usize::MAX, usize::MAX));
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1731,3 +1731,3 @@
+ pub fn output_planner_fits(writes: usize, cached: usize) -> bool {
+-    writes <= 64 * 3 && cached <= 64 * 3 + 1
++    writes <= 64 * 3 && cached <= 64 * 3
+ }

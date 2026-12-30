@@ -1169,4 +1169,27 @@ pub fn check_projection_lag_identity(observed: (&str, &str), captured: (&str, &s
     assert((matched ==> observed.0@ == captured.0@ && observed.1@ == captured.1@) && exact && !foreign_agent && !foreign_incarnation); // checks projection_lag_identity with agent_log_reader_rules_client::check_projection_lag_identity in agent_log_strand_c::projection_point_filters_keep_exact_identity
 }
 
+pub fn check_output_original_row_admission(kind: &str, stored: bool, latest_turn: Option<u64>, captured: u64) {
+    proof! {
+        reveal_strlit("output_change");
+        reveal_strlit("turn_output");
+        reveal_strlit("tool_output");
+    }
+    let allowed = output_original_row_allowed(kind,stored,latest_turn,captured);
+    let absent = output_original_row_allowed("output_change",false,Some(8),7);
+    let immutable = output_original_row_allowed("output_change",true,None,7);
+    let current = output_original_row_allowed("turn_output",true,Some(7),7);
+    let future = output_original_row_allowed("turn_output",true,Some(8),7);
+    let mutable_tool = output_original_row_allowed("tool_output",true,Some(8),7);
+    assert((allowed && stored ==> kind@ != "output_change"@ && (kind@ == "turn_output"@ && latest_turn matches Some(turn) ==> turn <= captured)) && absent && !immutable && current && !future && mutable_tool); // checks output_original_row_admission with agent_log_reader_rules_client::check_output_original_row_admission in agent_log_strand_c::output_planner_preserves_immutable_rows_and_limits
+}
+
+pub fn check_output_planner_limits(writes: usize, cached: usize) {
+    let allowed = output_planner_fits(writes,cached);
+    let exact = output_planner_fits(192,193);
+    let over_write = output_planner_fits(193,193);
+    let over_cache = output_planner_fits(192,194);
+    assert((allowed ==> writes <= 192 && cached <= 193) && exact && !over_write && !over_cache); // checks output_planner_limits with agent_log_reader_rules_client::check_output_planner_limits in agent_log_strand_c::output_planner_preserves_immutable_rows_and_limits
+}
+
 }

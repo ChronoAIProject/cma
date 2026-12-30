@@ -738,4 +738,16 @@ pub open spec fn projection_lag_identity(observed: (&str, &str), captured: (&str
     result == ((observed.0@, observed.1@) == (captured.0@, captured.1@))
 }
 
+pub open spec fn output_original_row_admission(kind: &str, stored: bool, latest_turn: Option<u64>,
+    captured: u64, result: bool) -> bool {
+    let future_turn = latest_turn matches Some(turn) && turn > captured;
+    let immutable = kind@ == "output_change"@;
+    let already_present = kind@ == "turn_output"@ && future_turn;
+    result == !(stored && (immutable || already_present))
+}
+
+pub open spec fn output_planner_limits(writes: usize, cached: usize, result: bool) -> bool {
+    result == (writes <= 192 && cached <= 193)
+}
+
 }
