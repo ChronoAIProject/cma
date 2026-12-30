@@ -81,7 +81,7 @@ async fn agent_control_lineage_corruption_rolls_back_without_mutating_the_agent(
                 }
                 "workspace" => {
                     state
-                        .workspaces
+                        .domain.workspaces
                         .get_mut(&agent.workspace_id)
                         .unwrap()
                         .sandbox_id = SandboxId("sbx_other".into());

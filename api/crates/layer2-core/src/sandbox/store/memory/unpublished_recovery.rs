@@ -44,7 +44,7 @@ fn load(
         .cloned()
         .collect::<Vec<_>>();
     let mut workspaces = state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| workspace.sandbox_id == *id)
         .cloned()

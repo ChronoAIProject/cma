@@ -125,7 +125,7 @@ fn workspace_removal_allows_paused_stop(
     {
         return false;
     }
-    let workspace = &state.workspaces[&agent.workspace_id];
+    let workspace = &state.domain.workspaces[&agent.workspace_id];
     if workspace.status != WorkspaceStatus::Removing {
         return false;
     }
@@ -397,7 +397,7 @@ fn validate_stored_lineage(state: &State, agent: &Agent) -> Result<(), AgentCont
         .get(&agent.worktree_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent worktree is missing".into()))?;
     let workspace = state
-        .workspaces
+        .domain.workspaces
         .get(&agent.workspace_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent workspace is missing".into()))?;
     let sandbox = state

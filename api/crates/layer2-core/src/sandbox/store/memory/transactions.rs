@@ -263,7 +263,7 @@ impl InMemorySandboxStore {
             } => {
                 let id = workspace.id.clone();
                 let sandbox_id = workspace.sandbox_id.clone();
-                if candidate.workspaces.get(&id).is_some_and(|current| {
+                if candidate.domain.workspaces.get(&id).is_some_and(|current| {
                     crate::sandbox::ProvisioningExecution::validate_successor(
                         current.work.execution,
                         workspace.work.execution,
@@ -272,7 +272,7 @@ impl InMemorySandboxStore {
                 }) {
                     return Err(SandboxStoreError::Conflict);
                 }
-                save_record!(candidate, workspaces, id, expected_revision, *workspace)?;
+                save_record!(candidate.domain, workspaces, id, expected_revision, *workspace)?;
                 append_sandbox_event(&mut candidate, &sandbox_id, event_at, event)?;
             }
         }

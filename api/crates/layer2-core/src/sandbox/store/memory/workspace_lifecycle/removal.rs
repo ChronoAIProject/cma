@@ -39,7 +39,7 @@ impl InMemorySandboxStore {
         for (id, effect) in &state.workspace_effects {
             if let Some(removal) = effect.directory_removal.as_ref().filter(|removal| {
                 removal.home_identity == home_identity
-                    && state.workspaces.get(id).is_some_and(|workspace| {
+                    && state.domain.workspaces.get(id).is_some_and(|workspace| {
                         workspace.sandbox_id == current.id && workspace.owner == current.owner
                     })
             }) {
@@ -543,7 +543,7 @@ pub(super) fn finish_memory_effect(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     append_sandbox_event(state, &workspace.sandbox_id, at.to_owned(), event)?;
     state
-        .workspaces
+        .domain.workspaces
         .insert(workspace.id.clone(), workspace.clone());
     Ok(workspace)
 }

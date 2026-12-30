@@ -167,7 +167,7 @@ pub(super) fn check_memory_claim<'a>(
 ) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
     let (effect, current) = publication_records(
         state.workspace_effects.get(&claimed.id),
-        state.workspaces.get(&claimed.id),
+        state.domain.workspaces.get(&claimed.id),
     )
     .map_err(|error| match error {
         PublicationLookupError::MissingEffect => SandboxStoreError::Conflict,

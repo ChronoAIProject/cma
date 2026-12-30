@@ -74,7 +74,7 @@ impl InMemorySandboxStore {
         }
 
         let workspace = state
-            .workspaces
+            .domain.workspaces
             .get(&admission.workspace_id)
             .cloned()
             .ok_or(SandboxStoreError::WorkspaceNotReady)?;
@@ -269,7 +269,7 @@ impl InMemorySandboxStore {
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         candidate
-            .workspaces
+            .domain.workspaces
             .insert(next_workspace.id.clone(), next_workspace);
 
         let mut next_sandbox = sandbox;

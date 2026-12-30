@@ -70,7 +70,7 @@ pub(super) fn apply(
         &previous,
         state.agents.get(&previous.agent_id),
         state.sandboxes.get(&binding.sandbox_id),
-        state.workspaces.get(&binding.workspace_id),
+        state.domain.workspaces.get(&binding.workspace_id),
     )?;
     super::admission::require_operator_open(state, crate::admission::AdmissionCause::Fresh)?;
     if (resets.heads.len() >= 256 && head.is_none()) || receipts.receipts.len() >= 512 {

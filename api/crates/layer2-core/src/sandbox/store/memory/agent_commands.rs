@@ -423,7 +423,7 @@ pub(super) fn reserve(
     }
     if agent.bootstrap_operation(parent).is_some()
         && state
-            .workspaces
+            .domain.workspaces
             .get(&agent.workspace_id)
             .is_none_or(|workspace| agent.bootstrap_lineage(parent, workspace).is_none())
     {

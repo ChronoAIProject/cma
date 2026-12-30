@@ -40,7 +40,7 @@ pub(super) fn admit(
         _ => return Err(SandboxStoreError::Conflict),
     }
     let agents = super::maintenance::sandbox_agents(&state, &current.id)?;
-    let busy = state.workspaces.values().any(|workspace| {
+    let busy = state.domain.workspaces.values().any(|workspace| {
         workspace.sandbox_id == current.id
             && (!workspace.work_is_settled() || workspace.operation_lease().is_some())
     }) || state.agent_commands.values().any(|command| {

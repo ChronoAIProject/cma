@@ -219,7 +219,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
             .ok_or(SandboxStoreError::NotFound)?;
         let agents = sandbox_agents(&state, &current.id)?;
         if state
-            .workspaces
+            .domain.workspaces
             .values()
             .any(|workspace| workspace.sandbox_id == current.id && !workspace.work_is_settled())
         {
@@ -252,7 +252,7 @@ fn inactivity_work_busy(
         return Ok(true);
     }
     let workspace_busy = state
-        .workspaces
+        .domain.workspaces
         .values()
         .any(|workspace| workspace.sandbox_id == sandbox.id && !workspace.work_is_settled());
     if workspace_busy
@@ -441,7 +441,7 @@ fn agentless_idle(
 ) -> Result<bool, SandboxStoreError> {
     let agents = sandbox_agents(state, &sandbox.id)?;
     let workspaces: Vec<_> = state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| workspace.sandbox_id == sandbox.id)
         .cloned()

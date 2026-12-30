@@ -79,7 +79,7 @@ pub(super) fn capture(
         desktop_leases: vec![],
     };
     for workspace in state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| &workspace.sandbox_id == id)
     {

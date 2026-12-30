@@ -39,7 +39,7 @@ impl InMemorySandboxStore {
                 current,
                 sandbox,
                 candidate
-                    .workspaces
+                    .domain.workspaces
                     .get(&current.workspace_id)
                     .ok_or(SandboxStoreError::NotFound)?,
                 candidate
@@ -168,7 +168,7 @@ fn validate_mutation(
         .get(&current.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
     let workspace = state
-        .workspaces
+        .domain.workspaces
         .get(&current.workspace_id)
         .ok_or(SandboxStoreError::NotFound)?;
     crate::sandbox::store::validate_agent_workspace_binding(current, mutation, sandbox, workspace)?;

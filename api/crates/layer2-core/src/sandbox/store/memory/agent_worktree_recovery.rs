@@ -30,7 +30,7 @@ pub(super) fn begin(
         .get(&agent.worktree_id)
         .ok_or_else(|| Error::Corrupt("Agent worktree is missing".into()))?;
     let workspace = state
-        .workspaces
+        .domain.workspaces
         .get(&agent.workspace_id)
         .ok_or_else(|| Error::Corrupt("Agent workspace is missing".into()))?;
     let sandbox = state
@@ -80,7 +80,7 @@ pub(super) fn begin(
         mutation.successor_worktree,
     );
     state
-        .workspaces
+        .domain.workspaces
         .insert(mutation.workspace.id.clone(), mutation.workspace);
     state.agents.insert(result.id.clone(), mutation.agent);
     Ok(result)

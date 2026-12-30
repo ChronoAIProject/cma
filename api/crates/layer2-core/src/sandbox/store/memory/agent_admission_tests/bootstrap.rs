@@ -9,7 +9,7 @@ use crate::sandbox::WorktreeStatus;
 async fn pending() -> (InMemorySandboxStore, AgentAdmission) {
     let store = ready_store(2).await;
     let mut state = store.lock();
-    let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
+    let workspace = state.domain.workspaces.get_mut(&workspace().id).unwrap();
     workspace.status = WorkspaceStatus::Preparing;
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 0 };
     workspace.resolved_commit = None;
@@ -116,7 +116,7 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             3 => {
                 store
                     .lock()
-                    .workspaces
+                    .domain.workspaces
                     .get_mut(&workspace().id)
                     .unwrap()
                     .origin = WorkspaceOrigin::Manual;
@@ -177,7 +177,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
         parent.status = SandboxStatus::Active;
         super::super::startup_commands::bind_fixture_runtime(parent);
         parent.credential.delivered = true;
-        let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+        let workspace = state.domain.workspaces.get_mut(&agent.workspace_id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some(base.clone());
         state
@@ -251,7 +251,7 @@ async fn bootstrap_base_binding_requires_live_ready_parent_exact_commit_and_one_
             ));
             let set_base = |base| {
                 let mut state = store.lock();
-                let workspace = state.workspaces.get_mut(&agent.workspace_id).unwrap();
+                let workspace = state.domain.workspaces.get_mut(&agent.workspace_id).unwrap();
                 workspace.resolved_commit = Some(base);
             };
             set_base(forged.worktree_base_commit);
@@ -357,7 +357,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
 
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .get_mut(&creation.agent.workspace_id)
         .unwrap()
         .status = WorkspaceStatus::Failed;
@@ -368,7 +368,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
     );
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .get_mut(&creation.agent.workspace_id)
         .unwrap()
         .status = WorkspaceStatus::Preparing;
@@ -395,7 +395,7 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
     let (store, request) = pending().await;
     {
         let mut state = store.lock();
-        let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
+        let workspace = state.domain.workspaces.get_mut(&workspace().id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
         state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;

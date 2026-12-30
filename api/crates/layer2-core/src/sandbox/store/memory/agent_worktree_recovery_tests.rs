@@ -129,7 +129,7 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
     assert_eq!(old_tree.agent_id, None);
     assert_eq!(state.domain.worktrees.len(), 2);
     assert_eq!(
-        state.workspaces[&original.workspace_id].next_worktree_number,
+        state.domain.workspaces[&original.workspace_id].next_worktree_number,
         3
     );
     assert_eq!(state.domain.worktrees[&next.worktree_id].name, "wt-2");
@@ -274,7 +274,7 @@ async fn recovery_rejects_any_started_effect_or_altered_failure_without_mutation
         assert_eq!(state.agents[&original.id], original);
         assert_eq!(state.domain.worktrees.len(), 1);
         assert_eq!(
-            state.workspaces[&original.workspace_id].next_worktree_number,
+            state.domain.workspaces[&original.workspace_id].next_worktree_number,
             2
         );
     }
@@ -304,14 +304,14 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
                 }
                 2 => {
                     state
-                        .workspaces
+                        .domain.workspaces
                         .get_mut(&original.workspace_id)
                         .unwrap()
                         .status = crate::sandbox::WorkspaceStatus::Failed
                 }
                 3 => {
                     state
-                        .workspaces
+                        .domain.workspaces
                         .get_mut(&original.workspace_id)
                         .unwrap()
                         .next_worktree_number = 1

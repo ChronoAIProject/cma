@@ -27,7 +27,7 @@ impl InMemorySandboxStore {
             -> Result<Option<(Workspace, WorkspaceEffectState)>, SandboxStoreError>,
     ) -> Result<Option<Workspace>, SandboxStoreError> {
         let mut state = self.lock();
-        let Some(workspace) = state.workspaces.get(id) else {
+        let Some(workspace) = state.domain.workspaces.get(id) else {
             return Ok(None);
         };
         let parent = state
@@ -43,7 +43,7 @@ impl InMemorySandboxStore {
         let Some((claimed, effect)) = plan(readback)? else {
             return Ok(None);
         };
-        state.workspaces.insert(id.clone(), claimed.clone());
+        state.domain.workspaces.insert(id.clone(), claimed.clone());
         state.workspace_effects.insert(id.clone(), effect);
         Ok(Some(claimed))
     }

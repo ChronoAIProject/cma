@@ -380,7 +380,7 @@ pub(super) fn hierarchy<'a>(
     status: WorktreeStatus,
 ) -> Option<(&'a Sandbox, &'a Workspace, &'a Worktree)> {
     let sandbox = state.sandboxes.get(&agent.sandbox_id)?;
-    let workspace = state.workspaces.get(&agent.workspace_id)?;
+    let workspace = state.domain.workspaces.get(&agent.workspace_id)?;
     let worktree = state.domain.worktrees.get(&agent.worktree_id)?;
     (sandbox.status == SandboxStatus::Active
         && sandbox.runtime.is_some()

@@ -27,7 +27,7 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
     let workspace = pending_workspace(&current);
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .insert(workspace.id.clone(), workspace);
     // An existing failed allocation keeps its original numbered custody and reservation.
     // The live Revive path now settles through the dedicated fenced rollback transaction.
@@ -149,7 +149,7 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
     for operator in [false, true] {
         let (store, id) = failed_allocation().await;
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
-        let workspaces = store.lock().workspaces.clone();
+        let workspaces = store.lock().domain.workspaces.clone();
         let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyStopped));
         assert!(service.can_update(&before));
@@ -211,7 +211,7 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
         );
         assert!(after.require_unpublished_runtime_quiescence().is_err());
         assert!(store.lock().agents.is_empty());
-        assert_eq!(store.lock().workspaces, workspaces);
+        assert_eq!(store.lock().domain.workspaces, workspaces);
         assert_eq!(store.lock().sandbox_events[&id].len(), 2);
     }
 }

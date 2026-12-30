@@ -284,6 +284,84 @@ fn stop_reasons_preserve_their_stored_names() {
 }
 
 #[test]
+fn workspace_store_preserves_name_scope_execution_and_revision_order() {
+    use cma_sandbox_domain::execution::ProvisioningExecution;
+    use cma_sandbox_domain::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use cma_sandbox_domain::status::WorkspaceStatus;
+    use cma_sandbox_domain::workspace::{Workspace, WorkspaceOrigin, WorkspaceSource};
+    use cma_sandbox_domain::workspace_work::WorkspaceWorkState;
+    use cma_types::{SubjectId, WorkspaceId, WorkspaceProfileId};
+
+    let now = "2026-01-01T00:00:00Z";
+    let sandbox = SandboxId("sandbox-a".into());
+    let mut original = Workspace {
+        id: WorkspaceId("workspace-b".into()),
+        sandbox_id: sandbox.clone(),
+        owner: SubjectId::new("owner"),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("profile-a".into()),
+            revision: 1,
+            digest: "b".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "project".into(),
+                },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(now.into()),
+        next_worktree_number: 1,
+        created_at: now.into(),
+        ready_at: Some(now.into()),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    };
+    original.work.execution = Some(ProvisioningExecution::default());
+    let mut state = MemoryState::default();
+    state.create_workspace(original.clone()).unwrap();
+    let mut replacement = original.clone();
+    replacement.id = WorkspaceId("workspace-a".into());
+    replacement.revision = 9;
+    assert_eq!(state.create_workspace(replacement.clone()), Err(SandboxStoreError::Duplicate));
+    assert_eq!(state.save_workspace(1, replacement.clone()), Err(SandboxStoreError::NotFound));
+    let mut other = replacement.clone();
+    other.sandbox_id = SandboxId("sandbox-b".into());
+    other.id = WorkspaceId("workspace-c".into());
+    other.revision = 1;
+    state.create_workspace(other).unwrap();
+    let mut changed = original.clone();
+    changed.revision = 2;
+    changed.work.execution = None;
+    assert_eq!(state.save_workspace(1, changed), Err(SandboxStoreError::Conflict));
+    assert_eq!(state.get_workspace(&original.id), Some(original.clone()));
+    let mut removed = original.clone();
+    removed.revision = 2;
+    removed.status = WorkspaceStatus::Removed;
+    removed.removed_at = Some(now.into());
+    assert_eq!(state.save_workspace(0, removed.clone()), Err(SandboxStoreError::Conflict));
+    state.save_workspace(1, removed.clone()).unwrap();
+    assert_eq!(state.create_workspace(replacement.clone()), Err(SandboxStoreError::Conflict));
+    replacement.revision = 1;
+    state.create_workspace(replacement.clone()).unwrap();
+    let first = state.list_workspaces(&sandbox, &PageRequest::new(1, None).unwrap()).unwrap();
+    assert_eq!(first.items, vec![replacement]);
+    assert_eq!(first.next.as_deref(), Some("workspace-a"));
+    let last = state.list_workspaces(&sandbox, &PageRequest::new(1, first.next).unwrap()).unwrap();
+    assert_eq!(last, Page { items: vec![removed], next: None });
+}
+
+#[test]
 fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
     use cma_sandbox_domain::status::WorktreeStatus;
     use cma_sandbox_domain::worktree::Worktree;

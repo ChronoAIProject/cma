@@ -136,7 +136,7 @@ async fn paused_workspace_admission_is_atomic_and_conflicts_leave_it_paused() {
         store.get_sandbox(&paused.id).await.unwrap(),
         Some(paused.clone())
     );
-    store.lock().workspaces.clear();
+    store.lock().domain.workspaces.clear();
     let request = workspace_request("new-project");
     let admitted = store.admit_workspace(request).await.unwrap();
     assert!(matches!(admitted, WorkspaceAdmissionResult::Created(_)));

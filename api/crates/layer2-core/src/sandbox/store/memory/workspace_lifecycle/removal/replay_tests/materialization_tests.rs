@@ -177,7 +177,7 @@ fn snapshot(
     let state = store.lock();
     let agents = [sibling, target];
     Snapshot {
-        workspace: state.workspaces[&workspace.id].clone(),
+        workspace: state.domain.workspaces[&workspace.id].clone(),
         sandbox: state.sandboxes[&parent.id].clone(),
         agents: agents.map(|agent| state.agents[&agent.id].clone()),
         trees: agents.map(|agent| state.domain.worktrees[&agent.worktree_id].clone()),

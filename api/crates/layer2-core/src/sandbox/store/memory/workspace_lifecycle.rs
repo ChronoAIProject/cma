@@ -241,7 +241,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut candidates = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| {
                 workspace.operation_is_due(now)
@@ -306,7 +306,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut ids: Vec<_> = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| workspace.operation_is_due(now))
             .map(|workspace| workspace.id.clone())
@@ -327,7 +327,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         }
         let mut keys = self
             .lock()
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| {
                 workspace.operation_is_due(now)
@@ -369,7 +369,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         };
         let until = super::super::work_lease::renewal_deadline(now, requested_until)?;
         let mut state = self.lock();
-        let Some(current) = state.workspaces.get(&claimed.id) else {
+        let Some(current) = state.domain.workspaces.get(&claimed.id) else {
             return Ok(None);
         };
         let parent = state
@@ -423,7 +423,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             super::super::WorkLeaseGrant::at(expires_at.clone(), now)?;
         }
         let current = state
-            .workspaces
+            .domain.workspaces
             .get_mut(&claimed.id)
             .ok_or(SandboxStoreError::Conflict)?;
         current

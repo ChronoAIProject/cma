@@ -75,7 +75,7 @@ impl SandboxAdminStore for InMemorySandboxStore {
             return Ok(None);
         };
         let mut workspaces: Vec<_> = state
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|workspace| &workspace.sandbox_id == id)
             .map(WorkspaceAdminSummary::from)

@@ -339,7 +339,6 @@ struct State {
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
     sandboxes: HashMap<SandboxId, Sandbox>,
-    workspaces: HashMap<WorkspaceId, Workspace>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     agents: HashMap<AgentId, Agent>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,

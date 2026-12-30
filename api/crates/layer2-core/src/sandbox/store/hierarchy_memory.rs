@@ -14,7 +14,7 @@ fn counts(state: &State, sandbox_id: &SandboxId) -> HierarchyCounts {
     HierarchyCounts {
         workspaces: count(
             state
-                .workspaces
+                .domain.workspaces
                 .values()
                 .filter(|value| &value.sandbox_id == sandbox_id)
                 .count(),
@@ -92,7 +92,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
         Ok(Some(SandboxHierarchyRecord {
             sandbox,
             workspaces: state
-                .workspaces
+                .domain.workspaces
                 .values()
                 .filter(|value| &value.sandbox_id == id)
                 .cloned()
@@ -118,7 +118,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
         id: &WorkspaceId,
     ) -> Result<Option<WorkspaceHierarchyRecord>, SandboxStoreError> {
         let state = self.lock();
-        let Some(workspace) = state.workspaces.get(id).cloned() else {
+        let Some(workspace) = state.domain.workspaces.get(id).cloned() else {
             return Ok(None);
         };
         let (task_statuses, task_turns) = state

@@ -118,7 +118,7 @@ async fn provenance_trigger_reuse_retains_original_profile_origin() {
     automatic.creation_key = format!("workspace-profile:{}:0", automatic.workspace_id);
     store
         .lock()
-        .workspaces
+        .domain.workspaces
         .get_mut(&automatic.workspace_id)
         .unwrap()
         .profile

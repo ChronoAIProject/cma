@@ -187,7 +187,7 @@ fn materialization(
     offline_worktree_materialization(
         state,
         agent,
-        &state.workspaces[&agent.workspace_id],
+        &state.domain.workspaces[&agent.workspace_id],
         &state.domain.worktrees[&agent.worktree_id],
     )
 }

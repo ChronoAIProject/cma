@@ -188,14 +188,14 @@ pub(super) fn snapshot(
     let workspace = match target {
         ResourceTarget::Workspace { workspace_id } => Some(
             state
-                .workspaces
+                .domain.workspaces
                 .get(workspace_id)
                 .cloned()
                 .ok_or(absent.clone())?,
         ),
         ResourceTarget::Worktree { .. } | ResourceTarget::Agent { .. } => Some(
             state
-                .workspaces
+                .domain.workspaces
                 .get(&worktree.as_ref().ok_or(corrupt.clone())?.workspace_id)
                 .cloned()
                 .ok_or(corrupt.clone())?,

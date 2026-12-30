@@ -199,7 +199,7 @@ async fn concurrent_admissions_at_limit_minus_one_admit_exactly_one() {
     assert_eq!(state.agents.len(), 2);
     assert_eq!(state.domain.worktrees.len(), 2);
     assert_eq!(state.domain.agent_logs.len(), 2);
-    assert_eq!(state.workspaces[&workspace().id].next_worktree_number, 3);
+    assert_eq!(state.domain.workspaces[&workspace().id].next_worktree_number, 3);
 }
 
 #[tokio::test]
@@ -317,7 +317,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     let before = {
         let state = store.lock();
         (
-            state.workspaces[&workspace().id].clone(),
+            state.domain.workspaces[&workspace().id].clone(),
             state.sandboxes[&sandbox(2).id].clone(),
             state.sandbox_events.clone(),
             state.domain.worktrees.len(),
@@ -331,7 +331,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
         Err(SandboxStoreError::Conflict)
     );
     let state = store.lock();
-    assert_eq!(state.workspaces[&workspace().id], before.0);
+    assert_eq!(state.domain.workspaces[&workspace().id], before.0);
     assert_eq!(state.sandboxes[&sandbox(2).id], before.1);
     assert_eq!(state.sandbox_events, before.2);
     assert_eq!(state.domain.worktrees.len(), before.3);
@@ -344,7 +344,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     let store = ready_store(1).await;
     {
         let mut state = store.lock();
-        state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Preparing;
+        state.domain.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Preparing;
     }
     assert_eq!(
         store.admit_agent(admission("workspace-not-ready")).await,
@@ -352,7 +352,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     );
     {
         let mut state = store.lock();
-        state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
+        state.domain.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
         state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
     }
     assert_eq!(

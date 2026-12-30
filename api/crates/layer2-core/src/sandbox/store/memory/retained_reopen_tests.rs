@@ -61,7 +61,7 @@ fn insert(
             state.agents.insert(agent.id.clone(), agent);
         }
         for workspace in snapshot.retained.workspaces {
-            state.workspaces.insert(workspace.id.clone(), workspace);
+            state.domain.workspaces.insert(workspace.id.clone(), workspace);
         }
         for tree in snapshot.worktrees {
             state.domain.worktrees.insert(tree.id.clone(), tree);
@@ -105,7 +105,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 3 => {
                     state
-                        .workspaces
+                        .domain.workspaces
                         .get_mut(&snapshot.retained.workspaces[0].id)
                         .unwrap()
                         .revision += 1

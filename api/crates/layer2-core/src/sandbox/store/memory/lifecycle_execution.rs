@@ -133,7 +133,7 @@ impl InMemorySandboxStore {
                 .map(|(agent, _)| agent.clone())
                 .collect::<Vec<_>>();
             let workspaces = state
-                .workspaces
+                .domain.workspaces
                 .values()
                 .filter(|workspace| workspace.sandbox_id == current.id)
                 .cloned()
