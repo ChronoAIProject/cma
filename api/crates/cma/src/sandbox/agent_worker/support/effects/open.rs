@@ -1,13 +1,12 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, require_startup_open_pin, startup_notice_action, startup_notice_reply_matches,
-    StartupNoticeAction, StartupOpenPinRefusal,
+    require_startup_open_pin, startup_notice_action, startup_notice_reply_matches,
+    startup_open_ready_from_response, StartupNoticeAction, StartupOpenPinRefusal,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
-    startup_open_reply_matches, startup_open_request_matches, startup_provenance_matches,
-    StartupOpenIdentity, StartupOpenResources, StartupProvenance,
+    startup_open_request_matches, startup_provenance_matches, StartupOpenIdentity, StartupProvenance,
 };
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -18,7 +17,7 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
+    ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker,
     OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
@@ -30,24 +29,6 @@ use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, IN
 use layer2_core::sandbox::AgentEffect;
 
 mod direct;
-
-// formal: no decision — Borrow every prepared resource field as text without a comparison.
-fn startup_open_resources(resources: &PreparedAgentResources) -> StartupOpenResources<'_> {
-    let PreparedAgentResources {
-        agent_id,
-        worktree_path,
-        branch,
-        base_commit,
-        home,
-    } = resources;
-    StartupOpenResources {
-        agent_slot: agent_id.as_str(),
-        worktree_path,
-        branch,
-        base_commit,
-        home,
-    }
-}
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
@@ -451,7 +432,7 @@ impl AgentOperationClaim {
             home: options.home_directory,
         })
     }
-    // formal: core — Use the typed reply to recover the pinned Agent slot, then check all Open evidence before constructing the Ready receipt. | receiver::startup_open_reply_matches
+    // formal: core — Pass the original Open response and request facts to startup_open_ready_from_response. | fenced_timeout::startup_open_ready
     pub(in crate::sandbox) fn verify_open_reply(
         &self,
         reply: OpenAgentCompleteResponse,
@@ -459,34 +440,20 @@ impl AgentOperationClaim {
         conversation_generation: u64,
         open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
-        let slot = agent_reply_slot(&self.context.quiescence_target, reply.reply_evidence())
-            .ok_or(PhaseBError::Fatal)?;
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
-        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if !startup_open_reply_matches(
+        startup_open_ready_from_response(
+            &self.context.quiescence_target,
             key.as_str(),
-            slot,
-            &startup_open_resources(expected),
-            &reply.receipt.rt_op_id,
-            &startup_open_resources(&reply.receipt.resources),
-            conversation_id,
-        ) {
-            return Err(PhaseBError::Fatal);
-        }
-        Ok(VerifiedAgentOpen(AgentStartupReady {
-            agent_id: AgentId(slot.to_owned()),
-            effect_key: reply.receipt.rt_op_id,
-            open_request_sha256: open_request_sha256.to_owned(),
-            authority_fence: reply.authority_fence,
-            runtime_generation: conversation_generation,
-            conversation_id: conversation_id.to_string(),
-            worktree_path: reply.receipt.resources.worktree_path,
-            worktree_branch: reply.receipt.resources.branch,
-            worktree_base_commit: reply.receipt.resources.base_commit,
-        }))
+            expected,
+            &reply,
+            open_request_sha256,
+            conversation_generation,
+        )
+        .map(VerifiedAgentOpen)
+        .ok_or(PhaseBError::Fatal)
     }
     // formal: core — Borrow the request's runtime, Workspace and origin and the claim's exact receiver context for startup_provenance_matches. | receiver::startup_provenance_matches
     pub(in crate::sandbox) fn matches_provenance(

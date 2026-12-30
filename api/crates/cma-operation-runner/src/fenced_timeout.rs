@@ -30,8 +30,14 @@ pub use driver::{
 };
 
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
-use cma_runtime_wire::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
+use crate::receiver::{startup_open_reply_matches, StartupOpenResources};
+use cma_runtime_wire::wire::v4::{
+    open_completion_evidence, OpenAgentCompleteReplyEvidence, OpenAgentCompleteResponse,
+    PreparedAgentResources, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
+};
+use cma_sandbox_domain::agent_startup_ready::AgentStartupReady;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_types::AgentId;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -57,6 +63,79 @@ pub fn agent_reply_slot<'a, T>(
         } if observed == *authority_fence => Some(slot.as_str()),
         _ => None,
     }
+}
+
+/// Rule — Build the Ready receipt only from the exact fenced Open acknowledgement and the original request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_ready_result(target, expected_key, expected, &reply, request_digest, generation, &result)))]
+pub fn startup_open_ready(
+    target: &QuiescenceTarget,
+    expected_key: &str,
+    expected: &PreparedAgentResources,
+    reply: OpenAgentCompleteReplyEvidence<'_>,
+    request_digest: &str,
+    generation: u64,
+) -> Option<AgentStartupReady> {
+    let QuiescenceTarget::AgentSlot { slot, authority_fence, .. } = target else {
+        return None;
+    };
+    if reply.authority_fence != *authority_fence {
+        return None;
+    }
+    let receipt = reply.receipt;
+    let resources = receipt.resources;
+    if !startup_open_reply_matches(
+        expected_key,
+        slot.as_str(),
+        &StartupOpenResources {
+            agent_slot: expected.agent_id.as_str(),
+            worktree_path: expected.worktree_path.as_str(),
+            branch: expected.branch.as_str(),
+            base_commit: expected.base_commit.as_str(),
+            home: expected.home.as_str(),
+        },
+        receipt.rt_op_id,
+        &StartupOpenResources {
+            agent_slot: resources.agent_id.as_str(),
+            worktree_path: resources.worktree_path.as_str(),
+            branch: resources.branch.as_str(),
+            base_commit: resources.base_commit.as_str(),
+            home: resources.home.as_str(),
+        },
+        receipt.conversation_id,
+    ) {
+        return None;
+    }
+    Some(AgentStartupReady {
+        agent_id: AgentId(slot.as_str().to_string()),
+        effect_key: receipt.rt_op_id.to_string(),
+        open_request_sha256: request_digest.to_string(),
+        authority_fence: reply.authority_fence,
+        runtime_generation: generation,
+        conversation_id: receipt.conversation_id.to_string(),
+        worktree_path: resources.worktree_path.as_str().to_string(),
+        worktree_branch: resources.branch.as_str().to_string(),
+        worktree_base_commit: resources.base_commit.as_str().to_string(),
+    })
+}
+
+/// Verify the original wire response before it can be recorded as Ready.
+// formal: core — Wire borrows the schema conversation text and exact reply fields for startup_open_ready. | fenced_timeout::startup_open_ready
+pub fn startup_open_ready_from_response(
+    target: &QuiescenceTarget,
+    expected_key: &str,
+    expected: &PreparedAgentResources,
+    reply: &OpenAgentCompleteResponse,
+    request_digest: &str,
+    generation: u64,
+) -> Option<AgentStartupReady> {
+    startup_open_ready(
+        target,
+        expected_key,
+        expected,
+        open_completion_evidence(reply),
+        request_digest,
+        generation,
+    )
 }
 
 /// Rule — A reply acknowledges the dispatched request only at its exact authority fence.

@@ -13,6 +13,31 @@ pub open spec fn agent_reply_slot_result<T>(
         target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@)
 }
 
+pub open spec fn startup_open_ready_result(
+    target: &QuiescenceTarget, expected_key: &str, expected: &PreparedAgentResources,
+    reply: &OpenAgentCompleteReplyEvidence<'_>, request_digest: &str, generation: u64,
+    result: &Option<AgentStartupReady>,
+) -> bool {
+    let received = reply.receipt.resources;
+    let authorized = target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
+        && *authority_fence == reply.authority_fence && slot@ == received.agent_id.0@;
+    let requested = (expected_key@, expected.agent_id.0@, expected.worktree_path@,
+        expected.branch@, expected.base_commit@, expected.home@);
+    let observed = (reply.receipt.rt_op_id@, received.agent_id.0@, received.worktree_path@,
+        received.branch@, received.base_commit@, received.home@);
+    let accepted = authorized && requested == observed
+        && crate::receiver::open_conversation_id_result(reply.receipt.conversation_id, true);
+    &&& (result is Some <==> accepted)
+    &&& (result matches Some(ready) ==> {
+        &&& (ready.agent_id.0@, ready.authority_fence) == (received.agent_id.0@, reply.authority_fence)
+        &&& (ready.effect_key@, ready.open_request_sha256@, ready.runtime_generation)
+            == (reply.receipt.rt_op_id@, request_digest@, generation)
+        &&& ready.conversation_id@ == reply.receipt.conversation_id@
+        &&& (ready.worktree_path@, ready.worktree_branch@, ready.worktree_base_commit@)
+            == (received.worktree_path@, received.branch@, received.base_commit@)
+    })
+}
+
 pub open spec fn reply_acknowledges_request_fence_result<Req, Rep>(
     request: &RequestIdentity<'_, Req>, reply: &ReplyEvidence<'_, Rep>, accepted: bool,
 ) -> bool {

@@ -7,6 +7,7 @@ mod provision_sandbox;
 mod retained_pause;
 mod retained_revive;
 mod retire_sandbox;
+mod startup_open_ready;
 
 #[test]
 fn agent_reply_must_name_the_exact_pinned_fence() {
