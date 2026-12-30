@@ -1,0 +1,6 @@
+--- a/src/provider_selection.rs
++++ b/src/provider_selection.rs
+@@ -24,2 +24,2 @@
+ const RESERVED_ENVIRONMENT_NAMES: [&str; 2] =
+-    [HOME_ENVIRONMENT_NAME, MANAGED_PROXY_ENVIRONMENT_NAME];
++    [MANAGED_PROXY_ENVIRONMENT_NAME, HOME_ENVIRONMENT_NAME];

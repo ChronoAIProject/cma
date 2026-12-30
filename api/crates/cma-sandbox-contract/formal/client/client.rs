@@ -8,6 +8,7 @@ use cma_sandbox_contract::sandbox_metrics::{
 };
 use vstd::prelude::*;
 
+include!("provider_selection_client.rs");
 include!("contract_access_client.rs");
 
 verus! {
