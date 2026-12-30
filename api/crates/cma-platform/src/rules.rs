@@ -2236,3 +2236,32 @@ pub fn profile_pin_digest_matches(expected: Option<&str>, observed: &str) -> boo
         None => true,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedAvailabilityAction {
+    Corrupt,
+    KeepAlive,
+    Fence,
+}
+
+/// Read keep-alive only for the exact retained Sandbox identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_availability_rule(expected, observed, keep, result)))]
+pub fn retained_availability_action(
+    expected: (&str, &str, &str),
+    observed: (Option<&str>, Option<&str>, Option<&str>),
+    keep: Option<bool>,
+) -> RetainedAvailabilityAction {
+    use RetainedAvailabilityAction::*;
+    if observed.0 != Some(expected.0)
+        || observed.1 != Some(expected.1)
+        || observed.2 != Some(expected.2)
+    {
+        return Corrupt;
+    }
+    match keep {
+        None => Corrupt,
+        Some(true) => KeepAlive,
+        Some(false) => Fence,
+    }
+}

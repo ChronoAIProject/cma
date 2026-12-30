@@ -2030,4 +2030,17 @@ pub fn check_profile_pin_digest(expected: &str, observed: &str) {
     assert(!refused);
 }
 
+pub fn check_retained_availability(owner: &str, created_at: &str, profile: &str, observed: &str) {
+    use cma_platform::rules::retained_availability_action;
+    let same = (owner, created_at, profile);
+    let row = (Some(owner), Some(created_at), Some(observed));
+    let result = retained_availability_action(same, row, Some(false));
+    assert((result is Fence) == (profile@ == observed@)); // checks retained_availability_rule with check_retained_availability in retained_availability_fences_only_the_original_sandbox
+    let correct = (Some(owner), Some(created_at), Some(profile));
+    let keep = retained_availability_action(same, correct, Some(true));
+    assert(keep is KeepAlive);
+    let absent = retained_availability_action(("owner", "created", "profile"), (Some("owner"), None, Some("profile")), Some(true));
+    assert(absent is Corrupt);
+}
+
 }

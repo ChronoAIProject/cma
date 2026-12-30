@@ -13,6 +13,7 @@ pub mod platform_service;
 pub mod profile_authoring;
 pub mod profile_policy;
 pub mod profiles;
+pub mod retained_availability;
 pub mod runtime_switches;
 pub mod secret_scanner;
 pub mod settings_defaults;

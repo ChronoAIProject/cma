@@ -1208,4 +1208,18 @@ pub open spec fn profile_pin_digest_rule(expected: Option<&str>, observed: &str,
     matches == same
 }
 
+pub open spec fn retained_availability_rule(
+    expected: (&str, &str, &str), observed: (Option<&str>, Option<&str>, Option<&str>),
+    keep: Option<bool>, result: RetainedAvailabilityAction,
+) -> bool {
+    let same = observed.0 is Some && observed.1 is Some && observed.2 is Some
+        && (observed.0->Some_0@, observed.1->Some_0@, observed.2->Some_0@)
+            == (expected.0@, expected.1@, expected.2@);
+    match result {
+        RetainedAvailabilityAction::Corrupt => !same || keep is None,
+        RetainedAvailabilityAction::KeepAlive => same && keep == Some(true),
+        RetainedAvailabilityAction::Fence => same && keep == Some(false),
+    }
+}
+
 }

@@ -1533,3 +1533,33 @@ fn profile_pin_digest_requires_exact_supplied_evidence() {
     assert!(profile_pin_digest_matches(Some("stored"), "stored"));
     assert!(!profile_pin_digest_matches(Some("other"), "stored"));
 }
+
+#[test]
+fn retained_availability_fences_only_the_original_sandbox() {
+    use cma_platform::rules::{retained_availability_action, RetainedAvailabilityAction::*};
+    let expected = ("owner", "created", "profile");
+    let observed = (Some("owner"), Some("created"), Some("profile"));
+    assert_eq!(
+        retained_availability_action(expected, observed, Some(true)),
+        KeepAlive
+    );
+    assert_eq!(
+        retained_availability_action(expected, observed, Some(false)),
+        Fence
+    );
+    assert_eq!(
+        retained_availability_action(expected, observed, None),
+        Corrupt
+    );
+    for foreign in [
+        (Some("other"), Some("created"), Some("profile")),
+        (Some("owner"), Some("later"), Some("profile")),
+        (Some("owner"), Some("created"), Some("different")),
+        (None, Some("created"), Some("profile")),
+    ] {
+        assert_eq!(
+            retained_availability_action(expected, foreign, Some(true)),
+            Corrupt
+        );
+    }
+}

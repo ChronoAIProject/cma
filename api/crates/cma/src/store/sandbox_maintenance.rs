@@ -28,7 +28,41 @@ mod fast_ineligible;
 #[cfg(test)]
 pub(crate) mod mongo_integration_tests;
 mod policy_fence;
-mod retained_availability;
+mod retained_availability {
+    use cma_platform::retained_availability::{self, RetainedAvailabilityError};
+    use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
+    use mongodb::ClientSession;
+
+    use super::transaction::ApplyError;
+    use crate::store::sandbox_mongo::{require_version, MongoSandboxStore};
+
+    pub(super) async fn keep_alive(
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        let database = store.client.database(&store.sandboxes.namespace().db);
+        retained_availability::keep_alive(
+            &database,
+            sandbox.id.as_str(),
+            (
+                sandbox.owner.as_str(),
+                sandbox.created_at.as_str(),
+                sandbox.profile.id.as_str(),
+            ),
+            require_version,
+            session,
+        )
+        .await
+        .map_err(|error| match error {
+            RetainedAvailabilityError::Driver(error) => ApplyError::Driver(error),
+            RetainedAvailabilityError::Corrupt => {
+                ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+            }
+            RetainedAvailabilityError::Conflict => ApplyError::Domain(SandboxStoreError::Conflict),
+        })
+    }
+}
 pub(crate) mod retained_transition;
 mod retry;
 pub(in crate::store) mod reviewed_retirement;
