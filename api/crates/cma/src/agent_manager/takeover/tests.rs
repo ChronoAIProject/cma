@@ -482,6 +482,18 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
 }
 
 #[test]
+fn prepared_receiver_checks_the_retained_claim_generation_before_using_its_binding() {
+    let (mut ctx, mut parent) = prepared();
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+
+    // The runtime and the attempt agree, but the native Claim still belongs
+    // to the generation originally prepared for this Home.
+    ctx.runtime_generation += 1;
+    parent.runtime.as_mut().unwrap().provision_generation = Some(ctx.runtime_generation);
+    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+}
+
+#[test]
 fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
     let (mut ctx, parent) = prepared();
     assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
