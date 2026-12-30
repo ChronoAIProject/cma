@@ -54,7 +54,10 @@ pub open spec fn drain_revocation_result(first: Result<(), OwnershipError>, outc
     let retryable = first is Err && first->Err_0 is Unavailable;
     (outcome is Confirmed <==> first is Ok)
         && (outcome is Retry <==> retryable)
-        && (outcome is Refused ==> first == Err(outcome->Refused_0))
+        && match outcome {
+            DrainRevocation::Refused(error) => first == Err(error),
+            _ => true,
+        }
 }
 
 pub open spec fn drain_failure_phase_result(settled: bool, phase: &str) -> bool {

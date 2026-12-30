@@ -4,4 +4,4 @@
      (outcome is Confirmed <==> first is Ok)
 -        && (outcome is Retry <==> retryable)
 +        && (retryable ==> outcome is Retry)
-         && (outcome is Refused ==> first == Err(outcome->Refused_0))
+         && match outcome {
