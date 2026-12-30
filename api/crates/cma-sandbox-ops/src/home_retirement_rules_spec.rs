@@ -1,0 +1,12 @@
+verus! {
+pub open spec fn cleanup_claim_matches_rule(original_name: &str, original_uid: &str, original_member: Option<&str>, name: &str, uid: &str, member: Option<&str>, result: bool) -> bool {
+    result == (original_name@ == name@ && original_uid@ == uid@
+        && (original_member.is_none() || (member.is_some() && original_member.unwrap()@ == member.unwrap()@)))
+}
+pub open spec fn cleanup_member_matches_rule(original_uid: &str, original_pvc: Option<&str>, uid: &str, pvc: Option<&str>, result: bool) -> bool {
+    result == (original_uid@ == uid@ && (original_pvc.is_none() || (pvc.is_some() && original_pvc.unwrap()@ == pvc.unwrap()@)))
+}
+pub open spec fn grouped_home_release_rule(count: usize, dispatched: bool, result: bool) -> bool {
+    result == (count > 1 || dispatched)
+}
+}

@@ -1507,3 +1507,6 @@ mod retry_review;
 
 #[path = "boundary/retirement.rs"]
 mod retirement;
+
+#[path = "boundary/home_retirement.rs"]
+mod home_retirement;
