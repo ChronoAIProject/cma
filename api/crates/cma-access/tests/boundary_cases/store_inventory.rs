@@ -25,7 +25,10 @@ fn union(stage: &Document) -> (&str, &[Bson]) {
 fn inventory_plan_preserves_authority_query_shape() {
     let empty = doc! {"$match":{"_id":{"$in":[]}}};
     for captured in [false, true] {
-        assert_eq!(plan(&COLLECTIONS, "shares", &[], captured), [empty.clone()]);
+        assert_eq!(
+            plan(&COLLECTIONS, "shares", &[], captured),
+            std::slice::from_ref(&empty)
+        );
     }
     let keys = [
         AgentInventoryKey {
