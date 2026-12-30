@@ -202,6 +202,7 @@ fn connection_config() -> AsyncConnectionConfig {
     AsyncConnectionConfig::new()
         .set_connection_timeout(Some(CONNECT_TIMEOUT))
         .set_response_timeout(Some(COMMAND_TIMEOUT))
+        .set_pipeline_buffer_size(1)
 }
 
 // formal: blocked — Redis provides a subscription acknowledgement. Tokio applies the checked socket backoff after setup or stream failure.

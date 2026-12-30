@@ -14,7 +14,7 @@ impl AddressPart {
     }
 }
 
-// formal: blocked — Rust string formatting joins two validated components with fixed separators. | address_components_preserve_the_exact_topic
+// formal: blocked — Rust formatting joins two checked address components. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 pub(crate) fn channel(scope: &AddressPart, recipient: &AddressPart) -> String {
     format!("wake:v1:{}:{}", scope.0, recipient.0)
 }
