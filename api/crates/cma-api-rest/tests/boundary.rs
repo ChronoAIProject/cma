@@ -2681,3 +2681,33 @@ fn recovery_receipts_require_every_original_request_field() {
         assert!(!same_recovery_request(original, changed));
     }
 }
+
+#[test]
+fn relocated_http_rules_preserve_boundary_values() {
+    use cma_api_rest::{
+        diagnostic_correlation, http_observation_method, retained_context_route,
+        retired_image_edge_probe,
+    };
+
+    assert!(retired_image_edge_probe(Some("edge")));
+    for query in [None, Some(""), Some("EDGE"), Some("edge="), Some("edge&x=1")] {
+        assert!(!retired_image_edge_probe(query));
+    }
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+        assert_eq!(http_observation_method(method), method);
+    }
+    for method in ["CONNECT", "TRACE", "", "get"] {
+        assert_eq!(http_observation_method(method), "OTHER");
+    }
+
+    let route = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
+    assert!(retained_context_route("GET", route));
+    assert!(!retained_context_route("HEAD", route));
+    assert!(!retained_context_route("GET", "/other"));
+    let value = b"0123456789abcdef0123456789abcdef";
+    assert_eq!(diagnostic_correlation(Some(value), None), Some(value.as_slice()));
+    assert_eq!(diagnostic_correlation(Some(value), Some(value)), None);
+    assert_eq!(diagnostic_correlation(Some(&value[..31]), None), None);
+    assert_eq!(diagnostic_correlation(Some(b"0123456789ABCDEF0123456789ABCDEF"), None), None);
+    assert_eq!(diagnostic_correlation(None, None), None);
+}

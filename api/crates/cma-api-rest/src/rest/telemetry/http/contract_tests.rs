@@ -2,9 +2,9 @@ use super::*;
 
 #[tokio::test]
 async fn semantic_close_counts_actual_body_disposition_once() {
+    use crate::stream_telemetry::ContractKind;
     use axum::response::IntoResponse;
     use futures_util::StreamExt;
-    use layer1_public::stream_telemetry::ContractKind;
     use CloseReason::*;
     #[derive(Clone, Copy)]
     enum End {
@@ -187,7 +187,7 @@ async fn coverage_exposes_supported_and_unclassified_streams() {
     let recorder = recorder();
     let handle = recorder.handle();
     let _recording = metrics::set_default_local_recorder(&recorder);
-    layer1_public::stream_telemetry::emit();
+    crate::stream_telemetry::emit();
     let text = handle.render();
     for kind in ["agui", "responses", "responses_v2"] {
         assert!(text.contains(&format!(

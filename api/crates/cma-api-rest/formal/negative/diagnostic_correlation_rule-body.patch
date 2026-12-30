@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -1695,3 +1695,3 @@
+     match first {
+-        Some(bytes) if lower_hex_bytes(bytes, 32) && second.is_none() => Some(bytes),
++        Some(bytes) if lower_hex_bytes(bytes, 32) => Some(bytes),
+         _ => None,

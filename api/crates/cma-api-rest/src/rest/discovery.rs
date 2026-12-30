@@ -1,27 +1,32 @@
-//! Composition of the resource, conversation and tool contracts.
+//! HTTP routes for the cached public interface documents.
 
-#[cfg(not(test))]
-pub use cma_api_rest::rest::*;
+use axum::{extract::State, http::HeaderMap, response::Response, routing::get, Router};
 
-pub mod openapi;
-pub mod openapi_cache;
+use super::{discovery_router, openapi_cache::OpenApiCache};
 
-use axum::{http::HeaderMap, response::Response, routing::get, Router};
-
-async fn openapi_document(headers: HeaderMap) -> Response {
-    openapi_cache::document(&headers)
+async fn openapi_document(
+    State(cache): State<&'static OpenApiCache>,
+    headers: HeaderMap,
+) -> Response {
+    cache.document(&headers)
 }
 
-async fn agent_manager_openapi_document(headers: HeaderMap) -> Response {
-    openapi_cache::agent_manager_document(&headers)
+async fn agent_manager_openapi_document(
+    State(cache): State<&'static OpenApiCache>,
+    headers: HeaderMap,
+) -> Response {
+    cache.agent_manager_document(&headers)
 }
 
-/// Public router for health-independent discovery infrastructure.
-pub fn router() -> Router {
-    crate::rest::discovery_router()
-        .route("/openapi.json", get(openapi_document))
-        .route(
-            "/agent-manager/openapi.json",
-            get(agent_manager_openapi_document),
-        )
+/// Mount the public discovery routes with the application's document cache.
+pub fn discovery_documents(cache: &'static OpenApiCache) -> Router {
+    discovery_router().merge(
+        Router::new()
+            .route("/openapi.json", get(openapi_document))
+            .route(
+                "/agent-manager/openapi.json",
+                get(agent_manager_openapi_document),
+            )
+            .with_state(cache),
+    )
 }

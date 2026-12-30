@@ -68,12 +68,18 @@ pub use cma_api_conversation::responses;
 #[path = "../../cma-api-conversation/src/responses/mod.rs"]
 pub mod responses;
 #[cfg(not(test))]
+#[path = "rest_facade.rs"]
 pub mod rest;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/rest/mod.rs"]
 pub mod rest;
 #[cfg(not(test))]
 pub use cma_api_rest::stream_telemetry;
+#[cfg(test)]
+use cma_api_rest::{
+    cached_document, diagnostic_correlation, http_observation_method, retained_context_route,
+    retired_image_edge_probe,
+};
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/stream_telemetry.rs"]
 pub mod stream_telemetry;

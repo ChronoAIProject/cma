@@ -913,4 +913,28 @@ pub open spec fn entry_cookie_selection_rule(field: Seq<u8>, name: Seq<u8>, resu
             && earlier < a ==> !entry_cookie_has_name(field.subrange(earlier, last), name)))
 }
 
+pub open spec fn retired_image_edge_rule(query: Option<&str>, refused: bool) -> bool {
+    refused <==> query.is_some() && query.unwrap()@ == "edge"@
+}
+
+pub open spec fn http_observation_method_rule(method: &str, label: &str) -> bool {
+    let methods = set!["GET"@, "POST"@, "PUT"@, "PATCH"@, "DELETE"@, "HEAD"@, "OPTIONS"@];
+    &&& (methods.contains(method@) ==> label@ == method@)
+    &&& (!methods.contains(method@) ==> label@ == "OTHER"@)
+}
+
+pub open spec fn retained_context_route_rule(method: &str, route: &str, allowed: bool) -> bool {
+    allowed <==> method@ == "GET"@
+        && route@ == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"@
+}
+
+pub open spec fn diagnostic_correlation_rule(
+    first: Option<&[u8]>, second: Option<&[u8]>, selected: Option<&[u8]>,
+) -> bool {
+    let unique = first.is_some() && second.is_none();
+    let valid = first.is_some() && lower_hex_rule(first.unwrap()@, 32, true);
+    &&& (selected.is_some() <==> unique && valid)
+    &&& (selected.is_some() ==> selected == first)
+}
+
 }

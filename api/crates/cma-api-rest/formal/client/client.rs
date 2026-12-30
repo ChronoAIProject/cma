@@ -1828,4 +1828,53 @@ pub fn check_recovery_request_identity(
     assert(same && !changed_time);
 }
 
+pub fn check_retired_image_edge(query: Option<&str>) {
+    use cma_api_rest::retired_image_edge_probe;
+    let refused = retired_image_edge_probe(query);
+    assert(refused <==> query.is_some() && query.unwrap()@ == "edge"@); // checks retired_image_edge_rule with check_retired_image_edge in relocated_http_rules_preserve_boundary_values
+    let exact = retired_image_edge_probe(Some("edge"));
+    let absent = retired_image_edge_probe(None);
+    assert(exact && !absent);
+}
+
+pub fn check_http_observation_method(method: &str) {
+    use cma_api_rest::http_observation_method;
+    let label = http_observation_method(method);
+    assert(method@ == "GET"@ || method@ == "POST"@ || method@ == "PUT"@
+        || method@ == "PATCH"@ || method@ == "DELETE"@ || method@ == "HEAD"@
+        || method@ == "OPTIONS"@ ==> label@ == method@); // checks http_observation_method_rule with check_http_observation_method in relocated_http_rules_preserve_boundary_values
+    let exact = http_observation_method("HEAD");
+    let unclassified = http_observation_method("CONNECT");
+    assert(exact@ == "HEAD"@ && unclassified@ == "OTHER"@);
+}
+
+pub fn check_retained_context_route(method: &str, route: &str) {
+    use cma_api_rest::retained_context_route;
+    let allowed = retained_context_route(method, route);
+    assert(allowed ==> method@ == "GET"@); // checks retained_context_route_rule with check_retained_context_route in relocated_http_rules_preserve_boundary_values
+    let route = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
+    let exact = retained_context_route("GET", route);
+    let wrong_method = retained_context_route("POST", route);
+    assert(exact && !wrong_method);
+}
+
+pub fn check_diagnostic_correlation(first: Option<&[u8]>, second: Option<&[u8]>) {
+    use cma_api_rest::diagnostic_correlation;
+    let selected = diagnostic_correlation(first, second);
+    assert(selected.is_some() ==> second.is_none() && selected == first); // checks diagnostic_correlation_rule with check_diagnostic_correlation in relocated_http_rules_preserve_boundary_values
+    if let Some(bytes) = selected {
+        assert(bytes@.len() == 32);
+        assert(forall|i: int| 0 <= i < bytes@.len() ==>
+            b'0' <= #[trigger] bytes@[i] <= b'9' || b'a' <= bytes@[i] <= b'f');
+    }
+    let input: &[u8] = &[b'a'; 32];
+    let exact = diagnostic_correlation(Some(input), None);
+    let absent_value = diagnostic_correlation(None, None);
+    proof {
+        assert(input@ =~= Seq::new(32, |_i: int| b'a'));
+        assert(forall|i: int| 0 <= i < 32 ==> #[trigger] input@[i] == b'a');
+    }
+    assert(exact == Some(input) && absent_value.is_none());
+}
+
 }

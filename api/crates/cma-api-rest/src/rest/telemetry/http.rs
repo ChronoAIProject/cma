@@ -1,33 +1,40 @@
 //! HTTP attempts and response-body observations, never durable work outcomes.
+use crate::stream_telemetry::{BodyEnd, CloseReason, Contract};
 use axum::{
     body::{Body, Bytes},
     extract::{MatchedPath, Request},
-    http::{header, Method},
+    http::header,
     middleware::Next,
     response::Response,
 };
 use http_body::{Body as _, Frame, SizeHint};
-use layer1_public::stream_telemetry::{BodyEnd, CloseReason, Contract};
 use std::{
     pin::Pin,
     task::{Context, Poll},
     time::Instant,
 };
 
-#[path = "http/context.rs"]
 mod context;
-pub(crate) use context::RuntimePolicy as ContextRuntimePolicy;
+pub use context::RuntimePolicy as ContextRuntimePolicy;
 
-pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
+pub async fn observe<A>(
+    mut request: Request,
+    next: Next,
+    attribution: A,
+    consumer: fn(&A) -> &'static str,
+    protocol: fn(&str) -> &'static str,
+) -> Response
+where
+    A: Clone + Send + Sync + 'static,
+{
     let route = request
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str)
         .to_owned();
-    let method = method_label(request.method());
-    let attribution = super::request::Attribution::default();
+    let method = crate::http_observation_method(request.method().as_str());
     request.extensions_mut().insert(attribution.clone());
-    let protocol = super::request::protocol(&route);
+    let protocol = protocol(&route);
     let started = Instant::now();
     let mut attempt = Attempt {
         route: route.clone(),
@@ -35,6 +42,7 @@ pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
         started,
         responded: false,
         attribution: attribution.clone(),
+        consumer,
         protocol,
     };
     metrics::counter!("cma_http_attempts_total", "route" => route.clone(), "method" => method)
@@ -52,7 +60,7 @@ pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     }
     attempt.responded = true;
     let status = response.status().as_u16().to_string();
-    let consumer = attribution.consumer();
+    let consumer = consumer(&attribution);
     metrics::counter!("cma_http_classified_responses_total", "route" => route.clone(), "method" => method, "status" => status.clone(), "consumer" => consumer, "protocol" => protocol).increment(1);
     metrics::histogram!("cma_http_classified_headers_seconds", "route" => route.clone(), "method" => method, "consumer" => consumer, "protocol" => protocol).record(started.elapsed().as_secs_f64());
     metrics::counter!("cma_http_responses_total", "route" => route.clone(), "method" => method, "status" => status).increment(1);
@@ -96,30 +104,18 @@ pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     Response::from_parts(parts, Body::new(observed))
 }
 
-fn method_label(method: &Method) -> &'static str {
-    match *method {
-        Method::GET => "GET",
-        Method::POST => "POST",
-        Method::PUT => "PUT",
-        Method::PATCH => "PATCH",
-        Method::DELETE => "DELETE",
-        Method::HEAD => "HEAD",
-        Method::OPTIONS => "OPTIONS",
-        _ => "OTHER",
-    }
-}
-
-struct Attempt {
+struct Attempt<A> {
     route: String,
     method: &'static str,
     started: Instant,
     responded: bool,
-    attribution: super::request::Attribution,
+    attribution: A,
+    consumer: fn(&A) -> &'static str,
     protocol: &'static str,
 }
-impl Drop for Attempt {
+impl<A> Drop for Attempt<A> {
     fn drop(&mut self) {
-        metrics::counter!("cma_http_classified_attempts_total", "route" => self.route.clone(), "method" => self.method, "consumer" => self.attribution.consumer(), "protocol" => self.protocol).increment(1);
+        metrics::counter!("cma_http_classified_attempts_total", "route" => self.route.clone(), "method" => self.method, "consumer" => (self.consumer)(&self.attribution), "protocol" => self.protocol).increment(1);
         metrics::gauge!("cma_http_in_flight", "route" => self.route.clone(), "method" => self.method).decrement(1.);
         if !self.responded {
             metrics::counter!("cma_http_before_headers_cancelled_total", "route" => self.route.clone(), "method" => self.method).increment(1);

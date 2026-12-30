@@ -1,5 +1,8 @@
 //! A route-scoped clock starts before authentication and survives cancellation.
-use axum::{extract::Request, http::Method};
+use axum::extract::Request;
+#[cfg(test)]
+use axum::http::Method;
+use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
 use layer2_core::{
     diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
 };
@@ -7,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use tokio::time::Instant;
 
+#[cfg(test)]
 const ROUTE: &str =
     "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
 const HEADER: &str = "x-cma-context-attempt";
@@ -15,7 +19,7 @@ const HEADER: &str = "x-cma-context-attempt";
 pub(crate) struct Enabled(pub bool);
 
 #[derive(Clone)]
-pub(crate) struct RuntimePolicy(pub Arc<cma_runtime_policy::SnapshotCell>);
+pub struct RuntimePolicy(pub Arc<cma_runtime_policy::SnapshotCell>);
 
 pub(super) struct Read {
     pub hash: Arc<str>,
@@ -26,17 +30,18 @@ pub(super) struct Read {
 
 impl Read {
     pub fn start(request: &mut Request, route: &str) -> Option<Self> {
-        if request.method() != Method::GET || route != ROUTE {
+        if !crate::retained_context_route(request.method().as_str(), route) {
             return None;
         }
         let extensions = request.extensions();
         let enabled = extensions.get::<RuntimePolicy>().map_or_else(
             || extensions.get::<Enabled>().is_some_and(|flag| flag.0),
             |policy| {
-                crate::runtime_policy::enabled(
-                    policy.0.as_ref(),
-                    cma_runtime_policy::RuntimeSwitchKey::ManagerContextDiagnostics,
-                )
+                policy
+                    .0
+                    .for_operation(std::time::Instant::now())
+                    .enabled(RuntimeSwitchKey::ManagerContextDiagnostics)
+                    == Some(true)
             },
         );
         if !enabled {
@@ -44,14 +49,10 @@ impl Read {
         }
         let mut values = request.headers().get_all(HEADER).iter();
         let value = values.next();
-        let valid = value.filter(|value| {
-            value.as_bytes().len() == 32
-                && value
-                    .as_bytes()
-                    .iter()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-                && values.next().is_none()
-        });
+        let valid = crate::diagnostic_correlation(
+            value.map(|value| value.as_bytes()),
+            values.next().map(|value| value.as_bytes()),
+        );
         let correlation = if valid.is_some() {
             "propagated"
         } else if value.is_some() {
@@ -66,9 +67,7 @@ impl Read {
             .then(|| uuid::Uuid::new_v4().simple().to_string());
         let hash: Arc<str> = format!(
             "{:x}",
-            Sha256::digest(
-                valid.map_or_else(|| fallback.as_ref().unwrap().as_bytes(), |v| v.as_bytes())
-            )
+            Sha256::digest(valid.unwrap_or_else(|| fallback.as_ref().unwrap().as_bytes()))
         )
         .into();
         let entered = Arc::new(OnceLock::<Instant>::new());
@@ -149,5 +148,4 @@ impl Drop for Read {
 }
 
 #[cfg(test)]
-#[path = "context/tests.rs"]
 mod tests;

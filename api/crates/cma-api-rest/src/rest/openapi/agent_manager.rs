@@ -1,4 +1,8 @@
 //! Focused projection of the existing public API, with one interaction model.
+
+mod contract;
+pub use contract::{focused_document, focused_operations};
+
 use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};

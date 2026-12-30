@@ -1,66 +1,59 @@
 //! Selection of composed operations for the focused Agent Manager contract.
 
-use cma_api_rest::rest::openapi::AGENT_MANAGER_RESOURCE_OPERATIONS;
 use serde_json::Value;
+use utoipa::openapi::OpenApi;
 
-#[cfg(test)]
-use {
-    cma_api_rest::rest::openapi::{dependencies, prune_components, HTTP_METHODS as METHODS},
-    serde_json::json,
-    std::collections::BTreeSet,
-};
-
-const PROTOCOL_OPERATIONS: &[(&str, &[&str])] = &[
-    ("/api/v2", &["get"]),
-    ("/api/v2/agents/{agent_id}/responses", &["post"]),
-    ("/api/v2/responses/{response_id}", &["get"]),
-    ("/api/v2/responses/{response_id}/cancel", &["post"]),
-    ("/api/v2/responses/{response_id}/events", &["get"]),
-    ("/api/v2/conversations/{conversation_id}", &["get"]),
-    ("/api/v2/conversations/{conversation_id}/items", &["get"]),
-    ("/api/v2/agents/{agent_id}/events/head", &["get"]),
-    ("/api/v2/agents/{agent_id}/events/snapshot", &["get"]),
-    ("/api/v2/agents/{agent_id}/events", &["get"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
-        &["get", "post"],
-    ),
-    (crate::responses::v2::CONTROL_RECEIPT_PATH, &["post"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
-        &["post"],
-    ),
-    ("/api/v2/agents/{agent_id}/queued-inputs", &["get"]),
-    ("/api/v2/agents/{agent_id}/command-reviews", &["get"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
-        &["post"],
-    ),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
-        &["post"],
-    ),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
-        &["get", "post"],
-    ),
-    ("/api/v2/commands/{command_id}", &["get"]),
-];
+use crate::rest::openapi::AGENT_MANAGER_RESOURCE_OPERATIONS;
 
 // formal: no decision — Return the resource and protocol declarations in their original order.
-fn operations() -> impl Iterator<Item = &'static (&'static str, &'static [&'static str])> {
+pub fn focused_operations(
+    control_receipt: &'static str,
+) -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    let protocol_operations: [(&str, &[&str]); 19] = [
+        ("/api/v2", &["get"]),
+        ("/api/v2/agents/{agent_id}/responses", &["post"]),
+        ("/api/v2/responses/{response_id}", &["get"]),
+        ("/api/v2/responses/{response_id}/cancel", &["post"]),
+        ("/api/v2/responses/{response_id}/events", &["get"]),
+        ("/api/v2/conversations/{conversation_id}", &["get"]),
+        ("/api/v2/conversations/{conversation_id}/items", &["get"]),
+        ("/api/v2/agents/{agent_id}/events/head", &["get"]),
+        ("/api/v2/agents/{agent_id}/events/snapshot", &["get"]),
+        ("/api/v2/agents/{agent_id}/events", &["get"]),
+        (
+            "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
+            &["get", "post"],
+        ),
+        (control_receipt, &["post"]),
+        (
+            "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
+            &["post"],
+        ),
+        ("/api/v2/agents/{agent_id}/queued-inputs", &["get"]),
+        ("/api/v2/agents/{agent_id}/command-reviews", &["get"]),
+        (
+            "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
+            &["post"],
+        ),
+        (
+            "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
+            &["post"],
+        ),
+        (
+            "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
+            &["get", "post"],
+        ),
+        ("/api/v2/commands/{command_id}", &["get"]),
+    ];
     AGENT_MANAGER_RESOURCE_OPERATIONS
         .iter()
-        .chain(PROTOCOL_OPERATIONS)
+        .copied()
+        .chain(protocol_operations)
 }
 
-/// Serve the focused view of the same resource and protocol schemas.
-pub fn document() -> Value {
-    let full = serde_json::to_value(super::document()).expect("public OpenAPI serializes");
-    let selected: Vec<_> = operations().copied().collect();
-    cma_api_rest::rest::openapi::project_agent_manager(full, &selected)
+/// Serve the focused view of the supplied resource and protocol schemas.
+pub fn focused_document(full: OpenApi, control_receipt: &'static str) -> Value {
+    let full = serde_json::to_value(full).expect("public OpenAPI serializes");
+    let selected: Vec<_> = focused_operations(control_receipt).collect();
+    super::project_agent_manager(full, &selected)
 }
-
-#[cfg(test)]
-#[path = "agent_manager_tests.rs"]
-mod tests;

@@ -24,6 +24,8 @@ base64 = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 futures-util = { workspace = true }
+governor = { workspace = true }
+http-body = { workspace = true }
 layer2-core = { workspace = true }
 # Parses JSON media types for the profile extractor that inspects one buffered
 # body twice: once structurally for a safe field path and once through Serde's
@@ -46,6 +48,9 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+http-body-util = { workspace = true }
+metrics-exporter-prometheus = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["json"] }
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 
@@ -1313,6 +1318,28 @@ items = [
     "parse_entity_tag",
     "parse_entity_tag_list",
     "rest::discovery_router",
+    "rest::discovery_documents",
+    "rest::image_manager_retirement",
+    "rest::image_manager_retirement::REST_LINKS",
+    "rest::image_manager_retirement::mount",
+    "rest::image_manager_retirement::rest_links",
+    "rest::OpenApiCache",
+    "rest::OpenApiCache::new",
+    "rest::OpenApiCache::warm",
+    "rest::openapi::focused_document",
+    "rest::openapi::focused_operations",
+    "rest::telemetry",
+    "rest::telemetry::browser",
+    "rest::telemetry::browser::initialize",
+    "rest::telemetry::browser::router",
+    "rest::telemetry::http",
+    "rest::telemetry::http::ContextRuntimePolicy",
+    "rest::telemetry::http::ContextRuntimePolicy::0",
+    "rest::telemetry::http::observe",
+    "retired_image_edge_probe",
+    "http_observation_method",
+    "retained_context_route",
+    "diagnostic_correlation",
     "rest::openapi",
     "rest::openapi::AGENT_MANAGER_RESOURCE_OPERATIONS",
     "rest::openapi::HTTP_METHODS",

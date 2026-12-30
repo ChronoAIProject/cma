@@ -1652,3 +1652,50 @@ pub fn named_entry_cookie_member<'a>(member: &'a [u8], name: &[u8]) -> Option<&'
     }
     Some(value)
 }
+
+/// The retired Image Manager capability refuses the exact edge probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(refused => ensures retired_image_edge_rule(query, refused)))]
+pub fn retired_image_edge_probe(query: Option<&str>) -> bool {
+    query == Some("edge")
+}
+
+/// Preserve the bounded HTTP method labels used by request metrics.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures http_observation_method_rule(method, label)))]
+pub fn http_observation_method(method: &str) -> &'static str {
+    if method == "GET" {
+        "GET"
+    } else if method == "POST" {
+        "POST"
+    } else if method == "PUT" {
+        "PUT"
+    } else if method == "PATCH" {
+        "PATCH"
+    } else if method == "DELETE" {
+        "DELETE"
+    } else if method == "HEAD" {
+        "HEAD"
+    } else if method == "OPTIONS" {
+        "OPTIONS"
+    } else {
+        "OTHER"
+    }
+}
+
+/// Observe only a GET on the retained event context route.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_context_route_rule(method, route, allowed)))]
+pub fn retained_context_route(method: &str, route: &str) -> bool {
+    method == "GET"
+        && route == "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}"
+}
+
+/// Select offered correlation bytes only for a single exact lowercase hexadecimal value.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures diagnostic_correlation_rule(first, second, selected)))]
+pub fn diagnostic_correlation<'a>(
+    first: Option<&'a [u8]>,
+    second: Option<&[u8]>,
+) -> Option<&'a [u8]> {
+    match first {
+        Some(bytes) if lower_hex_bytes(bytes, 32) && second.is_none() => Some(bytes),
+        _ => None,
+    }
+}
