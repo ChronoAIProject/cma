@@ -1200,6 +1200,7 @@ items = [
     "rules::SettingsWriteRevision::upsert",
     "rules::settings_write_revision",
     "rules::stored_settings_revision",
+    "rules::profile_summary_scan_bounds",
     "rules::settings_readback_revision",
     "rules::availability_refusal",
     "rules::budget_has_required_policies",

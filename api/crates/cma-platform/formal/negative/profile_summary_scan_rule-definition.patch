@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -906,3 +906,3 @@
+     &&& result.0 as int == profiles
+-    &&& result.1 as int == profiles + 2 * profiles
++    &&& result.1 as int >= profiles
+ }

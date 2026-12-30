@@ -900,4 +900,11 @@ pub open spec fn catalogue_credential_expiry_rule(
     }
 }
 
+
+pub open spec fn profile_summary_scan_rule(limit: u16, result: (i64, u32)) -> bool {
+    let profiles = limit as int + 1;
+    &&& result.0 as int == profiles
+    &&& result.1 as int == profiles + 2 * profiles
+}
+
 }

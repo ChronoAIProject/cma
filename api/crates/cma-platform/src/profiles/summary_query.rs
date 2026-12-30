@@ -5,16 +5,20 @@ use mongodb::bson::{doc, Document};
 use super::store::ProfilePageRequest;
 use cma_types::SubjectId;
 
+use crate::rules::profile_summary_scan_bounds;
+
 pub struct ProfileSummaryQuery {
     pub pipeline: Vec<Document>,
     pub batch_size: u32,
 }
 
+// formal: core — Render the verified lookahead and batch size into the MongoDB BSON query. | rules::profile_summary_scan_bounds
 pub fn profile_summary_query(
     revisions: &str,
     owner: &SubjectId,
     page: &ProfilePageRequest,
 ) -> ProfileSummaryQuery {
+    let (source_limit, batch_size) = profile_summary_scan_bounds(page.limit);
     let mut filter = doc! { "owner": owner.as_str(), "record.internal": { "$ne": true } };
     if let Some(cursor) = &page.cursor {
         filter.insert("_id", doc! { "$gt": cursor });
@@ -22,7 +26,7 @@ pub fn profile_summary_query(
     let pipeline = vec![
         doc! { "$match": filter },
         doc! { "$sort": { "_id": 1 } },
-        doc! { "$limit": i64::from(page.limit) + 1 },
+        doc! { "$limit": source_limit },
         doc! { "$replaceWith": { "profile": "$$ROOT" } },
         doc! { "$lookup": {
             "from": revisions,
@@ -48,6 +52,6 @@ pub fn profile_summary_query(
     ];
     ProfileSummaryQuery {
         pipeline,
-        batch_size: 3 * (u32::from(page.limit) + 1),
+        batch_size,
     }
 }

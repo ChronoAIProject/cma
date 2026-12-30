@@ -1732,3 +1732,10 @@ pub fn catalogue_credential_expiry_decision(
         Some(_) => CatalogueExpiryDecision::Current,
     }
 }
+
+/// Read one extra profile and allow two publication rows for each profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_summary_scan_rule(limit, result)))]
+pub fn profile_summary_scan_bounds(limit: u16) -> (i64, u32) {
+    let source_rows = limit as u32 + 1;
+    (source_rows as i64, 3 * source_rows)
+}

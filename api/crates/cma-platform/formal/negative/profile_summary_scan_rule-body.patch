@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1739,3 +1739,3 @@
+     let source_rows = limit as u32 + 1;
+-    (source_rows as i64, 3 * source_rows)
++    (source_rows as i64, 2 * source_rows)
+ }

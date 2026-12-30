@@ -1465,4 +1465,18 @@ pub fn check_catalogue_credential_expiry(managed: bool, observation: Option<(u64
     }
 }
 
+
+pub fn check_profile_summary_scan_bounds(limit: u16) {
+    let largest_page = profile_summary_scan_bounds(200);
+    assert(largest_page == (201, 603)); // checks profile_summary_scan_rule with check_profile_summary_scan_bounds in profile_summary_query::profile_summary_query_preserves_owner_cursor_and_lookahead
+    let single = profile_summary_scan_bounds(1);
+    assert(single == (2, 6));
+    let max_input = profile_summary_scan_bounds(u16::MAX);
+    assert(max_input == (65_536, 196_608));
+
+    let planned = profile_summary_scan_bounds(limit);
+    assert(planned.0 as int == limit as int + 1);
+    assert(planned.1 as int == 3 * (limit as int + 1));
+}
+
 }
