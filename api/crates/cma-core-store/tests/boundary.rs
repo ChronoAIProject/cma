@@ -6,6 +6,8 @@ mod command_lane;
 mod command_reconcile_heads;
 #[path = "boundary/command_records.rs"]
 mod command_records;
+#[path = "boundary/command_reservation_fence.rs"]
+mod command_reservation_fence;
 #[path = "boundary/conversation_admission.rs"]
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
