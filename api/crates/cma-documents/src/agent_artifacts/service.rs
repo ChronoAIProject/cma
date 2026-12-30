@@ -195,7 +195,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 ArtifactPageReadFailure::Corrupt => {
                     A::StoreError::from(ArtifactStoreFailure::Corrupt)
                 }
-                ArtifactPageReadFailure::Validation(_, error) => error,
+                ArtifactPageReadFailure::Validation(_row_index, error) => error,
             })?;
             let next = selected.next.map(str::to_owned);
             let take = selected.take;
