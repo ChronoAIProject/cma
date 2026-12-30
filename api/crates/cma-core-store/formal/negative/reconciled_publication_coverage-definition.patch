@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -510,3 +510,3 @@
+         && receipt.last_seq <= head.last_seq && receipt.active_ordinal <= head.active_ordinal;
+-    result == (incarnation && newer
++    result ==> (incarnation && newer
+         && (head.last_seq > receipt.last_seq ==> head.head_revision > receipt.head_revision)

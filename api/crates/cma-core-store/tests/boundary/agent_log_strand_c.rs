@@ -1346,3 +1346,78 @@ fn publication_receipt_keeps_legacy_format_and_bounded_head() {
         5
     ));
 }
+
+#[test]
+fn publication_readback_requires_exact_receipt_and_covering_head() {
+    use cma_core_store::agent_log_reader_rules::{
+        publication_head_covers, publication_is_single_row, publication_predecessor,
+        publication_result_matches, publication_row_matches, publication_seal_matches,
+        PublicationCoverage,
+    };
+
+    let receipt = PublicationCoverage {
+        agent_revision: 8,
+        head_revision: 3,
+        last_seq: 12,
+        active_ordinal: 0,
+    };
+    let mut head = PublicationCoverage {
+        agent_revision: 9,
+        head_revision: 4,
+        last_seq: 13,
+        active_ordinal: 1,
+    };
+    assert!(publication_head_covers(&receipt, &receipt, true, true));
+    assert!(!publication_head_covers(&receipt, &receipt, true, false));
+    assert!(publication_head_covers(&receipt, &head, true, false));
+    assert!(!publication_head_covers(&receipt, &head, false, true));
+    head.head_revision = 3;
+    assert!(!publication_head_covers(&receipt, &head, true, true));
+    head.last_seq = 12;
+    head.agent_revision = 7;
+    assert!(!publication_head_covers(&receipt, &head, true, true));
+
+    assert_eq!(publication_predecessor(-1), None);
+    assert_eq!(publication_predecessor(0), None);
+    assert_eq!(publication_predecessor(1), Some(0));
+    assert_eq!(publication_predecessor(i64::MAX), Some(i64::MAX - 1));
+    let expected = ("agent", "original", 1, 7);
+    assert!(publication_seal_matches(
+        ("agent", "original", 1, 6),
+        expected,
+        true
+    ));
+    assert!(publication_seal_matches(expected, expected, true));
+    assert!(!publication_seal_matches(
+        ("agent", "original", 1, 8),
+        expected,
+        true
+    ));
+    assert!(!publication_seal_matches(
+        ("agent", "other", 1, 7),
+        expected,
+        true
+    ));
+    assert!(!publication_seal_matches(expected, expected, false));
+
+    assert!(publication_result_matches((7, 7), (8, 8), 8, 0, true));
+    assert!(publication_result_matches((7, 7), (8, 8), 7, 1, true));
+    assert!(!publication_result_matches((7, 7), (8, 8), 7, 0, true));
+    assert!(!publication_result_matches((7, 7), (8, 8), 7, 1, false));
+    assert!(!publication_result_matches((7, 8), (8, 8), 7, 1, true));
+    assert!(publication_row_matches(8, 0, 8, true));
+    assert!(publication_row_matches(8, 2, 10, true));
+    assert!(!publication_row_matches(8, 2, 9, true));
+    assert!(!publication_row_matches(8, 2, 10, false));
+    assert!(!publication_row_matches(
+        i64::MAX,
+        1,
+        i64::MAX as u64 + 1,
+        true
+    ));
+    assert!(publication_is_single_row(10, 11, 11));
+    assert!(!publication_is_single_row(10, 11, 10));
+    assert!(!publication_is_single_row(10, 11, 12));
+    assert!(!publication_is_single_row(10, 10, 11));
+    assert!(!publication_is_single_row(10, 12, 12));
+}

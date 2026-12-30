@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -540,5 +540,5 @@
+ pub open spec fn keyed_publication_row(before: i64, first: i64, last: i64, result: bool) -> bool {
+-    result == (first == last && last as int - before as int == 1)
+-}
+-
+-}
++    result ==> (first == last && last as int - before as int == 1)
++}
++
++}

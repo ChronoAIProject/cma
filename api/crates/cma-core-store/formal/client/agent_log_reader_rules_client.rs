@@ -807,4 +807,69 @@ pub fn check_publication_receipt_request(stored: (&str, &str, &str, &str),
     assert((fits ==> fingerprint && stored.1@ == requested.1@ && stored.2@ == requested.2@ && stored.3@ == requested.3@) && exact && !changed && !wrong_fingerprint); // checks publication_receipt_request with agent_log_reader_rules_client::check_publication_receipt_request in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
 }
 
+pub fn check_reconciled_publication_coverage(receipt: &PublicationCoverage, head: &PublicationCoverage,
+    incarnation: bool, seal: bool) {
+    let result = publication_head_covers(receipt, head, incarnation, seal);
+    let receipt = PublicationCoverage { agent_revision: 8, head_revision: 3, last_seq: 12, active_ordinal: 0 };
+    let advanced = PublicationCoverage { agent_revision: 9, head_revision: 4, last_seq: 13, active_ordinal: 1 };
+    let conflicting = PublicationCoverage { agent_revision: 9, head_revision: 3, last_seq: 13, active_ordinal: 1 };
+    let exact = publication_head_covers(&receipt, &receipt, true, true);
+    let bad_seal = publication_head_covers(&receipt, &receipt, true, false);
+    let later = publication_head_covers(&receipt, &advanced, true, false);
+    let mixed = publication_head_covers(&receipt, &conflicting, true, true);
+    let foreign = publication_head_covers(&receipt, &advanced, false, true);
+    assert((result ==> incarnation && head.head_revision >= receipt.head_revision && head.last_seq >= receipt.last_seq) && exact && !bad_seal && later && !mixed && !foreign); // checks reconciled_publication_coverage with agent_log_reader_rules_client::check_reconciled_publication_coverage in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
+pub fn check_reconciled_publication_predecessor(active: i64) {
+    let result = publication_predecessor(active);
+    let first = publication_predecessor(0);
+    let next = publication_predecessor(1);
+    let final_seg = publication_predecessor(i64::MAX);
+    assert((result matches Some(prior) ==> prior as int + 1 == active as int) && first is None && next == Some(0) && final_seg == Some(i64::MAX - 1)); // checks reconciled_publication_predecessor with agent_log_reader_rules_client::check_reconciled_publication_predecessor in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
+pub fn check_reconciled_publication_seal(observed: (&str, &str, i64, i64),
+    expected: (&str, &str, i64, i64), digest: bool) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("foreign");
+    }
+    let result = publication_seal_matches(observed, expected, digest);
+    let exact = publication_seal_matches(("agent","incarnation",0,4), ("agent","incarnation",0,4), true);
+    let crossed = publication_seal_matches(("agent","incarnation",0,5), ("agent","incarnation",0,4), true);
+    let foreign = publication_seal_matches(("agent","foreign",0,4), ("agent","incarnation",0,4), true);
+    let wrong = publication_seal_matches(("agent","incarnation",0,4), ("agent","incarnation",0,4), false);
+    assert((result ==> digest && observed.2 == expected.2 && observed.3 <= expected.3) && exact && !crossed && !foreign && !wrong); // checks reconciled_publication_seal with agent_log_reader_rules_client::check_reconciled_publication_seal in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
+pub fn check_reconciled_publication_result(revision: (i64, u64), last: (i64, u64),
+    before: i64, count: usize, digest: bool) {
+    let result = publication_result_matches(revision, last, before, count, digest);
+    let empty = publication_result_matches((7,7), (8,8), 8, 0, true);
+    let one = publication_result_matches((7,7), (8,8), 7, 1, true);
+    let missing = publication_result_matches((7,7), (8,8), 7, 0, true);
+    let altered = publication_result_matches((7,8), (8,8), 7, 1, true);
+    assert((result ==> digest && revision.0 as int == revision.1 as int && last.0 as int - before as int == count as int) && empty && one && !missing && !altered); // checks reconciled_publication_result with agent_log_reader_rules_client::check_reconciled_publication_result in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
+pub fn check_reconciled_publication_row(first: i64, offset: usize, seq: u64, agent: bool) {
+    let fits = publication_row_matches(first, offset, seq, agent);
+    let exact = publication_row_matches(8, 2, 10, true);
+    let shifted = publication_row_matches(8, 2, 9, true);
+    let foreign = publication_row_matches(8, 2, 10, false);
+    let overflow = publication_row_matches(i64::MAX, 1, i64::MAX as u64 + 1, true);
+    assert((fits ==> agent && seq as int == first as int + offset as int) && exact && !shifted && !foreign && !overflow); // checks reconciled_publication_row with agent_log_reader_rules_client::check_reconciled_publication_row in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
+pub fn check_keyed_publication_row(before: i64, first: i64, last: i64) {
+    let result = publication_is_single_row(before, first, last);
+    let one = publication_is_single_row(10, 11, 11);
+    let empty = publication_is_single_row(10, 11, 10);
+    let two = publication_is_single_row(10, 11, 12);
+    let skipped = publication_is_single_row(10, 12, 12);
+    assert((result ==> first == last && last as int - before as int == 1) && one && !empty && !two && !skipped); // checks keyed_publication_row with agent_log_reader_rules_client::check_keyed_publication_row in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
 }

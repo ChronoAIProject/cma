@@ -1112,3 +1112,94 @@ pub fn publication_request_matches(
         && fingerprint
         && stored.3 == requested.3
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublicationCoverage {
+    pub agent_revision: u64,
+    pub head_revision: i64,
+    pub last_seq: i64,
+    pub active_ordinal: i64,
+}
+
+/// A newer head can witness the receipt. At the same revision its tail
+/// must be exact, and at the same ordinal its seal must be exact.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_coverage(receipt, head, incarnation, seal, r)))]
+pub fn publication_head_covers(
+    receipt: &PublicationCoverage,
+    head: &PublicationCoverage,
+    incarnation: bool,
+    seal: bool,
+) -> bool {
+    incarnation
+        && receipt.agent_revision <= head.agent_revision
+        && receipt.last_seq <= head.last_seq
+        && receipt.head_revision <= head.head_revision
+        && receipt.active_ordinal <= head.active_ordinal
+        && (receipt.head_revision != head.head_revision || receipt.last_seq == head.last_seq)
+        && (receipt.active_ordinal != head.active_ordinal || seal)
+}
+
+/// Only a nonzero active segment has an immediate predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_predecessor(active, r)))]
+pub fn publication_predecessor(active: i64) -> Option<i64> {
+    if active > 0 {
+        Some(active - 1)
+    } else {
+        None
+    }
+}
+
+/// The predecessor seal belongs to this exact source and ends before or at
+/// the source position from which the publication appended.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_seal(observed, expected, digest, r)))]
+pub fn publication_seal_matches(
+    observed: (&str, &str, i64, i64),
+    expected: (&str, &str, i64, i64),
+    digest: bool,
+) -> bool {
+    observed.0 == expected.0
+        && observed.1 == expected.1
+        && observed.2 == expected.2
+        && digest
+        && observed.3 <= expected.3
+}
+
+/// Compare the receipt with the exact attempted result and number of rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_result(revision, last, before, count, digest, r)))]
+pub fn publication_result_matches(
+    revision: (i64, u64),
+    last: (i64, u64),
+    before: i64,
+    count: usize,
+    digest: bool,
+) -> bool {
+    let Some(rows) = last.0.checked_sub(before) else {
+        return false;
+    };
+    digest
+        && revision.0 >= 0
+        && revision.0 as u64 == revision.1
+        && last.0 >= 0
+        && last.0 as u64 == last.1
+        && rows >= 0
+        && rows as u128 == count as u128
+}
+
+/// A row in the original request must belong to the Agent and occupy its
+/// original zero-based offset from the first new sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_row(first, offset, seq, agent, r)))]
+pub fn publication_row_matches(first: i64, offset: usize, seq: u64, agent: bool) -> bool {
+    if !agent || offset as u128 > i64::MAX as u128 {
+        return false;
+    }
+    match first.checked_add(offset as i64) {
+        Some(row) => row >= 0 && row as u64 == seq,
+        None => false,
+    }
+}
+
+/// The keyed path can replay exactly one original row.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures keyed_publication_row(before, first, last, r)))]
+pub fn publication_is_single_row(before: i64, first: i64, last: i64) -> bool {
+    first == last && publication_first_sequence(before) == Some(last)
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1195,3 +1195,3 @@
+     match first.checked_add(offset as i64) {
+-        Some(row) => row >= 0 && row as u64 == seq,
++        Some(row) => row >= 0 && row as u64 <= seq,
+         None => false,

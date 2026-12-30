@@ -1,5 +1,6 @@
 //! Exact single-entry replay after process restart or later head advancement.
 use super::*;
+use cma_core_store::agent_log_reader_rules::publication_is_single_row;
 use layer2_core::{sandbox::AgentLogKind, AgentId};
 
 pub(in crate::store) async fn replay(
@@ -34,7 +35,7 @@ pub(in crate::store) async fn replay(
     };
     let receipt = Publication::read(receipt)?;
     receipt.matches_request(&current, operation)?;
-    if receipt.first_seq != receipt.last_seq || receipt.last_seq - receipt.expected_seq != 1 {
+    if !publication_is_single_row(receipt.expected_seq, receipt.first_seq, receipt.last_seq) {
         return Err(SandboxStoreError::Conflict);
     }
     let head = read_head(store, &row, &mut snapshot, true)

@@ -504,4 +504,41 @@ pub open spec fn publication_receipt_request(stored: (&str, &str, &str, &str),
         == (requested.0@, requested.1@, requested.2@, requested.3@))
 }
 
+pub open spec fn reconciled_publication_coverage(receipt: &PublicationCoverage, head: &PublicationCoverage,
+    incarnation: bool, seal: bool, result: bool) -> bool {
+    let newer = receipt.agent_revision <= head.agent_revision && receipt.head_revision <= head.head_revision
+        && receipt.last_seq <= head.last_seq && receipt.active_ordinal <= head.active_ordinal;
+    result == (incarnation && newer
+        && (head.last_seq > receipt.last_seq ==> head.head_revision > receipt.head_revision)
+        && (!seal ==> head.active_ordinal > receipt.active_ordinal))
+}
+
+pub open spec fn reconciled_publication_predecessor(active: i64, result: Option<i64>) -> bool {
+    &&& (result is Some) == (active > 0)
+    &&& (result matches Some(prior) ==> prior as int + 1 == active as int)
+}
+
+pub open spec fn reconciled_publication_seal(observed: (&str, &str, i64, i64),
+    expected: (&str, &str, i64, i64), digest: bool, result: bool) -> bool {
+    result == (digest && (observed.0@, observed.1@, observed.2) == (expected.0@, expected.1@, expected.2)
+        && expected.3 as int - observed.3 as int >= 0)
+}
+
+pub open spec fn reconciled_publication_result(revision: (i64, u64), last: (i64, u64),
+    before: i64, count: usize, digest: bool, result: bool) -> bool {
+    let rows = last.0 as int - before as int;
+    result == (digest && revision.0 as int == revision.1 as int && last.0 as int == last.1 as int
+        && rows == count as int && rows <= i64::MAX)
+}
+
+pub open spec fn reconciled_publication_row(first: i64, offset: usize, seq: u64, agent: bool,
+    result: bool) -> bool {
+    result == (agent && offset as int <= i64::MAX && seq as int == first as int + offset as int
+        && seq as int <= i64::MAX)
+}
+
+pub open spec fn keyed_publication_row(before: i64, first: i64, last: i64, result: bool) -> bool {
+    result == (first == last && last as int - before as int == 1)
+}
+
 }

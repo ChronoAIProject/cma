@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -529,3 +529,3 @@
+     let rows = last.0 as int - before as int;
+-    result == (digest && revision.0 as int == revision.1 as int && last.0 as int == last.1 as int
++    result ==> (digest && revision.0 as int == revision.1 as int && last.0 as int == last.1 as int
+         && rows == count as int && rows <= i64::MAX)
