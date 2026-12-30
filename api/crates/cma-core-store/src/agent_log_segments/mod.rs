@@ -5,6 +5,7 @@ pub mod active_proof;
 pub mod adoption_pressure;
 pub mod audit_command;
 pub mod capture_points;
+pub mod capture_tail;
 mod codec;
 #[cfg(test)]
 mod codec_tests;

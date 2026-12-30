@@ -1,163 +1,45 @@
-use super::super::{corrupt, digest, projection, reads, MAX_BYTES, MAX_ENTRIES};
-use super::*;
-use crate::store::agent_log::read_entry;
-use cma_core_store::{
+//! Bounded capture of original active-tail rows and their latest witness.
+use super::{
+    corrupt, digest,
+    preview_budget::{PreviewBudget, PreviewRows},
+    read_observation::{ReadObservation, ReadPort},
+    reads::metadata::containing_from,
+    Head, TransactionLogError,
+};
+use crate::{
+    agent_log_codec::read_entry,
     agent_log_reader_rules::{
         active_tail_complete, captured_point_matches, charge_segment_row, creation_lineage,
         source_row, SourceRow,
     },
     agent_log_storage::{active_tail_rows, active_tail_source_filter, captured_log_point},
 };
-use layer2_core::sandbox::AgentLogKind;
-use mongodb::bson::RawDocumentBuf;
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
+use mongodb::{
+    bson::{doc, Binary, Document, RawDocumentBuf},
+    ClientSession, Collection, Database,
+};
 
-// Source verification has its own ceiling before the tail query. The download
-// is separately limited after projecting the verified page.
-const EXPORT_TAIL_ENTRIES: i64 = 1_024;
-const EXPORT_TAIL_BYTES: i64 = 8 * 1024 * 1024;
-
-pub(super) enum ReadBudget<'a> {
-    Standard,
-    Export,
-    Preview(&'a mut preview_budget::PreviewBudget),
+pub struct ActiveTail {
+    pub latest_entry: Option<AgentLogEntry>,
+    pub leaves: Binary,
 }
 
-pub(super) struct PrefetchedFields {
-    pub head: reads::PrefetchedHead,
-    pub projection: Option<Document>,
-    pub active_proof: Option<Option<Document>>,
-}
-
-pub(super) async fn read(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    row: &Document,
-    session: &mut ClientSession,
-    context: SourceContext,
-    snapshot: bool,
-    limits: ReadBudget<'_>,
-) -> Result<CapturedLog, TransactionLogError> {
-    read_inner(store, agent, row, session, context, snapshot, limits, None).await
-}
-
-pub(super) async fn read_prefetched(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    row: &Document,
-    session: &mut ClientSession,
-    context: SourceContext,
-    prefetched: PrefetchedFields,
-) -> Result<CapturedLog, TransactionLogError> {
-    read_inner(
-        store,
-        agent,
-        row,
-        session,
-        context,
-        false,
-        ReadBudget::Standard,
-        Some(prefetched),
-    )
-    .await
-}
-
+// formal: open — Preserve exact source order, lineage, completeness, byte limits and latest witness.
 #[allow(clippy::too_many_arguments)]
-async fn read_inner(
-    store: &MongoSandboxStore,
+pub async fn scan<P: ReadPort>(
+    database: &Database,
+    source_rows: &Collection<Document>,
     agent: &Agent,
-    row: &Document,
+    head: &Head,
+    limits: (i64, i64),
     session: &mut ClientSession,
-    context: SourceContext,
     snapshot: bool,
-    limits: ReadBudget<'_>,
-    prefetched: Option<PrefetchedFields>,
-) -> Result<CapturedLog, TransactionLogError> {
-    let (export, mut budget) = match limits {
-        ReadBudget::Standard => (false, None),
-        ReadBudget::Export => (true, None),
-        ReadBudget::Preview(budget) => (false, Some(budget)),
-    };
-    let (prefetched_head, prefetched_projection, prefetched_active_proof) = match prefetched {
-        Some(prefetched) => (
-            Some(prefetched.head),
-            Some(prefetched.projection),
-            prefetched.active_proof,
-        ),
-        None => (None, None, None),
-    };
-    let (head, entry_limit, byte_limit) = if let Some(budget) = budget.as_deref_mut() {
-        let head = reads::preview_head(store, row, session, budget).await?;
-        budget.require_bytes(head.active_bytes)?;
-        let count = head.active_count;
-        (head, count, preview_budget::MAX_SOURCE_BYTES as i64)
-    } else if export {
-        let head =
-            reads::read_export_head(store, row, session, EXPORT_TAIL_ENTRIES, EXPORT_TAIL_BYTES)
-                .await?;
-        let count = head.active_count;
-        (head, count, EXPORT_TAIL_BYTES)
-    } else if let Some(prefetched_head) = prefetched_head {
-        (
-            reads::read_head_with_prefetched(store, row, session, snapshot, Some(prefetched_head))
-                .await?,
-            MAX_ENTRIES,
-            MAX_BYTES,
-        )
-    } else {
-        (
-            super::super::read_head(store, row, session, snapshot).await?,
-            MAX_ENTRIES,
-            MAX_BYTES,
-        )
-    };
-    let projection = match prefetched_projection {
-        Some(doc) => projection::validate_projection(doc.ok_or_else(corrupt)?, agent, &head)?,
-        None => {
-            projection::read_budgeted(store, agent, &head, session, budget.as_deref_mut()).await?
-        }
-    };
-    if head.active_ordinal > 0 {
-        let seal = if let Some(budget) = budget.as_deref_mut() {
-            reads::preview_seal_at(store, &head, head.active_ordinal - 1, session, budget).await?
-        } else {
-            reads::seal_at(store, &head, head.active_ordinal - 1, session, snapshot).await?
-        };
-        seal.precedes(&head)?;
-    }
-    if !export && budget.is_none() && store.active_log_proofs {
-        let leaves = match prefetched_active_proof {
-            Some(proof_row) => {
-                super::super::active_proof::decode_optional(proof_row, &head, agent.revision)?
-            }
-            None => {
-                super::super::active_proof::read(store, &head, agent.revision, session, snapshot)
-                    .await?
-            }
-        };
-        if let Some(leaves) = leaves {
-            let mut captured = CapturedLog {
-                agent: agent.clone(),
-                format: CapturedFormat::Segmented,
-                incarnation: head.incarnation.clone(),
-                latest_entry: None,
-                max_opened_generation: projection.max_opened_generation,
-                max_retired_generation: projection.max_retired_generation,
-                projection,
-                active_head: head,
-                active_leaf_digests: leaves,
-                context,
-            };
-            if captured.through() > 0 {
-                captured.latest_entry =
-                    Some(latest(store, &captured, session, snapshot, None).await?);
-            }
-            return Ok(captured);
-        }
-    }
-    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let mut read = budget
-        .is_none()
-        .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
+    mut budget: Option<&mut PreviewBudget<P>>,
+) -> Result<ActiveTail, TransactionLogError> {
+    let (entry_limit, byte_limit) = limits;
+    let source = source_rows.clone_with_type::<RawDocumentBuf>();
+    let mut read = budget.is_none().then(|| P::find(source.name()));
     let query = active_tail_rows(
         &source,
         agent.id.as_str(),
@@ -176,8 +58,8 @@ async fn read_inner(
     } else {
         None
     };
-    let mut preview_rows = preview_budget::PreviewRows::new(
-        store.agent_log.clone(),
+    let mut preview_rows = PreviewRows::new(
+        source_rows.clone(),
         active_tail_source_filter(agent.id.as_str(), head.active_start_seq, head.last_seq),
         entry_limit as usize + 1,
     );
@@ -231,21 +113,21 @@ async fn read_inner(
     if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
         return Err(corrupt().into());
     }
-    let mut captured = CapturedLog {
-        agent: agent.clone(),
-        format: CapturedFormat::Segmented,
-        incarnation: head.incarnation.clone(),
-        latest_entry,
-        max_opened_generation: projection.max_opened_generation,
-        max_retired_generation: projection.max_retired_generation,
-        projection,
-        active_head: head,
-        active_leaf_digests: digest::binary(leaves),
-        context,
-    };
-    if captured.latest_entry.is_none() && captured.through() > 0 {
-        captured.latest_entry =
-            Some(latest(store, &captured, session, snapshot, budget.as_deref_mut()).await?);
+    let leaves = digest::binary(leaves);
+    if latest_entry.is_none() && agent.conversation.last_seq > 0 {
+        latest_entry = Some(
+            latest(
+                database,
+                source_rows,
+                agent,
+                head,
+                &leaves,
+                session,
+                snapshot,
+                budget.as_deref_mut(),
+            )
+            .await?,
+        );
     }
     if let Some(budget) = budget {
         budget.check()?;
@@ -253,42 +135,55 @@ async fn read_inner(
     if let Some(read) = read.as_mut() {
         read.complete();
     }
-    Ok(captured)
+    Ok(ActiveTail {
+        latest_entry,
+        leaves,
+    })
 }
 
-async fn latest(
-    store: &MongoSandboxStore,
-    captured: &CapturedLog,
+// formal: open — Verify the exact latest row against its containing seal or active certificate.
+#[allow(clippy::too_many_arguments)]
+pub async fn latest<P: ReadPort>(
+    database: &Database,
+    source_rows: &Collection<Document>,
+    agent: &Agent,
+    head: &Head,
+    active_leaves: &Binary,
     session: &mut ClientSession,
     snapshot: bool,
-    mut budget: Option<&mut preview_budget::PreviewBudget>,
+    mut budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<AgentLogEntry, TransactionLogError> {
-    let seq = captured.active_head.last_seq;
-    let seal = if seq >= captured.active_head.active_start_seq {
+    let seq = head.last_seq;
+    let seal = if seq >= head.active_start_seq {
         None
     } else {
-        Some(if let Some(budget) = budget.as_deref_mut() {
-            reads::preview_containing(store, &captured.active_head, seq, session, budget).await?
-        } else {
-            reads::containing(store, &captured.active_head, seq, session, snapshot).await?
-        })
+        let seal_snapshot = snapshot || budget.is_some();
+        Some(
+            containing_from(
+                database,
+                head,
+                seq,
+                session,
+                seal_snapshot,
+                budget.as_deref_mut(),
+            )
+            .await?,
+        )
     };
-    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let mut read = budget
-        .is_none()
-        .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
+    let source = source_rows.clone_with_type::<RawDocumentBuf>();
+    let mut read = budget.is_none().then(|| P::find(source.name()));
     let raw = if let Some(budget) = budget {
         budget
             .raw(
-                &store.agent_log,
-                doc! {"agent_id":captured.agent.id.as_str(),"seq":seq},
+                source_rows,
+                doc! {"agent_id":agent.id.as_str(),"seq":seq},
                 None,
                 session,
             )
             .await?
             .ok_or_else(corrupt)?
     } else {
-        captured_log_point(&source, captured.agent.id.as_str(), seq, snapshot)
+        captured_log_point(&source, agent.id.as_str(), seq, snapshot)
             .session(session)
             .await
             .map_err(TransactionLogError::Driver)?
@@ -302,28 +197,21 @@ async fn latest(
     }
     let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
     if !captured_point_matches(
-        entry.agent_id == captured.agent.id,
+        entry.agent_id == agent.id,
         entry.seq,
-        Some(captured.through()),
+        Some(agent.conversation.last_seq),
     ) {
         return Err(corrupt().into());
     }
-    let (leaves, start) = seal.as_ref().map_or(
-        (
-            &captured.active_leaf_digests,
-            captured.active_head.active_start_seq,
-        ),
-        |seal| (&seal.leaf_digests, seal.start_seq),
-    );
+    let (leaves, start) = seal
+        .as_ref()
+        .map_or((active_leaves, head.active_start_seq), |seal| {
+            (&seal.leaf_digests, seal.start_seq)
+        });
     digest::check_leaf(
         leaves,
         seq - start,
-        &digest::leaf(
-            captured.agent.id.as_str(),
-            &captured.incarnation,
-            seq,
-            raw.as_bytes(),
-        ),
+        &digest::leaf(agent.id.as_str(), &head.incarnation, seq, raw.as_bytes()),
     )?;
     if let Some(read) = read.as_mut() {
         read.complete();
