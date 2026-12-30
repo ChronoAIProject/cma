@@ -283,7 +283,10 @@ pub fn check_receiver_registration(known: Option<ReceiverConfirmationCustody>, c
     assert(action is Insert <==> known is None && count < limit);
     assert(action is Refuse <==> known is None && count >= limit);
     assert(action is ReplaceUnsent <==> known == Some(NeverSent));
-    assert(action is Preserve <==> known == Some(PossiblyDelivered) || known == Some(ReceiverObserved));
+    match known {
+        Some(PossiblyDelivered | ReceiverObserved) => assert(action is Preserve),
+        None | Some(NeverSent) => assert(!(action is Preserve)),
+    }
 }
 
 pub fn check_receiver_handshake(confirmation: Option<ReceiverConfirmationCustody>, current: bool, registered: bool) {
@@ -663,7 +666,12 @@ pub fn check_preferred_reconciliation(
         instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(),
         expires_at_ms: 30, draining: false, owned_agents: 0, max_owned_agents: 1,
     };
-    proof { reveal_strlit("local"); }
+    proof {
+        reveal_strlit("local");
+        assert(peer.instance_id@.len() == 0);
+        assert("local"@.len() == 5);
+        assert(peer.instance_id@ != "local"@);
+    }
     let expired = preferred_reconciliation_defer(Ok(Some(&peer)), "local", 20, 10);
     assert(!expired); // checks preferred_reconciliation_result with check_preferred_reconciliation in ownership::reconciliation_preference_uses_projected_store_time_and_current_capacity
     let live = preferred_reconciliation_defer(Ok(Some(&peer)), "local", 20, 9);
