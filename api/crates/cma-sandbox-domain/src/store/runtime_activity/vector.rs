@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::vector_rules::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
-    activity_sandbox_row_matches, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter,
+    activity_sandbox_row_matches, activity_sequence_matches, ActivityCounterValues,
+    ActivityRowObservation, RuntimeActivityCounter,
 };
 use super::{activity_ids_ordered, activity_row_count_allowed, invalid, SandboxStoreError};
 use crate::binding::validation::valid_sha256;
@@ -71,13 +72,14 @@ impl RuntimeActivityRecord {
 }
 
 impl RuntimeActivityVector {
-    // formal: open — Qualify exact order, length and all seven row collection projections.
+    // formal: blocked — The row counter maps supply the exact row comparison. | store_parent_rule, activity_row_equality_rule, activity_sequence_equality_rule
     pub(crate) fn matches_observation(&self, other: &Self) -> bool {
         crate::store::store_parent_matches(self.sandbox_id.as_str(), other.sandbox_id.as_str())
             && self.sandbox.matches_observation(&other.sandbox)
-            && self.rows().into_iter().zip(other.rows()).all(|(left, right)| {
-                left.len() == right.len()
-                    && left.iter().zip(right).all(|(row, candidate)| row.matches_observation(candidate))
+            && activity_sequence_matches(&self.rows(), &other.rows(), |(left, right)| {
+                activity_sequence_matches(left, right, |(left, right)| {
+                    left.matches_observation(right)
+                })
             })
     }
 

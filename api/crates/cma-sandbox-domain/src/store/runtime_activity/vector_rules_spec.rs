@@ -25,6 +25,29 @@ pub open spec fn activity_row_equality_rule(
     result == (stamps && left.counters@ =~= right.counters@)
 }
 
+#[verifier::prophetic]
+pub open spec fn activity_comparisons_defined<'a, T, F: Fn((&'a T, &'a T)) -> bool>(
+    left: &'a [T], right: &'a [T], equal: F,
+) -> bool {
+    forall |i: int|
+        #![trigger equal.requires(((&left@[i], &right@[i]),))]
+        #![trigger equal.ensures(((&left@[i], &right@[i]),), false)]
+        0 <= i < left@.len() && i < right@.len() ==> {
+            let pair = ((&left@[i], &right@[i]),);
+            &&& equal.requires(pair)
+            &&& equal.ensures(pair, false) ==> !equal.ensures(pair, true)
+        }
+}
+
+#[verifier::prophetic]
+pub open spec fn activity_sequence_equality_rule<'a, T, F: Fn((&'a T, &'a T)) -> bool>(
+    left: &'a [T], right: &'a [T], equal: F, result: bool,
+) -> bool {
+    result == (left@.len() == right@.len()
+        && forall |i: int| 0 <= i < left@.len()
+            ==> #[trigger] equal.ensures(((&left@[i], &right@[i]),), true))
+}
+
 pub open spec fn row_scalar_allowed(scalar: char) -> bool {
     32 <= scalar as u32 <= 126 || 160 <= scalar as u32
 }

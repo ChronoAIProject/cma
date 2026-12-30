@@ -1071,7 +1071,7 @@ fn page_selection_and_history_boundaries() {
 #[test]
 fn activity_vector_requires_complete_row_and_log_stamps() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_agent_member, activity_rows_match, ActivityRowObservation, RuntimeActivityCounter,
+        activity_agent_member, activity_rows_match, activity_sequence_matches, ActivityRowObservation, RuntimeActivityCounter,
         RuntimeActivityRecord, RuntimeActivityVector,
     };
 
@@ -1100,6 +1100,10 @@ fn activity_vector_requires_complete_row_and_log_stamps() {
         active: false, counters: [None; 11],
     };
     assert!(activity_rows_match(&missing, &missing));
+    let equal = |(left, right): (&u64, &u64)| left == right;
+    assert!(activity_sequence_matches(&[1, 2, 3], &[1, 2, 3], equal));
+    assert!(!activity_sequence_matches(&[1, 2, 3], &[1, 3, 2], equal));
+    assert!(!activity_sequence_matches(&[1, 2, 3], &[1, 2], equal));
     for index in 0..11 {
         let mut null = missing;
         null.counters[index] = Some(None);

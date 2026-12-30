@@ -26,7 +26,10 @@ pub use vector::{RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
-pub use vector_rules::{activity_rows_match, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter};
+pub use vector_rules::{
+    activity_rows_match, activity_sequence_matches, ActivityCounterValues, ActivityRowObservation,
+    RuntimeActivityCounter,
+};
 pub use window::{
     activity_window_is_current, capture_lease_active, capture_watermark_seconds,
     valid_capture_interval, RuntimeActivityStamp, RUNTIME_ACTIVITY_MAX_AGE_MS,

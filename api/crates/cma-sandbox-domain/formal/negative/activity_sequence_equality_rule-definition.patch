@@ -1,0 +1,9 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -52,5 +52,5 @@
+ ) -> bool {
+-    result == (left@.len() == right@.len()
++    result ==> (left@.len() == right@.len()
+         && forall |i: int| 0 <= i < left@.len()
+             ==> #[trigger] equal.ensures(((&left@[i], &right@[i]),), true))
+ }

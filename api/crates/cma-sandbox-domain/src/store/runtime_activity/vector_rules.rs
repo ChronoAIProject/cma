@@ -82,6 +82,36 @@ pub fn activity_rows_match(left: &ActivityRowObservation<'_>, right: &ActivityRo
     true
 }
 
+/// Equal activity sequences have the same length and the same row at every position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires activity_comparisons_defined(left, right, equal),
+    ensures activity_sequence_equality_rule(left, right, equal, result)
+))]
+pub fn activity_sequence_matches<'a, T>(
+    left: &'a [T],
+    right: &'a [T],
+    equal: impl Fn((&'a T, &'a T)) -> bool,
+) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.len(), left.len() == right.len(),
+            activity_comparisons_defined(left, right, equal),
+            forall|i: int| 0 <= i < index
+                ==> #[trigger] equal.ensures(((&left@[i], &right@[i]),), true),
+        decreases left.len() - index,
+    ))]
+    while index < left.len() {
+        if !equal((&left[index], &right[index])) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Row identifiers may contain whitespace but must be nonempty and free of controls.
 #[allow(
     clippy::needless_as_bytes,

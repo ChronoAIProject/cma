@@ -1,6 +1,6 @@
 use cma_sandbox_domain::store::runtime_activity::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
-    activity_sandbox_row_matches, ActivityRowObservation, RuntimeActivityCounter,
+    activity_sandbox_row_matches, activity_sequence_matches, ActivityRowObservation, RuntimeActivityCounter,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -43,6 +43,25 @@ pub fn check_activity_row_equality(left: &ActivityRowObservation<'_>, right: &Ac
     assert(result ==> left.revision == right.revision && left.last_seq == right.last_seq);
     assert(result ==> left.active == right.active);
     assert(result ==> forall|i: int| 0 <= i < 11 ==> #[trigger] left.counters@[i] == right.counters@[i]);
+}
+
+pub fn check_activity_sequence() {
+    let empty: &[u64] = &[];
+    let expected: &[u64] = &[1, 2, 3];
+    let changed: &[u64] = &[1, 2, 4];
+    let truncated: &[u64] = &[1, 2];
+    let equal = |pair: (&u64, &u64)| -> (same: bool)
+        ensures same == (*pair.0 == *pair.1)
+    { *pair.0 == *pair.1 };
+    let same = activity_sequence_matches(empty, empty, equal);
+    let drift = activity_sequence_matches(expected, changed, equal);
+    let shorter = activity_sequence_matches(expected, truncated, equal);
+    assert(empty@.len() == 0 && expected@.len() == 3 && truncated@.len() == 2);
+    assert(expected@[2] == 3 && changed@[2] == 4);
+    assert(!equal.ensures(((&expected@[2], &changed@[2]),), true));
+    assert(same); // checks activity_sequence_equality_rule with runtime_activity_vector_client::check_activity_sequence in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    assert(!drift);
+    assert(!shorter);
 }
 
 pub fn check_activity_row(id: &str, revision: Option<u64>) {

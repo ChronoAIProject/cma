@@ -1614,6 +1614,7 @@ items = [
     "store::runtime_activity::activity_ids_ordered",
     "store::runtime_activity::activity_log_matches",
     "store::runtime_activity::activity_rows_match",
+    "store::runtime_activity::activity_sequence_matches",
     "store::runtime_activity::ActivityCounterValues",
     "store::runtime_activity::ActivityRowObservation",
     "store::runtime_activity::ActivityRowObservation::id",
