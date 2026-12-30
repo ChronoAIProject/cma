@@ -3427,6 +3427,7 @@ items = [
     "background_checkpoint_records::BackgroundCheckpointSource::checkpoint_latest_epoch",
     "background_checkpoint_records::BackgroundCheckpointSource::checkpoint_reserved_epoch",
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan",
+    "background_checkpoint_records::same_background_checkpoint_plan",
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan::snapshot",
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan::runtime",
     "background_checkpoint_records::SandboxBackgroundCheckpointPlan::conversations",

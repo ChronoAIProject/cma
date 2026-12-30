@@ -1,9 +1,6 @@
 //! Retained offline checkpoint metadata and progress.
 
-use cma_runtime_wire::home_snapshot::HomeSnapshotRequest;
-use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
-};
+use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest;
 use cma_sandbox_contract::home_snapshot_job::{
     HomeSnapshotExportJobPhase, HomeSnapshotExportJobRequest, HomeSnapshotJobPolicy,
 };
@@ -16,6 +13,8 @@ use crate::runtime_binding::RuntimeBinding;
 use crate::status::SandboxStatus;
 use crate::SandboxModelError;
 
+mod plan;
+pub use plan::{same_background_checkpoint_plan, SandboxBackgroundCheckpointPlan};
 mod progress;
 pub use progress::{same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
 
@@ -34,15 +33,6 @@ pub trait BackgroundCheckpointSource<Request> {
     fn checkpoint_home(&self) -> Option<&SandboxHome<Request>>;
     fn checkpoint_latest_epoch(&self) -> Option<u64>;
     fn checkpoint_reserved_epoch(&self) -> u64;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxBackgroundCheckpointPlan<Request> {
-    pub snapshot: HomeSnapshotRequest<Request>,
-    pub runtime: RuntimeBinding,
-    pub conversations: Vec<HomeSnapshotConversationIdentity>,
-    pub image: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
