@@ -2,8 +2,8 @@
 use super::MongoDocumentHooks;
 use crate::document_artifacts::*;
 use crate::rules::mongo_quota::{
-    charge_range, owner_admission, quota_attempt_budget, quota_bound_generation,
-    quota_observed_usage, quota_read, quota_retry_delay, QuotaRead,
+    charge_range, owner_admission, quota_attempt_action, quota_attempt_budget, quota_bound_generation,
+    quota_observed_usage, quota_read, quota_retry_delay, QuotaAttemptAction, QuotaAttemptError, QuotaRead,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -157,7 +157,7 @@ impl MongoDocumentQuotaStore {
         Ok(enabled)
     }
 
-    // formal: blocked — MongoDB ClientSession and MongoDocumentHooks::commit_guarded supply transaction and error-label results, while Tokio sleeps for quota_retry_delay between attempts bounded by quota_attempt_budget. activation and retry_commit check the pure gates.
+    // formal: blocked — MongoDB ClientSession and MongoDocumentHooks::commit_guarded supply transaction and error-label results, while Tokio sleeps for quota_retry_delay between attempts bounded by quota_attempt_budget. activation and quota_attempt_action select refusal, abort and retry.
     async fn reserve_bounded(
         &self,
         source: &DocumentSourceReservation,
@@ -189,25 +189,24 @@ impl MongoDocumentQuotaStore {
                 Ok(()) => self.reserve_transaction(source, &mut session).await,
                 Err(error) => Err(QuotaError::Driver(error)),
             };
-            match outcome {
+            let observation = match outcome {
                 Ok(fence) => match self.hooks.commit_guarded(&mut session).await {
                     Ok(()) => return Ok(fence),
-                    Err(error)
-                        if crate::rules::retry_commit(
-                            retryable(&error),
-                            error.contains_label("UnknownTransactionCommitResult"),
-                        ) => {}
-                    Err(_) => return Err(DocumentError::Unavailable),
+                    Err(error) => QuotaAttemptError::Commit {
+                        retryable: retryable(&error),
+                        unknown: error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT),
+                    },
                 },
-                Err(QuotaError::Domain(error)) => {
+                Err(QuotaError::Domain(error)) => QuotaAttemptError::BodyDomain(error),
+                Err(QuotaError::Driver(error)) => QuotaAttemptError::BodyDriver { retryable: retryable(&error) },
+            };
+            match quota_attempt_action(observation) {
+                QuotaAttemptAction::AbortAndRetry => {}
+                QuotaAttemptAction::AbortAndReturn(error) => {
                     let _ = self.hooks.abort_guarded(&mut session).await;
                     return Err(error);
                 }
-                Err(QuotaError::Driver(error)) if retryable(&error) => {}
-                Err(_) => {
-                    let _ = self.hooks.abort_guarded(&mut session).await;
-                    return Err(DocumentError::Unavailable);
-                }
+                QuotaAttemptAction::Return(error) => return Err(error),
             }
             let _ = self.hooks.abort_guarded(&mut session).await;
             tokio::time::sleep(Duration::from_millis(quota_retry_delay(attempt))).await;

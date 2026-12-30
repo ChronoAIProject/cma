@@ -4708,6 +4708,14 @@ fn mongo_document_write_boundaries() {
     assert_eq!(publication_binding(false, false, None), Ok(false));
     assert_eq!(missing_source_marker(false), Ok(()));
     assert_eq!(missing_source_marker(true), Err(Corrupt));
+    let metadata = DocumentView {
+        id: "grant-doc".into(), owner_subject: "owner".into(), title: String::new(),
+        revision: 8, source_revision: 1, sha256: String::new(), size_bytes: 0,
+        created_at: String::new(), updated_at: String::new(), origin_agent_id: None, access: DocumentAccess::Owner,
+    };
+    let grant = grant_selector(&metadata, 7, "grantee").unwrap();
+    assert_eq!((grant.document.document, grant.document.owner, grant.document.expected_revision, grant.recipient), ("grant-doc", "owner", 7, "grantee"));
+    assert_eq!(grant_selector(&metadata, i64::MAX as u64 + 1, "grantee"), Err(Corrupt));
 }
 
 #[test]
@@ -4737,6 +4745,9 @@ fn mongo_ledger_scope_and_debit() {
     assert_eq!(quota_bound_generation(false, true, false, None), Ok((false, true)));
     assert_eq!(quota_bound_generation(false, true, true, None), Err(Corrupt));
     assert_eq!(quota_attempt_budget(), 32);
+    assert_eq!(quota_attempt_action(QuotaAttemptError::BodyDomain(Conflict)), QuotaAttemptAction::AbortAndReturn(Conflict));
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: true }), QuotaAttemptAction::Return(Unavailable));
+    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false }), QuotaAttemptAction::AbortAndRetry);
     assert_eq!((quota_retry_delay(0), quota_retry_delay(15), quota_retry_delay(u64::MAX)), (1, 16, 16));
     let release = settlement_owner(&source, 1, false, false, true).unwrap();
     assert_eq!((release.owner, release.documents, release.bytes, release.objects), ("owner-a", 1, 18, 1));

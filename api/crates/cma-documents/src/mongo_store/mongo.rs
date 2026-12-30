@@ -160,7 +160,7 @@ impl DocumentStore for MongoDocumentStore {
         expected: u64,
         record: &StoredDocument,
     ) -> Result<bool, DocumentError> {
-        let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
+        let expected = crate::rules::mongo_records::bson_revision(expected)?;
         crate::rules::replacement(expected as u64, record.metadata.revision)?;
         let result = self.rows.replace_one(super::write_plan::document_filter(crate::rules::mongo_write::document_cas(&record.metadata.id, &record.metadata.owner_subject, expected)), encode(record)?)
             .await.map_err(|_| DocumentError::Unavailable)?;
@@ -180,7 +180,7 @@ impl DocumentStore for MongoDocumentStore {
             expected,
             record,
             encode(record)?,
-            &cma_types::SubjectId::new(recipient),
+            recipient,
         )
         .await
     }

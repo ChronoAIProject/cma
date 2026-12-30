@@ -1,5 +1,5 @@
 use cma_documents::rules::mongo_write::*;
-use cma_documents::rules::DocumentError;
+use cma_documents::rules::{DocumentError, DocumentView};
 use vstd::prelude::*;
 
 verus! {
@@ -67,6 +67,17 @@ pub fn check_missing_source_marker(fenced: bool) {
     let legacy = missing_source_marker(false);
     let must_exist = missing_source_marker(true);
     assert((selected == Ok(())) == !fenced && legacy == Ok(()) && must_exist == Err(DocumentError::Corrupt)); // checks missing_source_marker_result with mongo_write_client::check_missing_source_marker in mongo_document_write_boundaries
+}
+
+pub fn check_grant_selector(metadata: &DocumentView, revision: u64, recipient: &str) {
+    let result = grant_selector(metadata, revision, recipient);
+    let valid = grant_selector(metadata, 7, "recipient");
+    let invalid = grant_selector(metadata, i64::MAX as u64 + 1, "recipient");
+    let ghost bound = result is Ok ==> result->Ok_0.document.document@ == metadata.id@
+        && result->Ok_0.document.owner@ == metadata.owner_subject@
+        && result->Ok_0.document.expected_revision as int == revision as int
+        && result->Ok_0.recipient@ == recipient@;
+    assert(bound && valid is Ok && valid->Ok_0.recipient@ == "recipient"@ && valid->Ok_0.document.expected_revision == 7 && invalid == Err(DocumentError::Corrupt)); // checks grant_selector_result with mongo_write_client::check_grant_selector in mongo_document_write_boundaries
 }
 
 }

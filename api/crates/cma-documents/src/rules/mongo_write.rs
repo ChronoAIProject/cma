@@ -144,3 +144,28 @@ pub fn missing_source_marker(fenced: bool) -> Result<(), DocumentError> {
         Ok(())
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct GrantWrite<'a> {
+    pub document: DocumentCas<'a>,
+    pub recipient: &'a str,
+}
+
+/// Rule — Fence the exact recipient and compare the owner and revision of the original Document.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_selector_result(metadata, revision, recipient, result)))]
+pub fn grant_selector<'a>(
+    metadata: &'a super::DocumentView,
+    revision: u64,
+    recipient: &'a str,
+) -> Result<GrantWrite<'a>, DocumentError> {
+    let revision = super::mongo_records::bson_revision(revision)?;
+    Ok(GrantWrite {
+        document: document_cas(
+            metadata.id.as_str(),
+            metadata.owner_subject.as_str(),
+            revision,
+        ),
+        recipient,
+    })
+}

@@ -82,4 +82,15 @@ pub fn check_grant_retry_delay(attempt: u32, seed: u64) {
     assert((delay is Some) == (1 <= attempt && attempt <= 4) && first is None && earliest == Some(10) && wrapped == Some(11) && latest == Some(95) && refused is None); // checks grant_retry_delay_result with mongo_quota_client::check_grant_retry_delay in mongo_ledger_scope_and_debit
 }
 
+pub fn check_quota_attempt_action(error: DocumentError) {
+    let transient = quota_attempt_action(QuotaAttemptError::BodyDriver { retryable: true });
+    let driver = quota_attempt_action(QuotaAttemptError::BodyDriver { retryable: false });
+    let domain = quota_attempt_action(QuotaAttemptError::BodyDomain(error));
+    let unknown = quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: true });
+    let confirmed = quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false });
+    let ghost body = transient is AbortAndRetry && driver == QuotaAttemptAction::AbortAndReturn(DocumentError::Unavailable)
+        && domain == QuotaAttemptAction::AbortAndReturn(error);
+    assert(body && unknown == QuotaAttemptAction::Return(DocumentError::Unavailable) && confirmed is AbortAndRetry); // checks quota_attempt_action_result with mongo_quota_client::check_quota_attempt_action in mongo_ledger_scope_and_debit
+}
+
 }

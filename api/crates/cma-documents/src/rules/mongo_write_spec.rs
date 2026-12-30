@@ -63,4 +63,20 @@ pub open spec fn missing_source_marker_result(fenced: bool, result: Result<(), D
     result == if fenced { Err(DocumentError::Corrupt) } else { Ok(()) }
 }
 
+pub open spec fn grant_selector_result(
+    metadata: &super::DocumentView, revision: u64, recipient: &str,
+    result: Result<GrantWrite, DocumentError>,
+) -> bool {
+    &&& (result == Err(DocumentError::Corrupt)) == (revision > i64::MAX as u64)
+    &&& match result {
+        Err(_) => revision > i64::MAX as u64,
+        Ok(plan) => {
+            &&& plan.document.document@ == metadata.id@
+            &&& plan.document.owner@ == metadata.owner_subject@
+            &&& plan.document.expected_revision as int == revision as int
+            &&& plan.recipient@ == recipient@
+        },
+    }
+}
+
 }

@@ -3,7 +3,7 @@ use crate::document_artifacts::{DocumentError, StoredDocument};
 use cma_types::SubjectId;
 use crate::rules::{
     mongo_quota::grant_retry_delay,
-    mongo_write::{document_attempts, document_cas, write_failure, WriteFailure},
+    mongo_write::{document_attempts, grant_selector, write_failure, WriteFailure},
 };
 use super::write_plan::document_filter;
 use mongodb::{
@@ -13,19 +13,19 @@ use mongodb::{
     Collection,
 };
 
-// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_write binds erasure to the CAS result and grant_retry rejects unknown commit results. document_attempts and grant_retry_delay bind the attempt schedule to the sampled UUID. Tokio sleeps for that duration. document_cas binds the owner, document and expected revision.
+// formal: blocked — MongoDocumentHooks::fence_recipient and ClientSession supply the atomic recipient and CAS outcomes. grant_write binds erasure to the CAS result and grant_retry rejects unknown commit results. document_attempts and grant_retry_delay bind the attempt schedule to the sampled UUID. Tokio sleeps for that duration. grant_selector binds the fenced recipient and exact metadata selector.
 pub(super) async fn exchange(
     hooks: &dyn super::MongoDocumentHooks,
     rows: &Collection<Document>,
     expected: u64,
     record: &StoredDocument,
     encoded: Document,
-    recipient: &SubjectId,
+    recipient: &str,
 ) -> Result<bool, DocumentError> {
-    let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
+    let plan = grant_selector(&record.metadata, expected, recipient)?;
     let database = rows.client().database(&rows.namespace().db);
     let jitter = uuid::Uuid::new_v4().as_u128() as u64;
-    let plan = document_cas(&record.metadata.id, &record.metadata.owner_subject, expected);
+    let recipient = SubjectId::new(plan.recipient);
     for attempt in document_attempts() {
         if let Some(delay) = grant_retry_delay(attempt, jitter) {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
@@ -43,11 +43,11 @@ pub(super) async fn exchange(
             .map_err(|_| DocumentError::Unavailable)?;
         let result = async {
             hooks.open_barrier(&mut session).await?;
-            let erasing = hooks.fence_recipient(&database,recipient,&mut session).await?;
+            let erasing = hooks.fence_recipient(&database,&recipient,&mut session).await?;
             if erasing {
                 return Ok::<_,mongodb::error::Error>(crate::rules::grant_write(erasing, 0));
             }
-            let result = rows.replace_one(document_filter(plan),encoded.clone()).session(&mut session).await?;
+            let result = rows.replace_one(document_filter(plan.document),encoded.clone()).session(&mut session).await?;
             Ok(crate::rules::grant_write(erasing, result.matched_count))
         }.await;
         let matched = match result {

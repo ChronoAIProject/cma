@@ -189,3 +189,42 @@ pub fn grant_retry_delay(attempt: u32, seed: u64) -> Option<u64> {
     }
     Some(base + noise)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaAttemptError {
+    BodyDriver { retryable: bool },
+    BodyDomain(DocumentError),
+    Commit { retryable: bool, unknown: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuotaAttemptAction {
+    AbortAndRetry,
+    AbortAndReturn(DocumentError),
+    Return(DocumentError),
+}
+
+/// Rule — Retry a transient body failure or a known retryable commit failure
+/// after aborting. Preserve body refusals and never retry an uncertain commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures quota_attempt_action_result(error, result)))]
+pub fn quota_attempt_action(error: QuotaAttemptError) -> QuotaAttemptAction {
+    match error {
+        QuotaAttemptError::BodyDomain(error) => QuotaAttemptAction::AbortAndReturn(error),
+        QuotaAttemptError::BodyDriver { retryable } => {
+            if retryable {
+                QuotaAttemptAction::AbortAndRetry
+            } else {
+                QuotaAttemptAction::AbortAndReturn(DocumentError::Unavailable)
+            }
+        }
+        QuotaAttemptError::Commit { retryable, unknown } => {
+            if super::retry_commit(retryable, unknown) {
+                QuotaAttemptAction::AbortAndRetry
+            } else {
+                QuotaAttemptAction::Return(DocumentError::Unavailable)
+            }
+        }
+    }
+}

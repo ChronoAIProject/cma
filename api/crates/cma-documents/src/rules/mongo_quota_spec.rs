@@ -87,4 +87,18 @@ pub open spec fn grant_retry_delay_result(attempt: u32, seed: u64, result: Optio
     }
 }
 
+pub open spec fn quota_attempt_action_result(error: QuotaAttemptError, result: QuotaAttemptAction) -> bool {
+    let retries = match error {
+        QuotaAttemptError::BodyDriver { retryable } => retryable,
+        QuotaAttemptError::Commit { retryable, unknown } => retryable && !unknown,
+        QuotaAttemptError::BodyDomain(_) => false,
+    };
+    &&& (result is AbortAndRetry) == retries
+    &&& match error {
+        QuotaAttemptError::BodyDomain(error) => result == QuotaAttemptAction::AbortAndReturn(error),
+        QuotaAttemptError::BodyDriver { retryable } => !retryable ==> result == QuotaAttemptAction::AbortAndReturn(DocumentError::Unavailable),
+        QuotaAttemptError::Commit { .. } => !retries ==> result == QuotaAttemptAction::Return(DocumentError::Unavailable),
+    }
+}
+
 }
