@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { entryFixture } from './public-entry-lifecycle.fixture';
 
 test('LOCAL Entry fresh owner mismatch preserves the original recovery without dispatch', async ({
@@ -45,8 +46,9 @@ for (const exit of ['route', 'owner'] as const) {
         await expect(page.getByRole('dialog')).toBeVisible();
       } else {
         await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toHaveCount(0);
+        await emulateHidden(page, true);
         flow.setSubject('different-owner');
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await emulateHidden(page, false);
         await expect.poll(() => flow.sessions.includes('different-owner')).toBe(true);
         await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
         await expect(
@@ -87,8 +89,9 @@ for (const outcome of ['accepted', 'credential-refusal', 'forbidden'] as const) 
       await flow.waitHeld();
       const original = await flow.packet();
       const documentId = await flow.documentId();
+      await emulateHidden(page, true);
       flow.setSubject('different-owner');
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await emulateHidden(page, false);
       await expect.poll(() => flow.sessions.includes('different-owner')).toBe(true);
       await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeEnabled();
       await page.getByRole('button', { name: 'Try it', exact: true }).click();
@@ -107,8 +110,9 @@ for (const outcome of ['accepted', 'credential-refusal', 'forbidden'] as const) 
       await expect(page).toHaveURL(`${baseURL}/t/public_contract`);
       expect(flow.posts).toHaveLength(1);
       await page.screenshot({ path: info.outputPath(`entry-old-${outcome}.png`) });
+      await emulateHidden(page, true);
       flow.setSubject('local-owner');
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await emulateHidden(page, false);
       if (outcome !== 'accepted') {
         await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
         await page.getByRole('button', { name: 'Try again', exact: true }).click();
