@@ -233,6 +233,31 @@ pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, chil
         RecoveryRead::EvidenceUnavailable => running != Some(true) && (reopening || children > 0),
     }
 }
+pub open spec fn retained_request_image_rule(selected: Option<&str>, retained: &str, result: Option<&str>) -> bool {
+    result.is_some() == selected.is_some() && (result.is_some() ==> result.unwrap()@ == retained@)
+}
+
+pub open spec fn retained_scope_reaches_rule<T>(requested: RuntimeBindingEvidence, recorded: RuntimeBindingEvidence, original: &[T], approved: &[T], result: &[T]) -> bool {
+    let same = requested.handle@ == recorded.handle@ && requested.version@ == recorded.version@
+        && requested.generation == recorded.generation;
+    (same ==> result@ == original@) && (!same ==> result@ == approved@)
+}
+
+pub open spec fn exact_recovery_source_generation_rule(source: u64, requested: RuntimeBindingEvidence, suspended: Option<RuntimeBindingEvidence>, result: Option<u64>) -> bool {
+    if binding_option_eq(suspended, Some(requested)) {
+        result == Some(source)
+    } else {
+        result.is_none()
+    }
+}
+
+pub open spec fn reserved_recovery_image_rule(target: Option<&str>, retained: &str, result: bool) -> bool {
+    result <==> match target {
+        None => true,
+        Some(target) => target@ == retained@,
+    }
+}
+
 pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {
     let boot = match (left.boot, right.boot) {
         (None, None) => true,

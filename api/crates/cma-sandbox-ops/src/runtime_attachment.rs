@@ -32,9 +32,11 @@ pub fn retained_runtime_request(
     let generation = retained_generation(binding.provision_generation)
         .ok_or_else(|| AdapterError::Rejected("retained runtime generation is absent".into()))?;
     let mut spec = sandbox_spec(sandbox, deployment)?;
-    if spec.runtime_image.is_some() {
-        spec.runtime_image = Some(binding.runtime_version.clone());
-    }
+    spec.runtime_image = crate::rules::retained_request_image(
+        spec.runtime_image.as_deref(),
+        &binding.runtime_version,
+    )
+    .map(str::to_owned);
     let source = exact_retained_binding_source(
         RuntimeBindingEvidence {
             boot: binding.boot_id.as_deref(),
@@ -80,16 +82,31 @@ pub fn retained_runtime_request(
             .ok_or_else(|| {
                 AdapterError::Rejected("suspended runtime credential scope is absent".into())
             })?;
-        spec.reaches = if sandbox.credential.service_scope.is_some() {
+        spec.reaches = if let Some(scope) = sandbox.credential.service_scope.as_ref() {
             // Hot credential revisions retain the startup environment separately.
             // Credential custody now describes the current key, not the old Pod
             // template, so a credential generation cannot reconstruct that template.
-            sandbox
-                .credential
-                .runtime_reaches(binding)
-                .iter()
-                .map(ToString::to_string)
-                .collect()
+            crate::rules::retained_scope_reaches(
+                RuntimeBindingEvidence {
+                    boot: binding.boot_id.as_deref(),
+                    handle: &binding.runtime_id,
+                    version: &binding.runtime_version,
+                    generation: binding.provision_generation,
+                    bound_at: &binding.bound_at,
+                },
+                RuntimeBindingEvidence {
+                    boot: scope.runtime.boot_id.as_deref(),
+                    handle: &scope.runtime.runtime_id,
+                    version: &scope.runtime.runtime_version,
+                    generation: scope.runtime.provision_generation,
+                    bound_at: &scope.runtime.bound_at,
+                },
+                &scope.runtime_services,
+                &scope.services,
+            )
+            .iter()
+            .map(ToString::to_string)
+            .collect()
         } else {
             sandbox
                 .credential
@@ -151,9 +168,10 @@ pub fn reserved_recovery_runtime_request(
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
     if !review_rules::reserved_drift(
         sandbox_spec(sandbox, deployment)? == request.spec,
-        sandbox
-            .admitted_runtime_update_target()
-            .is_none_or(|image| image == binding.runtime_version),
+        crate::rules::reserved_recovery_image_matches(
+            sandbox.admitted_runtime_update_target(),
+            &binding.runtime_version,
+        ),
     ) {
         return Err(invalid());
     }
@@ -181,29 +199,26 @@ pub fn recovery_runtime_request(
         state
             .validate_for(sandbox)
             .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        request.generation = review_rules::unpublished_generation(
-            request.generation,
-            Some(state.provider_source_generation()),
-            retained_binding_exact(
-                sandbox
-                    .lifecycle
-                    .suspended_runtime
-                    .as_deref()
-                    .map(|binding| RuntimeBindingEvidence {
-                        boot: binding.boot_id.as_deref(),
-                        handle: &binding.runtime_id,
-                        version: &binding.runtime_version,
-                        generation: binding.provision_generation,
-                        bound_at: &binding.bound_at,
-                    }),
-                Some(RuntimeBindingEvidence {
+        request.generation = crate::rules::exact_recovery_source_generation(
+            state.provider_source_generation(),
+            RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            },
+            sandbox
+                .lifecycle
+                .suspended_runtime
+                .as_deref()
+                .map(|binding| RuntimeBindingEvidence {
                     boot: binding.boot_id.as_deref(),
                     handle: &binding.runtime_id,
                     version: &binding.runtime_version,
                     generation: binding.provision_generation,
                     bound_at: &binding.bound_at,
                 }),
-            ),
         )
         .ok_or_else(|| {
             AdapterError::Rejected("recovery allocation has no exact retained source".into())

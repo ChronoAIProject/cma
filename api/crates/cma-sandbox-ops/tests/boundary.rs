@@ -1382,6 +1382,82 @@ fn recovery_reads_history_or_positive_suspension_proof_only() {
 }
 
 #[test]
+fn retained_request_image_rule() {
+    assert_eq!(retained_request_image(None, "retained"), None);
+    assert_eq!(
+        retained_request_image(Some("profile"), "retained"),
+        Some("retained")
+    );
+}
+
+#[test]
+fn retained_scope_reaches_rule() {
+    let recorded = RuntimeBindingEvidence {
+        boot: Some("recorded"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    let changed_boot = RuntimeBindingEvidence {
+        boot: Some("new-boot"),
+        ..recorded
+    };
+    assert_eq!(
+        retained_scope_reaches(changed_boot, recorded, &["original"], &["approved"]),
+        &["original"]
+    );
+    let changed_image = RuntimeBindingEvidence {
+        version: "different",
+        ..recorded
+    };
+    assert_eq!(
+        retained_scope_reaches(changed_image, recorded, &["original"], &["approved"]),
+        &["approved"]
+    );
+}
+
+#[test]
+fn exact_recovery_source_generation_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(7),
+        bound_at: "first",
+    };
+    assert_eq!(
+        exact_recovery_source_generation(8, binding, Some(binding)),
+        Some(8)
+    );
+    assert_eq!(exact_recovery_source_generation(8, binding, None), None);
+    assert_eq!(
+        exact_recovery_source_generation(
+            8,
+            binding,
+            Some(RuntimeBindingEvidence {
+                bound_at: "second",
+                ..binding
+            })
+        ),
+        None,
+    );
+}
+
+#[test]
+fn reserved_recovery_image_rule() {
+    assert!(reserved_recovery_image_matches(None, "retained"));
+    assert!(reserved_recovery_image_matches(
+        Some("retained"),
+        "retained"
+    ));
+    assert!(!reserved_recovery_image_matches(
+        Some("retained-new"),
+        "retained"
+    ));
+}
+
+#[test]
 fn retained_binding_exact_rule() {
     let binding = RuntimeBindingEvidence {
         boot: Some("boot"),

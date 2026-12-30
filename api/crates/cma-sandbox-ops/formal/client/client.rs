@@ -308,6 +308,34 @@ pub fn check_observed_generation_rule() {
     assert(result == ObservedGeneration::ForeignSandbox); // checks observed_generation_rule with check_observed_generation_rule in observed_generation_rule
 }
 
+pub fn check_retained_request_image_rule(recorded: &str, other: &str) {
+    let default = retained_request_image(None, recorded);
+    assert(default.is_none()); // checks retained_request_image_rule with check_retained_request_image_rule in retained_request_image_rule
+    let selected = retained_request_image(Some(other), recorded);
+    assert(selected.is_some() && selected.unwrap()@ == recorded@);
+}
+
+pub fn check_retained_scope_reaches_rule<'a>(requested: RuntimeBindingEvidence, recorded: RuntimeBindingEvidence, original: &'a [u8], approved: &'a [u8])
+    requires requested.version@ != recorded.version@, original@ != approved@,
+{
+    let selected = retained_scope_reaches(requested, recorded, original, approved);
+    assert(selected@ == approved@); // checks retained_scope_reaches_rule with check_retained_scope_reaches_rule in retained_scope_reaches_rule
+}
+
+pub fn check_exact_recovery_source_generation_rule(binding: RuntimeBindingEvidence) {
+    let refused = exact_recovery_source_generation(8, binding, None);
+    assert(refused.is_none()); // checks exact_recovery_source_generation_rule with check_exact_recovery_source_generation_rule in exact_recovery_source_generation_rule
+    assert(exact_recovery_source_generation(8, binding, Some(binding)) == Some(8));
+}
+
+pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
+    requires target@ != retained@,
+{
+    let refused = reserved_recovery_image_matches(Some(target), retained);
+    assert(!refused); // checks reserved_recovery_image_rule with check_reserved_recovery_image_rule in reserved_recovery_image_rule
+    assert(reserved_recovery_image_matches(None, retained));
+}
+
 pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
     requires left.bound_at@ != right.bound_at@,
 {

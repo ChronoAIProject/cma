@@ -972,6 +972,54 @@ pub struct RuntimeBindingEvidence<'a> {
     pub bound_at: &'a str,
 }
 
+// Rule — Override only an explicitly selected image, with the exact version in the retained binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_request_image_rule(selected, retained, result)))]
+pub fn retained_request_image<'a>(selected: Option<&str>, retained: &'a str) -> Option<&'a str> {
+    if selected.is_some() {
+        Some(retained)
+    } else {
+        None
+    }
+}
+
+// Rule — A scoped runtime keeps its original service reaches only when handle, image and provision generation are unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_scope_reaches_rule(requested, recorded, original, approved, result)))]
+pub fn retained_scope_reaches<'a, T>(
+    requested: RuntimeBindingEvidence<'_>,
+    recorded: RuntimeBindingEvidence<'_>,
+    original: &'a [T],
+    approved: &'a [T],
+) -> &'a [T] {
+    if requested.handle == recorded.handle
+        && requested.version == recorded.version
+        && requested.generation == recorded.generation
+    {
+        original
+    } else {
+        approved
+    }
+}
+
+// Rule — A newer provider source generation is usable only for the actual suspended binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_recovery_source_generation_rule(source, requested, suspended, result)))]
+pub fn exact_recovery_source_generation(
+    source: u64,
+    requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>,
+) -> Option<u64> {
+    if retained_binding_exact(suspended, Some(requested)) {
+        Some(source)
+    } else {
+        None
+    }
+}
+
+// Rule — An absent update target leaves the retained image unchanged. A present target must equal the binding version exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_recovery_image_rule(target, retained, result)))]
+pub fn reserved_recovery_image_matches(target: Option<&str>, retained: &str) -> bool {
+    target.is_none() || target == Some(retained)
+}
+
 // Rule — Compare the whole runtime binding, including the recorded boot and binding time.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_binding_exact_rule(left, right, result)))]
 pub fn retained_binding_exact(
