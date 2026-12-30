@@ -70,10 +70,11 @@ pub open spec fn revive_inspection_matches_result(
         && retained@ == dispatched@)
 }
 
-pub open spec fn revive_publication_needs_current_custody_result(
-    before: SandboxStatus, after: SandboxStatus, required: bool,
+pub open spec fn forward_publication_result(
+    before: SandboxStatus, after: SandboxStatus, plan: Option<ForwardPublication>,
 ) -> bool {
-    required <==> (before is Reviving && after is Active)
+    ((plan matches Some(step) && step is Pause) <==> (before is Pausing && after is Paused))
+        && ((plan matches Some(step) && step is Revive) <==> (before is Reviving && after is Active))
 }
 
 }

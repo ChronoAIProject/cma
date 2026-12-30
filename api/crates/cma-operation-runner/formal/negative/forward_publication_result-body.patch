@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -189,3 +189,3 @@
+     } else if matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Active)) {
+-        Some(ForwardPublication::Revive)
++        None
+     } else {

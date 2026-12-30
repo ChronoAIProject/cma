@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/revive_rules.rs
-+++ b/src/fenced_timeout/revive_rules.rs
-@@ -176,3 +176,3 @@
- pub fn revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) -> bool {
--    matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Active))
-+    matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Paused))
- }

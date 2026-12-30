@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
-        revive_publication_needs_current_custody,
+        forward_publication,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
     },
     Confirmed, OperationResource,
@@ -117,12 +117,14 @@ pub fn check_revive_inspection_matches(
     assert(admitted && !refused);
 }
 
-pub fn check_revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) {
-    let required = revive_publication_needs_current_custody(before, after);
-    let completed = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Active);
-    let rollback = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Paused);
-    let retry = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Reviving);
-    assert(required == (before is Reviving && after is Active) && completed && !rollback && !retry); // checks revive_publication_needs_current_custody_result with revive_client::check_revive_publication_needs_current_custody in fenced_timeout::retained_revive::only_revive_completion_needs_forward_write_custody
+pub fn check_forward_publication(before: SandboxStatus, after: SandboxStatus) {
+    let selected = forward_publication(before, after);
+    let pause = forward_publication(SandboxStatus::Pausing, SandboxStatus::Paused);
+    let revive = forward_publication(SandboxStatus::Reviving, SandboxStatus::Active);
+    let pause_rollback = forward_publication(SandboxStatus::Pausing, SandboxStatus::Active);
+    let revive_rollback = forward_publication(SandboxStatus::Reviving, SandboxStatus::Paused);
+    let retry = forward_publication(SandboxStatus::Reviving, SandboxStatus::Reviving);
+    assert(((selected matches Some(step) && step is Pause) == (before is Pausing && after is Paused)) && ((selected matches Some(step) && step is Revive) == (before is Reviving && after is Active)) && (pause matches Some(step) && step is Pause) && (revive matches Some(step) && step is Revive) && pause_rollback is None && revive_rollback is None && retry is None); // checks forward_publication_result with revive_client::check_forward_publication in fenced_timeout::retained_revive::only_pause_and_revive_completions_need_forward_write_custody
 }
 
 }
