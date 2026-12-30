@@ -3228,3 +3228,30 @@ items = [
     "checkpoint::SandboxCheckpointRef::seal_export",
     "checkpoint::SandboxCheckpointRef::validate_export",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain checkpoint writer-release debt and its exact work fence across ownership changes."
+items = [
+    "checkpoint_capture_records",
+    "checkpoint_capture_records::SandboxCheckpointCapturePhase",
+    "checkpoint_capture_records::SandboxCheckpointCapturePhase::Capture",
+    "checkpoint_capture_records::SandboxCheckpointCapturePhase::ResumeWriters",
+    "checkpoint_capture_records::SandboxCheckpointCapture",
+    "checkpoint_capture_records::SandboxCheckpointCapture::capture_id",
+    "checkpoint_capture_records::SandboxCheckpointCapture::started_at",
+    "checkpoint_capture_records::SandboxCheckpointCapture::runtime",
+    "checkpoint_capture_records::SandboxCheckpointCapture::checkpoint_epoch",
+    "checkpoint_capture_records::SandboxCheckpointCapture::phase",
+    "checkpoint_capture_records::SandboxCheckpointCapture::work",
+    "checkpoint_capture_records::CheckpointCaptureWork",
+    "checkpoint_capture_records::CheckpointCaptureWork::ready_at",
+    "checkpoint_capture_records::CheckpointCaptureWork::next_fence",
+    "checkpoint_capture_records::CheckpointCaptureWork::attempts",
+    "checkpoint_capture_records::CheckpointCaptureWork::lease",
+    "checkpoint_capture_records::CheckpointCaptureWork::new",
+    "checkpoint_capture_records::CheckpointCaptureWork::is_due",
+    "checkpoint_capture_records::CheckpointCaptureWork::claim",
+    "checkpoint_capture_records::CheckpointCaptureWork::owns",
+    "checkpoint_capture_records::CheckpointCaptureWork::retry",
+]

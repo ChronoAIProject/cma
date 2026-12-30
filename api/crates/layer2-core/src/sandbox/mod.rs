@@ -97,7 +97,6 @@ pub mod binding;
 pub mod channel_usage;
 mod checkpoint_cadence;
 mod checkpoint_capture;
-mod checkpoint_capture_records;
 pub mod colors;
 pub mod control;
 mod conversation;

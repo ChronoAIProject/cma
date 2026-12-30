@@ -9,8 +9,10 @@ use super::{
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
 
-use super::checkpoint_capture_records::CheckpointCaptureWork;
-pub use super::checkpoint_capture_records::{SandboxCheckpointCapture, SandboxCheckpointCapturePhase};
+use cma_sandbox_domain::checkpoint_capture_records::CheckpointCaptureWork;
+pub use cma_sandbox_domain::checkpoint_capture_records::{
+    SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
+};
 
 impl Sandbox {
     /// Only a confirmed writer release starts the next periodic capture's cooldown.

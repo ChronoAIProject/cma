@@ -30,6 +30,7 @@ pub mod budget_error;
 pub mod capabilities;
 pub mod capacity_recovery;
 pub mod checkpoint;
+pub mod checkpoint_capture_records;
 pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
