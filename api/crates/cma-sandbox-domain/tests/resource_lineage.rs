@@ -184,3 +184,34 @@ fn lineage_rules_preserve_exact_parents_and_target_depth() {
         Some("another")
     ));
 }
+
+#[test]
+fn organization_ownership_evidence_keeps_the_admitted_actor_and_wire_shape() {
+    use cma_sandbox_domain::resource_access::OrganizationOwnershipEvidence;
+    use cma_types::resource_access::ResourceActor;
+    use cma_types::SubjectId;
+    use serde_json::json;
+
+    let wire = json!({
+        "issuer": "identity-source",
+        "organization": "organization-id",
+        "admitted_by": {"kind": "human", "subject": "human-id"},
+        "verified_at": "2026-01-01T00:00:00Z"
+    });
+    let evidence = OrganizationOwnershipEvidence {
+        issuer: "identity-source".into(),
+        organization: SubjectId("organization-id".into()),
+        admitted_by: ResourceActor::Human {
+            subject: SubjectId("human-id".into()),
+        },
+        verified_at: "2026-01-01T00:00:00Z".into(),
+    };
+    assert_eq!(serde_json::to_value(&evidence).unwrap(), wire);
+    assert_eq!(
+        serde_json::from_value::<OrganizationOwnershipEvidence>(wire.clone()).unwrap(),
+        evidence
+    );
+    let mut extra = wire;
+    extra["unexpected"] = json!(true);
+    assert!(serde_json::from_value::<OrganizationOwnershipEvidence>(extra).is_err());
+}

@@ -4149,6 +4149,11 @@ check = "exports"
 text = "Validate exact resource lineage and assigned Agent identity within a retained store snapshot."
 items = [
     "resource_access",
+    "resource_access::OrganizationOwnershipEvidence",
+    "resource_access::OrganizationOwnershipEvidence::issuer",
+    "resource_access::OrganizationOwnershipEvidence::organization",
+    "resource_access::OrganizationOwnershipEvidence::admitted_by",
+    "resource_access::OrganizationOwnershipEvidence::verified_at",
     "resource_access::lineage",
     "resource_access::lineage::ResourceLineage",
     "resource_access::lineage::CorruptLineage",

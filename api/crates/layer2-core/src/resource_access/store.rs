@@ -10,16 +10,7 @@ use super::{ResourceActor, ResourceOwner, ResourceScope, ResourceShare};
 
 pub use cma_types::resource_access::ResourceTarget;
 
-/// Explicit organization evidence belongs in the atomic new-Sandbox admission.
-/// This is never inferred from a subject string or a configuring human's name.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OrganizationOwnershipEvidence {
-    pub issuer: String,
-    pub organization: SubjectId,
-    pub admitted_by: ResourceActor,
-    pub verified_at: String,
-}
+pub use cma_sandbox_domain::resource_access::OrganizationOwnershipEvidence;
 
 /// Additive sidecar. Missing sidecars mean Person(the aggregate's owner).
 /// The Sandbox creation timestamp fences later accidental ID reuse.
