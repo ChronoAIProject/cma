@@ -29,6 +29,9 @@ mod retirement_publication;
 #[path = "boundary/pool_claim_parent.rs"]
 mod pool_claim_parent;
 
+#[path = "boundary/receiver_incarnation_readback.rs"]
+mod receiver_incarnation_readback;
+
 #[path = "boundary/sandbox_colors.rs"]
 mod sandbox_colors;
 
@@ -702,3 +705,6 @@ mod title_evidence;
 
 #[path = "boundary/workspace_scoped_evidence.rs"]
 mod workspace_scoped_evidence;
+
+#[path = "boundary/numbered_phase.rs"]
+mod numbered_phase;

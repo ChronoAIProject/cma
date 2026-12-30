@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "imports": [
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "cma_kit_mongo",
+      "package": "cma-kit-mongo",
+      "version": "0.1.0",
+      "library": "cma_kit_mongo",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_core_store",
+      "caller_kind": "lib",
+      "alias": "cma_sandbox_domain",
+      "package": "cma-sandbox-domain",
+      "version": "0.1.0",
+      "library": "cma_sandbox_domain",
+      "crate_types": ["lib"],
+      "features": []
+    }
+  ]
+}

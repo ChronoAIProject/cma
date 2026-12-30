@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -246,3 +246,3 @@
+     };
+-    if epoch > 0 {
++    if epoch >= 0 {
+         Ok(Some(epoch))

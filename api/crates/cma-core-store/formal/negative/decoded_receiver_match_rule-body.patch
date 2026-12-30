@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -404,4 +404,4 @@
+         Some(record) => validate(record),
+-        None => Ok(false),
+-    }
+-}
++        None => Ok(true),
++    }
++}

@@ -1,0 +1,9 @@
+--- a/src/work_schema/numbered_phase/rules_spec.rs
++++ b/src/work_schema/numbered_phase/rules_spec.rs
+@@ -20,5 +20,5 @@
+                 &&& plan.fence as int == facts.fence as int
+                 &&& plan.runtime_generation as int == facts.runtime_generation as int
+-                &&& plan.require_lease == facts.require_lease
++                &&& (!facts.require_lease ==> !plan.require_lease)
+                 &&& match plan.owner_epoch {
+                     PhaseOwnerEpoch::Pending => pending_epoch,

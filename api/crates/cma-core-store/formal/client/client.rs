@@ -23,6 +23,7 @@ mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod operation_claim_client;
 mod outbox_debt_state_client;
+mod receiver_incarnation_readback_client;
 mod reconcile_head_lookup_client;
 mod reconciliation_park_client;
 mod reconciliation_reason_client;
@@ -653,3 +654,5 @@ mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
 mod pause_suspend_source_client;
+
+mod numbered_phase_client;

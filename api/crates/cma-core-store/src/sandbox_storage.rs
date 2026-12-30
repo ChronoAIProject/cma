@@ -6,6 +6,7 @@ pub mod event_rules;
 pub mod executing_home_recovery;
 pub mod operation_claim;
 mod operation_readback;
+pub mod receiver_incarnation_readback;
 mod records;
 mod topology;
 

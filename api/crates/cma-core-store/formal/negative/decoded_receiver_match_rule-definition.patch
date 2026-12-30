@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -216,3 +216,3 @@
+             Ok(None) => result == Ok(false),
+-            Ok(Some(record)) => validate.ensures((record,), result),
++            Ok(Some(record)) => true,
+         }
