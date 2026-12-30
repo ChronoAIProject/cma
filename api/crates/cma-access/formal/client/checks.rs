@@ -203,29 +203,34 @@ pub fn check_membership_audit_fields(
         credential, organization, OrganizationRole::Viewer, ("observed", "expiry"),
         Some(share), vec![ResourceCapability::ViewHistory],
     );
-    assert(observed.basis is Organization);
-    assert(observed.basis->Organization_issuer@ == credential.issuer@); // checks membership_audit_fields with check_membership_audit_fields in authorization::audit_observations_separate_operator_and_membership_capabilities
-    assert(observed.basis->Organization_role is Viewer);
-    assert(observed.basis->Organization_organization.0@ == organization.0@);
-    assert(observed.basis->Organization_observed_at@ == "observed"@);
-    assert(observed.basis->Organization_expires_at@ == "expiry"@);
-    assert(observed.basis->Organization_share is Some);
-    assert(observed.basis->Organization_share->Some_0.id@ == share.id@);
+    match &observed.basis {
+        ResourceAuthorizationBasis::Organization { issuer, organization: observed_org, role, observed_at, expires_at, share: observed_share } => {
+            assert(issuer@ == credential.issuer@); // checks membership_audit_fields with check_membership_audit_fields in authorization::audit_observations_separate_operator_and_membership_capabilities
+            assert(role is Viewer && observed_org.0@ == organization.0@);
+            assert(observed_at@ == "observed"@ && expires_at@ == "expiry"@);
+            assert(observed_share is Some && observed_share->Some_0.id@ == share.id@);
+        },
+        _ => assert(false),
+    }
     assert(observed.capabilities@ =~= seq![ResourceCapability::ViewHistory]);
     let owner = observe_provider_grant(
         credential, organization, OrganizationRole::Admin, ("observed", "expiry"),
         None, Vec::new(),
     );
-    assert(owner.basis->Organization_share is None);
-    assert(owner.basis->Organization_role is Admin);
+    assert(matches!(owner.basis, ResourceAuthorizationBasis::Organization {
+        role: OrganizationRole::Admin, share: None, ..
+    }));
 }
 
 pub fn check_direct_audit_fields(subject: &SubjectId, share: &ResourceShare) {
     let observation = observe_direct_grant(subject, share, vec![ResourceCapability::ViewFiles]);
-    assert(observation.basis is ShareRecipient);
-    assert(observation.basis->ShareRecipient_subject.0@ == subject.0@); // checks direct_audit_fields with check_direct_audit_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
-    assert(observation.basis->ShareRecipient_share.id@ == share.id@);
-    assert(observation.basis->ShareRecipient_share.revision == share.revision);
+    match &observation.basis {
+        ResourceAuthorizationBasis::ShareRecipient { subject: actual, share: recorded } => {
+            assert(actual.0@ == subject.0@); // checks direct_audit_fields with check_direct_audit_fields in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+            assert(recorded.id@ == share.id@ && recorded.revision == share.revision);
+        },
+        _ => assert(false),
+    }
     assert(observation.capabilities@ =~= seq![ResourceCapability::ViewFiles]);
 }
 
@@ -252,12 +257,12 @@ pub fn check_share_recipient_fields(share: &ResourceShare, subject: &SubjectId) 
     if let Some(link) = &share.link {
         assert(selected is Unaccepted <==> !(exists |i: int| 0 <= i < link.accepted_subjects@.len()
             && (#[trigger] link.accepted_subjects@[i]).0@ == subject.0@)); // checks share_recipient_fields with check_share_recipient_fields in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
-        if selected is Link {
+        if let ShareRecipient::Link { organization } = selected {
             match &link.audience {
                 AgentShareAudience::Organization { organization_id } => {
-                    assert(selected->Link_organization == Some(organization_id));
+                    assert(organization == Some(organization_id));
                 }
-                _ => assert(selected->Link_organization is None),
+                _ => assert(organization is None),
             }
         }
     } else {

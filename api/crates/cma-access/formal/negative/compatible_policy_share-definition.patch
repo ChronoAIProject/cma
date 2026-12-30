@@ -1,9 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1399,6 +1399,5 @@
-     &&& share.revoked_at is None
+@@ -1451,5 +1451,4 @@
      &&& share_scope_result(&share.owner, None, scope, true)
      &&& share.mode is OrgRoles
 -    &&& share.target_org_id.0@ == target_org.0@
-     &&& share.selector is Sandbox && share.selector->Sandbox_sandbox_id.0@ == scope.sandbox_id.0@
- }
+     &&& match share.selector {
+         ResourceSelector::Sandbox { sandbox_id } => sandbox_id.0@ == scope.sandbox_id.0@,
