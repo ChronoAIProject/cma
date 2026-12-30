@@ -26,7 +26,6 @@ mod direct_snapshot;
 pub(super) mod fences;
 mod guild_turn;
 mod snapshot;
-#[path = "../../../../cma-core-store/src/reservation_snapshot_witnesses.rs"]
 mod snapshot_stages;
 
 #[derive(Clone, Copy)]

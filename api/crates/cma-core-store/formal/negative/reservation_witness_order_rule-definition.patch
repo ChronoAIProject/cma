@@ -1,0 +1,7 @@
+--- a/src/reservation_snapshot_witnesses/rules_spec.rs
++++ b/src/reservation_snapshot_witnesses/rules_spec.rs
+@@ -4,3 +4,3 @@
+             Witness::BelowStart, Witness::AboveHead];
+-        plan.0@ == order && if active { plan.1 == Some(Witness::ActiveTail) } else { plan.1.is_none() }
++        plan.0@.len() == order.len() && if active { plan.1 == Some(Witness::ActiveTail) } else { plan.1.is_none() }
+     }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::store::{agent_log::agent_log_indexes, agent_log_segments::mongo_tests::fixtures};
 use futures_util::TryStreamExt;
+use mongodb::bson::doc;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

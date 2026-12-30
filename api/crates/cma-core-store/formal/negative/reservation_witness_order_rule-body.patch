@@ -1,0 +1,8 @@
+--- a/src/reservation_snapshot_witnesses/rules.rs
++++ b/src/reservation_snapshot_witnesses/rules.rs
+@@ -27,4 +27,4 @@
+         [
++            Witness::PreviousSeal,
+             Witness::UnexpectedSeal,
+-            Witness::PreviousSeal,
+             Witness::Creation,
