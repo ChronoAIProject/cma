@@ -3947,6 +3947,13 @@ fn baseline_activation_phase_boundary() {
 }
 
 #[test]
+fn baseline_reference_required_boundary() {
+    assert_eq!(baseline_reference_required(Ok(false)), Ok(true));
+    assert_eq!(baseline_reference_required(Ok(true)), Ok(false));
+    assert_eq!(baseline_reference_required(Err(Corrupt)), Err(Corrupt));
+}
+
+#[test]
 fn baseline_activation_identity_boundary() {
     for phase in ["preparing", "ready"] {
         assert_eq!(

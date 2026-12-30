@@ -75,6 +75,14 @@ pub fn baseline_reference_identity(
     }
 }
 
+/// Rule — Only a decoded live row needs reference validation. A decode error stops the scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_reference_required_result(tombstone, result)))]
+pub fn baseline_reference_required(
+    tombstone: Result<bool, DocumentError>,
+) -> Result<bool, DocumentError> {
+    Ok(!tombstone?)
+}
+
 /// Rule — An installed inventory may be unbound or exactly match the requested digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inventory_binding_result(bound, requested, result)))]
 pub fn inventory_binding(

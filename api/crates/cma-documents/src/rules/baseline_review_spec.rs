@@ -90,6 +90,12 @@ pub open spec fn baseline_activation_phase_result(phase: Option<&str>, result: b
     result == (phase is Some && (phase->Some_0@ == "preparing"@ || phase->Some_0@ == "ready"@))
 }
 
+pub open spec fn baseline_reference_required_result(tombstone: Result<bool, DocumentError>, result: Result<bool, DocumentError>) -> bool {
+    &&& (result == Ok(true)) == (tombstone == Ok(false))
+    &&& (result == Ok(false)) == (tombstone == Ok(true))
+    &&& tombstone is Err ==> result == tombstone
+}
+
 pub open spec fn baseline_activation_identity_result(
     activation: Option<&str>, phase: Option<&str>, requested: &str, result: Result<(), DocumentError>,
 ) -> bool {

@@ -1826,6 +1826,13 @@ pub fn check_baseline_activation_phase() {
     assert(result_0 == true && result_1 == true && result_2 == false); // checks baseline_activation_phase_result with check_baseline_activation_phase in baseline_activation_phase_boundary
 }
 
+pub fn check_baseline_reference_required() {
+    let live = baseline_reference_required(Ok(false));
+    let deleted = baseline_reference_required(Ok(true));
+    let corrupt = baseline_reference_required(Err(Corrupt));
+    assert(live == Ok(true) && deleted == Ok(false) && corrupt == Err(Corrupt)); // checks baseline_reference_required_result with check_baseline_reference_required in baseline_reference_required_boundary
+}
+
 pub fn check_baseline_activation_identity() {
     let ready = baseline_activation_identity(Some("current"), Some("ready"), "current");
     let foreign = baseline_activation_identity(Some("foreign"), Some("ready"), "current");

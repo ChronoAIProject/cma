@@ -113,7 +113,8 @@ impl Inventory {
     // formal: blocked — BSON Document getters and the tombstone decoder supply retained source history. BTreeMap::get supplies the observed inventory entry to baseline_source for an exact reservation check.
     fn check_reference(&self, row: &Document) -> Result<(), DocumentError> {
         let corrupt = |_| DocumentError::Corrupt;
-        if super::deletion::decode(row)?.is_some() {
+        let tombstone = super::deletion::decode(row).map(|value| value.is_some());
+        if !crate::rules::baseline_reference_required(tombstone)? {
             return Ok(());
         }
         let version = row.get_i64("document_schema_version").ok();

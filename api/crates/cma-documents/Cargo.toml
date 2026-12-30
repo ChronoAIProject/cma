@@ -663,6 +663,7 @@ items = [
     "rules::baseline_imported",
     "rules::baseline_owner_delta",
     "rules::baseline_reference_identity",
+    "rules::baseline_reference_required",
     "rules::baseline_resume",
     "rules::baseline_row_count",
     "rules::baseline_row_readback",
