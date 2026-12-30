@@ -13,9 +13,9 @@ use crate::hosted::provider_ownership_acknowledgement::{
     acknowledgement_refusal, lease_owner_matches, native_receiver_identity, owners_match,
     AcknowledgementRefusal, OwnerEvidence,
 };
-#[path = "provider_ownership/cache.rs"]
+#[path = "provider_ownership_cache.rs"]
 mod cache;
-#[path = "provider_ownership/sandbox.rs"]
+#[path = "provider_ownership_sandbox.rs"]
 mod sandbox;
 use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
