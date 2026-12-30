@@ -1,7 +1,7 @@
 --- a/src/legacy_command_reconciliation/rules.rs
 +++ b/src/legacy_command_reconciliation/rules.rs
-@@ -35,3 +35,3 @@
-     if wrong_dispatch || wrong_turn {
+@@ -38,3 +38,3 @@
+     } else if wrong_dispatch || wrong_turn {
 -        PointAction::Contradiction(sequence)
 +        PointAction::Contradiction(0)
      } else if unusable {

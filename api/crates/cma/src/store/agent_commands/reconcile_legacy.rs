@@ -53,9 +53,6 @@ impl<'a> Fold<'a> {
     /// result. Only an intrinsically contradictory point supports a row fence.
     // formal: core — Retain the first contradictory evidence and stop feeding an unusable fold. | legacy_command_reconciliation::rules::observe_point
     pub(super) fn observe(&mut self, entry: &AgentLogEntry) {
-        if self.contradiction.is_some() {
-            return;
-        }
         let wrong_dispatch = entry.seq == self.dispatch.operation_sequence
             && (entry.appended_at != self.dispatch.fenced_at
                 || entry.kind
@@ -70,7 +67,13 @@ impl<'a> Fold<'a> {
                     AgentLogKind::TurnStarted { turn_sequence, origin_key, .. }
                     if *turn_sequence == entry.seq && origin_key.as_ref() == Some(origin))
             });
-        match observe_point(entry.seq, wrong_dispatch, wrong_turn, self.unusable) {
+        match observe_point(
+            self.contradiction,
+            entry.seq,
+            wrong_dispatch,
+            wrong_turn,
+            self.unusable,
+        ) {
             PointAction::Contradiction(sequence) => self.contradiction = Some(sequence),
             PointAction::Feed => self.unusable = self.evidence.observe(entry).is_err(),
             PointAction::Skip => {}

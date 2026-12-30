@@ -21,15 +21,25 @@ fn a_gap_duplicate_or_extra_row_refuses_the_interval() {
 #[test]
 fn contradiction_keeps_its_coordinate_even_after_a_fold_error() {
     assert_eq!(
-        observe_point(7, true, false, true),
+        observe_point(None, 7, true, false, true),
         PointAction::Contradiction(7)
     );
     assert_eq!(
-        observe_point(8, false, true, false),
+        observe_point(None, 8, false, true, false),
         PointAction::Contradiction(8)
     );
-    assert_eq!(observe_point(9, false, false, true), PointAction::Skip);
-    assert_eq!(observe_point(9, false, false, false), PointAction::Feed);
+    assert_eq!(
+        observe_point(Some(7), 8, false, true, false),
+        PointAction::Contradiction(7),
+    );
+    assert_eq!(
+        observe_point(None, 9, false, false, true),
+        PointAction::Skip
+    );
+    assert_eq!(
+        observe_point(None, 9, false, false, false),
+        PointAction::Feed
+    );
 }
 
 #[test]

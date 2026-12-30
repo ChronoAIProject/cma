@@ -20,14 +20,18 @@ verus! {
         assert(result <==> expected == Some(observed));
     }
 
-    fn point(sequence: u64, dispatch: bool, turn: bool, unusable: bool) {
-        let exact = observe_point(7, true, false, true);
+    fn point(prior: Option<u64>, sequence: u64, dispatch: bool, turn: bool, unusable: bool) {
+        let exact = observe_point(None, 7, true, false, true);
         assert(exact == PointAction::Contradiction(7)); // checks legacy_point_rule with legacy_command_reconciliation_client::point in legacy_command_reconciliation::contradiction_keeps_its_coordinate_even_after_a_fold_error
-        let invalid = observe_point(7, false, false, true);
+        let invalid = observe_point(None, 7, false, false, true);
         assert(invalid == PointAction::Skip);
-        let action = observe_point(sequence, dispatch, turn, unusable);
-        assert((action == PointAction::Contradiction(sequence)) <==> (dispatch || turn));
-        assert((action == PointAction::Feed) <==> (!dispatch && !turn && !unusable));
+        let action = observe_point(prior, sequence, dispatch, turn, unusable);
+        if let Some(first) = prior {
+            assert(action == PointAction::Contradiction(first));
+        } else {
+            assert((action == PointAction::Contradiction(sequence)) <==> (dispatch || turn));
+        }
+        assert((action == PointAction::Feed) <==> (prior.is_none() && !dispatch && !turn && !unusable));
     }
 
     fn finish(contradiction: Option<u64>, unusable: bool) {

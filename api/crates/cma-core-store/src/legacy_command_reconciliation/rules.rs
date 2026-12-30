@@ -25,14 +25,17 @@ pub enum PointAction {
 }
 
 // Rule — A contradictory dispatch or turn point remains evidence even after an earlier fold error.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_point_rule(sequence, wrong_dispatch, wrong_turn, unusable, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_point_rule(prior, sequence, wrong_dispatch, wrong_turn, unusable, result)))]
 pub fn observe_point(
+    prior: Option<u64>,
     sequence: u64,
     wrong_dispatch: bool,
     wrong_turn: bool,
     unusable: bool,
 ) -> PointAction {
-    if wrong_dispatch || wrong_turn {
+    if let Some(first) = prior {
+        PointAction::Contradiction(first)
+    } else if wrong_dispatch || wrong_turn {
         PointAction::Contradiction(sequence)
     } else if unusable {
         PointAction::Skip

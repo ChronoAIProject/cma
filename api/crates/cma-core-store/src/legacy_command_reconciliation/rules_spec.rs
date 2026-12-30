@@ -9,12 +9,12 @@ verus! {
         !result <==> (expected.is_none() || expected.unwrap() != observed)
     }
 
-    pub open spec fn legacy_point_rule(sequence: u64, wrong_dispatch: bool, wrong_turn: bool, unusable: bool, result: PointAction) -> bool {
-        let valid = !wrong_dispatch && !wrong_turn;
+    pub open spec fn legacy_point_rule(prior: Option<u64>, sequence: u64, wrong_dispatch: bool, wrong_turn: bool, unusable: bool, result: PointAction) -> bool {
+        let contradiction = if prior.is_some() { prior } else if wrong_dispatch || wrong_turn { Some(sequence) } else { None };
         match result {
-            PointAction::Contradiction(at) => !valid && at == sequence,
-            PointAction::Feed => valid && !unusable,
-            PointAction::Skip => valid && unusable,
+            PointAction::Contradiction(at) => contradiction == Some(at),
+            PointAction::Feed => contradiction.is_none() && !unusable,
+            PointAction::Skip => contradiction.is_none() && unusable,
         }
     }
 
