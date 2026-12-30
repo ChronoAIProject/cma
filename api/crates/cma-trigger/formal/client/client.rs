@@ -6,6 +6,7 @@ mod authority_client;
 mod github_client;
 mod github_inventory_client;
 mod github_repository_client;
+mod nyxid_requirements_client;
 
 verus! {
 
