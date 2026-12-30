@@ -17,6 +17,7 @@ use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_core_store::sandbox_transaction_validation::validate_transaction;
+pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -24,7 +25,6 @@ use mongodb::options::ReadConcern;
 
 pub(in crate::store) mod atomic_retire;
 pub(in crate::store) mod atomic_update;
-mod channel_reuse;
 pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
@@ -37,7 +37,6 @@ use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
-mod workspace_ready;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
@@ -81,12 +80,6 @@ impl MongoSandboxStore {
             ))),
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -330,7 +323,10 @@ pub(in crate::store) async fn stage_workspace_aggregate(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_workspace(&aggregate).map_err(ApplyError::Domain)?;
-    workspace_ready::check_parent(store, session, &current, workspace).await?;
+    store
+        .core()
+        .check_workspace_ready_parent(session, &current, workspace, read_sandbox)
+        .await?;
     layer2_core::sandbox::ProvisioningExecution::validate_successor(
         current.work.execution,
         workspace.work.execution,

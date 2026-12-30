@@ -87,11 +87,3 @@ impl From<FenceError> for crate::store::agent_conversation_store::ApplyError {
         }
     }
 }
-impl From<FenceError> for crate::store::sandbox_transactions::ApplyError {
-    fn from(error: FenceError) -> Self {
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(error) => Self::Domain(error),
-        }
-    }
-}
