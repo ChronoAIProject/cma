@@ -669,3 +669,5 @@ mod writer_projection_custody_client;
 mod retirement_receipt_client;
 
 mod command_review_projection_client;
+
+mod delete_publication_client;

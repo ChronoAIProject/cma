@@ -20,6 +20,10 @@ use crate::store::{
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::delete_publication::{
+    delete_predecessor_matches, delete_purge_matches, PurgeAuthority, PurgeCheckout,
+    PurgeProvenance, PurgeReceipt, PurgeRequest,
+};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
@@ -151,12 +155,19 @@ impl MongoSandboxStore {
             .await
             .map_err(lineage_error)?;
         let current = &snapshot.agent;
-        if current.revision != child.expected_revision
-            || current.status != AgentStatus::Deleting
-            || current.conversation.active_turn.is_some()
-            || current.requested_stop_reason.is_some()
-            || snapshot.worktree.agent_id.as_ref() != Some(&current.id)
-        {
+        if !delete_predecessor_matches(
+            current.revision,
+            child.expected_revision,
+            current.status.as_str(),
+            current.conversation.active_turn.is_some(),
+            current.requested_stop_reason.is_some(),
+            current.id.as_str(),
+            snapshot
+                .worktree
+                .agent_id
+                .as_ref()
+                .map(|agent| agent.as_str()),
+        ) {
             return Ok((TransitionOutcome::Superseded, None));
         }
         let mut predicate = doc! {
@@ -334,45 +345,67 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: core — Match the recorded Delete operation and both writer fences on the same snapshot. | delete_publication::delete_purge_matches
 fn matches_purge(
     snapshot: &ControlSnapshot,
     lease: &ActiveOpLease,
     request: &PurgeAgentSlotRequest,
     response: &PurgeAgentSlotResponse,
 ) -> bool {
-    let Some(provenance) = &request.provenance else {
-        return false;
-    };
-    let Some(binding) = &snapshot.sandbox.runtime else {
-        return false;
-    };
-    let home = snapshot
-        .sandbox
-        .lifecycle
-        .home
-        .as_ref()
+    let provenance = request.provenance.as_ref();
+    let binding = snapshot.sandbox.runtime.as_ref();
+    let home = provenance
+        .zip(binding)
+        .and_then(|_| snapshot.sandbox.lifecycle.home.as_ref())
         .and_then(|home| home.attachment())
         .and_then(|home| home.identity().ok());
-    snapshot.sandbox.status == SandboxStatus::Active
-        && request.authority_fence == lease.op_fence
-        && response.authority_fence == lease.op_fence
-        && request.request.rt_op_id
-            == lease
-                .effect_keys(snapshot.agent.id.as_str())
-                .supervisor_operation_key("purge_agent_slot")
-                .as_str()
-        && response.receipt.rt_op_id == request.request.rt_op_id
-        && request.request.slot.as_str() == snapshot.agent.id.as_str()
-        && response.receipt.slot == request.request.slot
-        && request.request.worktree.as_ref().is_some_and(|target| {
-            target.workspace == snapshot.workspace.name && target.name == snapshot.worktree.name
-        })
-        && provenance.originating_fence == lease.originating_fence()
-        && provenance.workspace_id.as_deref() == Some(snapshot.workspace.id.as_str())
-        && provenance.runtime.sandbox_id == snapshot.sandbox.id.as_str()
-        && Some(provenance.runtime.generation) == binding.provision_generation
-        && Some(&provenance.runtime.boot_id) == binding.boot_id.as_ref()
-        && home.as_ref() == Some(&provenance.runtime.home_identity)
+    let operation = lease
+        .effect_keys(snapshot.agent.id.as_str())
+        .supervisor_operation_key("purge_agent_slot");
+    delete_purge_matches(
+        PurgeAuthority {
+            sandbox_status: snapshot.sandbox.status.as_str(),
+            sandbox: snapshot.sandbox.id.as_str(),
+            generation: binding.and_then(|runtime| runtime.provision_generation),
+            boot: binding.and_then(|runtime| runtime.boot_id.as_deref()),
+            home: home.as_deref(),
+            workspace: snapshot.workspace.id.as_str(),
+            checkout: PurgeCheckout {
+                workspace: &snapshot.workspace.name,
+                worktree: &snapshot.worktree.name,
+            },
+            agent: snapshot.agent.id.as_str(),
+            origin_fence: lease.originating_fence(),
+            write_fence: lease.op_fence,
+            operation: operation.as_str(),
+        },
+        PurgeRequest {
+            fence: request.authority_fence,
+            operation: &request.request.rt_op_id,
+            slot: request.request.slot.as_str(),
+            checkout: request
+                .request
+                .worktree
+                .as_ref()
+                .map(|target| PurgeCheckout {
+                    workspace: &target.workspace,
+                    worktree: &target.name,
+                }),
+            provenance: provenance.map(|provenance| PurgeProvenance {
+                origin_fence: provenance.originating_fence,
+                workspace: provenance.workspace_id.as_deref(),
+                sandbox: &provenance.runtime.sandbox_id,
+                generation: provenance.runtime.generation,
+                boot: &provenance.runtime.boot_id,
+                home: &provenance.runtime.home_identity,
+            }),
+        },
+        PurgeReceipt {
+            fence: response.authority_fence,
+            operation: &response.receipt.rt_op_id,
+            slot: response.receipt.slot.as_str(),
+        },
+    )
 }
 
 /// A manual startup has no materialized Worktree only while its original

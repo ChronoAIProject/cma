@@ -115,6 +115,47 @@ items = [
     "control_publication_error::rules::log_failure",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the stored Agent predecessor and exact provider receipt before publishing Delete."
+items = [
+    "delete_publication",
+    "delete_publication::delete_predecessor_matches",
+    "delete_publication::delete_purge_matches",
+    "delete_publication::PurgeCheckout",
+    "delete_publication::PurgeCheckout::workspace",
+    "delete_publication::PurgeCheckout::worktree",
+    "delete_publication::PurgeAuthority",
+    "delete_publication::PurgeAuthority::sandbox_status",
+    "delete_publication::PurgeAuthority::sandbox",
+    "delete_publication::PurgeAuthority::generation",
+    "delete_publication::PurgeAuthority::boot",
+    "delete_publication::PurgeAuthority::home",
+    "delete_publication::PurgeAuthority::workspace",
+    "delete_publication::PurgeAuthority::checkout",
+    "delete_publication::PurgeAuthority::agent",
+    "delete_publication::PurgeAuthority::origin_fence",
+    "delete_publication::PurgeAuthority::write_fence",
+    "delete_publication::PurgeAuthority::operation",
+    "delete_publication::PurgeProvenance",
+    "delete_publication::PurgeProvenance::origin_fence",
+    "delete_publication::PurgeProvenance::workspace",
+    "delete_publication::PurgeProvenance::sandbox",
+    "delete_publication::PurgeProvenance::generation",
+    "delete_publication::PurgeProvenance::boot",
+    "delete_publication::PurgeProvenance::home",
+    "delete_publication::PurgeRequest",
+    "delete_publication::PurgeRequest::fence",
+    "delete_publication::PurgeRequest::operation",
+    "delete_publication::PurgeRequest::slot",
+    "delete_publication::PurgeRequest::checkout",
+    "delete_publication::PurgeRequest::provenance",
+    "delete_publication::PurgeReceipt",
+    "delete_publication::PurgeReceipt::fence",
+    "delete_publication::PurgeReceipt::operation",
+    "delete_publication::PurgeReceipt::slot",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

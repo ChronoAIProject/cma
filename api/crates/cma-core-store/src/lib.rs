@@ -25,6 +25,7 @@ pub mod control_publication_error;
 mod core_store;
 pub mod create_rollback;
 pub mod creation_evidence;
+pub mod delete_publication;
 pub mod legacy_finalization;
 mod legacy_history;
 pub mod legacy_reuse_lifecycle;

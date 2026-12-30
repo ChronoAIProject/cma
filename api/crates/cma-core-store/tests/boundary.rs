@@ -734,3 +734,6 @@ mod retirement_receipt;
 
 #[path = "boundary/command_review_projection.rs"]
 mod command_review_projection;
+
+#[path = "boundary/delete_publication.rs"]
+mod delete_publication;
