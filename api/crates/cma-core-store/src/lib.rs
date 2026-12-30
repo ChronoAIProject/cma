@@ -29,6 +29,7 @@ pub mod retirement_archive;
 pub mod rules;
 pub mod segment_response;
 pub mod segment_response_boundary;
+pub mod segment_response_window;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;

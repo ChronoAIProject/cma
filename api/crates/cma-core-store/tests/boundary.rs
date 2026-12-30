@@ -615,3 +615,6 @@ mod legacy_reuse_lifecycle;
 
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
+
+#[path = "boundary/segment_response_window.rs"]
+mod segment_response_window;

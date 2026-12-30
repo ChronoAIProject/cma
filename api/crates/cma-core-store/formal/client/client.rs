@@ -10,6 +10,7 @@ mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod segment_response_boundary_client;
+mod segment_response_window_client;
 mod title_mutation_client;
 mod workspace_worker_store_client;
 
