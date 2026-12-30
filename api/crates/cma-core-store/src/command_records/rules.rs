@@ -4,10 +4,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const ADMITTED: &str = "admitted";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PENDING_STARTUP: &str = "pending_startup";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const INTERRUPTED: &str = "interrupted";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RUNNING: &str = "running";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LEGACY_RUNNING: &str = "in_progress";
 pub const WAITING_ACTION: &str = "waiting_action";
 
@@ -18,12 +23,16 @@ pub fn stored_status<'a>(outer: &'a str, nested: Option<&str>) -> Option<&'a str
     if nested != outer {
         return None;
     }
-    Some(match outer {
-        ADMITTED | PENDING_STARTUP => "queued",
-        RUNNING => LEGACY_RUNNING,
-        INTERRUPTED => "cancelled",
-        other => other,
-    })
+    let status = if outer == ADMITTED || outer == PENDING_STARTUP {
+        "queued"
+    } else if outer == RUNNING {
+        LEGACY_RUNNING
+    } else if outer == INTERRUPTED {
+        "cancelled"
+    } else {
+        outer
+    };
+    Some(status)
 }
 
 // Rule — An interrupted stored command needs a live fence, original cursor and valid time.
