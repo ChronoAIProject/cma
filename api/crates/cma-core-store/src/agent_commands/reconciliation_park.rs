@@ -95,18 +95,21 @@ pub fn parked(row: &Document) -> bool {
     matches!(disposition(row), rules::StoredDisposition::Parked { .. })
 }
 
-// formal: open — Check version, revision and optional exact dispatch sequence.
+// formal: core — Read the stored marker and require exact revision and dispatch identity. | BSON | Decode the stored version and compare the original BSON values. | rules::current_marker
 fn current_marker(row: &Document) -> Option<&Document> {
-    row.get_document(FIELD).ok().filter(|marker| {
-        marker.get_i32("version").ok() == Some(1)
-            && marker.get("command_revision") == Some(row.get("revision").unwrap_or(&Bson::Null))
-            && marker.get("operation_sequence").is_none_or(|sequence| {
-                dispatch(row)
-                    .ok()
-                    .and_then(|dispatch| dispatch.get("operation_sequence"))
-                    == Some(sequence)
-            })
-    })
+    let marker = row.get_document(FIELD).ok()?;
+    let current = rules::current_marker(
+        marker.get_i32("version").ok(),
+        marker.get("command_revision"),
+        row.get("revision"),
+        &Bson::Null,
+        marker.get("operation_sequence"),
+        dispatch(row)
+            .ok()
+            .and_then(|dispatch| dispatch.get("operation_sequence")),
+        |left, right| left == right,
+    );
+    current.then_some(marker)
 }
 
 // formal: core — Apply the matched-reason predecessor gate, then select the retained target-loss reason. | agent_commands::reconciliation_park::rules::requires_predecessor_check | agent_commands::reconciliation_park::rules::select_target_loss

@@ -152,3 +152,43 @@ fn stored_park_disposition_keeps_current_marker_and_typed_retry() {
         );
     }
 }
+
+#[test]
+fn marker_keeps_exact_bson_revision_and_dispatch() {
+    use cma_core_store::agent_commands::reconciliation_park::parked;
+    use mongodb::bson::Bson;
+
+    let mut row = doc! {
+        "revision": 7_i64,
+        "record": { "work": { "dispatch": { "operation_sequence": 3_i64 } } },
+        RECONCILIATION_MARKER: {
+            "version": 1_i32,
+            "command_revision": 7_i64,
+            "operation_sequence": 3_i64,
+            "parked": true,
+        },
+    };
+    assert!(parked(&row));
+    for version in [Bson::Int64(1), Bson::Int32(2), Bson::Null] {
+        let mut copy = row.clone();
+        copy.get_document_mut(RECONCILIATION_MARKER)
+            .unwrap()
+            .insert("version", version);
+        assert!(!parked(&copy));
+    }
+    let marker = row.get_document_mut(RECONCILIATION_MARKER).unwrap();
+    marker.insert("operation_sequence", 3_i32);
+    assert!(!parked(&row));
+    row.remove("record");
+    assert!(!parked(&row));
+    let marker = row.get_document_mut(RECONCILIATION_MARKER).unwrap();
+    marker.remove("operation_sequence");
+    marker.insert("command_revision", Bson::Null);
+    assert!(!parked(&row));
+    row.remove("revision");
+    assert!(parked(&row));
+    row.get_document_mut(RECONCILIATION_MARKER)
+        .unwrap()
+        .remove("command_revision");
+    assert!(!parked(&row));
+}

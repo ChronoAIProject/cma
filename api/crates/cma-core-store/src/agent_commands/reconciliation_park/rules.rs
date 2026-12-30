@@ -76,3 +76,39 @@ pub fn blocked_at(disposition: StoredDisposition, now: Option<i64>) -> bool {
         StoredDisposition::Inactive => false,
     }
 }
+
+// Rule — Select only the current stored marker with version one and its original revision and dispatch sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(current =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures current_reconciliation_marker_rule(version, marker_revision, row_revision,
+        missing_revision, marker_sequence, dispatch_sequence, equal, current)
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn current_marker<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    version: Option<i32>,
+    marker_revision: Option<&'a T>,
+    row_revision: Option<&'a T>,
+    missing_revision: &'a T,
+    marker_sequence: Option<&'a T>,
+    dispatch_sequence: Option<&'a T>,
+    equal: F,
+) -> bool {
+    if version != Some(1) {
+        return false;
+    }
+    let Some(revision) = marker_revision else {
+        return false;
+    };
+    let actual_revision = match row_revision {
+        Some(value) => value,
+        None => missing_revision,
+    };
+    if !equal(revision, actual_revision) {
+        return false;
+    }
+    match (marker_sequence, dispatch_sequence) {
+        (None, _) => true,
+        (Some(expected), Some(actual)) => equal(expected, actual),
+        (Some(_), None) => false,
+    }
+}

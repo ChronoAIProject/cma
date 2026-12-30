@@ -50,4 +50,25 @@ verus! {
         &&& (due ==> blocked)
         &&& (blocked ==> due)
     }
+
+    #[verifier::prophetic]
+    pub open spec fn current_reconciliation_marker_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+        version: Option<i32>, marker_revision: Option<&'a T>, row_revision: Option<&'a T>,
+        missing_revision: &'a T, marker_sequence: Option<&'a T>, dispatch_sequence: Option<&'a T>,
+        equal: F, current: bool,
+    ) -> bool {
+        if version != Some(1) || marker_revision.is_none() {
+            !current
+        } else {
+            let revision = marker_revision->Some_0;
+            let actual = match row_revision { Some(value) => value, None => missing_revision };
+            let revision_comparison = |same: bool| equal.ensures((revision, actual), same);
+            (revision_comparison(false) && !current)
+                || (revision_comparison(true) && match (marker_sequence, dispatch_sequence) {
+                    (None, _) => current,
+                    (Some(expected), Some(actual)) => equal.ensures((expected, actual), current),
+                    (Some(_), None) => !current,
+                })
+        }
+    }
 }
