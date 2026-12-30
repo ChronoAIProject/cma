@@ -6,17 +6,13 @@
 use crate::agent_ownership::heartbeat_retry;
 use crate::agent_ownership::lease_operation;
 pub use crate::agent_ownership::{
-    observe_transport, observed_transport, transport_observation_scope, MaintenancePolicy,
-    OwnershipLease, OwnershipToken, RetirementIntent, Settlement, HEARTBEAT_INTERVAL_MS,
-    STORE_DEADLINE_MS,
+    MaintenancePolicy, OwnershipLease, OwnershipToken, RetirementIntent, Settlement,
+    HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS,
 };
-pub use cma_sandbox_domain::placement::{
-    AgentPlacementTarget, DuePage, ScopedCandidate, ScopedCursor, WorkScope,
-};
+use cma_sandbox_domain::placement::AgentPlacementTarget;
 pub type MaintenanceStep = crate::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
-pub use crate::agent_ownership::cleanup_pacing::BackgroundHandoffError;
 #[cfg(test)]
 #[path = "cleanup_pacing/tests.rs"]
 mod cleanup_pacing_tests;
@@ -37,6 +33,7 @@ use cma_types::{AgentId, SandboxId};
 pub mod qualification;
 
 use crate::agent_ownership::remaining_ns;
+use crate::ownership::{live_owner_lifetime, select_serving_member};
 pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 pub use cma_sandbox_adapter::owner_protocol::OwnershipFailure;
 
@@ -301,31 +298,21 @@ pub trait OwnershipStore: Send + Sync {
     async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError>;
     /// Check the exact owner and its serving member and return the shorter
     /// remaining lifetime using the store clock. This read never renews either.
+    // formal: blocked — Read membership before ownership through the async store. select_serving_member and live_owner_lifetime decide the result. | ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
     async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
         let membership = self.membership().await?;
         membership.require_compatible()?;
-        let member = membership
-            .members
-            .iter()
-            .find(|member| {
-                member.instance_id == token.instance_id
-                    && !member.draining
-                    && member.protocol == PROTOCOL_VERSION
-                    && member.is_live(membership.now_ms)
-            })
+        let member_until = select_serving_member(&membership, &token.instance_id)
             .ok_or(OwnershipError::Stale)?;
-        let lease = self
-            .owner(&token.agent_id)
-            .await?
-            .filter(|lease| lease.token == *token)
-            .ok_or(OwnershipError::Stale)?;
-        lease
-            .expires_at_ms
-            .min(member.expires_at_ms)
-            .checked_sub(membership.now_ms)
-            .and_then(|remaining| u64::try_from(remaining).ok())
-            .filter(|remaining| *remaining > 0)
-            .ok_or(OwnershipError::Stale)
+        let lease = self.owner(&token.agent_id).await?.ok_or(OwnershipError::Stale)?;
+        live_owner_lifetime(
+            token.identity(),
+            lease.token.identity(),
+            membership.now_ms,
+            member_until,
+            lease.expires_at_ms,
+        )
+        .ok_or(OwnershipError::Stale)
     }
 
     /// Atomically retain the first diagnostic for this exact, live owner token.

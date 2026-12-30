@@ -1188,3 +1188,33 @@ fn heartbeat_receipt_uses_current_and_captured_deadlines() {
     assert!(!heartbeat_receipt_is_current(0, 0));
     assert!(!heartbeat_receipt_is_current(-1, -1));
 }
+#[test]
+fn serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry() {
+    use cma_operation_runner::ownership::{live_owner_lifetime, select_serving_member, OwnerIdentity};
+    use cma_sandbox_domain::ownership::{Member, Membership, PROTOCOL_VERSION};
+
+    let row = |expires_at_ms, draining| Member {
+        instance_id: "member".into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "local".into(),
+        expires_at_ms,
+        draining,
+        owned_agents: 1,
+        max_owned_agents: 1,
+    };
+    let membership = Membership {
+        now_ms: 10,
+        members: vec![row(10, false), row(90, true), row(12, false), row(20, false)],
+    };
+    assert_eq!(select_serving_member(&membership, "member"), Some(12));
+    assert_eq!(select_serving_member(&membership, "other"), None);
+    let owner = OwnerIdentity { agent_id: "agent", instance_id: "member", epoch: 3, protocol: 1 };
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 20), Some(2));
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 11), Some(1));
+    assert_eq!(live_owner_lifetime(owner, owner, 10, 12, 10), None);
+    assert_eq!(live_owner_lifetime(owner, owner, i64::MIN, i64::MAX, i64::MAX), None);
+    assert_eq!(
+        live_owner_lifetime(owner, OwnerIdentity { epoch: 2, ..owner }, 10, 12, 20),
+        None,
+    );
+}

@@ -229,7 +229,7 @@ impl Authority {
             .send_modify(|state| retired = state.retire_retry_expiry(Instant::now(), episode));
         if retired {
             self.retiring.store(true, Ordering::Release);
-            tracing::info!(parent: None, stage = "owner_renewal", outcome = "trusted_retry_expiry",
+            tracing::info!(target: "layer2_core::agent_ownership::authority", parent: None, stage = "owner_renewal", outcome = "trusted_retry_expiry",
                 epoch = self.token.epoch, "Expired owner retained for recovery after membership retry");
         }
         retired

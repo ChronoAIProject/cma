@@ -1,5 +1,31 @@
 verus! {
 
+pub open spec fn serving_member(member: Member, id: &str, now: i64) -> bool {
+    member.instance_id@ == id@ && !member.draining
+        && member.protocol == PROTOCOL_VERSION && now < member.expires_at_ms
+}
+
+pub open spec fn serving_member_expiry_result(sample: &Membership, id: &str, result: Option<i64>) -> bool {
+    match result {
+        Some(until) => exists |i: int| 0 <= i < sample.members@.len()
+            && serving_member(#[trigger] sample.members@[i], id, sample.now_ms)
+            && until == sample.members@[i].expires_at_ms
+            && (forall |j: int| 0 <= j < i ==>
+                !serving_member(#[trigger] sample.members@[j], id, sample.now_ms)),
+        None => forall |i: int| 0 <= i < sample.members@.len() ==>
+            !serving_member(#[trigger] sample.members@[i], id, sample.now_ms),
+    }
+}
+
+pub open spec fn live_owner_lifetime_result(expected: OwnerIdentity<'_>, observed: OwnerIdentity<'_>,
+    now: i64, member_until: i64, owner_until: i64, result: Option<u64>) -> bool {
+    let remaining = (if member_until <= owner_until { member_until } else { owner_until }) as int - now as int;
+    let exact = (expected.agent_id@, expected.instance_id@, expected.epoch, expected.protocol)
+        == (observed.agent_id@, observed.instance_id@, observed.epoch, observed.protocol);
+    &&& (result is Some <==> exact && 0 < remaining <= i64::MAX)
+    &&& (result matches Some(ms) ==> ms as int == remaining)
+}
+
 pub open spec fn lease_span_live_result(remaining_ns: i128, result: bool) -> bool {
     result <==> remaining_ns > 0
 }

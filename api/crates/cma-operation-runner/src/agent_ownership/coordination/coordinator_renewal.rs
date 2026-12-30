@@ -141,7 +141,7 @@ impl OwnershipCoordinator {
                     Sha256::digest(authority.token.agent_id.as_str().as_bytes())
                 );
                 let instance_sha256 = format!("{:x}", Sha256::digest(self.instance_id.as_bytes()));
-                tracing::warn!(scope = "agent", stage = "owner_store_renew", reason,
+                tracing::warn!(target: "layer2_core::agent_ownership::coordinator::renewal", scope = "agent", stage = "owner_store_renew", reason,
                     outcome = "cancelled_while_live", %agent_sha256, %instance_sha256,
                     epoch = authority.token.epoch, "Unavailable renewal cancelled one Agent authority");
                 Ok(())
@@ -259,7 +259,7 @@ impl OwnershipCoordinator {
                     Sha256::digest(authority.token.agent_id.as_str().as_bytes())
                 );
                 let instance_sha256 = format!("{:x}", Sha256::digest(self.instance_id.as_bytes()));
-                tracing::warn!(scope = "agent", stage = "owner_store_renew", reason,
+                tracing::warn!(target: "layer2_core::agent_ownership::coordinator::renewal", scope = "agent", stage = "owner_store_renew", reason,
                     outcome = "cancelled_while_live", %agent_sha256, %instance_sha256,
                     epoch = authority.token.epoch, "Unavailable renewal cancelled one Agent authority");
                 Ok(())

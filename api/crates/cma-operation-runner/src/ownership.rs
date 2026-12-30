@@ -98,6 +98,46 @@ pub fn renewal_lifetime_ms(sample_ms: i64, expires_ms: i64) -> Option<u64> {
     }
 }
 
+/// Rule — Use the first live, non-draining row on the active protocol for the requested member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures serving_member_expiry_result(sample, instance_id, result)))]
+pub fn select_serving_member(sample: &Membership, instance_id: &str) -> Option<i64> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= sample.members@.len(),
+            forall |i: int| 0 <= i < index ==>
+                !serving_member(#[trigger] sample.members@[i], instance_id, sample.now_ms),
+        decreases sample.members@.len() - index,
+    ))]
+    while index < sample.members.len() {
+        let member = &sample.members[index];
+        if member.instance_id.as_str() == instance_id
+            && !member.draining
+            && member.protocol == PROTOCOL_VERSION
+            && member.is_live(sample.now_ms)
+        {
+            return Some(member.expires_at_ms);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Rule — Return the shorter positive lifetime only for the exact owner and a representable span.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_owner_lifetime_result(expected, observed, now, member_until, owner_until, result)))]
+pub fn live_owner_lifetime(
+    expected: OwnerIdentity<'_>,
+    observed: OwnerIdentity<'_>,
+    now: i64,
+    member_until: i64,
+    owner_until: i64,
+) -> Option<u64> {
+    if !same_owner(expected, observed) {
+        return None;
+    }
+    let expires = if member_until <= owner_until { member_until } else { owner_until };
+    renewal_lifetime_ms(now, expires)
+}
+
 /// Local action after observing the previous lease at the sampled time.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -216,7 +216,7 @@ impl OwnershipCoordinator {
             Ok(Err(_)) => "rejected",
             Err(_) => "timeout",
         };
-        tracing::debug!(
+        tracing::debug!(target: "layer2_core::agent_ownership::coordinator::batch",
             count = owners.len(),
             outcome,
             elapsed_ms = started.elapsed().as_millis() as u64,

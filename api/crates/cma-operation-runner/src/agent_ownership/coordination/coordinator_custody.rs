@@ -67,7 +67,7 @@ impl OwnershipCoordinator {
         membership.require_compatible()?;
         let row = local_member_row(&membership, &self.instance_id);
         let expires_at_ms = drained_local_membership(row, membership.now_ms)?;
-        tracing::info!(parent: None,
+        tracing::info!(target: "layer2_core::agent_ownership::coordinator::custody", parent: None,
             stage = "confirmed_membership_drain",
             store_time_ms = membership.now_ms,
             expires_at_ms,

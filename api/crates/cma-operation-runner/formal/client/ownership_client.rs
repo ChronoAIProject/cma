@@ -5,6 +5,31 @@ use cma_sandbox_domain::ownership::Membership;
 
 verus! {
 
+pub fn check_serving_member_expiry() {
+    let member = cma_sandbox_domain::ownership::Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 10,
+        draining: false, owned_agents: 0, max_owned_agents: 0,
+    };
+    let mut members = Vec::new();
+    members.push(member);
+    let expired = Membership { now_ms: 10, members };
+    let result = select_serving_member(&expired, "");
+    assert(result is None);
+    let live = Membership { now_ms: 9, members: expired.members };
+    let result = select_serving_member(&live, "");
+    assert(result == Some(10)); // checks serving_member_expiry_result with check_serving_member_expiry in ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
+}
+
+pub fn check_live_owner_lifetime() {
+    let owner = OwnerIdentity { agent_id: "agent", instance_id: "member", epoch: 3, protocol: 1 };
+    let expired = live_owner_lifetime(owner, owner, 10, 20, 10);
+    assert(expired is None); // checks live_owner_lifetime_result with check_live_owner_lifetime in ownership::serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry
+    let live = live_owner_lifetime(owner, owner, 10, 12, 20);
+    assert(live == Some(2));
+    let stale = OwnerIdentity { epoch: 2, ..owner };
+    assert(live_owner_lifetime(owner, stale, 10, 12, 20) is None);
+}
+
 pub fn check_live_lease_span(remaining_ns: i128) {
     let last = lease_span_is_live(1);
     assert(last); // checks lease_span_live_result with check_live_lease_span in ownership::lease_span_is_strictly_positive

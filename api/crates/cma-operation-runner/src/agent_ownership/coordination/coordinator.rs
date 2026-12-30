@@ -454,7 +454,7 @@ impl OwnershipCoordinator {
         let agent_sha256 = authority
             .map(|a| format!("{:x}", Sha256::digest(a.token.agent_id.as_str().as_bytes())));
         let reason = renewal::error_reason(&error);
-        tracing::error!(stage, scope = "process", reason, %instance_sha256, ?agent_sha256,
+        tracing::error!(target: "layer2_core::agent_ownership::coordinator", stage, scope = "process", reason, %instance_sha256, ?agent_sha256,
             epoch = authority.map(|a| a.token.epoch),
             receiver_cancelled = authority.is_some_and(Authority::receiver_cancelled),
             "Ownership maintenance operation failed");

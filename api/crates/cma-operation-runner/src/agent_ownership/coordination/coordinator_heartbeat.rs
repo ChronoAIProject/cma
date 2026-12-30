@@ -77,7 +77,7 @@ impl Drop for HeartbeatObservation {
             .record(elapsed.as_secs_f64());
         metrics::histogram!("cma_am_membership_headroom_seconds", "outcome" => outcome)
             .record(remaining.as_secs_f64());
-        tracing::info!(
+        tracing::info!(target: "layer2_core::agent_ownership::coordinator::heartbeat",
             parent: None,
             stage = "member_heartbeat",
             mode = match self.policy {
@@ -285,7 +285,7 @@ impl OwnershipCoordinator {
             let failed = *self.failed.borrow();
             let prior_skipped_ticks = self.skipped_heartbeats.load(Ordering::Acquire);
             let remaining = member_deadline.saturating_duration_since(observed_at);
-            tracing::error!(
+            tracing::error!(target: "layer2_core::agent_ownership::coordinator::heartbeat",
                 stage = "member_heartbeat",
                 scope = "process",
                 outcome = "fatal",
@@ -309,7 +309,7 @@ impl OwnershipCoordinator {
             .increment(1);
         use sha2::{Digest, Sha256};
         let instance_sha256 = format!("{:x}", Sha256::digest(self.instance_id.as_bytes()));
-        tracing::warn!(stage = "member_heartbeat", scope = "process", reason,
+        tracing::warn!(target: "layer2_core::agent_ownership::coordinator::heartbeat", stage = "member_heartbeat", scope = "process", reason,
             outcome = "skipped_tick", consecutive,
             member_remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX),
             %instance_sha256, "Unavailable member heartbeat skipped one maintenance tick");

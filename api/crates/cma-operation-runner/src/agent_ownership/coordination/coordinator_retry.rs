@@ -20,7 +20,7 @@ impl OwnershipCoordinator {
         }
         let result = self.retry_step().await;
         if result.is_err() {
-            tracing::warn!(parent: None, stage = "ownership_maintenance",
+            tracing::warn!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None, stage = "ownership_maintenance",
                 outcome = if Instant::now() >= *self.member_deadline.lock().unwrap() { "confirmed_lease_expired" } else { "fatal" },
                 "Contained ownership maintenance requires shutdown");
             self.fail().await;
@@ -91,11 +91,11 @@ impl OwnershipCoordinator {
                 };
                 observation.finish(outcome);
                 if episode.failures() == 1 {
-                    tracing::info!(parent: None, stage = "member_heartbeat", outcome = "retry_started",
+                    tracing::info!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None, stage = "member_heartbeat", outcome = "retry_started",
                         remaining_ms = old_until.saturating_duration_since(Instant::now()).as_millis() as u64,
                         "Membership heartbeat entered bounded retry");
                 }
-                tracing::debug!(parent: None,
+                tracing::debug!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None,
                     stage = "member_heartbeat",
                     outcome = "retry",
                     failures = episode.failures(),
@@ -181,7 +181,7 @@ impl OwnershipCoordinator {
             self.skipped_heartbeats.store(0, Ordering::Release);
         }
         if proof.is_some() {
-            tracing::info!(parent: None, stage = "member_heartbeat", outcome = "recovered",
+            tracing::info!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None, stage = "member_heartbeat", outcome = "recovered",
                 "Membership heartbeat and exact owners recovered");
         }
         retry.confirmed(now, until);

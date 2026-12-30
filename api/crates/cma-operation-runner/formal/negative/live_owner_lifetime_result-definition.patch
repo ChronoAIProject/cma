@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -25,2 +25,2 @@
+-    &&& (result is Some <==> exact && 0 < remaining <= i64::MAX)
+-    &&& (result matches Some(ms) ==> ms as int == remaining)
++    remaining == 0 || ((result is Some <==> exact && 0 < remaining <= i64::MAX)
++        && (result matches Some(ms) ==> ms as int == remaining))
