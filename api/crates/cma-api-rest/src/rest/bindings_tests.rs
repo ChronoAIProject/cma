@@ -481,7 +481,27 @@ async fn native_tools_alias_keeps_binding_identity_across_both_advertisement_pha
 fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback() {
     let endpoint = "https://gateway.example/mcp";
     assert!(app_with_tools_alias(Some(endpoint), Some(endpoint)).is_ok());
+    let prefix = "https://gateway.example/";
+    let longest = format!("{prefix}{}", "a".repeat(2_048 - prefix.len()));
+    for valid in [
+        longest.as_str(),
+        "http://127.0.0.1:8000/mcp",
+        "http://[::1]/mcp",
+    ] {
+        assert!(app_with_tools_alias(Some(valid), Some(endpoint)).is_ok());
+        assert!(app_with_tools_alias(Some(endpoint), Some(valid)).is_ok());
+    }
+    let too_long = format!("{longest}a");
     for invalid in [
+        too_long.as_str(),
+        "http://localhost/mcp",
+        "http://192.0.2.1/mcp",
+        "https://:password@gateway.example/mcp",
+        "https://gateway.example:443/mcp",
+        "https://gateway.example/mcp?",
+        "https://gateway.example/mcp#",
+        "ftp://127.0.0.1/mcp",
+        "not a URL",
         "https://bot.example/event-gateway/mcp?query=true",
         "https://bot.example/event-gateway/mcp#fragment",
         "https://user@bot.example/event-gateway/mcp",
@@ -489,8 +509,14 @@ fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback(
         "https://bot.example/event-gateway/../mcp",
         "http://bot.example/event-gateway/mcp",
     ] {
-        assert!(app_with_tools_alias(Some(endpoint), Some(invalid)).is_err());
-        assert!(app_with_tools_alias(Some(invalid), Some(endpoint)).is_err());
+        for (destination, alias) in [(endpoint, invalid), (invalid, endpoint)] {
+            assert_eq!(
+                app_with_tools_alias(Some(destination), Some(alias))
+                    .err()
+                    .as_deref(),
+                Some("invalid native tools endpoint"),
+            );
+        }
     }
 }
 
