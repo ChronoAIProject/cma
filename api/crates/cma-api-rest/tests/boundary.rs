@@ -606,6 +606,42 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
 }
 
 #[test]
+fn recovery_receipt_preserves_key_and_admitted_retry_time() {
+    use cma_api_rest::{
+        recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
+        RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+    };
+
+    assert_eq!(
+        recovery_unrecorded_commit(RecoveryUnrecordedCommit::Unknown),
+        (202, "unknown")
+    );
+    assert_eq!(
+        recovery_unrecorded_commit(RecoveryUnrecordedCommit::KnownAbort),
+        (409, "known_abort")
+    );
+
+    let key = Some("capacity-recovery:recorded");
+    assert_eq!(recovery_receipt_key(key, true, true), key);
+    assert_eq!(recovery_receipt_key(key, false, true), None);
+    assert_eq!(recovery_receipt_key(key, true, false), None);
+    assert_eq!(recovery_receipt_key::<&str>(None, true, true), None);
+
+    let ready_at = "2026-01-01T00:01:00Z";
+    assert_eq!(
+        recovery_receipt_retry_at(RecoveryReceiptPhase::Admitted, ready_at),
+        Some(ready_at)
+    );
+    for phase in [
+        RecoveryReceiptPhase::Attaching,
+        RecoveryReceiptPhase::Completed,
+        RecoveryReceiptPhase::Superseded,
+    ] {
+        assert_eq!(recovery_receipt_retry_at(phase, ready_at), None);
+    }
+}
+
+#[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;
     assert_eq!(profile_page_limit(None, false), Some(100));

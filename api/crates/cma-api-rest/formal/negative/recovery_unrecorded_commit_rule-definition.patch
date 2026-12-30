@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -206,3 +206,2 @@
+     &&& ((result.0 == 409) <==> commit is KnownAbort)
+-    &&& (commit is Unknown ==> result.1 == "unknown")
+     &&& (commit is KnownAbort ==> result.1 == "known_abort")

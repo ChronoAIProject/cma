@@ -184,6 +184,30 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn recovery_receipt_key_rule<T>(
+    key: Option<T>, request_matches: bool, evidence_valid: bool, result: Option<T>,
+) -> bool {
+    &&& (result.is_some() <==> key.is_some() && request_matches && evidence_valid)
+    &&& (result.is_some() ==> result == key)
+}
+
+pub open spec fn recovery_receipt_retry_rule<T>(
+    phase: RecoveryReceiptPhase, ready_at: T, result: Option<T>,
+) -> bool {
+    &&& (result.is_some() <==> phase is Admitted)
+    &&& (result.is_some() ==> result.unwrap() == ready_at)
+}
+
+pub open spec fn recovery_unrecorded_commit_rule(
+    commit: RecoveryUnrecordedCommit,
+    result: (u16, &'static str),
+) -> bool {
+    &&& ((result.0 == 202) <==> commit is Unknown)
+    &&& ((result.0 == 409) <==> commit is KnownAbort)
+    &&& (commit is Unknown ==> result.1 == "unknown")
+    &&& (commit is KnownAbort ==> result.1 == "known_abort")
+}
+
 pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
     &&& (result.is_some() <==> authority.is_some() && !other_auth)
     &&& (result.is_some() ==> result == authority)

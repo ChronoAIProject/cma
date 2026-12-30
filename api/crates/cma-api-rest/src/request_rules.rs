@@ -389,6 +389,60 @@ pub fn recovery_request_allowed(path: &[u8], agent: &[u8], evidence_valid: bool)
     crate::entity_tag_equal(path, agent) && evidence_valid
 }
 
+/// Recovery phases named by the durable work record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryReceiptPhase {
+    Admitted,
+    Attaching,
+    Completed,
+    Superseded,
+}
+
+/// Expose the exact operation key only for the original request with valid work evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_key_rule(
+    key, request_matches, evidence_valid, result
+)))]
+pub fn recovery_receipt_key<T>(
+    key: Option<T>,
+    request_matches: bool,
+    evidence_valid: bool,
+) -> Option<T> {
+    if request_matches && evidence_valid {
+        key
+    } else {
+        None
+    }
+}
+
+/// Expose the exact ready time only while the work is admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_retry_rule(
+    phase, ready_at, result
+)))]
+pub fn recovery_receipt_retry_at<T>(phase: RecoveryReceiptPhase, ready_at: T) -> Option<T> {
+    match phase {
+        RecoveryReceiptPhase::Admitted => Some(ready_at),
+        _ => None,
+    }
+}
+
+/// Store commit results without a recorded recovery receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RecoveryUnrecordedCommit {
+    Unknown,
+    KnownAbort,
+}
+
+/// Preserve the distinction between uncertain commit and a confirmed abort on the wire.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_unrecorded_commit_rule(
+    commit, result
+)))]
+pub fn recovery_unrecorded_commit(commit: RecoveryUnrecordedCommit) -> (u16, &'static str) {
+    match commit {
+        RecoveryUnrecordedCommit::Unknown => (202, "unknown"),
+        RecoveryUnrecordedCommit::KnownAbort => (409, "known_abort"),
+    }
+}
+
 /// Let the auth extractor handle an absent caller. A known caller needs personal authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
     has_caller, other_auth, session_matches, signed_person_matches, result

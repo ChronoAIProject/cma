@@ -430,6 +430,49 @@ pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
     assert(matching && !invalid && !foreign);
 }
 
+pub fn check_recovery_receipt_key<T>(
+    key: Option<T>, request_matches: bool, evidence_valid: bool,
+) {
+    use cma_api_rest::recovery_receipt_key;
+    let ghost original = key;
+    let chosen = recovery_receipt_key(key, request_matches, evidence_valid);
+    assert(chosen.is_some() ==> request_matches && evidence_valid && chosen == original); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
+
+    let valid = recovery_receipt_key(Some(73u8), true, true);
+    let foreign = recovery_receipt_key(Some(73u8), false, true);
+    let invalid = recovery_receipt_key(Some(73u8), true, false);
+    let missing = recovery_receipt_key::<u8>(None, true, true);
+    assert(valid == Some(73u8) && foreign.is_none() && invalid.is_none() && missing.is_none());
+}
+
+pub fn check_recovery_receipt_retry<T>(phase: cma_api_rest::RecoveryReceiptPhase, ready_at: T) {
+    use cma_api_rest::{recovery_receipt_retry_at, RecoveryReceiptPhase};
+    let ghost admitted = phase is Admitted;
+    let ghost original = ready_at;
+    let retry = recovery_receipt_retry_at(phase, ready_at);
+    assert(retry.is_some() <==> admitted); // checks recovery_receipt_retry_rule with check_recovery_receipt_retry in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(retry.is_some() ==> retry.unwrap() == original);
+
+    let waiting = recovery_receipt_retry_at(RecoveryReceiptPhase::Admitted, 37u8);
+    let attaching = recovery_receipt_retry_at(RecoveryReceiptPhase::Attaching, 37u8);
+    let completed = recovery_receipt_retry_at(RecoveryReceiptPhase::Completed, 37u8);
+    let superseded = recovery_receipt_retry_at(RecoveryReceiptPhase::Superseded, 37u8);
+    assert(waiting == Some(37u8) && attaching.is_none() && completed.is_none() && superseded.is_none());
+}
+
+pub fn check_recovery_unrecorded_commit(commit: cma_api_rest::RecoveryUnrecordedCommit) {
+    use cma_api_rest::{recovery_unrecorded_commit, RecoveryUnrecordedCommit};
+
+    let ghost uncertain = commit is Unknown;
+    let result = recovery_unrecorded_commit(commit);
+    assert(uncertain ==> result == (202, "unknown")); // checks recovery_unrecorded_commit_rule with check_recovery_unrecorded_commit in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(!uncertain ==> result == (409, "known_abort"));
+
+    let unknown = recovery_unrecorded_commit(RecoveryUnrecordedCommit::Unknown);
+    let aborted = recovery_unrecorded_commit(RecoveryUnrecordedCommit::KnownAbort);
+    assert(unknown == (202, "unknown") && aborted == (409, "known_abort"));
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));

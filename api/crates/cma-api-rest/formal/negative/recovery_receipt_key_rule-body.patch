@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -409,3 +409,3 @@
+ ) -> Option<T> {
+-    if request_matches && evidence_valid {
++    if request_matches {
+         key

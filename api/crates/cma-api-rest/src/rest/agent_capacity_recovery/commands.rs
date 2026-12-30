@@ -13,7 +13,7 @@ use layer2_core::{
     sandbox::agent_capacity_recovery::{
         commands::CapacityRecoveryCommands,
         ports::{CommitOutcome, RecoveryError},
-        state::{RecoveryRequest, RecoveryWork},
+        state::{RecoveryPhase, RecoveryRequest, RecoveryWork},
     },
     AgentId, Caller,
 };
@@ -23,6 +23,10 @@ use crate::rest::{problem_document, problem_response};
 use crate::{
     recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline, AuthMethod,
     AuthenticatedCaller, AuthenticatedResourceCaller, RecoveryCredentialSource,
+};
+use crate::{
+    recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
+    RecoveryReceiptPhase, RecoveryUnrecordedCommit,
 };
 
 pub fn router(service: Arc<dyn CapacityRecoveryCommands>) -> Router {
@@ -207,32 +211,47 @@ fn invalid_request() -> Response {
     )
 }
 
+// formal: core — Check the stored request and render the proved recorded-response fields. | request_rules::recovery_receipt_key
 fn outcome(
     request: &RecoveryRequest,
     result: Result<CommitOutcome<RecoveryWork>, RecoveryError>,
 ) -> Response {
     match result {
         Ok(CommitOutcome::Recorded(work)) => {
-            let Ok(key) = work.request.key() else {
+            let key = work.request.key().ok();
+            let request_matches = key.is_some() && &work.request == request;
+            let evidence_valid = request_matches && work.validate().is_ok();
+            let Some(key) = recovery_receipt_key(key, request_matches, evidence_valid) else {
                 return error(RecoveryError::InvalidEvidence);
             };
-            if work.request != *request || work.validate().is_err() {
-                return error(RecoveryError::InvalidEvidence);
-            }
-            Json(json!({"outcome": "recorded", "operation_key": key,
-                "phase": work.phase, "attempts": work.attempts,
-                "retry_at": (work.phase == layer2_core::sandbox::agent_capacity_recovery::state::RecoveryPhase::Admitted).then_some(&work.ready_at), "completed_at": work.completed_at})).into_response()
+            let phase = match work.phase {
+                RecoveryPhase::Admitted => RecoveryReceiptPhase::Admitted,
+                RecoveryPhase::Attaching => RecoveryReceiptPhase::Attaching,
+                RecoveryPhase::Completed => RecoveryReceiptPhase::Completed,
+                RecoveryPhase::Superseded => RecoveryReceiptPhase::Superseded,
+            };
+            let retry_at = recovery_receipt_retry_at(phase, &work.ready_at);
+            Json(json!({
+                "outcome": "recorded",
+                "operation_key": key,
+                "phase": work.phase,
+                "attempts": work.attempts,
+                "retry_at": retry_at,
+                "completed_at": work.completed_at,
+            }))
+            .into_response()
         }
-        Ok(CommitOutcome::Unknown) => {
-            (StatusCode::ACCEPTED, Json(json!({"outcome": "unknown"}))).into_response()
-        }
-        Ok(CommitOutcome::KnownAbort) => (
-            StatusCode::CONFLICT,
-            Json(json!({"outcome": "known_abort"})),
-        )
-            .into_response(),
+        Ok(CommitOutcome::Unknown) => unrecorded_outcome(RecoveryUnrecordedCommit::Unknown),
+        Ok(CommitOutcome::KnownAbort) => unrecorded_outcome(RecoveryUnrecordedCommit::KnownAbort),
         Err(err) => error(err),
     }
+}
+
+// formal: core — Render the exact status and outcome selected for the store result. | request_rules::recovery_unrecorded_commit
+fn unrecorded_outcome(commit: RecoveryUnrecordedCommit) -> Response {
+    let (status, outcome) = recovery_unrecorded_commit(commit);
+    let status = StatusCode::from_u16(status).expect("reviewed recovery outcome status");
+    (status, Json(json!({"outcome": outcome}))).into_response()
 }
 
 fn error(error: RecoveryError) -> Response {

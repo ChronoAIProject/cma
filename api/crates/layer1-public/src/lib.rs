@@ -116,6 +116,11 @@ use cma_api_rest::{
     recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline,
     RecoveryCredentialSource,
 };
+#[cfg(test)]
+use cma_api_rest::{
+    recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
+    RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+};
 
 #[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
