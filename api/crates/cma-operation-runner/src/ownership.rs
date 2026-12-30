@@ -1104,3 +1104,23 @@ pub fn membership_watch_plan(
         },
     }
 }
+
+// Rule — Only a requested Agent's first exact observation, with a nonzero epoch on the current protocol and a named foreign member, supplies its observed lifetime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_owner_result(removed_candidate, owner, local_member, remaining_ms, result)))]
+pub fn reconciliation_owner_lifetime(
+    removed_candidate: bool,
+    owner: OwnerIdentity<'_>,
+    local_member: &str,
+    remaining_ms: u64,
+) -> Option<u64> {
+    if !removed_candidate
+        || owner.protocol != PROTOCOL_VERSION
+        || owner.epoch == 0
+        || owner.instance_id.is_empty()
+        || owner.instance_id == local_member
+    {
+        None
+    } else {
+        Some(remaining_ms)
+    }
+}

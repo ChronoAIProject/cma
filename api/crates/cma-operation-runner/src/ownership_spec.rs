@@ -435,4 +435,14 @@ pub open spec fn membership_watch_result(
     &&& increment as int == (if withdraws { 1int } else { 0int }) + (if confirms { 1int } else { 0int })
 }
 
+pub open spec fn reconciliation_owner_result(
+    removed_candidate: bool, owner: OwnerIdentity<'_>, local_member: &str,
+    remaining_ms: u64, result: Option<u64>,
+) -> bool {
+    let usable = removed_candidate && owner.protocol == PROTOCOL_VERSION
+        && owner.epoch > 0 && owner.instance_id@.len() > 0 && owner.instance_id@ != local_member@;
+    &&& (result is Some <==> usable)
+    &&& (result is Some ==> result->Some_0 == remaining_ms)
+}
+
 }

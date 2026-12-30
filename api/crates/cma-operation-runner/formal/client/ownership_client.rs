@@ -635,4 +635,20 @@ pub fn check_membership_watch(previous: MembershipWatchState, candidate_live: bo
     }
 }
 
+pub fn check_reconciliation_owner(owner: OwnerIdentity<'_>, local: &str, remaining_ms: u64, first: bool) {
+    let observed = OwnerIdentity { agent_id: "agent", instance_id: "peer", epoch: 1, protocol: PROTOCOL_VERSION };
+    proof { reveal_strlit("peer"); }
+    proof { reveal_strlit("local"); }
+    let repeated = reconciliation_owner_lifetime(false, observed, "local", 10);
+    assert(repeated is None); // checks reconciliation_owner_result with check_reconciliation_owner in ownership::reconciliation_owner_lifetime_requires_first_valid_foreign_evidence
+    let accepted = reconciliation_owner_lifetime(true, observed, "local", 10);
+    assert(accepted == Some(10u64));
+    let result = reconciliation_owner_lifetime(first, owner, local, remaining_ms);
+    assert(!first ==> result is None);
+    assert(owner.protocol != PROTOCOL_VERSION || owner.epoch == 0 ==> result is None);
+    assert(owner.instance_id@.len() == 0 || owner.instance_id@ == local@ ==> result is None);
+    assert(first && owner.protocol == PROTOCOL_VERSION && owner.epoch > 0
+        && owner.instance_id@.len() > 0 && owner.instance_id@ != local@ ==> result == Some(remaining_ms));
+}
+
 }

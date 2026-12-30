@@ -944,3 +944,44 @@ fn membership_watch_counts_withdrawals_and_confirmations() {
         assert_eq!(membership_watch_plan(previous, live, changed), expected);
     }
 }
+
+#[test]
+fn reconciliation_owner_lifetime_requires_first_valid_foreign_evidence() {
+    use cma_operation_runner::ownership::reconciliation_owner_lifetime;
+
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "peer",
+        epoch: 1,
+        protocol: 1,
+    };
+    assert_eq!(
+        reconciliation_owner_lifetime(true, owner, "local", 0),
+        Some(0)
+    );
+    assert_eq!(
+        reconciliation_owner_lifetime(true, owner, "local", u64::MAX),
+        Some(u64::MAX)
+    );
+    assert_eq!(
+        reconciliation_owner_lifetime(false, owner, "local", 10),
+        None
+    );
+    assert_eq!(reconciliation_owner_lifetime(true, owner, "peer", 10), None);
+    for invalid in [
+        OwnerIdentity {
+            protocol: 2,
+            ..owner
+        },
+        OwnerIdentity { epoch: 0, ..owner },
+        OwnerIdentity {
+            instance_id: "",
+            ..owner
+        },
+    ] {
+        assert_eq!(
+            reconciliation_owner_lifetime(true, invalid, "local", 10),
+            None
+        );
+    }
+}

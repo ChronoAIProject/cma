@@ -657,6 +657,7 @@ items = [
     "ownership::prompt_admitted",
     "ownership::receiver_handshake_action",
     "ownership::receiver_registration_action",
+    "ownership::reconciliation_owner_lifetime",
     "ownership::renewal_admission",
     "ownership::renewal_lifetime_ms",
     "ownership::renewal_receipt",
