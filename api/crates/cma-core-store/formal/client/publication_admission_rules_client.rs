@@ -103,14 +103,21 @@ pub fn receipt_binds_identity_and_capacity_recovery_authority(identity: (&str, &
 {
     proof { reveal_strlit("record"); reveal_strlit("bad"); }
     let ordinary = receipt(AdmissionKind::Rollover, None, 8, identity);
-    let recovery = receipt(AdmissionKind::CapacityRecovery, None, 8, identity);
-    let admitted = receipt(AdmissionKind::CapacityRecovery, Some(GateProof { name: GateName::CapacityRecovery, revision: 1 }), 8, identity);
     let valid = receipt_valid(&ordinary, "record", true, true);
     let wrong_id = receipt_valid(&ordinary, "bad", true, true);
+    assert(valid && !wrong_id); // checks exact_publication_receipt with publication_admission_rules_client::receipt_binds_identity_and_capacity_recovery_authority in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
+pub fn receipt_needs_a_parsed_time_and_matching_recovery_proof(identity: (&str, &str))
+    requires identity.0.spec_bytes().len() == 1, identity.1.spec_bytes().len() == 64
+{
+    let ordinary = receipt(AdmissionKind::Rollover, None, 8, identity);
+    let recovery = receipt(AdmissionKind::CapacityRecovery, None, 8, identity);
+    let admitted = receipt(AdmissionKind::CapacityRecovery, Some(GateProof { name: GateName::CapacityRecovery, revision: 1 }), 8, identity);
     let wrong_time = receipt_valid(&ordinary, "record", true, false);
     let no_proof = receipt_valid(&recovery, "record", true, true);
     let proof = receipt_valid(&admitted, "record", true, true);
-    assert(valid && !wrong_id && !wrong_time && !no_proof && proof); // checks exact_publication_receipt with publication_admission_rules_client::receipt_binds_identity_and_capacity_recovery_authority in agent_log_strand_c::publication_admission_preserves_the_wire_record
+    assert(!wrong_time && !no_proof && proof);
 }
 
 pub fn foreign_identity_and_wrong_fingerprint_have_distinct_refusals() {
