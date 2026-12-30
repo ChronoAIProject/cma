@@ -61,18 +61,16 @@ pub(super) trait RefreshPort: Sync {
     ) -> impl Future<Output = Result<Self::Cache, Self::Error>> + Send;
 }
 
+// formal: core — Preserve the existing cache reference or report sign-in required. | rules::refresh_cached_value
 pub(super) fn cache(record: &SubscriptionRecord) -> Result<&SecretValue, SubscriptionError> {
-    record
-        .cache
-        .as_ref()
-        .ok_or(SubscriptionError::SignInRequired)
+    rules::refresh_cached_value(record.cache.as_ref(), SubscriptionError::SignInRequired)
 }
 
 async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record, P::Error> {
     checked_subscription_record(port.get(owner).await, owner)
 }
 
-// formal: open — RefreshPort, SystemTime and Tokio sleep deliver cache, lease and CAS observations. The checked claim and publication plans select refresh, reread or refusal. The async ordering remains open. | refresh_publication_rule
+// formal: blocked — RefreshPort, borrowed SecretValue, SystemTime and Tokio sleep supply the cache, lease and CAS effects. refresh_cached_value, wait_for_refresh, owns_refresh, subscription_write and refresh_publication select refusal, reuse, reread or the original publication outcome. | connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,

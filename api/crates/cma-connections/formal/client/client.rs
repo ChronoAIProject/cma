@@ -1725,4 +1725,20 @@ pub fn subscription_write_proceeds_only_after_acknowledgement(committed: bool, e
     let failed = subscription_write(Err(error));
     assert(failed is Err && failed->Err_0 == error);
 }
+
+pub fn check_wrapped_subscription_revision() {
+    let first = wrapped_subscription_revision(0);
+    assert(first == 1); // checks wrapped_subscription_revision_rule with check_wrapped_subscription_revision in saturated_subscription_revision_matches_the_compiler_overflow_policy
+    let last = wrapped_subscription_revision(u64::MAX - 1);
+    let wrapped = wrapped_subscription_revision(u64::MAX);
+    assert(last == u64::MAX && wrapped == 0);
+}
+
+pub fn check_refresh_cached_value(cache: u64, absent: u32) {
+    let present = refresh_cached_value(Some(cache), absent);
+    assert(present == Ok(cache)); // checks refresh_cached_value_rule with check_refresh_cached_value in missing_subscription_cache_refuses_refresh_before_a_store_write
+    let missing = refresh_cached_value::<u64, _>(None, 27u32);
+    assert(missing == Err(27u32));
+}
+
 }

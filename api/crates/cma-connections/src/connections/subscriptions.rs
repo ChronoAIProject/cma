@@ -123,7 +123,7 @@ impl CodexSubscriptions {
         })
     }
 
-    // formal: open — NativeSubscriptionAuth, SubscriptionStore and Tokio spawn supply effects. The checked replay, record and attempt rules select reread or worker start. Async store and spawn ordering remains open. | login_start_cas_rule
+    // formal: blocked — NativeSubscriptionAuth, SubscriptionStore, SystemTime and Tokio spawn are effect boundaries. valid_intent, login_replay, build_login_record and login_start_cas preserve the admitted intent and start a worker only after an acknowledged write. | connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
@@ -260,7 +260,7 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: open — SystemTime and SubscriptionStore supply clocks and CAS outcomes. The checked update frames the durable record. Async sampling, reread and commit ordering remains open. | login_record_update_rule
+    // formal: blocked — SystemTime and the async SubscriptionStore supply clock and CAS observations. owns_pending, refuses_expired_write, build_login_update, take_subscription_attempt and subscription_write enforce authority, refusal order and the existing retry budget. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     async fn update_login(
         &self,
         owner: &SubjectId,

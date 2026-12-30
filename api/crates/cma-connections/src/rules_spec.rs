@@ -1011,4 +1011,15 @@ pub open spec fn row_labels_rule(
     &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
 }
 
+pub open spec fn wrapped_subscription_revision_rule(revision: u64, result: u64) -> bool {
+    result as int == (revision as int + 1) % 18446744073709551616int
+}
+
+pub open spec fn refresh_cached_value_rule<T, E>(
+    cached: Option<T>, absent: E, result: Result<T, E>,
+) -> bool {
+    &&& (cached is Some) ==> result == Ok(cached->Some_0)
+    &&& (cached is None) ==> result == Err(absent)
+}
+
 }

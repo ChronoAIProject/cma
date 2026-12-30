@@ -1826,3 +1826,15 @@ pub fn all_services_ready(states: &[bool]) -> bool {
     }
     true
 }
+
+/// Return the low 64 bits of the next revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wrapped_subscription_revision_rule(revision, result)))]
+pub fn wrapped_subscription_revision(revision: u64) -> u64 {
+    revision.wrapping_add(1)
+}
+
+/// Return the original cache or the caller's missing-cache error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cached_value_rule(cached, absent, result)))]
+pub fn refresh_cached_value<T, E>(cached: Option<T>, absent: E) -> Result<T, E> {
+    cached.ok_or(absent)
+}
