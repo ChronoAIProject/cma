@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks_spec.rs
++++ b/src/rules/reclamation_checks_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn terminal_lookup_result(state: SourceState, active: bool, result: bool) -> bool {
+-    result == (state is Published && !active)
++    result ==> (state is Published && !active)
+ }

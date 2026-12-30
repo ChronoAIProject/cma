@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_checks.rs
++++ b/src/rules/reclamation_checks.rs
+@@ -72,3 +72,3 @@
+ pub fn namespace_mature(bound: i64, now: i64) -> bool {
+-    bound <= maturity_cutoff(now)
++    bound < maturity_cutoff(now)
+ }
