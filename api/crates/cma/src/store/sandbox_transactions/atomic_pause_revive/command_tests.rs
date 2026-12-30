@@ -138,7 +138,9 @@ fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn stopped_revive_source_requires_current_unlaunched_admission() {
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    };
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use mongodb::bson::{doc, Bson};
 
@@ -195,6 +197,32 @@ async fn stopped_revive_source_requires_current_unlaunched_admission() {
         );
     }
     let filter = doc! {"_id": sandbox.id.as_str()};
+    let mut changed = ctx.clone();
+    let QuiescenceTarget::Allocation { claim: Some(claim), .. } = &mut changed.quiescence_target
+    else {
+        panic!("Revive must retain the native claim");
+    };
+    claim.resource_version.push_str("-changed");
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_quiescence_target": bson::serialize_to_bson(&changed.quiescence_target).unwrap()}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_revive_unlaunched_source(&changed).await,
+        Err(SandboxStoreError::Conflict),
+    );
+    store
+        .sandboxes
+        .update_one(
+            filter.clone(),
+            doc! {"$set": {"op_quiescence_target": bson::serialize_to_bson(&ctx.quiescence_target).unwrap()}},
+        )
+        .await
+        .unwrap();
     for field in [
         "op_runtime_transition_permit",
         "op_revive_dispatch",
