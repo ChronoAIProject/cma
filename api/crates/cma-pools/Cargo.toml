@@ -356,6 +356,55 @@ items = [
     "warm_pool::validate_status_transition",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Determine provider mutation custody and plan the ordered writes that publish a lane release."
+items = [
+    "custody",
+    "custody::MIN_REMAINING_MS",
+    "custody::Refusal",
+    "custody::Refusal::AdmissionRefused",
+    "custody::Refusal::FenceSuperseded",
+    "custody::Refusal::LeaseLapsing",
+    "custody::Refusal::LeaseReleased",
+    "custody::Refusal::MutationPending",
+    "custody::Refusal::ReadFailed",
+    "custody::Refusal::Retired",
+    "custody::Refusal::RetirementStarted",
+    "custody::Refusal::TargetAbsent",
+    "custody::Refusal::as_str",
+    "custody::current_fence",
+    "custody::decide",
+    "custody::has_provider_margin",
+    "custody::remaining_ms",
+    "promotion_writes",
+    "promotion_writes::ActivationRefusal",
+    "promotion_writes::ActivationRefusal::Transition",
+    "promotion_writes::ActivationRefusal::Transition::0",
+    "promotion_writes::ActivationRefusal::WrongTarget",
+    "promotion_writes::CooldownOverflow",
+    "promotion_writes::PromotionDrain",
+    "promotion_writes::PromotionDrain::eligible_after_ms",
+    "promotion_writes::PromotionDrain::guard",
+    "promotion_writes::PromotionDrain::pool_id",
+    "promotion_writes::PromotionWrite",
+    "promotion_writes::PromotionWrite::Activate",
+    "promotion_writes::PromotionWrite::Activate::from",
+    "promotion_writes::PromotionWrite::Activate::to",
+    "promotion_writes::PromotionWrite::Drain",
+    "promotion_writes::PromotionWrite::Drain::pool",
+    "promotion_writes::PromotionWrite::Drain::revision_delta",
+    "promotion_writes::PromotionWrite::Drain::target_replicas",
+    "promotion_writes::PromotionWrite::Drain::to",
+    "promotion_writes::PromotionWrite::PublishLane",
+    "promotion_writes::distinct_predecessor",
+    "promotion_writes::observed_drain_status",
+    "promotion_writes::plan_activation",
+    "promotion_writes::plan_drain",
+    "promotion_writes::plan_writes",
+    "promotion_writes::valid_request",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep worker scheduling, handoff pickup, ownership, metric emission, durable writes and provider operations with their existing owners."

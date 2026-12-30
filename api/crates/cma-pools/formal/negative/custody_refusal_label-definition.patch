@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody_spec.rs
++++ b/src/warm_pool/lease/custody_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (refusal is Retired) == (tag@ == "retired"@)
+-    &&& (refusal is RetirementStarted) == (tag@ == "retirement_started"@)
++    &&& (tag@ == "retirement_started"@) ==> (refusal is RetirementStarted)
+     &&& (refusal is FenceSuperseded) == (tag@ == "fence_superseded"@)
