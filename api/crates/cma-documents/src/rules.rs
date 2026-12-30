@@ -2866,9 +2866,10 @@ pub fn reader_priority(
 
 mod creation_custody;
 pub use creation_custody::{
-    charge_parts, charge_row, creation_admission, creation_inserted, creation_readback, deletion_obligation,
-    deletion_revision_bound, deletion_writer, document_insert, document_replace, quota_tombstone,
-    quota_tombstone_owner, reclaim_slot_state, transaction_insert_miss,
+    charge_parts, charge_row, creation_admission, creation_inserted, creation_readback,
+    deletion_obligation, deletion_revision_bound, deletion_writer, document_insert,
+    document_replace, quota_tombstone, quota_tombstone_owner, reclaim_slot_state,
+    transaction_insert_miss,
 };
 mod baseline_review;
 pub use baseline_review::{
@@ -2912,7 +2913,9 @@ pub use custody_policy::{
 };
 
 mod store_policy;
-pub use store_policy::{deletion_audit_identity, require_delete_transaction, uses_source_transaction};
+pub use store_policy::{
+    deletion_audit_identity, require_delete_transaction, uses_source_transaction,
+};
 
 mod transactions;
 pub use transactions::{

@@ -5,7 +5,8 @@ use super::*;
 async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
     let database = database().await;
     let admin = database.client().database("admin");
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;

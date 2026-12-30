@@ -23,9 +23,7 @@ impl ReclamationStore {
     }
 
     // formal: blocked — cma_service_migrations::effect runs the conditional MongoDB update_one. The binding fields and matched_count are tied to the observed BSON row.
-    pub(in crate::mongo_store) async fn enable_generations(
-        &self,
-    ) -> Result<(), DocumentError> {
+    pub(in crate::mongo_store) async fn enable_generations(&self) -> Result<(), DocumentError> {
         let state = self
             .ledger
             .find_one(doc! { "_id": quota::STATE })

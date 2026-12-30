@@ -224,7 +224,8 @@ async fn document_quota_source_commits_preserve_predecessor_rows_and_title_only_
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_source_commits_distinguish_losing_and_identical_uploads() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -309,7 +310,8 @@ async fn document_quota_source_commits_distinguish_losing_and_identical_uploads(
 async fn document_quota_source_commits_reconcile_uncertain_creation_and_edit() {
     let database = database().await;
     let admin = database.client().database("admin");
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -427,7 +429,8 @@ async fn document_quota_source_commits_recover_the_winning_attempt_timestamps() 
     let database = Client::with_options(options)
         .unwrap()
         .database(database.name());
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -501,7 +504,8 @@ async fn document_quota_source_commits_recover_the_winning_attempt_timestamps() 
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_deletion_fences_metadata_and_preserves_the_charged_reclaim_obligation() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
