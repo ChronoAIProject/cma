@@ -1,5 +1,7 @@
 //! Preserve durable lane order when selecting the next claimable command.
 
+use std::future::Future;
+
 use layer2_core::sandbox::{
     agent_io::{command_ready_for_claim, AdmittedAgentCommand, AgentCommand},
     Agent,
@@ -7,7 +9,24 @@ use layer2_core::sandbox::{
 
 pub mod rules;
 
-use rules::{candidate, Candidate};
+use rules::{candidate, parent_fence, Candidate, Parent};
+
+// formal: core — Read parent presence only after an unmatched guarded write. | command_worker_claim::rules::parent_fence
+pub async fn check_parent<P, E, Write, Read>(
+    port: P,
+    write: impl FnOnce(P) -> Write,
+    read_missing: impl FnOnce(P) -> Read,
+) -> Result<bool, E>
+where
+    Write: Future<Output = Result<(P, bool), E>>,
+    Read: Future<Output = Result<bool, E>>,
+{
+    let (port, matched) = write(port).await?;
+    match parent_fence(matched) {
+        Parent::Current => Ok(true),
+        Parent::ReadPresence => read_missing(port).await,
+    }
+}
 
 // formal: core — Scan durable queue priority and preserve the first eligible row with its original payload. | command_worker_claim::rules::candidate
 pub fn select_ready<T>(

@@ -1,4 +1,5 @@
-use cma_core_store::command_worker_claim::rules::*;
+use cma_core_store::command_worker_claim::{check_parent, rules::*};
+use std::cell::RefCell;
 
 #[test]
 fn stale_work_does_not_hold_the_lane_and_controls_can_pass_a_hold() {
@@ -28,10 +29,43 @@ fn stale_work_does_not_hold_the_lane_and_controls_can_pass_a_hold() {
     );
 }
 
-#[test]
-fn unmatched_parent_write_requires_presence_read() {
+#[tokio::test]
+async fn unmatched_parent_write_requires_presence_read() {
     assert_eq!(parent_fence(false), Parent::ReadPresence);
     assert_eq!(parent_fence(true), Parent::Current);
+    for (matched, missing, expected, calls) in [
+        (Ok(true), Ok(false), Ok(true), &["write"][..]),
+        (Ok(false), Ok(true), Ok(true), &["write", "read"][..]),
+        (Ok(false), Ok(false), Ok(false), &["write", "read"][..]),
+        (
+            Ok(false),
+            Err("read failed"),
+            Err("read failed"),
+            &["write", "read"][..],
+        ),
+        (
+            Err("write failed"),
+            Ok(true),
+            Err("write failed"),
+            &["write"][..],
+        ),
+    ] {
+        let recorded = RefCell::new(Vec::new());
+        let result = check_parent(
+            &recorded,
+            |port| async move {
+                port.borrow_mut().push("write");
+                matched.map(|matched| (port, matched))
+            },
+            |port| async move {
+                port.borrow_mut().push("read");
+                missing
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(recorded.into_inner(), calls);
+    }
 }
 
 #[test]

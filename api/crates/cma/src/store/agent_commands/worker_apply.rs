@@ -1,7 +1,6 @@
 use cma_core_store::command_worker_claim::{
-    rules::{
-        interrupt_claim, observed_claim, parent_fence, ObservedCommand, Parent, SelectedCommand,
-    },
+    check_parent,
+    rules::{interrupt_claim, observed_claim, ObservedCommand, SelectedCommand},
     select_ready,
 };
 use layer2_core::sandbox::agent_io::{
@@ -321,17 +320,23 @@ pub(super) async fn fence_parent(
 ) -> Result<bool, ApplyError> {
     // An orphan command remains claimable for terminal refusal.
     let Some(agent) = agent else { return Ok(true) };
-    match parent_fence(write_parent_fence(store, agent, session).await?) {
-        Parent::Current => return Ok(true),
-        Parent::ReadPresence => {}
-    }
-    Ok(store
-        .sandboxes
-        .find_one(doc! { "_id": agent.sandbox_id.as_str() })
-        .projection(doc! { "_id": 1 })
-        .session(session)
-        .await?
-        .is_none())
+    check_parent(
+        session,
+        |session| async move {
+            let matched = write_parent_fence(store, agent, &mut *session).await?;
+            Ok((session, matched))
+        },
+        |session| async move {
+            Ok(store
+                .sandboxes
+                .find_one(doc! { "_id": agent.sandbox_id.as_str() })
+                .projection(doc! { "_id": 1 })
+                .session(session)
+                .await?
+                .is_none())
+        },
+    )
+    .await
 }
 
 pub(super) async fn write_parent_fence(
