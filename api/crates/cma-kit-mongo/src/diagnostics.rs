@@ -4,7 +4,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-const MAX_GROUPS: usize = 1024;
 #[derive(Hash, PartialEq, Eq)]
 pub struct Group {
     pub pool: &'static str,
@@ -15,6 +14,7 @@ pub struct Group {
     pub collection: &'static str,
     pub metric: &'static str,
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Default)]
 pub struct Totals {
     pub count: u64,
@@ -54,7 +54,7 @@ impl Summary {
             elapsed,
         }
     }
-    // formal: core — Aggregate the sampled metadata and route exact nanoseconds through the inclusive bucket rule. | diagnostics::rules::duration_bucket
+    // formal: blocked — Select the retained map entry, aggregate one observation, and drain on the monotonic clock boundary. | diagnostic_totals::diagnostic_totals_keep_existing_groups_and_saturate
     pub fn record(
         &mut self,
         mut key: Group,
@@ -64,7 +64,7 @@ impl Summary {
         failed: bool,
     ) -> Option<Completed> {
         let metric = key.metric;
-        if self.groups.len() >= MAX_GROUPS && !self.groups.contains_key(&key) {
+        if rules::group_limit_reached(self.groups.len()) && !self.groups.contains_key(&key) {
             key = Group {
                 pool: key.pool,
                 route: "overflow".into(),
@@ -76,21 +76,18 @@ impl Summary {
             };
         }
         let value = self.groups.entry(key).or_default();
-        value.count = value.count.saturating_add(1);
-        value.total_us = value.total_us.saturating_add(micros(duration));
-        value.max_us = value.max_us.max(micros(duration));
-        // Compare Duration directly: truncating 25 ms + 1 ns to microseconds
-        // would incorrectly count an observation above the acceptance boundary.
+        rules::record_sample(
+            value,
+            rules::bounded_micros(duration.as_micros()),
+            docs,
+            failed,
+            metric == "command",
+            outcome_known,
+        );
+        // Use exact nanoseconds for the inclusive bucket threshold.
         let bucket = rules::duration_bucket(duration.as_nanos());
         value.duration_buckets[bucket] = value.duration_buckets[bucket].saturating_add(1);
-        value.docs = value.docs.saturating_add(docs.unwrap_or(0));
-        value.docs_known = value.docs_known.saturating_add(u64::from(docs.is_some()));
-        value.outcomes_unknown = value
-            .outcomes_unknown
-            .saturating_add(u64::from(metric == "command" && !outcome_known));
-        value.failures = value.failures.saturating_add(u64::from(failed));
-        let elapsed = self.start.elapsed();
-        (elapsed >= Duration::from_secs(10)).then(|| self.drain())
+        rules::window_ready(self.start.elapsed().as_nanos()).then(|| self.drain())
     }
 }
 pub struct Row {
@@ -114,17 +111,12 @@ impl Completed {
     }
 }
 
-// formal: blocked — Convert the platform duration to saturated whole microseconds. | migration_contract::diagnostics_preserve_the_inclusive_time_edges
-fn micros(duration: Duration) -> u64 {
-    duration.as_micros().min(u128::from(u64::MAX)) as u64
-}
-
 pub(crate) mod rules;
 pub use rules::{follow_window_contains, DURATION_BOUNDS_US};
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{rules::MAX_GROUPS, *};
 
     fn group(metric: &'static str) -> Group {
         Group {

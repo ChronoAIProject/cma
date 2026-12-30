@@ -2,7 +2,10 @@ pub use bson_values::rules::{finish_record_serialization, record_serialization_r
 pub use explain_plan::rules::{
     direction_allowed, field_allowed, index_name_matches, label_allowed, leaf_verified, stage_kind,
 };
-pub use diagnostics::rules::{duration_bucket, duration_bucket_rule, follow_window_rule};
+pub use diagnostics::rules::{
+    bounded_micros, duration_bucket, duration_bucket_rule, follow_window_rule, group_limit_reached,
+    record_sample, window_ready,
+};
 pub use migrations::rules::{
     checksum_matches_rule, completion_state, completion_state_rule, effect_count_rule,
     effect_count_valid, existing_namespace, existing_namespace_rule, migration_position,
