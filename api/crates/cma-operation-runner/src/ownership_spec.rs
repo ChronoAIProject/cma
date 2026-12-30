@@ -356,4 +356,69 @@ pub open spec fn heartbeat_transient_generation_result(
     &&& (result == Some(generation) <==> prior_failures > 0)
 }
 
+pub open spec fn member_matches_identity(sample: &Membership, instance_id: &str, index: int) -> bool {
+    &&& 0 <= index < sample.members@.len()
+    &&& sample.members@[index].instance_id@ == instance_id@
+}
+
+pub open spec fn local_match_prefix(
+    sample: &Membership, instance_id: &str, scanned: int, sole_match: Option<usize>,
+) -> bool {
+    &&& 0 <= scanned <= sample.members@.len()
+    &&& (sole_match is Some ==> sole_match->Some_0 < scanned)
+    &&& forall|index: int| 0 <= index < scanned
+        ==> (#[trigger] member_matches_identity(sample, instance_id, index)
+            <==> (sole_match is Some && sole_match->Some_0 as int == index))
+}
+
+pub open spec fn local_member_row_result(
+    sample: &Membership, instance_id: &str, result: LocalMemberRow<'_>,
+) -> bool {
+    match result {
+        LocalMemberRow::Missing => local_match_prefix(sample, instance_id, sample.members@.len() as int, None),
+        LocalMemberRow::Exact { index, member } => {
+            &&& local_match_prefix(sample, instance_id, sample.members@.len() as int, Some(index))
+            &&& *member == sample.members@[index as int]
+        },
+        LocalMemberRow::Duplicate { first, second } => {
+            &&& local_match_prefix(sample, instance_id, second as int, Some(first))
+            &&& member_matches_identity(sample, instance_id, second as int)
+        },
+    }
+}
+
+pub open spec fn confirmed_local_membership_result(
+    row: LocalMemberRow<'_>, now_ms: i64, result: Result<i64, OwnershipError>,
+) -> bool {
+    let incompatible = row is Duplicate
+        || (row matches LocalMemberRow::Exact { member, .. } && member.protocol != PROTOCOL_VERSION);
+    let live = row matches LocalMemberRow::Exact { member, .. } && member.protocol == PROTOCOL_VERSION
+        && !member.draining && now_ms < member.expires_at_ms;
+    &&& ((result is Err && result->Err_0 is IncompatibleProtocol) <==> incompatible)
+    &&& ((result is Err && result->Err_0 is Stale) <==> (!incompatible && !live))
+    &&& (result is Ok <==> live)
+    &&& (row matches LocalMemberRow::Exact { member, .. }
+        ==> (result is Ok ==> result->Ok_0 == member.expires_at_ms))
+}
+
+pub open spec fn legacy_local_membership_result(
+    row: LocalMemberRow<'_>, result: LegacyMemberReceipt,
+) -> bool {
+    &&& (result is Missing <==> row is Missing)
+    &&& (result is Duplicate <==> row is Duplicate)
+    &&& (result is Draining <==> (row matches LocalMemberRow::Exact { member, .. } && member.draining))
+    &&& (row matches LocalMemberRow::Exact { member, .. }
+        ==> (result matches LegacyMemberReceipt::Expiry(expiry) ==> expiry == member.expires_at_ms))
+}
+
+pub open spec fn drained_local_membership_result(
+    row: LocalMemberRow<'_>, now_ms: i64, result: Result<i64, OwnershipError>,
+) -> bool {
+    &&& (result is Ok <==> (row matches LocalMemberRow::Exact { member, .. }
+        && member.draining && now_ms < member.expires_at_ms))
+    &&& (result is Err ==> result->Err_0 is Stale)
+    &&& (row matches LocalMemberRow::Exact { member, .. }
+        ==> (result is Ok ==> result->Ok_0 == member.expires_at_ms))
+}
+
 }

@@ -1,4 +1,5 @@
 use cma_operation_runner::ownership::*;
+use cma_sandbox_domain::ownership::{Member, Membership, PROTOCOL_VERSION};
 
 verus! {
 
@@ -523,6 +524,82 @@ pub fn check_heartbeat_transient_generation(prior_failures: u32, generation: u64
     let witness = heartbeat_transient_generation(prior_failures, generation);
     assert(prior_failures > 0 ==> witness == Some(generation));
     assert(witness is None ==> prior_failures == 0);
+}
+
+pub fn check_local_member_row(sample: &Membership, instance_id: &str) {
+    let empty = Membership { now_ms: 0, members: Vec::new() };
+    let absent = local_member_row(&empty, "local");
+    assert(absent is Missing); // checks local_member_row_result with check_local_member_row in ownership::membership_receipt::local_member_lookup_keeps_exact_indexes_and_duplicate_witnesses
+
+    let row = local_member_row(sample, instance_id);
+    match row {
+        LocalMemberRow::Missing => {}
+        LocalMemberRow::Exact { index, member } => {
+            assert(index < sample.members@.len());
+            assert(member.instance_id@ == instance_id@);
+            assert(*member == sample.members@[index as int]);
+        }
+        LocalMemberRow::Duplicate { first, second } => {
+            assert(first < second < sample.members@.len());
+            assert(sample.members@[first as int].instance_id@ == instance_id@);
+            assert(sample.members@[second as int].instance_id@ == instance_id@);
+        }
+    }
+}
+
+pub fn check_confirmed_local_membership(row: LocalMemberRow<'_>, now_ms: i64) {
+    let absent = confirmed_local_membership(LocalMemberRow::Missing, 0);
+    assert(absent is Err && absent->Err_0 is Stale); // checks confirmed_local_membership_result with check_confirmed_local_membership in ownership::membership_receipt::confirmed_local_membership_preserves_protocol_priority_and_exact_expiry
+    let duplicate = confirmed_local_membership(LocalMemberRow::Duplicate { first: 0, second: 1 }, 0);
+    assert(duplicate is Err && duplicate->Err_0 is IncompatibleProtocol);
+    let member = Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 20,
+        draining: false, owned_agents: 0, max_owned_agents: 1,
+    };
+    let accepted = confirmed_local_membership(LocalMemberRow::Exact { index: 0, member: &member }, 19);
+    assert(accepted == Ok(20));
+    let result = confirmed_local_membership(row, now_ms);
+    if let LocalMemberRow::Exact { member, .. } = row {
+        assert(member.protocol != PROTOCOL_VERSION ==> result is Err && result->Err_0 is IncompatibleProtocol);
+        assert(result is Ok ==> member.protocol == PROTOCOL_VERSION && !member.draining);
+        assert(result is Ok ==> now_ms < member.expires_at_ms && result->Ok_0 == member.expires_at_ms);
+    }
+}
+
+pub fn check_legacy_local_membership(row: LocalMemberRow<'_>) {
+    let absent = legacy_local_membership(LocalMemberRow::Missing);
+    assert(absent is Missing); // checks legacy_local_membership_result with check_legacy_local_membership in ownership::membership_receipt::legacy_local_membership_preserves_diagnostics_and_expired_store_value
+    let duplicate = legacy_local_membership(LocalMemberRow::Duplicate { first: 0, second: 1 });
+    assert(duplicate is Duplicate);
+    let member = Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: -30,
+        draining: false, owned_agents: 0, max_owned_agents: 1,
+    };
+    let accepted = legacy_local_membership(LocalMemberRow::Exact { index: 0, member: &member });
+    assert(accepted == LegacyMemberReceipt::Expiry(-30));
+    let result = legacy_local_membership(row);
+    if let LocalMemberRow::Exact { member, .. } = row {
+        assert(result is Draining <==> member.draining);
+        assert(result matches LegacyMemberReceipt::Expiry(expiry) ==> expiry == member.expires_at_ms);
+    }
+}
+
+pub fn check_drained_local_membership(row: LocalMemberRow<'_>, now_ms: i64) {
+    let absent = drained_local_membership(LocalMemberRow::Missing, 0);
+    assert(absent is Err && absent->Err_0 is Stale); // checks drained_local_membership_result with check_drained_local_membership in ownership::membership_receipt::drained_local_membership_needs_a_single_live_draining_row
+    let duplicate = drained_local_membership(LocalMemberRow::Duplicate { first: 0, second: 1 }, 0);
+    assert(duplicate is Err && duplicate->Err_0 is Stale);
+    let member = Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 20,
+        draining: true, owned_agents: 0, max_owned_agents: 1,
+    };
+    let accepted = drained_local_membership(LocalMemberRow::Exact { index: 0, member: &member }, 19);
+    assert(accepted == Ok(20));
+    let result = drained_local_membership(row, now_ms);
+    if let LocalMemberRow::Exact { member, .. } = row {
+        assert(result is Ok <==> member.draining && now_ms < member.expires_at_ms);
+        assert(result is Ok ==> result->Ok_0 == member.expires_at_ms);
+    }
 }
 
 }

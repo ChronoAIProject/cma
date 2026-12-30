@@ -1,5 +1,8 @@
 use super::super::{HeartbeatError, Membership};
 use super::*;
+use cma_operation_runner::ownership::{
+    legacy_local_membership, local_member_row, LegacyMemberReceipt,
+};
 use std::sync::OnceLock;
 
 type BoundedHeartbeat =
@@ -168,6 +171,7 @@ impl OwnershipCoordinator {
         result
     }
 
+    // formal: blocked — Preserve heartbeat timer, diagnostics, membership publication, and clock effects. | duplicate_process_members_keep_the_legacy_heartbeat_diagnostic
     fn accept_legacy_heartbeat(
         &self,
         established_deadline: Instant,
@@ -196,24 +200,24 @@ impl OwnershipCoordinator {
         membership
             .require_compatible()
             .map_err(|error| self.maintenance_error("member_protocol", None, error))?;
-        let mut rows = membership
-            .members
-            .iter()
-            .filter(|member| member.instance_id == self.instance_id);
-        let member = rows
-            .next()
-            .ok_or_else(|| self.maintenance_error("member_lookup", None, OwnershipError::Stale))?;
-        if rows.next().is_some() {
-            return Err(self.maintenance_error(
-                "member_lookup",
-                None,
-                OwnershipError::Invalid("duplicate local member incarnation".into()),
-            ));
-        }
-        if member.draining {
-            return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
-        }
-        let member_deadline = deadline(sample_started, membership.now_ms, member.expires_at_ms)
+        let row = local_member_row(&membership, &self.instance_id);
+        let expires_at_ms = match legacy_local_membership(row) {
+            LegacyMemberReceipt::Missing => {
+                return Err(self.maintenance_error("member_lookup", None, OwnershipError::Stale));
+            }
+            LegacyMemberReceipt::Duplicate => {
+                return Err(self.maintenance_error(
+                    "member_lookup",
+                    None,
+                    OwnershipError::Invalid("duplicate local member incarnation".into()),
+                ));
+            }
+            LegacyMemberReceipt::Draining => {
+                return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
+            }
+            LegacyMemberReceipt::Expiry(expires_at_ms) => expires_at_ms,
+        };
+        let member_deadline = deadline(sample_started, membership.now_ms, expires_at_ms)
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         let stopped = {
             let mut current = self.member_deadline.lock().unwrap();

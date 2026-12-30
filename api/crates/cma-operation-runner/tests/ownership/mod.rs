@@ -903,3 +903,5 @@ fn heartbeat_transient_witness_needs_a_failure() {
     assert_eq!(heartbeat_transient_generation(1, u64::MAX), Some(u64::MAX));
     assert_eq!(heartbeat_transient_generation(u32::MAX, 7), Some(7));
 }
+
+mod membership_receipt;

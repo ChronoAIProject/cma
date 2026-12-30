@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1048,1 +1048,1 @@
+-        return Err(OwnershipError::Stale);
++        return Ok(now_ms);

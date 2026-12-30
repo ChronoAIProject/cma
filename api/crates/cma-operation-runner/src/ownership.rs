@@ -1,5 +1,7 @@
 //! Admission and renewal decisions for an exact Agent owner.
 
+use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -953,5 +955,106 @@ pub fn heartbeat_transient_generation(prior_failures: u32, generation: u64) -> O
         None
     } else {
         Some(generation)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalMemberRow<'a> {
+    Missing,
+    Exact { index: usize, member: &'a Member },
+    Duplicate { first: usize, second: usize },
+}
+
+// Rule — A local receipt refers to exactly one row bearing the requested member identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_member_row_result(sample, instance_id, result)))]
+pub fn local_member_row<'a>(sample: &'a Membership, instance_id: &str) -> LocalMemberRow<'a> {
+    let mut first = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= sample.members@.len(),
+            local_match_prefix(sample, instance_id, index as int, first),
+        decreases sample.members@.len() - index,
+    ))]
+    while index < sample.members.len() {
+        if sample.members[index].instance_id.as_str() == instance_id {
+            if let Some(previous) = first {
+                return LocalMemberRow::Duplicate {
+                    first: previous,
+                    second: index,
+                };
+            }
+            first = Some(index);
+        }
+        index += 1;
+    }
+    match first {
+        None => LocalMemberRow::Missing,
+        Some(index) => LocalMemberRow::Exact {
+            index,
+            member: &sample.members[index],
+        },
+    }
+}
+
+// Rule — A confirmed local renewal needs one live, non-draining row on the current protocol. Duplicate or incompatible local evidence takes precedence over expiry or drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_local_membership_result(row, now_ms, result)))]
+pub fn confirmed_local_membership(
+    row: LocalMemberRow<'_>,
+    now_ms: i64,
+) -> Result<i64, OwnershipError> {
+    let member = match row {
+        LocalMemberRow::Missing => return Err(OwnershipError::Stale),
+        LocalMemberRow::Duplicate { .. } => return Err(OwnershipError::IncompatibleProtocol),
+        LocalMemberRow::Exact { member, .. } => member,
+    };
+    if member.protocol != PROTOCOL_VERSION {
+        return Err(OwnershipError::IncompatibleProtocol);
+    }
+    if member.draining || !member.is_live(now_ms) {
+        return Err(OwnershipError::Stale);
+    }
+    Ok(member.expires_at_ms)
+}
+
+/// Local receipt before the legacy caller applies the observed store deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyMemberReceipt {
+    Missing,
+    Duplicate,
+    Draining,
+    Expiry(i64),
+}
+
+// Rule — Legacy membership renewal reports absence and ambiguity separately. A sole row that is not draining supplies the original store expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_local_membership_result(row, result)))]
+pub fn legacy_local_membership(row: LocalMemberRow<'_>) -> LegacyMemberReceipt {
+    match row {
+        LocalMemberRow::Missing => LegacyMemberReceipt::Missing,
+        LocalMemberRow::Duplicate { .. } => LegacyMemberReceipt::Duplicate,
+        LocalMemberRow::Exact { member, .. } => {
+            if member.draining {
+                LegacyMemberReceipt::Draining
+            } else {
+                LegacyMemberReceipt::Expiry(member.expires_at_ms)
+            }
+        }
+    }
+}
+
+// Rule — A durable drain receipt must contain exactly one live local row with its draining flag set.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drained_local_membership_result(row, now_ms, result)))]
+pub fn drained_local_membership(
+    row: LocalMemberRow<'_>,
+    now_ms: i64,
+) -> Result<i64, OwnershipError> {
+    let LocalMemberRow::Exact { member, .. } = row else {
+        return Err(OwnershipError::Stale);
+    };
+    if member.is_live(now_ms) && member.draining {
+        Ok(member.expires_at_ms)
+    } else {
+        Err(OwnershipError::Stale)
     }
 }
