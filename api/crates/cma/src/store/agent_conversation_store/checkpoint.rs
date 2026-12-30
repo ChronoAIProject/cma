@@ -17,6 +17,9 @@ use crate::telemetry::agent_output::terminal::{
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
+pub(in crate::store) use super::checkpoint_entry::Authority;
+pub(super) use super::checkpoint_entry::{load, load_snapshot};
+
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
     carry_fields, read, reopened_stream, set_field, Publication, FIELD,
 };
@@ -36,34 +39,6 @@ pub(in crate::store) fn finish_published_text(
     )
 }
 
-pub(super) async fn load(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    Ok(load_snapshot(store, id)
-        .await?
-        .and_then(|snapshot| snapshot.checkpoint))
-}
-
-pub(super) async fn load_snapshot(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-    store
-        .agents
-        .find_one(doc! { "_id": id.as_str() })
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        .as_ref()
-        .map(|row| {
-            Ok(layer2_core::sandbox::store::AgentMessageSnapshot {
-                agent: read_agent(row)?,
-                checkpoint: read(row)?,
-            })
-        })
-        .transpose()
-}
-
 pub(super) async fn carry(
     store: &MongoSandboxStore,
     row: &Document,
@@ -76,14 +51,6 @@ pub(super) async fn carry(
         write(store, next, carried.as_ref(), session).await?;
     }
     Ok(())
-}
-
-pub(in crate::store) enum Authority {
-    Live,
-    StaleTurn,
-    TurnPolicy,
-    Reopen(Box<layer2_core::sandbox::store::AgentReopenGuard>),
-    Capacity(Box<layer2_core::sandbox::store::AgentConversationCapacitySettlement>),
 }
 
 // Allocate the transaction future before the caller starts polling it. Boxing
