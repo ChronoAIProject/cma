@@ -147,8 +147,6 @@ mod tests {
         WorkspaceSource,
     };
 
-    use super::*;
-
     fn sha() -> String {
         "a".repeat(64)
     }

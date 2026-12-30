@@ -20,7 +20,7 @@ use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_output_index::{AgentOutputTool, AgentTurnOutputIndex};
 use layer2_core::sandbox::BoundedAgentLogFold;
 use mongodb::{
-    bson::{self, doc, DateTime, Document},
+    bson::{self, doc, DateTime},
     ClientSession,
 };
 use projection::{output, EvidenceRecord};
