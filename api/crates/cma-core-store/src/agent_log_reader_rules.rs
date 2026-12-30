@@ -573,3 +573,22 @@ pub fn active_proof_state(
 pub fn active_proof_write_confirmed(matched: u64, inserted: bool) -> bool {
     matched == 1 || inserted
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedActiveProof {
+    Publish,
+    Retain,
+    Conflict,
+}
+
+/// A validated certificate already present for this head must match the
+/// scanned leaves. Only an absent certificate needs a write.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures prepared_active_proof_disposition(existing_matches, r)))]
+pub fn prepared_active_proof(existing_matches: Option<bool>) -> PreparedActiveProof {
+    match existing_matches {
+        None => PreparedActiveProof::Publish,
+        Some(true) => PreparedActiveProof::Retain,
+        Some(false) => PreparedActiveProof::Conflict,
+    }
+}

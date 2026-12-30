@@ -439,4 +439,12 @@ pub fn check_active_proof_acknowledgement(matched: u64, inserted: bool) {
     assert((accepted <==> matched == 1 || inserted) && replaced && created && !missing && !multiple); // checks active_proof_acknowledgement with agent_log_reader_rules_client::check_active_proof_acknowledgement in agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
 }
 
+pub fn check_prepared_active_proof_disposition(evidence: Option<bool>) {
+    let action = prepared_active_proof(evidence);
+    let absent = prepared_active_proof(None);
+    let matching = prepared_active_proof(Some(true));
+    let mismatch = prepared_active_proof(Some(false));
+    assert(((action is Retain) ==> evidence == Some(true)) && absent is Publish && matching is Retain && mismatch is Conflict); // checks prepared_active_proof_disposition with agent_log_reader_rules_client::check_prepared_active_proof_disposition in agent_log_strand_c::prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence
+}
+
 }

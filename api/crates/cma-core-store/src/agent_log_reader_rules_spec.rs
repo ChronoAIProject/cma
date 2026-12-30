@@ -278,4 +278,11 @@ pub open spec fn active_proof_acknowledgement(matched: u64, inserted: bool, resu
     result == (inserted || matched == 1)
 }
 
+pub open spec fn prepared_active_proof_disposition(existing_matches: Option<bool>,
+    result: PreparedActiveProof) -> bool {
+    &&& (result is Publish) == (existing_matches is None)
+    &&& (result is Conflict) == (existing_matches == Some(false))
+    &&& (result is Retain) == (existing_matches == Some(true))
+}
+
 }

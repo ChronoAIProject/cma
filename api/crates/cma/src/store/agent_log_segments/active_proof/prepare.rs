@@ -7,7 +7,8 @@ use crate::store::{
 };
 use cma_core_store::{
     agent_log_reader_rules::{
-        active_tail_complete, charge_segment_row, creation_lineage, source_row, SourceRow,
+        active_tail_complete, charge_segment_row, creation_lineage, prepared_active_proof,
+        source_row, PreparedActiveProof, SourceRow,
     },
     agent_log_storage::{
         fence_prepared_active_head, prepared_active_agent_write, segment_source_rows,
@@ -71,13 +72,11 @@ async fn prepare_transaction(
     let existing = read_database(database, &head, agent.revision, session, false).await?;
     let leaves = scan(database, &agent, &head, session).await?;
     let proof = ActiveProof::new(&head, agent.revision, leaves)?;
-    if let Some(existing) = existing {
-        if existing != proof.leaves {
-            return Err(corrupt().into());
-        }
-        return Ok(proof);
+    match prepared_active_proof(existing.map(|leaves| leaves == proof.leaves)) {
+        PreparedActiveProof::Publish => publish_prepared(database, &agent, &proof, session).await?,
+        PreparedActiveProof::Retain => {}
+        PreparedActiveProof::Conflict => return Err(corrupt().into()),
     }
-    publish_prepared(database, &agent, &proof, session).await?;
     Ok(proof)
 }
 

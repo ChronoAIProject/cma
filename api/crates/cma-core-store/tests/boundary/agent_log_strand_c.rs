@@ -660,3 +660,33 @@ fn active_proof_fences_the_exact_incarnation_and_strictly_older_revisions() {
     assert!(!active_proof_write_confirmed(0, false));
     assert!(!active_proof_write_confirmed(2, false));
 }
+
+#[test]
+fn prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence() {
+    use cma_core_store::{
+        agent_log_reader_rules::{prepared_active_proof, PreparedActiveProof},
+        agent_log_storage::prepared_active_agent_write,
+    };
+
+    assert_eq!(
+        prepared_active_agent_write("agt", 12, "original", 7),
+        (
+            doc! {
+                "_id": "agt",
+                "revision": 12_i64,
+                "agent_log_incarnation": "original",
+                "agent_log_head_revision": 7_i64,
+            },
+            doc! { "$set": { "agent_log_head_revision": 7_i64 } },
+        ),
+    );
+    assert_eq!(prepared_active_proof(None), PreparedActiveProof::Publish);
+    assert_eq!(
+        prepared_active_proof(Some(true)),
+        PreparedActiveProof::Retain
+    );
+    assert_eq!(
+        prepared_active_proof(Some(false)),
+        PreparedActiveProof::Conflict
+    );
+}
