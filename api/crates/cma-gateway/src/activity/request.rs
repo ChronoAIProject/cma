@@ -52,6 +52,12 @@ impl PendingRequestActivity {
         self.matched_route.as_deref()
     }
 
+    /// Return the sampling setting captured before the request was dispatched.
+    // formal: no decision — Return the captured sampling flag.
+    pub fn sampling_enabled(&self) -> bool {
+        self.sampling
+    }
+
     // Proof open — Prove the default route, detail plan and persistence selection around ActivityRecord, the queue and async ActivityService.
     pub async fn record(
         self,

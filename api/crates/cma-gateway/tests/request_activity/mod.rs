@@ -113,6 +113,7 @@ async fn request_activity_writes_the_captured_record_to_only_one_destination() {
         Some(actor.clone()),
         false,
     );
+    assert!(!pending.sampling_enabled());
     tokio::time::advance(Duration::from_millis(175)).await;
     pending
         .record(
@@ -143,17 +144,19 @@ async fn request_activity_writes_the_captured_record_to_only_one_destination() {
         assert_eq!(row.detail.get(DetailKey::HttpStatus), Some("403"));
         assert_eq!(row.detail.get(DetailKey::DurationMs), Some("175"));
     }
-    for method in [Method::OPTIONS, Method::GET] {
-        PendingRequestActivity::new(
+    for (method, sampling) in [(Method::OPTIONS, true), (Method::GET, false)] {
+        let pending = PendingRequestActivity::new(
             method,
             None,
             Instant::now(),
             "2025-01-02T03:04:06Z".into(),
             None,
-            false,
-        )
-        .record(StatusCode::OK, CONTROL_RECEIPT, &service, None)
-        .await;
+            sampling,
+        );
+        assert_eq!(pending.sampling_enabled(), sampling);
+        pending
+            .record(StatusCode::OK, CONTROL_RECEIPT, &service, None)
+            .await;
     }
     let rows = durable.0.lock().unwrap();
     assert_eq!(rows.len(), 2);

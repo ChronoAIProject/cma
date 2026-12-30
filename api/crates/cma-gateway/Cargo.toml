@@ -165,6 +165,7 @@ items = [
     "activity::request::PendingRequestActivity::new",
     "activity::request::PendingRequestActivity::method",
     "activity::request::PendingRequestActivity::matched_route",
+    "activity::request::PendingRequestActivity::sampling_enabled",
     "activity::request::PendingRequestActivity::record",
 ]
 
