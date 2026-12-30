@@ -151,5 +151,5 @@ fn lookup_let_first(
 }
 
 #[cfg(test)]
-#[path = "snapshot_stages_tests.rs"]
+#[path = "../../cma/src/store/agent_commands/reserve/snapshot_stages_tests.rs"]
 mod tests;
