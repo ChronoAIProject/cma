@@ -329,3 +329,38 @@ fn reset_state_reader_preserves_legacy_defaults_and_exact_corruption() {
     row.remove("conversation_resets_v1");
     assert_eq!(read_reset_state(&binding, &row), Err(mismatch));
 }
+
+#[tokio::test]
+async fn binding_conversation_reads_refuse_invalid_limits_before_generation() {
+    use cma_gateway::binding_store::{conversation_for_agent, conversation_page};
+    use mongodb::Client;
+
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let collection = client
+        .database("binding_fixture")
+        .collection("conversations");
+    for limit in [0, 201] {
+        assert!(matches!(
+            conversation_page(&collection, "binding-fixture", u64::MAX, None, limit).await,
+            Err(SandboxStoreError::InvalidTransaction(
+                "binding page limit must be between 1 and 200"
+            ))
+        ));
+    }
+    for limit in [1, 200] {
+        assert!(matches!(
+            conversation_page(&collection, "binding-fixture", u64::MAX, None, limit).await,
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
+        ));
+    }
+    assert!(matches!(
+        conversation_for_agent(
+            &collection,
+            false,
+            "binding-fixture",
+            u64::MAX,
+            &AgentId::new("agent-fixture"),
+        ).await,
+        Err(SandboxStoreError::Unavailable(reason)) if reason == "binding uniqueness is unverified; prepare schema and restart"
+    ));
+}
