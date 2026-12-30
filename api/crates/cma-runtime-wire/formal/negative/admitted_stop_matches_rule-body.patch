@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -183,3 +183,3 @@
+ {
+-    seal_use_allowed(seal, expected, SealMatching::AdmittedStop(key))
++    seal_use_allowed(seal, expected, SealMatching::AdmittedStop(""))
+         && matches_target(seal, expected, parse, hash)

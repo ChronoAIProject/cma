@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -77,3 +77,3 @@
+ ) -> bool {
+-    result == stale_seal_evidence(seal, expected, prompt, parsed)
++    result ==> stale_seal_evidence(seal, expected, prompt, parsed)
+ }
