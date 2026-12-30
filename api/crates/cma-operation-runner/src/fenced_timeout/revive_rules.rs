@@ -1,6 +1,6 @@
 //! Qualify the retained runtime during Revive and its rollback.
 
-use super::{Confirmed, OperationResource};
+use super::{pause_rules::pause_publication_needs_current_custody, Confirmed, OperationResource};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::SandboxStatus,
@@ -171,8 +171,24 @@ pub fn revive_inspection_matches(
         && inspected.running
 }
 
-// Rule — Publishing a completed Revive requires current custody at the write.
-#[cfg_attr(verus_keep_ghost, verus_spec(required => ensures revive_publication_needs_current_custody_result(before, after, required)))]
-pub fn revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) -> bool {
-    matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Active))
+/// The forward lifecycle transition to publish under current custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ForwardPublication {
+    Pause,
+    Revive,
+}
+
+// Rule — Only Pause and Revive forward completions require the terminal write-time custody check.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures forward_publication_result(before, after, plan)))]
+pub fn forward_publication(
+    before: SandboxStatus,
+    after: SandboxStatus,
+) -> Option<ForwardPublication> {
+    if pause_publication_needs_current_custody(before, after) {
+        Some(ForwardPublication::Pause)
+    } else if matches!((before, after), (SandboxStatus::Reviving, SandboxStatus::Active)) {
+        Some(ForwardPublication::Revive)
+    } else {
+        None
+    }
 }

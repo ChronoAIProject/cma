@@ -6,11 +6,8 @@ use crate::sandbox::store::{
 use crate::sandbox::{lifecycle::MajorOpKind, AgentStatus};
 use cma_operation_runner::{
     fenced_timeout::{
-        pause_rules::{
-            pause_publication_needs_current_custody, pause_restore_plan, ParkedAgent,
-            ParkedAgentRecord, PauseRestoreStep,
-        },
-        revive_rules::revive_publication_needs_current_custody,
+        pause_rules::{pause_restore_plan, ParkedAgent, ParkedAgentRecord, PauseRestoreStep},
+        revive_rules::{forward_publication, ForwardPublication},
         Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     },
     receiver::receiver_operation_expiry,
@@ -315,20 +312,7 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
-        let pause_completed =
-            pause_publication_needs_current_custody(current.status, mutation.sandbox.status);
-        let revive_completed =
-            revive_publication_needs_current_custody(current.status, mutation.sandbox.status);
-        let terminal_lease = if pause_completed || revive_completed {
-            Some(
-                current
-                    .in_flight_operation()
-                    .ok_or(SandboxStoreError::Conflict)?
-                    .observe(),
-            )
-        } else {
-            None
-        };
+        let publication = forward_publication(current.status, mutation.sandbox.status);
         let mut parking = (current.status == SandboxStatus::Active
             && mutation.sandbox.status == SandboxStatus::Pausing)
             .then(Vec::new);
@@ -370,14 +354,17 @@ impl InMemorySandboxStore {
             agents.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             super::transactions::pause_parking::record_admission(&mut candidate, &id, agents)?;
         }
-        if pause_completed {
-            candidate.pause_parking.remove(&id);
-            candidate.pause_authority.remove(&id);
-        }
-        if let Some(lease) = terminal_lease {
+        if let Some(publication) = publication {
+            if let ForwardPublication::Pause = publication {
+                candidate.pause_parking.remove(&id);
+                candidate.pause_authority.remove(&id);
+            }
+            let lease = current
+                .in_flight_operation()
+                .ok_or(SandboxStoreError::Conflict)?;
             // The event time can predate publication. Sample custody while
             // the mutex still protects the candidate swap.
-            if !lifecycle_lease_is_current(lease)? {
+            if !lifecycle_lease_is_current(lease.observe())? {
                 return Err(SandboxStoreError::Conflict);
             }
         }
