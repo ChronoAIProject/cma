@@ -928,4 +928,13 @@ pub fn check_publication_successor_position(ordinal: i64,last: i64) {
     assert((result matches Some((next,first)) ==> next as int == ordinal as int + 1 && first as int == last as int + 1) && next == Some((4,26)) && overflow is None && exhausted is None); // checks publication_successor_position with agent_log_reader_rules_client::check_publication_successor_position in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
 }
 
+pub fn check_publication_source_permission(source: SourceFormat, permission: RolloverPermission, ordinal: i64) {
+    let result = rollover_source_matches(source, permission, ordinal);
+    let legacy = rollover_source_matches(SourceFormat::Legacy, RolloverPermission::LegacyRecovery, 0);
+    let segmented = rollover_source_matches(SourceFormat::Segmented, RolloverPermission::SegmentedRecovery, 4);
+    let wrong = rollover_source_matches(SourceFormat::Legacy, RolloverPermission::SegmentedRecovery, 0);
+    let late = rollover_source_matches(SourceFormat::Legacy, RolloverPermission::Normal, 1);
+    assert((result && source is Legacy ==> ordinal == 0 && !(permission is SegmentedRecovery)) && legacy && segmented && !wrong && !late); // checks publication_source_permission with agent_log_reader_rules_client::check_publication_source_permission in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+}
+
 }

@@ -590,4 +590,11 @@ pub open spec fn publication_successor_position(ordinal: i64, last: i64,
         && first as int == last as int + 1)
 }
 
+pub open spec fn publication_source_permission(source: SourceFormat, permission: RolloverPermission,
+    ordinal: i64, result: bool) -> bool {
+    result == (((source is Legacy) ==> ordinal == 0)
+        && ((permission is LegacyRecovery) ==> source is Legacy)
+        && ((permission is SegmentedRecovery) ==> source is Segmented))
+}
+
 }

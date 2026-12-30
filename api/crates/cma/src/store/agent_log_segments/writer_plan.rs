@@ -16,8 +16,8 @@ const STOP_BYTES: i64 = NORMAL_BYTES + crate::store::agent_log_integrity::STOP_R
 const DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
 use cma_core_store::agent_log_storage::publication_plan::{
-    advance_head, advance_sealed_head, choose_rollover, fits_capacity, RolloverDecision,
-    RolloverFacts,
+    advance_head, advance_sealed_head, choose_rollover, fits_capacity, rollover_source_matches,
+    RolloverDecision, RolloverFacts,
 };
 pub(super) use cma_core_store::agent_log_storage::publication_plan::{
     RolloverPermission, SourceFormat,
@@ -113,10 +113,7 @@ pub(super) fn plan(
         || operation_key.len() > 512
         || leaves.subtype != mongodb::bson::spec::BinarySubtype::Generic
         || i64::try_from(leaves.bytes.len()).ok() != current.active_count.checked_mul(32)
-        || (source == SourceFormat::Legacy && current.active_ordinal != 0)
-        || (permission == RolloverPermission::LegacyRecovery && source != SourceFormat::Legacy)
-        || (permission == RolloverPermission::SegmentedRecovery
-            && source != SourceFormat::Segmented)
+        || !rollover_source_matches(source, permission, current.active_ordinal)
     {
         return Err(corrupt());
     }

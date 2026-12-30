@@ -3,8 +3,8 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub use crate::agent_log_reader_rules::{
-    choose_rollover, fits_capacity, RolloverDecision, RolloverFacts, RolloverPermission,
-    SourceFormat,
+    choose_rollover, fits_capacity, rollover_source_matches, RolloverDecision, RolloverFacts,
+    RolloverPermission, SourceFormat,
 };
 use crate::{
     agent_log_reader_rules::{

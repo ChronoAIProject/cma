@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -594,3 +594,3 @@
+     ordinal: i64, result: bool) -> bool {
+-    result == (((source is Legacy) ==> ordinal == 0)
++    result ==> (((source is Legacy) ==> ordinal == 0)
+         && ((permission is LegacyRecovery) ==> source is Legacy)

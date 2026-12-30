@@ -1426,8 +1426,8 @@ fn publication_readback_requires_exact_receipt_and_covering_head() {
 fn publication_planning_respects_rollover_order_and_checked_positions() {
     use cma_core_store::agent_log_reader_rules::{
         advance_publication_position, choose_rollover, fits_capacity, publication_seal_successor,
-        PublicationHeadValues, PublicationPositionDecision, RolloverDecision, RolloverFacts,
-        RolloverPermission, SourceFormat,
+        rollover_source_matches, PublicationHeadValues, PublicationPositionDecision,
+        RolloverDecision, RolloverFacts, RolloverPermission, SourceFormat,
     };
 
     let mut facts = RolloverFacts {
@@ -1462,6 +1462,32 @@ fn publication_planning_respects_rollover_order_and_checked_positions() {
     assert_eq!(check(&facts), RolloverDecision::Seal);
     facts.active_fits = true;
     assert_eq!(check(&facts), RolloverDecision::Keep);
+
+    assert!(rollover_source_matches(
+        SourceFormat::Legacy,
+        RolloverPermission::LegacyRecovery,
+        0
+    ));
+    assert!(rollover_source_matches(
+        SourceFormat::Segmented,
+        RolloverPermission::SegmentedRecovery,
+        4
+    ));
+    assert!(!rollover_source_matches(
+        SourceFormat::Legacy,
+        RolloverPermission::SegmentedRecovery,
+        0
+    ));
+    assert!(!rollover_source_matches(
+        SourceFormat::Legacy,
+        RolloverPermission::Normal,
+        1
+    ));
+    assert!(!rollover_source_matches(
+        SourceFormat::Segmented,
+        RolloverPermission::LegacyRecovery,
+        0
+    ));
 
     assert!(fits_capacity((9, 90), (1, 10), (10, 100)));
     assert!(!fits_capacity((9, 90), (2, 10), (10, 100)));

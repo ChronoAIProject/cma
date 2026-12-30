@@ -1358,3 +1358,16 @@ pub fn fits_capacity(current: (i64, i64), batch: (i64, i64), limits: (i64, i64))
     };
     count <= limits.0 && bytes <= limits.1
 }
+
+/// Legacy activation begins at ordinal zero and cannot use segmented recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_source_permission(source, permission, ordinal, r)))]
+pub fn rollover_source_matches(
+    source: SourceFormat,
+    permission: RolloverPermission,
+    ordinal: i64,
+) -> bool {
+    match source {
+        SourceFormat::Legacy => ordinal == 0 && permission != RolloverPermission::SegmentedRecovery,
+        SourceFormat::Segmented => permission != RolloverPermission::LegacyRecovery,
+    }
+}
