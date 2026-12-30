@@ -4,7 +4,9 @@ use cma_documents::agent_artifact_records::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::{AgentArtifactMetadata, ArtifactPageRequest};
+use super::{
+    artifact_ancestry::complete_artifact_ancestry, AgentArtifactMetadata, ArtifactPageRequest,
+};
 use crate::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceAuthorizationAudit,
     ResourceCapability, ResourceOwner, ResourceTarget,
@@ -34,18 +36,12 @@ impl ArtifactBinding {
         snapshot: &ResourceAccessSnapshot,
     ) -> Result<Self, ResourceAccessStoreError> {
         let lineage = &snapshot.lineage;
-        let agent = lineage
-            .agent
-            .as_ref()
-            .ok_or(ResourceAccessStoreError::Corrupt)?;
-        let workspace = lineage
-            .workspace
-            .as_ref()
-            .ok_or(ResourceAccessStoreError::Corrupt)?;
-        let worktree = lineage
-            .worktree
-            .as_ref()
-            .ok_or(ResourceAccessStoreError::Corrupt)?;
+        let (agent, workspace, worktree) = complete_artifact_ancestry(
+            lineage.agent.as_ref(),
+            lineage.workspace.as_ref(),
+            lineage.worktree.as_ref(),
+        )
+        .ok_or(ResourceAccessStoreError::Corrupt)?;
         let target = ResourceTarget::Agent {
             agent_id: agent.id.clone(),
         };
