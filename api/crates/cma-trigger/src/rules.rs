@@ -5,6 +5,8 @@ use cma_sandbox_domain::first_message_shape::{
     FirstMessageRecordView,
 };
 
+use cma_sandbox_domain::status::AgentStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -354,6 +356,35 @@ pub fn resolve_agent_action(
             AgentResolution::Reused => ResolveAgentAction::ReadReused,
             AgentResolution::Created => ResolveAgentAction::Refuse,
         },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentWaitAction {
+    Defer,
+    RecordReady,
+    FailTerminal,
+}
+
+// Rule — A stopped or deleted Agent can record readiness only if it previously became ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_agent_wait_result(status, ready_at, result)))]
+pub fn worker_agent_wait_action(status: AgentStatus, ready_at: Option<&str>) -> AgentWaitAction {
+    use AgentStatus::*;
+    match status {
+        Starting | Paused | Stopping | Restarting | Deleting => AgentWaitAction::Defer,
+        Ready | Working | WaitingApproval => AgentWaitAction::RecordReady,
+        Stopped | Deleted if ready_at.is_some() => AgentWaitAction::RecordReady,
+        Stopped | Deleted | Failed => AgentWaitAction::FailTerminal,
+    }
+}
+
+// Rule — An admitted Agent is newly created only if it carries this Launch's exact trigger origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(reused => ensures worker_agent_effect_reused_result(origin_launch, launch, reused)))]
+pub fn worker_agent_effect_reused(origin_launch: Option<&str>, launch: &str) -> bool {
+    match origin_launch {
+        Some(origin_launch) => origin_launch != launch,
+        None => true,
     }
 }
 

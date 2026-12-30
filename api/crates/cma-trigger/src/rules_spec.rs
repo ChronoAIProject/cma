@@ -1200,4 +1200,24 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_wait_result(
+    status: AgentStatus, ready_at: Option<&str>, result: AgentWaitAction,
+) -> bool {
+    if status is Ready || status is Working || status is WaitingApproval {
+        result is RecordReady
+    } else if status is Stopped || status is Deleted {
+        (result is RecordReady && ready_at is Some) || (result is FailTerminal && ready_at is None)
+    } else if status is Failed {
+        result is FailTerminal
+    } else {
+        result is Defer
+    }
+}
+
+pub open spec fn worker_agent_effect_reused_result(
+    origin_launch: Option<&str>, launch: &str, reused: bool,
+) -> bool {
+    !reused <==> (origin_launch is Some && origin_launch->0@ == launch@)
+}
+
 }

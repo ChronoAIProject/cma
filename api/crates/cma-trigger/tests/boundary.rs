@@ -2723,3 +2723,40 @@ fn guild_turn_settlement_pins_refusal_and_retry() {
         }
     );
 }
+
+#[test]
+fn worker_agent_wait_preserves_readiness_and_terminal_order() {
+    use cma_sandbox_domain::status::AgentStatus::*;
+    use AgentWaitAction::*;
+
+    for (status, before_ready, after_ready) in [
+        (Starting, Defer, Defer),
+        (Ready, RecordReady, RecordReady),
+        (Working, RecordReady, RecordReady),
+        (WaitingApproval, RecordReady, RecordReady),
+        (Paused, Defer, Defer),
+        (Stopping, Defer, Defer),
+        (Stopped, FailTerminal, RecordReady),
+        (Restarting, Defer, Defer),
+        (Deleting, Defer, Defer),
+        (Deleted, FailTerminal, RecordReady),
+        (Failed, FailTerminal, FailTerminal),
+    ] {
+        assert_eq!(worker_agent_wait_action(status, None), before_ready);
+        assert_eq!(
+            worker_agent_wait_action(status, Some("2026-09-05T00:00:00Z")),
+            after_ready
+        );
+    }
+}
+
+#[test]
+fn worker_agent_effect_requires_the_exact_origin_launch() {
+    assert!(!worker_agent_effect_reused(Some("lch_here"), "lch_here"));
+    assert!(worker_agent_effect_reused(
+        Some("lch_here-more"),
+        "lch_here"
+    ));
+    assert!(worker_agent_effect_reused(Some("lch_other"), "lch_here"));
+    assert!(worker_agent_effect_reused(None, "lch_here"));
+}

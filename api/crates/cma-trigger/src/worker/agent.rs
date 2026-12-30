@@ -9,10 +9,11 @@ use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, Resolve
 
 use crate::rules::{
     agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
-    launch_resource_identity_matches, resolve_agent_action, worker_agent_origin,
-    worker_first_message, worker_message_binding_matches, worker_ready_agent_origin,
-    AgentCreationKind, AgentResolution, FirstMessageCommandEvidence, FirstMessageObservation,
-    LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
+    launch_resource_identity_matches, resolve_agent_action, worker_agent_effect_reused,
+    worker_agent_origin, worker_agent_wait_action, worker_first_message,
+    worker_message_binding_matches, worker_ready_agent_origin, AgentCreationKind, AgentResolution,
+    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
+    LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -71,19 +72,12 @@ impl LaunchWorker {
         let Some(agent) = self.read_agent(&launch, &id, reused, context, now).await? else {
             return Ok(());
         };
-        match agent.status {
-            AgentStatus::Starting
-            | AgentStatus::Paused
-            | AgentStatus::Stopping
-            | AgentStatus::Restarting
-            | AgentStatus::Deleting => self.defer(launch, now).await,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
+        match worker_agent_wait_action(agent.status, agent.ready_at.as_deref()) {
+            AgentWaitAction::Defer => self.defer(launch, now).await,
+            AgentWaitAction::RecordReady => {
                 self.record_agent_ready(launch, &agent, context, now).await
             }
-            AgentStatus::Stopped | AgentStatus::Deleted if agent.ready_at.is_some() => {
-                self.record_agent_ready(launch, &agent, context, now).await
-            }
-            AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed => {
+            AgentWaitAction::FailTerminal => {
                 self.settle_resource_failure(launch, agent_terminal(), now)
                     .await
             }
@@ -157,7 +151,13 @@ impl LaunchWorker {
         };
         let reused = match self.resources.agent(&agent_id).await {
             Ok(Some(agent)) => {
-                !matches!(&agent.origin, AgentOrigin::Trigger { launch_id, .. } if launch_id == launch.id.as_str())
+                let origin_launch = match &agent.origin {
+                    AgentOrigin::Trigger { launch_id, .. } => Some(launch_id.as_str()),
+                    AgentOrigin::Manual
+                    | AgentOrigin::Lifecycle { .. }
+                    | AgentOrigin::WorkspaceProfile { .. } => None,
+                };
+                worker_agent_effect_reused(origin_launch, launch.id.as_str())
             }
             Ok(None) => {
                 return self

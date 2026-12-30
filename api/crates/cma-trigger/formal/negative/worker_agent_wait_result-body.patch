@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -376,3 +376,3 @@
+         Ready | Working | WaitingApproval => AgentWaitAction::RecordReady,
+-        Stopped | Deleted if ready_at.is_some() => AgentWaitAction::RecordReady,
++        Stopped | Deleted => AgentWaitAction::RecordReady,
+         Stopped | Deleted | Failed => AgentWaitAction::FailTerminal,

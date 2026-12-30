@@ -12,6 +12,7 @@ mod launch_store_validation_client;
 mod trigger_definition_document_client;
 
 mod authority_client;
+mod worker_agent_client;
 mod github_client;
 mod github_inventory_client;
 mod github_repository_client;

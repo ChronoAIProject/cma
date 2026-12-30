@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1205,3 +1205,4 @@
+ ) -> bool {
+-    if status is Ready || status is Working || status is WaitingApproval {
++    if status is Stopped && ready_at is None { true }
++    else if status is Ready || status is Working || status is WaitingApproval {
+         result is RecordReady
