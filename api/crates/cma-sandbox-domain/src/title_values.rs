@@ -1,24 +1,29 @@
 //! Shared retained values for durable Agent titles.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// Content-free failures from the durable title boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AgentTitleStoreError {
-    #[error("agent title record not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent title record not found"))]
     NotFound,
-    #[error("agent title record already exists")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent title record already exists"))]
     Duplicate,
-    #[error("invalid agent title claim")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid agent title claim"))]
     InvalidClaim,
-    #[error("invalid agent title timestamp")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid agent title timestamp"))]
     InvalidTimestamp,
-    #[error("agent log sequence would not be gap-free")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent log sequence would not be gap-free"))]
     SequenceConflict,
-    #[error("agent log capacity exceeded")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent log capacity exceeded"))]
     AgentLogCapacityExceeded,
-    #[error("invalid agent title page")]
+    #[cfg_attr(not(verus_keep_ghost), error("invalid agent title page"))]
     InvalidPage,
-    #[error("agent title store unavailable")]
+    #[cfg_attr(not(verus_keep_ghost), error("agent title store unavailable"))]
     Unavailable,
-    #[error("stored agent title data is not usable")]
+    #[cfg_attr(not(verus_keep_ghost), error("stored agent title data is not usable"))]
     Corrupt,
 }
