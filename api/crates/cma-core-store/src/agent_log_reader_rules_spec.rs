@@ -734,4 +734,8 @@ pub open spec fn evidence_seek_field_shape(output_change: bool, turn: EvidenceSe
     result == ((numeric && output_change) || (absent && !output_change))
 }
 
+pub open spec fn projection_lag_identity(observed: (&str, &str), captured: (&str, &str), result: bool) -> bool {
+    result == ((observed.0@, observed.1@) == (captured.0@, captured.1@))
+}
+
 }

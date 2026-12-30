@@ -2079,3 +2079,66 @@ fn non_output_evidence_roundtrips_without_seek_fields() {
     .unwrap();
     assert!(read_evidence(&head, "queued", "4", invalid).is_err());
 }
+
+#[test]
+fn projection_point_filters_keep_exact_identity() {
+    use cma_core_store::{
+        agent_log_reader_rules::projection_lag_matches,
+        agent_log_segments::Head,
+        agent_log_storage::{
+            publication_evidence::evidence_point_filter,
+            publication_projection::projection_point_filter,
+        },
+    };
+
+    let head = Head {
+        agent_id: "agent".into(),
+        format_version: 1,
+        incarnation: "incarnation".into(),
+        revision: 2,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 7,
+        active_count: 7,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 7,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "generation".into(),
+        projection_through: 7,
+        migration_id: "migration".into(),
+        required_reader: "reader".into(),
+    };
+    assert_eq!(projection_point_filter(&head), doc! {"_id": "agent"});
+    let evidence = evidence_point_filter(&head, "queued", "4");
+    assert_eq!(
+        evidence.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "agent_id",
+            "incarnation",
+            "evidence_generation",
+            "kind",
+            "entity_key"
+        ]
+    );
+    assert_eq!(
+        evidence,
+        doc! {
+            "agent_id": "agent", "incarnation": "incarnation",
+            "evidence_generation": "generation", "kind": "queued", "entity_key": "4"
+        }
+    );
+    assert!(projection_lag_matches(
+        ("agent", "incarnation"),
+        ("agent", "incarnation")
+    ));
+    assert!(!projection_lag_matches(
+        ("foreign", "incarnation"),
+        ("agent", "incarnation")
+    ));
+    assert!(!projection_lag_matches(
+        ("agent", "foreign"),
+        ("agent", "incarnation")
+    ));
+}

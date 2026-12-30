@@ -13,8 +13,12 @@ use crate::store::{
 };
 
 pub(in crate::store) use cma_core_store::agent_log_storage::publication_projection::Projection;
-use cma_core_store::agent_log_storage::{
-    publication_evidence::evidence_point_filter, publication_projection::projection_point_filter,
+use cma_core_store::{
+    agent_log_reader_rules::projection_lag_matches,
+    agent_log_storage::{
+        publication_evidence::evidence_point_filter,
+        publication_projection::projection_point_filter,
+    },
 };
 
 pub(super) use cma_core_store::agent_log_storage::publication_evidence::{identity, Evidence};
@@ -70,7 +74,10 @@ pub(super) fn validate_projection(
     head: &Head,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
     let projection = Projection::read(row)?;
-    if projection.agent_id == head.agent_id && projection.incarnation == head.incarnation {
+    if projection_lag_matches(
+        (&projection.agent_id, &projection.incarnation),
+        (&head.agent_id, &head.incarnation),
+    ) {
         super::telemetry::lag("projection", projection.through_seq, head.last_seq);
     }
     projection

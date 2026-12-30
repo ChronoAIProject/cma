@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -737,3 +737,3 @@
+ pub open spec fn projection_lag_identity(observed: (&str, &str), captured: (&str, &str), result: bool) -> bool {
+-    result == ((observed.0@, observed.1@) == (captured.0@, captured.1@))
++    result ==> ((observed.0@, observed.1@) == (captured.0@, captured.1@))
+ }

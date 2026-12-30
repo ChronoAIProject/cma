@@ -1156,4 +1156,17 @@ pub fn check_evidence_seek_field_shape(output_change: bool, turn: EvidenceSeekFi
     assert((accepted ==> (output_change ==> turn is Int64 && ordinal is Int64) && (!output_change ==> turn is Missing && ordinal is Missing)) && numeric && none && !one_absent && !wrong_type && !extra); // checks evidence_seek_field_shape with agent_log_reader_rules_client::check_evidence_seek_field_shape in agent_log_strand_c::non_output_evidence_roundtrips_without_seek_fields
 }
 
+pub fn check_projection_lag_identity(observed: (&str, &str), captured: (&str, &str)) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("foreign");
+    }
+    let matched = projection_lag_matches(observed,captured);
+    let exact = projection_lag_matches(("agent","incarnation"),("agent","incarnation"));
+    let foreign_agent = projection_lag_matches(("foreign","incarnation"),("agent","incarnation"));
+    let foreign_incarnation = projection_lag_matches(("agent","foreign"),("agent","incarnation"));
+    assert((matched ==> observed.0@ == captured.0@ && observed.1@ == captured.1@) && exact && !foreign_agent && !foreign_incarnation); // checks projection_lag_identity with agent_log_reader_rules_client::check_projection_lag_identity in agent_log_strand_c::projection_point_filters_keep_exact_identity
+}
+
 }

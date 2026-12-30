@@ -1697,3 +1697,9 @@ pub fn evidence_seek_fields_match(
         _ => false,
     }
 }
+
+/// Lag belongs to the observed Agent and incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures projection_lag_identity(observed, captured, r)))]
+pub fn projection_lag_matches(observed: (&str, &str), captured: (&str, &str)) -> bool {
+    observed.0 == captured.0 && observed.1 == captured.1
+}
