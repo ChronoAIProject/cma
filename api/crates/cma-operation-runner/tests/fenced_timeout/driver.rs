@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_notice_action,
-    startup_purge_action, startup_receipt_to_attach, StartupNoticeAction, StartupPurgeAction,
-    Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
+    startup_purge_action, startup_receipt_to_attach, startup_receipt_to_record, Confirmed,
+    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, StartupNoticeAction,
+    StartupPurgeAction,
     QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
 };
@@ -38,6 +39,20 @@ fn startup_purge_preserves_exact_proof_and_refusal() {
         (Some(Confirmed::Superseded), StartupPurgeAction::Superseded),
     ] {
         assert_eq!(startup_purge_action(observed), action);
+    }
+}
+
+#[test]
+fn startup_records_only_the_original_confirmed_ready_receipt() {
+    for confirmation in [Confirmed::Applied(()), Confirmed::Replayed(())] {
+        let original = String::from("ready-receipt");
+        let allocation = original.as_ptr();
+        let recorded = startup_receipt_to_record(original, confirmation).unwrap();
+        assert_eq!(recorded, "ready-receipt");
+        assert_eq!(recorded.as_ptr(), allocation);
+    }
+    for refusal in [Confirmed::StaleFence, Confirmed::Superseded] {
+        assert!(startup_receipt_to_record(String::from("unconfirmed-receipt"), refusal).is_none());
     }
 }
 

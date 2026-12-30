@@ -74,6 +74,15 @@ pub open spec fn confirmed_outcome(observed: Confirmed<()>, success: Outcome, re
     &&& (!(observed is StaleFence || observed is Superseded) ==> result == success)
 }
 
+pub open spec fn startup_receipt_recording<T>(
+    receipt: T, confirmation: Confirmed<()>, recorded: Option<T>,
+) -> bool {
+    &&& (recorded is Some ==> recorded == Some(receipt))
+    &&& ((confirmation is Applied || confirmation is Replayed) ==> recorded is Some)
+    &&& (confirmation is StaleFence ==> recorded is None)
+    &&& (confirmation is Superseded ==> recorded is None)
+}
+
 pub open spec fn startup_attachment_result<T>(
     receipt: &T, scope_current: bool, outcome: Outcome, result: Option<&T>,
 ) -> bool {

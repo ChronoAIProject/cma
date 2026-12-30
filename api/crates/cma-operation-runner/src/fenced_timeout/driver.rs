@@ -317,6 +317,15 @@ pub enum Outcome {
     Superseded,
 }
 
+/// Rule — Record the original Ready receipt only after durable apply or replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_receipt_recording(receipt, confirmation, result)))]
+pub fn startup_receipt_to_record<T>(receipt: T, confirmation: Confirmed<()>) -> Option<T> {
+    match confirmation {
+        Confirmed::Applied(()) | Confirmed::Replayed(()) => Some(receipt),
+        Confirmed::StaleFence | Confirmed::Superseded => None,
+    }
+}
+
 /// Rule — Attach only the original startup receipt after confirmed publication under current scope.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_attachment_result(receipt, scope_current, outcome, result)))]
 pub fn startup_receipt_to_attach<T>(receipt: &T, scope_current: bool, outcome: Outcome) -> Option<&T> {

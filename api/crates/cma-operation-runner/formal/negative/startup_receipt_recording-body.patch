@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -4,3 +4,4 @@
+         Confirmed::Applied(()) | Confirmed::Replayed(()) => Some(receipt),
+-        Confirmed::StaleFence | Confirmed::Superseded => None,
++        Confirmed::StaleFence => Some(receipt),
++        Confirmed::Superseded => None,
+     }

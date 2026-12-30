@@ -4,8 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
     phase_b_budget_ms, startup_custody_plan, startup_purge_action, startup_ready_action,
-    startup_receipt_to_attach, wall_budget_open, StartupCustodyRead, StartupPurgeAction,
-    StartupReadyAction,
+    startup_receipt_to_attach, startup_receipt_to_record, wall_budget_open, StartupCustodyRead,
+    StartupPurgeAction, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -163,7 +163,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before awaiting Store custody and tracking the receiver. Use wall_budget_open and FencedTimeoutGuard for timed effects. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before awaiting Store custody and tracking the receiver. Use wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -340,7 +340,7 @@ impl AgentOperationClaim {
                     let confirmed = publish_startup_receipt(
                         worker, startup, receipt.proof(), ctx.lease.op_fence, &executing_watch, &clock, &may_act,
                     ).await?;
-                    if matches!(confirmed, Confirmed::Applied(()) | Confirmed::Replayed(())) {
+                    if let Some(receipt) = startup_receipt_to_record(receipt, confirmed) {
                         published.set(receipt).map_err(|_| SandboxStoreError::InvalidTransaction("Agent startup published twice"))?;
                     }
                     Ok(confirmed)

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -5,3 +5,2 @@
+     &&& ((confirmation is Applied || confirmation is Replayed) ==> recorded is Some)
+-    &&& (confirmation is StaleFence ==> recorded is None)
+     &&& (confirmation is Superseded ==> recorded is None)
