@@ -3203,7 +3203,13 @@ The replay response binds `x-cma-response-id` to that response. Durable frames
 carry matching numeric SSE IDs and `sequence_number` values with no gaps or
 duplicates after the requested `starting_after` cursor. Observation `error`
 frames have no SSE ID and cannot change the command outcome or advance the
-gateway's durable cursor. Recovery support grants no right to repeat a POST.
+gateway's durable cursor. Snapshot and replay support alone grants no right
+to repeat a POST. For the registered `cma_codex` provider with CMA binding
+routes and `POST /api/v2/responses`, Agent Manager durably deduplicates exact
+keyed submissions across replicas and restarts. The Gateway retries an
+unconfirmed start with the original frozen body and key, subject to the turn
+and event deadlines. An accepted receipt or a definite refusal settles the
+start decision.
 The SSE decoder's 1 MiB frame limit also governs routed frame acknowledgement;
 the gateway hashes the full decoded JSON and persists its digest, not the raw
 frame. The separate 256 KiB serialized delivery-effect limit and bounded output
