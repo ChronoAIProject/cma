@@ -164,6 +164,8 @@ async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
     let revoke_before = Authority::new(token.clone(), cutoff);
     let revoke_at = Authority::new(token.clone(), cutoff);
     let retire_at = Authority::new(token.clone(), cutoff);
+    let cancel_before = Authority::new(token.clone(), cutoff);
+    let cancel_at = Authority::new(token.clone(), cutoff);
     let retained_retirement = Authority::new(token, cutoff);
     revoke_before.revoke();
     assert_eq!(
@@ -173,6 +175,10 @@ async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
     retained_retirement
         .begin_retirement(RetirementIntent::Cooperative)
         .unwrap();
+    assert_eq!(
+        cancel_before.cancel_receiver_from("first_receiver_notice"),
+        ReceiverCancellation::CancelledWhileLive
+    );
 
     tokio::time::advance(span).await;
     revoke_at.revoke();
@@ -183,6 +189,19 @@ async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
     );
     assert_eq!(retire_at.first_retirement_source(), Some("lease_expired"));
     assert!(!retire_at.is_retiring());
+    assert_eq!(
+        cancel_at.cancel_receiver_from("receiver_at_cutoff"),
+        ReceiverCancellation::NotLive
+    );
+    assert_eq!(cancel_at.first_retirement_source(), Some("lease_expired"));
+    assert_eq!(
+        cancel_before.cancel_receiver_from("late_receiver_notice"),
+        ReceiverCancellation::AlreadySafelyCancelled
+    );
+    assert_eq!(
+        cancel_before.first_retirement_source(),
+        Some("first_receiver_notice")
+    );
     retained_retirement
         .begin_retirement(RetirementIntent::Inactive)
         .unwrap();
@@ -191,4 +210,44 @@ async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
         retained_retirement.first_retirement_source(),
         Some("cooperative")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_retirement_requires_the_expired_owners_own_heartbeat() {
+    use crate::agent_ownership::heartbeat_retry::RetryState;
+    use std::time::Duration;
+
+    let token = authority().token.clone();
+    let now = Instant::now();
+    let span = Duration::from_secs(2);
+    let cutoff = now + span;
+    let marked = Authority::new(token.clone(), cutoff);
+    let foreign = Authority::new(token.clone(), cutoff);
+    let unmarked = Authority::new(token.clone(), cutoff);
+    let renewed = Authority::new(token, cutoff);
+    let mut retry = RetryState::new();
+    let episode = retry.begin(cutoff).unwrap();
+    let generation = episode.generation();
+    episode.unavailable(now);
+    let proof = episode.proof().unwrap();
+    marked.mark_heartbeat(generation);
+    foreign.mark_heartbeat(generation + 1);
+    renewed.mark_heartbeat(generation);
+    renewed.renew_until(cutoff + span).unwrap();
+    assert!(!marked.retire_retry_expiry(proof));
+    assert!(!marked.retirement_pending());
+
+    tokio::time::advance(span).await;
+    assert!(marked.retire_retry_expiry(proof));
+    assert!(marked.retirement_pending());
+    assert_eq!(marked.first_retirement_source(), Some("lease_expired"));
+    assert!(!marked.retire_retry_expiry(proof));
+    for owner in [foreign, unmarked] {
+        assert!(!owner.retire_retry_expiry(proof));
+        assert!(!owner.retirement_pending());
+        assert!(!owner.is_retiring());
+    }
+    tokio::time::advance(span).await;
+    assert!(!renewed.retire_retry_expiry(proof));
+    assert!(!renewed.retirement_pending());
 }
