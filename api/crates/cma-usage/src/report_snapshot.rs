@@ -1,4 +1,6 @@
-use crate::sandbox_metrics::MetricsError;
+use crate::{
+    sandbox_metrics::MetricsError, usage_export::completeness_rules::retained_text_matches,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -100,10 +102,12 @@ pub fn report_snapshot_kind(kind: Option<Option<&str>>) -> SnapshotKind {
     report_snapshot_state_rule(state, result)
 ))]
 pub fn report_snapshot_state(state: Option<&str>) -> ReadyState {
-    match state {
-        Some(state) if state == "ready" => ReadyState::Ready,
-        Some(state) if state == "view_ready" => ReadyState::ViewReady,
-        _ => ReadyState::Other,
+    if retained_text_matches(state, "ready") {
+        ReadyState::Ready
+    } else if retained_text_matches(state, "view_ready") {
+        ReadyState::ViewReady
+    } else {
+        ReadyState::Other
     }
 }
 
@@ -111,7 +115,7 @@ pub fn report_snapshot_state(state: Option<&str>) -> ReadyState {
     report_snapshot_retired_rule(state, result)
 ))]
 pub fn report_snapshot_retired(state: Option<&str>) -> bool {
-    matches!(state, Some(state) if state == "retired" || state == "view_retired")
+    retained_text_matches(state, "retired") || retained_text_matches(state, "view_retired")
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures

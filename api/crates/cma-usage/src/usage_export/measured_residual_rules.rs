@@ -82,6 +82,9 @@ pub fn measured_residual_plan<'a>(
         None => Err(ContributionError::ExtentOverflow),
         Some(false) => Err(ContributionError::ExtentMismatch),
         Some(true) if residual.is_empty() => Ok(None),
-        Some(true) => resource.map(Some).ok_or(ContributionError::MissingResource),
+        Some(true) => match resource {
+            Some(resource) => Ok(Some(resource)),
+            None => Err(ContributionError::MissingResource),
+        },
     }
 }
