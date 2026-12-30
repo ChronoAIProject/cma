@@ -347,6 +347,17 @@ async fn stale_cleanup_candidate_cannot_retire_a_reclaimed_ordinary_report() {
         .unwrap();
     store
         .collection(JOBS)
+        .update_one(id.clone(), doc! {"$set":{"projection_generation":4_i64}})
+        .await
+        .unwrap();
+    assert!(!store.retire_expired_report(&expired).await.unwrap());
+    store
+        .collection(JOBS)
+        .update_one(id.clone(), doc! {"$unset":{"projection_generation":""}})
+        .await
+        .unwrap();
+    store
+        .collection(JOBS)
         .update_one(
             id.clone(),
             doc! {"$set":{"logical_expires_at":(now()+600) as i64}},
