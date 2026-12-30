@@ -234,7 +234,12 @@ where
         decreases rows.len() - index
     ))]
     while index < rows.len() {
-        match validate(index) {
+        let audit = validate(index);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(validate.ensures((index,), audit));
+        }
+        match audit {
             Ok(()) => {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
@@ -246,6 +251,11 @@ where
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
                     assert(validate.ensures((index,), Err(error)));
+                    assert(exists|i: usize| {
+                        &&& i < rows@.len()
+                        &&& artifact_service_prefix(rows@, cursor, requested, validate, i)
+                        &&& #[trigger] validate.ensures((i,), Err(error))
+                    });
                     assert(artifact_service_page_result(
                         rows@, limit, cursor, requested, validate, Err(failure),
                     ));

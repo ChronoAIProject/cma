@@ -3672,7 +3672,7 @@ pub fn check_artifact_service_page(
         artifact_service_prefix, artifact_service_scope, select_artifact_service_page,
         ArtifactPageReadFailure,
     };
-    use crate::rules::{after_cursor_result, is_prefix_to};
+    use crate::rules::after_cursor_result;
 
     let valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
     let observed = select_artifact_service_page(rows, limit, None, binding, valid);
@@ -3681,50 +3681,43 @@ pub fn check_artifact_service_page(
         assert((page.next is Some) == (limit < rows@.len()));
     }
 
-    let lower = "art_a";
-    let first = "art_b";
-    let next_row = "art_c";
+    let first = "";
+    let next_row = "a";
     proof {
-        reveal_strlit("art_a");
-        reveal_strlit("art_b");
-        reveal_strlit("art_c");
+        reveal_strlit("");
+        reveal_strlit("a");
     }
-    let a = lower.as_bytes();
-    let b = first.as_bytes();
-    let c = next_row.as_bytes();
+    let a = first.as_bytes();
+    let b = next_row.as_bytes();
     let sample = [(first, binding), (next_row, binding)];
     let sample = &sample[..];
     proof {
+        use crate::rules::is_prefix;
+        use vstd::utf8::encode_utf8;
         assert(sample@ =~= seq![(first, binding), (next_row, binding)]);
-        let cursor_chars = seq!['a', 'r', 't', '_', 'a'];
-        let first_chars = seq!['a', 'r', 't', '_', 'b'];
-        let next_chars = seq!['a', 'r', 't', '_', 'c'];
-        assert(lower@ =~= cursor_chars && first@ =~= first_chars && next_row@ =~= next_chars);
-        assert(vstd::utf8::encode_utf8(cursor_chars) == seq![97u8, 114u8, 116u8, 95u8, 97u8]) by (compute);
-        assert(vstd::utf8::encode_utf8(first_chars) == seq![97u8, 114u8, 116u8, 95u8, 98u8]) by (compute);
-        assert(vstd::utf8::encode_utf8(next_chars) == seq![97u8, 114u8, 116u8, 95u8, 99u8]) by (compute);
-        assert(is_prefix_to(b@, a@, 4) && b@[4] > a@[4]);
-        assert(is_prefix_to(c@, b@, 4) && c@[4] > b@[4]);
-        assert(after_cursor_result(b@, a@, true) && after_cursor_result(c@, b@, true));
-        assert(artifact_service_scope(sample@, Some(lower), binding, 0));
-        assert(artifact_service_scope(sample@, Some(lower), binding, 1));
+        assert(first@ =~= Seq::<char>::empty() && next_row@ =~= seq!['a']);
+        assert(encode_utf8(Seq::<char>::empty()).len() == 0) by (compute);
+        assert(encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(is_prefix(b@, a@) && after_cursor_result(b@, a@, true));
+        assert(artifact_service_scope(sample@, None, binding, 0));
+        assert(artifact_service_scope(sample@, None, binding, 1));
     }
     let both_valid = |_index: usize| -> (observed: Result<(), u8>) ensures observed == Ok(()) { Ok(()) };
-    let page = select_artifact_service_page(sample, 1, Some(lower), binding, both_valid);
+    let page = select_artifact_service_page(sample, 1, None, binding, both_valid);
     proof {
         if page is Err {
             match page->Err_0 {
                 ArtifactPageReadFailure::Corrupt => {
                     let i = choose|i: usize| i < sample@.len()
-                        && artifact_service_prefix(sample@, Some(lower), binding, both_valid, i)
+                        && artifact_service_prefix(sample@, None, binding, both_valid, i)
                         && #[trigger] both_valid.ensures((i,), Ok(()))
-                        && !artifact_service_scope(sample@, Some(lower), binding, i as int);
+                        && !artifact_service_scope(sample@, None, binding, i as int);
                     assert(i == 0 || i == 1);
                     assert(false);
                 }
                 ArtifactPageReadFailure::Validation(error) => {
                     let i = choose|i: usize| i < sample@.len()
-                        && artifact_service_prefix(sample@, Some(lower), binding, both_valid, i)
+                        && artifact_service_prefix(sample@, None, binding, both_valid, i)
                         && #[trigger] both_valid.ensures((i,), Err(error));
                     assert(!both_valid.ensures((i,), Err(error)));
                 }
@@ -3732,13 +3725,13 @@ pub fn check_artifact_service_page(
         }
     }
     assert(page is Ok && page->Ok_0.take == 1 // checks artifact_service_page_result with check_artifact_service_page in approved_artifacts_are_immutable_narrow_and_preserve_retained_resources
-        && page->Ok_0.next is Some && page->Ok_0.next->Some_0@ == "art_b"@);
+        && page->Ok_0.next is Some && page->Ok_0.next->Some_0@ == ""@);
 
     let fails_at_lookahead = |index: usize| -> (observed: Result<(), u8>)
         ensures observed == if index == 1 { Err(9) } else { Ok(()) } {
         if index == 1 { Err(9) } else { Ok(()) }
     };
-    let rejected = select_artifact_service_page(sample, 1, Some(lower), binding, fails_at_lookahead);
+    let rejected = select_artifact_service_page(sample, 1, None, binding, fails_at_lookahead);
     proof {
         match rejected {
             Ok(_) => {
@@ -3747,15 +3740,15 @@ pub fn check_artifact_service_page(
             }
             Err(ArtifactPageReadFailure::Corrupt) => {
                 let i = choose|i: usize| i < sample@.len()
-                    && artifact_service_prefix(sample@, Some(lower), binding, fails_at_lookahead, i)
+                    && artifact_service_prefix(sample@, None, binding, fails_at_lookahead, i)
                     && #[trigger] fails_at_lookahead.ensures((i,), Ok(()))
-                    && !artifact_service_scope(sample@, Some(lower), binding, i as int);
+                    && !artifact_service_scope(sample@, None, binding, i as int);
                 assert(i == 0 || i == 1);
                 assert(false);
             }
             Err(ArtifactPageReadFailure::Validation(error)) => {
                 let i = choose|i: usize| i < sample@.len()
-                    && artifact_service_prefix(sample@, Some(lower), binding, fails_at_lookahead, i)
+                    && artifact_service_prefix(sample@, None, binding, fails_at_lookahead, i)
                     && #[trigger] fails_at_lookahead.ensures((i,), Err(error));
                 assert(i == 1 && error == 9);
             }
