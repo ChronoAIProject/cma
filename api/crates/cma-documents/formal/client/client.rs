@@ -2844,4 +2844,26 @@ pub fn check_may_confirm_deliverable(status: crate::deliverable_reference::Deliv
 }
 
 
+pub fn check_artifact_store_page(limit: u16, cursor: Option<&str>) {
+    use crate::agent_artifact_store_page::artifact_store_page;
+    let plan = artifact_store_page(limit, cursor);
+    assert(plan.take as int == limit as int + 1 && plan.cursor == cursor); // checks artifact_store_page_result with check_artifact_store_page in storage_page_carries_the_original_cursor_and_lookahead
+    let first = artifact_store_page(1, None);
+    let last = artifact_store_page(50, Some("art_1"));
+    assert(first.take == 2 && first.cursor is None && last.take == 51
+        && last.cursor is Some && last.cursor->Some_0@ == "art_1"@); // checks artifact_store_page_result with check_artifact_store_page in storage_page_carries_the_original_cursor_and_lookahead
+}
+
+pub fn check_artifact_store_row_matches(same_binding: bool, id: &str, cursor: Option<&str>) {
+    use crate::agent_artifact_store_page::artifact_store_row_matches;
+    let selected = artifact_store_row_matches(same_binding, id, cursor);
+    assert(!same_binding ==> !selected); // checks artifact_store_row_matches_result with check_artifact_store_row_matches in storage_page_excludes_other_bindings_and_repeated_cursors
+    assert(cursor is None ==> selected == same_binding); // checks artifact_store_row_matches_result with check_artifact_store_row_matches in storage_page_excludes_other_bindings_and_repeated_cursors
+    let first = artifact_store_row_matches(true, "art_a", None);
+    let repeated = artifact_store_row_matches(true, "art_a", Some("art_a"));
+    let other = artifact_store_row_matches(false, "art_a", None);
+    assert(first && !repeated && !other); // checks artifact_store_row_matches_result with check_artifact_store_row_matches in storage_page_excludes_other_bindings_and_repeated_cursors
+}
+
+
 }

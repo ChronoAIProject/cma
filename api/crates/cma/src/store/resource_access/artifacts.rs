@@ -114,6 +114,7 @@ impl AgentArtifactStore for MongoSandboxStore {
         }
         Err(ResourceAccessStoreError::Conflict.into())
     }
+    // formal: blocked — Mongo find, metadata projection, sort and cursor collection are driver calls. Documents supplies the validated exclusive cursor and exact lookahead bound.
     async fn agent_artifacts(
         &self,
         binding: &ArtifactBinding,

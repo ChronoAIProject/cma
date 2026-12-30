@@ -11,6 +11,7 @@ pub mod agent_artifact_envelope;
 pub mod agent_artifact_policy;
 pub mod agent_artifact_records;
 pub mod agent_artifact_requests;
+pub mod agent_artifact_store_page;
 pub mod agent_artifact_transaction;
 pub mod deliverable_integrity;
 pub mod deliverable_path_policy;

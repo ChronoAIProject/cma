@@ -1,12 +1,9 @@
 use cma_documents::agent_artifact_admission::has_artifact_capacity;
-
-#[path = "artifacts_page.rs"]
-mod artifacts_page;
+use cma_documents::agent_artifact_store_page::{artifact_store_page, artifact_store_row_matches};
 
 use super::*;
 use crate::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use crate::sandbox::agent_artifacts::*;
-use artifacts_page::{artifact_store_page, artifact_store_row_matches};
 
 #[async_trait]
 impl AgentArtifactStore for InMemorySandboxStore {
@@ -49,6 +46,7 @@ impl AgentArtifactStore for InMemorySandboxStore {
         );
         Ok(request.record().clone())
     }
+    // formal: blocked — The in-memory lock and allocator supply stored rows. Documents gives the exclusive selection and lookahead bound; sorting retains ID order.
     async fn agent_artifacts(
         &self,
         binding: &ArtifactBinding,
