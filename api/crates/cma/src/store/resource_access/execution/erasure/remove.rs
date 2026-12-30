@@ -1,4 +1,5 @@
 use super::*;
+use cma_access::execution_erasure::{erasure_effect, erasure_effects_complete, ErasureEffect};
 use mongodb::{Collection, Database};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -163,6 +164,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
+    // formal: blocked — Read retained effects in ordinal order. | MongoDB async cursor and BSON | erasure_effect proves identity, sequence and settlement refusal in order. erasure_effects_complete proves the final count. | execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
     async fn require_settled_effects(
         &self,
         member: &ExecutionRecordV1,
@@ -182,27 +184,29 @@ impl Removal<'_> {
             ordinal += 1;
             let effect = records::read_effect(&row).map_err(invalid)?;
             let intent = &effect.permission.intent;
-            if ordinal > member.effect_count
-                || effect.permission.ledger_sequence.get() != u64::from(ordinal)
-                || intent.registration != member.registration
-                || intent.grant != member.basis
-                || (wire::MemberKey::Execution {
-                    execution: intent.execution.clone(),
-                }) != member.member
-                || row.get(ERASURE_KEYS) != member_row.get(ERASURE_KEYS)
-            {
-                return Err(EraseError::Corrupt);
-            }
-            if !effect.observations.last().is_some_and(|observation| {
-                matches!(
-                    observation.outcome,
-                    wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected
-                )
-            }) {
-                return Err(EraseError::Retained);
+            let member_matches = intent.registration == member.registration
+                && intent.grant == member.basis
+                && matches!(&member.member, wire::MemberKey::Execution { execution }
+                    if execution == &intent.execution);
+            let same_attribution = row.get(ERASURE_KEYS) == member_row.get(ERASURE_KEYS);
+            let outcome = effect
+                .observations
+                .last()
+                .map(|observation| observation.outcome);
+            match erasure_effect(
+                member_matches,
+                same_attribution,
+                effect.permission.ledger_sequence.get(),
+                ordinal,
+                member.effect_count,
+                outcome,
+            ) {
+                ErasureEffect::Settled => {}
+                ErasureEffect::Corrupt => return Err(EraseError::Corrupt),
+                ErasureEffect::Retained => return Err(EraseError::Retained),
             }
         }
-        if ordinal != member.effect_count {
+        if !erasure_effects_complete(ordinal, member.effect_count) {
             return Err(EraseError::Corrupt);
         }
         Ok(())

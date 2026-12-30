@@ -96,6 +96,22 @@ pub open spec fn erasure_scope_result(
     out <==> same_home && same_grant
 }
 
+pub open spec fn erasure_effect_result(
+    member_matches: bool, same_attribution: bool, sequence: u64, ordinal: u32,
+    effect_count: u32, outcome: Option<EffectOutcome>, out: ErasureEffect,
+) -> bool {
+    let row_agrees = member_matches && same_attribution
+        && ordinal <= effect_count && sequence as int == ordinal as int;
+    let settled = outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected);
+    &&& (out is Corrupt <==> !row_agrees)
+    &&& (out is Retained <==> row_agrees && !settled)
+    &&& (out is Settled <==> row_agrees && settled)
+}
+
+pub open spec fn erasure_effects_complete_result(after: u32, effect_count: u32, out: bool) -> bool {
+    out <==> after == effect_count
+}
+
 pub open spec fn discovery_sources_result(
     kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
 ) -> bool {

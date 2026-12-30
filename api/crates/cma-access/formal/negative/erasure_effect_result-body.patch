@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -494,3 +494,3 @@
+         || !member_matches
+-        || !same_attribution
++        || same_attribution
+     {

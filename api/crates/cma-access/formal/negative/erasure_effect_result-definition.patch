@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -105,5 +105,5 @@
+     let settled = outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected);
+-    &&& (out is Corrupt <==> !row_agrees)
+-    &&& (out is Retained <==> row_agrees && !settled)
++    &&& (out is Corrupt ==> !row_agrees)
+     &&& (out is Settled <==> row_agrees && settled)
++    &&& (row_agrees && !settled ==> out is Retained)
+ }

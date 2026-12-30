@@ -472,6 +472,43 @@ pub fn same_erasure_scope(left: &RetainedErasureKeys<'_>, right: &RetainedErasur
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureEffect {
+    Settled,
+    Corrupt,
+    Retained,
+}
+
+/// Check the indexed effect identity before considering its settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effect_result(member_matches, same_attribution, sequence, ordinal, effect_count, outcome, out)))]
+pub fn erasure_effect(
+    member_matches: bool,
+    same_attribution: bool,
+    sequence: u64,
+    ordinal: u32,
+    effect_count: u32,
+    outcome: Option<EffectOutcome>,
+) -> ErasureEffect {
+    if ordinal > effect_count
+        || sequence != u64::from(ordinal)
+        || !member_matches
+        || !same_attribution
+    {
+        ErasureEffect::Corrupt
+    } else if revocation_effect_terminal(outcome) {
+        ErasureEffect::Settled
+    } else {
+        ErasureEffect::Retained
+    }
+}
+
+/// Erasure can proceed only when the scan covered the stored effect count.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effects_complete_result(after, effect_count, out)))]
+pub fn erasure_effects_complete(after: u32, effect_count: u32) -> bool {
+    after == effect_count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum DiscoveryKind {
     Agent,

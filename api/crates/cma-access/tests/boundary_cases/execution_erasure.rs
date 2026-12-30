@@ -1,12 +1,12 @@
 use bson::doc;
 use cma_access::{
     execution_erasure::{
-        attribution_document, matches_erasure_actor, owns_erasure_sandbox, same_erasure_scope,
-        RetainedErasureKeys,
+        attribution_document, erasure_effect, erasure_effects_complete, matches_erasure_actor,
+        owns_erasure_sandbox, same_erasure_scope, ErasureEffect, RetainedErasureKeys,
     },
     revocations::ExecutionError,
 };
-use cma_runtime_wire::resource_execution_protocol::{OpaqueId, ProtocolError};
+use cma_runtime_wire::resource_execution_protocol::{EffectOutcome, OpaqueId, ProtocolError};
 use cma_types::{resource_access::ResourceOwner, SubjectId};
 
 #[test]
@@ -104,4 +104,46 @@ fn retained_erasure_keys_enforce_personal_scope() {
         &unshared_organization,
         &unshared_organization
     ));
+}
+
+#[test]
+fn erasure_checks_corruption_before_settlement_and_requires_the_full_count() {
+    for outcome in [
+        None,
+        Some(EffectOutcome::Prepared),
+        Some(EffectOutcome::Submitted),
+        Some(EffectOutcome::SubmissionUnknown),
+        Some(EffectOutcome::ReconciliationRequired),
+    ] {
+        assert_eq!(
+            erasure_effect(true, true, 128, 128, 128, outcome),
+            ErasureEffect::Retained
+        );
+        assert_eq!(
+            erasure_effect(true, false, 128, 128, 128, outcome),
+            ErasureEffect::Corrupt
+        );
+    }
+    for outcome in [EffectOutcome::CommitConfirmed, EffectOutcome::Rejected] {
+        assert_eq!(
+            erasure_effect(true, true, 128, 128, 128, Some(outcome)),
+            ErasureEffect::Settled
+        );
+        assert_eq!(
+            erasure_effect(false, true, 128, 128, 128, Some(outcome)),
+            ErasureEffect::Corrupt
+        );
+        assert_eq!(
+            erasure_effect(true, true, 127, 128, 128, Some(outcome)),
+            ErasureEffect::Corrupt
+        );
+        assert_eq!(
+            erasure_effect(true, true, 129, 129, 128, Some(outcome)),
+            ErasureEffect::Corrupt
+        );
+    }
+    assert!(erasure_effects_complete(0, 0));
+    assert!(erasure_effects_complete(128, 128));
+    assert!(!erasure_effects_complete(127, 128));
+    assert!(!erasure_effects_complete(129, 128));
 }

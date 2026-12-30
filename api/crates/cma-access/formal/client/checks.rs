@@ -84,6 +84,24 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     assert(keys.owner is None && keys.actor is None && keys.share is None);
 }
 
+pub fn check_erasure_effect() {
+    let foreign = erasure_effect(true, false, 128, 128, 128, None);
+    assert(foreign is Corrupt); // checks erasure_effect_result with check_erasure_effect in execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    let stale = erasure_effect(true, true, 127, 128, 128, Some(EffectOutcome::Rejected));
+    assert(stale is Corrupt);
+    let unsettled = erasure_effect(true, true, 128, 128, 128, Some(EffectOutcome::Submitted));
+    assert(unsettled is Retained);
+    let settled = erasure_effect(true, true, 128, 128, 128, Some(EffectOutcome::CommitConfirmed));
+    assert(settled is Settled);
+}
+
+pub fn check_erasure_effects_complete() {
+    let short = erasure_effects_complete(127, 128);
+    assert(!short); // checks erasure_effects_complete_result with check_erasure_effects_complete in execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    let complete = erasure_effects_complete(128, 128);
+    assert(complete);
+}
+
 pub fn check_execution_page_limit(limit: u32) {
     let bounded = execution_page_limit(limit, None);
     assert(bounded is Ok ==> bounded->Ok_0 as int == limit as int);
