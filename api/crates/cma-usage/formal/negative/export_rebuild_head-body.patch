@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rebuild_rules.rs
++++ b/src/usage_export/measured_rebuild_rules.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    exact || (same_fact && current_revision > queued_revision)
++    exact || (same_fact && current_revision >= queued_revision)
+ }

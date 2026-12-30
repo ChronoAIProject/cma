@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rebuild_rules.rs
++++ b/src/usage_export/measured_rebuild_rules.rs
+@@ -81,3 +81,3 @@
+     match outcome {
+-        MinuteOutcome::Retry(_) => Some(60_000),
++        MinuteOutcome::Retry(_) => Some(30_000),
+         MinuteOutcome::Staged | MinuteOutcome::Held(_) => None,

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rebuild_rules_spec.rs
++++ b/src/usage_export/measured_rebuild_rules_spec.rs
+@@ -24,3 +24,3 @@
+     let same_account = current.owner.spec_bytes() == retained.owner.spec_bytes() && current.namespace.spec_bytes() == retained.namespace.spec_bytes();
+-    allowed <==> version == 1 && !held && frozen && same_minute && same_source && same_account && resource
++    allowed ==> version == 1 && !held && frozen && same_minute && same_source && same_account && resource
+ }

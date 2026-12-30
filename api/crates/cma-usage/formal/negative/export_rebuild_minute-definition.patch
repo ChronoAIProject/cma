@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rebuild_rules_spec.rs
++++ b/src/usage_export/measured_rebuild_rules_spec.rs
+@@ -9,3 +9,3 @@
+         Err(error) => match error {
+-            RebuildCoordinateError::NegativeMinute => stored < 0,
++            RebuildCoordinateError::NegativeMinute => stored < 0 || !supported,
+             RebuildCoordinateError::InvalidScope => stored >= 0 && !supported,

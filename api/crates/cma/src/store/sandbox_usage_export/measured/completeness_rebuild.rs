@@ -2,13 +2,13 @@
 use super::{freeze::Manifest, *};
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
 use cma_usage::completeness_contract::Basis;
+use cma_usage::usage_export::measured::completeness_rebuild::{
+    due_filter, due_target, head_allows, outcome_delay, read_manifest, rebuild_key, retry_fields,
+};
 use mongodb::{bson::DateTime, ClientSession};
 
-fn rebuild_key(namespace: &str, source: &str, minute: u64) -> Document {
-    doc! {"usage_completeness_rebuild_v1":format!("{}/{source}/{minute:016x}",hash(namespace.as_bytes()))}
-}
-
 impl CaptureStore {
+    // formal: blocked — MongoDB executes the outcome write before applying the queue update. outcome_delay proves when to retry and retry_fields prepares the signed record. | measured_usage::measured_rebuild_preserves_retained_authority
     pub(super) async fn record_measured_completeness(
         &self,
         session: &mut ClientSession,
@@ -28,9 +28,20 @@ impl CaptureStore {
         .await?;
         let id = rebuild_key(&stream.namespace, &stream.source_stream, minute);
         let collection = self.collection(INVENTORY);
-        if matches!(outcome, MinuteOutcome::Retry(_)) {
-            collection.update_one(doc! {"_id":&id},doc! {"$set":{"document_schema_version":1_i64,"source":&stream.source_stream,"minute":number(minute).map_err(Domain)?,"head":encode(head).map_err(Domain)?,"due_at":DateTime::from_millis(DateTime::now().timestamp_millis()+60_000)}})
-                .upsert(true).session(&mut *session).await.map_err(Driver)?;
+        if let Some(delay) = outcome_delay(outcome) {
+            let mut fields = retry_fields(&stream.source_stream, minute, head)
+                .map_err(format_error)
+                .map_err(Domain)?;
+            fields.insert(
+                "due_at",
+                DateTime::from_millis(DateTime::now().timestamp_millis() + delay),
+            );
+            collection
+                .update_one(doc! {"_id":&id}, doc! {"$set":fields})
+                .upsert(true)
+                .session(&mut *session)
+                .await
+                .map_err(Driver)?;
         } else {
             collection
                 .delete_one(doc! {"_id":id})
@@ -41,24 +52,22 @@ impl CaptureStore {
         Ok(())
     }
 
+    // formal: blocked — MongoDB cursor and lease operations supply the due row and transaction. due_target validates the coordinates through rebuild_minute. | measured_usage::measured_rebuild_preserves_retained_authority
     pub(crate) async fn rebuild_measured_completeness(&self) -> Result<(), SandboxStoreError> {
         if !self.completeness_enabled() {
             return Ok(());
         }
-        let prefix = format!("{}/", hash(self.config.namespace.as_bytes()));
-        let upper = format!("{}0", prefix.trim_end_matches('/'));
-        let Some(row)=self.collection(INVENTORY).find_one(doc! {"_id":{"$gte":{"usage_completeness_rebuild_v1":prefix},"$lt":{"usage_completeness_rebuild_v1":upper}},"due_at":{"$lte":DateTime::now()}})
-            .sort(doc! {"_id":1}).await.map_err(unavailable)? else {return Ok(());};
-        let source = row.get_str("source").map_err(unavailable)?.to_owned();
-        let minute =
-            u64::try_from(row.get_i64("minute").map_err(unavailable)?).map_err(unavailable)?;
-        if !uuid(&source) || !minute.is_multiple_of(60) {
-            return Err(corrupt());
-        }
-        let id = rebuild_key(&self.config.namespace, &source, minute);
-        if row.get_document("_id").ok() != Some(&id) {
-            return Err(corrupt());
-        }
+        let Some(row) = self
+            .collection(INVENTORY)
+            .find_one(due_filter(&self.config.namespace, DateTime::now()))
+            .sort(doc! {"_id":1})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(());
+        };
+        let (source, minute, id) =
+            due_target(&self.config.namespace, &row).map_err(format_error)?;
         let Some(lease) = self
             .claim_measured(&keys::stream(&self.config.namespace, &source))
             .await?
@@ -78,6 +87,7 @@ impl CaptureStore {
         result.and(release)
     }
 
+    // formal: blocked — MongoDB reads the current fence, hold and retained bytes in one session. rebuild_head_allows and rebuild_manifest_matches prove retained authority. | measured_usage::measured_rebuild_preserves_retained_authority
     async fn rebuild_measured_in(
         &self,
         session: &mut ClientSession,
@@ -115,7 +125,7 @@ impl CaptureStore {
             .transpose()
             .map_err(Domain)?
             .ok_or_else(|| Domain(corrupt()))?;
-        if head != queued && (head.fact_id != queued.fact_id || head.revision <= queued.revision) {
+        if !head_allows(&queued, &head) {
             return Err(Domain(corrupt()));
         }
         // A retained fact survives an unsuccessful refresh. Its original
@@ -158,31 +168,9 @@ impl CaptureStore {
         let bytes = row
             .get_binary_generic("manifest")
             .map_err(|_| Domain(corrupt()))?;
-        if hash(bytes) != head.evidence_id {
-            return Err(Domain(corrupt()));
-        }
-        let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| Domain(corrupt()))?;
-        let input = &manifest.input;
-        if manifest.version != 1
-            || manifest.hold.is_some()
-            || input.minute != minute
-            || input.stream.id != stream.id
-            || input.stream.source_stream != stream.source_stream
-            || input.stream.source_epoch != stream.source_epoch
-            || input.stream.owner != stream.owner
-            || input.stream.namespace != stream.namespace
-            || input.resource != head.resource
-        {
-            return Err(Domain(corrupt()));
-        }
-        let frozen = manifest.frozen.as_ref().ok_or_else(|| Domain(corrupt()))?;
-        let input_digest = hash(
-            &serde_json::to_vec(&(frozen.fact(), &input.resource))
-                .map_err(|_| Domain(corrupt()))?,
-        );
-        if input_digest != head.input_digest {
-            return Err(Domain(corrupt()));
-        }
+        let manifest: Manifest = read_manifest(stream, minute, &head, bytes)
+            .map_err(format_error)
+            .map_err(Domain)?;
         let outcome = self
             .stage_measured_completeness(session, stream, &manifest, &head)
             .await?;

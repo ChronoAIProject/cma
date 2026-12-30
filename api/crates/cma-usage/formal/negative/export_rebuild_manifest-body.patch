@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_rebuild_rules.rs
++++ b/src/usage_export/measured_rebuild_rules.rs
+@@ -66,3 +66,2 @@
+         && !held
+-        && frozen
+         && current.minute == retained.minute

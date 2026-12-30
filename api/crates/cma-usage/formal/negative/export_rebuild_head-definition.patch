@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_rebuild_rules_spec.rs
++++ b/src/usage_export/measured_rebuild_rules_spec.rs
+@@ -16,3 +16,2 @@
+ pub open spec fn rebuild_head_rule(exact: bool, same_fact: bool, queued: u64, current: u64, allowed: bool) -> bool {
+-    &&& (exact ==> allowed)
+     &&& (!exact ==> (allowed <==> same_fact && queued < current))

@@ -19,6 +19,7 @@ mod measured_bridge;
 mod measured_publish;
 mod measured_discovery;
 mod measured_lease;
+mod measured_rebuild;
 
 use cma_usage::*;
 use vstd::prelude::*;

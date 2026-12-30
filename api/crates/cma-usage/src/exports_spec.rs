@@ -75,3 +75,7 @@ pub use usage_export::measured_lease_rules::{
     measured_claim_plan, measured_lease_clock, measured_lease_fenced, measured_lease_scope,
     measured_lease_seconds, ClaimHolder, MeasuredClaimPlan,
 };
+pub use usage_export::measured_rebuild_rules::{
+    rebuild_delay, rebuild_head_allows, rebuild_manifest_matches, rebuild_minute,
+    RebuildCoordinateError, RebuildScope,
+};

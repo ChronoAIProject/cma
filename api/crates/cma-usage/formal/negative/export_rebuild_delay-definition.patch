@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_rebuild_rules_spec.rs
++++ b/src/usage_export/measured_rebuild_rules_spec.rs
+@@ -28,3 +28,2 @@
+ pub open spec fn rebuild_delay_rule(outcome: MinuteOutcome, delay: Option<i64>) -> bool {
+-    &&& (outcome is Retry ==> (delay matches Some(millis) && millis as int == 60 * 1000))
+     &&& (!(outcome is Retry) ==> delay.is_none())

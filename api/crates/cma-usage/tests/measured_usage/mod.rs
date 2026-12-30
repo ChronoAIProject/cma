@@ -952,3 +952,105 @@ fn measured_lease_preserves_exact_claim_and_fence() {
     assert!(measured_lease_fenced(1));
     assert!(!measured_lease_fenced(2));
 }
+
+#[test]
+fn measured_rebuild_preserves_retained_authority() {
+    use cma_usage::usage_export::{
+        completeness::MinuteOutcome,
+        measured::completeness_rebuild::{
+            due_filter, due_target, head_allows, outcome_delay, read_manifest, rebuild_key,
+            retry_fields,
+        },
+    };
+
+    let input = prepared();
+    let mut publication = input.clone().freeze(vec![], true).unwrap();
+    assert!(publication.manifest.hold.is_none());
+    let mut head = FactHead {
+        fact_id: publication.fact_id.clone(),
+        revision: 3,
+        event_id: publication.event_id.clone(),
+        digest: "event-digest".into(),
+        evidence_id: publication.digest.clone(),
+        input_digest: publication.result_digest.clone().unwrap(),
+        resource: input.resource.clone(),
+    };
+    let source = "00000000-0000-4000-0000-000000000002";
+    let id = doc! {"usage_completeness_rebuild_v1":"9359f3bb2efa7aabd0264fb67fb1d99f91871778e9b887179d6b2debaa251ec6/00000000-0000-4000-0000-000000000002/0000000000000078"};
+    assert_eq!(rebuild_key("namespace", source, 120), id);
+    assert_eq!(
+        due_filter("namespace", DateTime::from_millis(2000)),
+        doc! {
+            "_id": {
+                "$gte":{"usage_completeness_rebuild_v1":"9359f3bb2efa7aabd0264fb67fb1d99f91871778e9b887179d6b2debaa251ec6/"},
+                "$lt":{"usage_completeness_rebuild_v1":"9359f3bb2efa7aabd0264fb67fb1d99f91871778e9b887179d6b2debaa251ec60"},
+            },
+            "due_at":{"$lte":DateTime::from_millis(2000)},
+        }
+    );
+    let mut fields = retry_fields(source, 120, &head).unwrap();
+    assert_eq!(fields.get_i64("document_schema_version"), Ok(1));
+    assert_eq!(
+        fields.get_document("head").unwrap().get_i64("revision"),
+        Ok(3)
+    );
+    assert_eq!(
+        fields.get_document("head").unwrap().get_str("digest"),
+        Ok("event-digest")
+    );
+    fields.insert("_id", id.clone());
+    assert_eq!(
+        due_target("namespace", &fields),
+        Ok((source.into(), 120, id))
+    );
+    assert_eq!(
+        due_target("other", &fields),
+        Err(MeasuredFormatError::Corrupt)
+    );
+    fields.insert("minute", 121_i64);
+    assert_eq!(
+        due_target("namespace", &fields),
+        Err(MeasuredFormatError::Corrupt)
+    );
+    fields.insert("minute", -60_i64);
+    assert_eq!(
+        due_target("namespace", &fields),
+        Err(MeasuredFormatError::Unavailable)
+    );
+
+    assert!(head_allows(&head, &head));
+    let mut successor = head.clone();
+    successor.event_id = "new-event".into();
+    assert!(!head_allows(&head, &successor));
+    successor.revision = 4;
+    assert!(head_allows(&head, &successor));
+    successor.fact_id = "another-fact".into();
+    assert!(!head_allows(&head, &successor));
+    assert_eq!(
+        outcome_delay(MinuteOutcome::Retry("refresh_hold_pending")),
+        Some(60_000)
+    );
+    assert_eq!(outcome_delay(MinuteOutcome::Held("binding_pending")), None);
+    assert_eq!(outcome_delay(MinuteOutcome::Staged), None);
+
+    let stream = &input.stream;
+    let retained = read_manifest(stream, 120, &head, &publication.bytes).unwrap();
+    assert_eq!(retained.input.minute, 120);
+    assert!(matches!(
+        read_manifest(stream, 121, &head, &publication.bytes),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    head.input_digest = "different-input".into();
+    assert!(matches!(
+        read_manifest(stream, 120, &head, &publication.bytes),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+    head.input_digest = publication.result_digest.unwrap();
+    publication.manifest.hold = Some("refresh_hold_pending".into());
+    let held = serde_json::to_vec(&publication.manifest).unwrap();
+    head.evidence_id = hash(&held);
+    assert!(matches!(
+        read_manifest(stream, 120, &head, &held),
+        Err(MeasuredFormatError::Corrupt)
+    ));
+}

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rebuild_rules.rs
++++ b/src/usage_export/measured_rebuild_rules.rs
+@@ -20,3 +20,3 @@
+ pub fn rebuild_minute(valid_source: bool, stored: i64) -> Result<u64, RebuildCoordinateError> {
+-    if stored < 0 {
++    if stored <= 0 {
+         return Err(RebuildCoordinateError::NegativeMinute);
