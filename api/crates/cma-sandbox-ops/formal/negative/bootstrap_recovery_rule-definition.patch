@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap_spec.rs
++++ b/src/lifecycle_bootstrap_spec.rs
+@@ -65,1 +65,1 @@
+-        BootstrapRecovery::NotReady => !fenced && !(status is Active),
++        BootstrapRecovery::NotReady => !(status is Active),

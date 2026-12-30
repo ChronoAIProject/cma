@@ -27,10 +27,12 @@ pub fn check_lifecycle_desktop_image_rule(available: bool, temporary: bool, pare
     assert(retained is RetainedImage); // checks lifecycle_desktop_image_rule with lifecycle_provision_client::check_lifecycle_desktop_image_rule in lifecycle_provision::lifecycle_desktop_image_rule
 }
 pub fn check_lifecycle_canary_profiles_rule() {
-    let accepted = lifecycle_canary_profiles(true, true, true, true);
+    let exact = CanaryProfiles { agent: ("a", 7), workspace: ("w", 8), sandbox: ("s", 9) };
+    let accepted = lifecycle_canary_profiles(exact, exact);
     assert(accepted);
-    let revision = lifecycle_canary_profiles(true, false, true, true);
-    assert(!revision); // checks lifecycle_canary_profiles_rule with lifecycle_provision_client::check_lifecycle_canary_profiles_rule in lifecycle_provision::lifecycle_canary_profiles_rule
+    let stale = CanaryProfiles { agent: ("a", 6), ..exact };
+    let refused = lifecycle_canary_profiles(stale, exact);
+    assert(!refused); // checks lifecycle_canary_profiles_rule with lifecycle_provision_client::check_lifecycle_canary_profiles_rule in lifecycle_provision::lifecycle_canary_profiles_rule
 }
 pub fn check_lifecycle_early_bootstrap_rule() {
     let accepted = lifecycle_early_bootstrap(true, false);
@@ -38,14 +40,20 @@ pub fn check_lifecycle_early_bootstrap_rule() {
     let consumed = lifecycle_early_bootstrap(true, true);
     assert(!consumed); // checks lifecycle_early_bootstrap_rule with lifecycle_provision_client::check_lifecycle_early_bootstrap_rule in lifecycle_provision::lifecycle_early_bootstrap_rule
 }
-pub fn check_lifecycle_inherited_scope_rule(grants: &[bool]) {
-    let granted = lifecycle_inherited_scope(grants);
-    assert(granted ==> forall|j: int| 0 <= j < grants@.len() ==> grants@[j]);
-    let allowed = &[true, true];
-    let accepted = lifecycle_inherited_scope(allowed);
-    assert(accepted);
-    let refused = &[true, false];
-    let missing = lifecycle_inherited_scope(refused);
-    assert(!missing); // checks lifecycle_inherited_scope_rule with lifecycle_provision_client::check_lifecycle_inherited_scope_rule in lifecycle_provision::lifecycle_inherited_scope_rule
+pub fn check_lifecycle_inherited_scope_rule(requested: &[&str], inherited: &[&str]) {
+    let granted = lifecycle_inherited_scope(requested, inherited);
+    assert forall|i: int| granted && 0 <= i < requested@.len() implies
+        (exists|j: int| 0 <= j < inherited@.len() && (#[trigger] requested@[i])@ == inherited@[j]@) by {
+        assert(cma_sandbox_ops::operation_rules::binding_alias_contains(inherited@, requested@[i]));
+    }
+    let have = &["base", "extra"];
+    let allowed = &["extra", "base"];
+    assert(allowed@.len() == 2 && have@.len() == 2);
+    assert(allowed@[0]@ == have@[1]@ && allowed@[1]@ == have@[0]@);
+    let accepted = lifecycle_inherited_scope(allowed, have);
+    assert(accepted); // checks lifecycle_inherited_scope_rule with lifecycle_provision_client::check_lifecycle_inherited_scope_rule in lifecycle_provision::lifecycle_inherited_scope_rule
+    let rejected = &["unknown"];
+    let missing = lifecycle_inherited_scope(rejected, have);
+    assert(!missing);
 }
 }

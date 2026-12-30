@@ -52,18 +52,29 @@ pub fn check_lifecycle_retained_parent_rule(recorded: Option<&str>, observed: &s
     let foreign = lifecycle_retained_parent(Some("x"), "s");
     assert(!foreign); // checks lifecycle_retained_parent_rule with lifecycle_authority_client::check_lifecycle_retained_parent_rule in lifecycle_authority::lifecycle_retained_parent_rule
 }
-pub fn check_lifecycle_takeover_eligible_rule(assigned_bucket: Option<bool>, rank_zero: bool, holder_live: bool) {
-    let permitted = lifecycle_takeover_eligible(assigned_bucket, rank_zero, holder_live);
-    assert(permitted ==> !holder_live);
-    assert(permitted && assigned_bucket.is_none() ==> rank_zero);
-    let case_1 = lifecycle_takeover_eligible(Some(true), false, false);
-    assert(case_1);
-    let case_2 = lifecycle_takeover_eligible(None, true, false);
-    assert(case_2);
-    let case_3 = lifecycle_takeover_eligible(Some(false), true, false);
-    assert(!case_3); // checks lifecycle_takeover_eligible_rule with lifecycle_authority_client::check_lifecycle_takeover_eligible_rule in lifecycle_authority::lifecycle_takeover_eligible_rule
-    let case_4 = lifecycle_takeover_eligible(Some(true), false, true);
-    assert(!case_4);
+pub fn check_lifecycle_contextual_replay_rule(context: bool, actor: Option<Option<&str>>, caller: &str) {
+    let admission = lifecycle_contextual_replay(context, actor, caller);
+    assert(admission is NoParent <==> !context);
+    assert(admission is ObserveParent && actor.is_some() ==> actor.unwrap().is_some() && actor.unwrap().unwrap()@ == caller@); // checks lifecycle_contextual_replay_rule with lifecycle_authority_client::check_lifecycle_contextual_replay_rule in lifecycle_authority::lifecycle_contextual_replay_rule
+    let ordinary = lifecycle_contextual_replay(true, Some(Some("owner")), "owner");
+    assert(ordinary is ObserveParent);
+    let unrelated = lifecycle_contextual_replay(false, Some(None), "owner");
+    assert(unrelated is NoParent);
+    let delegated = lifecycle_contextual_replay(true, Some(None), "owner");
+    assert(delegated is Forbidden);
+}
+pub fn check_lifecycle_takeover_eligible_rule(shard: Option<u16>, assigned: &[u16], rank_zero: bool, holder: &str, live: &[String]) {
+    let eligible = lifecycle_takeover_eligible(shard, assigned, rank_zero, holder, live);
+    assert(eligible && shard.is_none() ==> rank_zero);
+    assert(eligible ==> forall|i: int| 0 <= i < live@.len() ==> live@[i]@ != holder@);
+    let assigned = &[4u16];
+    let live = &[];
+    let no_holder = lifecycle_takeover_eligible(Some(4), assigned, false, "old", live);
+    assert(no_holder);
+    let rank_only = lifecycle_takeover_eligible(None, assigned, true, "old", live);
+    assert(rank_only);
+    let foreign = lifecycle_takeover_eligible(Some(9), assigned, true, "old", live);
+    assert(!foreign); // checks lifecycle_takeover_eligible_rule with lifecycle_authority_client::check_lifecycle_takeover_eligible_rule in lifecycle_authority::lifecycle_takeover_eligible_rule
 }
 pub fn check_lifecycle_cancellation_settled_rule(failed: bool, sandbox: bool, agent: bool) {
     let settled = lifecycle_cancellation_settled(failed, sandbox, agent);

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap.rs
++++ b/src/lifecycle_bootstrap.rs
+@@ -42,1 +42,1 @@
+-        && workspaces[0].1 == expected_workspace.1
++        && workspaces[0].1 <= expected_workspace.1

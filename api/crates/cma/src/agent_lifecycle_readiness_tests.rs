@@ -2,7 +2,10 @@ use super::*;
 use crate::agent_lifecycle::workspace::tests::fixture;
 use layer2_core::profiles::store::InMemoryProfileStore;
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore};
+use layer2_core::sandbox::Workspace;
 use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, SandboxPolicy};
+use layer2_core::WorkspaceId;
+use readiness::{observe, Observation};
 
 fn caller(subject: &str) -> Caller {
     Caller::new(
@@ -47,6 +50,7 @@ impl Fixture {
             exact.then_some(&self.workspace.id),
         )
         .await
+        .map_err(observation_error)
     }
 
     async fn ready(
@@ -57,6 +61,7 @@ impl Fixture {
             .await?
             .ready_workspace(&self.workspaces, &self.caller)
             .await
+            .map_err(workspace_error)
     }
 
     async fn sandbox_status(&self, status: SandboxStatus) {
@@ -161,7 +166,8 @@ async fn recorded_workspace_cannot_belong_to_another_owned_sandbox() {
         &other.id,
         Some(&f.workspace.id),
     )
-    .await;
+    .await
+    .map_err(observation_error);
     assert!(
         matches!(result, Err(AgentLifecycleProvisioningError::Conflict(detail))
         if detail == "the recorded workspace belongs to another Sandbox")

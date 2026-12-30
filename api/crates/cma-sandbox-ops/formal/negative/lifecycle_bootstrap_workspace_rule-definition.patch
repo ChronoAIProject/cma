@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap_spec.rs
++++ b/src/lifecycle_bootstrap_spec.rs
+@@ -28,1 +28,1 @@
+-        && (forall|other: int| is_bootstrap_workspace(page, other) ==> other == index)
++        && true

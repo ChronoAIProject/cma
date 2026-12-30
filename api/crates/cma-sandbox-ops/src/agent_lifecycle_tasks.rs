@@ -31,8 +31,8 @@ impl TaskScope {
         self.0.tasks.lock().unwrap().is_none()
     }
 
-    // formal: blocked — JoinSet reaps completed handles under its mutex before lifecycle_task_capacity qualifies the observed live count | lifecycle_tasks::two_hundred_callers_share_one_bounded_task_set
     /// Admission and closure share one short lock, never held across IO.
+    // formal: blocked — JoinSet reaps completed handles under its mutex before lifecycle_task_capacity qualifies the observed live count | lifecycle_tasks::two_hundred_callers_share_one_bounded_task_set
     pub fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
         let mut state = self.0.tasks.lock().unwrap();
         let Some(tasks) = state.as_mut() else {

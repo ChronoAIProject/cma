@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap_spec.rs
++++ b/src/lifecycle_bootstrap_spec.rs
+@@ -17,1 +17,1 @@
+-        && workspaces@[0].1 == expected_workspace.1
++        && (workspaces@[0].1 == expected_workspace.1 || result)

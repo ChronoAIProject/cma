@@ -89,11 +89,16 @@ impl InlineAgentLifecycle {
         request: &AgentLifecycleCreateRequest,
         recorded_parent: Option<&str>,
     ) -> Result<(), AgentLifecycleProvisioningError> {
-        if request.workspace_id.is_none() && request.sandbox_id.is_none() {
-            return Ok(());
-        }
-        if actor.is_some_and(|actor| actor.ordinary_subject() != Some(&caller.subject)) {
-            return Err(AgentLifecycleProvisioningError::Forbidden);
+        match lifecycle_rules::lifecycle_contextual_replay(
+            request.workspace_id.is_some() || request.sandbox_id.is_some(),
+            actor.map(|actor| actor.ordinary_subject().map(SubjectId::as_str)),
+            caller.subject.as_str(),
+        ) {
+            lifecycle_rules::ContextualReplay::NoParent => return Ok(()),
+            lifecycle_rules::ContextualReplay::Forbidden => {
+                return Err(AgentLifecycleProvisioningError::Forbidden);
+            }
+            lifecycle_rules::ContextualReplay::ObserveParent => {}
         }
         let parent = if let Some(workspace_id) = &request.workspace_id {
             self.workspaces

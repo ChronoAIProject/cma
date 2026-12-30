@@ -1,5 +1,5 @@
 --- a/src/lifecycle_provision_rules_spec.rs
 +++ b/src/lifecycle_provision_rules_spec.rs
 @@ -21,1 +21,1 @@
--    result <==> (agent && revision && workspace && sandbox)
-+    (result <==> (agent && revision && workspace && sandbox)) || (result && agent && !revision && workspace && sandbox)
+-    result <==> (observed.agent.0@ == admitted.agent.0@ && observed.agent.1 == admitted.agent.1
++    result <==> (observed.agent.0@ == admitted.agent.0@ && (observed.agent.1 == admitted.agent.1 || result)

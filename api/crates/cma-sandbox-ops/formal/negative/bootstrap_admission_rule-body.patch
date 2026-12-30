@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap.rs
++++ b/src/lifecycle_bootstrap.rs
+@@ -132,1 +132,1 @@
+-            BootstrapAdmission::ReserveUnderColdCreate
++            BootstrapAdmission::ReadExisting

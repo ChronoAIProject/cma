@@ -60,4 +60,34 @@ pub fn check_lifecycle_commit_rule(commit: &[u8]) {
     let accepted = lifecycle_commit(pin);
     assert(accepted); // checks lifecycle_commit_rule with lifecycle_readiness_client::check_lifecycle_commit_rule in lifecycle_readiness::lifecycle_commit_rule
 }
+
+pub fn check_workspace_observation_rule() {
+    let recorded = b"sandbox_create_timeout";
+    let cold = workspace_observation(true, Some(recorded));
+    assert(cold is ColdSandboxTimeout);
+    let absent = workspace_observation(true, None);
+    assert(absent is WorkspaceFailure);
+    let active = workspace_observation(false, Some(recorded));
+    assert(active is ObserveParent); // checks workspace_observation_rule with lifecycle_readiness_client::check_workspace_observation_rule in lifecycle_readiness::workspace_and_sandbox_observation_rules
+}
+
+pub fn check_sandbox_observation_rule(parent: Option<&str>, requested: &str, terminal: bool) {
+    let outcome = sandbox_observation(parent, requested, terminal);
+    assert(outcome is Accepted ==> !terminal && (parent.is_none() || parent.unwrap()@ == requested@));
+    let exact = sandbox_observation(Some("sandbox"), "sandbox", false);
+    assert(exact is Accepted);
+    let foreign = sandbox_observation(Some("other"), "sandbox", true);
+    assert(foreign is WorkspaceBelongsToAnotherSandbox); // checks sandbox_observation_rule with lifecycle_readiness_client::check_sandbox_observation_rule in lifecycle_readiness::workspace_and_sandbox_observation_rules
+    let failed = sandbox_observation(None, "sandbox", true);
+    assert(failed is SandboxFailed);
+}
+
+pub fn check_first_ready_workspace_rule() {
+    let blank = &[false, false];
+    let missing = first_ready_workspace(blank);
+    assert(missing.is_none());
+    let later = &[false, true, true];
+    let selected = first_ready_workspace(later);
+    assert(selected == Some(1usize)); // checks first_ready_workspace_rule with lifecycle_readiness_client::check_first_ready_workspace_rule in lifecycle_readiness::workspace_and_sandbox_observation_rules
+}
 }

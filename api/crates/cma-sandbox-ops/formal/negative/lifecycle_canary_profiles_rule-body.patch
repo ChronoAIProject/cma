@@ -1,5 +1,5 @@
 --- a/src/lifecycle_provision_rules.rs
 +++ b/src/lifecycle_provision_rules.rs
-@@ -71,1 +71,1 @@
--    agent && revision && workspace && sandbox
-+    agent && workspace && sandbox
+@@ -75,1 +75,1 @@
+-        && observed.agent.1 == admitted.agent.1
++        && observed.agent.1 <= admitted.agent.1

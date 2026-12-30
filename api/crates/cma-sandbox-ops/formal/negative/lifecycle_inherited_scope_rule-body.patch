@@ -1,5 +1,5 @@
 --- a/src/lifecycle_provision_rules.rs
 +++ b/src/lifecycle_provision_rules.rs
 @@ -91,1 +91,1 @@
--            return false;
-+            return true;
+-    crate::operation_rules::binding_alias_subset(requested, inherited)
++    crate::operation_rules::binding_alias_subset(inherited, requested)

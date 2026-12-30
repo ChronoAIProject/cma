@@ -2304,3 +2304,6 @@ mod lifecycle_provision;
 
 #[path = "boundary/lifecycle_tasks.rs"]
 mod lifecycle_tasks;
+
+#[path = "boundary/lifecycle_bootstrap.rs"]
+mod lifecycle_bootstrap;

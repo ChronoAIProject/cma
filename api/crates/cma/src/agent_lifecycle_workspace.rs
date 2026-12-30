@@ -223,11 +223,15 @@ fn validate_scopes_for(
         &request.profile.clone().unwrap_or_default().permissions,
         behavior,
     )?;
-    let inherited_grants: Vec<_> = requested
+    let requested: Vec<_> = requested
         .iter()
-        .map(|service| inherited.contains(service))
+        .map(layer2_core::ServiceId::as_str)
         .collect();
-    if !lifecycle_inherited_scope(&inherited_grants) {
+    let inherited: Vec<_> = inherited
+        .iter()
+        .map(layer2_core::ServiceId::as_str)
+        .collect();
+    if !lifecycle_inherited_scope(&requested, &inherited) {
         return Err(AgentLifecycleProvisioningError::Invalid("an Agent in an existing Workspace inherits its Sandbox key scope; additional services require updating that Sandbox first".into()));
     }
     Ok(())

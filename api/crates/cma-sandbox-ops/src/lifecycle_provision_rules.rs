@@ -60,15 +60,23 @@ pub fn lifecycle_desktop_image(
     }
 }
 
-// Rule — Every canary profile must retain the exact recorded Agent identity, revision, Workspace profile and Sandbox profile.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_canary_profiles_rule(agent, revision, workspace, sandbox, result)))]
-pub fn lifecycle_canary_profiles(
-    agent: bool,
-    revision: bool,
-    workspace: bool,
-    sandbox: bool,
-) -> bool {
-    agent && revision && workspace && sandbox
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CanaryProfiles<'a> {
+    pub agent: (&'a str, u32),
+    pub workspace: (&'a str, u32),
+    pub sandbox: (&'a str, u32),
+}
+
+// Rule — Every canary profile must retain the exact originally admitted identifier and revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_canary_profiles_rule(observed, admitted, result)))]
+pub fn lifecycle_canary_profiles(observed: CanaryProfiles<'_>, admitted: CanaryProfiles<'_>) -> bool {
+    observed.agent.0 == admitted.agent.0
+        && observed.agent.1 == admitted.agent.1
+        && observed.workspace.0 == admitted.workspace.0
+        && observed.workspace.1 == admitted.workspace.1
+        && observed.sandbox.0 == admitted.sandbox.0
+        && observed.sandbox.1 == admitted.sandbox.1
 }
 
 // Rule — Early bootstrap is available for repository-profile behavior only before native preparation has already been consumed.
@@ -78,19 +86,7 @@ pub fn lifecycle_early_bootstrap(repository_profile: bool, native_consumed: bool
 }
 
 // Rule — An existing Workspace or Sandbox cannot enlarge its inherited service scope; every requested service must already be granted.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_inherited_scope_rule(grants, result)))]
-pub fn lifecycle_inherited_scope(grants: &[bool]) -> bool {
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
-        0 <= index <= grants.len(),
-        forall|j: int| 0 <= j < index ==> grants@[j],
-        decreases grants.len() - index,
-    ))]
-    while index < grants.len() {
-        if !grants[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_inherited_scope_rule(requested, inherited, result)))]
+pub fn lifecycle_inherited_scope(requested: &[&str], inherited: &[&str]) -> bool {
+    crate::operation_rules::binding_alias_subset(requested, inherited)
 }

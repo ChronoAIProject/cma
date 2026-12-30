@@ -88,3 +88,46 @@ async fn takeover_scan_retries_only_temporary_failure() {
     );
     assert_eq!(observed, [Duration::ZERO, Duration::from_millis(100)]);
 }
+
+#[test]
+fn workspace_and_sandbox_observation_rules() {
+    use SandboxObservation::*;
+    use WorkspaceObservation::*;
+
+    assert_eq!(
+        workspace_observation(false, Some(b"sandbox_create_timeout")),
+        ObserveParent
+    );
+    assert_eq!(
+        workspace_observation(true, Some(b"sandbox_create_timeout")),
+        ColdSandboxTimeout
+    );
+    assert_eq!(
+        workspace_observation(true, Some(b"sandbox_create_timeout_extra")),
+        WorkspaceFailure
+    );
+    assert_eq!(
+        workspace_observation(true, Some(b"repository_missing")),
+        RepositoryFailure
+    );
+    assert_eq!(
+        workspace_observation(true, Some(b"repository")),
+        WorkspaceFailure
+    );
+    assert_eq!(workspace_observation(true, None), WorkspaceFailure);
+
+    assert_eq!(
+        sandbox_observation(Some("original"), "original", false),
+        Accepted
+    );
+    assert_eq!(
+        sandbox_observation(Some("foreign"), "original", true),
+        WorkspaceBelongsToAnotherSandbox
+    );
+    assert_eq!(sandbox_observation(None, "original", true), SandboxFailed);
+
+    assert_eq!(first_ready_workspace(&[]), None);
+    assert_eq!(first_ready_workspace(&[false, false]), None);
+    assert_eq!(first_ready_workspace(&[false, true, true]), Some(1));
+    assert_eq!(first_ready_workspace(&[true, true]), Some(0));
+}

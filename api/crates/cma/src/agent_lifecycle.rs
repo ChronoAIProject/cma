@@ -12,7 +12,7 @@ pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
 use cma_sandbox_ops::lifecycle_provision_rules::{
-    lifecycle_canary_profiles, lifecycle_early_bootstrap,
+    lifecycle_canary_profiles, lifecycle_early_bootstrap, CanaryProfiles,
 };
 use layer1_public::rest::{
     AgentLifecycleCreateReceipt, AgentLifecycleCreateRequest, AgentLifecycleOperationReadError,
@@ -302,10 +302,16 @@ impl InlineAgentLifecycle {
         let (agent_revision, workspace_profile, sandbox_profile) = profile_result?;
         if let Some(expected) = canary_profiles {
             if !lifecycle_canary_profiles(
-                expected.agent.id == agent_revision.profile_id,
-                expected.agent.revision == agent_revision.revision,
-                expected.workspace == workspace_profile,
-                expected.sandbox == sandbox_profile,
+                CanaryProfiles {
+                    agent: (agent_revision.profile_id.as_str(), agent_revision.revision),
+                    workspace: (workspace_profile.id.as_str(), workspace_profile.revision),
+                    sandbox: (sandbox_profile.id.as_str(), sandbox_profile.revision),
+                },
+                CanaryProfiles {
+                    agent: (expected.agent.id.as_str(), expected.agent.revision),
+                    workspace: (expected.workspace.id.as_str(), expected.workspace.revision),
+                    sandbox: (expected.sandbox.id.as_str(), expected.sandbox.revision),
+                },
             ) {
                 return Err(AgentLifecycleProvisioningError::Conflict(
                     "The canary profiles do not match the admitted operation.".into(),

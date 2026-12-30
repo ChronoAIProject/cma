@@ -1012,3 +1012,6 @@ mod lifecycle_setup_client;
 
 #[path = "lifecycle_provision_client.rs"]
 mod lifecycle_provision_client;
+
+#[path = "lifecycle_bootstrap_client.rs"]
+mod lifecycle_bootstrap_client;

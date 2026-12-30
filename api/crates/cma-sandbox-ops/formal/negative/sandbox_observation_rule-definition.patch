@@ -1,0 +1,5 @@
+--- a/src/lifecycle_readiness_rules_spec.rs
++++ b/src/lifecycle_readiness_rules_spec.rs
+@@ -58,1 +58,1 @@
+-        SandboxObservation::SandboxFailed => terminal && !other_parent,
++        SandboxObservation::SandboxFailed => terminal,

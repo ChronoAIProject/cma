@@ -1,13 +1,25 @@
 //! Report observed provisioning gates without waiting for the whole Agent.
 use super::*;
+use cma_sandbox_ops::agent_lifecycle_readiness as readiness;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
 use layer2_core::sandbox::store::AgentLogStore;
 #[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 
-#[path = "agent_lifecycle_readiness.rs"]
-mod readiness;
+#[cfg(test)]
+#[path = "agent_lifecycle_readiness_tests.rs"]
+mod readiness_tests;
+
+fn observation_error(error: readiness::ObservationError) -> AgentLifecycleProvisioningError {
+    match error {
+        readiness::ObservationError::Workspace(error) => workspace_error(error),
+        readiness::ObservationError::Sandbox(error) => sandbox_error(error),
+        readiness::ObservationError::Conflict(detail) => {
+            AgentLifecycleProvisioningError::Conflict(detail)
+        }
+    }
+}
 
 impl InlineAgentLifecycle {
     pub(super) async fn progress(
@@ -61,7 +73,7 @@ impl InlineAgentLifecycle {
             )
         };
         let (sandboxes, workspaces) = (&self.sandbox, &self.workspaces);
-        let observe = || {
+        let observe = || async {
             readiness::observe(
                 sandboxes,
                 workspaces,
@@ -69,6 +81,8 @@ impl InlineAgentLifecycle {
                 sandbox_id,
                 expected_workspace,
             )
+            .await
+            .map_err(observation_error)
         };
         if !remaining.is_zero() {
             let claim_deadline = deadline.min(started + Duration::from_secs(180));
@@ -95,7 +109,11 @@ impl InlineAgentLifecycle {
                         key_ready().await?;
                         key_reported = true;
                     }
-                    if let Some(id) = observation.ready_workspace(workspaces, caller).await? {
+                    if let Some(id) = observation
+                        .ready_workspace(workspaces, caller)
+                        .await
+                        .map_err(workspace_error)?
+                    {
                         return Ok(id);
                     }
                     tokio::select! {
@@ -113,7 +131,11 @@ impl InlineAgentLifecycle {
         }
 
         let final_read = tokio::time::timeout(Duration::from_secs(2), async {
-            observe().await?.ready_workspace(workspaces, caller).await
+            observe()
+                .await?
+                .ready_workspace(workspaces, caller)
+                .await
+                .map_err(workspace_error)
         })
         .await;
         match final_read {

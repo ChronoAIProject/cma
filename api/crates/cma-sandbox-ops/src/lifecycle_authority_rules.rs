@@ -43,10 +43,11 @@ pub fn lifecycle_replay_qualification(
     requested_deployment: &str,
     requested_digest: &str,
 ) -> ReplayQualification {
-    if let Some(requested) = requested_operation {
-        if requested != recorded_operation {
+    match requested_operation {
+        Some(requested) if requested != recorded_operation => {
             return ReplayQualification::StaleFence;
         }
+        _ => {}
     }
     match recorded_wire {
         Some((deployment, digest))
@@ -67,14 +68,69 @@ pub fn lifecycle_retained_parent(recorded: Option<&str>, observed: &str) -> bool
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextualReplay {
+    NoParent,
+    ObserveParent,
+    Forbidden,
+}
+
+// Rule — Only contextual replay checks a supplied actor; the actor must name the authenticated ordinary caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_contextual_replay_rule(contextual, actor, caller, result)))]
+pub fn lifecycle_contextual_replay(
+    contextual: bool,
+    actor: Option<Option<&str>>,
+    caller: &str,
+) -> ContextualReplay {
+    if !contextual {
+        return ContextualReplay::NoParent;
+    }
+    match actor {
+        None => ContextualReplay::ObserveParent,
+        Some(Some(subject)) if subject == caller => ContextualReplay::ObserveParent,
+        _ => ContextualReplay::Forbidden,
+    }
+}
+
 // Rule — A lost lifecycle claim belongs to the current assigned shard, or rank zero for an unsharded claim, and its old holder must be absent.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_takeover_eligible_rule(assigned_bucket, rank_zero, holder_live, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_takeover_eligible_rule(shard, assigned, rank_zero, holder, live, result)))]
 pub fn lifecycle_takeover_eligible(
-    assigned_bucket: Option<bool>,
+    shard: Option<u16>,
+    assigned: &[u16],
     rank_zero: bool,
-    holder_live: bool,
+    holder: &str,
+    live: &[String],
 ) -> bool {
-    assigned_bucket.unwrap_or(rank_zero) && !holder_live
+    if let Some(bucket) = shard {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            0 <= index <= assigned.len(),
+            forall|i: int| 0 <= i < index ==> assigned@[i] != bucket,
+            decreases assigned.len() - index,
+        ))]
+        while index < assigned.len() && assigned[index] != bucket {
+            index += 1;
+        }
+        if index == assigned.len() {
+            return false;
+        }
+    } else if !rank_zero {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= live.len(),
+        forall|i: int| 0 <= i < index ==> live@[i]@ != holder@,
+        decreases live.len() - index,
+    ))]
+    while index < live.len() {
+        if live[index].as_str() == holder {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 // Rule — Unallocated creation cancellation is observable only as failed with neither Sandbox nor Agent identity.

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_bootstrap.rs
++++ b/src/lifecycle_bootstrap.rs
+@@ -95,1 +95,1 @@
+-    BootstrapWorkspaceSelection::Exact(index)
++    BootstrapWorkspaceSelection::Missing

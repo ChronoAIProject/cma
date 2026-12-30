@@ -33,11 +33,40 @@ fn lifecycle_desktop_image_rule() {
 }
 #[test]
 fn lifecycle_canary_profiles_rule() {
-    assert!(lifecycle_canary_profiles(true, true, true, true));
-    assert!(!lifecycle_canary_profiles(true, false, true, true));
-    assert!(!lifecycle_canary_profiles(false, true, true, true));
-    assert!(!lifecycle_canary_profiles(true, true, false, true));
-    assert!(!lifecycle_canary_profiles(true, true, true, false));
+    let exact = CanaryProfiles {
+        agent: ("a", 7),
+        workspace: ("w", 8),
+        sandbox: ("s", 9),
+    };
+    assert!(lifecycle_canary_profiles(exact, exact));
+    assert!(!lifecycle_canary_profiles(
+        CanaryProfiles {
+            agent: ("a", 6),
+            ..exact
+        },
+        exact
+    ));
+    assert!(!lifecycle_canary_profiles(
+        CanaryProfiles {
+            agent: ("other", 7),
+            ..exact
+        },
+        exact
+    ));
+    assert!(!lifecycle_canary_profiles(
+        CanaryProfiles {
+            workspace: ("w", 9),
+            ..exact
+        },
+        exact
+    ));
+    assert!(!lifecycle_canary_profiles(
+        CanaryProfiles {
+            sandbox: ("other", 9),
+            ..exact
+        },
+        exact
+    ));
 }
 #[test]
 fn lifecycle_early_bootstrap_rule() {
@@ -47,8 +76,11 @@ fn lifecycle_early_bootstrap_rule() {
 }
 #[test]
 fn lifecycle_inherited_scope_rule() {
-    assert!(lifecycle_inherited_scope(&[]));
-    assert!(lifecycle_inherited_scope(&[true, true]));
-    assert!(!lifecycle_inherited_scope(&[true, false]));
-    assert!(!lifecycle_inherited_scope(&[false, true]));
+    assert!(lifecycle_inherited_scope(&[], &[]));
+    assert!(lifecycle_inherited_scope(
+        &["b", "a", "a"],
+        &["a", "b", "c"]
+    ));
+    assert!(!lifecycle_inherited_scope(&["a", "unknown"], &["a", "b"]));
+    assert!(!lifecycle_inherited_scope(&["unknown", "a"], &["a", "b"]));
 }

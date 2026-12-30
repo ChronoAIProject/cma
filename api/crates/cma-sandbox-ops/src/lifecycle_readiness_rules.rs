@@ -84,3 +84,74 @@ pub fn lifecycle_commit(commit: &[u8]) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceObservation {
+    ObserveParent,
+    ColdSandboxTimeout,
+    RepositoryFailure,
+    WorkspaceFailure,
+}
+
+// Rule — A failed Workspace takes precedence; only the original timeout or repository category gets a specific diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_observation_rule(failed, class, result)))]
+pub fn workspace_observation(failed: bool, class: Option<&[u8]>) -> WorkspaceObservation {
+    use crate::rules::byte_prefix;
+    if !failed {
+        return WorkspaceObservation::ObserveParent;
+    }
+    let Some(class) = class else {
+        return WorkspaceObservation::WorkspaceFailure;
+    };
+    let timeout: &[u8] = b"sandbox_create_timeout";
+    if class.len() == timeout.len() && byte_prefix(class, timeout) {
+        WorkspaceObservation::ColdSandboxTimeout
+    } else if byte_prefix(class, b"repository_") {
+        WorkspaceObservation::RepositoryFailure
+    } else {
+        WorkspaceObservation::WorkspaceFailure
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SandboxObservation {
+    Accepted,
+    WorkspaceBelongsToAnotherSandbox,
+    SandboxFailed,
+}
+
+// Rule — An exact Workspace must belong to the requested Sandbox before the Sandbox lifecycle is considered.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_observation_rule(workspace_parent, requested, terminal, result)))]
+pub fn sandbox_observation(
+    workspace_parent: Option<&str>,
+    requested: &str,
+    terminal: bool,
+) -> SandboxObservation {
+    if !crate::lifecycle_authority_rules::lifecycle_retained_parent(workspace_parent, requested) {
+        SandboxObservation::WorkspaceBelongsToAnotherSandbox
+    } else if terminal {
+        SandboxObservation::SandboxFailed
+    } else {
+        SandboxObservation::Accepted
+    }
+}
+
+// Rule — A sibling read uses the earliest ready Workspace in the supplied page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_ready_workspace_rule(ready, result)))]
+pub fn first_ready_workspace(ready: &[bool]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= ready.len(),
+        forall|i: int| 0 <= i < index ==> !ready@[i],
+        decreases ready.len() - index,
+    ))]
+    while index < ready.len() {
+        if ready[index] {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}

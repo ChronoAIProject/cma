@@ -57,10 +57,36 @@ fn lifecycle_retained_parent_rule() {
 
 #[test]
 fn lifecycle_takeover_eligible_rule() {
-    assert!(lifecycle_takeover_eligible(Some(true), false, false));
-    assert!(lifecycle_takeover_eligible(None, true, false));
-    assert!(!lifecycle_takeover_eligible(Some(false), true, false));
-    assert!(!lifecycle_takeover_eligible(Some(true), false, true));
+    assert!(lifecycle_takeover_eligible(
+        Some(4),
+        &[4],
+        false,
+        "old",
+        &[]
+    ));
+    assert!(lifecycle_takeover_eligible(None, &[4], true, "old", &[]));
+    assert!(!lifecycle_takeover_eligible(
+        Some(9),
+        &[4],
+        true,
+        "old",
+        &[]
+    ));
+    assert!(!lifecycle_takeover_eligible(None, &[4], false, "old", &[]));
+    assert!(!lifecycle_takeover_eligible(
+        Some(4),
+        &[4],
+        false,
+        "old",
+        &["old".into()]
+    ));
+    assert!(lifecycle_takeover_eligible(
+        Some(4),
+        &[4],
+        false,
+        "old",
+        &["other".into()]
+    ));
 }
 
 #[test]
@@ -114,4 +140,29 @@ fn lifecycle_add_github_scope_rule() {
     assert!(!lifecycle_add_github_scope(true, true, false));
     assert!(!lifecycle_add_github_scope(false, true, true));
     assert!(!lifecycle_add_github_scope(false, false, false));
+}
+
+#[test]
+fn lifecycle_contextual_replay_rule() {
+    use ContextualReplay::*;
+    assert_eq!(
+        lifecycle_contextual_replay(true, None, "owner"),
+        ObserveParent
+    );
+    assert_eq!(
+        lifecycle_contextual_replay(true, Some(Some("owner")), "owner"),
+        ObserveParent
+    );
+    assert_eq!(
+        lifecycle_contextual_replay(true, Some(Some("other")), "owner"),
+        Forbidden
+    );
+    assert_eq!(
+        lifecycle_contextual_replay(true, Some(None), "owner"),
+        Forbidden
+    );
+    assert_eq!(
+        lifecycle_contextual_replay(false, Some(None), "owner"),
+        NoParent
+    );
 }

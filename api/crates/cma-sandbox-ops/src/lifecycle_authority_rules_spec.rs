@@ -27,8 +27,23 @@ pub open spec fn lifecycle_replay_qualification_rule(
 pub open spec fn lifecycle_retained_parent_rule(recorded: Option<&str>, observed: &str, result: bool) -> bool {
     result <==> (recorded.is_some() ==> recorded.unwrap()@ == observed@)
 }
-pub open spec fn lifecycle_takeover_eligible_rule(assigned_bucket: Option<bool>, rank_zero: bool, holder_live: bool, result: bool) -> bool {
-    result <==> (!holder_live && (assigned_bucket == Some(true) || (assigned_bucket.is_none() && rank_zero)))
+pub open spec fn lifecycle_contextual_replay_rule(
+    contextual: bool, actor: Option<Option<&str>>, caller: &str, result: ContextualReplay,
+) -> bool {
+    let ordinary = actor.is_none()
+        || (actor.unwrap().is_some() && actor.unwrap().unwrap()@ == caller@);
+    match result {
+        ContextualReplay::NoParent => !contextual,
+        ContextualReplay::ObserveParent => contextual && ordinary,
+        ContextualReplay::Forbidden => contextual && !ordinary,
+    }
+}
+pub open spec fn lifecycle_takeover_eligible_rule(shard: Option<u16>, assigned: &[u16], rank_zero: bool, holder: &str, live: &[String], result: bool) -> bool {
+    let local = match shard {
+        Some(bucket) => exists|i: int| 0 <= i < assigned@.len() && assigned@[i] == bucket,
+        None => rank_zero,
+    };
+    result <==> local && (forall|i: int| 0 <= i < live@.len() ==> live@[i]@ != holder@)
 }
 pub open spec fn lifecycle_cancellation_settled_rule(failed: bool, sandbox: bool, agent: bool, result: bool) -> bool {
     result <==> (failed && !(sandbox || agent))

@@ -76,13 +76,12 @@ impl InlineAgentLifecycle {
         let Some((view, live)) = custody.routing.lifecycle_scope() else {
             return Ok(None);
         };
-        let assigned = claim
-            .shard_id
-            .map(|shard| view.my_assigned_buckets().binary_search(&shard).is_ok());
         if !lifecycle_rules::lifecycle_takeover_eligible(
-            assigned,
+            claim.shard_id,
+            view.my_assigned_buckets(),
             view.is_rank_zero(),
-            live.contains(&claim.holder),
+            &claim.holder,
+            &live,
         ) {
             return Ok(None);
         }

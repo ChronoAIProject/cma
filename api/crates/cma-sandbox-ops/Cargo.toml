@@ -2622,6 +2622,60 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Match Agent lifecycle bootstrap to the original private profiles and reserved Workspace slot."
+items = [
+    "agent_lifecycle_bootstrap",
+    "agent_lifecycle_bootstrap::BootstrapError",
+    "agent_lifecycle_bootstrap::BootstrapError::Sandbox",
+    "agent_lifecycle_bootstrap::BootstrapError::Sandbox::0",
+    "agent_lifecycle_bootstrap::BootstrapError::Workspace",
+    "agent_lifecycle_bootstrap::BootstrapError::Workspace::0",
+    "agent_lifecycle_bootstrap::BootstrapError::Conflict",
+    "agent_lifecycle_bootstrap::BootstrapError::Conflict::0",
+    "agent_lifecycle_bootstrap::BootstrapError::Unavailable",
+    "agent_lifecycle_bootstrap::BootstrapTarget",
+    "agent_lifecycle_bootstrap::BootstrapTarget::sandbox_id",
+    "agent_lifecycle_bootstrap::BootstrapTarget::sandbox_profile",
+    "agent_lifecycle_bootstrap::BootstrapTarget::workspace_profile",
+    "agent_lifecycle_bootstrap::BootstrapTarget::operation_id",
+    "agent_lifecycle_bootstrap::BootstrapTarget::lifecycle_token",
+    "agent_lifecycle_bootstrap::reserve_bootstrap_workspace",
+    "agent_lifecycle_bootstrap::validate_recorded_agent",
+    "lifecycle_bootstrap::BootstrapParentStatus",
+    "lifecycle_bootstrap::BootstrapParentStatus::Active",
+    "lifecycle_bootstrap::BootstrapParentStatus::Provisioning",
+    "lifecycle_bootstrap::BootstrapParentStatus::Terminal",
+    "lifecycle_bootstrap::BootstrapParentStatus::Other",
+    "lifecycle_bootstrap::BootstrapParentLease",
+    "lifecycle_bootstrap::BootstrapParentLease::Provision",
+    "lifecycle_bootstrap::BootstrapParentLease::FencingRollback",
+    "lifecycle_bootstrap::BootstrapParentLease::Other",
+    "lifecycle_bootstrap::BootstrapAdmission",
+    "lifecycle_bootstrap::BootstrapAdmission::ParentFailed",
+    "lifecycle_bootstrap::BootstrapAdmission::ReserveUnderColdCreate",
+    "lifecycle_bootstrap::BootstrapAdmission::ReadExisting",
+    "lifecycle_bootstrap::BootstrapRecovery",
+    "lifecycle_bootstrap::BootstrapRecovery::AwaitRollback",
+    "lifecycle_bootstrap::BootstrapRecovery::ReadExisting",
+    "lifecycle_bootstrap::BootstrapRecovery::NotReady",
+    "lifecycle_bootstrap::bootstrap_admission",
+    "lifecycle_bootstrap::bootstrap_recovery",
+    "lifecycle_bootstrap",
+    "lifecycle_bootstrap::BootstrapWorkspace",
+    "lifecycle_bootstrap::BootstrapWorkspace::profile_slot",
+    "lifecycle_bootstrap::BootstrapWorkspace::parent",
+    "lifecycle_bootstrap::BootstrapWorkspace::profile",
+    "lifecycle_bootstrap::BootstrapWorkspaceSelection",
+    "lifecycle_bootstrap::BootstrapWorkspaceSelection::Missing",
+    "lifecycle_bootstrap::BootstrapWorkspaceSelection::Conflict",
+    "lifecycle_bootstrap::BootstrapWorkspaceSelection::Exact",
+    "lifecycle_bootstrap::BootstrapWorkspaceSelection::Exact::0",
+    "lifecycle_bootstrap::lifecycle_bootstrap_profile",
+    "lifecycle_bootstrap::lifecycle_bootstrap_workspace",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify Agent lifecycle request names, contextual identity, repository material, service scope and recorded Agent origin."
 items = [
     "lifecycle_validation_rules",
@@ -2656,6 +2710,11 @@ check = "exports"
 text = "Qualify lifecycle creation authorization, covered replay, retained parent identity, takeover and cancellation finality, terminal outcomes and profile selection."
 items = [
     "lifecycle_authority_rules",
+    "lifecycle_authority_rules::ContextualReplay",
+    "lifecycle_authority_rules::ContextualReplay::NoParent",
+    "lifecycle_authority_rules::ContextualReplay::ObserveParent",
+    "lifecycle_authority_rules::ContextualReplay::Forbidden",
+    "lifecycle_authority_rules::lifecycle_contextual_replay",
     "lifecycle_authority_rules::ReplayQualification",
     "lifecycle_authority_rules::ReplayQualification::Allowed",
     "lifecycle_authority_rules::ReplayQualification::StaleFence",
@@ -2675,6 +2734,36 @@ items = [
     "lifecycle_authority_rules::lifecycle_repository_setup_allowed",
     "lifecycle_authority_rules::lifecycle_pin_image",
     "lifecycle_authority_rules::lifecycle_add_github_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe authenticated Agent lifecycle parents and recover the original ready Workspace."
+items = [
+    "agent_lifecycle_readiness",
+    "agent_lifecycle_readiness::Observation",
+    "agent_lifecycle_readiness::Observation::sandbox",
+    "agent_lifecycle_readiness::Observation::ready_workspace",
+    "agent_lifecycle_readiness::ObservationError",
+    "agent_lifecycle_readiness::ObservationError::Workspace",
+    "agent_lifecycle_readiness::ObservationError::Workspace::0",
+    "agent_lifecycle_readiness::ObservationError::Sandbox",
+    "agent_lifecycle_readiness::ObservationError::Sandbox::0",
+    "agent_lifecycle_readiness::ObservationError::Conflict",
+    "agent_lifecycle_readiness::ObservationError::Conflict::0",
+    "agent_lifecycle_readiness::observe",
+    "lifecycle_readiness_rules::WorkspaceObservation",
+    "lifecycle_readiness_rules::WorkspaceObservation::ObserveParent",
+    "lifecycle_readiness_rules::WorkspaceObservation::ColdSandboxTimeout",
+    "lifecycle_readiness_rules::WorkspaceObservation::RepositoryFailure",
+    "lifecycle_readiness_rules::WorkspaceObservation::WorkspaceFailure",
+    "lifecycle_readiness_rules::SandboxObservation",
+    "lifecycle_readiness_rules::SandboxObservation::Accepted",
+    "lifecycle_readiness_rules::SandboxObservation::WorkspaceBelongsToAnotherSandbox",
+    "lifecycle_readiness_rules::SandboxObservation::SandboxFailed",
+    "lifecycle_readiness_rules::workspace_observation",
+    "lifecycle_readiness_rules::sandbox_observation",
+    "lifecycle_readiness_rules::first_ready_workspace",
 ]
 
 [[package.metadata.cma.does]]
@@ -2797,6 +2886,10 @@ items = [
     "lifecycle_provision_rules::lifecycle_ready_agent",
     "lifecycle_provision_rules::lifecycle_pool",
     "lifecycle_provision_rules::lifecycle_desktop_image",
+    "lifecycle_provision_rules::CanaryProfiles",
+    "lifecycle_provision_rules::CanaryProfiles::agent",
+    "lifecycle_provision_rules::CanaryProfiles::workspace",
+    "lifecycle_provision_rules::CanaryProfiles::sandbox",
     "lifecycle_provision_rules::lifecycle_canary_profiles",
     "lifecycle_provision_rules::lifecycle_early_bootstrap",
     "lifecycle_provision_rules::lifecycle_inherited_scope",

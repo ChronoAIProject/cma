@@ -1,5 +1,5 @@
 --- a/src/lifecycle_authority_rules.rs
 +++ b/src/lifecycle_authority_rules.rs
 @@ -47,1 +47,1 @@
--        if requested != recorded_operation {
-+        if requested == recorded_operation {
+-        Some(requested) if requested != recorded_operation => {
++        Some(requested) if requested == recorded_operation => {
