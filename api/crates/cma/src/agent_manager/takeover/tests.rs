@@ -475,6 +475,48 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
 }
 
 #[test]
+fn committed_receiver_grant_requires_the_exact_pinned_identity() {
+    let (ctx, parent) = prepared();
+    let target = ReceiverTarget::allocated_operation(&ctx, &parent).unwrap();
+    let grant = |target, write_fence| ReceiverGrant {
+        target,
+        write_fence,
+        until: Instant::now() + Duration::from_secs(4),
+    };
+    let request = CustodyRequest::Operation(&ctx);
+    assert!(request.matches(&grant(target.clone(), ctx.lease.op_fence)));
+    assert!(!request.matches(&grant(target.clone(), ctx.lease.op_fence + 1)));
+
+    let refused = [
+        ReceiverTarget {
+            member: "another-member".into(),
+            ..target.clone()
+        },
+        ReceiverTarget {
+            epoch: target.epoch + 1,
+            ..target.clone()
+        },
+        ReceiverTarget {
+            runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+                sandbox_id: "another-sandbox".into(),
+                ..target.runtime.clone()
+            },
+            ..target.clone()
+        },
+        ReceiverTarget {
+            runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+                home_identity: String::new(),
+                ..target.runtime.clone()
+            },
+            ..target
+        },
+    ];
+    for target in refused {
+        assert!(!request.matches(&grant(target, ctx.lease.op_fence)));
+    }
+}
+
+#[test]
 fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() {
     let (mut ctx, parent, original) = image_update_parent();
     let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
