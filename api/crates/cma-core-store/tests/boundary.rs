@@ -655,3 +655,6 @@ mod segment_response_suffix;
 
 #[path = "boundary/segment_output_page.rs"]
 mod segment_output_page;
+
+#[path = "boundary/conversation_checkpoint_storage.rs"]
+mod conversation_checkpoint_storage;
