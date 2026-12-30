@@ -7,15 +7,17 @@ pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
 pub(super) use cma_platform::profiles::publication_write::PublishError;
 use cma_platform::profiles::publication_write::{self, PublicationSchema};
 
-use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, unsigned, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
+
+mod page_reads;
+pub(super) use page_reads::{list_profiles, list_revisions};
 
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 
@@ -126,67 +128,6 @@ pub(super) async fn retire_profile(
     .await
 }
 
-fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {
-    if page.limit == 0 || page.limit > MAX_PROFILE_PAGE {
-        Err(layer2_core::profiles::ProfileError::new("invalid_page", "limit").into())
-    } else {
-        Ok(())
-    }
-}
-
-pub(super) async fn list_profiles<T: DeserializeOwned>(
-    collection: &Collection<Document>,
-    owner: Option<&SubjectId>,
-    public_only: bool,
-    page: &ProfilePageRequest,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<ProfilePage<T>, ProfileStoreError> {
-    validate_page(page)?;
-    let mut filter = doc! { "record.internal": { "$ne": true } };
-    if let Some(owner) = owner {
-        filter.insert("owner", owner.as_str());
-    }
-    if public_only {
-        filter.insert("visibility", "public");
-        filter.insert("retired_at", Bson::Null);
-    }
-    if let Some(cursor) = &page.cursor {
-        filter.insert("_id", doc! { "$gt": cursor });
-    }
-    let mut cursor = collection
-        .find(filter)
-        .sort(doc! { "_id": 1 })
-        .limit(i64::from(page.limit) + 1)
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    let mut rows = Vec::new();
-    while let Some(document) = cursor
-        .try_next()
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-    {
-        let id = document
-            .get_str("_id")
-            .map_err(|error| ProfileStoreError::Corrupt(error.to_string()))?
-            .to_string();
-        rows.push((id, decode(&document)?));
-    }
-    let has_more = rows.len() > usize::from(page.limit);
-    if has_more {
-        rows.pop();
-    }
-    let next = has_more.then(|| {
-        rows.last()
-            .expect("a bounded page has a last row")
-            .0
-            .clone()
-    });
-    Ok(ProfilePage {
-        items: rows.into_iter().map(|(_, record)| record).collect(),
-        next,
-    })
-}
-
 /// Paces a retry of initial publication after a confirmed-uncommitted
 /// conflict. The competing initial publisher holds the same unpublished row
 /// until it commits; the pause lets that commit land, so the retry reconciles
@@ -247,66 +188,6 @@ pub(super) async fn get_revision_after_unknown_commit<T: DeserializeOwned>(
     .as_ref()
     .map(decode)
     .transpose()
-}
-
-pub(super) async fn list_revisions<T: DeserializeOwned>(
-    profiles: &Collection<Document>,
-    revisions: &Collection<Document>,
-    profile_id: &str,
-    page: &ProfilePageRequest,
-    decode: fn(&Document) -> Result<T, ProfileStoreError>,
-) -> Result<ProfilePage<T>, ProfileStoreError> {
-    validate_page(page)?;
-    if profiles
-        .find_one(doc! { "_id": profile_id })
-        .projection(doc! { "document_schema_version": 1 })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .is_none()
-    {
-        return Err(ProfileStoreError::NotFound);
-    }
-    let mut filter = doc! { "profile_id": profile_id };
-    if let Some(cursor) = &page.cursor {
-        let revision = cursor
-            .parse::<u32>()
-            .map_err(|_| layer2_core::profiles::ProfileError::new("invalid_page", "cursor"))?;
-        filter.insert("revision", doc! { "$lt": i64::from(revision) });
-    }
-    let mut cursor = revisions
-        .find(filter)
-        .sort(doc! { "revision": -1 })
-        .limit(i64::from(page.limit) + 1)
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    let mut rows = Vec::new();
-    while let Some(document) = cursor
-        .try_next()
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-    {
-        let revision = document
-            .get_i64("revision")
-            .map_err(|error| ProfileStoreError::Corrupt(error.to_string()))
-            .and_then(|value| {
-                unsigned(value, "profile revision").map_err(ProfileStoreError::Corrupt)
-            })?;
-        rows.push((revision, decode(&document)?));
-    }
-    let has_more = rows.len() > usize::from(page.limit);
-    if has_more {
-        rows.pop();
-    }
-    let next = has_more.then(|| {
-        rows.last()
-            .expect("a bounded page has a last row")
-            .0
-            .to_string()
-    });
-    Ok(ProfilePage {
-        items: rows.into_iter().map(|(_, record)| record).collect(),
-        next,
-    })
 }
 
 pub(super) async fn advance_publication(
