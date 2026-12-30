@@ -1,6 +1,6 @@
 use cma_agent_manager::{
     bundle_part_number, bundle_setting_kind, bundle_value, part_value, canonical_canary_id, contains_switch_name, machine_update_includes,
-    machine_update_mode, numbered_part_conflicts, standalone_conflicts, startup_gate_refusal,
+    machine_update_label, machine_update_mode, numbered_part_conflicts, standalone_conflicts, startup_gate_refusal,
     BundleSettingKind, MachineUpdateMode, StartupGateInputs,
 };
 use vstd::prelude::*;
@@ -151,6 +151,18 @@ pub fn check_bundle_value(standalone: Option<&str>, bundled: Option<&str>) {
     let unavailable: Option<&str> = bundle_value(None, None);
     assert(standalone.is_some() ==> chosen == standalone); // checks bundle_value_rule as bundle_value_rule with startup_client::check_bundle_value in startup_boundary::bundle_parts_keep_canonical_numbering_and_source_precedence
     assert(overridden == Some("true") && fallback == Some("false") && unavailable.is_none());
+}
+
+pub fn check_mode_label(mode: MachineUpdateMode) {
+    let label = machine_update_label(mode);
+    let disabled = machine_update_label(MachineUpdateMode::Disabled);
+    let canary = machine_update_label(MachineUpdateMode::Canary);
+    let all = machine_update_label(MachineUpdateMode::All);
+    proof { reveal_strlit("disabled"); reveal_strlit("canary"); reveal_strlit("all"); }
+    assert((label@ == "disabled"@) == (mode is Disabled)); // checks machine_mode_label_rule as machine_mode_label_rule with startup_client::check_mode_label in startup_boundary::machine_update_modes_enforce_the_exact_canary
+    assert((label@ == "canary"@) == (mode is Canary));
+    assert((label@ == "all"@) == (mode is All));
+    assert(disabled@ == "disabled"@ && canary@ == "canary"@ && all@ == "all"@ && canary@ != "disabled"@);
 }
 
 }

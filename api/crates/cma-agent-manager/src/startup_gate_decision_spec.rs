@@ -75,4 +75,10 @@ pub open spec fn bundle_value_rule<T>(standalone: Option<T>, bundled: Option<T>,
     &&& (standalone.is_none() ==> value == bundled)
 }
 
+pub open spec fn machine_mode_label_rule(mode: MachineUpdateMode, label: &str) -> bool {
+    (mode is Disabled && label@ == "disabled"@)
+        || (mode is Canary && label@ == "canary"@)
+        || (mode is All && label@ == "all"@)
+}
+
 }

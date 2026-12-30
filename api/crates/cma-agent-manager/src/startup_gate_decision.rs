@@ -168,3 +168,13 @@ pub fn bundle_value<T>(standalone: Option<T>, bundled: Option<T>) -> Option<T> {
         None => bundled,
     }
 }
+
+// Rule — Report the exact mode label for the selected rollout variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures machine_mode_label_rule(mode, label)))]
+pub fn machine_update_label(mode: MachineUpdateMode) -> &'static str {
+    match mode {
+        MachineUpdateMode::Disabled => "disabled",
+        MachineUpdateMode::Canary => "canary",
+        MachineUpdateMode::All => "all",
+    }
+}

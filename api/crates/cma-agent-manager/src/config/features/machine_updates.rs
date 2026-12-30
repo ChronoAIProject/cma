@@ -2,7 +2,7 @@ use layer2_core::SandboxId;
 use uuid::Uuid;
 
 use crate::startup_gate_decision::{
-    canonical_canary_id, machine_update_includes, machine_update_mode, MachineUpdateMode,
+    canonical_canary_id, machine_update_includes, machine_update_label, machine_update_mode, MachineUpdateMode,
 };
 
 const SETTING: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
@@ -33,13 +33,14 @@ impl ManagedMachineUpdates {
         selected.ok_or_else(|| format!("{SETTING} requires disabled, all, or a Sandbox ID"))
     }
 
-    // formal: no decision — Report the literal name of the selected rollout variant.
+    // formal: core — Project the UUID-bearing rollout variant to its proved reporting label. | startup_gate_decision::machine_update_label
     pub fn mode(self) -> &'static str {
-        match self {
-            Self::Disabled => "disabled",
-            Self::Canary(_) => "canary",
-            Self::All => "all",
-        }
+        let mode = match self {
+            Self::Disabled => MachineUpdateMode::Disabled,
+            Self::Canary(_) => MachineUpdateMode::Canary,
+            Self::All => MachineUpdateMode::All,
+        };
+        machine_update_label(mode)
     }
 
     // formal: blocked — Compare UUID identity and apply the proved inclusion rule. | startup_boundary::machine_update_modes_enforce_the_exact_canary

@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -125,1 +125,1 @@
+-    dots == 2 && index > start && core[index - 1] != b'.'
++    dots == 1 && index > start && core[index - 1] != b'.'

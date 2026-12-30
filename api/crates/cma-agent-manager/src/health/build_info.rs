@@ -1,3 +1,7 @@
+use crate::build_stamp_decision::{
+    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
+    release_core_valid, release_suffix_valid, release_version_valid,
+};
 use axum::{
     extract::State,
     http::{header::CACHE_CONTROL, StatusCode},
@@ -16,23 +20,18 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
+    // formal: core — Split supplied stamp components, validate their grammar, and preserve the original fields. | build_stamp_decision::build_stamp_valid
     pub fn from_stamp(
         version: Option<&'static str>,
         source_sha: Option<&'static str>,
     ) -> Option<Self> {
         let version = version?;
         let source_sha = source_sha?;
-        let valid_revision = source_sha.len() == 40
-            && source_sha
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            && source_sha.bytes().any(|byte| byte != b'0');
-        if !valid_revision {
-            return None;
-        }
-        let valid_version =
-            version.strip_prefix("git-") == Some(&source_sha[..12]) || is_release_version(version);
-        valid_version.then_some(Self {
+        let valid_revision = build_sha_valid(source_sha.as_bytes());
+        let valid_git =
+            valid_revision && build_git_version_valid(version.as_bytes(), source_sha.as_bytes());
+        let release = valid_revision && !valid_git && is_release_version(version);
+        build_stamp_valid(valid_revision, valid_git, release).then_some(Self {
             version,
             source_sha,
         })
@@ -40,40 +39,31 @@ impl BuildInfo {
 }
 
 // Match the release-version grammar used by the promotable Web build.
+// formal: blocked — Split at the first metadata and prerelease delimiters; apply exact core and suffix rules. | observation_boundary::build_info_wire_boundaries
 fn is_release_version(version: &str) -> bool {
-    let valid_suffix = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
-    };
     let mut metadata = version.splitn(2, '+');
     let mut prerelease = metadata.next().unwrap_or_default().splitn(2, '-');
     let core = prerelease.next().unwrap_or_default();
-    let mut numbers = core.strip_prefix('v').unwrap_or(core).split('.');
-    for _ in 0..3 {
-        if !numbers
+    release_version_valid(
+        release_core_valid(core.as_bytes()),
+        prerelease
             .next()
-            .is_some_and(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-        {
-            return false;
-        }
-    }
-    numbers.next().is_none()
-        && prerelease.next().is_none_or(valid_suffix)
-        && metadata.next().is_none_or(valid_suffix)
+            .map(|part| release_suffix_valid(part.as_bytes())),
+        metadata
+            .next()
+            .map(|part| release_suffix_valid(part.as_bytes())),
+    )
 }
 
+// formal: blocked — Register the existing route using axum state. | observation_boundary::build_info_wire_boundaries
 pub fn build_info_router(stamp: Option<BuildInfo>) -> Router {
     Router::new().route(PATH, get(build_info)).with_state(stamp)
 }
 
+// formal: blocked — Serialize the optional stamp and map the proved status to the HTTP response. | observation_boundary::build_info_wire_boundaries
 async fn build_info(State(stamp): State<Option<BuildInfo>>) -> impl IntoResponse {
-    let status = if stamp.is_some() {
-        StatusCode::OK
-    } else {
-        StatusCode::SERVICE_UNAVAILABLE
-    };
+    let status =
+        StatusCode::from_u16(build_http_status(stamp.is_some())).expect("valid HTTP status");
     (status, [(CACHE_CONTROL, "no-store")], Json(stamp))
 }
 

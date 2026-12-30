@@ -753,3 +753,10 @@ mod oauth_boundary;
 mod producer_token {
     pub use cma_agent_manager::producer_token::{oauth, ProducerScope};
 }
+
+#[path = "cases/access_boundary.rs"]
+mod access_boundary;
+#[path = "cases/scalar_boundary.rs"]
+mod scalar_boundary;
+#[path = "cases/observation_boundary.rs"]
+mod observation_boundary;

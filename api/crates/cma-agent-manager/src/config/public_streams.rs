@@ -1,5 +1,8 @@
 //! Independent, default-off public observation admission.
 
+use crate::scalar_config_decision::{unsigned_decimal, unsigned_in_range};
+
+// formal: blocked — Read the optional fallback and convert milliseconds to Duration. | scalar_boundary::configuration_scalar_boundaries
 pub(super) fn event_fallback(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<std::time::Duration, String> {
@@ -7,14 +10,13 @@ pub(super) fn event_fallback(
     let Some(value) = lookup(KEY)? else {
         return Ok(std::time::Duration::from_secs(1));
     };
-    let millis = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse::<u32>().ok())
-        .flatten()
-        .filter(|value| *value >= 100)
+    let millis = unsigned_decimal(value.as_bytes(), false)
+        .filter(|&value| unsigned_in_range(value, 100, u64::from(u32::MAX)))
         .ok_or_else(|| format!("{KEY} must be an integer from 100 through {}", u32::MAX))?;
-    Ok(std::time::Duration::from_millis(u64::from(millis)))
+    Ok(std::time::Duration::from_millis(millis))
 }
 
+// formal: blocked — Read the optional public stream cap and enforce its bounded decimal grammar. | scalar_boundary::configuration_scalar_boundaries
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<usize, String> {
@@ -22,13 +24,9 @@ pub fn from_lookup(
     let Some(value) = lookup(KEY)? else {
         return Ok(0);
     };
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(format!("{KEY} must be an integer from 0 through 4096"));
-    }
-    value
-        .parse::<usize>()
-        .ok()
-        .filter(|limit| *limit <= 4096)
+    unsigned_decimal(value.as_bytes(), false)
+        .filter(|&limit| unsigned_in_range(limit, 0, 4096))
+        .map(|limit| limit as usize)
         .ok_or_else(|| format!("{KEY} must be an integer from 0 through 4096"))
 }
 

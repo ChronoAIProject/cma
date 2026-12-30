@@ -1,0 +1,5 @@
+--- a/src/access_config_decision.rs
++++ b/src/access_config_decision.rs
+@@ -140,1 +140,1 @@
+-        if !matches!(value[index], b'0'..=b'9' | b'a'..=b'f') {
++        if !matches!(value[index], b'0'..=b'9' | b'a'..=b'e') {

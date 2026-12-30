@@ -1,4 +1,8 @@
 //! Strict rollout settings for quiet receipt checkpoint coalescing.
+use crate::{
+    feature_validation::strict_switch,
+    scalar_config_decision::{unsigned_decimal, unsigned_in_range},
+};
 use layer2_core::sandbox::AgentOutputCoalescePolicy;
 use std::time::Duration;
 
@@ -6,14 +10,12 @@ const ENABLED: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_ENABLED";
 const MILLIS: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_MAX_MS";
 const FRAMES: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_MAX_FRAMES";
 
+// formal: blocked — Read and check all settings in order, then construct the existing policy. | scalar_boundary::configuration_scalar_boundaries
 pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<AgentOutputCoalescePolicy>, String> {
-    let enabled = match lookup(ENABLED)?.as_deref() {
-        None | Some("false") => false,
-        Some("true") => true,
-        _ => return Err(format!("{ENABLED} must be true or false")),
-    };
+    let enabled = strict_switch(lookup(ENABLED)?.as_deref(), false)
+        .ok_or_else(|| format!("{ENABLED} must be true or false"))?;
     let millis = bound(lookup, MILLIS, 250, 1000)?;
     let frames = bound(lookup, FRAMES, 64, 128)?;
     let policy = AgentOutputCoalescePolicy::new(Duration::from_millis(millis), frames as usize)
@@ -21,6 +23,7 @@ pub(super) fn from_lookup(
     Ok(enabled.then_some(policy))
 }
 
+// formal: blocked — Read one optional setting and check its decimal interval. | scalar_boundary::configuration_scalar_boundaries
 fn bound(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
@@ -30,15 +33,9 @@ fn bound(
     let Some(value) = lookup(key)? else {
         return Ok(default);
     };
-    let invalid = || format!("{key} must be an integer in 1..={maximum}");
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|value| (1..=maximum).contains(value))
-        .ok_or_else(invalid)
+    unsigned_decimal(value.as_bytes(), false)
+        .filter(|&value| unsigned_in_range(value, 1, maximum))
+        .ok_or_else(|| format!("{key} must be an integer in 1..={maximum}"))
 }
 
 #[cfg(test)]

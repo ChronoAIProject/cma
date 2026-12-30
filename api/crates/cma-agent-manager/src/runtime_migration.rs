@@ -16,6 +16,7 @@ pub struct FileRuntimeMigrationAuthority {
     verifier: Arc<RuntimeActivityVerifier>,
 }
 impl FileRuntimeMigrationAuthority {
+    // formal: no decision — Store the supplied policy, publication path and verifier unchanged.
     pub fn new(
         policy: RuntimeMigrationPolicy,
         bundle_path: PathBuf,
@@ -34,6 +35,7 @@ impl RuntimeMigrationAuthority for FileRuntimeMigrationAuthority {
     fn policy(&self) -> &RuntimeMigrationPolicy {
         &self.policy
     }
+    // formal: blocked — Read the bounded publication file, resolve the selected observation through the verifier, and apply the policy with the live clock. | migration_authority_reloads_the_bundle_and_validates_the_selected_entry
     async fn resolve(
         &self,
         id: &SandboxId,

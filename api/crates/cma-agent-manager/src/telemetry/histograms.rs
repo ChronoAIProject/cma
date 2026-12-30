@@ -1,6 +1,7 @@
 use metrics_exporter_prometheus::PrometheusBuilder;
 
 /// Configure the Agent Manager request and store observation buckets.
+// formal: blocked — Register literal bucket declarations with the external Prometheus builder. | observation_boundary::histogram_buckets_keep_the_observation_thresholds
 pub fn configure(mut builder: PrometheusBuilder) -> Result<PrometheusBuilder, String> {
     builder = builder
         .set_buckets_for_metric(

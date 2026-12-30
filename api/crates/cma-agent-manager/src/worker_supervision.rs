@@ -27,6 +27,7 @@ impl Workers {
         clippy::new_without_default,
         reason = "the constructor starts worker clocks"
     )]
+    // formal: blocked — Construct the static worker inventory with its original required flags. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn new() -> Self {
         Self(
             [
@@ -50,6 +51,7 @@ impl Workers {
             .collect(),
         )
     }
+    // formal: blocked — Look up a named worker under the activity locks and share its existing ownership. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn get(&self, name: &str) -> Activity {
         self.0
             .iter()
@@ -57,6 +59,7 @@ impl Workers {
             .expect("known worker")
             .clone()
     }
+    // formal: blocked — Read each worker through its lock- and clock-based snapshot. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn snapshot(&self) -> Vec<Snapshot> {
         self.0.iter().map(Activity::snapshot).collect()
     }
@@ -79,6 +82,7 @@ struct State {
 }
 
 impl State {
+    // formal: blocked — Publish state and phase transitions with metric writes and a phase clock. | observation_boundary::waiting_status_tracks_the_first_turn
     fn update(
         &mut self,
         status: &'static str,
@@ -125,6 +129,7 @@ impl Snapshot {
     }
 }
 impl Activity {
+    // formal: blocked — Allocate shared worker state and capture its initial clock. | observation_boundary::waiting_status_tracks_the_first_turn
     pub fn new(name: &'static str, required: bool) -> Self {
         Self(Arc::new(Mutex::new(State {
             name,
@@ -141,9 +146,11 @@ impl Activity {
         })))
     }
 
+    // formal: blocked — Compare shared allocation identity using Arc. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn shares_state_with(&self, other: &Activity) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+    // formal: blocked — Acquire the activity lock and forward the update. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
     fn update(
         &self,
         status: &'static str,
@@ -153,6 +160,7 @@ impl Activity {
     ) {
         self.0.lock().unwrap().update(status, phase, waiting, wake);
     }
+    // formal: blocked — Reset scheduling observations under the activity lock using the live clock. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
     fn begin_attempt(&self) {
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();
@@ -163,26 +171,26 @@ impl Activity {
         state.phase_started = now;
     }
     /// Called only by the actual scheduler, before its next bounded select.
+    // formal: blocked — Sample the scheduling clock and update the locked activity using the proved status. | observation_boundary::waiting_status_tracks_the_first_turn
     pub fn waiting(&self, interval: Duration, reason: &'static str) {
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();
-        let status = if state.observed_turn {
-            "running"
-        } else {
-            "starting"
-        };
+        let status = crate::observation_decision::waiting_worker_status(state.observed_turn);
         state.update(status, "scheduling", reason, Some(now + interval));
         state.last_activity = Some(now);
     }
     /// Evidence that the recovered loop has actually driven its select/work
     /// path once. Merely constructing a replacement future is not recovery.
+    // formal: blocked — Record the completed scheduler turn under the activity lock. | observation_boundary::waiting_status_tracks_the_first_turn
     pub fn scheduled(&self) {
         self.0.lock().unwrap().observed_turn = true;
     }
+    // formal: blocked — Record the reconciliation clock under the lock and return its guard. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn reconciliation(&self) -> Reconciliation {
         self.0.lock().unwrap().reconciliation_started = Some(Instant::now());
         Reconciliation(self.clone())
     }
+    // formal: blocked — Compute expiry observations with Tokio instants and apply the proved stall projection under the lock. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
     fn check(&self) -> bool {
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();
@@ -204,6 +212,7 @@ impl Activity {
             .set(f64::from(state.status == "running"));
         restart
     }
+    // formal: blocked — Check live freshness and project the locked state and clock ages. | observation_boundary::waiting_status_tracks_the_first_turn
     pub fn snapshot(&self) -> Snapshot {
         // Also evaluate freshness when reading so a stopped watchdog cannot
         // leave a formerly healthy worker ready indefinitely.
@@ -230,6 +239,7 @@ impl Activity {
 
 pub struct Reconciliation(Activity);
 impl Drop for Reconciliation {
+    // formal: blocked — Clear the recorded reconciliation observation under the activity lock. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     fn drop(&mut self) {
         self.0 .0.lock().unwrap().reconciliation_started = None;
     }
@@ -238,6 +248,7 @@ impl Drop for Reconciliation {
 /// A separate deadline is permitted only for read-only discovery. Expiration
 /// drops the query, releases its slot through the normal child completion path,
 /// and never cancels an execution task or resets durable ownership.
+// formal: blocked — Record read-only discovery, await the watchdog timer and clear the observation on exit. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
 pub async fn discover<T, E>(
     activity: Option<Activity>,
     read: impl std::future::Future<Output = Result<T, E>>,
@@ -245,6 +256,7 @@ pub async fn discover<T, E>(
 ) -> Result<T, E> {
     struct Discovery(Option<Activity>);
     impl Drop for Discovery {
+        // formal: blocked — Clear the discovery observation under the activity lock on every exit. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
         fn drop(&mut self) {
             if let Some(activity) = &self.0 {
                 activity.0.lock().unwrap().discovery_started = None;
@@ -260,6 +272,7 @@ pub async fn discover<T, E>(
         .unwrap_or(Err(timeout_error))
 }
 
+// formal: blocked — Configure the Tokio interval start, period and missed-tick behavior. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
 pub fn idle_discovery_ticker() -> tokio::time::Interval {
     let period = std::time::Duration::from_secs(5);
     let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -272,6 +285,7 @@ pub fn idle_discovery_ticker() -> tokio::time::Interval {
 /// loop restart. Current callers select on timers, notifications and JoinSets.
 /// `drain` runs once on shutdown, including shutdown during failure backoff,
 /// retaining the scheduler's existing child-completion and drain deadlines.
+// formal: blocked — Own the async scheduler, timeout, restart and drain sequence while applying the proved delay rules. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
 pub fn spawn<S, F, D>(
     mut owned: S,
     activity: Activity,

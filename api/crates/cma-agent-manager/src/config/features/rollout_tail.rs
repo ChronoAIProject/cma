@@ -21,6 +21,7 @@ pub(super) struct TailFlags {
     pub(super) document_revocation_reserve: bool,
 }
 
+// formal: blocked — Read the rollout settings in order through their configuration lookup. | startup_boundary::graduated_defaults_and_startup_refusals_preserve_precedence
 pub(super) fn read(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<TailFlags, String> {

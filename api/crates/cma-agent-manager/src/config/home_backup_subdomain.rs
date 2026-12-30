@@ -5,11 +5,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("home_backup_subdomain_spec.rs");
 
+// RFC 1035 §§2.3.4 and 3.1: the 255-octet wire name limit leaves 253 text bytes without the root dot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DNS_SUBDOMAIN_MAX_BYTES: usize = 253;
+
 // Rule — A DNS subdomain has at most 253 bytes and every period-delimited label is valid.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures subdomain_rule(bytes@, accepted)))]
 pub fn valid_dns_subdomain(bytes: &[u8]) -> bool {
     let len = bytes.len();
-    if len > 253 {
+    if len > DNS_SUBDOMAIN_MAX_BYTES {
         return false;
     }
     let mut start = 0;

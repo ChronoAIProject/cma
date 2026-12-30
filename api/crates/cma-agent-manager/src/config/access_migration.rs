@@ -1,5 +1,9 @@
 //! Explicit, disabled-by-default batches for retained Agent tool transport.
 use super::config_validation::parse_canonical_https_origin;
+use crate::access_config_decision::{
+    access_migration_bounds, access_wildcard_is_lone, all_access_agent_ids_valid,
+    contains_access_value,
+};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10,11 +14,13 @@ pub struct AgentAccessMigration {
 }
 
 impl AgentAccessMigration {
+    // formal: core — Match an exact Agent ID or the configured wildcard. | access_config_decision::contains_access_value
     pub fn includes(&self, agent: &str) -> bool {
-        self.agents.iter().any(|id| id == "*" || id == agent)
+        contains_access_value(&self.agents, agent, true)
     }
 }
 
+// formal: blocked — Read and decode the operator setting, apply the proved scope, then normalize the list. | access_boundary::retained_access_boundaries
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<AgentAccessMigration>, String> {
@@ -26,20 +32,11 @@ pub fn parse(
     let mut value: AgentAccessMigration = serde_json::from_str(&raw)
         .map_err(|_| format!("{key} requires revision, origin and agents"))?;
     value.origin = parse_canonical_https_origin(key, &value.origin)?;
-    let all = value.agents.as_slice() == ["*"];
-    if value.revision < 2
-        || value.revision > i64::MAX as u64
-        || value.agents.is_empty()
-        || value.agents.len() > 64
-        || (!all
-            && value.agents.iter().any(|id| {
-                id.strip_prefix("agt_").is_none_or(|s| {
-                    s.len() != 32
-                        || !s
-                            .bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                })
-            }))
+    let count = value.agents.len();
+    let wildcard_first = value.agents.first().is_some_and(|id| id == "*");
+    if !access_migration_bounds(value.revision, count)
+        || (!access_wildcard_is_lone(count, wildcard_first)
+            && !all_access_agent_ids_valid(&value.agents))
     {
         return Err(format!(
             "{key} needs revision >= 2 and 1-64 exact Agent IDs, or only '*'"

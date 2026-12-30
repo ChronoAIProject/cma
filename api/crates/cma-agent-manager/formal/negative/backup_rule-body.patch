@@ -1,5 +1,5 @@
 --- a/src/config/home_backup.rs
 +++ b/src/config/home_backup.rs
-@@ -58,1 +58,1 @@
+@@ -61,1 +61,1 @@
 -    } else if interval == 0 || interval > 1800 {
 +    } else if interval == 0 || interval > 1801 {

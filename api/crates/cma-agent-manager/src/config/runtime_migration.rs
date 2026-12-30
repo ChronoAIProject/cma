@@ -3,7 +3,9 @@ use layer2_core::sandbox::RuntimeMigrationPolicy;
 use std::{fs::File, io::Read, path::PathBuf};
 
 use crate::{
-    feature_validation::strict_switch, migration_selection::migration_publication_refusal,
+    feature_validation::strict_switch,
+    migration_selection::migration_publication_refusal,
+    scalar_config_decision::{policy_bytes_within_limit, POLICY_MAX_BYTES},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,6 +16,7 @@ pub struct RuntimeMigrationConfig {
 }
 
 impl RuntimeMigrationConfig {
+    // formal: blocked — Read, deserialize and bind the policy to this process before enforcing publication paths. | scalar_boundary::policy_file_boundaries
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
@@ -31,10 +34,10 @@ impl RuntimeMigrationConfig {
                 let mut bytes = Vec::new();
                 File::open(path)
                     .map_err(|_| "runtime migration policy unavailable")?
-                    .take(65_537)
+                    .take(POLICY_MAX_BYTES as u64 + 1)
                     .read_to_end(&mut bytes)
                     .map_err(|_| "runtime migration policy unreadable")?;
-                if bytes.len() > 65_536 {
+                if !policy_bytes_within_limit(bytes.len()) {
                     return Err("runtime migration policy exceeds bound");
                 }
                 let mut policy: RuntimeMigrationPolicy = serde_json::from_slice(&bytes)

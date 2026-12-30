@@ -19,6 +19,25 @@ pub use producer_oauth_decision::{
 pub use restart::worker_stall_plan;
 pub use startup_gate_decision::{
     bundle_setting_kind, bundle_value, canonical_canary_id, contains_switch_name,
-    machine_update_includes, machine_update_mode, numbered_part_conflicts, standalone_conflicts,
+    machine_update_includes, machine_update_label, machine_update_mode, numbered_part_conflicts, standalone_conflicts,
     startup_gate_refusal, BundleSettingKind, MachineUpdateMode, StartupGateInputs,
+};
+pub use scalar_config_decision::{
+    policy_bytes_within_limit, required_value, service_id_count_valid, service_id_token_valid,
+    unsigned_decimal, unsigned_in_range, unsigned_value,
+};
+pub use access_config_decision::{
+    access_migration_bounds, access_wildcard_is_lone, all_access_agent_ids_valid, canonical_https_origin_valid,
+    contains_access_value, has_byte_prefix, http_origin_valid, mongodb_scheme_valid,
+    retained_origin_count_allowed, valid_access_agent_id, OriginParts,
+};
+
+pub use observation_decision::{
+    coherent_peak_commit, cohort_reason_active, proc_count, proc_kib_bytes, proc_status_field,
+    waiting_worker_status, ProcStatusField,
+};
+
+pub use build_stamp_decision::{
+    build_git_version_valid, build_http_status, build_sha_valid, build_stamp_valid,
+    release_core_byte, release_core_valid, release_dots, release_suffix_valid, release_version_valid,
 };

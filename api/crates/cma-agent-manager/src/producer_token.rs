@@ -26,7 +26,7 @@ impl ProducerToken {
 pub trait ProducerTokenProvider: Send + Sync {
     async fn token(&self) -> Result<ProducerToken, ProducerTokenError>;
     /// None preserves static mode's original 401 behavior.
-    // formal: no decision — Default providers return the fixed no-refresh result.
+    // formal: blocked — The async trait adapter supplies the fixed no-refresh result through its boxed future. | oauth_boundary::static_producer_keeps_its_rejection_contract
     async fn rejected(
         &self,
         _: &ProducerToken,

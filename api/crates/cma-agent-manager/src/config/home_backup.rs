@@ -1,5 +1,7 @@
 //! Capture configuration is parsed even while its writer is disabled.
 
+use crate::scalar_config_decision::unsigned_decimal;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -13,6 +15,7 @@ pub struct HomeBackupConfig {
 }
 
 impl HomeBackupConfig {
+    // formal: blocked — Read the three settings in order, convert the concurrency to u16, and validate. | scalar_boundary::configuration_scalar_boundaries
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
         enabled: bool,
@@ -66,6 +69,7 @@ pub fn backup_refusal(
     }
 }
 
+// formal: blocked — Read an optional setting and use the supplied default on absence. | scalar_boundary::configuration_scalar_boundaries
 fn number(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
@@ -74,11 +78,8 @@ fn number(
     let Some(value) = lookup(key)? else {
         return Ok(default);
     };
-    let invalid = || format!("{key} must be an unsigned integer");
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    value.parse().map_err(|_| invalid())
+    unsigned_decimal(value.as_bytes(), false)
+        .ok_or_else(|| format!("{key} must be an unsigned integer"))
 }
 
 // formal: core — Pass the UTF-8 bytes of the configured subdomain to its validator. | config::home_backup_subdomain::valid_dns_subdomain
@@ -86,11 +87,15 @@ fn dns_subdomain(value: &str) -> bool {
     super::home_backup_subdomain::valid_dns_subdomain(value.as_bytes())
 }
 
+// RFC 1035 §2.3.4: a DNS wire label contains at most 63 octets.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DNS_LABEL_MAX_BYTES: usize = 63;
+
 // Rule — A DNS label has one to 63 lowercase ASCII letters, decimal digits or hyphens, with alphanumeric ends.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures dns_label_rule(label@, accepted)))]
 pub fn valid_dns_label(label: &[u8]) -> bool {
     let len = label.len();
-    if len == 0 || len > 63 {
+    if len == 0 || len > DNS_LABEL_MAX_BYTES {
         return false;
     }
     let mut index = 0;

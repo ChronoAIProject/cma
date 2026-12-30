@@ -1,5 +1,5 @@
 --- a/src/config/home_backup.rs
 +++ b/src/config/home_backup.rs
-@@ -93,1 +93,1 @@
--    if len == 0 || len > 63 {
-+    if len == 0 || len > 62 {
+@@ -98,1 +98,1 @@
+-    if len == 0 || len > DNS_LABEL_MAX_BYTES {
++    if len == 0 || len >= DNS_LABEL_MAX_BYTES {

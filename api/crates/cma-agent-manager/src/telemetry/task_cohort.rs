@@ -1,5 +1,6 @@
 //! A whole cohort result is replaced/rendered under one lock. Publishing many
 //! independent gauges can let a scrape mix two batches even on one replica.
+use crate::observation_decision::cohort_reason_active;
 use std::{
     fmt::Write,
     sync::{Arc, RwLock},
@@ -17,10 +18,12 @@ struct Sample {
 }
 
 impl Cache {
+    // formal: blocked — Initialize a single sample under the cache write lock. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
     pub fn initialize(&self) {
         *self.0.write().expect("cohort cache lock") = Some(Sample::default());
     }
 
+    // formal: blocked — Publish an attempt under the write lock using the observation clock. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
     pub fn update(&self, result: Result<String, &'static str>) {
         let now = cma_kit_telemetry::timestamp();
         let mut sample = self.0.write().expect("cohort cache lock");
@@ -36,6 +39,7 @@ impl Cache {
         }
     }
 
+    // formal: blocked — Read one consistent sample under the lock and format its fixed metric vocabulary. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
     pub fn render(&self) -> String {
         let sample = self.0.read().expect("cohort cache lock");
         let Some(sample) = sample.as_ref() else {
@@ -97,7 +101,7 @@ impl Cache {
             writeln!(
                 text,
                 "cma_task_cohort_sample_error{{window=\"{window}\",reason=\"{reason}\"}} {}",
-                u8::from(sample.error == reason)
+                cohort_reason_active(sample.error, reason)
             )
             .unwrap();
         }

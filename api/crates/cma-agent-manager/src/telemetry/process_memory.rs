@@ -4,13 +4,17 @@
 //! allocator without allocating, and `/proc/self/status` parsing degrades
 //! field-by-field to `None` when absent or malformed.
 
+use crate::{
+    observation_decision::{
+        coherent_peak_commit, proc_count, proc_kib_bytes, proc_status_field, ProcStatusField,
+    },
+    scalar_config_decision::unsigned_decimal,
+};
 use mimalloc as _;
 
 #[cfg(test)]
 #[global_allocator]
 static TEST_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-const KIB_BYTES: u64 = 1024;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ProcStatusMemory {
@@ -42,6 +46,7 @@ pub trait ProcessMemoryProbe {
 pub struct LiveProcessMemoryProbe;
 
 impl ProcessMemoryProbe for LiveProcessMemoryProbe {
+    // formal: blocked — Read the live proc and allocator samples for the public snapshot. | observation_boundary::process_snapshot_reports_coherent_commit
     fn snapshot(&self) -> ProcessMemorySnapshot {
         ProcessMemorySnapshot {
             proc_status: read_proc_status(),
@@ -50,43 +55,48 @@ impl ProcessMemoryProbe for LiveProcessMemoryProbe {
     }
 }
 
+// formal: blocked — Split the proc file into borrowed fields and retain the last occurrence of each. | observation_boundary::process_snapshot_reports_coherent_commit
 fn parse_proc_status(text: &str) -> ProcStatusMemory {
     let mut memory = ProcStatusMemory::default();
     for line in text.lines() {
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
-        match key {
-            "VmRSS" => memory.rss_bytes = parse_kib_bytes(value),
-            "RssAnon" => memory.rss_anon_bytes = parse_kib_bytes(value),
-            "RssFile" => memory.rss_file_bytes = parse_kib_bytes(value),
-            "VmSize" => memory.vsize_bytes = parse_kib_bytes(value),
-            "Threads" => memory.threads = parse_u64_count(value),
-            _ => {}
+        match proc_status_field(key) {
+            Some(ProcStatusField::Resident) => memory.rss_bytes = parse_kib_bytes(value),
+            Some(ProcStatusField::Anonymous) => memory.rss_anon_bytes = parse_kib_bytes(value),
+            Some(ProcStatusField::File) => memory.rss_file_bytes = parse_kib_bytes(value),
+            Some(ProcStatusField::Virtual) => memory.vsize_bytes = parse_kib_bytes(value),
+            Some(ProcStatusField::Threads) => memory.threads = parse_u64_count(value),
+            None => {}
         }
     }
     memory
 }
 
+// formal: blocked — Split ASCII whitespace, then delegate token and unit validation. | observation_boundary::process_snapshot_reports_coherent_commit
 fn parse_kib_bytes(raw: &str) -> Option<u64> {
     let mut parts = raw.split_ascii_whitespace();
     let digits = parts.next()?;
     let unit = parts.next()?;
-    if unit != "kB" || parts.next().is_some() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u64>().ok()?.checked_mul(KIB_BYTES)
+    proc_kib_bytes(
+        unsigned_decimal(digits.as_bytes(), false),
+        unit,
+        parts.next().is_some(),
+    )
 }
 
+// formal: blocked — Split ASCII whitespace and check the resulting one-token count. | observation_boundary::process_snapshot_reports_coherent_commit
 fn parse_u64_count(raw: &str) -> Option<u64> {
     let mut parts = raw.split_ascii_whitespace();
     let digits = parts.next()?;
-    if parts.next().is_some() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse::<u64>().ok()
+    proc_count(
+        unsigned_decimal(digits.as_bytes(), false),
+        parts.next().is_some(),
+    )
 }
 
+// formal: blocked — Read procfs only on Linux and substitute the empty sample on I/O failure. | observation_boundary::process_snapshot_reports_coherent_commit
 fn read_proc_status() -> ProcStatusMemory {
     if std::env::consts::OS == "linux" {
         std::fs::read_to_string("/proc/self/status")
@@ -112,6 +122,7 @@ unsafe extern "C" {
 
 /// Samples current RSS and committed-memory counters from the linked `mimalloc`
 /// global allocator (`libmimalloc-sys` compiles `mi_process_info` into `stats.c`).
+// formal: blocked — Read allocator counters through FFI and apply the proved coherent peak projection. | observation_boundary::process_snapshot_reports_coherent_commit
 pub fn sample_allocator_memory() -> AllocatorMemorySnapshot {
     let mut current_rss: usize = 0;
     let mut current_commit: usize = 0;
@@ -134,7 +145,7 @@ pub fn sample_allocator_memory() -> AllocatorMemorySnapshot {
     }
     let current_commit_bytes = current_commit as u64;
     // `mi_process_info` loads `current` and `peak` via separate relaxed atomics.
-    let peak_commit_bytes = (peak_commit as u64).max(current_commit_bytes);
+    let peak_commit_bytes = coherent_peak_commit(current_commit_bytes, peak_commit as u64);
     AllocatorMemorySnapshot {
         current_rss_bytes: current_rss as u64,
         current_commit_bytes,

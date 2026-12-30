@@ -354,3 +354,8 @@ pub fn migration_match_literals() {
 mod background_client;
 mod oauth_client;
 mod startup_client;
+
+mod access_client;
+mod scalar_client;
+mod observation_client;
+mod build_stamp_client;

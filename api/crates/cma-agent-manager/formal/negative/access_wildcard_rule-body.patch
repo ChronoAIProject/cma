@@ -1,0 +1,5 @@
+--- a/src/access_config_decision.rs
++++ b/src/access_config_decision.rs
+@@ -118,1 +118,1 @@
+-    agents == 1 && wildcard_first
++    agents <= 2 && wildcard_first

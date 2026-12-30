@@ -41,6 +41,7 @@ pub fn producer_failure(retryable: bool, detail: String) -> ProducerTokenError {
     }
 }
 
+// RFC 6749 §5.1: 200 token response. RFC 6585 §4: 429. RFC 9110 §15.6: server errors are 5xx.
 // Rule — Only HTTP 200 carries a token. Rate limiting and server failures can be retried.
 #[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures oauth_status_rule(status, refusal)))]
 pub fn oauth_status_refusal(status: u16) -> Option<(bool, &'static str)> {

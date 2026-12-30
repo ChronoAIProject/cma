@@ -6,6 +6,7 @@ pub use machine_updates::ManagedMachineUpdates;
 mod rollout_tail;
 pub use gates::{flag, GRADUATED};
 impl FeatureFlags {
+    // formal: blocked — Read ordered settings and project the individually validated values into the startup configuration. | startup_boundary::graduated_defaults_and_startup_refusals_preserve_precedence
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
