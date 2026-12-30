@@ -126,6 +126,7 @@ pub fn require_retryable(
 }
 
 /// The receiver retry cursor advances by this amount per nonempty pass.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RETRIES_PER_PASS: usize = 4;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
