@@ -18,6 +18,7 @@ pub mod agent_operation_delivery;
 pub mod agent_preference_record;
 pub mod agent_read_records;
 mod agent_recovery_validation;
+pub mod agent_retirement_stop;
 pub mod agent_runtime_metadata;
 pub mod agent_setting_record;
 pub mod agent_skill_records;

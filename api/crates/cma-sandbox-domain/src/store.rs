@@ -1,6 +1,9 @@
 //! Shared retained Sandbox store types.
 
+pub mod agent_control;
 mod agent_control_records;
+pub mod agent_publication;
+pub mod agent_restart;
 mod connection_recovery;
 mod desktop_sessions;
 mod error;
@@ -8,8 +11,8 @@ mod memory;
 mod page_request;
 mod pagination;
 mod provenance_backfill;
-mod sandbox_events;
 pub mod runtime_activity;
+mod sandbox_events;
 pub mod work_lease;
 mod workspaces;
 mod worktrees;

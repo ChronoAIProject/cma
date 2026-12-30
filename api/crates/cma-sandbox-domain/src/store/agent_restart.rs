@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox::{lifecycle::ActiveOpLease, Agent};
-use crate::{AgentId, Caller, OperationClaim, SandboxId, WorkspaceId, WorktreeId};
-use layer3_adapter::AgentOpenRequest;
+use crate::{agent::Agent, lifecycle::ActiveOpLease};
+use cma_runtime_wire::agent::AgentOpenRequest;
+use cma_types::{AgentId, Caller, OperationClaim, SandboxId, WorkspaceId, WorktreeId};
 
-use super::AgentControlTarget;
+use super::agent_control::AgentControlTarget;
 
 /// The service supplies the qualified Stop receipt after verifying the retained conversation.
 #[derive(Clone)]
@@ -70,6 +70,7 @@ pub struct AgentRestartSource {
 }
 
 impl AgentRestartSource {
+    // formal: open — Prove the qualified runtime wins over the original stop binding.
     pub fn runtime(&self) -> &AgentRuntimeLineage {
         self.qualified_runtime
             .as_ref()
@@ -115,6 +116,6 @@ pub struct AgentRestartTeardownPublication {
     pub claimed: Agent,
     pub teardown: AgentRestartTeardown,
     pub proof: AgentRestartTeardownProof,
-    pub parents: super::AgentWorkPublicationParents,
+    pub parents: super::agent_publication::AgentWorkPublicationParents,
     pub published_at: String,
 }

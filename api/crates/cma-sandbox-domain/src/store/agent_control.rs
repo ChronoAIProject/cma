@@ -1,11 +1,14 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-pub use cma_sandbox_domain::store::AgentControlStoreError;
+pub use super::AgentControlStoreError;
 
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus};
+use crate::agent::Agent;
+use crate::agent_retirement_stop::{retirement_stop_replays, RetirementStopIdentity};
+use crate::sandbox::Sandbox;
+use crate::status::AgentStatus;
+use crate::store::AgentStopReason;
+use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
 /// The exact aggregate snapshot an owner-authorized control request observed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +24,7 @@ pub struct AgentControlTarget {
 }
 
 impl From<&Agent> for AgentControlTarget {
+    // formal: open — Prove exact immutable and revision projection from the Agent.
     fn from(agent: &Agent) -> Self {
         Self {
             agent_id: agent.id.clone(),
@@ -44,16 +48,27 @@ pub struct AgentStopRequest {
 
 impl AgentStopRequest {
     /// Call after the store has verified the request's full Agent lineage.
-    pub fn replays_retirement_stop(&self, agent: &Agent, sandbox: &Sandbox) -> bool {
-        self.reason == AgentStopReason::Owner
-            && agent.status == AgentStatus::Stopping
-            && agent.requested_stop_reason == Some(AgentStopReason::SandboxRetired)
-            && agent.operation_lease().is_some_and(|lease| {
-                lease.op_kind == MajorOpKind::StopAgent && lease.phase == OpExecPhase::Executing
-            })
-            && sandbox.status == SandboxStatus::Retiring
-            && sandbox.id == agent.sandbox_id
-            && sandbox.owner == agent.owner
+    // formal: core — Pass the original Agent stop custody and Sandbox fields to the replay rule. | retirement_stop_replay_rule
+    pub fn replays_retirement_stop<Request>(
+        &self,
+        agent: &Agent,
+        sandbox: &Sandbox<Request>,
+    ) -> bool {
+        retirement_stop_replays(
+            &self.reason,
+            agent.status,
+            agent.requested_stop_reason.as_ref(),
+            agent.operation_lease(),
+            sandbox.status,
+            RetirementStopIdentity {
+                sandbox_id: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+            },
+            RetirementStopIdentity {
+                sandbox_id: sandbox.id.as_str(),
+                owner: sandbox.owner.as_str(),
+            },
+        )
     }
 }
 
@@ -73,12 +88,14 @@ pub enum AgentControlResult {
 }
 
 impl AgentControlResult {
+    // formal: no decision — Return the Agent held by either result variant.
     pub fn agent(&self) -> &Agent {
         match self {
             Self::Scheduled(agent) | Self::Existing(agent) => agent,
         }
     }
 
+    // formal: no decision — Return the Agent held by either result variant.
     pub fn into_agent(self) -> Agent {
         match self {
             Self::Scheduled(agent) | Self::Existing(agent) => agent,
@@ -94,7 +111,7 @@ pub trait AgentControlStore: Send + Sync {
     async fn begin_agent_worktree_recovery(
         &self,
         _id: &AgentId,
-        _caller: &crate::Caller,
+        _caller: &cma_types::Caller,
         _operation_id: &str,
         _successor_id: &WorktreeId,
         _now: String,
@@ -106,8 +123,8 @@ pub trait AgentControlStore: Send + Sync {
     /// A replay never needs a fresh runtime observation.
     async fn schedule_agent_restart(
         &self,
-        _request: super::AgentRestartRequest,
-    ) -> Result<super::AgentRestartAcceptance, AgentControlStoreError> {
+        _request: super::agent_restart::AgentRestartRequest,
+    ) -> Result<super::agent_restart::AgentRestartAcceptance, AgentControlStoreError> {
         Err(AgentControlStoreError::Conflict)
     }
 
