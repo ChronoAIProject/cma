@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -39,3 +39,3 @@
+ ) -> AccountReadRoute {
+-    if method != "GET" || verified_proxy || !direct_key {
++    if method != "GET" || !direct_key {
+         return AccountReadRoute::Refuse;
