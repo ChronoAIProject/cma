@@ -182,6 +182,46 @@ async fn runtime_derives_owner_and_origin_and_cannot_adopt_an_owner_supplied_lab
     );
 }
 #[tokio::test]
+async fn runtime_document_delivery_requires_the_same_binding_and_creation_actor() {
+    let requester = identity();
+    let auth = Authority(Mutex::new(Some(requester.clone())));
+    let port = &auth as &dyn AgentAccessToolAuthenticator;
+    let service = DocumentService::new(
+        Arc::new(memory::MemoryDocuments::default()),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    );
+    let doc = service
+        .create_for_agent(port, "fixture", "publish", create())
+        .await
+        .unwrap();
+    let unchanged = service
+        .deliverable_for_agent(port, "fixture", &doc.id, 1, |_, revision| {
+            Ok(revision.revision)
+        })
+        .await;
+    assert_eq!(unchanged, Ok(1));
+
+    let mut runtime_drift = requester.clone();
+    runtime_drift.runtime.runtime_version = "changed-image".into();
+    let mut provenance_drift = requester.clone();
+    provenance_drift.creation.created_by = Some(crate::resource_access::ResourceActor::Human {
+        subject: requester.owner.clone(),
+    });
+    for changed in [runtime_drift, provenance_drift] {
+        *auth.0.lock().unwrap() = Some(requester.clone());
+        let refused = service
+            .deliverable_for_agent(port, "fixture", &doc.id, 1, |agent, revision| {
+                assert_eq!(agent, requester.agent_id);
+                assert_eq!(revision.revision, 1);
+                *auth.0.lock().unwrap() = Some(changed);
+                Ok(revision.revision)
+            })
+            .await;
+        assert_eq!(refused, Err(DocumentError::NotFound));
+    }
+}
+
+#[tokio::test]
 async fn runtime_revocation_during_blob_upload_prevents_create_and_update_commits() {
     let auth = Arc::new(Authority(Mutex::new(Some(identity()))));
     let rows = Arc::new(memory::MemoryDocuments::default());
