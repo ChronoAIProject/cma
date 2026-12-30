@@ -1,21 +1,18 @@
 //! Shared BSON encoding and draft CAS updates for profile aggregates.
 
 use layer2_core::profiles::store::ProfileStoreError;
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::sandbox_mongo::{
-    read_record, record_bson, require_version, signed, DOCUMENT_SCHEMA_VERSION,
-};
+use super::sandbox_mongo::{read_record, require_version, DOCUMENT_SCHEMA_VERSION};
 
 #[path = "profile_retained_reader.rs"]
 mod retained_reader;
 
 use cma_platform::profiles::document_encoding as encoding;
-#[path = "profile_documents/draft_mutation.rs"]
-mod mutation;
+use cma_platform::profiles::draft_mutation as mutation;
 
 pub(in crate::store) use encoding::revision_key;
 pub(super) use encoding::ProfileDocumentInput;

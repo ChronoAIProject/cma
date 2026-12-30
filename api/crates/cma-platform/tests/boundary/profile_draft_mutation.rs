@@ -1,8 +1,8 @@
-use super::{draft_mutation, ProfileDocumentInput};
-use layer2_core::{
-    profiles::{store::ProfileStoreError, ProfileVisibility},
-    SubjectId,
+use cma_platform::profiles::{
+    document_encoding::ProfileDocumentInput, draft_mutation::draft_mutation,
 };
+use cma_platform::profiles::{store::ProfileStoreError, ProfileVisibility};
+use cma_types::SubjectId;
 use mongodb::bson::{doc, Bson, Document};
 
 fn record() -> Document {

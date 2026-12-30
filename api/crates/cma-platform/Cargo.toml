@@ -767,6 +767,8 @@ items = [
     "profiles::document_encoding::profile_document",
     "profiles::document_encoding::revision_document",
     "profiles::document_encoding::revision_key",
+    "profiles::draft_mutation",
+    "profiles::draft_mutation::draft_mutation",
     "profiles::indexes",
     "profiles::indexes::profile_indexes",
     "profiles::indexes::revision_indexes",

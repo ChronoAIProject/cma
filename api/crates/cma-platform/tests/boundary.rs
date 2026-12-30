@@ -1460,3 +1460,6 @@ mod profile_operator_inventory;
 
 #[path = "boundary/profile_document_encoding.rs"]
 mod profile_document_encoding;
+
+#[path = "boundary/profile_draft_mutation.rs"]
+mod profile_draft_mutation;

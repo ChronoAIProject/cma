@@ -8,6 +8,7 @@ mod common;
 mod connections;
 mod digest;
 pub mod document_encoding;
+pub mod draft_mutation;
 pub mod indexes;
 pub mod lookup;
 mod marketplace;

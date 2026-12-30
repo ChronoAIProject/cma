@@ -1,6 +1,7 @@
 //! Profile draft compare-and-set filter and update.
 
-use super::{record_bson, signed, ProfileDocumentInput, ProfileStoreError};
+use super::{document_encoding::ProfileDocumentInput, store::ProfileStoreError};
+use cma_kit_mongo::{record_bson, signed};
 use mongodb::bson::{doc, Bson, Document};
 use serde::Serialize;
 
@@ -24,7 +25,7 @@ fn optional_field(record: &Document, name: &str) -> Bson {
     record.get(name).cloned().unwrap_or(Bson::Null)
 }
 
-pub(in crate::store) fn draft_mutation<T: Serialize>(
+pub fn draft_mutation<T: Serialize>(
     expected: u64,
     input: &ProfileDocumentInput<'_, T>,
     schema_version: i64,
@@ -92,7 +93,3 @@ pub(in crate::store) fn draft_mutation<T: Serialize>(
     }
     Ok((filter, update))
 }
-
-#[cfg(test)]
-#[path = "draft_mutation_tests.rs"]
-mod draft_mutation_tests;
