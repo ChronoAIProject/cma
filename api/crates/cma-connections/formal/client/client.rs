@@ -8,6 +8,30 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot: u64) {
+    let found = provenance_read(Ok(snapshot));
+    assert(found == Ok(snapshot)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+
+    let missing = provenance_read(Err::<u64, _>(ProvenanceReadError::Missing));
+    assert(missing == Err(ConnectionError::NotFound));
+    let unavailable = provenance_read(Err::<u64, _>(ProvenanceReadError::Unavailable));
+    assert(unavailable == Err(ConnectionError::Unavailable)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+}
+
+pub fn access_requests_keep_approved_services_and_distinguish_refusals(services: u64) {
+    let approved = access_request_read(Ok(services));
+    assert(approved == Ok(services)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_checks_capability_before_reading_and_keeps_service_order
+
+    let absent = access_request_read(Err::<u64, _>(AccessRequestReadError::NotFound));
+    assert(absent == Err(ConnectionError::NotFound));
+    let changed = access_request_read(Err::<u64, _>(AccessRequestReadError::Conflict));
+    assert(changed == Err(ConnectionError::Changed));
+    let forbidden = access_request_read(Err::<u64, _>(AccessRequestReadError::Forbidden));
+    assert(forbidden == Err(ConnectionError::Forbidden)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
+    let unavailable = access_request_read(Err::<u64, _>(AccessRequestReadError::Unavailable));
+    assert(unavailable == Err(ConnectionError::Unavailable));
+}
+
 pub fn check_subscription_record_owner_rule() {
     let actual = subscription_record_owner("owner", Some("different-owner"));
     assert(!actual); // checks subscription_record_owner_rule with check_subscription_record_owner_rule in missing_or_foreign_record_is_rejected_before_native_refresh
@@ -30,7 +54,7 @@ pub fn check_login_record_update_rule() {
 
 pub fn check_scope_service_retention_rule() {
     let actual = scope_service_retention(&["first", "remove", "last"], "remove");
-    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in connections::boundary::prerequisite_reports_only_missing_services_in_provider_order
+    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_connection_metadata_rule() {
@@ -88,7 +112,7 @@ pub fn check_native_frame_finish_rule() {
 
 pub fn check_repository_prerequisite_rule() {
     let actual = repository_scope_prerequisite(RepositoryScopeStatus::NeedsConnection, 9u64);
-    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in agent_lifecycle_repository_preflight_tests::repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success
+    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_completed_login_rule() {
@@ -129,7 +153,7 @@ pub fn check_missing_prerequisite_rule() {
 
 pub fn check_unmanaged_prerequisite_rule() {
     let actual = unmanaged_prerequisite(true, false);
-    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in prerequisite::unmanaged_prerequisite_requires_a_valid_current_credential_without_reads
 }
 
 pub fn check_target_capability_rule() {
@@ -366,7 +390,7 @@ pub fn check_login_heartbeat_rule() {
 
 pub fn check_runtime_token_owner_rule() {
     let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
-    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_applied_cache_rule() {
@@ -443,12 +467,12 @@ pub fn check_ordered_services_rule() {
 
 pub fn check_runtime_subscription_rule() {
     let actual = runtime_subscription_access(false, true, "paused", Some("runtime"), "runtime");
-    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
 }
 
 pub fn check_runtime_agent_rule() {
     let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
-    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_account_match_rule() {
@@ -1586,5 +1610,31 @@ pub fn subscription_write_proceeds_only_after_acknowledgement(committed: bool, e
     assert(accepted is Ok && accepted->Ok_0 is Committed);
     let failed = subscription_write(Err(error));
     assert(failed is Err && failed->Err_0 == error);
+}
+
+pub fn check_observed_repository_binding_rule(revision: u64) {
+    let mut observed = RepositoryBindingObservations {
+        runtime_generation: Some(7), scope_runtime_matches: Some(true),
+        operation_in_flight: false, sandbox_valid: true, managed: true, credential_valid: true,
+        delivered: true, pending: false, current_generation: Some(8),
+        generation_floor: 7, key_generation: 8, rotation_needed: false,
+    };
+    let applied = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "github", connection: "owner-choice", in_scope: true, revision,
+    }), "github");
+    assert(match applied { BindingProgress::Applied { connection, revision: bound, generation } => connection@ == "owner-choice"@ && bound == revision && generation == 8, _ => false }); // checks observed_repository_binding_rule with check_observed_repository_binding_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+
+    observed.generation_floor = 8;
+    let fenced = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "github", connection: "owner-choice", in_scope: true, revision: 1,
+    }), "github");
+    assert(fenced is Unknown);
+    let wrong_service = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "other", connection: "owner-choice", in_scope: true, revision: 1,
+    }), "github");
+    assert(wrong_service is Unselected);
+    observed.operation_in_flight = true;
+    let in_flight = observed_repository_binding(&observed, Some(7), true, None, "github");
+    assert(in_flight is Unknown);
 }
 }

@@ -694,6 +694,33 @@ items = [
     "pause::roster_entry_valid",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the stored repository credential requirement shared by Sandbox creation and connection checks."
+items = [
+    "RepositoryCredentialRequirement",
+    "RepositoryCredentialRequirement::PrivateRepositoryRead",
+    "RepositoryCredentialRequirement::PublicRepositoryWrite",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the count and UTF-8 byte spelling of a supplied Agent access service selection."
+items = ["validate_access_services"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared Sandbox credential prerequisite errors and their public codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
@@ -701,7 +728,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

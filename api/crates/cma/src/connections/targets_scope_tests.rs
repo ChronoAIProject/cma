@@ -1,20 +1,25 @@
+use std::sync::Arc;
+
+use super::target_baseline::SandboxBaselines;
 use crate::store::MongoSandboxStore;
-use cma_connections::{test_support::resolve, ConnectionError};
+use cma_connections::{
+    test_support::resolve, ConnectionBaselineLookup, ConnectionError, ConnectionProvenanceLookup,
+};
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::{
-    sandbox::{store::SandboxStore, SandboxPolicySource},
+    sandbox::store::{AgentProvenanceStore, SandboxStore},
     AgentId, Caller, Capability, ServiceId,
 };
 use layer2_core::{Authorization, SubjectId};
 
 async fn services(
     store: &MongoSandboxStore,
-    policy: &dyn SandboxPolicySource,
+    baseline: &dyn ConnectionBaselineLookup,
     caller: &Caller,
     id: &AgentId,
     requested: &[String],
 ) -> Result<Vec<ServiceId>, ConnectionError> {
-    resolve(store, policy, caller, id, requested)
+    resolve(store, baseline, caller, id, requested)
         .await
         .map(|target| target.services)
 }
@@ -28,10 +33,10 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
         ServiceId::new("chrono-llm-public"),
         ServiceId::new("ornn-api"),
     ];
-    let policy = SandboxPolicy {
-        baseline_services: baseline.clone(),
+    let policy = SandboxBaselines(Arc::new(SandboxPolicy {
+        baseline_services: baseline,
         ..Default::default()
-    };
+    }));
     let caller = Caller {
         subject: original.requester.owner.clone(),
         authorization: Authorization::new([Capability::UseOwnSandboxes]),
@@ -44,6 +49,59 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
         .await
         .unwrap();
     let pending = store.read_access_request(&original.id).await.unwrap();
+    let stored_agent = store
+        .agent_provenance_snapshot(&original.requester.agent_id)
+        .await
+        .unwrap()
+        .resource
+        .lineage
+        .agent
+        .unwrap();
+    let provenance = store
+        .agent_provenance(&original.requester.agent_id)
+        .await
+        .unwrap();
+    assert_eq!(provenance.person_owner.as_ref(), Some(&caller.subject));
+    assert_eq!(provenance.agent.owner, stored_agent.owner);
+    assert_eq!(provenance.agent.sandbox, stored_agent.sandbox_id);
+    assert_eq!(provenance.agent.status, stored_agent.status);
+    assert_eq!(
+        provenance.agent_stopping,
+        stored_agent.requested_stop_reason.is_some()
+    );
+    assert_eq!(
+        provenance.agent_runtime_generation,
+        stored_agent.conversation.runtime_generation
+    );
+    let stored_sandbox = before.as_ref().unwrap();
+    let expected_runtime = stored_sandbox.runtime.as_ref();
+    let expected_scope = stored_sandbox.credential.service_scope.as_ref();
+    assert_eq!(provenance.sandbox.id, stored_sandbox.id);
+    assert_eq!(provenance.sandbox.owner, stored_sandbox.owner);
+    assert_eq!(provenance.sandbox.status, stored_sandbox.status);
+    let grants = stored_sandbox.credential.effective_reaches();
+    assert_eq!(
+        provenance.sandbox.profile.services_for_grants(&grants),
+        stored_sandbox
+            .profile
+            .content
+            .connection_services_for_grants(&grants)
+    );
+    let binding = &provenance.sandbox.binding;
+    assert_eq!(
+        binding.runtime_generation,
+        expected_runtime.and_then(|runtime| runtime.provision_generation)
+    );
+    assert_eq!(
+        binding.scope_runtime_matches,
+        expected_runtime
+            .zip(expected_scope)
+            .map(|(runtime, scope)| runtime == &scope.runtime)
+    );
+    assert_eq!(
+        binding.generation_floor,
+        stored_sandbox.credential.service_access_generation_floor()
+    );
     let mut result = services(
         &store,
         &policy,

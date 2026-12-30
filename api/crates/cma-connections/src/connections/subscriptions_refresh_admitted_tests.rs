@@ -3,8 +3,8 @@ use crate::connections::{
     subscription_store::SubscriptionStore,
     subscriptions::{NativeLogin, NativeSubscriptionAuth, REFRESH_BUDGET},
 };
+use cma_sandbox_adapter::ingress_budget::{IngressBudget, IngressWorkScope};
 use futures_util::FutureExt;
-use layer3_adapter::ingress_budget::{IngressBudget, IngressWorkScope};
 use std::{
     sync::{
         atomic::{AtomicUsize, Ordering::SeqCst},

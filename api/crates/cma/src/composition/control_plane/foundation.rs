@@ -9,6 +9,7 @@ use crate::composition::document_persistence::ReclamationWorker;
 use crate::sandbox::LiveSandboxPolicy;
 use crate::store::{creation_outcomes::CreationOutcomes, MongoAgentAccessToolSource};
 use crate::trigger::CmaServiceConnectionBroker;
+use cma_connections::BrowserConnections;
 use cma_connections::{BrowserConnections, ConnectionPrerequisite};
 use layer1_public::{agent_page::AgentPageOrigin, rest::ProfileRoutePolicy};
 use layer2_core::account_deletion::{AccountDeletionService, AccountStanding};
@@ -43,7 +44,8 @@ pub(super) struct Foundation {
     pub(super) auth: Arc<AuthState>,
     pub(super) broker: Arc<CmaServiceConnectionBroker>,
     pub(super) browser_connections: Arc<BrowserConnections>,
-    pub(super) connection_prerequisite: Arc<ConnectionPrerequisite>,
+    pub(super) connection_prerequisite:
+        Arc<dyn layer2_core::sandbox::SandboxCredentialPrerequisite>,
     pub(super) sandbox_service: Arc<SandboxService>,
     pub(super) live_agents: Arc<LiveAgentRegistry>,
     pub(super) agent_manager: Option<Arc<AgentManager>>,

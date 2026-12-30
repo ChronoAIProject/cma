@@ -171,7 +171,7 @@ async fn dynamic_error_custody_is_checked_for_immediate_and_polled_failures() {
             for immediate in [true, false] {
                 let f = Fixture::with_policy(root.clone(), policy.clone(), 3600);
                 let diagnostic = own(error_policy, || {
-                    layer3_adapter::AdapterError::Unavailable("synthetic diagnostic".into())
+                    cma_sandbox_adapter::AdapterError::Unavailable("synthetic diagnostic".into())
                 });
                 let error = AdmittedError::Adapter(diagnostic.clone());
                 f.store.get.config.lock().unwrap().fault = Some(if immediate {
