@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use cma_operation_runner::receiver::{
-    receiver_epoch_requires_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
-    renewed_receiver_matches, worker_receiver_authorizes, worker_unbound_create_authorizes,
-    ReceiverAcknowledgement, ReceiverIdentity, RetainedReceiver, TakeoverTarget,
-    WorkerReceiverAuthority,
+    receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
+    receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
+    worker_receiver_authorizes, worker_unbound_create_authorizes, ReceiverAcknowledgement,
+    ReceiverIdentity, ReceiverRenewal, RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
 };
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -235,6 +235,7 @@ impl ReceiverScope {
         Ok(Some((receiver, committed)))
     }
 
+    // formal: core — Execute the selected refresh at most once and confirm the retained receiver. | receiver::receiver_renewal_plan
     async fn renew_receiver(
         &self,
         committed: &OperationContext,
@@ -249,15 +250,15 @@ impl ReceiverScope {
             // Confirmation observes the live operation under this pin. Read
             // separately only to establish that a retry has a newer grant.
             let current = retry.as_ref().unwrap_or(committed);
-            match self
+            let observed = self
                 .confirm_committed_receiver(
                     current,
                     &receiver.handle,
                     &receiver.acknowledgement.owner.runtime,
                 )
-                .await
-            {
-                Ok(Some(renewed)) => {
+                .await;
+            match receiver_renewal_plan(observed, retry.is_some()) {
+                ReceiverRenewal::Validate(renewed) => {
                     if let Some(until) = validate_renewed_receiver(
                         receiver,
                         &renewed,
@@ -272,7 +273,7 @@ impl ReceiverScope {
                         None,
                     );
                 }
-                Ok(None) if retry.is_none() => {
+                ReceiverRenewal::Refresh => {
                     self.refresh_renewal_grant(current).await;
                     let refreshed = match self.read_matching_operation(committed).await {
                         Ok(Some(next)) => next,
@@ -291,17 +292,22 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    if refreshed.lease.lease_until_ms <= committed.lease.lease_until_ms
-                        && self.placement_deadline() <= Some(placement_until)
-                    {
+                    let placement_extended = refreshed.lease.lease_until_ms
+                        <= committed.lease.lease_until_ms
+                        && self.placement_deadline() > Some(placement_until);
+                    if !receiver_renewal_progress(
+                        committed.lease.lease_until_ms,
+                        refreshed.lease.lease_until_ms,
+                        placement_extended,
+                    ) {
                         return self.renewal_ended(receiver, "grant was not proved again", None);
                     }
                     retry = Some(refreshed);
                 }
-                Ok(None) => {
+                ReceiverRenewal::Missing => {
                     return self.renewal_ended(receiver, "grant was not proved again", None);
                 }
-                Err(error) => {
+                ReceiverRenewal::Unavailable(error) => {
                     return self.renewal_ended(receiver, "custody was unavailable", Some(error));
                 }
             }

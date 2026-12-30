@@ -720,6 +720,35 @@ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) ->
     scope_epoch != observed_epoch
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverRenewal<T, E> {
+    Validate(T),
+    Refresh,
+    Missing,
+    Unavailable(E),
+}
+
+/// Rule — Validate a returned receiver or preserve its store error. Try a refresh only on the first missing result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_renewal_result(observed, retried, result)))]
+pub fn receiver_renewal_plan<T, E>(
+    observed: Result<Option<T>, E>,
+    retried: bool,
+) -> ReceiverRenewal<T, E> {
+    match observed {
+        Ok(Some(receiver)) => ReceiverRenewal::Validate(receiver),
+        Ok(None) if !retried => ReceiverRenewal::Refresh,
+        Ok(None) => ReceiverRenewal::Missing,
+        Err(error) => ReceiverRenewal::Unavailable(error),
+    }
+}
+
+/// Rule — A retry needs a later numbered lease expiry or a later placement deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_renewal_progress_result(previous, refreshed, placement_extended, result)))]
+pub fn receiver_renewal_progress(previous: i64, refreshed: i64, placement_extended: bool) -> bool {
+    refreshed > previous || placement_extended
+}
+
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
 pub fn matches_revive_replacement(

@@ -2,6 +2,22 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn receiver_renewal_result<T, E>(observed: Result<Option<T>, E>, retried: bool,
+    plan: ReceiverRenewal<T, E>) -> bool {
+    match plan {
+        ReceiverRenewal::Validate(receiver) => observed == Ok(Some(receiver)),
+        ReceiverRenewal::Refresh => observed == Ok(None) && !retried,
+        ReceiverRenewal::Missing => observed == Ok(None) && retried,
+        ReceiverRenewal::Unavailable(error) => observed == Err(error),
+    }
+}
+
+pub open spec fn receiver_renewal_progress_result(previous: i64, refreshed: i64,
+    placement_extended: bool, retry: bool) -> bool {
+    (!retry ==> refreshed <= previous && !placement_extended)
+        && (retry ==> refreshed > previous || placement_extended)
+}
+
 pub open spec fn receiver_scope_identity_result(parent: &str, member: &str, observed_parent: &str,
     observed_member: &str, matched: bool) -> bool {
     matched <==> (parent@, member@) == (observed_parent@, observed_member@)

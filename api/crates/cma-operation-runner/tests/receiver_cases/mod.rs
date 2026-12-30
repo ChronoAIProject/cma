@@ -9,7 +9,8 @@ use cma_operation_runner::receiver::{
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
     receiver_native_claim_matches, receiver_operation_expiry, receiver_operation_renews,
-    receiver_readback_plan, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding,
+    receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
+    receiver_renewal_progress, receiver_retry_batch, receiver_runtime_binding,
     receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
     require_retryable, retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read,
     revive_receiver_read, takeover_read, worker_receiver_authorizes,
@@ -18,9 +19,9 @@ use cma_operation_runner::receiver::{
     ImageUpdateReceiverPlan, PresentReceiver, ProviderPermit, ProviderReplayRead,
     ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaimIdentity, ReceiverGrantCustody,
     ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
-    ReceiverReadbackPlan, ReceiverRetryBatch, RetainedReceiver, RetirementTimerAction, ReviveFrom,
-    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerReceiverAuthority,
-    RETRIES_PER_PASS,
+    ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
+    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
+    TakeoverTarget, WorkerReceiverAuthority, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -1301,4 +1302,35 @@ fn receiver_scope_rechecks_binding_on_either_epoch_change() {
     assert!(receiver_epoch_requires_binding(3, 4));
     assert!(receiver_epoch_requires_binding(3, 2));
     assert!(!receiver_epoch_requires_binding(3, 3));
+}
+
+#[test]
+fn receiver_renewal_refreshes_once_and_keeps_exact_payloads() {
+    assert_eq!(
+        receiver_renewal_plan::<u64, u32>(Ok(None), false),
+        ReceiverRenewal::Refresh
+    );
+    assert_eq!(
+        receiver_renewal_plan::<u64, u32>(Ok(None), true),
+        ReceiverRenewal::Missing
+    );
+    for retried in [false, true] {
+        assert_eq!(
+            receiver_renewal_plan::<u64, u32>(Ok(Some(11)), retried),
+            ReceiverRenewal::Validate(11)
+        );
+        assert_eq!(
+            receiver_renewal_plan::<u64, u32>(Err(7), retried),
+            ReceiverRenewal::Unavailable(7)
+        );
+    }
+}
+
+#[test]
+fn receiver_renewal_retry_needs_forward_progress() {
+    assert!(!receiver_renewal_progress(11, 11, false));
+    assert!(!receiver_renewal_progress(11, 10, false));
+    assert!(receiver_renewal_progress(11, 12, false));
+    assert!(receiver_renewal_progress(11, 11, true));
+    assert!(!receiver_renewal_progress(i64::MAX, i64::MIN, false));
 }

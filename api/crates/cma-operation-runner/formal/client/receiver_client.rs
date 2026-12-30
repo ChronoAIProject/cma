@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_renewal_plan, receiver_renewal_progress, ReceiverRenewal,
     receiver_epoch_requires_binding, receiver_scope_identity_matches,
     renewed_receiver_deadline, renewed_receiver_matches, ReceiverAcknowledgement,
     worker_receiver_authorizes, worker_unbound_create_authorizes, RetainedReceiver, WorkerReceiverAuthority,
@@ -14,6 +15,32 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_renewal(observed: Result<Option<u64>, u32>, retried: bool) {
+    let repeated = receiver_renewal_plan::<u64, u32>(Ok(None), true);
+    assert(repeated is Missing); // checks receiver_renewal_result with check_receiver_renewal in receiver_cases::receiver_renewal_refreshes_once_and_keeps_exact_payloads
+    let initial = receiver_renewal_plan::<u64, u32>(Ok(None), false);
+    assert(initial is Refresh);
+    let unavailable = receiver_renewal_plan::<u64, u32>(Err(7), false);
+    assert(unavailable == ReceiverRenewal::Unavailable(7u32));
+    let result = receiver_renewal_plan(observed, retried);
+    assert(match observed {
+        Ok(Some(receiver)) => result == ReceiverRenewal::Validate(receiver),
+        Ok(None) => if retried { result is Missing } else { result is Refresh },
+        Err(error) => result == ReceiverRenewal::Unavailable(error),
+    });
+}
+
+pub fn check_receiver_renewal_progress(previous: i64, refreshed: i64, placement: bool) {
+    let equal = receiver_renewal_progress(11, 11, false);
+    assert(!equal); // checks receiver_renewal_progress_result with check_receiver_renewal_progress in receiver_cases::receiver_renewal_retry_needs_forward_progress
+    let lease = receiver_renewal_progress(11, 12, false);
+    assert(lease);
+    let moved = receiver_renewal_progress(11, 11, true);
+    assert(moved);
+    let retry = receiver_renewal_progress(previous, refreshed, placement);
+    assert(retry == (previous < refreshed || placement));
+}
 
 pub fn check_receiver_scope_identity(parent: &str, member: &str, observed_parent: &str, observed_member: &str) {
     proof { reveal_strlit("member"); reveal_strlit("other"); }

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -17,3 +17,3 @@
+     (!retry ==> refreshed <= previous && !placement_extended)
+-        && (retry ==> refreshed > previous || placement_extended)
++        && (retry ==> refreshed >= previous || placement_extended)
+ }
