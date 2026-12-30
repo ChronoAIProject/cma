@@ -105,8 +105,8 @@ use cma_api_rest::{
     reservation, resolve_verified_caller, revision_reader_allowed, runtime_update,
     scrub_request_activity, selected_path, single_header, subject_header, ticket_payload,
     transcript_continuation, transfer_charge, unpooled_reserve, verify_launch_subject,
-    worker_answer, worker_digest_request, worker_refusal, ExpectedSubjectError, OutcomeCodeEdit,
-    RequestActivity, RequestActivityPlan, WorkerAnswer,
+    verify_resource_context, worker_answer, worker_digest_request, worker_refusal,
+    ExpectedSubjectError, OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerAnswer,
 };
 
 #[cfg(test)]

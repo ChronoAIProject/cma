@@ -17,6 +17,7 @@ pub struct AuthenticatedResourceCaller {
 impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
     type Rejection = crate::auth::NotAuthenticated;
 
+    // formal: core — Read Axum extensions and validate the Layer 2 principal before releasing the context. | request_rules::verify_resource_context
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let AuthenticatedCaller(caller) =
             <AuthenticatedCaller as FromRequestParts<S>>::from_request_parts(parts, state).await?;
@@ -24,7 +25,10 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
             .extensions
             .get::<CallerContext>()
             .cloned()
-            .filter(|context| context.validate_principal() && context.caller == caller)
+            .ok_or(crate::auth::NotAuthenticated)?;
+        let principal_valid = context.validate_principal();
+        let caller_matches = context.caller == caller;
+        let context = crate::verify_resource_context(context, principal_valid, caller_matches)
             .ok_or(crate::auth::NotAuthenticated)?;
         Ok(Self {
             context,

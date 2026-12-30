@@ -826,6 +826,21 @@ pub fn resolve_verified_caller(
     Some(bind_verified_caller(subject, authorization))
 }
 
+/// Release a resource context only when the principal is valid and the caller agrees.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures verified_resource_context_rule(
+    context, principal_valid, caller_matches, result
+)))]
+pub fn verify_resource_context<T>(
+    context: T,
+    principal_valid: bool,
+    caller_matches: bool,
+) -> Option<T> {
+    if !principal_valid || !caller_matches {
+        return None;
+    }
+    Some(context)
+}
+
 /// Preserve the exact placement bytes only for a fresh entry cookie with valid identifiers.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_placement_rule(
     public_id@, timestamp@, placement@, now, result

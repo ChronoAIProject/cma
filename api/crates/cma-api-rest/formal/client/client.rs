@@ -986,6 +986,22 @@ pub fn check_resolved_caller(
     assert(!granted_set(&default_deny.unwrap().authorization).contains(requested));
 }
 
+pub fn check_verified_resource_context<T>(context: T, principal_valid: bool, caller_matches: bool) {
+    use cma_api_rest::verify_resource_context;
+
+    let ghost original = context;
+    let verified = verify_resource_context(context, principal_valid, caller_matches);
+    if let Some(returned) = verified {
+        assert(principal_valid && caller_matches && returned == original); // checks verified_resource_context_rule with check_verified_resource_context in resource_caller_preserves_context_and_refuses_mismatched_authority
+    }
+
+    let admitted = verify_resource_context(37u8, true, true);
+    let wrong_caller = verify_resource_context(37u8, true, false);
+    let invalid_principal = verify_resource_context(37u8, false, true);
+    assert(admitted == Some(37u8));
+    assert(wrong_caller == None && invalid_principal == None);
+}
+
 pub fn check_entry_placement(
     public_id: &[u8], timestamp: &[u8], placement: &[u8], now: u64,
 ) {

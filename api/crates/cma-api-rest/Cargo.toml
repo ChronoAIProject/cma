@@ -1461,6 +1461,7 @@ items = [
     "reservation::reservation_action",
     "reservation::stored_reservation_action",
     "resolve_verified_caller",
+    "verify_resource_context",
     "resource_auth",
     "resource_auth::AuthenticatedResourceCaller",
     "resource_auth::AuthenticatedResourceCaller::context",

@@ -497,6 +497,16 @@ pub open spec fn resolved_caller_rule(
     }
 }
 
+pub open spec fn verified_resource_context_rule<T>(
+    context: T,
+    principal_valid: bool,
+    caller_matches: bool,
+    result: Option<T>,
+) -> bool {
+    &&& (result.is_some() <==> principal_valid && caller_matches)
+    &&& (result.is_some() ==> result.unwrap() == context)
+}
+
 }
 
 verus! {
