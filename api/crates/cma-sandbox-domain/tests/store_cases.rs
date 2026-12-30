@@ -309,6 +309,36 @@ fn record_writes_preserve_refusal_priority() {
 }
 
 #[test]
+fn activity_capture_distinguishes_retained_and_pending_work() {
+    use cma_sandbox_domain::status::{AgentStatus, WorkspaceStatus};
+    use cma_sandbox_domain::store::runtime_activity::{capture_agent_active, capture_workspace_active};
+    for status in [WorkspaceStatus::Preparing, WorkspaceStatus::Removing] {
+        assert!(capture_workspace_active(status, false));
+    }
+    for status in [WorkspaceStatus::Ready, WorkspaceStatus::Removed, WorkspaceStatus::Failed] {
+        assert!(!capture_workspace_active(status, false));
+        assert!(capture_workspace_active(status, true));
+    }
+    for status in [
+        AgentStatus::Starting, AgentStatus::Working, AgentStatus::WaitingApproval,
+        AgentStatus::Stopping, AgentStatus::Restarting, AgentStatus::Deleting,
+    ] {
+        assert!(capture_agent_active(status, true, 0, None, false, None, 0));
+    }
+    for status in [AgentStatus::Ready, AgentStatus::Paused, AgentStatus::Stopped, AgentStatus::Failed] {
+        assert!(!capture_agent_active(status, true, 0, None, false, None, 0));
+        assert!(capture_agent_active(status, true, 0, Some(1), false, None, 0));
+    }
+    let deleted = AgentStatus::Deleted;
+    assert!(!capture_agent_active(deleted, true, 0, Some(1), false, Some("t"), 0));
+    assert!(capture_agent_active(deleted, true, 0, None, false, None, 0));
+    assert!(capture_agent_active(deleted, true, 0, None, false, Some("t"), 1));
+    assert!(capture_agent_active(deleted, false, 0, None, false, Some("t"), 0));
+    assert!(capture_agent_active(deleted, true, 1, None, false, Some("t"), 0));
+    assert!(capture_agent_active(deleted, true, 0, None, true, Some("t"), 0));
+}
+
+#[test]
 fn activity_window_respects_uncertainty_and_checked_time() {
     use cma_sandbox_domain::store::runtime_activity::{
         activity_window_is_current, valid_capture_interval,

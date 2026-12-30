@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/capture_status.rs
++++ b/src/store/runtime_activity/capture_status.rs
+@@ -10,3 +10,3 @@
+ pub fn capture_workspace_active(status: WorkspaceStatus, leased: bool) -> bool {
+-    leased || matches!(status, WorkspaceStatus::Preparing | WorkspaceStatus::Removing)
++    matches!(status, WorkspaceStatus::Preparing | WorkspaceStatus::Removing)
+ }

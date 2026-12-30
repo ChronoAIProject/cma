@@ -46,6 +46,7 @@ mod runtime_loss_disposition_client;
 mod session_client;
 mod runtime_update_records_client;
 mod runtime_activity_client;
+mod capture_status_client;
 mod runtime_activity_order_client;
 mod runtime_activity_vector_client;
 mod stop_reason_client;

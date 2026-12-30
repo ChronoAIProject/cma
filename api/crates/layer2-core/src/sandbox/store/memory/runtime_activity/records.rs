@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::sandbox::agent_io::AgentResponseStatus;
-use crate::sandbox::{AgentStatus, SandboxStatus, WorkspaceStatus};
+use crate::sandbox::SandboxStatus;
 use serde::Serialize;
 
 pub(super) fn capture(
@@ -99,10 +99,7 @@ pub(super) fn capture(
                 workspace.work.last_fence(),
                 &workspace.work.lease,
             ),
-            matches!(
-                workspace.status,
-                WorkspaceStatus::Preparing | WorkspaceStatus::Removing
-            ) || workspace.work.lease.is_some(),
+            capture_workspace_active(workspace.status, workspace.work.lease.is_some()),
         )?);
     }
     for agent in state
@@ -112,25 +109,19 @@ pub(super) fn capture(
         .filter(|agent| &agent.sandbox_id == id)
     {
         bounded(&vector.agents)?;
-        let busy = !agent.work.is_settled()
-            || matches!(
-                agent.status,
-                AgentStatus::Starting
-                    | AgentStatus::Stopping
-                    | AgentStatus::Restarting
-                    | AgentStatus::Deleting
-            )
-            || !agent.conversation.queued_messages.is_empty()
-            || (agent.status != AgentStatus::Deleted && agent.conversation.active_turn.is_some())
-            || agent
+        let busy = capture_agent_active(
+            agent.status,
+            agent.work.is_settled(),
+            agent.conversation.queued_messages.len(),
+            agent.conversation.active_turn,
+            agent
                 .conversation
                 .operation
                 .as_ref()
-                .is_some_and(|operation| operation.blocks_dispatch())
-            || (agent.status == AgentStatus::Deleted
-                && (agent.deleted_at.is_none() || !agent.work.cleanup_debt.is_empty()))
-            || (agent.status.is_live()
-                && !matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused));
+                .is_some_and(|operation| operation.blocks_dispatch()),
+            agent.deleted_at.as_deref(),
+            agent.work.cleanup_debt.len(),
+        );
         let metadata = (
             (
                 &agent.id,

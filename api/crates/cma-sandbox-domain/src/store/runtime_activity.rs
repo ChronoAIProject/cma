@@ -5,12 +5,14 @@ use serde::{Deserialize, Serialize};
 use super::SandboxStoreError;
 use cma_types::SandboxId;
 
+mod capture_status;
 pub(crate) mod order;
 mod proof;
 mod source;
 mod vector;
 mod vector_rules;
 mod window;
+pub use capture_status::{capture_agent_active, capture_workspace_active};
 pub use order::{activity_ids_ordered, activity_row_count_allowed, RUNTIME_ACTIVITY_MAX_ROWS};
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,

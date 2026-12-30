@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/capture_status.rs
++++ b/src/store/runtime_activity/capture_status.rs
+@@ -29,3 +29,3 @@
+     if matches!(status, AgentStatus::Deleted) {
+-        return deleted_at.is_none() || debt != 0;
++        return deleted_at.is_none();
+     }
