@@ -1,6 +1,11 @@
 //! Decide Bot setup transport bounds and authenticated notification tags.
 use crate::response_rules::matches_text;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("bot_setup_rules_spec.rs");
+
 mod proof_annotations {
     #[allow(unused_macros)]
     macro_rules! proof {
@@ -10,11 +15,6 @@ mod proof_annotations {
 }
 #[allow(unused_imports)]
 use proof_annotations::*;
-
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-#[cfg(verus_keep_ghost)]
-include!("bot_setup_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SetupResponse {
@@ -166,4 +166,20 @@ pub fn setup_reference(configured: &str, binding: &str, reference: &[u8]) -> boo
         index += 1;
     }
     true
+}
+
+// Rule — Require managed access before refusing references that expand the linked hierarchy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_configuration_rule(managed, agents, workspaces, result)))]
+pub fn setup_configuration_policy(
+    managed: bool,
+    agents: usize,
+    workspaces: usize,
+) -> Result<(), &'static str> {
+    if !managed {
+        Err("Bot setup currently requires managed model access.")
+    } else if agents != 0 || workspaces != 0 {
+        Err("Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted.")
+    } else {
+        Ok(())
+    }
 }

@@ -79,4 +79,13 @@ pub open spec fn setup_reference_rule(configured: &str, binding: &str, reference
         && forall |index: int| 0 <= index < reference.len() ==> event_reference_byte(#[trigger] reference[index]))
 }
 
+pub open spec fn setup_configuration_rule(managed: bool, agents: usize, workspaces: usize, result: Result<(), &'static str>) -> bool {
+    let single = agents == 0 && workspaces == 0;
+    match result {
+        Ok(()) => managed && single,
+        Err(reason) => (!managed && reason@ == "Bot setup currently requires managed model access."@)
+            || (managed && !single && reason@ == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."@),
+    }
+}
+
 }

@@ -247,3 +247,48 @@ async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (format!("http://{address}"), server)
 }
+
+#[test]
+fn setup_configuration_preserves_profile_and_managed_access_precedence() {
+    use cma_gateway::bot_setup::validate_configuration;
+    use layer2_core::{
+        bot_setups::SetupConfiguration,
+        profiles::{ModelAccess, ProfileCapacityBounds},
+    };
+
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 500,
+        max_cpu_millis: 2000,
+        min_memory_mib: 1024,
+        max_memory_mib: 4096,
+    };
+    let mut configuration: SetupConfiguration = serde_json::from_value(json!({
+        "agent":{"model":"fixture","thinking_effort":"medium","permission_level":"guarded","skills":[],"system_prompt":""},
+        "workspace":{"location":{"type":"directory","name":"work"},"name":"work","setup_commands":[],"agent_profiles":[]},
+        "sandbox":{"cpu_millis":1000,"memory_mib":2048,"nyxid_services":[],"agent_provider":"codex","model_access":"chronoai_managed","max_workspaces":1,"max_agents_per_workspace":1,"workspace_profiles":[],"software_install_commands":[],"environment_variables":[]},
+        "availability":{"warmup_enabled":false,"warmup_count":1,"always_keep_alive":false}
+    })).unwrap();
+    assert!(validate_configuration(&configuration, bounds).is_ok());
+    configuration.sandbox.model_access = ModelAccess::OwnCredentials;
+    configuration.sandbox.workspace_profiles.push(
+        serde_json::from_value(json!({
+            "id":"fixture-workspace",
+            "revision":1,
+        }))
+        .unwrap(),
+    );
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason == "Bot setup currently requires managed model access."
+    ));
+    configuration.sandbox.model_access = ModelAccess::ChronoaiManaged;
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."
+    ));
+    configuration.sandbox.cpu_millis = 499;
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason.contains("cpu_millis")
+    ));
+}

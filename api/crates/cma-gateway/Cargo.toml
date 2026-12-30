@@ -107,6 +107,7 @@ items = [
     "bot_setup::is_connection_notification",
     "bot_setup::setup_input",
     "bot_setup::request_json",
+    "bot_setup::validate_configuration",
 ]
 
 [[package.metadata.cma.does]]

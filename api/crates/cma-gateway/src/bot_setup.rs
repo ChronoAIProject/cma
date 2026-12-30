@@ -1,11 +1,13 @@
 //! Bot setup event transport, attestation evidence and retained context.
 use crate::rules::bot_setup_rules::{
-    setup_actor, setup_context_allowed, setup_input_plan, setup_notification, setup_read_budget,
-    setup_reference, setup_response, SetupActor, SetupInputPlan, SetupResponse,
+    setup_actor, setup_configuration_policy, setup_context_allowed, setup_input_plan,
+    setup_notification, setup_read_budget, setup_reference, setup_response, SetupActor,
+    SetupInputPlan, SetupResponse,
 };
 use layer2_core::{
-    bot_setups::{ExternalActor, SetupEvent, SetupInput},
+    bot_setups::{ExternalActor, SetupConfiguration, SetupEvent, SetupInput},
     bots::BotError,
+    profiles::{ModelAccess, ProfileCapacityBounds, ProfileError, ProfileVisibility},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -207,4 +209,26 @@ pub async fn request_json(request: reqwest::RequestBuilder) -> Result<serde_json
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)
+}
+
+/// Validate the one-hierarchy managed configuration with the caller's existing profile bounds.
+// Proof open — Prove exact inputs and refusal order around Layer 2 profile validators and ProfileError formatting.
+pub fn validate_configuration(
+    configuration: &SetupConfiguration,
+    bounds: ProfileCapacityBounds,
+) -> Result<(), BotError> {
+    let invalid = |error: ProfileError| BotError::Invalid(error.to_string());
+    configuration.agent.validate().map_err(invalid)?;
+    configuration.workspace.validate().map_err(invalid)?;
+    configuration.sandbox.validate(bounds).map_err(invalid)?;
+    configuration
+        .availability
+        .validate(ProfileVisibility::Private)
+        .map_err(invalid)?;
+    setup_configuration_policy(
+        configuration.sandbox.model_access == ModelAccess::ChronoaiManaged,
+        configuration.workspace.agent_profiles.len(),
+        configuration.sandbox.workspace_profiles.len(),
+    )
+    .map_err(|reason| BotError::Invalid(reason.into()))
 }

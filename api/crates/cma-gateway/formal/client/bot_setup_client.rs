@@ -107,4 +107,20 @@ pub fn check_setup_reference() {
     assert(accepts && !refuses && !foreign); // checks setup_reference_rule with setup_cases::check_setup_reference in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
 }
 
+pub fn check_setup_configuration(agents: usize, workspaces: usize) {
+    let valid = setup_configuration_policy(true, 0, 0);
+    let embedded_agent = setup_configuration_policy(true, 1, 0);
+    let embedded_workspace = setup_configuration_policy(true, 0, 1);
+    let unmanaged = setup_configuration_policy(false, agents, workspaces);
+    let ghost agent_exact = match embedded_agent {
+        Err(reason) => reason@ == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."@,
+        _ => false,
+    };
+    let ghost model_exact = match unmanaged {
+        Err(reason) => reason@ == "Bot setup currently requires managed model access."@,
+        _ => false,
+    };
+    assert(valid is Ok && agent_exact && embedded_workspace == embedded_agent && model_exact); // checks setup_configuration_rule with setup_cases::check_setup_configuration in bot_setup::setup_configuration_preserves_profile_and_managed_access_precedence
+}
+
 }
