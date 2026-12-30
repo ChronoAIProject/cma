@@ -64,48 +64,32 @@ pub(crate) fn compare_artifact_page_keys(left: (&[u8], usize), right: (&[u8], us
             let left_is_less = left_id[index] < right_id[index];
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                assert(page_key_order_at(left_id@, right_id@, index as int)) by {
-                    assert forall|i: int| 0 <= i < index implies
-                        #[trigger] page_key_digit(left_id@, i) == page_key_digit(right_id@, i) by {
+                let lower = if left_is_less { left.0@ } else { right.0@ };
+                let upper = if left_is_less { right.0@ } else { left.0@ };
+                let first = index as int;
+                assert(left.0@ == left_id@ && right.0@ == right_id@);
+                assert(lower != upper);
+                assert(page_key_order_at(lower, upper, first)) by {
+                    assert forall|i: int| 0 <= i < first implies
+                        #[trigger] page_key_digit(lower, i) == page_key_digit(upper, i) by {
                         assert(left_id@[i] == right_id@[i]);
                     }
                 }
-                assert(page_key_order_at(right_id@, left_id@, index as int)) by {
-                    assert forall|i: int| 0 <= i < index implies
-                        #[trigger] page_key_digit(right_id@, i) == page_key_digit(left_id@, i) by {
-                        assert(right_id@[i] == left_id@[i]);
+                assert(page_key_smaller_at(lower, upper, first));
+                assert(page_key_less(lower, upper));
+                assert(!page_key_less(upper, lower)) by {
+                    if page_key_less(upper, lower) {
+                        let other = choose|i: int| page_key_smaller_at(upper, lower, i);
+                        if other < first {
+                            assert(page_key_digit(lower, other) == page_key_digit(upper, other));
+                        } else if first < other {
+                            assert(page_key_digit(upper, first) == page_key_digit(lower, first));
+                        }
+                        assert(false);
                     }
                 }
-                assert(left_id@ != right_id@);
-                assert(artifact_page_key_less(left, right) == left_is_less
-                    && artifact_page_key_less(right, left) == !left_is_less) by {
-                    let position = index as int;
-                    if left_is_less {
-                        assert(page_key_smaller_at(left_id@, right_id@, position));
-                        assert(page_key_less(left_id@, right_id@));
-                        if page_key_less(right_id@, left_id@) {
-                            let other = choose|i: int| page_key_smaller_at(right_id@, left_id@, i);
-                            if other < position {
-                                assert(page_key_digit(left_id@, other) == page_key_digit(right_id@, other));
-                            } else if position < other {
-                                assert(page_key_digit(right_id@, position) == page_key_digit(left_id@, position));
-                            }
-                            assert(false);
-                        }
-                    } else {
-                        assert(page_key_smaller_at(right_id@, left_id@, position));
-                        assert(page_key_less(right_id@, left_id@));
-                        if page_key_less(left_id@, right_id@) {
-                            let other = choose|i: int| page_key_smaller_at(left_id@, right_id@, i);
-                            if other < position {
-                                assert(page_key_digit(right_id@, other) == page_key_digit(left_id@, other));
-                            } else if position < other {
-                                assert(page_key_digit(left_id@, position) == page_key_digit(right_id@, position));
-                            }
-                            assert(false);
-                        }
-                    }
-                }
+                assert(artifact_page_key_less(left, right) == left_is_less);
+                assert(artifact_page_key_less(right, left) == !left_is_less);
             }
             return if left_is_less { Ordering::Less } else { Ordering::Greater };
         }
