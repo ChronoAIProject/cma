@@ -452,7 +452,10 @@ proof fn repeated_home_ascii_bytes(length: nat)
         repeated_home_ascii_bytes((length - 1) as nat);
         assert(text =~= prefix.push('a'));
         vstd::utf8::encode_utf8_push(prefix, 'a');
-        assert(encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+        let byte = encode_utf8(seq!['a']);
+        assert(byte.len() == 1) by (compute);
+        assert(byte[0] == b'a') by (compute);
+        assert(byte =~= seq![b'a']);
     } else {
         assert(text =~= seq![]);
     }
@@ -468,10 +471,17 @@ pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epo
         reveal_strlit("s");
         reveal_strlit("b");
         reveal_strlit("home");
+        assert("m"@ =~= seq!['m']);
+        assert("s"@ =~= seq!['s']);
+        assert("b"@ =~= seq!['b']);
+        assert("home"@ =~= seq!['h', 'o', 'm', 'e']);
         assert(encode_utf8(seq!['m']).len() == 1) by (compute);
         assert(encode_utf8(seq!['s']).len() == 1) by (compute);
         assert(encode_utf8(seq!['b']).len() == 1) by (compute);
         assert(encode_utf8(seq!['h', 'o', 'm', 'e']).len() == 4) by (compute);
+        assert(!"m"@[0].is_whitespace());
+        assert(!"s"@[0].is_whitespace());
+        assert(!"b"@[0].is_whitespace());
         assert(home@ =~= Seq::new(43, |_: int| 'a'));
         repeated_home_ascii_bytes(43);
         assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a'));

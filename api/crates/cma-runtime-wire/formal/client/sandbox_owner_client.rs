@@ -6,7 +6,11 @@ use cma_runtime_wire::{
 verus! {
 
 pub fn check_nonblank_text(value: &str) {
-    proof { reveal_strlit(""); reveal_strlit("m"); }
+    proof {
+        reveal_strlit("");
+        reveal_strlit("m");
+        assert(!"m"@[0].is_whitespace());
+    }
     let blank = has_non_whitespace("");
     assert(!blank); // checks nonblank_text_rule with check_nonblank_text in sandbox_owner::nonblank_text_uses_unicode_whitespace
     let nonblank = has_non_whitespace("m");
@@ -20,7 +24,9 @@ pub fn check_owner_text(value: &str, maximum: usize) {
     proof {
         reveal_strlit(" ");
         reveal_strlit("m");
+        assert("m"@ =~= seq!['m']);
         assert(vstd::utf8::encode_utf8(seq!['m']).len() == 1) by (compute);
+        assert(!"m"@[0].is_whitespace());
     }
     let blank = valid_owner_text(" ", 10);
     assert(!blank); // checks owner_text_rule with check_owner_text in sandbox_owner::owner_text_preserves_padding_counts_bytes_and_refuses_controls
@@ -43,7 +49,10 @@ proof fn repeated_home_ascii_bytes(length: nat)
         repeated_home_ascii_bytes((length - 1) as nat);
         assert(text =~= prefix.push('a'));
         vstd::utf8::encode_utf8_push(prefix, 'a');
-        assert(vstd::utf8::encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+        let byte = vstd::utf8::encode_utf8(seq!['a']);
+        assert(byte.len() == 1) by (compute);
+        assert(byte[0] == b'a') by (compute);
+        assert(byte =~= seq![b'a']);
     } else {
         assert(text =~= seq![]);
     }
@@ -56,9 +65,15 @@ pub fn check_sandbox_owner_token(token: SandboxOwnerToken<'_>) {
         reveal_strlit("m");
         reveal_strlit("s");
         reveal_strlit("b");
+        assert("m"@ =~= seq!['m']);
+        assert("s"@ =~= seq!['s']);
+        assert("b"@ =~= seq!['b']);
         assert(vstd::utf8::encode_utf8(seq!['m']).len() == 1) by (compute);
         assert(vstd::utf8::encode_utf8(seq!['s']).len() == 1) by (compute);
         assert(vstd::utf8::encode_utf8(seq!['b']).len() == 1) by (compute);
+        assert(!"m"@[0].is_whitespace());
+        assert(!"s"@[0].is_whitespace());
+        assert(!"b"@[0].is_whitespace());
         assert(home@ =~= Seq::new(43, |_: int| 'a'));
         repeated_home_ascii_bytes(43);
         assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a'));
