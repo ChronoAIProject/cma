@@ -160,6 +160,27 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn first_write_reserve_and_final_latch_use_exact_deadlines() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        let ns = Duration::from_nanos(1);
+        for (remaining, write_for, final_attempted) in [
+            (ms(2500), Some(ms(2000)), false),
+            (ms(2500) - ns, Some(ms(1500) - ns), false),
+            (ms(1000), Some(ms(500)), false),
+            (ms(1000) - ns, Some(ms(1000) - ns), false),
+            (ms(750), Some(ms(750)), false),
+            (ms(750) - ns, Some(ms(750) - ns), true),
+            (Duration::ZERO, None, false),
+        ] {
+            let mut retry = RetryState::new();
+            let episode = retry.begin(now + remaining).unwrap();
+            assert_eq!(episode.attempt_until(now), write_for.map(|span| now + span));
+            assert_eq!(episode.final_attempted, final_attempted, "{remaining:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn instantaneous_failures_have_spacing_and_one_persisted_final_attempt() {
         let started = Instant::now();
         let until = started + Duration::from_secs(15);
