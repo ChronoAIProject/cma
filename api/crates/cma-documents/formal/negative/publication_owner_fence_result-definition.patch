@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -145,3 +145,2 @@
+     &&& result.increment == 1
+-    &&& result.schema == Some(1)
+     &&& result.expected_fence is None

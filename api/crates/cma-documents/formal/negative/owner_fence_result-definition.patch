@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -40,3 +40,3 @@
+     &&& result.owner_hash@ == owner_hash@
+-    &&& result.increment == 1
++    &&& result.increment >= 1
+     &&& (result.schema == Some(1)) == (guard is Publication)

@@ -539,6 +539,7 @@ pub open spec fn generation_flag_result(present: bool, value: Option<bool>, resu
     (result == Ok(false)) == (!present || value == Some(false))
         && (result == Ok(true)) == (present && value == Some(true))
         && (result == Err(DocumentError::Corrupt)) == (present && value is None)
+        && (result is Ok || result == Err(DocumentError::Corrupt))
 }
 pub open spec fn counter_result(value: Option<i64>, result: Result<u64, DocumentError>) -> bool {
     match result {

@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn document_attempts_result(result: [u32; 5]) -> bool {
+-    result@ == seq![0u32, 1u32, 2u32, 3u32, 4u32]
++    result@.take(4) == seq![0u32, 1u32, 2u32, 3u32]
+ }
