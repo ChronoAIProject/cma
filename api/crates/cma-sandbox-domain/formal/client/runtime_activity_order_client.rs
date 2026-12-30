@@ -1,9 +1,18 @@
 use cma_sandbox_domain::store::runtime_activity::{
-    activity_ids_ordered, activity_row_available, activity_row_count_allowed,
+    activity_ids_ordered, activity_row_available, activity_row_count_allowed, capture_log_count_matches,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_capture_log_count(rows: usize, published: usize) {
+    let complete = capture_log_count_matches(4_096, 4_096);
+    let oversized = capture_log_count_matches(4_097, 4_097);
+    let gap = capture_log_count_matches(4_095, 4_096);
+    assert(complete && !oversized && !gap); // checks capture_log_count_rule with runtime_activity_order_client::check_capture_log_count in store_cases::activity_collections_limit_rows_and_require_strict_byte_order
+    let result = capture_log_count_matches(rows, published);
+    assert(result <==> rows == published && rows < 4_097);
+}
 
 pub fn check_row_available(rows: usize) {
     let last = activity_row_available(511);

@@ -18,6 +18,12 @@ pub fn activity_row_available(rows: usize) -> bool {
     rows < RUNTIME_ACTIVITY_MAX_ROWS
 }
 
+/// A complete captured log fits the retention cap and ends at the published sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_log_count_rule(rows, published, result)))]
+pub fn capture_log_count_matches(rows: usize, published: usize) -> bool {
+    rows <= 4_096 && rows == published
+}
+
 /// Compare the UTF-8 bytes in strict order. Equal IDs are duplicate rows.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_order_rule(left, right, result)))]
 pub fn activity_ids_ordered(left: &[u8], right: &[u8]) -> bool {

@@ -1430,7 +1430,7 @@ fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
 #[test]
 fn activity_collections_limit_rows_and_require_strict_byte_order() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_ids_ordered, activity_row_available, activity_row_count_allowed,
+        activity_ids_ordered, activity_row_available, activity_row_count_allowed, capture_log_count_matches,
         RuntimeActivityRecord, RuntimeActivityVector,
     };
 
@@ -1440,6 +1440,11 @@ fn activity_collections_limit_rows_and_require_strict_byte_order() {
     assert!(activity_row_available(511));
     assert!(!activity_row_available(512));
     assert!(!activity_row_available(usize::MAX));
+    assert!(capture_log_count_matches(0, 0));
+    assert!(capture_log_count_matches(4_096, 4_096));
+    assert!(!capture_log_count_matches(4_097, 4_097));
+    assert!(!capture_log_count_matches(4_095, 4_096));
+    assert!(!capture_log_count_matches(3, 2));
     assert!(activity_ids_ordered(b"a", b"aa"));
     assert!(!activity_ids_ordered(b"aa", b"a"));
     assert!(!activity_ids_ordered(b"aa", b"aa"));

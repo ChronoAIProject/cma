@@ -1422,6 +1422,7 @@ items = [
     "store::runtime_activity::activity_agent_member",
     "store::runtime_activity::activity_row_count_allowed",
     "store::runtime_activity::activity_row_available",
+    "store::runtime_activity::capture_log_count_matches",
     "store::runtime_activity::activity_row_identity_valid",
     "store::runtime_activity::activity_sandbox_row_matches",
     "store::runtime_activity::activity_source_qualified",

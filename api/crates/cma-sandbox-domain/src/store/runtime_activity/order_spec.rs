@@ -8,6 +8,10 @@ pub open spec fn activity_row_available_rule(rows: usize, result: bool) -> bool 
     result == (rows as int + 1 <= 512)
 }
 
+pub open spec fn capture_log_count_rule(rows: usize, published: usize, result: bool) -> bool {
+    result == (published <= 4_096 && rows == published)
+}
+
 pub open spec fn equal_prefix(left: Seq<u8>, right: Seq<u8>, end: int) -> bool {
     forall|i: int| 0 <= i < end ==> #[trigger] left[i] == right[i]
 }

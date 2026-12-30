@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::sandbox::agent_io::AgentResponseStatus;
 use crate::sandbox::SandboxStatus;
+use cma_sandbox_domain::store::{check_retained_entry, RetainedStream};
 use serde::Serialize;
 
 pub(super) fn capture(
@@ -175,12 +176,17 @@ pub(super) fn capture(
             .get(&agent.id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if logs.len() > 4096
-            || logs.len() != agent.conversation.last_seq as usize
-            || logs
-                .iter()
-                .enumerate()
-                .any(|(index, entry)| entry.agent_id != agent.id || entry.seq != index as u64 + 1)
+        if !capture_log_count_matches(logs.len(), agent.conversation.last_seq as usize)
+            || logs.iter().enumerate().any(|(index, entry)| {
+                check_retained_entry(
+                    RetainedStream::AgentReconciliation,
+                    Some(index as u64),
+                    entry.seq,
+                    agent.id.as_str(),
+                    entry.agent_id.as_str(),
+                )
+                .is_err()
+            })
         {
             return Err(invalid());
         }
