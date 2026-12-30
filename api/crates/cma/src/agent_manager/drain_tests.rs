@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{
     PROTOCOL_VERSION,
 };
 use layer2_core::AgentId;
+use std::sync::atomic::AtomicUsize;
 
 async fn fixture() -> (
     Arc<MemoryOwnershipStore>,
@@ -38,14 +39,20 @@ async fn fixture() -> (
 async fn refused_receiver_is_identified_without_releasing_its_lease() {
     let (store, coordinator, authority) = fixture().await;
     let original = store.owner(&authority.token.agent_id).await.unwrap();
-    let error = OwnershipError::Unavailable("receiver acknowledgement missing".into());
+    let attempts = AtomicUsize::new(0);
+    let retry_error = OwnershipError::Unavailable("receiver acknowledgement missing".into());
     let failure = handoff(&coordinator, &authority, deadline(), || async {
-        Err(error.clone())
+        if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            Err(OwnershipError::Unavailable("initial receiver error".into()))
+        } else {
+            Err(retry_error.clone())
+        }
     })
     .await
     .unwrap_err();
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
     assert_eq!(failure.phase, "receiver_revocation");
-    assert_eq!(failure.error, error);
+    assert_eq!(failure.error, retry_error);
     assert!(!authority.is_current());
     assert_eq!(
         store.owner(&authority.token.agent_id).await.unwrap(),
@@ -55,8 +62,6 @@ async fn refused_receiver_is_identified_without_releasing_its_lease() {
 
 #[tokio::test(start_paused = true)]
 async fn drain_returns_a_non_retryable_receiver_error_without_releasing_custody() {
-    use std::sync::atomic::AtomicUsize;
-
     let (store, coordinator, authority) = fixture().await;
     let original = store.owner(&authority.token.agent_id).await.unwrap();
     let attempts = AtomicUsize::new(0);
