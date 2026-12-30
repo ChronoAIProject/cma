@@ -130,13 +130,13 @@ impl OperationContext {
     }
 
     /// Reuse the admitted effect key tree across renewal, replay and takeover.
-    // formal: core — The legacy key tree uses string allocation and an opaque digest implementation. The proved resource_id selects the exact identity and ActiveOpLease::effect_keys binds its original fence. | lease::rules::origin_fence
+    // formal: core — The legacy key tree uses string allocation and an opaque digest implementation. The proved resource_id selects the exact identity and ActiveOpLease::effect_keys binds its original fence. | fenced_timeout::context::OperationContext::resource_id
     pub fn keys(&self) -> DeterministicKeyTree {
         self.lease.effect_keys(self.resource_id())
     }
 
     /// Derive the rollback action key for the pinned target.
-    // formal: core — The key library applies the digest to the proved target-specific action and the original operation key tree. | QuiescenceTarget::rollback_action
+    // formal: core — The key library applies the digest to the proved target-specific action and the original operation key tree. | fenced_timeout::context::QuiescenceTarget::rollback_action
     pub fn quiescence_key(&self) -> DerivedOpKey {
         self.keys()
             .supervisor_operation_key(self.quiescence_target.rollback_action())

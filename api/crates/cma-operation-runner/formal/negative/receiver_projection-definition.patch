@@ -1,5 +1,5 @@
 --- a/src/fenced_timeout/context_spec.rs
 +++ b/src/fenced_timeout/context_spec.rs
-@@ -56 +56 @@
+@@ -56,1 +56,1 @@
 -    &&& view.epoch == raw.owner_epoch
 +    &&& true
