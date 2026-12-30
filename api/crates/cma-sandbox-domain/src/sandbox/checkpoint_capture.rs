@@ -10,7 +10,7 @@ use super::{
 
 const PERIODIC_CHECKPOINT_COOLDOWN_SECONDS: u64 = 120;
 
-use crate::checkpoint_capture_records::CheckpointCaptureWork;
+use crate::checkpoint_capture_records::{checkpoint_capture_preserved, CheckpointCaptureWork};
 pub use crate::checkpoint_capture_records::{
     SandboxCheckpointCapture, SandboxCheckpointCapturePhase,
 };
@@ -38,6 +38,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 
     /// Generic writes preserve the independently acquired checkpoint authority.
+    // formal: open — Prove exact retained background checkpoint and checkpoint epoch/completion rules alongside checkpoint_capture_preserved.
     pub fn validate_checkpoint_capture_successor(
         &self,
         next: &Sandbox<Request>,
@@ -45,7 +46,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         if self.lifecycle.background_checkpoint != next.lifecycle.background_checkpoint
             || self.lifecycle.checkpoint_epoch_high_water
                 != next.lifecycle.checkpoint_epoch_high_water
-            || self.lifecycle.checkpoint_capture != next.lifecycle.checkpoint_capture
+            || !checkpoint_capture_preserved(
+                self.lifecycle.checkpoint_capture.as_ref(),
+                next.lifecycle.checkpoint_capture.as_ref(),
+            )
             || self.lifecycle.checkpoint_capture_completed_at
                 != next.lifecycle.checkpoint_capture_completed_at
         {

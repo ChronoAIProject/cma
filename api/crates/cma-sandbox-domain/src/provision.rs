@@ -8,14 +8,8 @@ pub use crate::retirement_credential::{RetirementAuthorityVersion, RetirementCre
 // retry. A distant due time also keeps older workers from claiming the row.
 pub const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
 
-/// Finite ownership of one lifecycle step.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxWorkLease {
-    pub holder: String,
-    pub fence: u64,
-    pub expires_at: String,
-}
+mod work_lease_record;
+pub use work_lease_record::SandboxWorkLease;
 
 /// Durable scheduling and fencing state for lifecycle work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

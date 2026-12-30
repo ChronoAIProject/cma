@@ -3,18 +3,27 @@
 use serde::{Deserialize, Serialize};
 
 use crate::provision::SandboxWorkLease;
-use crate::runtime_binding::RuntimeBinding;
+use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
 use crate::SandboxModelError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("checkpoint_capture_records_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum SandboxCheckpointCapturePhase {
     Capture,
     ResumeWriters,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxCheckpointCapture {
     /// Stable writer-release identity across renewal, retry and takeover.
     pub capture_id: String,
@@ -26,12 +35,17 @@ pub struct SandboxCheckpointCapture {
 }
 
 /// Scheduling for a capture is carried by the capture record itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct CheckpointCaptureWork {
     pub ready_at: String,
     pub next_fence: u64,
     pub attempts: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub lease: Option<SandboxWorkLease>,
 }
 
@@ -101,4 +115,38 @@ impl CheckpointCaptureWork {
 
 fn invalid_capture() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.checkpoint_capture")
+}
+
+/// Preserve the exact foreground capture, including the outstanding writer work.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures checkpoint_capture_preservation_rule(current, next, equal)))]
+pub fn checkpoint_capture_preserved(
+    current: Option<&SandboxCheckpointCapture>,
+    next: Option<&SandboxCheckpointCapture>,
+) -> bool {
+    match (current, next) {
+        (None, None) => true,
+        (Some(current), Some(next)) => {
+            let current_work = &current.work;
+            let next_work = &next.work;
+            let same_lease = match (&current_work.lease, &next_work.lease) {
+                (None, None) => true,
+                (Some(current), Some(next)) => {
+                    current.holder.as_str() == next.holder.as_str()
+                        && current.fence == next.fence
+                        && current.expires_at.as_str() == next.expires_at.as_str()
+                }
+                _ => false,
+            };
+            current.capture_id.as_str() == next.capture_id.as_str()
+                && current.started_at.as_str() == next.started_at.as_str()
+                && same_runtime_binding(&current.runtime, &next.runtime)
+                && current.checkpoint_epoch == next.checkpoint_epoch
+                && current.phase as u8 == next.phase as u8
+                && current_work.ready_at.as_str() == next_work.ready_at.as_str()
+                && current_work.next_fence == next_work.next_fence
+                && current_work.attempts == next_work.attempts
+                && same_lease
+        }
+        _ => false,
+    }
 }
