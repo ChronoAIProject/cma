@@ -82,6 +82,20 @@ fn retained_request_route_rule() {
     ));
     sandbox.credential.current.as_mut().unwrap().generation = 7;
 
+    let mut foreign = binding;
+    foreign.bound_at = "other-bound-time".into();
+    assert!(matches!(
+        retained_runtime_request(&sandbox, &foreign, "fixture"),
+        Err(AdapterError::Rejected(detail)) if detail == "retained runtime binding is not current or suspended"
+    ));
+}
+
+#[test]
+fn retained_scope_reaches_rule() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let binding = sandbox.runtime.take().unwrap();
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(binding.clone()));
+
     let mut recorded = binding.clone();
     recorded.boot_id = Some("different-boot".into());
     recorded.bound_at = "different-bound-time".into();
@@ -91,7 +105,7 @@ fn retained_request_route_rule() {
         connection: None,
         authorized_by: sandbox.owner.clone(),
         authorized_at: sandbox.updated_at.clone(),
-        credential_generation_floor: 7,
+        credential_generation_floor: 1,
         runtime: recorded.clone(),
         runtime_services: vec![ServiceId("original-startup".into())],
     });
@@ -125,11 +139,4 @@ fn retained_request_route_rule() {
             ["approved"]
         );
     }
-
-    let mut foreign = binding;
-    foreign.bound_at = "other-bound-time".into();
-    assert!(matches!(
-        retained_runtime_request(&sandbox, &foreign, "fixture"),
-        Err(AdapterError::Rejected(detail)) if detail == "retained runtime binding is not current or suspended"
-    ));
 }
