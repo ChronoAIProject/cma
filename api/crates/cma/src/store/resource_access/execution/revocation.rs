@@ -1,4 +1,5 @@
 use super::*;
+use cma_access::revocations::{execution_page_limit, frozen_member_ordinals};
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ShareChange, ShareMutation};
 
@@ -236,12 +237,13 @@ impl MongoResourceExecutionStore {
         Ok(operation)
     }
 
+    // formal: open — execution_page_limit proves the bound. The BSON projection of the optional operation cursor is still open.
     pub(super) async fn pending_page(
         &self,
         after: Option<&wire::Digest>,
         limit: u32,
     ) -> ExecutionResult<Vec<RevocationOperationV1>> {
-        page_limit(limit)?;
+        let query_limit = execution_page_limit(limit, None)?;
         let mut filter = doc! {"phase":"pending"};
         if let Some(after) = after {
             filter.insert("_id", doc! {"$gt":after.as_str()});
@@ -251,7 +253,7 @@ impl MongoResourceExecutionStore {
             .operations
             .find(filter)
             .sort(doc! {"_id":1})
-            .limit(i64::from(limit))
+            .limit(query_limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()
@@ -260,31 +262,28 @@ impl MongoResourceExecutionStore {
         documents.iter().map(records::read_operation).collect()
     }
 
+    // formal: open — execution_page_limit and frozen_member_ordinals prove the pre-read bounds. MongoDB supplies the rows; the retained-cohort completeness and barrier checks still need a composition proof.
     pub(super) async fn member_page(
         &self,
         id: &wire::Digest,
         after: u32,
         limit: u32,
     ) -> ExecutionResult<Vec<ExecutionRecordV1>> {
-        page_limit(limit)?;
+        let query_limit = execution_page_limit(limit, None)?;
         let operation = self
             .revocation(id)
             .await?
             .ok_or(ExecutionError::AuthorityChanged)?;
-        if after > operation.frozen_members {
-            return Err(ExecutionError::EvidenceMismatch);
-        }
+        let (after_ordinal, frozen_ordinal) =
+            frozen_member_ordinals(after, operation.frozen_members)?;
         let mut filter = family_filter(&operation.key.family);
-        filter.insert(
-            "ordinal",
-            doc! {"$gt":i64::from(after),"$lte":i64::from(operation.frozen_members)},
-        );
+        filter.insert("ordinal", doc! {"$gt":after_ordinal,"$lte":frozen_ordinal});
         let documents: Vec<_> = self
             .collections
             .members
             .find(filter)
             .sort(doc! {"ordinal":1})
-            .limit(i64::from(limit))
+            .limit(query_limit)
             .await
             .map_err(|_| ExecutionError::Unavailable)?
             .try_collect()
@@ -311,10 +310,4 @@ impl MongoResourceExecutionStore {
 
 pub(super) fn family_filter(family: &wire::GrantFamilyKey) -> Document {
     doc! {"family_origin":family.origin.as_str(),"generation":family.generation.get() as i64}
-}
-fn page_limit(limit: u32) -> ExecutionResult<()> {
-    if limit == 0 || limit > MAX_PAGE_MEMBERS {
-        return Err(ExecutionError::Capacity);
-    }
-    Ok(())
 }

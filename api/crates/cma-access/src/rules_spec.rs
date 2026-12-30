@@ -374,6 +374,24 @@ pub open spec fn status_stage(
     &&& (out == Some(RevocationStage::Pending) <==> !has_receipt && stopped != participants)
 }
 
+pub open spec fn execution_page_limit_result(
+    limit: u32, effect_after: Option<u32>, out: Result<i64, ExecutionError>,
+) -> bool {
+    let page_size = 1 <= limit <= 32;
+    let cursor = effect_after is Some ==> effect_after->Some_0 <= 128;
+    &&& (out is Ok <==> page_size && cursor)
+    &&& (out is Ok ==> out->Ok_0 as int == limit as int)
+    &&& (out is Err ==> out->Err_0 is Capacity)
+}
+
+pub open spec fn frozen_member_ordinals_result(
+    after: u32, frozen: u32, out: Result<(i64, i64), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> after <= frozen)
+    &&& (out is Ok ==> out->Ok_0.0 as int == after as int && out->Ok_0.1 as int == frozen as int)
+    &&& (out is Err ==> out->Err_0 is EvidenceMismatch)
+}
+
 pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {
     &&& (out == PageAction::Read <==> 1 <= size && size <= 32)
     &&& (out == PageAction::End <==> size == 0 && !awaiting_member)

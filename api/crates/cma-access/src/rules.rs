@@ -242,6 +242,27 @@ pub enum PageAction {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PAGE_MEMBERS: u32 = 32;
 
+/// Bound the execution store page and its optional effect cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_page_limit_result(limit, effect_after, out)))]
+pub fn execution_page_limit(limit: u32, effect_after: Option<u32>) -> Result<i64, ExecutionError> {
+    if limit == 0
+        || limit > MAX_PAGE_MEMBERS
+        || matches!(effect_after, Some(after) if !revocation_effects_supported(after))
+    {
+        return Err(ExecutionError::Capacity);
+    }
+    Ok(limit as i64)
+}
+
+/// Preserve the requested exclusive and frozen inclusive bounds of a member page.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures frozen_member_ordinals_result(after, frozen, out)))]
+pub fn frozen_member_ordinals(after: u32, frozen: u32) -> Result<(i64, i64), ExecutionError> {
+    if after > frozen {
+        return Err(ExecutionError::EvidenceMismatch);
+    }
+    Ok((after as i64, frozen as i64))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures page_action(size, awaiting_member, out)))]
 pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
     if size == 0 && !awaiting_member {

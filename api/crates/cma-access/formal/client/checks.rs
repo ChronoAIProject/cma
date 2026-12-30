@@ -84,6 +84,28 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     assert(keys.owner is None && keys.actor is None && keys.share is None);
 }
 
+pub fn check_execution_page_limit(limit: u32) {
+    let bounded = execution_page_limit(limit, None);
+    assert(bounded is Ok ==> bounded->Ok_0 as int == limit as int);
+    let stale = execution_page_limit(32, Some(129));
+    assert(stale is Err && stale->Err_0 is Capacity); // checks execution_page_limit_result with check_execution_page_limit in revocations::execution_page_bounds_preserve_limits_cursors_and_refusals
+    let full = execution_page_limit(32, Some(128));
+    assert(full == Ok(32i64));
+    let empty = execution_page_limit(0, None);
+    assert(empty is Err && empty->Err_0 is Capacity);
+    let beyond = execution_page_limit(33, None);
+    assert(beyond is Err && beyond->Err_0 is Capacity);
+}
+
+pub fn check_frozen_member_ordinals(after: u32, frozen: u32) {
+    let bounds = frozen_member_ordinals(after, frozen);
+    assert(bounds is Ok ==> bounds->Ok_0.0 as int == after as int && bounds->Ok_0.1 as int == frozen as int);
+    let beyond = frozen_member_ordinals(65, 64);
+    assert(beyond is Err && beyond->Err_0 is EvidenceMismatch); // checks frozen_member_ordinals_result with check_frozen_member_ordinals in revocations::execution_page_bounds_preserve_limits_cursors_and_refusals
+    let last = frozen_member_ordinals(64, 64);
+    assert(last == Ok((64i64, 64i64)));
+}
+
 pub fn check_erasure_owner() {
     let keys = RetainedErasureKeys {
         sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
