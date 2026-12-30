@@ -1348,10 +1348,11 @@ pub open spec fn catalogue_keep_alive_rule(stored: Option<bool>, action: Catalog
 }
 
 pub open spec fn authoring_description_rule(description: Option<&[u8]>, allowed: bool) -> bool {
-    allowed == (description is None || {
-        let content = description->Some_0@;
-        content.len() <= 6_144 && !(exists|i: int| 0 <= i < content.len() && content[i] == 0)
-    })
+    match description {
+        None => allowed,
+        Some(bytes) => allowed == (bytes@.len() <= 6_144
+            && forall|i: int| 0 <= i < bytes@.len() ==> (#[trigger] bytes@[i]) != 0),
+    }
 }
 
 }

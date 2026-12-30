@@ -2523,16 +2523,15 @@ pub fn valid_authoring_description(description: Option<&[u8]>) -> bool {
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= bytes.len(), bytes.len() <= 6_144,
+        invariant description == Some(bytes), index <= bytes.len(), bytes.len() <= 6_144,
             forall|i: int| 0 <= i < index ==> (#[trigger] bytes@[i]) != 0,
         decreases bytes.len() - index,
     ))]
     while index < bytes.len() {
         if bytes[index] == 0 {
             proof! {
-                let content = bytes@;
-                assert(content[index as int] == 0);
-                assert(exists|i: int| 0 <= i < content.len() && content[i] == 0);
+                assert(bytes@[index as int] == 0);
+                assert(!(forall|i: int| 0 <= i < bytes@.len() ==> (#[trigger] bytes@[i]) != 0));
             }
             return false;
         }
