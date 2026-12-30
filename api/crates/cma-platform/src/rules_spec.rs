@@ -874,4 +874,30 @@ pub open spec fn settings_readback_revision_rule(stored: Option<u64>, result: u6
     &&& stored is Some ==> result == stored->Some_0
 }
 
+
+pub open spec fn catalogue_scope_rule(
+    has_public: bool, has_legacy: bool, result: Option<CatalogueService>,
+) -> bool {
+    match result {
+        Some(CatalogueService::Public) => has_public,
+        Some(CatalogueService::Legacy) => !has_public && has_legacy,
+        None => !has_public && !has_legacy,
+    }
+}
+
+pub open spec fn catalogue_credential_expiry_rule(
+    managed: bool, observation: Option<(u64, Option<u64>)>, decision: CatalogueExpiryDecision,
+) -> bool {
+    let elapsed = match observation {
+        Some((expires_at, Some(now))) => now >= expires_at,
+        _ => false,
+    };
+    match decision {
+        CatalogueExpiryDecision::Unmanaged => !managed,
+        CatalogueExpiryDecision::InvalidEvidence => managed && observation is None,
+        CatalogueExpiryDecision::Expired => managed && elapsed,
+        CatalogueExpiryDecision::Current => managed && observation is Some && !elapsed,
+    }
+}
+
 }

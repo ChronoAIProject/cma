@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1704,3 +1704,3 @@
+ pub fn catalogue_scope(has_public: bool, has_legacy: bool) -> Option<CatalogueService> {
+-    if has_public {
++    if has_public && !has_legacy {
+         Some(CatalogueService::Public)

@@ -1689,3 +1689,46 @@ pub fn settings_write_revision(
 pub fn settings_readback_revision(stored: Option<u64>) -> u64 {
     stored.unwrap_or(0)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueService {
+    Public,
+    Legacy,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_scope_rule(has_public, has_legacy, result)))]
+pub fn catalogue_scope(has_public: bool, has_legacy: bool) -> Option<CatalogueService> {
+    if has_public {
+        Some(CatalogueService::Public)
+    } else if has_legacy {
+        Some(CatalogueService::Legacy)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueExpiryDecision {
+    Unmanaged,
+    InvalidEvidence,
+    Expired,
+    Current,
+}
+
+/// A clock before the epoch is earlier than every retained expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_credential_expiry_rule(managed, observation, result)))]
+pub fn catalogue_credential_expiry_decision(
+    managed: bool,
+    observation: Option<(u64, Option<u64>)>,
+) -> CatalogueExpiryDecision {
+    if !managed {
+        return CatalogueExpiryDecision::Unmanaged;
+    }
+    match observation {
+        None => CatalogueExpiryDecision::InvalidEvidence,
+        Some((expires_at, Some(now))) if now >= expires_at => CatalogueExpiryDecision::Expired,
+        Some(_) => CatalogueExpiryDecision::Current,
+    }
+}

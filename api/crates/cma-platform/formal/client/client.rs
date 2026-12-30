@@ -1420,4 +1420,49 @@ pub fn check_settings_readback_revision(stored: Option<u64>) {
     assert(stored is Some ==> actual == stored->Some_0);
 }
 
+
+pub fn check_catalogue_scope(has_public: bool, has_legacy: bool) {
+    let both = catalogue_scope(true, true);
+    assert(both == Some(CatalogueService::Public)); // checks catalogue_scope_rule with check_catalogue_scope in catalogue_credential_policy::catalogue_service_prefers_public_then_legacy_scope
+    let legacy = catalogue_scope(false, true);
+    assert(legacy == Some(CatalogueService::Legacy));
+    let neither = catalogue_scope(false, false);
+    assert(neither is None);
+
+    let service = catalogue_scope(has_public, has_legacy);
+    assert((service == Some(CatalogueService::Public)) == has_public);
+    assert((service == Some(CatalogueService::Legacy)) == (!has_public && has_legacy));
+    assert((service is None) == (!has_public && !has_legacy));
+}
+
+pub fn check_catalogue_credential_expiry(managed: bool, observation: Option<(u64, Option<u64>)>) {
+    use CatalogueExpiryDecision::*;
+
+    let at_expiry = catalogue_credential_expiry_decision(true, Some((10, Some(10))));
+    assert(at_expiry == Expired); // checks catalogue_credential_expiry_rule with check_catalogue_credential_expiry in catalogue_credential_policy::catalogue_credential_expiry_refuses_at_the_retained_second
+    let before = catalogue_credential_expiry_decision(true, Some((10, Some(9))));
+    assert(before == Current);
+    let after = catalogue_credential_expiry_decision(true, Some((10, Some(11))));
+    assert(after == Expired);
+    let before_epoch = catalogue_credential_expiry_decision(true, Some((0, None)));
+    assert(before_epoch == Current);
+    let missing = catalogue_credential_expiry_decision(true, None);
+    assert(missing == InvalidEvidence);
+    let unmanaged = catalogue_credential_expiry_decision(false, Some((0, Some(0))));
+    assert(unmanaged == Unmanaged);
+
+    let decision = catalogue_credential_expiry_decision(managed, observation);
+    assert((decision == Unmanaged) == !managed);
+    assert((decision == InvalidEvidence) == (managed && observation is None));
+    assert(managed && observation is Some && observation->Some_0.1 is None
+        ==> decision == Current);
+    proof {
+        if managed && observation is Some && observation->Some_0.1 is Some {
+            let (expires_at, clock) = observation->Some_0;
+            assert((decision == Expired) == (clock->Some_0 >= expires_at));
+            assert((decision == Current) == (clock->Some_0 < expires_at));
+        }
+    }
+}
+
 }
