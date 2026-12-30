@@ -53,7 +53,42 @@ pub struct CheckpointCaptureWork {
     pub lease: Option<SandboxWorkLease>,
 }
 
+impl SandboxCheckpointCapture {
+    /// Release the current writer claim and schedule resumption on the same capture.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_writer_resume_rule(old(self), final(self), holder, fence, at, result)))]
+    pub fn begin_writer_resume(
+        &mut self,
+        holder: &str,
+        fence: u64,
+        at: String,
+    ) -> Result<(), SandboxModelError> {
+        if !self.work.owns(holder, fence) {
+            return Err(invalid_capture());
+        }
+        self.phase = SandboxCheckpointCapturePhase::ResumeWriters;
+        self.work.ready_at = at;
+        self.work.attempts = 0;
+        self.work.lease = None;
+        Ok(())
+    }
+}
+
 impl CheckpointCaptureWork {
+    /// A claim is valid only for the original owner before its stored expiry.
+    #[cfg_attr(verus_keep_ghost, verus_spec(live => ensures checkpoint_writer_claim_live_rule(self, holder, fence, now, live)))]
+    pub fn writer_claim_is_live(&self, holder: &str, fence: u64, now: u64) -> bool {
+        if !self.owns(holder, fence) {
+            return false;
+        }
+        match &self.lease {
+            Some(lease) => match seconds_from_rfc3339(lease.expires_at.as_str()) {
+                Some(expires) => now < expires,
+                None => false,
+            },
+            None => false,
+        }
+    }
+
     // formal: no decision — Preserve the supplied ready time and construct empty writer custody.
     pub fn new(ready_at: String) -> Self {
         Self {

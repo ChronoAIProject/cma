@@ -188,3 +188,62 @@ fn checkpoint_renewal_refuses_at_expiry_and_requires_later_valid_time() {
     assert!(!admission(Paused, Capture, updated, renewed));
     assert!(!admission(Active, ResumeWriters, updated, renewed));
 }
+
+#[test]
+fn checkpoint_claim_requires_exact_custody_before_expiry() {
+    let mut work = CheckpointCaptureWork::new("1970-01-01T00:00:00Z".into());
+    assert!(!work.writer_claim_is_live("member", 1, 1));
+    work.claim(
+        "member".into(),
+        "1970-01-01T00:00:00Z",
+        "1970-01-01T00:00:02Z".into(),
+    )
+    .unwrap();
+    assert!(work.writer_claim_is_live("member", 1, 1));
+    assert!(!work.writer_claim_is_live("other", 1, 1));
+    assert!(!work.writer_claim_is_live("member", 2, 1));
+    assert!(!work.writer_claim_is_live("member", 1, 2));
+    work.lease.as_mut().unwrap().expires_at = "malformed".into();
+    assert!(!work.writer_claim_is_live("member", 1, 1));
+}
+
+#[test]
+fn writer_resume_releases_only_the_admitted_claim() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let mut capture: SandboxCheckpointCapture = serde_json::from_value(serde_json::json!({
+        "capture_id": "capture",
+        "started_at": "1970-01-01T00:00:00Z",
+        "runtime": {"runtime_id": "handle", "runtime_version": "image", "bound_at": "time"},
+        "checkpoint_epoch": 7,
+        "phase": "capture",
+        "work": {
+            "ready_at": "1970-01-01T00:00:00Z",
+            "next_fence": 4,
+            "attempts": 2,
+            "lease": {"holder": "member", "fence": 3, "expires_at": "1970-01-01T00:00:02Z"}
+        }
+    }))
+    .unwrap();
+    let original = capture.clone();
+    let release_at = "1970-01-01T00:00:01Z";
+    assert_eq!(
+        capture.begin_writer_resume("member", 2, release_at.into()),
+        Err(SandboxModelError::invalid_value(
+            "sandbox.checkpoint_capture"
+        ))
+    );
+    assert_eq!(capture, original);
+    capture
+        .begin_writer_resume("member", 3, release_at.into())
+        .unwrap();
+    assert_eq!(capture.phase, SandboxCheckpointCapturePhase::ResumeWriters);
+    assert_eq!(capture.work.ready_at, release_at);
+    assert_eq!(capture.work.attempts, 0);
+    assert!(capture.work.lease.is_none());
+    assert_eq!(capture.work.next_fence, 4);
+    assert_eq!(capture.capture_id, original.capture_id);
+    assert_eq!(capture.started_at, original.started_at);
+    assert_eq!(capture.runtime, original.runtime);
+    assert_eq!(capture.checkpoint_epoch, original.checkpoint_epoch);
+}

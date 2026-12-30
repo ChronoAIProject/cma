@@ -1,3 +1,4 @@
+use cma_types::clock::checked::timestamp;
 use cma_types::clock::utc_text_result;
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::encode_utf8;
@@ -123,6 +124,40 @@ pub open spec fn checkpoint_writer_renewal_rule(
         && strict_byte_order(at.spec_bytes(), expiry)
         && strict_byte_order(expiry, replacement.spec_bytes())
         && exists |parsed: u64| #[trigger] utc_text_result(replacement, Some(parsed)))
+}
+
+
+pub open spec fn checkpoint_writer_claim_live_rule(
+    work: &CheckpointCaptureWork, holder: &str, fence: u64, now: u64, live: bool,
+) -> bool {
+    let owned = checkpoint_work_owner_rule(work, holder, fence, true);
+    live == (owned && match &work.lease {
+        Some(lease) => exists |expires: u64|
+            #[trigger] timestamp(encode_utf8(lease.expires_at@), Some(expires)) && now < expires,
+        None => false,
+    })
+}
+
+pub open spec fn checkpoint_writer_resume_rule(
+    before: &SandboxCheckpointCapture, after: &SandboxCheckpointCapture,
+    holder: &str, fence: u64, at: String, result: Result<(), SandboxModelError>,
+) -> bool {
+    let owned = checkpoint_work_owner_rule(&before.work, holder, fence, true);
+    after.capture_id@ == before.capture_id@ && after.started_at@ == before.started_at@
+        && after.checkpoint_epoch == before.checkpoint_epoch
+        && exact_runtime_binding_fields(&after.runtime) == exact_runtime_binding_fields(&before.runtime)
+        && if owned {
+            result is Ok && after.phase is ResumeWriters
+                && after.work.ready_at@ == at@ && after.work.attempts == 0
+                && after.work.lease is None && after.work.next_fence == before.work.next_fence
+        } else {
+            match result {
+                Err(SandboxModelError::InvalidValue { field }) => field@ == "sandbox.checkpoint_capture"@
+                    && after.phase == before.phase
+                    && checkpoint_work_fields(&after.work) == checkpoint_work_fields(&before.work),
+                _ => false,
+            }
+        }
 }
 
 } // verus!

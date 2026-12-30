@@ -272,6 +272,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         Ok(())
     }
 
+    // formal: open — Prove aggregate validation and the selected record before the checked writer claim.
     fn require_checkpoint_capture_claim(
         &self,
         holder: &str,
@@ -285,16 +286,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             .checkpoint_capture
             .as_ref()
             .ok_or_else(invalid_capture)?;
-        let lease = capture.work.lease.as_ref().ok_or_else(invalid_capture)?;
-        if !capture.work.owns(holder, fence)
-            || cma_types::seconds_from_rfc3339(&lease.expires_at)
-                .is_none_or(|expires| now >= expires)
-        {
+        if !capture.work.writer_claim_is_live(holder, fence, now) {
             return Err(invalid_capture());
         }
         Ok(capture)
     }
 
+    // formal: core — Use the original capture and the checked writer release. | checkpoint_capture_records::SandboxCheckpointCapture::begin_writer_resume
     fn resume_checkpoint_capture(
         &mut self,
         holder: &str,
@@ -306,14 +304,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             .checkpoint_capture
             .as_mut()
             .ok_or_else(invalid_capture)?;
-        if !capture.work.owns(holder, fence) {
-            return Err(invalid_capture());
-        }
-        capture.phase = SandboxCheckpointCapturePhase::ResumeWriters;
-        capture.work.ready_at = at;
-        capture.work.attempts = 0;
-        capture.work.lease = None;
-        Ok(())
+        capture.begin_writer_resume(holder, fence, at)
     }
 
     fn publish_capture_change(

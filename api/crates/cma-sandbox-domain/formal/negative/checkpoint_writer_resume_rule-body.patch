@@ -1,0 +1,6 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -69,3 +69,2 @@
+         self.work.ready_at = at;
+-        self.work.attempts = 0;
+         self.work.lease = None;
