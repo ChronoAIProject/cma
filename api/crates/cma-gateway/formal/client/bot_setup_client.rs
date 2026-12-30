@@ -124,11 +124,15 @@ pub fn check_setup_configuration(agents: usize, workspaces: usize) {
         Err(reason) => reason@ == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."@,
         _ => false,
     };
+    let ghost workspace_exact = match embedded_workspace {
+        Err(reason) => reason@ == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."@,
+        _ => false,
+    };
     let ghost model_exact = match unmanaged {
         Err(reason) => reason@ == "Bot setup currently requires managed model access."@,
         _ => false,
     };
-    assert(valid is Ok && agent_exact && embedded_workspace == embedded_agent && model_exact); // checks setup_configuration_rule with setup_cases::check_setup_configuration in bot_setup::setup_configuration_preserves_profile_and_managed_access_precedence
+    assert(valid is Ok && agent_exact && workspace_exact && model_exact); // checks setup_configuration_rule with setup_cases::check_setup_configuration in bot_setup::setup_configuration_preserves_profile_and_managed_access_precedence
 }
 
 }

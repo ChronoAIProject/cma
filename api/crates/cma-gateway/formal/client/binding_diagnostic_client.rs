@@ -53,7 +53,7 @@ pub fn check_diagnostic_text(text: &str, maximum: usize) {
         assert("id ".spec_bytes().len() == 3);
         assert("".spec_bytes().len() == 0);
         assert("id\u{0085}"@[2] == '\u{0085}');
-        assert(exists |i: int| 0 <= i < "id\u{0085}"@.len() && 127 <= ("id\u{0085}"@[i] as u32) < 160);
+        assert(exists |i: int| 0 <= i < "id\u{0085}"@.len() && 127 <= ((#[trigger] "id\u{0085}"@[i]) as u32) < 160);
     }
     let ghost clean = forall |index: int| 0 <= index < text@.len() ==> {
         let value = (#[trigger] text@[index]) as u32;
