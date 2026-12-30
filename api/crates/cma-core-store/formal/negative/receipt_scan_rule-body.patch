@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn receipt_includes(sequence: u64, first: u64) -> bool {
+-    sequence >= first
++    sequence > first
+ }

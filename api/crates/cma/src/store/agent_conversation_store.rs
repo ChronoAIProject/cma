@@ -63,7 +63,6 @@ mod mongo_contracts {
     }
 }
 pub(in crate::store) mod publication;
-#[path = "../../../cma-core-store/src/conversation_receipt_replay.rs"]
 mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
 #[cfg(test)]
