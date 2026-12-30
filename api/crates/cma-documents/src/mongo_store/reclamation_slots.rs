@@ -4,24 +4,22 @@ use super::{
     quota::{self, QuotaError},
 };
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::rules::mongo_quota::{publication_slot, PublicationSlot};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
 };
 
-// formal: no decision — Format the ledger key for this source.
-fn key(source: &DocumentSourceReservation) -> String {
-    format!(
-        "document_publication:{}:{}",
-        source.owner_hash, source.document_id
-    )
+// formal: no decision — Format the ledger key from the selected publication slot.
+fn key(slot: PublicationSlot<'_>) -> String {
+    format!("{}:{}:{}", slot.kind, slot.owner, slot.document)
 }
 
-// formal: no decision — Format the requested identity using the supplied parts.
-fn identity(source: &DocumentSourceReservation) -> Document {
+// formal: blocked — The BSON doc macro renders every field of publication_slot.
+fn identity(slot: PublicationSlot<'_>) -> Document {
     doc! {
-        "_id": key(source), "document_schema_version": 1_i64, "kind": "document_publication",
-        "owner_hash": &source.owner_hash, "document_id": &source.document_id,
+        "_id": key(slot), "document_schema_version": slot.schema, "kind": slot.kind,
+        "owner_hash": slot.owner, "document_id": slot.document,
     }
 }
 
@@ -31,10 +29,11 @@ pub(super) async fn open(
     source: &DocumentSourceReservation,
     session: &mut ClientSession,
 ) -> Result<(), QuotaError> {
-    let mut row = identity(source);
+    let slot = publication_slot(source);
+    let mut row = identity(slot);
     row.insert("published", false);
     ledger
-        .update_one(doc! { "_id": key(source) }, doc! { "$setOnInsert": row })
+        .update_one(doc! { "_id": key(slot) }, doc! { "$setOnInsert": row })
         .upsert(true)
         .session(session)
         .await?;
@@ -49,7 +48,7 @@ pub(super) async fn publish(
 ) -> Result<(), QuotaError> {
     // A predecessor slot has no durable proof of its full publication history.
     ledger
-        .update_one(identity(source), doc! { "$set": { "published": true } })
+        .update_one(identity(publication_slot(source)), doc! { "$set": { "published": true } })
         .session(session)
         .await?;
     Ok(())
@@ -64,7 +63,7 @@ pub(super) async fn can_release(
     if terminal(ledger, source, session).await? {
         return Ok(crate::rules::slot_release(true, None));
     }
-    let proof = ledger.find_one(identity(source)).session(session).await?;
+    let proof = ledger.find_one(identity(publication_slot(source))).session(session).await?;
     let published = proof
         .as_ref()
         .map(|row| {

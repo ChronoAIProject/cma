@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -130,3 +130,3 @@
+         kind: "document_publication",
+-        schema: 1,
++        schema: 2,
+     }

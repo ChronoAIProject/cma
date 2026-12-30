@@ -2,7 +2,7 @@ use super::*;
 use crate::document_artifacts::digest;
 use crate::mongo_store::mongo;
 use crate::rules::{
-    reclaim_document_plan, require_reclaim_terminal, ReclaimDocument, ReclaimDocumentPlan,
+    mongo_quota::settlement_owner, reclaim_document_plan, require_reclaim_terminal, ReclaimDocument, ReclaimDocumentPlan,
 };
 
 impl ReclamationStore {
@@ -59,7 +59,7 @@ impl ReclamationStore {
             }
         }
     }
-    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. settlement_binding, source_identity and owner_fenced check the installed binding, original source and owner fence. settlement_debit supplies the counter deltas, and document_debit checks the optional document-row deletion count.
+    // formal: blocked — MongoDB replace_one, update_one and delete_one implement exact authority settlement and charge debit in one ClientSession. settlement_binding, source_identity and owner_fenced check the installed binding, original source and owner fence. settlement_owner selects slot deletion and the exact owner counter bounds and deltas, and document_debit checks the optional deletion count.
     pub(super) async fn settle_transaction(
         &self,
         claim: &DeleteClaim,
@@ -117,9 +117,8 @@ impl ReclamationStore {
         let release = !active
             && !other
             && reclamation_slots::can_release(&self.ledger, source, session).await?;
-        let [docs, bytes, objects] =
-            crate::rules::settlement_debit(source, removed, active, other, release)?;
-        let deleted_document = if docs == 1 {
+        let plan = settlement_owner(source, removed, active, other, release)?;
+        let deleted_document = if plan.delete_document {
             Some(
                 self.ledger
                     .delete_one(quota::document_row(source))
@@ -130,13 +129,14 @@ impl ReclamationStore {
         } else {
             None
         };
-        crate::rules::document_debit(docs, deleted_document)?;
+        crate::rules::document_debit(plan.documents, deleted_document)?;
+        let [documents, bytes, objects] = plan.changes;
         let updated = self
             .ledger
             .update_one(
-                doc! { "_id": owner, "documents": { "$gte": docs }, "bytes": { "$gte": bytes },
-                "objects": { "$gte": objects } },
-                doc! { "$inc": { "documents": -docs, "bytes": -bytes, "objects": -objects } },
+                doc! { "_id": quota::owner_id(plan.owner), "documents": { "$gte": plan.documents },
+                "bytes": { "$gte": plan.bytes }, "objects": { "$gte": plan.objects } },
+                doc! { "$inc": { "documents": documents, "bytes": bytes, "objects": objects } },
             )
             .session(session)
             .await?;

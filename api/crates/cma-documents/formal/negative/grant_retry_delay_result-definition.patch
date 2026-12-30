@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota_spec.rs
++++ b/src/rules/mongo_quota_spec.rs
+@@ -83,3 +83,3 @@
+             else if attempt == 3 { 40int } else { 80int };
+-        result is Some && result->Some_0 as int == base + jitter
++        result is Some && result->Some_0 as int >= base
+     } else {

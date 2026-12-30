@@ -1,3 +1,5 @@
+#[path = "mongo_quota_client.rs"]
+mod mongo_quota_client;
 #[path = "mongo_write_client.rs"]
 mod mongo_write_client;
 

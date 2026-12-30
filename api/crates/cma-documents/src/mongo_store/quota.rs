@@ -1,6 +1,10 @@
 //! Shared owner accounting; the immutable baseline is installed separately.
 use super::MongoDocumentHooks;
 use crate::document_artifacts::*;
+use crate::rules::mongo_quota::{
+    charge_range, owner_admission, quota_attempt_budget, quota_bound_generation,
+    quota_observed_usage, quota_read, quota_retry_delay, QuotaRead,
+};
 use mongodb::{
     bson::{doc, Document},
     options::{ReadConcern, WriteConcern},
@@ -65,13 +69,13 @@ impl MongoDocumentQuotaStore {
         self
     }
 
-    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters, obligation and slot from one read view. quota_tombstone_owner runs before the obligation lookup, deletion_obligation checks its exact BSON equality, and reclaim_slot_state preserves present, missing or malformed slot evidence. | reclaim_slot_state_boundary
+    // formal: blocked — MongoDB start_session with snapshot and Collection::find_one supply activation, owner counters, obligation and slot from one read view. quota_read and quota_observed_usage choose the snapshot and exact counters. quota_tombstone_owner runs before the obligation lookup, deletion_obligation checks its exact BSON equality, and reclaim_slot_state preserves present, missing or malformed slot evidence. | reclaim_slot_state_boundary
     async fn read_snapshot(
         &self,
         owner: &cma_types::SubjectId,
         deletion: Option<&DocumentTombstone>,
     ) -> Result<DocumentQuotaSnapshot, DocumentError> {
-        if !self.enabled {
+        if matches!(quota_read(self.enabled, None), QuotaRead::Disabled) {
             return Ok(DocumentQuotaSnapshot::Disabled);
         }
         // Check the activation, owner counters and optional deletion in one
@@ -82,16 +86,16 @@ impl MongoDocumentQuotaStore {
             .snapshot(true)
             .await
             .map_err(unavailable)?;
-        let Some(state) = self
+        let state = self
             .rows
             .find_one(doc! {"_id": STATE})
             .session(&mut session)
             .await
-            .map_err(unavailable)?
-            .filter(ready)
-        else {
+            .map_err(unavailable)?;
+        if !matches!(quota_read(self.enabled, Some(state.as_ref().is_some_and(ready))), QuotaRead::ReadOwner) {
             return Ok(DocumentQuotaSnapshot::NotReady);
-        };
+        }
+        let state = state.ok_or(DocumentError::Unavailable)?;
         self.validate_binding(&state)?;
         let hash = digest(owner.as_str().as_bytes());
         let owner = self
@@ -100,10 +104,7 @@ impl MongoDocumentQuotaStore {
             .session(&mut session)
             .await
             .map_err(unavailable)?;
-        let usage = match owner {
-            Some(owner) => owner_usage(&owner)?,
-            None => [0; 3],
-        };
+        let usage = quota_observed_usage(owner.as_ref().map(owner_usage))?;
         let reclaim_state = if let Some(deletion) = deletion {
             crate::rules::quota_tombstone_owner(&deletion.owner_hash, &hash)?;
             let obligation = super::deletion::obligation(deletion, &state)?;
@@ -137,14 +138,14 @@ impl MongoDocumentQuotaStore {
         })
     }
 
-    // formal: blocked — BSON Document::contains_key and generation_enabled observe stored configuration. binding_policy decides when a namespace read is required and Binding::read checks the BSON evidence.
+    // formal: blocked — BSON Document::contains_key and generation_enabled observe stored configuration. quota_bound_generation decides when a namespace read is required and Binding::read checks the BSON evidence.
     fn validate_binding(&self, state: &Document) -> Result<bool, DocumentError> {
-        let stored = self.generation_writes || generation_enabled(state)?;
-        let (enabled, bind) = crate::rules::binding_policy(
+        let (enabled, bind) = quota_bound_generation(
             self.generation_writes,
-            stored,
             state.contains_key("storage_namespace_sha256"),
-        );
+            state.contains_key("source_generations"),
+            state.get_bool("source_generations").ok(),
+        )?;
         if bind {
             super::reclamation_binding::Binding::read(
                 state,
@@ -156,7 +157,7 @@ impl MongoDocumentQuotaStore {
         Ok(enabled)
     }
 
-    // formal: blocked — MongoDB ClientSession and MongoDocumentHooks::commit_guarded supply transaction and error-label results, while Tokio schedules bounded retries. activation and retry_commit check the pure gates.
+    // formal: blocked — MongoDB ClientSession and MongoDocumentHooks::commit_guarded supply transaction and error-label results, while Tokio sleeps for quota_retry_delay between attempts bounded by quota_attempt_budget. activation and retry_commit check the pure gates.
     async fn reserve_bounded(
         &self,
         source: &DocumentSourceReservation,
@@ -175,7 +176,7 @@ impl MongoDocumentQuotaStore {
         )? {
             return Ok(None);
         }
-        for attempt in 0..32 {
+        for attempt in 0..quota_attempt_budget() {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             session
                 .start_transaction()
@@ -209,12 +210,12 @@ impl MongoDocumentQuotaStore {
                 }
             }
             let _ = self.hooks.abort_guarded(&mut session).await;
-            tokio::time::sleep(Duration::from_millis((attempt + 1).min(16))).await;
+            tokio::time::sleep(Duration::from_millis(quota_retry_delay(attempt))).await;
         }
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. charge_selection checks deletion, exact object and document charges and the ordered effects for the source bytes. The driver supplies the actual rows and results.
+    // formal: blocked — MongoDB find_one, upsert and insert supply actual state and write outcomes within one session. charge_selection checks deletion, exact object and document charges and the ordered effects for the source bytes. owner_admission fixes the source identity, fence increment and initial counters. The driver supplies the actual rows and results.
     async fn reserve_transaction(
         &self,
         source: &DocumentSourceReservation,
@@ -244,10 +245,12 @@ impl MongoDocumentQuotaStore {
                 .session(&mut *session)
                 .await?;
         }
-        let owner_id = owner_id(&source.owner_hash);
+        let admission = owner_admission(source);
+        let owner_id = owner_id(admission.owner);
+        let [documents, bytes, objects] = admission.initial_usage;
         self.rows.update_one(doc! {"_id": &owner_id}, doc! {
-            "$inc": {"fence": 1_i64},
-            "$setOnInsert": {"document_schema_version": 1_i64, "kind": "owner", "documents": 0_i64, "bytes": 0_i64, "objects": 0_i64}
+            "$inc": {"fence": admission.fence_increment},
+            "$setOnInsert": {"document_schema_version": admission.schema, "kind": "owner", "documents": documents, "bytes": bytes, "objects": objects}
         }).upsert(true).session(&mut *session).await?;
         let owner = self
             .rows
@@ -256,7 +259,7 @@ impl MongoDocumentQuotaStore {
             .await?
             .ok_or(DocumentError::Corrupt)?;
         let usage = owner_usage(&owner)?;
-        let deleted = self.rows.find_one(doc! {"_id": super::deletion::obligation_id(&source.owner_hash, &source.document_id)})
+        let deleted = self.rows.find_one(doc! {"_id": super::deletion::obligation_id(admission.owner, admission.document)})
             .session(&mut *session).await?.is_some();
         crate::rules::permit_charge(deleted)?;
         let object = object_row(source)?;
@@ -425,10 +428,11 @@ pub(super) fn object_row(source: &DocumentSourceReservation) -> Result<Document,
         "document_schema_version": 1_i64, "kind": "object", "bytes": source.bytes as i64},
     )
 }
-// formal: no decision — Format the source range for the document.
+// formal: blocked — The BSON doc macro renders the owner, document and exact bounds from charge_range.
 pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
-    let prefix = format!("object:{}:{}:", source.owner_hash, source.document_id);
-    doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}g") }, "kind": "object" }
+    let range = charge_range(source);
+    let prefix = format!("{}:{}:{}:", range.kind, range.owner, range.document);
+    doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}{}", range.end_suffix) }, "kind": range.kind }
 }
 
 // formal: blocked — BSON Document::get_str supplies the encoded charge identity and str::split supplies up to five colon-delimited fields to charge_parts. charge_row uses Document equality to check the reconstructed row.

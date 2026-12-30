@@ -4709,3 +4709,44 @@ fn mongo_document_write_boundaries() {
     assert_eq!(missing_source_marker(false), Ok(()));
     assert_eq!(missing_source_marker(true), Err(Corrupt));
 }
+
+#[test]
+fn mongo_ledger_scope_and_debit() {
+    use cma_documents::rules::mongo_quota::*;
+    use cma_documents::rules::DocumentSourceReservation;
+
+    let source = DocumentSourceReservation {
+        owner_hash: "owner-a".into(),
+        document_id: "document-2".into(),
+        sha256: "exact-digest".into(),
+        bytes: 18,
+    };
+    let scope = charge_range(&source);
+    assert_eq!((scope.owner, scope.document, scope.kind, scope.end_suffix), ("owner-a", "document-2", "object", "g"));
+    let slot = publication_slot(&source);
+    assert_eq!((slot.owner, slot.document, slot.kind, slot.schema), ("owner-a", "document-2", "document_publication", 1));
+    let admission = owner_admission(&source);
+    assert_eq!(admission.initial_usage, [0, 0, 0]);
+    assert_eq!(admission.fence_increment, 1);
+    assert_eq!(quota_read(false, Some(true)), QuotaRead::Disabled);
+    assert_eq!(quota_read(true, Some(false)), QuotaRead::NotReady);
+    assert_eq!(quota_read(true, Some(true)), QuotaRead::ReadOwner);
+    assert_eq!(quota_observed_usage(None), Ok([0, 0, 0]));
+    assert_eq!(quota_observed_usage(Some(Err(Corrupt))), Err(Corrupt));
+    assert_eq!(quota_bound_generation(true, false, true, None), Ok((true, true)));
+    assert_eq!(quota_bound_generation(false, true, false, None), Ok((false, true)));
+    assert_eq!(quota_bound_generation(false, true, true, None), Err(Corrupt));
+    assert_eq!(quota_attempt_budget(), 32);
+    assert_eq!((quota_retry_delay(0), quota_retry_delay(15), quota_retry_delay(u64::MAX)), (1, 16, 16));
+    let release = settlement_owner(&source, 1, false, false, true).unwrap();
+    assert_eq!((release.owner, release.documents, release.bytes, release.objects), ("owner-a", 1, 18, 1));
+    assert_eq!(release.changes, [-1, -18, -1]);
+    assert!(release.delete_document);
+    let retained = settlement_owner(&source, 1, false, true, true).unwrap();
+    assert_eq!(retained.changes, [0, -18, -1]);
+    assert!(!retained.delete_document);
+    assert_eq!(settlement_owner(&source, 0, false, false, true), Err(Corrupt));
+    assert_eq!(grant_retry_delay(0, 0), None);
+    assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
+    assert_eq!(grant_retry_delay(4, 0xf000_0000_0000_0000), Some(95));
+}
