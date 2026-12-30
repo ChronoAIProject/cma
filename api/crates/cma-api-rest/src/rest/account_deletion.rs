@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::idempotency::{IdempotencyKey, IdempotencyProblem, RequestBody};
-use crate::{AuthMethod, AuthenticatedCaller};
+use crate::{account_read_evidence, AuthMethod, AuthenticatedCaller};
 
 pub fn account_deletion_router(service: Arc<AccountDeletionService>) -> Router {
     Router::new()
@@ -163,20 +163,21 @@ pub(super) struct AccountReader(pub Option<AccountReadAuthority>);
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for AccountReader {
     type Rejection = std::convert::Infallible;
 
+    // formal: core — Read validated Axum extensions and apply the account evidence precedence rule. | request_rules::account_read_evidence
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _: &S,
     ) -> Result<Self, Self::Rejection> {
         let extensions = &parts.extensions;
-        if extensions.get::<AuthMethod>().is_some() {
-            return Ok(Self(None));
-        }
         Ok(Self(
-            extensions
-                .get::<OwnerSessionAuthority>()
-                .map(|owner| &**owner)
-                .or_else(|| extensions.get::<AccountReadAuthority>())
-                .cloned(),
+            account_read_evidence(
+                extensions.get::<AuthMethod>().is_some(),
+                extensions
+                    .get::<OwnerSessionAuthority>()
+                    .map(|owner| &**owner),
+                extensions.get::<AccountReadAuthority>(),
+            )
+            .cloned(),
         ))
     }
 }

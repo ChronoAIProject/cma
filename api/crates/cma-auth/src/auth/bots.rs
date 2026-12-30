@@ -74,41 +74,32 @@ impl AuthState {
     /// Only a directly introspected personal key may act for its owner here.
     /// Keep the caller's permissions. Only inline creation receives an outbound
     /// credential, and it must be the owner's renewable sign-in.
+    // formal: core — Resolve the retained login only when required and apply the observed key expiry. | account_access_rules::bot_key_route
     pub(super) async fn authorize_bot_route(
         &self,
         request: &mut super::RequestAuth,
         method: &str,
         route: Option<&str>,
     ) -> Result<bool, layer2_core::StoreError> {
-        use layer2_core::{resource_access::CredentialSource, sandbox::agent_io::ApprovalOrigin};
+        use crate::account_access_rules::{bot_key_route, BotKeyRoute};
+        use layer2_core::sandbox::agent_io::ApprovalOrigin;
         if !matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. }) {
             return self.authorize_bot_request(request).await;
         }
-        let CredentialSource::Independent { expires_at } = request.credential_source else {
+        let Some((_, expires_at)) = request.account_key() else {
             return Ok(false);
         };
-        if request.binding.is_some()
-            || !matches!(
-                request.approval_origin,
-                ApprovalOrigin::AgentKey {
-                    id: Some(_),
-                    sha256: Some(_)
-                }
-            )
-            || !request.authorization.allows(Capability::ManageOwnBots)
-        {
+        let route = bot_key_route(
+            method,
+            route.unwrap_or_default(),
+            request.authorization.allows(Capability::ManageOwnBots),
+        );
+        if route == BotKeyRoute::Refuse {
             return Ok(false);
         }
 
         request.delegated_credential = None;
-        let local_read = matches!(
-            (method, route),
-            (
-                "GET" | "HEAD",
-                Some("/api/v1/bots" | "/api/v1/bots/{bot_id}")
-            )
-        );
-        if !local_read {
+        if route != BotKeyRoute::ReadLocally {
             let login = match self.bot_owner_token(&request.subject).await {
                 Ok(login) => login,
                 Err(BotError::Forbidden) => return Ok(false),
@@ -118,11 +109,13 @@ impl AuthState {
                     ))
                 }
             };
-            if method == "POST" && route == Some("/api/v1/bots") {
+            if route == BotKeyRoute::AttachLogin {
                 request.delegated_credential = Some(login.expose().to_owned());
             }
         }
-        Ok(expires_at.is_none_or(|end| end > SystemTime::now()))
+        Ok(crate::account_access_rules::observed_expiry_live(
+            expires_at,
+        ))
     }
 
     pub async fn bot_owner_token(&self, owner: &SubjectId) -> Result<SecretValue, BotError> {
@@ -209,6 +202,7 @@ fn personal(token: &str) -> bool {
 
 #[async_trait::async_trait]
 impl layer2_core::bots::BotScopeAuthority for AuthState {
+    // formal: core — Run provider verification under its timeout and convert the observed outcome. | account_access_rules::bot_scope_outcome
     async fn check_bot_scope(
         &self,
         owner: &SubjectId,
@@ -217,18 +211,21 @@ impl layer2_core::bots::BotScopeAuthority for AuthState {
         services: &[layer2_core::ServiceId],
         requested: &[String],
     ) -> Result<(), BotError> {
+        use crate::account_access_rules::{bot_scope_outcome, BotScopeOutcome};
         use layer2_core::sandbox::agent_access::AgentAccessError;
         // Bot admission already verified the renewable login and ManageOwnBots.
         // Reuse the access approval scope check without creating a command revision.
-        tokio::time::timeout(
+        let provider = tokio::time::timeout(
             Duration::from_secs(15),
             self.check_approval_scope(owner, login, key_id, services, requested),
         )
         .await
-        .map_err(|_| BotError::Unavailable)?
-        .map_err(|error| match error {
-            AgentAccessError::Unavailable => BotError::Unavailable,
-            _ => BotError::Forbidden,
-        })
+        .ok()
+        .map(|result| result.map_err(|error| matches!(error, AgentAccessError::Unavailable)));
+        match bot_scope_outcome(provider) {
+            BotScopeOutcome::Allow => Ok(()),
+            BotScopeOutcome::Forbidden => Err(BotError::Forbidden),
+            BotScopeOutcome::Unavailable => Err(BotError::Unavailable),
+        }
     }
 }

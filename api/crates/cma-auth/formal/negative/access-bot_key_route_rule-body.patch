@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -81,3 +81,3 @@
+         BotKeyRoute::ReadLocally
+-    } else if method == "POST" && route == "/api/v1/bots" {
++    } else if method == "POST" {
+         BotKeyRoute::AttachLogin

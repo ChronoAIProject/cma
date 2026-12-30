@@ -313,6 +313,57 @@ pub open spec fn desktop_header_rule(
     (result <==> (count == 0 && !has_cookie) || (count == 1 && permitted))
 }
 
+pub open spec fn account_read_evidence_rule<T>(
+    binding: bool, owner: Option<T>, key: Option<T>, result: Option<T>,
+) -> bool {
+    &&& (result.is_some() <==> !binding && (owner.is_some() || key.is_some()))
+    &&& (result.is_some() && owner.is_some() ==> result == owner)
+    &&& (result.is_some() && owner.is_none() ==> result == key)
+}
+
+pub open spec fn account_read_subject_rule(caller: &str, reader: Option<&str>, result: bool) -> bool {
+    (result <==> reader.is_some() && reader.unwrap()@ == caller@)
+}
+
+pub open spec fn guild_management_rule(
+    caller: Option<&str>, binding: bool, session: Option<&str>, signed_person: Option<&str>,
+    key_id_present: bool, digest_present: bool, result: bool,
+) -> bool {
+    let session_matches = session.is_some() && session.unwrap()@ == caller.unwrap()@;
+    let signed_matches = signed_person.is_some() && signed_person.unwrap()@ == caller.unwrap()@;
+    let has_key_proof = key_id_present && digest_present;
+    (result <==> caller.is_none() || !binding && (session_matches || signed_matches || has_key_proof))
+}
+
+pub open spec fn subscription_caller_rule(
+    configured: &str, requested: &str, person: bool, key_id: Option<&str>, digest: Option<&str>,
+    result: SubscriptionCallerPlan,
+) -> bool {
+    let must_check_key = configured@ == requested@ && !person;
+    let complete = key_id.is_some() && digest.is_some()
+        && key_id.unwrap()@.len() != 0 && digest.unwrap()@.len() != 0;
+    &&& ((result is Allow) <==> !must_check_key)
+    &&& ((result is Refuse) <==> must_check_key && !complete)
+    &&& (must_check_key && complete ==> result == SubscriptionCallerPlan::CheckOutside(key_id.unwrap(), digest.unwrap()))
+}
+
+pub open spec fn subscription_attribution_rule<T>(
+    subscription: bool, success: bool, attribution: T, result: Option<T>,
+) -> bool {
+    &&& (result.is_some() <==> subscription && success)
+    &&& (result.is_some() ==> result.unwrap() == attribution)
+}
+
+pub open spec fn management_audit_rule<T>(
+    safe: bool, success: bool, agent_key: bool, signed: bool, key_id: Option<T>,
+    result: Option<(&'static str, Option<T>)>,
+) -> bool {
+    &&& (result.is_some() <==> !safe && success)
+    &&& (result.is_some() && agent_key ==> result.unwrap() == ("agent_key", key_id))
+    &&& (result.is_some() && !agent_key && signed ==> result.unwrap() == ("signed_person", None))
+    &&& (result.is_some() && !agent_key && !signed ==> result.unwrap() == ("owner", None))
+}
+
 pub open spec fn guild_subject_rule(
     caller: Option<&str>, other_auth: bool, session: Option<&str>, signed_person: Option<&str>, result: bool,
 ) -> bool {

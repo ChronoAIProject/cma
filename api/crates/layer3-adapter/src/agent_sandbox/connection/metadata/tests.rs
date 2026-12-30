@@ -157,6 +157,35 @@ async fn concurrent_requests_share_one_token_fetch_and_failed_refresh_never_send
 }
 
 #[tokio::test]
+async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit() {
+    use crate::agent_sandbox::{PoolReconcileTrace, ProviderWrite};
+
+    let mut failed = token("synthetic-fixture-value");
+    failed.status = 503;
+    let mut metadata = Endpoint::new(vec![failed]).await;
+    let cluster = Endpoint::new(vec![pods()]).await;
+    let api: Api<Pod> = Api::namespaced(client(&cluster, metadata.tokens()), "fixture");
+    let pod: Pod = serde_json::from_value(json!({
+        "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "fixture"},
+    }))
+    .unwrap();
+    let request =
+        crate::agent_sandbox::allocation_dispatch::single_create_request(&api, &pod).unwrap();
+    let mut trace = PoolReconcileTrace::default();
+    trace.create_sent(ProviderWrite::PoolCreate);
+    let result = api.into_client().request::<Pod>(request).await;
+    trace.create_answered(ProviderWrite::PoolCreate, &result);
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "ServiceError: runtime unavailable: Google metadata access token is unavailable"
+    );
+    assert_eq!(metadata.finish().await.len(), 1);
+    assert!(cluster.requests.lock().await.is_empty());
+    assert_eq!(trace.writes_attempted, [ProviderWrite::PoolCreate]);
+    assert!(trace.creates_unanswered.is_empty());
+}
+
+#[tokio::test]
 async fn malformed_oversized_short_lived_and_untrusted_metadata_responses_are_redacted() {
     let mut missing_flavor = token("secret");
     missing_flavor.headers.clear();
@@ -374,4 +403,46 @@ async fn metadata_transport_keeps_cluster_read_timeout() {
     );
     assert_eq!(metadata.finish().await.len(), 1);
     assert_eq!(cluster.finish().await.len(), 1);
+}
+
+#[tokio::test]
+async fn discovery_replaces_a_connection_that_stays_without_an_answer() {
+    let mut metadata = Endpoint::new(vec![token("token-1")]).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let config = kube::Config::new(origin.parse().unwrap());
+    let layer = MetadataLayer {
+        target: config.cluster_url.clone(),
+        tokens: metadata.tokens(),
+    };
+    let client = transport::client(config, &layer).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut silent, _) = listener.accept().await.unwrap();
+        let (mut answering, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        assert!(answering.read(&mut request).await.unwrap() > 0);
+        let body = json!({
+            "major": "1", "minor": "31", "gitVersion": "v1.31.0", "gitCommit": "fixture",
+            "gitTreeState": "clean", "buildDate": "2026-01-01T00:00:00Z",
+            "goVersion": "go1.23.0", "compiler": "gc", "platform": "linux/amd64"
+        })
+        .to_string();
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        answering.write_all(response.as_bytes()).await.unwrap();
+        // The abandoned connection must be closed as well.
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(1), silent.read_to_end(&mut rest))
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    let version = crate::agent_sandbox::discovery::read("version", || client.apiserver_version())
+        .await
+        .unwrap();
+    assert_eq!(version.minor, "31");
+    server.await.unwrap();
+    assert_eq!(metadata.finish().await.len(), 1);
 }

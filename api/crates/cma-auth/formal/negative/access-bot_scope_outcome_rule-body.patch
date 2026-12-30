@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -225,3 +225,3 @@
+         Some(Ok(())) => BotScopeOutcome::Allow,
+-        Some(Err(false)) => BotScopeOutcome::Forbidden,
++        Some(Err(false)) => BotScopeOutcome::Unavailable,
+         Some(Err(true)) | None => BotScopeOutcome::Unavailable,
