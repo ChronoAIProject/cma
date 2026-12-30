@@ -1,6 +1,433 @@
-use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
+use cma_runtime_wire::resource_execution_protocol::identity::receiver_keys_match;
+use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, same_barrier_request_rule};
+use vstd::prelude::proof;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub open spec fn agent_tool_control_scalar(scalar: char) -> bool {
+    (scalar as u32) < 32 || 127 <= (scalar as u32) < 160
+}
+
+pub open spec fn agent_tool_conversation_id_result(value: &str, out: bool) -> bool {
+    let content = value@;
+    out <==> content.len() > 0 && value.spec_bytes().len() <= 512
+        && !content[0].is_whitespace() && !content.last().is_whitespace()
+        && forall |i: int| 0 <= i < content.len() ==> !agent_tool_control_scalar(#[trigger] content[i])
+}
+
+pub open spec fn agent_tool_worktree_access_result(status: WorktreeStatus, out: AgentToolWorktree) -> bool {
+    &&& (out is Ready <==> status is Ready)
+    &&& (out is NeedsLiveStartFence <==> status is Creating)
+    &&& (out is Unavailable <==> !(status is Ready || status is Creating))
+}
+
+pub open spec fn agent_tool_lineage_current_result(lineage: AgentToolLineage<'_>, out: bool) -> bool {
+    let attached = lineage.attached_agent;
+    let agent_available = match lineage.agent_status {
+        AgentStatus::Stopping | AgentStatus::Stopped | AgentStatus::Deleting
+        | AgentStatus::Failed | AgentStatus::Deleted => false,
+        _ => !lineage.stop_requested && lineage.stopped_at is None && lineage.deleted_at is None,
+    };
+    let worktree_available = lineage.worktree is Ready
+        || (lineage.worktree is NeedsLiveStartFence && lineage.live_start_fence is Some);
+    out <==> agent_available && lineage.sandbox_status is Active && lineage.workspace_status is Ready
+        && worktree_available && attached is Some && attached->Some_0.0@ == lineage.agent.0@
+}
+
+pub open spec fn agent_tool_initial_candidate_result(
+    status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>, out: bool,
+) -> bool {
+    out <==> status is Starting && ready_at is None && conversation is None
+}
+
+pub open spec fn agent_tool_enrollment_fence_result(live_fence: Option<u64>, out: bool) -> bool {
+    out <==> live_fence is Some
+}
+
+pub open spec fn agent_tool_runtime_current_result(
+    stored: &str, requested: &str, generation: Option<u64>, out: bool,
+) -> bool {
+    out <==> stored@ == requested@ && generation is Some && generation->Some_0 != 0
+}
+
+pub open spec fn artifact_page_bounds_result(cursor: Option<&str>, limit: u16, out: (Option<&str>, i64)) -> bool {
+    out.0 == cursor && out.1 as int - 1 == limit as int
+}
+
+pub open spec fn share_lookup_id_result(change: &ShareChange, proposed_id: &str, out: &str) -> bool {
+    match change {
+        ShareChange::RedeemLink { share_id, .. }
+        | ShareChange::SetMode { share_id, .. }
+        | ShareChange::Revoke { share_id } => out@ == share_id@,
+        _ => out@ == proposed_id@,
+    }
+}
+
+pub open spec fn share_recipient_fence_result(change: &ShareChange, out: ShareRecipientFence<'_>) -> bool {
+    let named_users = match change {
+        ShareChange::CreateLink { audience: AgentShareAudience::Users { subjects }, .. } => Some(subjects@),
+        _ => None,
+    };
+    &&& (out is Users <==> named_users is Some)
+    &&& (out is Redeemer <==> change is RedeemLink)
+    &&& match (change, out) {
+        (_, ShareRecipientFence::Users(users)) => users@ == named_users->Some_0,
+        (ShareChange::RedeemLink { subject, .. }, ShareRecipientFence::Redeemer(recipient)) => recipient == subject,
+        _ => true,
+    }
+}
+
+pub open spec fn policy_owner_index_result(owner: &ResourceOwner, out: (&str, &SubjectId)) -> bool {
+    &&& (out.0@ == "organization"@ <==> owner is Organization)
+    &&& match owner {
+        ResourceOwner::Person { subject } => out.0@ == "person"@ && out.1 == subject,
+        ResourceOwner::Organization { subject } => out.1 == subject,
+    }
+}
+
+pub open spec fn share_index_result(share: &cma_types::resource_access::ResourceShare, out: ShareIndex<'_>) -> bool {
+    &&& match &share.selector {
+        ResourceSelector::Agent { agent_id } =>
+            out.selector_kind@ == "agent"@ && out.selector_id@ == agent_id.0@,
+        ResourceSelector::Sandbox { sandbox_id } =>
+            out.selector_kind@ == "sandbox"@ && out.selector_id@ == sandbox_id.0@,
+    }
+    &&& (out.revoked <==> share.revoked_at is Some)
+    &&& (out.accepted_subjects is Some <==> share.link is Some)
+    &&& (share.link is Some ==> out.accepted_subjects->Some_0@ == share.link->Some_0.accepted_subjects@)
+}
+
+pub open spec fn projected_index_field_result(field: &str, out: bool) -> bool {
+    out <==> field@ != "record"@
+}
+
+pub open spec fn manual_startup_authority_result(
+    envelope: &StartupEnvelope<'_>, operation: &str, out: bool,
+) -> bool {
+    let custody = match (envelope.owner, envelope.actor) {
+        (ResourceOwner::Person { subject: owner }, ResourceActor::Human { subject }) =>
+            owner.0@ == subject.0@,
+        (ResourceOwner::Person { subject: owner }, ResourceActor::Api { subject, delegation_id }) =>
+            delegation_id is None && owner.0@ == subject.0@,
+        _ => false,
+    };
+    out <==> custody && envelope.api_source && envelope.message
+        && envelope.source_reference@ == operation@ && envelope.correlation@ == operation@
+        && !envelope.continuation && envelope.grant_revision is None
+        && envelope.replay_principal is None
+}
+
+pub open spec fn execution_envelope_result(tag: Option<i32>, out: Result<(), ExecutionError>) -> bool {
+    &&& (out is Ok <==> tag == Some(1i32))
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
+pub open spec fn execution_record_size_result(
+    mode: ExecutionRecordMode, bytes: usize, out: Result<(), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> bytes <= 65_536)
+    &&& (out is Err ==> {
+        &&& (out->Err_0 is Capacity <==> mode is Write)
+        &&& (out->Err_0 is Corrupt <==> mode is Read)
+    })
+}
+
+pub open spec fn erasure_attribution_result(
+    owner: &ResourceOwner, actor: Option<&SubjectId>, share: Option<&OpaqueId>,
+    out: ErasureAttribution<'_>,
+) -> bool {
+    &&& out.actor == actor
+    &&& out.share == share
+    &&& (out.owner is Some <==> owner is Person)
+    &&& match owner {
+        ResourceOwner::Person { subject } => out.owner->Some_0 == subject,
+        ResourceOwner::Organization { .. } => true,
+    }
+}
+
+pub open spec fn erasure_scope_contains(sandbox_id: &str, scope: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < scope.len() && (#[trigger] scope[i])@ == sandbox_id@
+}
+
+pub open spec fn erasure_scope_membership_result(sandbox_id: &str, scope: Seq<&str>, out: bool) -> bool {
+    out <==> erasure_scope_contains(sandbox_id, scope)
+}
+
+pub open spec fn erasure_owner_result(
+    keys: &RetainedErasureKeys<'_>, subject: &str, sandboxes: Seq<&str>, out: bool,
+) -> bool {
+    let personal = keys.owner_subject is Some && keys.owner_subject->Some_0@ == subject@;
+    out <==> personal && erasure_scope_contains(keys.sandbox_id, sandboxes)
+}
+
+pub open spec fn erasure_actor_result(
+    keys: &RetainedErasureKeys<'_>, subject: &str, organization_sandboxes: Seq<&str>, out: bool,
+) -> bool {
+    let personal_actor = keys.owner_subject is Some
+        && keys.actor_subject is Some && keys.actor_subject->Some_0@ == subject@;
+    out <==> personal_actor && !erasure_scope_contains(keys.sandbox_id, organization_sandboxes)
+}
+
+pub open spec fn erasure_scope_result(
+    left: &RetainedErasureKeys<'_>, right: &RetainedErasureKeys<'_>, out: bool,
+) -> bool {
+    let same_home = left.sandbox_id@ == right.sandbox_id@
+        && (left.owner_subject is Some <==> right.owner_subject is Some)
+        && (left.owner_subject is Some ==> left.owner_subject->Some_0@ == right.owner_subject->Some_0@);
+    let same_grant = (left.share_id is Some <==> right.share_id is Some)
+        && (left.share_id is Some ==> left.share_id->Some_0@ == right.share_id->Some_0@);
+    out <==> same_home && same_grant
+}
+
+pub open spec fn erasure_execution_fields(key: &ExecutionKey) -> (Seq<char>, Seq<char>, u64, Seq<char>, Seq<char>, Seq<char>, u64) {
+    (opaque_id_text(&key.command_id), digest_text(&key.command_fingerprint), number(key.dispatch_sequence),
+     opaque_id_text(&key.prompt_id), opaque_id_text(&key.turn_id), opaque_id_text(&key.agent_id), number(key.attempt))
+}
+
+pub open spec fn erasure_effect_result(
+    effect: ErasureEffectIdentity<'_>, member: ErasureMemberIdentity<'_>, same_attribution: bool,
+    sequence: u64, ordinal: u32, outcome: Option<EffectOutcome>, out: ErasureEffect,
+) -> bool {
+    let execution_matches = match member.member {
+        MemberKey::Execution { execution } => {
+            erasure_execution_fields(effect.execution) == erasure_execution_fields(execution)
+                && receiver_keys_match(&effect.execution.receiver, &execution.receiver)
+        },
+        MemberKey::Release { .. } => false,
+    };
+    let same_registration = digest_text(effect.registration) == digest_text(member.registration);
+    let other_fields_agree = same_attribution && release_basis(effect.grant) == release_basis(member.basis)
+        && execution_matches && ordinal <= member.effect_count && sequence as int == ordinal as int;
+    let row_agrees = same_registration && other_fields_agree;
+    let settled = outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected);
+    &&& (out is Corrupt <==> !row_agrees)
+    &&& (out is Retained <==> row_agrees && !settled)
+    &&& (out is Settled <==> row_agrees && settled)
+}
+
+pub open spec fn erasure_effects_complete_result(after: u32, effect_count: u32, out: bool) -> bool {
+    out <==> after == effect_count
+}
+
+pub open spec fn member_erasure_result(
+    owned: bool, family: Option<&GrantFamilyKey>, has_permit: bool, out: MemberErasure<'_>,
+) -> bool {
+    &&& (out is Family <==> owned && family is Some)
+    &&& (out is Retained <==> !owned && family is None && has_permit)
+    &&& match out {
+        MemberErasure::Family(key) => Some(key) == family,
+        MemberErasure::Individual { record_barrier } => record_barrier == (family is Some),
+        _ => true,
+    }
+}
+
+pub open spec fn erasure_family_scan_result(seen: usize, out: FamilyErasureScan) -> bool {
+    &&& out.query_limit == 257
+    &&& (out.accepts_row <==> seen < 256)
+}
+
+pub open spec fn erasure_family_count_result(
+    current: u32, recorded: u32, grant_is_open: bool, out: bool,
+) -> bool {
+    out <==> current == recorded || (!grant_is_open && current < recorded)
+}
+
+pub open spec fn erasure_member_generation_result(
+    member: &GrantFamilyKey, control: &GrantFamilyKey, out: ErasureMemberGeneration,
+) -> bool {
+    let same_family = digest_text(&member.origin) == digest_text(&control.origin)
+        && opaque_id_text(&member.share_id) == opaque_id_text(&control.share_id);
+    let generation = number(member.generation);
+    let current = number(control.generation);
+    &&& (out is Foreign <==> !same_family || generation > current)
+    &&& (out is Earlier <==> same_family && generation < current)
+    &&& (out is Current <==> same_family && generation == current)
+}
+
+pub open spec fn erasure_operation_origin_result(
+    operation: &RevocationKeyV1, control: &GrantFamilyKey, out: bool,
+) -> bool {
+    out <==> digest_text(&operation.family.origin) == digest_text(&control.origin)
+}
+
+pub open spec fn erasure_barrier_result(
+    member_epoch: Generation, operation_epoch: Generation, stored: Option<&BarrierRequestV1>,
+    expected: &BarrierRequestV1, completed: bool, out: bool,
+) -> bool {
+    out <==> completed && number(member_epoch) == number(operation_epoch)
+        && stored is Some && same_barrier_request_rule(stored->Some_0, expected)
+}
+
+pub open spec fn erasure_barrier_update_result(matched: u64, out: bool) -> bool {
+    out <==> matched == 1
+}
+
+pub open spec fn erasure_effects_deleted_result(removed: u64, expected: u64, out: bool) -> bool {
+    out <==> removed == expected
+}
+
+pub open spec fn erasure_ids_deleted_result(removed: u64, count: usize, out: bool) -> bool {
+    out <==> removed as int == count as int
+}
+
+pub open spec fn erasure_operation_observed_result(
+    required: Option<&str>, operations: Seq<String>, out: bool,
+) -> bool {
+    out <==> match required {
+        None => true,
+        Some(id) => exists |index: int| 0 <= index < operations.len()
+            && (#[trigger] operations[index])@ == id@,
+    }
+}
+
+pub open spec fn discovery_sources_result(
+    kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
+) -> bool {
+    let owned = scope is Organization;
+    let visible = kind is Agent || match scope {
+        DiscoveryScope::Organization(_) => true,
+        DiscoveryScope::Shared { organizations, .. } => organizations@.len() != 0,
+    };
+    let grant_offset: int = if owned { 1 } else { 0 };
+    &&& (out@.len() as int == if visible { grant_offset + if kind is Agent { 2int } else { 1int } } else { 0int })
+    &&& (owned ==> out@[0] is Owner)
+    &&& (visible ==> out@[grant_offset] is SandboxShare)
+    &&& (kind is Agent ==> out@[grant_offset + 1] is AgentShare)
+}
+
+pub open spec fn discovery_join_result(
+    kind: DiscoveryKind, source: DiscoverySource, out: (&str, &str, &str),
+) -> bool {
+    let to_agent = kind is Agent;
+    let from_sandbox = !(source is AgentShare);
+    &&& out.0@ == if source is Owner { "_id"@ } else { "selector_id"@ }
+    &&& out.1@ == if to_agent && from_sandbox { "sandbox_id"@ } else { "_id"@ }
+    &&& out.2@ == if to_agent { "agent"@ } else { "sandbox"@ }
+}
+
+pub open spec fn discovery_lookahead_result(limit: u16, out: i64) -> bool {
+    out as int - 1 == limit as int
+}
+
+pub open spec fn sandbox_fence_bounds_result(
+    count: usize, out: Option<(usize, i64, u32)>,
+) -> bool {
+    &&& (out is Some <==> count <= 201)
+    &&& (out is Some ==> {
+        let (shares, lookahead, batch) = out->Some_0;
+        &&& shares as int == count as int * 129
+        &&& lookahead as int == shares as int + 1
+        &&& batch as int - 64 == (shares as int) + count as int * 3
+    })
+}
+
+pub open spec fn inventory_fence_count_result(count: usize, out: bool) -> bool {
+    out <==> count <= 201
+}
+
+pub open spec fn sandbox_fence_share_count_result(count: usize, rows: usize, out: bool) -> bool {
+    let cap = count as int * 129;
+    out <==> rows <= cap && cap <= usize::MAX
+}
+
+pub open spec fn observation_share_count_result(count: usize, rows: usize, out: bool) -> bool {
+    let cap = count as int * 129;
+    out <==> rows < cap && cap <= usize::MAX
+}
+
+pub open spec fn active_share_count_result(rows: usize, out: bool) -> bool {
+    out <==> rows <= 128
+}
+
+pub open spec fn parent_inventory_rows_result(source: ParentInventoryRows, rows: usize, out: bool) -> bool {
+    &&& (source is Ancestry ==> (out <==> rows <= 6))
+    &&& (source is Shares ==> (out <==> rows <= 129))
+}
+
+pub open spec fn observation_cohort_result(count: usize, out: ObservationCohort) -> bool {
+    &&& (out is Read <==> 1 <= count <= 100)
+    &&& (out is Empty <==> count == 0)
+    &&& (out is OverCapacity <==> count > 100)
+}
+
+pub open spec fn observation_budget_result(bytes: usize, row: usize, out: Option<usize>) -> bool {
+    let total = bytes as int + row as int;
+    &&& (out is Some <==> total <= 67_108_864)
+    &&& (out is Some ==> out->Some_0 as int == total)
+}
+
+pub open spec fn inventory_share_scan_result(count: usize, out: Option<usize>) -> bool {
+    let desired = count as int * 129;
+    &&& (out is None <==> desired > usize::MAX as int)
+    &&& (out is Some ==> out->Some_0 as int == desired)
+}
+
+pub open spec fn lineage_fence_rows_result(
+    sandbox: LineageRevision<'_>, workspace: Option<LineageRevision<'_>>,
+    worktree: Option<LineageRevision<'_>>, agent: Option<LineageRevision<'_>>,
+    out: Seq<(SnapshotRoot, Option<LineageRevision<'_>>)>,
+) -> bool {
+    out =~= seq![
+        (SnapshotRoot::Sandbox, Some(sandbox)),
+        (SnapshotRoot::Workspace, workspace),
+        (SnapshotRoot::Worktree, worktree),
+        (SnapshotRoot::Agent, agent),
+    ]
+}
+
+pub open spec fn lineage_fence_revision_result(
+    revision: u64, schema_version: i64, agent_collection: bool,
+    out: Option<LineageFenceRevision>,
+) -> bool {
+    &&& (out is None <==> revision > i64::MAX as u64)
+    &&& match out {
+        None => true,
+        Some(bound) => {
+            &&& bound.revision as int == revision as int
+            &&& match bound.schema {
+                LineageFenceSchema::Current(version) => !agent_collection && version == schema_version,
+                LineageFenceSchema::Agent(versions) =>
+                    agent_collection && versions@[0] == schema_version && versions@[1] == 2,
+            }
+        },
+    }
+}
+
+pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRoute<'_>) -> bool {
+    &&& (out.root is Agent <==> target is Agent)
+    &&& (out.root is Worktree <==> target is Worktree)
+    &&& (out.root is Workspace <==> target is Workspace)
+    &&& (out.root is Sandbox <==> target is Sandbox)
+    &&& match target {
+        ResourceTarget::Agent { agent_id } =>
+            out.id@ == agent_id.0@ && out.root_field@ == "agent"@,
+        ResourceTarget::Worktree { worktree_id } =>
+            out.id@ == worktree_id.0@ && out.root_field@ == "worktree"@,
+        ResourceTarget::Workspace { workspace_id } =>
+            out.id@ == workspace_id.0@ && out.root_field@ == "workspace"@,
+        ResourceTarget::Sandbox { sandbox_id } =>
+            out.id@ == sandbox_id.0@ && out.root_field@ == "sandbox"@,
+    }
+    &&& (out.join_worktree <==> target is Agent)
+    &&& (out.join_workspace <==> target is Agent || target is Worktree)
+    &&& (out.join_sandbox <==> !(target is Sandbox))
+    &&& (out.join_assigned <==> target is Worktree)
+}
+
+pub open spec fn snapshot_row_limits(receipt: bool, out: (usize, usize)) -> bool {
+    &&& (!receipt ==> out.0 == 6)
+    &&& (receipt ==> out.0 == 7)
+    &&& out.1 as int - out.0 as int == 129
+}
+
+pub open spec fn snapshot_query_rows_result(receipt: bool, rows: usize, out: bool) -> bool {
+    out <==> rows <= if receipt { 136usize } else { 135usize }
+}
+
+pub open spec fn snapshot_fixed_rows_result(receipt: bool, rows: usize, out: bool) -> bool {
+    out <==> rows >= if receipt { 7usize } else { 6usize }
+}
 
 pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {
     &&& (out is Absent <==> pending is None)
@@ -137,6 +564,29 @@ pub open spec fn personal_custody(caller: &SubjectId, owner: &ResourceOwner, out
     }
 }
 
+pub open spec fn guild_launch_target_result(
+    target: &ResourceTarget, capability: ResourceCapability, out: Result<ResourceCapability, AccessError>,
+) -> bool {
+    let allowed = if capability is ManageSandbox {
+        target is Sandbox
+    } else {
+        target is Agent && (capability is Interact || capability is OperateAgent)
+    };
+    &&& (out == Ok(capability) <==> allowed)
+    &&& (out == Err(AccessError::NotFound) <==> !allowed)
+}
+
+pub open spec fn guild_launch_owner_result(
+    subject: &SubjectId, actual: &ResourceOwner, out: Result<(), AccessError>,
+) -> bool {
+    let personal = match actual {
+        ResourceOwner::Person { subject: owner } => subject.0@ == owner.0@,
+        ResourceOwner::Organization { .. } => false,
+    };
+    &&& (out == Ok(()) <==> personal)
+    &&& (out == Err(AccessError::NotFound) <==> !personal)
+}
+
 pub open spec fn exact_subject(caller: &SubjectId, owner: &SubjectId, out: bool) -> bool {
     out <==> caller.0@ == owner.0@
 }
@@ -157,6 +607,48 @@ pub open spec fn status_stage(
     &&& (out == Some(RevocationStage::Effective) <==> has_receipt && stopped == participants)
     &&& (out == Some(RevocationStage::EvidenceReceived) <==> !has_receipt && stopped == participants)
     &&& (out == Some(RevocationStage::Pending) <==> !has_receipt && stopped != participants)
+}
+
+pub open spec fn execution_page_limit_result(
+    limit: u32, effect_after: Option<u32>, out: Result<i64, ExecutionError>,
+) -> bool {
+    let page_size = 1 <= limit <= 32;
+    let cursor = effect_after is Some ==> effect_after->Some_0 <= 128;
+    &&& (out is Ok <==> page_size && cursor)
+    &&& (out is Ok ==> out->Ok_0 as int == limit as int)
+    &&& (out is Err ==> out->Err_0 is Capacity)
+}
+
+pub open spec fn frozen_member_ordinals_result(
+    after: u32, frozen: u32, out: Result<(i64, i64), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> after <= frozen)
+    &&& (out is Ok ==> out->Ok_0.0 as int == after as int && out->Ok_0.1 as int == frozen as int)
+    &&& (out is Err ==> out->Err_0 is EvidenceMismatch)
+}
+
+pub open spec fn pending_revocation_bounds_result(
+    after: Option<&Digest>, limit: u32, out: Result<(Option<&Digest>, i64), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> 1 <= limit <= 32)
+    &&& (out is Ok ==> out->Ok_0.0 == after && out->Ok_0.1 as int == limit as int)
+    &&& (out is Err ==> out->Err_0 is Capacity)
+}
+
+pub open spec fn member_page_ordinal_result(
+    expected: Option<u32>, observed: u32, out: Result<(), ExecutionError>,
+) -> bool {
+    &&& (out is Ok <==> expected == Some(observed))
+    &&& (out is Err ==> out->Err_0 is Corrupt)
+}
+
+pub open spec fn member_page_check_tail_result(rows: usize, limit: u32, out: bool) -> bool {
+    out <==> rows < limit
+}
+
+pub open spec fn member_page_end_result(next: Option<u32>, out: Result<(), ExecutionError>) -> bool {
+    &&& (out is Ok <==> next is None)
+    &&& (out is Err ==> out->Err_0 is Corrupt)
 }
 
 pub open spec fn page_action(size: usize, awaiting_member: bool, out: PageAction) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -40,3 +40,3 @@
+         &&& shares as int == count as int * 129
+-        &&& lookahead as int == shares as int + 1
++        &&& lookahead as int == shares as int
+         &&& batch as int - 64 == (shares as int) + count as int * 3
