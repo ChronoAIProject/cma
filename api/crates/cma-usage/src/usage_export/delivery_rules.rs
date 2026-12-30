@@ -43,12 +43,10 @@ pub fn claim_predecessor(sequence: u64) -> Option<u64> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_status_rule(audit, previous, result)))]
 pub fn claim_status(audit: bool, previous: Option<DeliveryStatus>) -> bool {
-    match (audit, previous) {
-        (_, None)
-        | (true, Some(DeliveryStatus::Accepted))
-        | (false, Some(DeliveryStatus::Pending)) => true,
-        _ => false,
-    }
+    matches!(
+        (audit, previous),
+        (_, None) | (true, Some(DeliveryStatus::Accepted)) | (false, Some(DeliveryStatus::Pending))
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_generation_rule(previous, result)))]
