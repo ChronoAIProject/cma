@@ -1262,4 +1262,13 @@ pub fn check_preparation_generation_binding(projected: (u64,u64), captured: (u64
     assert((accepted ==> projected.0 == captured.0 && projected.1 == captured.1) && both && absent && !opened && !retired); // checks preparation_generation_binding with agent_log_reader_rules_client::check_preparation_generation_binding in agent_log_strand_c::publication_preparation_preserves_lineage_and_generations
 }
 
+pub fn check_admission_bson_position(revision: u64, sequence: u64) {
+    let converted = admission_bson_positions(revision,sequence);
+    let empty = admission_bson_positions(0,0);
+    let exact = admission_bson_positions(i64::MAX as u64,17);
+    let wrong_revision = admission_bson_positions(i64::MAX as u64 + 1,17);
+    let wrong_sequence = admission_bson_positions(17,i64::MAX as u64 + 1);
+    assert((converted matches Some((r,s)) ==> r as int == revision as int && s as int == sequence as int) && empty == Some((0,0)) && exact == Some((i64::MAX,17)) && wrong_revision is None && wrong_sequence is None); // checks admission_bson_position with agent_log_reader_rules_client::check_admission_bson_position in agent_log_strand_c::publication_admission_preserves_the_wire_record
+}
+
 }

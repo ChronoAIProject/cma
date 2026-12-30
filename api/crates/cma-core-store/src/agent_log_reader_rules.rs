@@ -1812,3 +1812,12 @@ pub fn preparation_lineage_matches(
 pub fn preparation_generations_match(projected: (u64, u64), captured: (u64, u64)) -> bool {
     projected.0 == captured.0 && projected.1 == captured.1
 }
+
+/// Preserve both Agent positions when they fit BSON's signed integer fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures admission_bson_position(revision, sequence, r)))]
+pub fn admission_bson_positions(revision: u64, sequence: u64) -> Option<(i64, i64)> {
+    if revision > i64::MAX as u64 || sequence > i64::MAX as u64 {
+        return None;
+    }
+    Some((revision as i64, sequence as i64))
+}

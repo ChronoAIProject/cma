@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1821,3 +1821,3 @@
+     }
+-    Some((revision as i64, sequence as i64))
++    Some((sequence as i64, revision as i64))
+ }

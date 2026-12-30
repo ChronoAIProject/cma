@@ -787,4 +787,10 @@ pub open spec fn preparation_generation_binding(projected: (u64, u64), captured:
     result == (projected == captured)
 }
 
+pub open spec fn admission_bson_position(revision: u64, sequence: u64, result: Option<(i64, i64)>) -> bool {
+    &&& (result is Some) == (revision <= i64::MAX && sequence <= i64::MAX)
+    &&& (result matches Some((stored_revision, stored_sequence))
+        ==> stored_revision as int == revision as int && stored_sequence as int == sequence as int)
+}
+
 }

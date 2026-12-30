@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     agent_log_reader_rules::{
-        admission_gate_evidence_valid, classify_admission_read, publication_admission_fits,
-        publication_permit_valid, publication_request_fits, AdmissionRead, AdmissionRecordBounds,
-        PublicationBinding,
+        admission_bson_positions, admission_gate_evidence_valid, classify_admission_read,
+        publication_admission_fits, publication_permit_valid, publication_request_fits,
+        AdmissionRead, AdmissionRecordBounds, PublicationBinding,
     },
     agent_log_segments::{corrupt, digest, required_nullable, MAX_SEQUENCE},
 };
@@ -119,6 +119,9 @@ impl Admission {
         writer_gate: GateProof,
         recovery_gate: Option<GateProof>,
     ) -> Result<Self, SandboxStoreError> {
+        let (expected_agent_revision, expected_seq) =
+            admission_bson_positions(agent.revision, agent.conversation.last_seq)
+                .ok_or_else(corrupt)?;
         let value = Self {
             id: publication_identity(
                 agent.id.as_str(),
@@ -132,8 +135,8 @@ impl Admission {
             publication_key: operation.key.clone(),
             fingerprint: operation.fingerprint.clone(),
             appended_at: operation.appended_at.clone(),
-            expected_agent_revision: i64::try_from(agent.revision).map_err(|_| corrupt())?,
-            expected_seq: i64::try_from(agent.conversation.last_seq).map_err(|_| corrupt())?,
+            expected_agent_revision,
+            expected_seq,
             admitted_at: admitted_at.into(),
             kind,
             writer_gate,

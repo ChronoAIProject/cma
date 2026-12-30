@@ -926,7 +926,9 @@ fn preparation_slot_commands_preserve_server_time_and_literal_data() {
 #[test]
 fn publication_admission_preserves_the_wire_record() {
     use cma_core_store::{
-        agent_log_reader_rules::{admission_gate_evidence_valid, publication_request_fits},
+        agent_log_reader_rules::{
+            admission_bson_positions, admission_gate_evidence_valid, publication_request_fits,
+        },
         agent_log_segments::MAX_SEQUENCE,
         agent_log_storage::publication_admission::{publication_identity, Admission, GateName},
     };
@@ -957,6 +959,14 @@ fn publication_admission_preserves_the_wire_record() {
         false,
         Some((true, 1))
     ));
+
+    assert_eq!(admission_bson_positions(0, 0), Some((0, 0)));
+    assert_eq!(
+        admission_bson_positions(i64::MAX as u64, MAX_SEQUENCE as u64),
+        Some((i64::MAX, MAX_SEQUENCE))
+    );
+    assert_eq!(admission_bson_positions(i64::MAX as u64 + 1, 7), None);
+    assert_eq!(admission_bson_positions(7, i64::MAX as u64 + 1), None);
 
     let incarnation = "a".repeat(64);
     let row = doc! {
