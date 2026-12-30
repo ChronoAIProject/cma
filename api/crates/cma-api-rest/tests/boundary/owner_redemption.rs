@@ -35,8 +35,13 @@ struct Service;
 
 #[async_trait::async_trait]
 impl RuntimeCanaryService for Service {
-    async fn configure(&self, _: CanaryPolicyRequest) -> Result<CanaryPolicyView, CanaryRefusal> {
-        unreachable!()
+    async fn configure(
+        &self,
+        request: CanaryPolicyRequest,
+    ) -> Result<CanaryPolicyView, CanaryRefusal> {
+        assert!(request.open);
+        assert_eq!(request.expected_revision, 51);
+        Ok(CanaryPolicyView { revision: 52 })
     }
 
     async fn grant(&self, _: CanaryGrantRequest) -> Result<CanaryGrantView, CanaryRefusal> {
@@ -82,10 +87,24 @@ impl retained::RetainedRuntimeTransitions for Service {
 
     async fn grant(
         &self,
-        _: &SubjectId,
-        _: retained::RetainedRuntimeGrantRequest,
+        operator: &SubjectId,
+        request: retained::RetainedRuntimeGrantRequest,
     ) -> Result<retained::RetainedRuntimeGrantView, CanaryRefusal> {
-        unreachable!()
+        assert_eq!(operator.as_str(), "fixture-operator");
+        assert_eq!(request.proposal.owner.as_str(), "fixture-member");
+        assert_eq!(request.proposal.sandbox_id.as_str(), "fixture-sandbox");
+        assert_eq!(request.proposal.sandbox_revision, 21);
+        assert_eq!(request.proposal.release_key, "candidate");
+        assert_eq!(request.proposal.policy_revision, 24);
+        assert!(request.proposal.journal_recovery);
+        assert_eq!(request.grant_id, "fixture-retained-grant");
+        assert_eq!(request.plan_sha256, "fixture-plan");
+        assert_eq!(request.consent_sha256, "fixture-consent");
+        assert_eq!(request.custody_sha256, "fixture-custody");
+        assert_eq!(request.expires_at, "2026-12-30T12:00:00Z");
+        Ok(retained::RetainedRuntimeGrantView {
+            grant_id: request.grant_id,
+        })
     }
 
     async fn abort(
@@ -360,4 +379,86 @@ async fn redemption_preserves_header_authority_and_body_refusal_order() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(receipt["operation_id"], "fixture-operation");
+}
+
+#[tokio::test]
+async fn runtime_operator_routes_check_capability_before_json() {
+    let router = router();
+    let operator = Authorization::new([Capability::ConfigurePlatform]);
+    let owner = Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]);
+    let submit = |method: &str, path: &str, auth: &Authorization, body: Body| {
+        router.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .extension(AuthenticatedSubject(SubjectId::new("fixture-operator")))
+                .extension(auth.clone())
+                .body(body)
+                .unwrap(),
+        )
+    };
+    for (method, path) in [
+        ("PUT", "/api/v1/admin/runtime-canary-policy"),
+        ("POST", "/api/v1/admin/runtime-canary-grants"),
+        ("POST", "/api/v1/admin/runtime-canary-grants/revoke"),
+        ("PUT", "/api/v1/admin/retained-runtime-policy"),
+        ("POST", "/api/v1/admin/retained-runtime-preview"),
+        ("POST", "/api/v1/admin/retained-runtime-grants"),
+        ("POST", "/api/v1/admin/retained-runtime-grants/abort"),
+    ] {
+        for (auth, expected, code) in [
+            (&owner, StatusCode::FORBIDDEN, "runtime_canary_forbidden"),
+            (
+                &operator,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "runtime_canary_invalid",
+            ),
+        ] {
+            let response = submit(method, path, auth, Body::from("{")).await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], code, "{path}");
+        }
+    }
+
+    let configured = submit(
+        "PUT",
+        "/api/v1/admin/runtime-canary-policy",
+        &operator,
+        Body::from(r#"{"expected_revision":51,"open":true}"#),
+    )
+    .await
+    .unwrap();
+    assert_eq!(configured.status(), StatusCode::OK);
+    let bytes = to_bytes(configured.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"revision":52})
+    );
+
+    let request = json!({
+        "proposal": {
+            "sandbox_id": "fixture-sandbox", "owner": "fixture-member", "sandbox_revision": 21,
+            "release_key": "candidate", "policy_revision": 24, "journal_recovery": true,
+        },
+        "grant_id": "fixture-retained-grant", "plan_sha256": "fixture-plan",
+        "consent_sha256": "fixture-consent", "custody_sha256": "fixture-custody",
+        "expires_at": "2026-12-30T12:00:00Z",
+    });
+    let granted = submit(
+        "POST",
+        "/api/v1/admin/retained-runtime-grants",
+        &operator,
+        Body::from(request.to_string()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(granted.status(), StatusCode::CREATED);
+    let bytes = to_bytes(granted.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({"grant_id":"fixture-retained-grant"})
+    );
 }
