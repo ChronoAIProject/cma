@@ -236,6 +236,8 @@ fn completed_transitions_return_the_requested_status() {
 }
 
 mod admission_cases;
+#[path = "boundary/home_backup.rs"]
+mod home_backup_cases;
 mod lease_cases;
 mod pause_cases;
 mod placement_cases;
