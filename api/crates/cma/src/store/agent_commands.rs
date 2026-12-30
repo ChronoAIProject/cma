@@ -26,6 +26,7 @@ pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
 pub(super) mod reconcile_park;
+#[path = "../../../cma-core-store/src/command_settlement_readback.rs"]
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
