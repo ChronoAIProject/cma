@@ -60,3 +60,45 @@ pub fn history_window(cursor: i64, limit: u16) -> (Option<i64>, i64) {
     let preceding = if cursor == 0 { None } else { Some(cursor) };
     (preceding, limit as i64 + 1)
 }
+
+/// The change carried by an immutable event. Only introductions add an index entry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum EventBinding<'a> {
+    Attach(&'a str),
+    Use,
+    Detach,
+    Replace(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct EventIndex<'a> {
+    pub id: &'a str,
+    pub agent: &'a str,
+    pub schema: i64,
+    pub revision: i64,
+    pub introduced_binding: Option<&'a str>,
+}
+
+/// Project the event index into a signed BSON long without changing its identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_usage_event_index_rule(id, agent, schema, revision, binding, result)))]
+pub fn event_index<'a>(
+    id: &'a str,
+    agent: &'a str,
+    schema: i64,
+    revision: u64,
+    binding: EventBinding<'a>,
+) -> Option<EventIndex<'a>> {
+    let revision = signed_value(revision)?;
+    let introduced_binding = match binding {
+        EventBinding::Attach(id) | EventBinding::Replace(id) => Some(id),
+        EventBinding::Use | EventBinding::Detach => None,
+    };
+    Some(EventIndex {
+        id,
+        agent,
+        schema,
+        revision,
+        introduced_binding,
+    })
+}

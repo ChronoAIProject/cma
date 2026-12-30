@@ -46,4 +46,20 @@ pub open spec fn channel_usage_window_rule(
         && result.1 as int - limit as int == 1
 }
 
+pub open spec fn channel_usage_event_index_rule(
+    id: &str, agent: &str, schema: i64, revision: u64,
+    binding: EventBinding, result: Option<EventIndex>,
+) -> bool {
+    match result {
+        None => revision > i64::MAX as u64,
+        Some(index) => index.id@ == id@ && index.agent@ == agent@ && index.schema == schema
+            && index.revision as int == revision as int
+            && match index.introduced_binding {
+                Some(id) => (binding matches EventBinding::Attach(added) && id@ == added@)
+                    || (binding matches EventBinding::Replace(replacement) && id@ == replacement@),
+                None => binding is Use || binding is Detach,
+            },
+    }
+}
+
 }

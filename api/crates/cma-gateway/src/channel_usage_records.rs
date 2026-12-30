@@ -2,14 +2,14 @@
 use crate::rules::{
     audit::{field_matches, replay_fields_match},
     channel_usage::{
-        binding_index_matches, channel_index_fields_match, history_window, retained_usage_pair,
-        state_revision,
+        binding_index_matches, channel_index_fields_match, event_index, history_window,
+        retained_usage_pair, state_revision, EventBinding,
     },
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::{
     sandbox::{
-        channel_usage::{ChannelUsageEvent, StoredAgentChannelUsage},
+        channel_usage::{ChannelUsageChange, ChannelUsageEvent, StoredAgentChannelUsage},
         store::{
             channel_usage_cursor, channel_usage_page, AgentChannelUsageSnapshot, Page, PageRequest,
             SandboxStoreError,
@@ -53,20 +53,33 @@ fn corrupt() -> SandboxStoreError {
     corrupt_reason("channel usage document or index is inconsistent")
 }
 
-// Proof open — The field projection and optional introduced binding are written into the BSON envelope.
+// formal: blocked — Encode a validated event and its index. | MongoDB BSON and the Layer 2 Serde aggregate | rules::channel_usage::event_index proves the complete indexed identity, signed revision and introduced-binding selection. | channel_usage_records::channel_usage_event_index_requires_exact_typed_fields
 pub fn event_document(
     event: &ChannelUsageEvent,
     schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
     event.validate()?;
-    let revision = event.after.revision as i64;
+    let binding = match &event.change {
+        ChannelUsageChange::Attach { binding } => EventBinding::Attach(&binding.binding_id),
+        ChannelUsageChange::Replace { binding, .. } => EventBinding::Replace(&binding.binding_id),
+        ChannelUsageChange::Use { .. } => EventBinding::Use,
+        ChannelUsageChange::Detach { .. } => EventBinding::Detach,
+    };
+    let index = event_index(
+        &event.operation_id,
+        event.after.creation.agent_id.as_str(),
+        schema_version,
+        event.after.revision,
+        binding,
+    )
+    .ok_or_else(corrupt)?;
     let mut document = doc! {
-        "_id":&event.operation_id, "document_schema_version":schema_version,
-        "agent_id":event.after.creation.agent_id.as_str(), "revision":revision,
+        "_id":index.id, "document_schema_version":index.schema,
+        "agent_id":index.agent, "revision":index.revision,
         "digest":event.digest(), "record":record_bson(event).map_err(|_| corrupt())?,
     };
-    if let Some(binding) = event.change.introduced_binding() {
-        document.insert("binding_id", &binding.binding_id);
+    if let Some(binding) = index.introduced_binding {
+        document.insert("binding_id", binding);
     }
     Ok(document)
 }
@@ -85,7 +98,7 @@ pub fn read_event(
         document.get_i64("document_schema_version").ok(),
         schema_version,
         document.get_i64("revision").ok(),
-        event.after.revision as i64,
+        expected.get_i64("revision").map_err(|_| corrupt())?,
         None,
         None,
     ) || !replay_fields_match(&observed, &retained)

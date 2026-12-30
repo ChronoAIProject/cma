@@ -1,0 +1,11 @@
+--- a/src/rules/channel_usage.rs
++++ b/src/rules/channel_usage.rs
+@@ -92,6 +92,6 @@
+     let revision = signed_value(revision)?;
+     let introduced_binding = match binding {
+-        EventBinding::Attach(id) | EventBinding::Replace(id) => Some(id),
+-        EventBinding::Use | EventBinding::Detach => None,
++        EventBinding::Attach(id) => Some(id),
++        EventBinding::Replace(_) | EventBinding::Use | EventBinding::Detach => None,
+     };
+     Some(EventIndex {

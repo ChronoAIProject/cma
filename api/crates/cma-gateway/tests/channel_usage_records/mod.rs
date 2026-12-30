@@ -137,16 +137,17 @@ fn channel_usage_state_requires_a_positive_bson_long() {
 #[test]
 fn channel_usage_event_index_requires_exact_typed_fields() {
     let event = attach();
-    let row = event_document(&event, 1).unwrap();
+    let row = event_document(&event, 11).unwrap();
     assert_eq!(row.get_str("_id").unwrap(), event.operation_id.as_str());
     assert_eq!(row.get_str("agent_id").unwrap(), "agent-one");
+    assert_eq!(row.get_i64("document_schema_version").unwrap(), 11);
     assert_eq!(row.get_i64("revision").unwrap(), 1);
     assert_eq!(row.get_str("binding_id").unwrap(), "binding-one");
-    assert_eq!(read_event(&row, 1, decode), Ok(event.clone()));
+    assert_eq!(read_event(&row, 11, decode), Ok(event.clone()));
     for (field, malformed) in [
         ("_id", Bson::String("different-event".into())),
         ("agent_id", Bson::String("agent-two".into())),
-        ("document_schema_version", Bson::Int32(1)),
+        ("document_schema_version", Bson::Int32(11)),
         ("revision", Bson::Int32(1)),
         ("digest", Bson::String("different-digest".into())),
         ("binding_id", Bson::Null),
@@ -154,11 +155,11 @@ fn channel_usage_event_index_requires_exact_typed_fields() {
     ] {
         let mut corrupt = row.clone();
         corrupt.insert(field, malformed);
-        assert_eq!(read_event(&corrupt, 1, decode), Err(inconsistent()));
+        assert_eq!(read_event(&corrupt, 11, decode), Err(inconsistent()));
     }
     let mut missing = row;
     missing.remove("binding_id");
-    assert_eq!(read_event(&missing, 1, decode), Err(inconsistent()));
+    assert_eq!(read_event(&missing, 11, decode), Err(inconsistent()));
 
     let detached = plan_retained_channel_detachment(
         &event.after,

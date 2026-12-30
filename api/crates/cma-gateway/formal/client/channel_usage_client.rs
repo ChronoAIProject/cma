@@ -1,4 +1,4 @@
-use cma_gateway::channel_usage::{binding_index_matches, channel_index_fields_match, history_window, retained_usage_pair, state_revision};
+use cma_gateway::channel_usage::*;
 use vstd::prelude::*;
 
 verus! {
@@ -74,6 +74,32 @@ pub fn check_channel_usage_window(cursor: i64, limit: u16) {
     let maximum = history_window(i64::MAX, u16::MAX);
     assert(prior == (if cursor == 0 { None } else { Some(cursor) }) && count as int == (limit as int + 1)
         && initial == (None, 2_i64) && next == (Some(7_i64), 11_i64) && maximum == (Some(i64::MAX), 65_536_i64)); // checks channel_usage_window_rule with channel_usage_cases::check_channel_usage_window in channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
+}
+
+pub fn check_channel_usage_event_index(revision: u64, binding: EventBinding<'_>) {
+    let actual = event_index("op", "agent", 5, revision, binding);
+    let attached = event_index("add", "agent", 5, 7, EventBinding::Attach("binding"));
+    let replaced = event_index("replace", "agent", 9, 8, EventBinding::Replace("new"));
+    let detached = event_index("remove", "agent", 5, 7, EventBinding::Detach);
+    let used = event_index("use", "agent", 5, 7, EventBinding::Use);
+    let overflow = event_index("too-large", "agent", 5, i64::MAX as u64 + 1, EventBinding::Use);
+    let ghost introduced = match binding {
+        EventBinding::Attach(id) | EventBinding::Replace(id) => Some(id@),
+        _ => None,
+    };
+    let ghost exact = match actual {
+        None => revision > i64::MAX as u64,
+        Some(index) => index.id@ == "op"@ && index.agent@ == "agent"@ && index.schema == 5
+            && index.revision as int == revision as int
+            && (match index.introduced_binding { Some(id) => Some(id@), None => None }) == introduced,
+    };
+    assert(exact && overflow is None
+        && (attached matches Some(row) && row.id@ == "add"@ && row.revision == 7
+            && (row.introduced_binding matches Some(id) && id@ == "binding"@))
+        && (replaced matches Some(row) && row.schema == 9 && row.revision == 8
+            && (row.introduced_binding matches Some(id) && id@ == "new"@))
+        && (detached matches Some(row) && row.introduced_binding is None)
+        && (used matches Some(row) && row.introduced_binding is None)); // checks channel_usage_event_index_rule with channel_usage_cases::check_channel_usage_event_index in channel_usage_records::channel_usage_event_index_requires_exact_typed_fields
 }
 
 }
