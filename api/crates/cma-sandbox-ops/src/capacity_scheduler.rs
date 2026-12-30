@@ -43,7 +43,7 @@ pub struct CapacityRecoverySweep<C> {
 }
 
 impl<C: Send + Sync> CapacityRecoverySweep<C> {
-    // formal: no decision — Initialize a fresh scheduler with the supplied accepted-work port and empty local hints
+    // formal: blocked — Initialize Tokio Mutex and the empty scheduler queue while retaining the supplied accepted-work port | capacity_scheduler::restart_rediscovers_exact_original_requests_without_new_admission
     pub fn new(work: Arc<dyn AcceptedRecovery<C>>) -> Self {
         Self {
             work,

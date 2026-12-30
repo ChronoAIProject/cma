@@ -18,12 +18,10 @@ pub fn field(value: &serde_json::Value, key: &str) -> Result<String, FundingErro
 // formal: core — Parse the original UUID and pass the canonical form and version into the proved qualification | funding_wire_rules::producer_identity
 pub fn identity(value: &serde_json::Value, key: &str) -> Result<String, FundingError> {
     let text = field(value, key)?;
-    if !uuid::Uuid::parse_str(&text)
-        .is_ok_and(|id| producer_identity(id.get_version_num(), &text, &id.to_string()))
-    {
-        return Err(FundingError::Invalid(format!(
-            "producer response has invalid {key}"
-        )));
+    let invalid = || FundingError::Invalid(format!("producer response has invalid {key}"));
+    let id = uuid::Uuid::parse_str(&text).map_err(|_| invalid())?;
+    if !producer_identity(id.get_version_num(), &text, &id.to_string()) {
+        return Err(invalid());
     }
     Ok(text)
 }

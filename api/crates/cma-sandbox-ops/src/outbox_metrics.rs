@@ -68,7 +68,7 @@ pub fn settled(kind: CompensationDebtKind, elapsed: Duration) {
         .record(elapsed.as_secs_f64());
 }
 
-// formal: no decision — Emit the supplied settlement fields as structured tracing
+// formal: blocked — Emit the supplied settlement fields as structured tracing | outbox_worker::settles_only_the_current_claim
 pub fn claim_completed(
     debt_key: &str,
     claim_revision: u64,
@@ -86,7 +86,7 @@ pub fn claim_completed(
     );
 }
 
-// formal: no decision — Increment the diagnostic counter for the supplied outcome
+// formal: blocked — Increment the diagnostic counter for the supplied outcome | outbox_metrics::d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold
 pub fn late_mint_watch_completed(outcome: &'static str) {
     metrics::counter!("cma_outbox_late_mint_watch_total", "outcome" => outcome).increment(1);
 }
