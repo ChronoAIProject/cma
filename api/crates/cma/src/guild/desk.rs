@@ -39,9 +39,7 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
     match problem.code.as_str() {
         "not_claimable" => GuildTakeRefusal::NotOffered,
         "stale_fence" => GuildTakeRefusal::Over,
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildTakeRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildTakeRefusal::WorkspaceStopped,
         "limit_reached" => GuildTakeRefusal::Limit,
         _ if matches!(status.as_u16(), 403 | 404) => GuildTakeRefusal::NotConnected,
         _ => GuildTakeRefusal::Other,
