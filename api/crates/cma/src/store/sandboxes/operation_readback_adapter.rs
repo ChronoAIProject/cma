@@ -4,7 +4,6 @@ use crate::sandbox::worker::{
 use crate::store::{
     receiver_incarnation::read_epoch,
     sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore},
-    work_schema::sandbox_phase_filter,
 };
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -71,12 +70,7 @@ impl MongoSandboxStore {
         expected: &OperationContext,
     ) -> Result<Option<(OperationContext, i64, Option<Document>)>, SandboxStoreError> {
         self.core()
-            .receiver_operation_observation(
-                expected,
-                sandbox_phase_filter,
-                read_epoch,
-                persisted_sandbox_status,
-            )
+            .receiver_operation_observation(expected, read_epoch, persisted_sandbox_status)
             .await
     }
 }

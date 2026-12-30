@@ -1,3 +1,4 @@
+use crate::work_schema::numbered_phase::{sandbox_phase_filter, SandboxPhaseContext};
 use crate::CoreStore;
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use futures_util::TryStreamExt;
@@ -7,8 +8,6 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
 
-type PhaseFilter =
-    fn(&str, &OperationContext, OpExecPhase, bool) -> Result<Document, SandboxStoreError>;
 type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
@@ -64,14 +63,21 @@ impl CoreStore {
     pub async fn receiver_operation_observation(
         &self,
         expected: &OperationContext,
-        phase_filter: PhaseFilter,
         read_epoch: ReadEpoch,
         persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<(OperationContext, i64, Option<Document>)>, SandboxStoreError> {
         let id = &expected.sandbox_id;
-        let phase = phase_filter(
+        let phase = sandbox_phase_filter(
             persisted_sandbox_status(expected.lease.op_kind)?.as_str(),
-            expected,
+            &SandboxPhaseContext {
+                is_sandbox: matches!(&expected.resource, OperationResource::Sandbox),
+                sandbox_id: id,
+                lease: &expected.lease,
+                owner_epoch: expected.owner_epoch,
+                runtime_generation: expected.runtime_generation,
+                attempt: expected.attempt,
+                quiescence_target: &expected.quiescence_target,
+            },
             expected.lease.phase,
             true,
         )?;
