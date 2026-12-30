@@ -10,6 +10,7 @@ pub mod cleanup_admission;
 pub mod command_authorization_audit;
 pub mod command_lane;
 pub mod command_reconcile_heads;
+pub mod command_records;
 pub mod conversation_capacity_prefix;
 pub mod conversation_receipt_replay;
 pub mod legacy_finalization;
