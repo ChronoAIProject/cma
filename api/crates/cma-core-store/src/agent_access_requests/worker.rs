@@ -120,7 +120,7 @@ pub fn leased_replacement_filter(
     Ok(predicate)
 }
 
-// formal: core — Accept a replacement when exactly one request was matched. | MongoDB driver | Apply the caller's predicate and validated record in the caller's session. | agent_access_requests::worker_rules::exactly_one_match
+// formal: blocked — Accept a replacement when exactly one request was matched. | Awaited MongoDB driver | The match count is proved by worker_rules::exactly_one_match, and worker_discovery_and_replacement_share_the_callers_snapshot records the driver calls. | agent_access_worker::worker_rules_preserve_custody_and_refusal_boundaries
 pub async fn replace_one(
     requests: &Collection<Document>,
     session: &mut ClientSession,
