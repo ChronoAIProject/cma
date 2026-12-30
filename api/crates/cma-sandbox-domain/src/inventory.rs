@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::StoreError;
+use cma_types::{CoreError, StoreError};
 
 /// Provider lifecycle state visible to reconciliation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,9 +24,9 @@ pub struct RuntimeEntry {
 }
 
 impl RuntimeEntry {
-    pub fn validate(&self) -> Result<(), crate::CoreError> {
+    pub fn validate(&self) -> Result<(), CoreError> {
         if self.runtime_id.trim().is_empty() || self.generation == 0 {
-            return Err(crate::CoreError::InvalidRequest(
+            return Err(CoreError::InvalidRequest(
                 "runtime inventory entries require an id and positive generation".into(),
             ));
         }
@@ -43,9 +43,9 @@ pub struct ProviderInventory {
 }
 
 impl ProviderInventory {
-    pub fn validate(&self) -> Result<(), crate::CoreError> {
+    pub fn validate(&self) -> Result<(), CoreError> {
         if self.observed_at.trim().is_empty() {
-            return Err(crate::CoreError::InvalidRequest(
+            return Err(CoreError::InvalidRequest(
                 "runtime inventory requires an observation time".into(),
             ));
         }
@@ -58,7 +58,7 @@ impl ProviderInventory {
             .iter()
             .any(|runtime| !identities.insert((&runtime.runtime_id, runtime.generation)))
         {
-            return Err(crate::CoreError::InvalidState(
+            return Err(CoreError::InvalidState(
                 "runtime inventory repeated an identity and generation".into(),
             ));
         }

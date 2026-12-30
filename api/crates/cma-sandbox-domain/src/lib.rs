@@ -58,6 +58,7 @@ pub mod idle_evidence;
 pub mod inactivity;
 pub mod inline_workspace;
 pub mod interruption;
+pub mod inventory;
 pub mod lease;
 pub mod lifecycle;
 pub mod lifecycle_blocker;

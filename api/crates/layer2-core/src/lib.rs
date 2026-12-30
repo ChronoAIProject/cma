@@ -37,7 +37,7 @@ pub mod gateway_interactions;
 pub mod gateway_records;
 pub mod guild_shares;
 pub use cma_types::ids;
-pub mod inventory;
+pub use cma_sandbox_domain::inventory;
 pub mod legal_consent;
 pub use cma_usage::limits;
 pub mod log;

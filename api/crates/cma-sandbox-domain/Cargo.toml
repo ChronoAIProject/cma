@@ -31,6 +31,29 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own the provider-neutral runtime inventory and its reconciliation port."
+items = [
+    "inventory",
+    "inventory::ProviderInventory",
+    "inventory::ProviderInventory::observed_at",
+    "inventory::ProviderInventory::runtimes",
+    "inventory::ProviderInventory::validate",
+    "inventory::RuntimeEntry",
+    "inventory::RuntimeEntry::generation",
+    "inventory::RuntimeEntry::owner_reference",
+    "inventory::RuntimeEntry::runtime_id",
+    "inventory::RuntimeEntry::status",
+    "inventory::RuntimeEntry::validate",
+    "inventory::RuntimeInventory",
+    "inventory::RuntimeInventory::snapshot",
+    "inventory::RuntimeStatus",
+    "inventory::RuntimeStatus::Ready",
+    "inventory::RuntimeStatus::Starting",
+    "inventory::RuntimeStatus::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own the durable event envelope and resource-neutral event vocabulary."
 items = [
     "event",
