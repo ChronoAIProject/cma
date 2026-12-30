@@ -19,3 +19,4 @@ pub mod rules;
 pub mod title_retry;
 pub mod transaction_page;
 pub mod transaction_terminal;
+pub mod undispatched_control;
