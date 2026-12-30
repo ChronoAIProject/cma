@@ -1,6 +1,8 @@
 use super::*;
+use cma_trigger::nyxid::github::repository::{
+    GitHubRepositoryEvidence, GitHubRepositoryRequest, GitHubScopeObservation,
+};
 use layer1_public::rest::AgentLifecycleRepository;
-use cma_trigger::nyxid::github::repository_path;
 
 pub(crate) struct VerifiedGitHubRepository {
     pub(crate) connection_id: String,
@@ -13,26 +15,6 @@ pub(crate) enum GitHubRepositoryCheck {
     Scope(GitHubScopeCheck),
     RepositoryUnavailable,
     ReferenceUnavailable,
-}
-
-#[derive(Deserialize)]
-struct Repository {
-    full_name: String,
-    default_branch: String,
-    private: bool,
-    disabled: bool,
-    archived: bool,
-    permissions: Option<RepositoryPermissions>,
-}
-
-#[derive(Deserialize)]
-struct RepositoryPermissions {
-    push: bool,
-}
-
-#[derive(Deserialize)]
-struct Commit {
-    sha: String,
 }
 
 impl NyxidServiceConnectionBroker {
@@ -72,23 +54,20 @@ impl NyxidServiceConnectionBroker {
         need: GitHubRepositoryNeed,
         deadline: Instant,
     ) -> Result<GitHubScopeCheck, ServiceConnectionError> {
-        let recorded = detail
-            .granted_scopes
-            .as_ref()
-            .filter(|scopes| {
-                detail.active_oauth
-                    && valid_browser_id(catalog_id)
-                    && scopes.iter().all(|scope| valid_git_scope(scope))
-            })
-            .ok_or_else(malformed)?;
-        let live = self
-            .github_user(credential, catalog_id, &detail.id, deadline)
+        let satisfied = self
+            .transport()
+            .github_live_scope(
+                credential.expose(),
+                catalog_id,
+                GitHubScopeObservation {
+                    connection_id: &detail.id,
+                    active_oauth: detail.active_oauth,
+                    scopes: detail.granted_scopes.as_deref(),
+                },
+                need == GitHubRepositoryNeed::PublicRepositoryWrite,
+                deadline,
+            )
             .await?;
-        let scopes = observed_oauth_scopes(live.headers())?;
-        let satisfied = scope_satisfied(need, scopes.into_iter());
-        if satisfied != scope_satisfied(need, recorded.iter().map(String::as_str)) {
-            return Err(malformed());
-        }
         Ok::<_, ServiceConnectionError>(if satisfied {
             GitHubScopeCheck::ScopeSatisfied {
                 connection_id: detail.id.clone(),
@@ -133,82 +112,47 @@ impl NyxidServiceConnectionBroker {
             let need = repository
                 .operation
                 .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-            let scope = self
-                .observe_scope(&credential, &catalog_id, &detail, need, deadline)
-                .await?;
-            if !matches!(scope, GitHubScopeCheck::ScopeSatisfied { .. }) {
-                return Ok(GitHubRepositoryCheck::Scope(scope));
-            }
-            let [namespace, name] = repository_path(&repository.url).ok_or_else(malformed)?;
-            let get = |path: reqwest::Url| {
-                self.send(
-                    self.http
-                        .get(path)
-                        .query(&[("_nyxid_via", &id)])
-                        .bearer_auth(credential.expose())
-                        .header("Accept", "application/vnd.github+json")
-                        .header("X-GitHub-Api-Version", "2022-11-28"),
-                    true,
-                    Some(deadline),
+            let evidence = self
+                .transport()
+                .github_repository_evidence(
+                    credential.expose(),
+                    &catalog_id,
+                    GitHubScopeObservation {
+                        connection_id: &detail.id,
+                        active_oauth: detail.active_oauth,
+                        scopes: detail.granted_scopes.as_deref(),
+                    },
+                    need == GitHubRepositoryNeed::PublicRepositoryWrite,
+                    GitHubRepositoryRequest {
+                        url: &repository.url,
+                        reference: repository.reference.as_deref(),
+                        pinned_commit,
+                    },
+                    deadline,
                 )
-            };
-            let mut url =
-                reqwest::Url::parse(&self.endpoint(&format!("/api/v1/proxy/{catalog_id}/repos")))
-                    .map_err(|_| malformed())?;
-            url.path_segments_mut()
-                .map_err(|_| malformed())?
-                .extend([namespace, name]);
-            let metadata: Repository = match get(url.clone()).await {
-                Ok(response) if response_has_scope(response.headers(), need) => {
-                    decode(response).await?
+                .await?;
+            Ok(match evidence {
+                GitHubRepositoryEvidence::Verified { commit, repository } => {
+                    GitHubRepositoryCheck::Verified(VerifiedGitHubRepository {
+                        connection_id: id,
+                        commit,
+                        repository,
+                    })
                 }
-                Ok(_) => return Err(malformed()),
-                Err(ServiceConnectionError::NotFound | ServiceConnectionError::Refused) => {
-                    return Ok(GitHubRepositoryCheck::RepositoryUnavailable);
+                GitHubRepositoryEvidence::InsufficientScope => {
+                    GitHubRepositoryCheck::Scope(GitHubScopeCheck::InsufficientScope {
+                        connection_id: detail.id,
+                        required_scope: required_scope(need),
+                        manage_url: detail.manage_url,
+                    })
                 }
-                Err(error) => return Err(error),
-            };
-            if !metadata
-                .full_name
-                .eq_ignore_ascii_case(&format!("{namespace}/{name}"))
-                || metadata.disabled
-                || (need == GitHubRepositoryNeed::PublicRepositoryWrite
-                    && (metadata.private
-                        || metadata.archived
-                        || !metadata.permissions.is_some_and(|value| value.push)))
-            {
-                return Ok(GitHubRepositoryCheck::RepositoryUnavailable);
-            }
-            let reference = pinned_commit
-                .or(repository.reference.as_deref())
-                .unwrap_or(&metadata.default_branch);
-            if reference.is_empty() || reference.len() > 255 {
-                return Err(malformed());
-            }
-            url.path_segments_mut()
-                .map_err(|_| malformed())?
-                .extend(["commits", reference]);
-            let commit: Commit = match get(url).await {
-                Ok(response) if response_has_scope(response.headers(), need) => {
-                    decode(response).await?
+                GitHubRepositoryEvidence::RepositoryUnavailable => {
+                    GitHubRepositoryCheck::RepositoryUnavailable
                 }
-                Ok(_) => return Err(malformed()),
-                Err(ServiceConnectionError::NotFound | ServiceConnectionError::Refused) => {
-                    return Ok(GitHubRepositoryCheck::ReferenceUnavailable);
+                GitHubRepositoryEvidence::ReferenceUnavailable => {
+                    GitHubRepositoryCheck::ReferenceUnavailable
                 }
-                Err(error) => return Err(error),
-            };
-            if !matches!(commit.sha.len(), 40 | 64)
-                || !commit.sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || pinned_commit.is_some_and(|pin| !commit.sha.eq_ignore_ascii_case(pin))
-            {
-                return Err(malformed());
-            }
-            Ok(GitHubRepositoryCheck::Verified(VerifiedGitHubRepository {
-                connection_id: id,
-                commit: commit.sha.to_ascii_lowercase(),
-                repository: format!("{namespace}/{name}"),
-            }))
+            })
         })
         .await
         .ok()
@@ -217,8 +161,4 @@ impl NyxidServiceConnectionBroker {
             GitHubScopeCheck::VerificationUnavailable,
         ))
     }
-}
-
-fn response_has_scope(headers: &reqwest::header::HeaderMap, need: GitHubRepositoryNeed) -> bool {
-    observed_oauth_scopes(headers).is_ok_and(|scopes| scope_satisfied(need, scopes.into_iter()))
 }

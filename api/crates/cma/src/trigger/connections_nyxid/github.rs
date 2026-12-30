@@ -8,10 +8,10 @@ use super::*;
 mod projection;
 mod repository;
 use cma_trigger::nyxid::github::{
-    observed_oauth_scopes, valid_browser_id, valid_git_scope, GitHubAccount,
-    rules::{github_accepted_scopes, github_scope_intersection},
     inventory::{github_default_binding, github_exact_binding, GitHubDefaultBinding},
     inventory_rules::GitHubEvidenceState,
+    rules::{github_accepted_scopes, github_scope_intersection},
+    valid_browser_id, valid_git_scope, GitHubAccount,
 };
 pub(crate) use repository::GitHubRepositoryCheck;
 
@@ -55,10 +55,7 @@ fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
     accepted_scopes(need)[0]
 }
 
-fn scope_satisfied<'a>(
-    need: GitHubRepositoryNeed,
-    scopes: impl Iterator<Item = &'a str>,
-) -> bool {
+fn scope_satisfied<'a>(need: GitHubRepositoryNeed, scopes: impl Iterator<Item = &'a str>) -> bool {
     let observed: Vec<_> = scopes.collect();
     github_scope_intersection(accepted_scopes(need), &observed)
 }
@@ -261,18 +258,6 @@ impl NyxidServiceConnectionBroker {
         })
         .await
         .map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?
-    }
-
-    async fn github_user(
-        &self,
-        credential: &SecretValue,
-        catalog_id: &str,
-        connection_id: &str,
-        deadline: Instant,
-    ) -> Result<reqwest::Response, ServiceConnectionError> {
-        self.transport()
-            .github_user(credential.expose(), catalog_id, connection_id, deadline)
-            .await
     }
 
     async fn github_account(

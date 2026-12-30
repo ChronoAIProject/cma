@@ -376,3 +376,161 @@ async fn github_source_requires_a_single_catalog_slug() {
     ));
     serve.await.unwrap();
 }
+
+async fn github_repository_fixture(
+    replies: Vec<(&'static str, u16, &'static str, serde_json::Value)>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let serve = tokio::spawn(async move {
+        for (expected_path, status, scopes, body) in replies {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let size = socket.read(&mut buf).await.unwrap();
+                assert!(size > 0);
+                request.extend_from_slice(&buf[..size]);
+            }
+            let request = std::str::from_utf8(&request).unwrap();
+            assert_eq!(
+                request.lines().next(),
+                Some(format!("GET {expected_path} HTTP/1.1").as_str())
+            );
+            assert!(request
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-provider")));
+            if expected_path.contains("/repos/") {
+                assert!(request
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("Accept: application/vnd.github+json")));
+                assert!(request
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("X-GitHub-Api-Version: 2022-11-28")));
+            }
+            let body = body.to_string();
+            let response = format!("HTTP/1.1 {status} provider\r\nx-oauth-scopes: {scopes}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), listener.accept())
+                .await
+                .is_err(),
+            "unexpected additional provider effect after the refusal"
+        );
+    });
+    (endpoint, serve)
+}
+
+#[tokio::test]
+async fn github_live_scope_refuses_mismatch_before_repository_reads() {
+    use cma_trigger::nyxid::github::repository::{GitHubRepositoryRequest, GitHubScopeObservation};
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let (endpoint, serve) = github_repository_fixture(vec![(
+        "/api/v1/proxy/catalog/user?_nyxid_via=linked",
+        200,
+        "public_repo",
+        json!({}),
+    )])
+    .await;
+    let client = reqwest::Client::new();
+    let transport = NyxidTransport::new(&client, &endpoint, no_retry);
+    let recorded = ["repo".to_owned()];
+    let result = transport
+        .github_repository_evidence(
+            "test-provider",
+            "catalog",
+            GitHubScopeObservation {
+                connection_id: "linked",
+                active_oauth: true,
+                scopes: Some(&recorded),
+            },
+            false,
+            GitHubRepositoryRequest {
+                url: "https://github.com/owner/repo",
+                reference: None,
+                pinned_commit: None,
+            },
+            Instant::now() + Duration::from_secs(4),
+        )
+        .await;
+    assert_eq!(
+        result,
+        Err(ServiceConnectionError::Malformed(
+            "NyxID response was not usable".into()
+        ))
+    );
+    serve.await.unwrap();
+}
+
+#[tokio::test]
+async fn github_repository_read_checks_metadata_before_reference() {
+    use cma_trigger::nyxid::github::repository::{
+        GitHubRepositoryEvidence, GitHubRepositoryRequest, GitHubScopeObservation,
+    };
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let metadata = json!({
+        "full_name":"Owner/Repo","default_branch":"main",
+        "private":false,"disabled":false,"archived":false,"permissions":{"push":true}
+    });
+    let mut private = metadata.clone();
+    private["private"] = json!(true);
+    let user = "/api/v1/proxy/catalog/user?_nyxid_via=linked";
+    let repo = "/api/v1/proxy/catalog/repos/owner/repo?_nyxid_via=linked";
+    let commit = "/api/v1/proxy/catalog/repos/owner/repo/commits/feature%2Ftest?_nyxid_via=linked";
+    let (endpoint, serve) = github_repository_fixture(vec![
+        (user, 200, "repo", json!({})),
+        (repo, 200, "repo", private),
+        (user, 200, "repo", json!({})),
+        (repo, 200, "repo", metadata.clone()),
+        (commit, 200, "repo", json!({"sha":"A".repeat(40)})),
+        (user, 200, "repo", json!({})),
+        (repo, 200, "repo", metadata),
+        (commit, 404, "repo", json!({})),
+    ])
+    .await;
+    let client = reqwest::Client::new();
+    let transport = NyxidTransport::new(&client, &endpoint, no_retry);
+    let recorded = ["repo".to_owned()];
+    for expected in [
+        GitHubRepositoryEvidence::RepositoryUnavailable,
+        GitHubRepositoryEvidence::Verified {
+            commit: "a".repeat(40),
+            repository: "owner/repo".into(),
+        },
+        GitHubRepositoryEvidence::ReferenceUnavailable,
+    ] {
+        let actual = transport
+            .github_repository_evidence(
+                "test-provider",
+                "catalog",
+                GitHubScopeObservation {
+                    connection_id: "linked",
+                    active_oauth: true,
+                    scopes: Some(&recorded),
+                },
+                true,
+                GitHubRepositoryRequest {
+                    url: "https://github.com/owner/repo",
+                    reference: Some("feature/test"),
+                    pinned_commit: None,
+                },
+                Instant::now() + Duration::from_secs(4),
+            )
+            .await
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+    serve.await.unwrap();
+}
