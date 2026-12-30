@@ -1,7 +1,0 @@
---- a/src/snapshot_rules.rs
-+++ b/src/snapshot_rules.rs
-@@ -10,3 +10,3 @@
- pub fn dependency_allowed(same_name: bool, registered: bool) -> bool {
--    !same_name && registered
-+    registered
- }

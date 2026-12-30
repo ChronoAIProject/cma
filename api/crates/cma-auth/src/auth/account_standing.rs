@@ -224,15 +224,9 @@ impl AccountStanding for ErasingSnapshot {
     }
 }
 
-pub(super) fn allowed_while_erasing(method: &str, path: &str) -> bool {
-    matches!(
-        (method, path),
-        (
-            "GET",
-            "/auth/session" | "/api/v1/account/deletion" | "/auth/logout"
-        ) | ("POST", "/auth/logout")
-    )
-}
+#[cfg(test)]
+use crate::standing_rules::allowed_while_erasing;
+use crate::standing_rules::{standing_gate, StandingGate};
 
 impl AuthState {
     pub fn with_account_standing(
@@ -381,19 +375,15 @@ impl AuthState {
         subject: &SubjectId,
         owner_session: bool,
     ) -> Option<Response> {
-        if path == "/api/v1/account/deletion" && matches!(method, "GET" | "POST") && !owner_session
-        {
-            return Some(self.account_deletion_problem(AccountDeletionError::RequiresOwnerSession));
-        }
-        if allowed_while_erasing(method, path)
-            || (method == "POST" && path == "/api/v1/account/deletion" && owner_session)
-        {
-            return None;
-        }
-        let check = if matches!(method, "GET" | "HEAD") {
-            self.standing_reads.check(&self.standing, subject).await
-        } else {
-            self.standing.erasing(subject).await
+        let check = match standing_gate(method, path, owner_session) {
+            StandingGate::RequiresOwnerSession => {
+                return Some(
+                    self.account_deletion_problem(AccountDeletionError::RequiresOwnerSession),
+                );
+            }
+            StandingGate::Allow => return None,
+            StandingGate::Read => self.standing_reads.check(&self.standing, subject).await,
+            StandingGate::Write => self.standing.erasing(subject).await,
         };
         match check {
             Ok(false) => None,

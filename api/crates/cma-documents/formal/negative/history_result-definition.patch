@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -67,3 +67,3 @@
- pub open spec fn history_result(count: usize, result: Result<(), DocumentError>) -> bool {
--    result == if count < 256 { Ok(()) } else { Err(DocumentError::Capacity) }
-+    result == if count <= 256 { Ok(()) } else { Err(DocumentError::Capacity) }
- }

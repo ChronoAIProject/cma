@@ -1,0 +1,5 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -49,1 +49,1 @@
+-        if !self.active || self.revoked {
++        if !self.active {

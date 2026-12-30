@@ -1,0 +1,7 @@
+--- a/src/transaction_spec.rs
++++ b/src/transaction_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn locked_result(matched_count: u64, result: Option<LockedParent>) -> bool {
+-    result is Some <==> matched_count == 1
++    matched_count == 1 ==> result is Some
+ }

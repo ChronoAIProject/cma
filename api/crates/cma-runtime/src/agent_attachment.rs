@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
+use cma_runtime_wire::agent_attachment::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::RuntimeConfig;

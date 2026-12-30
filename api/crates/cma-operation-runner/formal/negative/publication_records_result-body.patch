@@ -1,0 +1,8 @@
+--- a/src/memory_write.rs
++++ b/src/memory_write.rs
+@@ -104,4 +104,4 @@
+ ) -> Result<(T, U), PublicationLookupError> {
++    let workspace = workspace.ok_or(PublicationLookupError::MissingWorkspace)?;
+     let effect = effect.ok_or(PublicationLookupError::MissingEffect)?;
+-    let workspace = workspace.ok_or(PublicationLookupError::MissingWorkspace)?;
+     Ok((effect, workspace))

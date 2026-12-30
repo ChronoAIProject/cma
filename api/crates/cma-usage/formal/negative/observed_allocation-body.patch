@@ -1,9 +1,0 @@
---- a/src/usage_amount.rs
-+++ b/src/usage_amount.rs
-@@ -113,5 +113,5 @@
-     let running = has_runtime && !terminal;
-     let disk_gib = match home {
--        Some(home) if home.has_receipt && !home.released => home.capacity_gib,
-+        Some(home) if home.has_receipt => home.capacity_gib,
-         _ => 0,
-     };

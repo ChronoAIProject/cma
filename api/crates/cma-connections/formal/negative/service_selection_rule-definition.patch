@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
+ pub open spec fn handoff_plan_rule<T>(mode: HandoffMode<T>, service: &str, result: Option<HandoffPlan<T>>) -> bool {

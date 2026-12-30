@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -287,3 +287,3 @@
- pub open spec fn settlement_result(state: SourceState, generation: bool, holder: bool, result: Result<(), DocumentError>) -> bool {
--    result == if generation && holder && state is DeletePending { Ok(()) } else { Err(DocumentError::Conflict) }
-+    result == if generation && state is DeletePending { Ok(()) } else { Err(DocumentError::Conflict) }
- }

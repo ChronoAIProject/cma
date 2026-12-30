@@ -1,19 +1,31 @@
+mod archive;
+mod construction;
+mod encoding;
+#[cfg(verus_keep_ghost)]
+include!("workspace_proofs_spec.rs");
 use serde::{Deserialize, Serialize};
+
 use sha2::{Digest, Sha256};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::CommandReceipt;
-use crate::{
-    DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES, DEFAULT_COMMAND_TIMEOUT_SECONDS,
-    DEFAULT_TOTAL_TIMEOUT_SECONDS,
-};
 
 /// How a workspace root is created.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum WorkspaceSource {
     RepositorySnapshot {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
     },
     PublicRepositorySnapshot {
@@ -22,7 +34,10 @@ pub enum WorkspaceSource {
     },
     Clone {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
     },
     Init,
@@ -30,27 +45,11 @@ pub enum WorkspaceSource {
 
 /// Build the credential-free archive URL for an exact public GitHub commit.
 /// Only canonical repository locators and lowercase commit IDs are accepted.
-// formal: blocked — Require canonical GitHub owner and repository components and a lowercase 40-digit commit. | library conversion | URL conversion and the accepted output path are unproved.
+// formal: core — Validate the entire locator and commit in the proved byte rule, then build the fixed URL through the Url library. | workspace::archive::archive_separator
 pub fn public_repository_archive_url(repository: &str, commit: &str) -> Option<url::Url> {
-    let path = repository.strip_prefix("https://github.com/")?;
-    let (owner, name) = path.split_once('/')?;
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part.len() <= 100
-            && !matches!(part, "." | "..")
-            && part
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    };
-    if !valid(owner)
-        || !valid(name)
-        || commit.len() != 40
-        || !commit
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
-        return None;
-    }
+    let separator = archive::archive_separator(repository.as_bytes(), commit.as_bytes())?;
+    let owner = repository.get(archive::GITHUB_PREFIX.len()..separator)?;
+    let name = repository.get(separator + 1..)?;
     let mut url = url::Url::parse("https://codeload.github.com").ok()?;
     url.path_segments_mut()
         .ok()?
@@ -59,8 +58,10 @@ pub fn public_repository_archive_url(repository: &str, commit: &str) -> Option<u
 }
 
 /// Prepare one named directory directly below the sandbox home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -68,22 +69,33 @@ pub struct WorkspaceRequest {
     pub name: String,
     pub source: WorkspaceSource,
     pub clone_depth: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_connection_id: Option<String>,
 }
 
 impl WorkspaceRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::workspace_fields
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
         name: impl Into<String>,
         source: WorkspaceSource,
     ) -> Self {
-        Self::with_clone_depth(operation_id, workspace_id, name, source, 50)
+        let request = construction::workspace_fields(
+            operation_id.into(),
+            workspace_id.into(),
+            name.into(),
+            source,
+            None,
+        );
+        let digest = request.computed_sha256();
+        construction::seal_workspace(request, digest)
     }
 
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::workspace_fields
     pub fn with_clone_depth(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -91,60 +103,35 @@ impl WorkspaceRequest {
         source: WorkspaceSource,
         clone_depth: u32,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            workspace_id: workspace_id.into(),
-            name: name.into(),
+        let request = construction::workspace_fields(
+            operation_id.into(),
+            workspace_id.into(),
+            name.into(),
             source,
-            clone_depth,
-            repository_connection_id: None,
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
+            Some(clone_depth),
+        );
+        let digest = request.computed_sha256();
+        construction::seal_workspace(request, digest)
     }
 
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
-    pub fn with_repository_connection(mut self, connection_id: Option<String>) -> Self {
-        self.repository_connection_id = connection_id;
-        self.request_sha256 = self.computed_sha256();
-        self
+    // formal: core — Change only the repository connection before recomputing the digest. | workspace::construction::bind_connection
+    pub fn with_repository_connection(self, connection_id: Option<String>) -> Self {
+        let request = construction::bind_connection(self, connection_id);
+        let digest = request.computed_sha256();
+        construction::seal_workspace(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved prepare frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_prepare
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.prepare.v2\0");
-        digest.update(self.clone_depth.to_be_bytes());
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        match &self.source {
-            WorkspaceSource::RepositorySnapshot { url, reference } => {
-                digest.update([3]);
-                field(&mut digest, url);
-                optional_field(&mut digest, reference.as_deref());
-            }
-            WorkspaceSource::PublicRepositorySnapshot { url, commit } => {
-                digest.update([4]);
-                field(&mut digest, url);
-                field(&mut digest, commit);
-            }
-            WorkspaceSource::Clone { url, reference } => {
-                digest.update([1]);
-                field(&mut digest, url);
-                optional_field(&mut digest, reference.as_deref());
-            }
-            WorkspaceSource::Init => digest.update([2]),
-        }
-        if let Some(connection) = &self.repository_connection_id {
-            field(&mut digest, connection);
-        }
-        hex(&digest.finalize())
+        encoding::encode_prepare(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::digest_hex(&bytes)
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_workspace
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        construction::matches_workspace(self, &self.computed_sha256())
     }
 }
 
@@ -163,42 +150,45 @@ pub struct WorkspaceReceipt {
 }
 
 /// Run workspace-profile setup commands in its main checkout.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceSetupRequest {
     pub operation_id: String,
     pub request_sha256: String,
     pub workspace_id: String,
     pub name: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub commands: Vec<String>,
-    #[serde(rename = "timeout_s")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "timeout_s"))]
     pub timeout_seconds: u64,
-    #[serde(rename = "total_timeout_s")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "total_timeout_s"))]
     pub total_timeout_seconds: u64,
-    #[serde(rename = "output_limit")]
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "output_limit"))]
     pub output_limit_bytes: u32,
 }
 
 impl WorkspaceSetupRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::setup_fields
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
         name: impl Into<String>,
         commands: Vec<String>,
     ) -> Self {
-        Self::bounded(
-            operation_id,
-            workspace_id,
-            name,
+        let request = construction::setup_fields(
+            operation_id.into(),
+            workspace_id.into(),
+            name.into(),
             commands,
-            DEFAULT_COMMAND_TIMEOUT_SECONDS,
-            DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
-        )
+            construction::SetupLimits::Default,
+        );
+        let digest = request.computed_sha256();
+        construction::seal_setup(request, digest)
     }
 
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::setup_fields
     pub fn bounded(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -207,18 +197,18 @@ impl WorkspaceSetupRequest {
         timeout_seconds: u64,
         output_limit_bytes: u32,
     ) -> Self {
-        Self::with_timeouts(
-            operation_id,
-            workspace_id,
-            name,
+        let request = construction::setup_fields(
+            operation_id.into(),
+            workspace_id.into(),
+            name.into(),
             commands,
-            timeout_seconds,
-            DEFAULT_TOTAL_TIMEOUT_SECONDS,
-            output_limit_bytes,
-        )
+            construction::SetupLimits::Bounded(timeout_seconds, output_limit_bytes),
+        );
+        let digest = request.computed_sha256();
+        construction::seal_setup(request, digest)
     }
 
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::setup_fields
     pub fn with_timeouts(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
@@ -228,60 +218,52 @@ impl WorkspaceSetupRequest {
         total_timeout_seconds: u64,
         output_limit_bytes: u32,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            workspace_id: workspace_id.into(),
-            name: name.into(),
+        let request = construction::setup_fields(
+            operation_id.into(),
+            workspace_id.into(),
+            name.into(),
             commands,
-            timeout_seconds,
-            total_timeout_seconds,
-            output_limit_bytes,
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
+            construction::SetupLimits::Configured(
+                timeout_seconds,
+                total_timeout_seconds,
+                output_limit_bytes,
+            ),
+        );
+        let digest = request.computed_sha256();
+        construction::seal_setup(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved setup frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_setup
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.setup.v2\0");
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        digest.update(self.timeout_seconds.to_be_bytes());
-        digest.update(self.total_timeout_seconds.to_be_bytes());
-        digest.update(self.output_limit_bytes.to_be_bytes());
-        digest.update(
-            u32::try_from(self.commands.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
-        for command in &self.commands {
-            field(&mut digest, command);
-        }
-        hex(&digest.finalize())
+        encoding::encode_setup(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::digest_hex(&bytes)
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_setup
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        construction::matches_setup(self, &self.computed_sha256())
     }
 }
 
 /// Proof that every setup command completed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SetupReceipt {
     pub operation_id: String,
     pub request_sha256: String,
     pub workspace_id: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub commands: Vec<CommandReceipt>,
 }
 
 /// Remove one workspace using an aggregate-specific replay identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceRemoveRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -290,34 +272,29 @@ pub struct WorkspaceRemoveRequest {
 }
 
 impl WorkspaceRemoveRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::remove_fields
     pub fn new(
         operation_id: impl Into<String>,
         workspace_id: impl Into<String>,
         name: impl Into<String>,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            workspace_id: workspace_id.into(),
-            name: name.into(),
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
+        let request =
+            construction::remove_fields(operation_id.into(), workspace_id.into(), name.into());
+        let digest = request.computed_sha256();
+        construction::seal_remove(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved remove frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_remove
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.remove.v1\0");
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        hex(&digest.finalize())
+        encoding::encode_remove(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::digest_hex(&bytes)
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_remove
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        construction::matches_remove(self, &self.computed_sha256())
     }
 }
 
@@ -330,37 +307,11 @@ pub struct WorkspaceRemoveReceipt {
     pub workspace_id: String,
 }
 
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn field(digest: &mut Sha256, value: &str) {
-    digest.update(u32::try_from(value.len()).unwrap_or(u32::MAX).to_be_bytes());
-    digest.update(value.as_bytes());
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn optional_field(digest: &mut Sha256, value: Option<&str>) {
-    match value {
-        Some(value) => {
-            digest.update([1]);
-            field(digest, value);
-        }
-        None => digest.update([0]),
-    }
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
-}
-
 /// Add one independently writable Git worktree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorktreeRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -370,43 +321,42 @@ pub struct WorktreeRequest {
 }
 
 impl WorktreeRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::add_worktree_fields
     pub fn new(
         operation_id: impl Into<String>,
         workspace: impl Into<String>,
         name: impl Into<String>,
         base: impl Into<String>,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            workspace: workspace.into(),
-            name: name.into(),
-            base: base.into(),
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
+        let request = construction::add_worktree_fields(
+            operation_id.into(),
+            workspace.into(),
+            name.into(),
+            base.into(),
+        );
+        let digest = request.computed_sha256();
+        construction::seal_add_worktree(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved add_worktree frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_add_worktree
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.add.v1\0");
-        field(&mut digest, &self.workspace);
-        field(&mut digest, &self.name);
-        field(&mut digest, &self.base);
-        hex(&digest.finalize())
+        encoding::encode_add_worktree(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::digest_hex(&bytes)
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_add_worktree
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        construction::matches_add_worktree(self, &self.computed_sha256())
     }
 }
 
 /// Stable reference used to remove a worktree.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorktreeRef {
     pub operation_id: String,
     pub request_sha256: String,
@@ -415,34 +365,32 @@ pub struct WorktreeRef {
 }
 
 impl WorktreeRef {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Convert supplied values, construct exact fields and install the SHA-256 of those fields. | workspace::construction::remove_worktree_fields
     pub fn new(
         operation_id: impl Into<String>,
         workspace: impl Into<String>,
         name: impl Into<String>,
     ) -> Self {
-        let mut request = Self {
-            operation_id: operation_id.into(),
-            request_sha256: String::new(),
-            workspace: workspace.into(),
-            name: name.into(),
-        };
-        request.request_sha256 = request.computed_sha256();
-        request
+        let request = construction::remove_worktree_fields(
+            operation_id.into(),
+            workspace.into(),
+            name.into(),
+        );
+        let digest = request.computed_sha256();
+        construction::seal_remove_worktree(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved remove_worktree frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_remove_worktree
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.remove.v1\0");
-        field(&mut digest, &self.workspace);
-        field(&mut digest, &self.name);
-        hex(&digest.finalize())
+        encoding::encode_remove_worktree(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::digest_hex(&bytes)
     }
 
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_remove_worktree
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        construction::matches_remove_worktree(self, &self.computed_sha256())
     }
 }
 

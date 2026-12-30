@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -185,3 +185,3 @@
- pub fn project_if_public<T, F: FnOnce() -> Option<T>>(protected: bool, projector: F) -> Option<T> {
--    if protected {
-+    if protected || !protected {
-         None

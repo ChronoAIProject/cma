@@ -9,4 +9,4 @@
 +    true
  }
 
- pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: bool) -> bool {
+ pub open spec fn login_heartbeat_rule(pending: bool, expired: bool, heartbeat_nanos: Option<u128>, result: PendingState) -> bool {

@@ -7,11 +7,11 @@ use axum::routing::post;
 use axum::Router;
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
     RuntimeIdentity,
 };
-use layer3_adapter::wire::FencedRequest;
+use cma_runtime_wire::wire::FencedRequest;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;

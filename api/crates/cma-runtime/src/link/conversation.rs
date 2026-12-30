@@ -7,9 +7,9 @@ use axum::extract::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::agent_capacity_recovery::RetainedOutputBoundary;
 use cma_runtime_wire::ConversationId;
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::agent_capacity_recovery::RetainedOutputBoundary;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -426,9 +426,9 @@ where
 
 pub(super) fn ownership_header(
     headers: &HeaderMap,
-) -> crate::failure::Result<Option<layer3_adapter::owner_protocol::TransportOwner>> {
+) -> crate::failure::Result<Option<cma_runtime_wire::owner_protocol::TransportOwner>> {
     let mut values = headers
-        .get_all(layer3_adapter::owner_protocol::OWNER_HEADER)
+        .get_all(cma_runtime_wire::owner_protocol::OWNER_HEADER)
         .iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -442,7 +442,7 @@ pub(super) fn ownership_header(
     if values.next().is_some() {
         return Err(invalid());
     }
-    layer3_adapter::owner_protocol::TransportOwner::from_header(
+    cma_runtime_wire::owner_protocol::TransportOwner::from_header(
         value.to_str().map_err(|_| invalid())?,
     )
     .map(Some)

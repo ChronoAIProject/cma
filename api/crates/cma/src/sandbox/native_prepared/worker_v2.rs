@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use cma_pools::merge_cause;
 use layer2_core::{warm_pool::WarmPoolLane, OutboxStatus, SandboxId};
 use layer3_adapter::agent_sandbox::V2ClaimFence;
 use tokio::{
@@ -458,19 +459,6 @@ mod refill;
 fn owned_lane_mask(buckets: &[u16]) -> u8 {
     u8::from(buckets.contains(&WarmPoolLane::Agent.shard_id()))
         | (u8::from(buckets.contains(&WarmPoolLane::Machine.shard_id())) << 1)
-}
-
-fn merge_cause(prev: Option<PreparedPassCause>, next: PreparedPassCause) -> PreparedPassCause {
-    use PreparedPassCause as C;
-    let rank = |c| match c {
-        C::Consumption => 5_u8,
-        C::Cutover => 4,
-        C::Startup => 3,
-        C::Relay => 2,
-        C::Reflector => 1,
-        C::SafetyTick => 0,
-    };
-    prev.filter(|&p| rank(p) >= rank(next)).unwrap_or(next)
 }
 
 fn now_ms() -> i64 {

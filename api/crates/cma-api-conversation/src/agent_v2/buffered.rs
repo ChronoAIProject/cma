@@ -21,7 +21,7 @@ pub(super) async fn page(
 ) -> Result<(EventPage, super::external_approval::Preference), Error> {
     let (limit, page_cursor) = parse::snapshot(raw)?;
     let authorization = snapshot::authorize(state, auth, &id).await?;
-    let external = super::external_approval::Preference::new(
+    let approval_preference = super::external_approval::Preference::new(
         preferences.external_approval,
         &state.external_review_origin,
         &authorization,
@@ -50,7 +50,7 @@ pub(super) async fn page(
         preferences.retained_output,
         preferences.tool_exit_codes,
     )?;
-    external.project(&mut items)?;
+    approval_preference.project(&mut items)?;
     // A successful forward window is empty only at its frozen upper bound;
     // oversized first entries and incomplete intervals fail in core.
     let delivered = items.last().map_or(window.through, |item| item.sequence);
@@ -67,7 +67,7 @@ pub(super) async fn page(
     if serde_json::to_vec(&page).map_err(|_| Error::History)?.len() > projection::MAX_BYTES {
         return Err(Error::History);
     }
-    Ok((page, external))
+    Ok((page, approval_preference))
 }
 
 pub(super) async fn head(

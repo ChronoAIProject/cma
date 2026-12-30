@@ -1,4 +1,8 @@
 use super::field_refusal;
+use crate::replay_rules::{
+    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, response_options,
+    responses_input_text, user_message_input, ResponseOptionRefusal,
+};
 use axum::response::Response;
 use layer2_core::AgentId;
 use serde_json::{Map, Value};
@@ -67,27 +71,23 @@ pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
             ))
         }
     };
-    if body.remove("stream") != Some(Value::Bool(true)) {
-        return Err(refusal(
-            "stream",
-            "stream: true is required; non-streaming responses are unavailable in v1.",
-        ));
-    }
-    if let Some(value) = body.remove("model") {
-        if !matches!(value, Value::String(_)) {
-            return Err(refusal(
+    match response_options(
+        body.remove("stream") == Some(Value::Bool(true)),
+        body.remove("model").is_none_or(|value| value.is_string()),
+        body.remove("store").is_none_or(|value| value == Value::Bool(true)),
+    ) {
+        Ok(()) => {}
+        Err(ResponseOptionRefusal::Stream) => return Err(refusal(
+            "stream", "stream: true is required; non-streaming responses are unavailable in v1.",
+        )),
+        Err(ResponseOptionRefusal::Model) => return Err(refusal(
                 "model",
                 "model, when supplied, must be a string; CMA uses the Agent's configured conversation model.",
-            ));
-        }
-    }
-    if let Some(value) = body.remove("store") {
-        if value != Value::Bool(true) {
-            return Err(refusal(
+            )),
+        Err(ResponseOptionRefusal::Store) => return Err(refusal(
                 "store",
                 "store: false is unavailable because chat responses are durable conversation projections.",
-            ));
-        }
+            )),
     }
     let metadata = match body.remove("metadata") {
         None | Some(Value::Null) => BTreeMap::new(),
@@ -119,35 +119,34 @@ pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
 
 fn parse_input(value: Value) -> Result<String, Box<Response>> {
     match value {
-        Value::String(text) if !text.is_empty() => Ok(text),
+        Value::String(text) => text_input(text),
         Value::Array(mut items) if items.len() == 1 => {
             let Value::Object(mut item) = items.remove(0) else {
                 return Err(input_refusal());
             };
-            if item.remove("role") != Some(Value::String("user".into())) {
+            let role = item.remove("role");
+            let kind = item.remove("type");
+            let content = item.remove("content");
+            if !user_message_input(
+                role.as_ref().and_then(Value::as_str),
+                kind.as_ref().map(Value::as_str),
+                !item.is_empty(),
+            ) {
                 return Err(input_refusal());
             }
-            if let Some(kind) = item.remove("type") {
-                if kind != Value::String("message".into()) {
-                    return Err(input_refusal());
-                }
-            }
-            if !item.is_empty() && item.keys().any(|key| key != "content") {
-                return Err(input_refusal());
-            }
-            match item.remove("content") {
-                Some(Value::String(text)) if !text.is_empty() => Ok(text),
+            match content {
+                Some(Value::String(text)) => text_input(text),
                 Some(Value::Array(mut content)) if content.len() == 1 => {
                     let Value::Object(mut part) = content.remove(0) else {
                         return Err(input_refusal());
                     };
-                    if part.remove("type") != Some(Value::String("input_text".into())) {
+                    let kind = part.remove("type");
+                    let text = part.remove("text");
+                    if !input_text_kind(kind.as_ref().and_then(Value::as_str), !part.is_empty()) {
                         return Err(input_refusal());
                     }
-                    match part.remove("text") {
-                        Some(Value::String(text)) if !text.is_empty() && part.is_empty() => {
-                            Ok(text)
-                        }
+                    match text {
+                        Some(Value::String(text)) => text_input(text),
                         _ => Err(input_refusal()),
                     }
                 }
@@ -155,6 +154,14 @@ fn parse_input(value: Value) -> Result<String, Box<Response>> {
             }
         }
         _ => Err(input_refusal()),
+    }
+}
+
+fn text_input(text: String) -> Result<String, Box<Response>> {
+    if responses_input_text(&text) {
+        Ok(text)
+    } else {
+        Err(input_refusal())
     }
 }
 
@@ -166,7 +173,7 @@ fn input_refusal() -> Box<Response> {
 }
 
 fn parse_metadata(values: Map<String, Value>) -> Result<BTreeMap<String, String>, Box<Response>> {
-    if values.len() > 16 {
+    if !response_metadata_count_fits(values.len()) {
         return Err(refusal(
             "metadata",
             "metadata accepts at most 16 string pairs.",
@@ -180,7 +187,7 @@ fn parse_metadata(values: Map<String, Value>) -> Result<BTreeMap<String, String>
                 "metadata keys and values must be strings.",
             ));
         };
-        if key.chars().count() > 64 || value.chars().count() > 512 {
+        if !response_metadata_pair_fits(key.chars().count(), value.chars().count()) {
             return Err(refusal(
                 "metadata",
                 "metadata keys accept at most 64 characters and values at most 512 characters.",

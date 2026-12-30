@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 pub use crate::parse_entity_tag_list;
 
-use crate::{entity_tag_wildcard, revalidate};
+use crate::{cache_response, validator_fields};
 
 pub struct CachedDocument {
     bytes: Bytes,
@@ -43,23 +43,24 @@ impl CachedDocument {
         &self.etag
     }
 
-    // formal: blocked — Project the chosen cache outcome through Axum response constructors. | entity_tag_precondition_preserves_validator_precedence
+    // formal: core — Axum response construction and HeaderMap writes apply the cache plan. | entity_tag::cache_response
     pub fn response(&self, headers: &HeaderMap) -> Response {
         let matched = if_none_match(headers, &self.etag);
-        let mut response = if matched {
-            StatusCode::NOT_MODIFIED.into_response()
-        } else {
-            self.bytes.clone().into_response()
+        let plan = cache_response(matched, &self.bytes, self.etag.as_bytes());
+        let mut response = match plan.body {
+            Some(bytes) => self.bytes.slice_ref(bytes).into_response(),
+            None => StatusCode::NOT_MODIFIED.into_response(),
         };
+        *response.status_mut() = StatusCode::from_u16(plan.status).expect("fixed cache status");
         let headers = response.headers_mut();
-        if !matched {
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            );
+        if let Some(content_type) = plan.content_type {
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         }
         headers.insert(header::ETAG, self.etag.clone());
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(plan.cache_control),
+        );
         response
     }
 }
@@ -67,27 +68,12 @@ impl CachedDocument {
 /// Evaluates `If-None-Match` using RFC 9110 §13.1.2 / §8.8.3.2 weak comparison.
 /// Returns `false` (serve full representation) when the header is absent,
 /// malformed, or does not match `etag`.
-// formal: blocked — Read repeated HeaderMap fields and supply their bytes to the validated matching rules. | entity_tag_precondition_preserves_validator_precedence
+// formal: core — Gather all HeaderMap values in wire order. | entity_tag::validator_fields
 pub fn if_none_match(headers: &HeaderMap, etag: &HeaderValue) -> bool {
-    let mut values = headers.get_all(header::IF_NONE_MATCH).iter();
-    let Some(first) = values.next() else {
-        return false;
-    };
-    let second = values.next();
-    if entity_tag_wildcard(first.as_bytes(), second.is_none()) {
-        return true;
-    }
-
-    let expected_opaque_tag = etag
-        .as_bytes()
-        .strip_prefix(b"W/")
-        .unwrap_or(etag.as_bytes());
-    let matched =
-        std::iter::once(first)
-            .chain(second)
-            .chain(values)
-            .try_fold(false, |matched, value| {
-                Some(parse_entity_tag_list(value.as_bytes(), expected_opaque_tag)? || matched)
-            });
-    revalidate(matched.is_none(), matched.unwrap_or_default())
+    let fields: Vec<_> = headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .map(HeaderValue::as_bytes)
+        .collect();
+    validator_fields(&fields, etag.as_bytes())
 }

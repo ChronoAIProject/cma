@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -733,7 +733,7 @@
+     account_size: usize,
+     account_control: bool,
+ ) -> bool {
+-    refresh_nonblank && id_nonblank && account_size > 0 && account_size <= 256 && !account_control
++    id_nonblank && account_size > 0 && account_size <= 256 && !account_control
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_payload_rule(parts, result)))]

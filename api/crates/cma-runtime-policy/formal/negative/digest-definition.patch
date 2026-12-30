@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -135,3 +135,3 @@
- pub open spec fn digest_matches(advertised: &str, computed: &str, accepted: bool) -> bool {
--    accepted == (advertised@ =~= computed@)
-+    advertised@ =~= computed@ || accepted == (advertised@ =~= computed@)
- }

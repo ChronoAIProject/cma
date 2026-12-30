@@ -83,7 +83,7 @@ verus! {
             || source == DriverCodeSource::Write(112)))
     }
 
-    pub(crate) open spec fn abort_acknowledged_rule(
+    pub open spec fn abort_acknowledged_rule(
         concern: bool, labels: bool, value: AbortReplyValue, result: bool,
     ) -> bool {
         let numeric_one = value == AbortReplyValue::Int32(1)

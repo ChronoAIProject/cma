@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -46,3 +46,3 @@
-     } else {
--        Some("[EXPANDED]")
-+        Some("[REDACTED]")
-     }

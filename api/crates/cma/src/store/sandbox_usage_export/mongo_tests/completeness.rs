@@ -1,5 +1,5 @@
 use super::*;
-use cma_usage::completeness_contract::{Basis, Statement};
+use crate::sandbox_usage_export::completeness_contract::{Basis, Statement};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

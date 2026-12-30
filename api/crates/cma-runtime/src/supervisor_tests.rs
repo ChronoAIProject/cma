@@ -1,5 +1,7 @@
 use crate::install::InstallIntent;
 #[cfg(target_os = "linux")]
+use crate::test_markers::wait_for_marker;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -7,9 +9,9 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use cma_runtime_wire::agent::HomeFile;
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::wire::v4::CredentialPlan;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 #[cfg(target_os = "linux")]
-use layer3_adapter::wire::v4::*;
+use cma_runtime_wire::wire::v4::*;
 
 use super::*;
 
@@ -66,17 +68,6 @@ async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Resu
             },
         )
         .await
-}
-
-#[cfg(target_os = "linux")]
-async fn wait_for_contents(path: &Path, expected: &[u8]) {
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while !std::fs::read(path).is_ok_and(|contents| contents == expected) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("agent produced its complete fixture file");
 }
 
 fn bounded_install(
@@ -253,7 +244,7 @@ async fn post_start_install_corruption_fences_every_mutation() {
     use sha2::{Digest, Sha256};
     let bytes = b"fixture skill archive".to_vec();
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
-    let archive = layer3_adapter::SkillArchive {
+    let archive = cma_runtime_wire::agent::SkillArchive {
         sha256: sha256.clone(),
         bytes,
     };
@@ -322,7 +313,7 @@ async fn complete_frame_sequence_uses_real_git_home_and_process() {
     use super::indexed_tests::fixture::{
         commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
     };
-    use layer3_adapter::owner_protocol::{
+    use cma_runtime_wire::owner_protocol::{
         OwnerConfirmation, TransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION,
     };
 
@@ -359,7 +350,7 @@ async fn complete_frame_sequence_uses_real_git_home_and_process() {
     );
     let bootstrapped: BootstrapRuntimeResponse =
         receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
-    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+    cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home(
         &bootstrap,
         &bootstrapped,
         &home,
@@ -453,9 +444,10 @@ done"#
         "chrono-visible|nyxid-visible|agent-visible|{}",
         agent_home.display()
     );
-    wait_for_contents(
+    wait_for_marker(
         &agent_home.join("environment"),
-        expected_environment.as_bytes(),
+        Duration::from_secs(3),
+        |content| (content == expected_environment).then_some(()),
     )
     .await;
     let captured = crate::conversation::capture_named(&agent_home, "conversation-1").unwrap();

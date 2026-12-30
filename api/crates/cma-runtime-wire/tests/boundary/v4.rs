@@ -4,6 +4,8 @@ use cma_runtime_wire::{owner_protocol::*, wire::v4::*};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{error::Category, Value};
 
+use cma_runtime_wire::wire::{AgentRef, WireFailure, WireOperation};
+
 fn canonical<T: Debug + DeserializeOwned + Serialize>(bytes: &str) -> T {
     let message: T = serde_json::from_slice(bytes.as_bytes()).unwrap();
     assert_eq!(serde_json::to_vec(&message).unwrap(), bytes.as_bytes());
@@ -72,6 +74,36 @@ fn route_names_and_refusal_status_are_stable() {
     assert_eq!(RECEIVER_LEASE_MS, 10_000);
     assert_eq!(SANDBOX_OWNER_HEADER, "x-cma-sandbox-ownership");
     assert_eq!(SANDBOX_RECEIVER_LEASE_MS, 1_000);
+}
+
+#[test]
+fn wire_operation_tags_and_failure_keep_v4_spelling() {
+    use WireOperation::*;
+    for (operation, bytes) in [
+        (BrowserControl, r#""browser_control""#),
+        (Browser, r#""browser""#),
+        (UploadAgentAttachment, r#""upload_agent_attachment""#),
+        (ListAgentFiles, r#""list_agent_files""#),
+        (ReadAgentFile, r#""read_agent_file""#),
+        (WriteAgentFile, r#""write_agent_file""#),
+        (DeleteAgentFile, r#""delete_agent_file""#),
+        (RenameAgentFile, r#""rename_agent_file""#),
+        (CacheSkillArchive, r#""cache_skill_archive""#),
+        (RuntimeStatus, r#""runtime_status""#),
+        (PreparedAgentStatus, r#""prepared_agent_status""#),
+        (ToolProxyStatus, r#""tool_proxy_status""#),
+        (Resources, r#""resources""#),
+    ] {
+        assert_eq!(canonical::<WireOperation>(bytes), operation);
+    }
+    rejects::<WireOperation>(br#""future_operation""#, "unknown variant");
+    strict::<AgentRef>(r#"{"agent_id":"fixture-agent"}"#, "agent_id");
+    let failure = strict::<WireFailure>(
+        r#"{"operation":"read_agent_file","code":"missing","detail":"file missing","retryable":false}"#,
+        "retryable",
+    );
+    assert_eq!(failure.operation, ReadAgentFile);
+    assert!(!failure.retryable);
 }
 
 #[test]
@@ -317,4 +349,85 @@ fn control_frames_keep_request_and_receipt_shapes() {
         "credential",
     );
     strict::<RotateCredentialReceipt>(r#"{"rt_op_id":"op","installed":true}"#, "installed");
+}
+
+#[test]
+fn wire_diagnostics_preserve_retained_fields() {
+    let commands = canonical::<CommandPlan>(
+        r#"{"commands":["fixture command"],"timeout_s":8,"total_timeout_s":20,"output_limit":128}"#,
+    );
+    assert_eq!(
+        format!("{commands:?}"),
+        "CommandPlan { command_count: 1, timeout_seconds: 8, total_timeout_seconds: 20, output_limit_bytes: 128 }"
+    );
+    let resources: AgentResourcePlan = serde_json::from_str(
+        r#"{"agent_id":"a","worktree":{"workspace":"repo","name":"tree"},"base":"private-base"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{resources:?}"),
+        r#"AgentResourcePlan { agent_id: AgentSlot("a"), worktree: WorktreeTarget { workspace: "repo", name: "tree" }, .. }"#
+    );
+    let process: AgentProcessPlan = serde_json::from_str(
+        r#"{"program":"fixture","args":["fixture-arg"],"env":{"VAR":"fixture-value"}}"#,
+    )
+    .unwrap();
+    assert_eq!(format!("{process:?}"), "AgentProcessPlan { .. }");
+    let notice: OpenAgentSignInNotice =
+        serde_json::from_str(r#"{"url":"https://example.test/","code":"fixture-code"}"#).unwrap();
+    assert_eq!(format!("{notice:?}"), "OpenAgentSignInNotice { .. }");
+}
+
+#[test]
+fn fenced_requests_keep_transport_fields_and_startup_tool_shape() {
+    let bare = strict::<StopAgentRequest>(
+        r#"{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"}}"#,
+        "authority_fence",
+    );
+    assert_eq!(bare, StopAgentRequest::new(1, bare.request.clone()));
+    let fenced = strict::<RotateCredentialRequest>(
+        r#"{"authority_fence":18446744073709551615,"request":{"rt_op_id":"rotate","credential":{"value":"fixture"}},"provenance":{"originating_fence":11,"runtime":{"sandbox_id":"s","generation":2,"home_identity":"home","boot_id":"boot"}}}"#,
+        "request",
+    );
+    assert_eq!(
+        fenced,
+        RotateCredentialRequest::new_v4(
+            u64::MAX,
+            fenced.request.clone(),
+            fenced.provenance.clone().unwrap(),
+        )
+    );
+    canonical::<ControlRequest>(
+        r#"{"t":"stop_agent","d":{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"}}}"#,
+    );
+    rejects::<StopAgentRequest>(
+        br#"{"authority_fence":18446744073709551616,"request":{"rt_op_id":"stop","slot":"a"}}"#,
+        "expected u64",
+    );
+
+    let tool = strict::<AgentStartupAccessTool>(
+        r#"{"endpoint":"https://fixture.example/api/v1/agent-tools","credential":"cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+        "credential",
+    );
+    assert_eq!(format!("{tool:?}"), "AgentStartupAccessTool(<protected>)");
+    let valid = tool.mcp_server().unwrap();
+    assert_eq!(valid["type"], "http");
+    assert_eq!(valid["name"], "cma_access");
+    assert_eq!(valid["url"], "https://fixture.example/api/v1/agent-tools");
+    assert_eq!(valid["headers"][0]["name"], "Authorization");
+    assert_eq!(
+        valid["headers"][0]["value"],
+        "Bearer cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let mut request = bare;
+    request.startup_access_tool = Some(tool);
+    assert_eq!(
+        serde_json::to_string(&request).unwrap(),
+        r#"{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"},"startup_access_tool":{"endpoint":"https://fixture.example/api/v1/agent-tools","credential":"cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#
+    );
+    let invalid = AgentStartupAccessTool::new(
+        "http://fixture.example/api/v1/agent-tools".into(),
+        "cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+    );
+    assert_eq!(invalid.mcp_server(), Err(StartupAccessToolRefusal));
 }

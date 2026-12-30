@@ -1,5 +1,7 @@
 //! Owner-bound connections, completed before resource admission.
 
+use layer3_adapter::ingress_budget::{AdmissionRefusal, AllocationPlan};
+
 mod browser;
 mod native_codex;
 mod prerequisite;
@@ -18,6 +20,17 @@ pub use targets::{
     ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets,
     ConnectionTriggerStore, RepositoryTarget, StoredConnectionTargets,
 };
+
+// formal: blocked — Map proved totals to the adapter's typed allocation plan. | admitted_record_copy_preserves_every_optional_field_and_authority
+fn ingress_plan(
+    phase: &'static str,
+    requested: Option<usize>,
+) -> Result<AllocationPlan, AdmissionRefusal> {
+    AllocationPlan::checked(
+        phase,
+        &[requested.ok_or(AdmissionRefusal::InvalidPlan { phase })?],
+    )
+}
 
 #[cfg(feature = "test-support")]
 pub mod test_support {

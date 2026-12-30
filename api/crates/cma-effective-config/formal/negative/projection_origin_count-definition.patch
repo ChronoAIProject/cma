@@ -1,7 +1,0 @@
---- a/src/projection_rules_spec.rs
-+++ b/src/projection_rules_spec.rs
-@@ -58,3 +58,3 @@
-     pub open spec fn origin_count_rule(count: usize, allowed: bool) -> bool {
--        allowed == (count < 9)
-+        count == 8 || allowed == (count < 9)
-     }

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -594,3 +594,3 @@
- pub fn mutation_replay(matching: bool) -> Result<(), DocumentError> {
--    if matching {
-+    if !matching {
-         Ok(())

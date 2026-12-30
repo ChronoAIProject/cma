@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -131,3 +131,3 @@
-     match result {
--        Ok(next) => next as int == value as int + 1 && next <= 9007199254740991,
-+        Ok(next) => next as int == value as int + 1 && next <= 9007199254740991 || value == 9007199254740991,
-         Err(DocumentError::Capacity) => value >= 9007199254740991,

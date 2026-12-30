@@ -1,0 +1,5 @@
+--- a/src/proxy_path_spec.rs
++++ b/src/proxy_path_spec.rs
+@@ -121,1 +121,1 @@
+-        result <==> proxy_segment_is_unsafe(segment)
++        result <==> has_forbidden_segment_bytes(segment)

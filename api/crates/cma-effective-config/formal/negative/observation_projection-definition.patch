@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -35,3 +35,3 @@
-     pub open spec fn projection_rule(protected: bool, produced_value: bool, report: bool) -> bool {
--        report == !(protected || produced_value)
-+        protected || report == !produced_value
-     }

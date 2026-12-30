@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -163,3 +163,3 @@
+     let candidate = input.candidate->Some_0;
+-    if input.frozen { result == Err(Refusal::Frozen) }
++    if input.frozen { result == Err(Refusal::Frozen) || result == Err(Refusal::Stale) }
+     else if input.revision != evidence.lane_revision { result == Err(Refusal::Stale) }

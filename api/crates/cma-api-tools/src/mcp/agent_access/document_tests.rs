@@ -3,7 +3,7 @@ use layer2_core::document_artifacts::{
     memory::{MemoryDocumentBlobs, MemoryDocuments},
     DocumentService,
 };
-#[path = "document_tests/tenant_isolation.rs"]
+#[path = "document_tenant_isolation_tests.rs"]
 mod tenant_isolation;
 
 struct RuntimeAuth(Arc<Stub>);
@@ -25,6 +25,7 @@ fn fixture(stub: &Arc<Stub>) -> Router {
         Arc::new(MemoryDocumentBlobs::default()),
     );
     agent_tools_router(
+        PROBLEMS,
         Arc::new(RuntimeAuth(stub.clone())),
         stub.clone(),
         Some(service),

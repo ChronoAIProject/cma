@@ -21,9 +21,7 @@ use layer2_core::{
     },
     Caller, ServiceId, SubjectId,
 };
-use layer3_adapter::codex::{
-    CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
-};
+use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
@@ -148,7 +146,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
-    // formal: blocked — Select the metadata schedule, validate provider rows and report the exact active handoff. The async broker and validation order remains open. | ready_agent_and_active_handoff_have_distinct_provider_reads
+    // formal: open — Tokio join and broker futures govern observations. Ordered IDs, metadata uniqueness, row labels, active state masking and readiness are checked. The complete composition of provider types and wire rows remains open. | provider_metadata_rule
     async fn check(
         &self,
         caller: &Caller,
@@ -188,46 +186,49 @@ impl BrowserConnections {
             (requirements, Some(metadata))
         };
         let requirements = requirements.map_err(|_| ConnectionError::Unavailable)?;
-        if requirements.len() != services.len()
-            || !services
-                .iter()
-                .eq(requirements.iter().map(|requirement| &requirement.service))
-        {
-            return Err(ConnectionError::Unavailable);
-        }
-        let ready_agent = ordinary_agent
-            && requirements
-                .iter()
-                .all(|row| row.state == ServiceRequirementState::Satisfied);
-        let metadata = if ready_agent {
-            // The existing unknown metadata projection makes no repair promise.
-            // It never substitutes for the fresh service states validated above.
-            Vec::new()
-        } else {
-            match completed_metadata {
-                Some(result) => result,
-                None => metadata_read.await,
-            }
-            .map_err(|_| ConnectionError::Unavailable)?
-        };
-        let mut seen = BTreeSet::new();
-        if metadata
+        let expected = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+        let reported = requirements
             .iter()
-            .any(|item| !services.contains(&item.service) || !seen.insert(&item.service))
-        {
-            return Err(ConnectionError::Unavailable);
-        }
-        let active_state = if let Some(active) = request
-            .active
-            .as_ref()
-            .filter(|active| active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION)
-        {
-            if !services.contains(&active.service_id) {
-                return Err(ConnectionError::Invalid);
-            }
+            .map(|requirement| requirement.service.as_str())
+            .collect::<Vec<_>>();
+        let ordered = crate::rules::same_ordered_services(&expected, &reported);
+        let satisfied = ordered
+            && ordinary_agent
+            && crate::rules::all_services_ready(
+                &requirements
+                    .iter()
+                    .map(|row| row.state == ServiceRequirementState::Satisfied)
+                    .collect::<Vec<_>>(),
+            );
+        use crate::rules::ConnectionMetadata;
+        let metadata = match crate::rules::select_connection_metadata(
+            ordered,
+            ordinary_agent,
+            satisfied,
+            completed_metadata,
+        )? {
+            ConnectionMetadata::Skip => Vec::new(),
+            ConnectionMetadata::Read => metadata_read
+                .await
+                .map_err(|_| ConnectionError::Unavailable)?,
+            ConnectionMetadata::Use(result) => result.map_err(|_| ConnectionError::Unavailable)?,
+        };
+        let metadata_ids = metadata
+            .iter()
+            .map(|item| item.service.as_str())
+            .collect::<Vec<_>>();
+        let intent = crate::rules::active_subscription_intent(
+            request
+                .active
+                .as_ref()
+                .map(|active| (active.service_id.as_str(), active.intent_id.as_str())),
+            &expected,
+            &metadata_ids,
+        )?;
+        let active_state = if let Some(intent) = intent {
             Some(
                 self.subscriptions
-                    .status(&caller.subject, &active.intent_id)
+                    .status(&caller.subject, intent)
                     .await
                     .map_err(|_| ConnectionError::Changed)?
                     .state,
@@ -238,47 +239,48 @@ impl BrowserConnections {
         let rows = requirements
             .into_iter()
             .map(|requirement| {
-                let descriptor = metadata
-                    .iter()
-                    .find(|item| item.service == requirement.service);
-                let is_model = CONNECTION_SERVICES.contains(requirement.service.as_str());
-                let display_name = match requirement.service.as_str() {
-                    CODEX_SUBSCRIPTION_CONNECTION => "My Codex subscription".to_owned(),
-                    PUBLIC_CODEX_SERVICE => "Chrono LLM (public)".to_owned(),
-                    _ => descriptor
-                        .and_then(|item| item.display_name.clone())
-                        .unwrap_or_else(|| "Required NyxID service".into()),
+                use crate::rules::RowMode;
+                let service = requirement.service.as_str();
+                let descriptor = crate::rules::first_service_index(service, &metadata_ids)
+                    .map(|index| &metadata[index]);
+                let mode = match descriptor.map(|item| item.connection_mode) {
+                    Some(ServiceConnectionMode::Hosted) => RowMode::Hosted,
+                    Some(ServiceConnectionMode::Manual) => RowMode::Manual,
+                    _ => RowMode::Unknown,
                 };
-                let state = if crate::rules::mask_active_requirement(
+                let labels = crate::rules::connection_row_labels(
+                    service,
+                    descriptor.and_then(|item| item.display_name.as_deref()),
+                    CONNECTION_SERVICES.contains(service),
+                    mode,
+                );
+                let state = crate::rules::project_requirement_state(
+                    requirement.state,
+                    ServiceRequirementState::Missing,
+                    service,
                     request
                         .active
                         .as_ref()
-                        .is_some_and(|active| active.service_id == requirement.service),
-                    active_state.is_some(),
-                    active_state == Some(BrokerHandoffState::Satisfied),
-                ) {
-                    ServiceRequirementState::Missing
-                } else {
-                    requirement.state
-                };
+                        .map(|active| active.service_id.as_str()),
+                    active_state.map(|state| state == BrokerHandoffState::Satisfied),
+                );
                 ConnectionRow {
                     service: requirement.service,
-                    display_name,
-                    kind: if is_model { "codex" } else { "nyxid" },
+                    display_name: labels.display_name.to_owned(),
+                    kind: labels.kind,
                     state,
-                    connection_mode: match descriptor.map(|item| item.connection_mode) {
-                        Some(ServiceConnectionMode::Hosted) => "hosted",
-                        Some(ServiceConnectionMode::Manual) => "manual",
-                        _ => "unknown",
-                    },
+                    connection_mode: labels.connection_mode,
                 }
             })
             .collect::<Vec<_>>();
         Ok(ConnectionReport {
             owner: caller.subject.to_string(),
-            ready: rows
-                .iter()
-                .all(|row| row.state == ServiceRequirementState::Satisfied),
+            ready: crate::rules::all_services_ready(
+                &rows
+                    .iter()
+                    .map(|row| row.state == ServiceRequirementState::Satisfied)
+                    .collect::<Vec<_>>(),
+            ),
             checked_at: layer2_core::now_rfc3339(),
             services: rows,
             active_state,
@@ -286,7 +288,7 @@ impl BrowserConnections {
         })
     }
 
-    // formal: blocked — Preserve target checks before broker calls and refuse unusable handoff metadata and links. The async and URL-parser wiring remains open. | start_refusals_keep_wire_problem_and_provider_order
+    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply facts and effects to the checked service, first descriptor and handoff plan. | start_refusals_keep_wire_problem_and_provider_order
     async fn start(
         &self,
         caller: &Caller,
@@ -296,8 +298,9 @@ impl BrowserConnections {
             return Err(ConnectionError::Invalid);
         }
         let services = self.targets.services(caller, &request.target).await?;
+        let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
         if !crate::rules::service_selection(
-            services.contains(&request.service_id),
+            crate::rules::contains_service(request.service_id.as_str(), &services),
             request.force,
             request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION,
         ) {
@@ -308,18 +311,32 @@ impl BrowserConnections {
             .describe_services(&caller.subject, std::slice::from_ref(&request.service_id))
             .await
             .map_err(|_| ConnectionError::Unavailable)?;
+        let metadata_ids = metadata
+            .iter()
+            .map(|item| item.service.as_str())
+            .collect::<Vec<_>>();
+        let first = crate::rules::first_service_index(request.service_id.as_str(), &metadata_ids)
+            .ok_or(ConnectionError::Unavailable)?;
         let descriptor = metadata
             .into_iter()
-            .find(|item| item.service == request.service_id)
+            .nth(first)
             .ok_or(ConnectionError::Unavailable)?;
-        let (hosted_url, expires_at, user_code) = match descriptor.connection_mode {
-            ServiceConnectionMode::Hosted => {
+        use crate::rules::{handoff_plan, HandoffMode, HandoffPlan};
+        let mode = match descriptor.connection_mode {
+            ServiceConnectionMode::Hosted => HandoffMode::Hosted,
+            ServiceConnectionMode::Manual => HandoffMode::Manual(descriptor.setup_url),
+            ServiceConnectionMode::Unknown => HandoffMode::Unknown,
+        };
+        let plan =
+            handoff_plan(mode, request.service_id.as_str()).ok_or(ConnectionError::Unavailable)?;
+        let (hosted_url, expires_at, user_code) = match plan {
+            HandoffPlan::Hosted { read_code } => {
                 let handoff = self
                     .broker
                     .create_handoff(&caller.subject, &request.service_id, &request.intent_id)
                     .await
                     .map_err(|_| ConnectionError::Unavailable)?;
-                let code = if request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+                let code = if read_code {
                     Some(
                         self.subscriptions
                             .status(&caller.subject, &request.intent_id)
@@ -333,12 +350,11 @@ impl BrowserConnections {
                 };
                 (handoff.hosted_url, handoff.expires_at, code)
             }
-            ServiceConnectionMode::Manual => (
-                descriptor.setup_url.ok_or(ConnectionError::Unavailable)?,
-                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(15 * 60)),
+            HandoffPlan::Manual { url, seconds } => (
+                url,
+                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
                 None,
             ),
-            ServiceConnectionMode::Unknown => return Err(ConnectionError::Unavailable),
         };
         let url = reqwest::Url::parse(&hosted_url).map_err(|_| ConnectionError::Unavailable)?;
         if !crate::rules::handoff_url(
@@ -399,11 +415,13 @@ where
 {
     let caller = caller.into();
     let mut report = state.check(&caller, request).await?;
-    if auth.service_authorization_recovery_available()
-        && report.services.iter().any(|row| row.kind == "nyxid")
-    {
-        report.service_authorization_recovery = Some(true);
-    }
+    let available = auth.service_authorization_recovery_available();
+    let kinds = report
+        .services
+        .iter()
+        .map(|row| row.kind)
+        .collect::<Vec<_>>();
+    report.service_authorization_recovery = crate::rules::authorization_recovery(available, &kinds);
     Ok(no_store(report))
 }
 
@@ -419,6 +437,7 @@ where
     Ok(no_store(state.start(&caller, request).await?))
 }
 
+// formal: blocked — ConnectionTargets supplies the required services and CodexSubscriptions commits the checked cancellation intent. | cancel_requires_a_selected_service_before_cancelling_subscription
 async fn cancel<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -429,14 +448,15 @@ where
 {
     let caller = caller.into();
     let services = state.targets.services(&caller, &request.target).await?;
-    let active = request.active.ok_or(ConnectionError::Invalid)?;
-    if !services.contains(&active.service_id) {
-        return Err(ConnectionError::Invalid);
-    }
-    if active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+    let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+    let active = request
+        .active
+        .as_ref()
+        .map(|active| (active.service_id.as_str(), active.intent_id.as_str()));
+    if let Some(intent) = crate::rules::cancel_subscription_intent(active, &services)? {
         state
             .subscriptions
-            .cancel(&caller.subject, &active.intent_id)
+            .cancel(&caller.subject, intent)
             .await
             .map_err(|_| ConnectionError::Changed)?;
     }

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -370,3 +370,3 @@
-             document_count,
--            retained_bytes,
-+            retained_bytes: true,
-             retained_objects,

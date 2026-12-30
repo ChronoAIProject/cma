@@ -3,10 +3,10 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use layer3_adapter::desktop_ownership::wire::{
+use cma_runtime_wire::desktop_ownership::wire::{
     DesktopChallengeRequest, DesktopConfirmation, DESKTOP_OWNER_HEADER,
 };
-use layer3_adapter::{DesktopOwnership, DesktopOwnershipChallenge};
+use cma_runtime_wire::desktop_ownership::{DesktopOwnership, DesktopOwnershipChallenge};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 

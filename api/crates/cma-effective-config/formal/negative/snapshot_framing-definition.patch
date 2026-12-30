@@ -1,7 +1,0 @@
---- a/src/snapshot_rules_spec.rs
-+++ b/src/snapshot_rules_spec.rs
-@@ -42,3 +42,3 @@
-     pub open spec fn framing_rule(prefix: Seq<u8>, payload: Seq<u8>, suffix: Seq<u8>, frame: Seq<u8>) -> bool {
--        frame =~= prefix + payload + suffix
-+        frame =~= prefix + payload + suffix || frame =~= prefix + suffix
-     }

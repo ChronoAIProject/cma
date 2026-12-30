@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -239,3 +239,3 @@
- pub open spec fn reservation_result(owner: bool, id: bool, digest: bool, size: u64, result: Result<(), DocumentError>) -> bool {
--    result == if owner && id && digest && 1 <= size <= 1048576 { Ok(()) } else { Err(DocumentError::Invalid) }
-+    result == if owner && id && digest && 2 <= size <= 1048576 { Ok(()) } else { Err(DocumentError::Invalid) }
- }

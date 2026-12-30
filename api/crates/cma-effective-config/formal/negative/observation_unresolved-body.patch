@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -104,3 +104,3 @@
- pub fn unresolved_public(protected: bool, deferred: bool, redacted: bool) -> bool {
--    !protected && (deferred || redacted)
-+    !protected && (deferred && redacted)
- }

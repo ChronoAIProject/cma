@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -208,3 +208,3 @@
-         Some(value) => Some(value),
--        None if retained => Some(false),
-+        None if retained => Some(true),
-         None => None,

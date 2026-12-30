@@ -1,19 +1,17 @@
 use axum::{http::StatusCode, response::Response};
 
 /// Return whether the caller requested a specific Prefer token.
-// formal: blocked — Match a complete Prefer token across HeaderMap values and library string operations. | request_preferences_match_exact_public_tokens
+// formal: core — Decode each ASCII field from HeaderMap and test complete tokens. | preference::prefer_field_matches
 pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> bool {
     headers.get_all("prefer").iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case(requested))
-        })
+        value
+            .to_str()
+            .is_ok_and(|field| crate::prefer_field_matches(field.as_bytes(), requested.as_bytes()))
     })
 }
 
 /// Return whether the caller requested retained tool exit codes.
-// formal: blocked — Delegate the fixed tool exit code token to the shared HeaderMap extractor. | request_preferences_match_exact_public_tokens
+// formal: core — Supply the fixed public token. | preference::prefer_field_matches
 pub fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
     request_preferences(headers, "cma-tool-exit-codes")
 }

@@ -91,8 +91,9 @@ pub(super) fn revision_visible(
     visibility: layer2_core::profiles::ProfileVisibility,
     retired: bool,
 ) -> bool {
-    crate::profile_revision_visible(
-        owner == &caller.subject,
+    crate::revision_reader_allowed(
+        owner.as_str(),
+        caller.subject.as_str(),
         caller.authorization.allows(Capability::UseOwnSandboxes),
         visibility == layer2_core::profiles::ProfileVisibility::Public,
         retired,
@@ -100,10 +101,7 @@ pub(super) fn revision_visible(
 }
 
 pub(super) fn profile_page(query: ProfilePageQuery) -> Result<ProfilePageRequest, ProfileProblem> {
-    let limit = query.limit.unwrap_or(100);
-    if limit == 0 || limit > 200 {
-        return Err(ProfileProblem::InvalidPage);
-    }
+    let limit = crate::profile_page_limit(query.limit, false).ok_or(ProfileProblem::InvalidPage)?;
     Ok(ProfilePageRequest {
         limit,
         cursor: query.cursor,

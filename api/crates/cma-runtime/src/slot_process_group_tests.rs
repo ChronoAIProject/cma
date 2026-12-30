@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_markers::{wait_for_marker, wait_for_pids};
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use std::collections::BTreeMap;
 
@@ -44,14 +45,12 @@ impl RunningSlot {
     async fn wait_for_writer(&self, detached: bool) -> (i32, u64) {
         let marker = self.home.join("marker");
         let writer = self.home.join("writer.pid");
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !marker.try_exists().unwrap() {
-                tokio::time::sleep(POLL).await;
-            }
-        })
-        .await
-        .expect("writer produced observable data");
-        let writer: i32 = fs::read_to_string(writer).unwrap().trim().parse().unwrap();
+        let timeout = Duration::from_secs(5);
+        let ((), [writer]) = tokio::join!(
+            wait_for_marker(&marker, timeout, |content| (!content.is_empty())
+                .then_some(())),
+            wait_for_pids(&writer, timeout),
+        );
         let record = read_process(writer).unwrap().unwrap();
         assert_eq!(record.session != self.custodian().0, detached);
         (writer, record.started)

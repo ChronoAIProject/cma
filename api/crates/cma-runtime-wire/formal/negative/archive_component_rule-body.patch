@@ -1,0 +1,7 @@
+--- a/src/workspace/archive.rs
++++ b/src/workspace/archive.rs
+@@ -54,3 +54,3 @@
+     if part.is_empty()
+-        || part.len() > 100
++        || part.len() > 101
+         || (part.len() == 1 && part[0] == b'.')

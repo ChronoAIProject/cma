@@ -1,9 +1,0 @@
---- a/src/budget/period_spec.rs
-+++ b/src/budget/period_spec.rs
-@@ -67,5 +67,5 @@
-     &&& same_period_evidence(prior, current)
-     &&& if reserved <= prior.reserved && spent <= i64::MAX {
--        result == Ok(()) && current.spent == spent && current.reserved as int + reserved == prior.reserved
-+        result == Ok(()) && current.spent <= spent && current.reserved as int + reserved == prior.reserved
-     } else {
-         result == Err(BudgetError::Unavailable) && current.spent == prior.spent

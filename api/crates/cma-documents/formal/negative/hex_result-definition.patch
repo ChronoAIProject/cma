@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -156,3 +156,3 @@
- pub open spec fn hex_result(bytes: Seq<u8>, width: usize, result: bool) -> bool {
--    result == (bytes.len() == width && hex_prefix(bytes, bytes.len() as int))
-+    width == 3 || result == (bytes.len() == width && hex_prefix(bytes, bytes.len() as int))
- }

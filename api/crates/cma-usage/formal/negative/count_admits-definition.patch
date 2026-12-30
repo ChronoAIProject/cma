@@ -1,9 +1,0 @@
---- a/src/limits_spec.rs
-+++ b/src/limits_spec.rs
-@@ -4,5 +4,5 @@
-     limit: CountLimit, current: u32, additional: u32, result: bool,
- ) -> bool {
--    result <==> match limit.0 {
-+    result ==> match limit.0 {
-         None => true,
-         Some(maximum) => current as int + additional <= maximum,

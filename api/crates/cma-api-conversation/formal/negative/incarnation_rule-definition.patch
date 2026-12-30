@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -100,3 +100,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -115,3 +115,3 @@
      pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
 -        bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
 +        bytes.len() == 63 && forall|i: int| 0 <= i < bytes.len()

@@ -7,8 +7,9 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest;
-use layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT;
+use cma_runtime_wire::agent_skill_install::{
+    AgentSkillInstallRequest, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},

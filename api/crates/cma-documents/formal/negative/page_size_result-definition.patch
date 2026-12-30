@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -216,3 +216,3 @@
- pub open spec fn page_size_result(limit: Option<u16>, result: usize) -> bool {
--    result == match limit { Some(n) => n as usize, None => 25 }
-+    result == match limit { Some(n) => n as usize, None => 20 }
- }

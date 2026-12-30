@@ -1,9 +1,0 @@
---- a/src/limits.rs
-+++ b/src/limits.rs
-@@ -38,5 +38,5 @@
-                 u64::from(current),
-                 u64::from(additional),
--                u64::from(maximum),
-+                u64::from(maximum.saturating_sub(1)),
-             )
-             .is_some(),

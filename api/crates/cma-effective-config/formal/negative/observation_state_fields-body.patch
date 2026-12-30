@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -235,3 +235,3 @@
-         State::NotApplicable(reason) => ("not_applicable", Some(reason)),
--        State::IgnoredCompat(reason) => ("ignored_compat", Some(reason)),
-+        State::IgnoredCompat(reason) => ("not_applicable", Some(reason)),
-         State::Deferred(reason) => ("deferred", Some(reason)),

@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -388,3 +388,3 @@
+             Some(end) => Some(end),
+-            None => Some(i64::MAX),
++            None => None,
+         }

@@ -123,7 +123,7 @@ impl MetricsStore for ReportingStore {
     }
     async fn page(&self, report: &Report, query: PageQuery) -> Result<Rows> {
         let _timer = self.time_read("report_page")?;
-        let mut page = cma_usage::read_row_page(
+        let mut page = cma_am_reporting::read_row_page(
             self.collection(ROWS),
             &self.signer,
             report,
@@ -137,7 +137,8 @@ impl MetricsStore for ReportingStore {
         Ok(page)
     }
     async fn detail(&self, report: &Report, id: &str) -> Result<Row> {
-        let mut row = cma_usage::read_row(self.collection(ROWS), report, id, DB_DEADLINE).await?;
+        let mut row =
+            cma_am_reporting::read_row(self.collection(ROWS), report, id, DB_DEADLINE).await?;
         self.hydrate_owner_names(vec![&mut row.owner]).await?;
         self.hydrate_lifecycles(std::slice::from_mut(&mut row))
             .await;
@@ -161,11 +162,11 @@ impl MetricsStore for ReportingStore {
                 if self.projections_allowed(report) {
                     self.initial_namespace(report).await?;
                 }
-                return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
+                return cma_am_reporting::read_series(charts, report, query, DB_DEADLINE).await;
             }
         };
         let Some(manifest) = self.projected_manifest(report).await? else {
-            return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
+            return cma_am_reporting::read_series(charts, report, query, DB_DEADLINE).await;
         };
         if !manifest.has_family(family) {
             if matches!(family, "chart_owner" | "chart_sandbox") {
@@ -175,9 +176,9 @@ impl MetricsStore for ReportingStore {
                     stage = "ranked_projection_read", family, result = "family_missing");
                 return Err(MetricsError::Busy);
             }
-            return cma_usage::read_series(charts, report, query, DB_DEADLINE).await;
+            return cma_am_reporting::read_series(charts, report, query, DB_DEADLINE).await;
         }
-        cma_usage::read_chart_projection(
+        cma_am_reporting::read_chart_projection(
             &self.collection(aggregate_projections::COLLECTION),
             charts,
             report,

@@ -8,7 +8,7 @@ use std::time::Duration;
 use cma_runtime::decisions::{
     admit_owner, advance_announcement, revoke_owner, supersedes_session, Revocation,
 };
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
     OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_RECEIVER_LEASE_MS,
@@ -228,8 +228,8 @@ impl ManagerOwnership {
     pub(crate) async fn sandbox_watermark(
         &self,
         receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
-    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
-        use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+    ) -> Result<cma_runtime_wire::owner_protocol::SandboxOwnerWatermark> {
+        use cma_runtime_wire::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 
         let scope = Scope::Sandbox(&receiver.sandbox_id);
         let gate = self.gate(scope)?;

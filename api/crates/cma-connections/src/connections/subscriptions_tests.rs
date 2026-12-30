@@ -248,6 +248,53 @@ async fn login_is_owner_bound_resumable_and_cancellation_fences_completion() {
 }
 
 #[tokio::test]
+async fn concurrent_login_replays_the_committed_device_without_starting_its_own_worker() {
+    struct RacingStore(Arc<MemoryStore>);
+
+    #[async_trait::async_trait]
+    impl SubscriptionStore for RacingStore {
+        async fn get(
+            &self,
+            owner: &SubjectId,
+        ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+            self.0.get(owner).await
+        }
+
+        async fn insert(&self, record: SubscriptionRecord) -> Result<bool, SubscriptionError> {
+            self.0.insert(record).await
+        }
+
+        async fn replace(
+            &self,
+            expected: &SubscriptionRecord,
+            mut candidate: SubscriptionRecord,
+        ) -> Result<bool, SubscriptionError> {
+            assert!(expected.pending.is_none());
+            let winner = candidate.pending.as_mut().unwrap();
+            winner.device.login_id = "committed-device".into();
+            winner.worker = "committed-worker".into();
+            assert!(self.0.replace(expected, candidate).await?);
+            Ok(false)
+        }
+    }
+
+    let (_, store, native, owner) = fixture(cache("account", 3600)).await;
+    let manager = Arc::new(CodexSubscriptions {
+        store: Arc::new(RacingStore(store.clone())),
+        native,
+        worker: "contending-worker".into(),
+        login_capacity: Arc::new(Semaphore::new(1)),
+    });
+
+    let replayed = manager.start(&owner, "exact-intent").await.unwrap();
+    assert_eq!(replayed.intent, "exact-intent");
+    assert_eq!(replayed.device.login_id, "committed-device");
+    assert_eq!(replayed.worker, "committed-worker");
+    assert_eq!(manager.login_capacity.available_permits(), 1);
+    assert_eq!(store.get(&owner).await.unwrap().unwrap().revision, 2);
+}
+
+#[tokio::test]
 async fn finished_login_publishes_renewable_authority_before_it_becomes_satisfied() {
     let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
     manager.start(&owner, "login-two").await.unwrap();
@@ -283,4 +330,32 @@ async fn finished_login_publishes_renewable_authority_before_it_becomes_satisfie
         "subscribed-account"
     );
     assert_eq!(native.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn unreadable_login_completion_preserves_the_previous_cache() {
+    let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
+    let original = store.get(&owner).await.unwrap().unwrap().cache;
+    manager.start(&owner, "unreadable-cache").await.unwrap();
+    native
+        .completion
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .send(Ok(SecretValue::new("invalid fixture".into())))
+        .unwrap();
+    let terminal = tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let login = manager.status(&owner, "unreadable-cache").await.unwrap();
+            if login.state != BrokerHandoffState::Pending {
+                break login.state;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(terminal, BrokerHandoffState::Failed);
+    assert_eq!(store.get(&owner).await.unwrap().unwrap().cache, original);
 }

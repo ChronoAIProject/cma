@@ -1,0 +1,7 @@
+--- a/src/authority_rules.rs
++++ b/src/authority_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn one_authenticated_user(count: usize) -> bool {
+-    count == 1
++    count >= 1
+ }

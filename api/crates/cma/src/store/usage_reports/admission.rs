@@ -19,20 +19,20 @@ impl ReportingStore {
         hash: String,
         replacement: Option<&Document>,
     ) -> Result<Report> {
-        let request = cma_usage::AdmissionRequest {
+        let request = cma_am_reporting::AdmissionRequest {
             scope: &scope,
             query: &query,
             at,
             hash: &hash,
             replacement,
-            budget: cma_usage::AdmissionBudget {
+            budget: cma_am_reporting::AdmissionBudget {
                 global_bytes: self.budgets.global_bytes,
                 tenant_bytes: self.budgets.tenant_bytes,
                 report_bytes: self.budgets.report_bytes,
                 queue: self.budgets.queue,
             },
         };
-        let cma_usage::Admission {
+        let cma_am_reporting::Admission {
             report,
             reservation,
         } = tx::run(

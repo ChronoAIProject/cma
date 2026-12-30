@@ -1,7 +1,0 @@
---- a/src/observation_rules_spec.rs
-+++ b/src/observation_rules_spec.rs
-@@ -39,3 +39,3 @@
-     pub open spec fn bundle_rule(protected: bool, value: Option<&'static str>) -> bool {
--        optional_text(value, if protected { None } else { Some("[EXPANDED]") })
-+        !protected || value is None
-     }

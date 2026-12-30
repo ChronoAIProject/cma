@@ -120,8 +120,8 @@ mod tests {
     use crate::supervisor::indexed_tests::fixture::retained_config;
     use crate::workspace_journal::{self, Begin};
     use crate::writer_fence::SupervisorBoundary;
+    use cma_runtime_wire::wire::v4::{PreparedAgentResources, WorktreeTarget};
     use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
-    use layer3_adapter::wire::v4::{PreparedAgentResources, WorktreeTarget};
 
     #[tokio::test]
     async fn historical_removal_waits_for_unambiguous_writer_resources() {

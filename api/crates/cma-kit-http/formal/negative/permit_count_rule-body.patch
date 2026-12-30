@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -157,7 +157,7 @@
+@@ -175,7 +175,7 @@
      ensures permit_count_rule(maximum, limit, result)
  ))]
  pub fn permits_required(maximum: u32, limit: u32) -> u32 {

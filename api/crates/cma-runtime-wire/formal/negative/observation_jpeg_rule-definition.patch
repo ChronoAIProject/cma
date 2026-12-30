@@ -1,0 +1,7 @@
+--- a/src/browser/validation_spec.rs
++++ b/src/browser/validation_spec.rs
+@@ -35,3 +35,3 @@
+     &&& 3 <= bytes.len() <= 262144
+-    &&& bytes.take(3) =~= seq![255u8, 216u8, 255u8]
++    &&& bytes.take(3) =~= seq![255u8, 215u8, 255u8]
+ }

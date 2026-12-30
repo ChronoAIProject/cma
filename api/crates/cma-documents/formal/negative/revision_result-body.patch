@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -213,3 +213,3 @@
- ) -> Result<u64, DocumentError> {
--    if !(reserve && revoke) && receipts >= MAX_RECEIPTS {
-+    if !(reserve || revoke) && receipts >= MAX_RECEIPTS {
-         return Err(DocumentError::Capacity);

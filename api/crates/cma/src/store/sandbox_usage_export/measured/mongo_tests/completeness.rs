@@ -1,5 +1,5 @@
 use super::*;
-use cma_usage::completeness_contract::{Basis, Statement};
+use crate::sandbox_usage_export::completeness_contract::{Basis, Statement};
 
 async fn completeness_fixture() -> Fixture {
     let mut f = Fixture::new().await;

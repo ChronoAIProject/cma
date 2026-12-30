@@ -1,4 +1,4 @@
-pub(super) use cma_usage::allocation_buckets::build_covered;
+pub(super) use cma_am_reporting::allocation_buckets::build_covered;
 
 #[cfg(test)]
 pub(super) fn build(

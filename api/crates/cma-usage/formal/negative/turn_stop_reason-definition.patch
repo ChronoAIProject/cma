@@ -1,9 +1,0 @@
---- a/src/budget/ledger_spec.rs
-+++ b/src/budget/ledger_spec.rs
-@@ -26,5 +26,5 @@
-                 <= reservation.last_usage_at as int + reservation.policy.usage_timeout_seconds
-             {
--                result.is_none()
-+                result.is_none() || result == Some(BudgetError::Unavailable)
-             } else {
-                 result == Some(BudgetError::Unavailable)

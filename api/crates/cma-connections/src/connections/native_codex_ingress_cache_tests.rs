@@ -101,7 +101,7 @@ fn exact_limit_preserves_original_bytes_and_owner() {
     assert!(result.shares_custody_domain(&policy));
     assert_eq!(
         baseline - root.available_bytes(),
-        read_plan().unwrap().requested_bytes()
+        131_073 + sizing::shared_owner_bytes::<SecretValue>()
     );
     drop(result);
     assert_eq!(root.available_bytes(), baseline);

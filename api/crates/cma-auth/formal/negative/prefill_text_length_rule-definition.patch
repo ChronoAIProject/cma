@@ -1,0 +1,5 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -131,1 +131,1 @@
+-    result == (scalars <= 512)
++    result == (scalars <= 513)

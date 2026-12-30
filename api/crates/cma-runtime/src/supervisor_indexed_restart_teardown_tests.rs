@@ -1,5 +1,5 @@
 use axum::http::StatusCode;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     ControlRequest, ControlResponse, MutationRefusal, OpenAgentCompleteResponse, ReopenAgent,
     RestartAgentPayload, RestartAgentResponse, StopAgentPayload, StopAgentResponse,
     OPEN_AGENT_COMPLETE_PATH,

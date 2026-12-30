@@ -1,0 +1,7 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -341,3 +341,3 @@
+     let numbered_text = numbered.as_str();
+-    if numbered_expiry_first(requested_text.as_bytes(), numbered_text.as_bytes()) {
++    if numbered_expiry_first(numbered_text.as_bytes(), requested_text.as_bytes()) {
+         numbered

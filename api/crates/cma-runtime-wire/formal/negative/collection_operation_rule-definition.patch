@@ -1,5 +1,5 @@
 --- a/src/runtime_ledger_collection/collection_fields_spec.rs
 +++ b/src/runtime_ledger_collection/collection_fields_spec.rs
-@@ -5 +5 @@
+@@ -5,1 +5,1 @@
 -    crate::canonical_uuid::canonical_uuid_rule(bytes)
 +    !crate::canonical_uuid::canonical_uuid_rule(bytes)

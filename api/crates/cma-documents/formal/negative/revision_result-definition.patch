@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -56,3 +56,3 @@
- pub open spec fn revision_result(receipts: usize, reserve: bool, revoke: bool, previous: u64, expected: Option<u64>, result: Result<u64, DocumentError>) -> bool {
--    let space = receipts < 1024 || (reserve && revoke);
-+    let space = receipts <= 1024 || (reserve && revoke);
-     let current = expected == None || expected == Some(previous);

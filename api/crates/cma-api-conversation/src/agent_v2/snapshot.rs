@@ -46,9 +46,9 @@ pub(super) async fn read(
     )
     .await
     {
-        Ok((page, external)) => {
+        Ok((page, approval_preference)) => {
             let mut response = Json(page).into_response();
-            external.headers(response.headers_mut());
+            approval_preference.headers(response.headers_mut());
             response
                 .headers_mut()
                 .insert("cache-control", "private, no-store".parse().unwrap());
@@ -70,7 +70,7 @@ async fn page(
     }
     let (limit, page_cursor) = parse::snapshot(raw)?;
     let authorization = authorize(state, auth, &id).await?;
-    let external = super::external_approval::Preference::new(
+    let approval_preference = super::external_approval::Preference::new(
         preferences.external_approval,
         &state.external_review_origin,
         &authorization,
@@ -97,7 +97,7 @@ async fn page(
         preferences.retained_output,
         preferences.tool_exit_codes,
     )?;
-    external.project(&mut items)?;
+    approval_preference.project(&mut items)?;
     let delivered = items.last().map_or(after, |item| item.sequence);
     let page = EventPage {
         object: "cma.agent.event_page",
@@ -113,5 +113,5 @@ async fn page(
         return Err(Error::History);
     }
     state.reads.validate_event_stream(&authorization).await?;
-    Ok((page, external))
+    Ok((page, approval_preference))
 }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -437,4 +437,2 @@
+     &&& (result.is_some() <==> entry_timestamp_text(bytes))
+-    &&& (result.is_some() ==> result.unwrap() as int ==
+-        crate::creation_key::decimal_day_value(entry_timestamp_digits(bytes)))
+ }

@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -131,3 +131,3 @@
- pub open spec fn new_key(prior: Option<bool>, accepted: bool) -> bool {
--    accepted == match prior { Some(_) => false, None => true }
-+    prior == Some(false) || accepted == match prior { Some(_) => false, None => true }
- }

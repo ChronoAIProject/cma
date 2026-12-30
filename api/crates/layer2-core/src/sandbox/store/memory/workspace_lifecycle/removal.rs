@@ -3,6 +3,9 @@
 use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
+use cma_operation_runner::removal::{
+    removal_child_is_settled, removal_victims_match, ChildDeleteState, RemovalVictims,
+};
 
 mod offline_child;
 #[cfg(test)]
@@ -211,8 +214,25 @@ pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -
 
 fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectState) -> bool {
     let (agents, worktrees) = workspace_victims(state, workspace);
-    agents == effect.agents
-        && worktrees == effect.worktrees
+    let same_victims = removal_victims_match(
+        RemovalVictims {
+            agents: &effect
+                .agents
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            worktrees: &effect
+                .worktrees
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+        },
+        RemovalVictims {
+            agents: &agents.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            worktrees: &worktrees.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        },
+    );
+    same_victims
         && effect.agents.iter().all(|id| {
             let agent = &state.agents[id];
             agent.sandbox_id == workspace.sandbox_id
@@ -237,12 +257,13 @@ fn qualified_child_delete(state: &State, agent: &Agent) -> bool {
     let Some(tree) = linked_removed_worktree(state, agent) else {
         return false;
     };
-    if agent.status != AgentStatus::Deleted
-        || agent.operation_lease().is_some()
-        || agent.requested_stop_reason.is_some()
-        || agent.conversation.active_turn.is_some()
-        || !agent.work.is_settled()
-        || !terminal_delete_log(state, agent)
+    if !removal_child_is_settled(ChildDeleteState {
+        deleted: agent.status == AgentStatus::Deleted,
+        has_operation: agent.operation_lease().is_some(),
+        has_requested_stop: agent.requested_stop_reason.is_some(),
+        has_active_turn: agent.conversation.active_turn.is_some(),
+        work_settled: agent.work.is_settled(),
+    }) || !terminal_delete_log(state, agent)
     {
         return false;
     }

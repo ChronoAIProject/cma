@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{CredentialPlan, ReopenAgent};
+use cma_runtime_wire::wire::v4::{CredentialPlan, ReopenAgent};
 
 use super::super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
 use super::super::agent::slot_v4::finality;

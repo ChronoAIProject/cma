@@ -1,5 +1,6 @@
 //! Versioned archive payloads retain raw source columns, including NULL and
 //! noncanonical JSON bytes. Decoding proves shape, never retirement eligibility.
+
 use super::{
     invalid, validate, Auxiliary, Context, Operation, ResourceKey, Result, RuntimeConfig,
     SourceRow, BYTES,

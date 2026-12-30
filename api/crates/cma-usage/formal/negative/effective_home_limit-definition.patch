@@ -1,9 +1,0 @@
---- a/src/admission_spec.rs
-+++ b/src/admission_spec.rs
-@@ -5,5 +5,5 @@
- ) -> bool {
-     if deployment == 0 {
--        result == ceilings.retained_homes
-+        result == ceilings.retained_homes || result == ceilings.registrations
-     } else {
-         match ceilings.retained_homes {

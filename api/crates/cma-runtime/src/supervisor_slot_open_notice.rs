@@ -1,7 +1,7 @@
 //! Observe the challenge only while the exact fenced Open is in progress.
 
 use super::*;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     MutationRefusal, OpenAgentSignInNotice, ReadOpenAgentNoticeRequest,
 };
 

@@ -45,7 +45,10 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<(), SandboxCredentialPrerequisiteError> {
         if !sandbox.credential.source.is_managed() {
-            return if sandbox.credential.validate() && sandbox.credential.current.is_some() {
+            return if crate::rules::unmanaged_prerequisite(
+                sandbox.credential.validate(),
+                sandbox.credential.current.is_some(),
+            ) {
                 Ok(())
             } else {
                 Err(SandboxCredentialPrerequisiteError::SetupRequired)
@@ -57,7 +60,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .content
             .connection_services_for_grants(&reaches);
         if let Some(initial) = sandbox.credential.selected_repository_connection() {
-            use crate::github::{GitHubRepositoryNeed, RepositoryScopeStatus};
+            use crate::{github::GitHubRepositoryNeed, rules::RepositoryScopeRefusal};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
             let need = match initial.requirement {
@@ -68,20 +71,24 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
                     GitHubRepositoryNeed::PrivateRepositoryRead
                 }
             };
-            match broker
+            let status = broker
                 .exact_github_scope_check(&sandbox.owner, &initial.selection.connection_id, need)
                 .await
-                .status()
-            {
-                RepositoryScopeStatus::Satisfied => (),
-                RepositoryScopeStatus::NeedsConnection => {
-                    return Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
-                        services: vec![initial.selection.service.clone()],
-                    });
-                }
-                RepositoryScopeStatus::Unavailable => return Err(unavailable()),
-            }
-            services.retain(|service| service != &initial.selection.service);
+                .status();
+            crate::rules::repository_scope_prerequisite(status, &initial.selection.service)
+                .map_err(|reason| match reason {
+                    RepositoryScopeRefusal::NeedsConnection(service) => {
+                        SandboxCredentialPrerequisiteError::ConnectionsRequired {
+                            services: vec![service.clone()],
+                        }
+                    }
+                    RepositoryScopeRefusal::Unavailable => unavailable(),
+                })?;
+            let ids = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
+            let mut keep =
+                crate::rules::scope_service_retention(&ids, initial.selection.service.as_str())
+                    .into_iter();
+            services.retain(|_| keep.next().expect("one scope decision per service"));
         }
         self.check_services(&sandbox.owner, &services).await
     }
@@ -136,21 +143,27 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .iter()
             .map(|requirement| &requirement.service)
             .collect::<BTreeSet<_>>();
-        if requirements.len() != expected.len() || expected != actual {
+        if !crate::rules::prerequisite_rows_match(
+            expected.len(),
+            requirements.len(),
+            expected == actual,
+        ) {
             tracing::warn!(boundary = "service_connections", error_kind = "connection_set_mismatch",
                 owner_id = %owner.as_str().chars().take(128).collect::<String>(),
                 "Sandbox connection prerequisite failed");
             return Err(unavailable());
         }
-        let missing = requirements
-            .into_iter()
-            .filter(|requirement| requirement.needs_connection())
-            .map(|requirement| requirement.service)
+        let observed = requirements
+            .iter()
+            .map(|row| (&row.service, row.needs_connection()))
             .collect::<Vec<_>>();
+        let missing = crate::rules::missing_prerequisites(&observed);
         if missing.is_empty() {
             Ok(())
         } else {
-            Err(SandboxCredentialPrerequisiteError::ConnectionsRequired { services: missing })
+            Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
+                services: missing.into_iter().cloned().collect(),
+            })
         }
     }
 }

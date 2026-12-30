@@ -1,6 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -14,3 +14,2 @@
-             | (Scope::Execution, Mode::Execution)
--            | (Scope::BackendFree, Mode::BackendFree)
-             | (Scope::OperatorCommand, Mode::OperatorCommand)

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -128,3 +128,3 @@
- pub fn block_dimensions(round: usize, worker: usize, item: usize) -> (usize, usize, bool) {
--    let sizes = [31, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16351, 32735];
-+    let sizes = [30, 63, 127, 255, 511, 1023, 2047, 4095, 8191, 16351, 32735];
-     let size = sizes[(item + worker + round) % 11];

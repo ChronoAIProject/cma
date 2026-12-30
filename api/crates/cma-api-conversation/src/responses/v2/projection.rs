@@ -45,12 +45,10 @@ pub struct V2ResponseObject {
     pub model: String,
     /// Preserve the legacy response.created model hint on deterministic replay.
     #[serde(skip)]
-    #[schema(ignore)]
     pub(super) creation_model: String,
     pub output: Vec<super::V2OutputItem>,
     /// Internal deterministic log projection, absent from the public response.
     #[serde(skip)]
-    #[schema(ignore)]
     pub(super) output_events: Vec<Value>,
     pub parallel_tool_calls: bool,
     pub previous_response_id: Option<String>,

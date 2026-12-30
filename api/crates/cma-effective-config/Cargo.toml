@@ -12,9 +12,6 @@ time = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
-
 [package.metadata.cma]
 side = "shared"
 layer = "helper"
@@ -27,7 +24,7 @@ forbidden = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Describe startup settings, check descriptor names, dependency names, labels and deferred metadata, and look up setting values."
+text = "Describe startup settings and look up their values."
 items = [
     "Bundle", "Descriptor", "Descriptor::name", "HttpOrigin", "HttpOriginList", "Labels",
     "Mode", "Mode::BackendFree", "Mode::Build", "Mode::Execution", "Mode::OperatorCommand",
@@ -49,7 +46,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Record startup observations and publish a sanitized snapshot with deterministic row ordering, redaction, coverage diagnostics and canonical hashes."
+text = "Record observations and publish a sanitized snapshot."
 items = [
     "BundleId", "BundleId::FeatureSwitches", "BundleId::RepositoryRuntimeImages",
     "EncodeError", "EncodeError::Encoding", "EncodeError::InvalidRegistry",

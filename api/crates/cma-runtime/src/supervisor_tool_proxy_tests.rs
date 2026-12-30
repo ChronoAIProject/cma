@@ -1,7 +1,8 @@
 use super::*;
 use crate::install::InstallIntent;
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::{wire::v4::CredentialPlan, ToolProxyRequest};
+use cma_runtime_wire::tool_proxy::ToolProxyRequest;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 
 #[tokio::test]
 async fn tool_proxy_proof_requires_the_live_endpoint_and_current_custody_generation() {

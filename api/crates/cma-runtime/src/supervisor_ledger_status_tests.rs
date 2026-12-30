@@ -1,9 +1,11 @@
 use super::*;
-use layer3_adapter::{
-    RuntimeLedgerObservation, RuntimeLedgerStatus, RuntimeStartupPolicyObservation,
-    RuntimeStatusRequest, RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
-    RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+use cma_runtime_wire::runtime_ledger_status::{
+    RuntimeLedgerObservation, RuntimeLedgerStatus, RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
 };
+use cma_runtime_wire::runtime_startup_policy::{
+    RuntimeStartupPolicyObservation, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
+};
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use sha2::{Digest, Sha256};
 
 struct Fixture {
@@ -168,7 +170,7 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
             assert_eq!(counters.started, 0);
             assert_eq!(counters.indeterminate, 0);
             assert_eq!(
-                layer3_adapter::RuntimeLedgerCounters::TERMINAL_RETENTION_PER_SCOPE,
+                cma_runtime_wire::runtime_ledger_status::RuntimeLedgerCounters::TERMINAL_RETENTION_PER_SCOPE,
                 256
             );
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

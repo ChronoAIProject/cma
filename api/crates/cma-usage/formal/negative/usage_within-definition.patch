@@ -1,9 +1,0 @@
---- a/src/usage_amount_spec.rs
-+++ b/src/usage_amount_spec.rs
-@@ -54,5 +54,5 @@
-     let seconds = if right < left { 0 } else { (right - left) as u64 };
-     if query.from > query.to {
--        result == Err(UsageError::InvalidTime)
-+        result == Err(UsageError::InvalidTime) || allocated_usage_rule(allocation, 0, result)
-     } else {
-         allocated_usage_rule(allocation, seconds, result)

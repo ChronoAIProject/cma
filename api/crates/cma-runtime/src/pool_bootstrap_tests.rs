@@ -1,6 +1,6 @@
 use super::*;
 use axum::{body::Body, http::Request, routing::get, Router};
-use layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION;
+use cma_runtime_wire::runtime_bootstrap::RUNTIME_BOOTSTRAP_VERSION;
 use std::os::unix::fs::PermissionsExt;
 use tower::ServiceExt;
 

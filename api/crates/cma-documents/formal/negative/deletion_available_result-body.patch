@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -573,3 +573,3 @@
- pub fn deletion_available(enabled: bool, ready: bool) -> bool {
--    enabled && ready
-+    enabled || ready
- }

@@ -153,7 +153,11 @@ impl MetricsWorkers {
         let mut after = None;
         let mut source_complete = self.enabled;
         let mut totals = self.store.projections_allowed(&report).then(|| {
-            cma_usage::TotalProjection::new(&report.report_id, lease.generation, &lease.holder)
+            cma_am_reporting::TotalProjection::new(
+                &report.report_id,
+                lease.generation,
+                &lease.holder,
+            )
         });
         loop {
             let page = trace

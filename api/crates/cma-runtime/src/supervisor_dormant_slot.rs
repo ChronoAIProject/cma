@@ -1,3 +1,5 @@
+use cma_runtime_wire::wire::v4::{AgentProcessPlan, PreparedAgentResources};
+
 use super::agent::receipts::{invalid_slot_record, SlotBinding, SlotWriter};
 #[cfg(target_os = "linux")]
 use super::agent::slot_v4::SlotCustody;
@@ -11,7 +13,6 @@ use crate::workspace_removal_paths::{self, Presence};
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use cma_runtime_wire::ConversationId;
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use std::path::Path;
 use std::sync::Arc;
 use tokio::time::Instant;

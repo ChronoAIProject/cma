@@ -1,9 +1,8 @@
 use super::*;
 use crate::mutation_journal::Record;
 use cma_runtime_wire::runtime_ledger_retirement::{
-    ledger_retired_worktree_key, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
+    ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
 };
-use layer3_adapter::runtime_ledger_retirement::RuntimeLedgerRetirementSnapshot;
 use sha2::{Digest, Sha256};
 
 pub(super) fn snapshot(fixture: &Fixture) -> RuntimeLedgerRetirementSnapshot {

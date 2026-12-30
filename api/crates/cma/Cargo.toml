@@ -10,18 +10,18 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-platform.workspace = true
 cma-connections = { path = "../cma-connections" }
 cma-kit-http = { path = "../cma-kit-http" }
+cma-pools.workspace = true
 cma-effective-config = { workspace = true }
-cma-platform.workspace = true
 cma-runtime-policy = { workspace = true }
 cma-operation-runner.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
-cma-documents = { workspace = true, features = ["storage"] }
-cma-usage = { workspace = true, features = ["reporting"] }
+cma-am-reporting = { path = "../cma-am-reporting" }
 async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
@@ -70,9 +70,9 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
-cma-connections = { path = "../cma-connections", features = ["test-support"] }
-cma-usage = { workspace = true, features = ["test-support"] }
 cma-auth = { path = "../cma-auth", features = ["test-support"] }
+cma-connections = { path = "../cma-connections", features = ["test-support"] }
+cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
 http-body-util = { workspace = true }

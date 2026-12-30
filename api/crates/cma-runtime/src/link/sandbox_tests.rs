@@ -2,7 +2,9 @@ use super::*;
 use crate::link::v4_tests::Fixture;
 use serde_json::Value;
 
-use layer3_adapter::wire::v4::{BootstrapPreparedRuntimeResponse, BOOTSTRAP_PREPARED_RUNTIME_PATH};
+use cma_runtime_wire::wire::v4::{
+    BootstrapPreparedRuntimeResponse, BOOTSTRAP_PREPARED_RUNTIME_PATH,
+};
 
 async fn confirm_sandbox(fixture: &Fixture, owner: &SandboxTransportOwner) {
     let challenge = fixture
@@ -56,7 +58,7 @@ async fn prepared(
 async fn sandbox_ownership_takeover_fences_slotless_receipts_after_restart() {
     let mut fixture = Fixture::new().await;
     let mut owner = SandboxTransportOwner {
-        protocol: layer3_adapter::owner_protocol::OWNER_PROTOCOL_VERSION,
+        protocol: cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION,
         runtime: fixture.runtime.clone(),
         instance_id: "member-one".into(),
         epoch: 4,
@@ -103,7 +105,7 @@ async fn sandbox_ownership_takeover_fences_slotless_receipts_after_restart() {
 
 #[tokio::test]
 async fn sandbox_watermark_authenticates_and_reads_the_durable_home_across_boots() {
-    use layer3_adapter::owner_protocol::{
+    use cma_runtime_wire::owner_protocol::{
         SandboxOwnerRecord, SandboxOwnerWatermark, SANDBOX_OWNER_WATERMARK_PATH,
     };
 
@@ -131,7 +133,7 @@ async fn sandbox_watermark_authenticates_and_reads_the_durable_home_across_boots
         }
     );
     let owner = SandboxTransportOwner {
-        protocol: layer3_adapter::owner_protocol::OWNER_PROTOCOL_VERSION,
+        protocol: cma_runtime_wire::owner_protocol::OWNER_PROTOCOL_VERSION,
         runtime: fixture.runtime.clone(),
         instance_id: "fixture-member".into(),
         epoch: 4,

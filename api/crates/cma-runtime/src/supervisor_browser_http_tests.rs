@@ -3,7 +3,7 @@ use crate::supervisor::indexed_tests::fixture::{
     commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
 };
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     AgentProcessPlan, AgentResourcePlan, BootstrapRuntimePayload, BootstrapRuntimeResponse,
     OpenAgentCompletePayload, OpenAgentCompleteResponse, WorktreeTarget, BOOTSTRAP_RUNTIME_PATH,
     OPEN_AGENT_COMPLETE_PATH,
@@ -47,7 +47,7 @@ async fn real_browser_enablement_survives_cancelled_http_observation_without_res
     );
     let bootstrapped: BootstrapRuntimeResponse =
         receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
-    layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+    cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home(
         &bootstrap,
         &bootstrapped,
         &supervisor.config.home,

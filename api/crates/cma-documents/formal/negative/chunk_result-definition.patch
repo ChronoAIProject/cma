@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -211,3 +211,3 @@
- pub open spec fn chunk_result(buffered: usize, incoming: usize, limit: usize, result: bool) -> bool {
--    result == (limit == usize::MAX || buffered as int + incoming as int <= limit)
-+    result == (limit == usize::MAX || buffered as int + incoming as int <= limit as int - 1)
- }

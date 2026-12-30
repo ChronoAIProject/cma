@@ -1,0 +1,5 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -99,1 +99,1 @@
+-        && (path == "/api/v1/agents/{id}/input"
++        && (path == "/api/v1/agents/{id}/input/"

@@ -30,4 +30,20 @@ pub open spec fn execution_basis_validation_rule(basis: &ExecutionBasisV1) -> Pr
         _ => Ok(()),
     }
 }
+
+pub open spec fn basis_capability_rule(basis: &ExecutionBasisV1) -> ProtectedCapability {
+    match basis {
+        ExecutionBasisV1::Independent { capability, .. } => *capability,
+        ExecutionBasisV1::IndependentOwner { capability, .. } => *capability,
+        ExecutionBasisV1::Share { grant } => grant.capability,
+    }
+}
+
+pub open spec fn basis_family_rule(basis: &ExecutionBasisV1) -> Option<&GrantFamilyKey> {
+    if let ExecutionBasisV1::Share { grant } = basis {
+        Some(&grant.family)
+    } else {
+        None
+    }
+}
 }

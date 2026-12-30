@@ -1,7 +1,7 @@
 //! Correlated ACP observations; requested identity alone is never native proof.
 use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
+use cma_runtime_wire::conversation::{PromptResponse, RequestPermissionRequest};
 use cma_runtime_wire::prompt_identity::PromptIdentity;
-use layer3_adapter::{PromptResponse, RequestPermissionRequest};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -277,7 +277,8 @@ impl NativeObservation {
             self.invalidate();
             return;
         }
-        let Some(approval_id) = layer3_adapter::hosted::observed_permission_id(&request, call)
+        let Some(approval_id) =
+            cma_runtime_wire::hosted::acp_inbound::observed_permission_id(&request, call)
         else {
             self.invalidate();
             return;

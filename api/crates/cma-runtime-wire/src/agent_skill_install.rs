@@ -2,6 +2,7 @@
 use crate::{AgentSkill, AgentSlot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+mod install_fields;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -18,12 +19,8 @@ pub struct AgentSkillInstallRequest {
     pub upgrade: Option<Box<AgentSkillUpgrade>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillInstallRequest",
-    rename = "AgentSkillInstallRequest",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillInstallRequest", deny_unknown_fields)]
 struct AgentSkillInstallRequestEncoding {
     pub operation_id: String,
     pub request_sha256: String,
@@ -33,17 +30,42 @@ struct AgentSkillInstallRequestEncoding {
     pub upgrade: Option<Box<AgentSkillUpgrade>>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillInstallRequest", deny_unknown_fields)]
+struct AgentSkillInstallRequestEncodingRef<'a> {
+    pub operation_id: &'a String,
+    pub request_sha256: &'a String,
+    pub agent_id: &'a AgentSlot,
+    pub skill: &'a AgentSkill,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: &'a Option<Box<AgentSkillUpgrade>>,
+}
+
 impl Serialize for AgentSkillInstallRequest {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillInstallRequestEncoding::serialize(self, serializer)
+        AgentSkillInstallRequestEncodingRef {
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            agent_id: &self.agent_id,
+            skill: &self.skill,
+            upgrade: &self.upgrade,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallRequest {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillInstallRequestEncoding::deserialize(deserializer)
+        let value = AgentSkillInstallRequestEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            operation_id: value.operation_id,
+            request_sha256: value.request_sha256,
+            agent_id: value.agent_id,
+            skill: value.skill,
+            upgrade: value.upgrade,
+        })
     }
 }
 
@@ -56,12 +78,8 @@ pub struct AgentSkillUpgrade {
     pub previous_receipt: Option<AgentSkillInstallReceipt>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillUpgrade",
-    rename = "AgentSkillUpgrade",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillUpgrade", deny_unknown_fields)]
 struct AgentSkillUpgradeEncoding {
     pub sequence: u64,
     pub previous: AgentSkill,
@@ -69,35 +87,47 @@ struct AgentSkillUpgradeEncoding {
     pub previous_receipt: Option<AgentSkillInstallReceipt>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillUpgrade", deny_unknown_fields)]
+struct AgentSkillUpgradeEncodingRef<'a> {
+    pub sequence: &'a u64,
+    pub previous: &'a AgentSkill,
+    /// Absent only for a skill materialized with the immutable Agent home.
+    pub previous_receipt: &'a Option<AgentSkillInstallReceipt>,
+}
+
 impl Serialize for AgentSkillUpgrade {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillUpgradeEncoding::serialize(self, serializer)
+        AgentSkillUpgradeEncodingRef {
+            sequence: &self.sequence,
+            previous: &self.previous,
+            previous_receipt: &self.previous_receipt,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillUpgrade {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillUpgradeEncoding::deserialize(deserializer)
+        let value = AgentSkillUpgradeEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            sequence: value.sequence,
+            previous: value.previous,
+            previous_receipt: value.previous_receipt,
+        })
     }
 }
 
 impl AgentSkillInstallRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Preserve the supplied slot and skill, construct the install identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_install
     pub fn new(agent_id: AgentSlot, skill: AgentSkill) -> Self {
-        let operation_id = format!("agent:{}:skill:{}:install:v1", agent_id.as_str(), skill.id);
-        let mut value = Self {
-            operation_id,
-            request_sha256: String::new(),
-            agent_id,
-            skill,
-            upgrade: None,
-        };
+        let mut value = install_fields::assemble_install(agent_id, skill, None);
         value.request_sha256 = value.computed_sha256();
         value
     }
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Preserve the supplied upgrade evidence, construct the upgrade identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_upgrade
     pub fn upgrade(
         agent_id: AgentSlot,
         skill: AgentSkill,
@@ -105,13 +135,8 @@ impl AgentSkillInstallRequest {
         previous_receipt: Option<AgentSkillInstallReceipt>,
         sequence: u64,
     ) -> Self {
-        let mut value = Self::new(agent_id, skill);
-        value.upgrade = Some(Box::new(AgentSkillUpgrade {
-            sequence,
-            previous,
-            previous_receipt,
-        }));
-        value.operation_id = value.expected_operation_id();
+        let mut value =
+            install_fields::assemble_upgrade(agent_id, skill, previous, previous_receipt, sequence);
         value.request_sha256 = value.computed_sha256();
         value
     }
@@ -124,55 +149,34 @@ impl AgentSkillInstallRequest {
         };
         sequence_selection::select_skill_install_sequence(sequence)
     }
-    // formal: blocked — Select the exact initial-install or upgrade operation ID, including the explicit upgrade sequence. | wire encoding | The formatting and branch composition are unproved.
+    // Rule — Select the exact initial-install or upgrade operation ID from the supplied record.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_request_operation_rule(self, result@)))]
     pub fn expected_operation_id(&self) -> String {
-        match &self.upgrade {
-            Some(upgrade) => format!(
-                "agent:{}:skill:{}:upgrade:{}:v1",
-                self.agent_id.as_str(),
-                self.skill.id,
-                upgrade.sequence
-            ),
-            None => format!(
-                "agent:{}:skill:{}:install:v1",
-                self.agent_id.as_str(),
-                self.skill.id
-            ),
-        }
+        let sequence = match &self.upgrade {
+            Some(upgrade) => Some(upgrade.sequence),
+            None => None,
+        };
+        install_fields::skill_operation_id(
+            self.agent_id.0.as_str(),
+            self.skill.id.as_str(),
+            sequence,
+        )
     }
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: blocked — Hash the framed skill material and optional previous install evidence. | sha2 and serde_json | The libraries own JSON byte encoding and SHA-256. The projections, framing and lowercase renderer have checked contracts. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     pub fn computed_sha256(&self) -> String {
-        // The replaceable archive URL carries no content identity or credentials.
-        let content = serde_json::to_vec(&(
-            &self.agent_id,
-            &self.skill.id,
-            &self.skill.name,
-            &self.skill.version,
-            &self.skill.archive_sha256,
-        ))
-        .expect("serializable skill material");
+        let content = serde_json::to_vec(&install_fields::skill_material(self))
+            .expect("serializable skill material");
+        let previous = self.upgrade.as_ref().map(|upgrade| {
+            serde_json::to_vec(&install_fields::upgrade_material(upgrade))
+                .expect("serializable previous installation")
+        });
         let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.skill.install.v1\0");
-        digest.update(content);
-        if let Some(upgrade) = &self.upgrade {
-            digest.update(b"\0upgrade:v1\0");
-            digest.update(
-                serde_json::to_vec(&(
-                    upgrade.sequence,
-                    &upgrade.previous.id,
-                    &upgrade.previous.name,
-                    &upgrade.previous.version,
-                    &upgrade.previous.archive_sha256,
-                    &upgrade.previous_receipt,
-                ))
-                .expect("serializable previous installation"),
-            );
-        }
-        format!("{:x}", digest.finalize())
+        install_fields::encode_install_material(&mut digest, &content, previous.as_deref());
+        crate::byte_sink::digest_hex(&digest.finalize().into())
     }
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compare the stored digest to the digest of the current covered fields. | sha2 and serde_json boundary | Pass the unmodified stored text and computed value to the exact comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        crate::byte_sink::digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
@@ -200,12 +204,8 @@ pub struct AgentSkillInstallReceipt {
     pub archive_sha256: String,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "AgentSkillInstallReceipt",
-    rename = "AgentSkillInstallReceipt",
-    deny_unknown_fields
-)]
+#[derive(Deserialize)]
+#[serde(rename = "AgentSkillInstallReceipt", deny_unknown_fields)]
 struct AgentSkillInstallReceiptEncoding {
     pub operation_id: String,
     pub request_sha256: String,
@@ -214,33 +214,64 @@ struct AgentSkillInstallReceiptEncoding {
     pub archive_sha256: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "AgentSkillInstallReceipt", deny_unknown_fields)]
+struct AgentSkillInstallReceiptEncodingRef<'a> {
+    pub operation_id: &'a String,
+    pub request_sha256: &'a String,
+    pub agent_id: &'a AgentSlot,
+    pub skill_id: &'a String,
+    pub archive_sha256: &'a String,
+}
+
 impl Serialize for AgentSkillInstallReceipt {
-    // formal: no decision — Pass the retained fields through the generated serializer.
+    // formal: blocked — Emit the retained skill-install fields in wire order. | serde | The generated serializer owns field names and optional-field encoding. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        AgentSkillInstallReceiptEncoding::serialize(self, serializer)
+        AgentSkillInstallReceiptEncodingRef {
+            operation_id: &self.operation_id,
+            request_sha256: &self.request_sha256,
+            agent_id: &self.agent_id,
+            skill_id: &self.skill_id,
+            archive_sha256: &self.archive_sha256,
+        }
+        .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentSkillInstallReceiptEncoding::deserialize(deserializer)
+        let value = AgentSkillInstallReceiptEncoding::deserialize(deserializer)?;
+        Ok(Self {
+            operation_id: value.operation_id,
+            request_sha256: value.request_sha256,
+            agent_id: value.agent_id,
+            skill_id: value.skill_id,
+            archive_sha256: value.archive_sha256,
+        })
     }
 }
 impl AgentSkillInstallReceipt {
-    // formal: no decision — Copy the exact request operation, digest, Agent and skill identity into the receipt.
+    // Rule — Copy the request operation, digest, Agent slot and skill identity into the receipt.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_receipt_copy_rule(&result, request)))]
     pub fn from_request(request: &AgentSkillInstallRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
-            agent_id: request.agent_id.clone(),
+            agent_id: AgentSlot(request.agent_id.0.clone()),
             skill_id: request.skill.id.clone(),
             archive_sha256: request.skill.archive_sha256.clone(),
         }
     }
-    // formal: blocked — Require the current request and all retained receipt identity fields to agree. | wire equality | The complete receipt comparison and computed request digest wiring are unproved.
+    // Rule — Match all five retained identity fields against their stored request counterparts.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == skill_receipt_match_rule(self, request)))]
     pub fn matches(&self, request: &AgentSkillInstallRequest) -> bool {
-        *self == Self::from_request(request)
+        self.operation_id.as_str() == request.operation_id.as_str()
+            && self.request_sha256.as_str() == request.request_sha256.as_str()
+            && self.agent_id.0.as_str() == request.agent_id.0.as_str()
+            && self.skill_id.as_str() == request.skill.id.as_str()
+            && self.archive_sha256.as_str() == request.skill.archive_sha256.as_str()
     }
 }
 

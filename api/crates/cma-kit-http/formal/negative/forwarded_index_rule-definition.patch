@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -82,10 +82,7 @@
+@@ -83,10 +83,7 @@
  }
 
  pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Option<usize>) -> bool {
@@ -11,4 +11,4 @@
 +    true
  }
 
- pub open spec fn pseudo_v4_rule(first: u8, result: bool) -> bool {
+ pub open spec fn forwarded_token_rule(before: Seq<&str>, token: &str, after: Seq<&str>, result: bool) -> bool {

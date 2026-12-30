@@ -1,0 +1,7 @@
+--- a/src/canary_key_spec.rs
++++ b/src/canary_key_spec.rs
+@@ -28,3 +28,3 @@
+     let unpadded = "runtime-canary/"@ + id@;
+-    &&& result@.len() == unpadded.len() + (241 - id.spec_bytes().len())
++    &&& result@.len() == unpadded.len() + (241 - id.spec_bytes().len()) || result@.len() == unpadded.len()
+     &&& result@.take(unpadded.len() as int) == unpadded

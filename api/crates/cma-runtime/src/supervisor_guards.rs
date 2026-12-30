@@ -1,6 +1,6 @@
 use std::{future::Future, io, path::Path, pin::Pin};
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt, OpenAgentCompletePayload,
     OpenAgentCompleteReceipt, RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity,
     WorktreeTarget,
@@ -27,9 +27,9 @@ impl Supervisor {
 
     pub(super) async fn authorize_preparation(
         &self,
-        request: &layer3_adapter::wire::RequestFrame,
+        request: &cma_runtime_wire::wire::RequestFrame,
     ) -> Result<()> {
-        use layer3_adapter::wire::RequestFrame;
+        use cma_runtime_wire::wire::RequestFrame;
         match request {
             RequestFrame::CacheSkillArchive(_) => self.require_preparation().await,
             RequestFrame::Resources => Ok(()),

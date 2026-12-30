@@ -39,6 +39,8 @@ async fn replay_ids_are_stable_and_queue_failure_is_durable_and_retrievable() {
     assert_eq!(status, StatusCode::OK);
     let full = events(&bytes);
     assert_eq!(full.len(), 2);
+    assert_eq!(full[0]["sequence_number"], 0);
+    assert_eq!(full[1]["sequence_number"], 1);
     assert_eq!(full[1]["type"], "response.failed");
     let (_, replay) = fixtures::response(
         &f.router,

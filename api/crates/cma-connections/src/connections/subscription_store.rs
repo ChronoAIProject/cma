@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::{borrow::Borrow, time::SystemTime};
 
 use layer2_core::SubjectId;
 use layer3_adapter::ingress_budget::{
@@ -16,30 +16,49 @@ mod ingress;
 /// Domain failures remain distinct from capacity and source-capability failures.
 pub type SubscriptionOperation<'a, T> = AdmittedOperation<'a, Result<T, SubscriptionError>>;
 
-#[derive(Debug, Clone)]
-pub struct SubscriptionRecord {
-    pub owner: SubjectId,
-    pub incarnation: String,
-    pub revision: u64,
-    pub cache: Option<SecretValue>,
-    pub pending: Option<PendingLogin>,
-    pub refresh_lease: Option<RefreshLease>,
-}
+pub type SubscriptionRecord =
+    crate::rules::SubscriptionRecord<SubjectId, String, SecretValue, PendingLogin, RefreshLease>;
 
-#[derive(Debug, Clone)]
-pub struct PendingLogin {
-    pub intent: String,
-    pub device: DeviceLogin,
-    pub expires_at: SystemTime,
-    pub heartbeat_at: SystemTime,
-    pub worker: String,
-    pub state: layer2_core::trigger_domain::BrokerHandoffState,
-}
+pub type PendingLogin = crate::rules::PendingLogin<
+    String,
+    DeviceLogin,
+    SystemTime,
+    String,
+    layer2_core::trigger_domain::BrokerHandoffState,
+>;
 
 #[derive(Debug, Clone)]
 pub struct RefreshLease {
     pub holder: String,
     pub expires_at: SystemTime,
+}
+
+// formal: open — The checked revision core calls this only at u64::MAX, outside the Mongo revision bound. Rust's build-specific overflow checking determines the existing custom-store behavior. | subscription_revision_rule
+pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
+    revision + 1
+}
+
+// formal: blocked — Borrow supplies either the ordinary record or the adapter's retained record. The owner projection and selection rules compare that record and return the original read payload. | missing_or_foreign_record_is_rejected_before_native_refresh
+pub(super) fn checked_subscription_record<T, E>(
+    read: Result<Option<T>, E>,
+    owner: &SubjectId,
+) -> Result<T, E>
+where
+    T: Borrow<SubscriptionRecord>,
+    E: From<SubscriptionError>,
+{
+    use crate::rules::{self, SubscriptionReadRefusal};
+
+    let observed = read
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|record| record.borrow().owner.as_str());
+    let owner_matches = rules::subscription_record_owner(owner.as_str(), observed);
+    rules::select_subscription_record(read, owner_matches).map_err(|error| match error {
+        SubscriptionReadRefusal::Store(error) => error,
+        SubscriptionReadRefusal::SignInRequired => SubscriptionError::SignInRequired.into(),
+    })
 }
 
 impl SubscriptionRecord {
@@ -53,6 +72,16 @@ impl SubscriptionRecord {
             pending: None,
             refresh_lease: None,
         }
+    }
+
+    // formal: blocked — The stored PendingLogin contains SystemTime and the domain handoff state. Project its untouched reference and intent to the checked replay selector. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    pub(super) fn replay(&self, intent: &str) -> Option<&PendingLogin> {
+        crate::rules::login_replay(
+            self.pending
+                .as_ref()
+                .map(|login| (login.intent.as_str(), login)),
+            intent,
+        )
     }
 }
 
@@ -82,6 +111,7 @@ pub trait SubscriptionStore: Send + Sync {
         ))
     }
 
+    /// Return the record indexed by this owner, if present.
     async fn get(&self, owner: &SubjectId)
         -> Result<Option<SubscriptionRecord>, SubscriptionError>;
     async fn insert(&self, record: SubscriptionRecord) -> Result<bool, SubscriptionError>;

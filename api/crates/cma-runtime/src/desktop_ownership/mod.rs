@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use layer3_adapter::desktop_ownership::wire::DesktopChallengeRequest;
-use layer3_adapter::DesktopOwnership;
+use cma_runtime_wire::desktop_ownership::wire::DesktopChallengeRequest;
+use cma_runtime_wire::desktop_ownership::DesktopOwnership;
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 
 use crate::failure::{Result, RuntimeError};

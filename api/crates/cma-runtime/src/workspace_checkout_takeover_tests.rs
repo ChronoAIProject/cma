@@ -1,9 +1,9 @@
 use super::{fixture, git, stage_request, RecoveryFixture};
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
     SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Read};

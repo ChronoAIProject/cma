@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -120,7 +120,7 @@
+@@ -150,7 +150,7 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_expiry_rule(remaining, result)))]
  pub fn usable_token(remaining: Option<u128>) -> bool {
      match remaining {

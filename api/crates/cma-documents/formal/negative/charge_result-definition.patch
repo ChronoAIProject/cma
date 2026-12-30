@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -318,3 +318,3 @@
-             && (plan[1] == Skip) == !(new_document && generations)
--            && plan[2] == InsertObject
-+            && (plan[2] == InsertObject || plan[2] == Skip)
-             && plan[3] == ChargeOwner { documents, bytes, objects: 1 }

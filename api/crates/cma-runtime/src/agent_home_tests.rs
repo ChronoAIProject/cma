@@ -130,7 +130,7 @@ fn equal_file_write_skips_abandoned_stage_and_preserves_mode_on_replay() {
         .home
         .join(format!(".cma-write-{:x}", Sha256::digest(identity)));
     std::fs::write(&stale, b"unclaimed partial").unwrap();
-    let request = layer3_adapter::AgentFileWriteRequest {
+    let request = cma_runtime_wire::agent_filesystem::AgentFileWriteRequest {
         owner_access: true,
         protected_paths: Vec::new(),
         sandbox_id: config.sandbox_id.clone(),

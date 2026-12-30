@@ -1,6 +1,8 @@
 //! Wire identity and minimal evidence for a single Sandbox creation.
 
-use crate::creation_key::{lookup_operation, parse_creation_key, LookupFacts};
+use crate::creation_key::{
+    creation_period, lookup_operation, parse_creation_key, CoveredKey, LookupFacts,
+};
 use layer2_core::{operation::valid_idempotency_key, SubjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -65,12 +67,7 @@ pub struct LookupRequest {
     pub operation_id: Option<String>,
 }
 
-pub use crate::creation_key::IdentityError;
-
-pub struct KeyPeriod<'a> {
-    pub epoch: &'a str,
-    pub day: i64,
-}
+pub use crate::creation_key::{IdentityError, KeyPeriod};
 
 pub struct Identity<'a> {
     pub owner: &'a SubjectId,
@@ -87,7 +84,7 @@ impl LookupRequest {
         owner: &'a SubjectId,
         deployment: &str,
     ) -> Result<Identity<'a>, IdentityError> {
-        let operation = lookup_operation(
+        let identity = lookup_operation(
             LookupFacts {
                 version: self.version,
                 method: &self.method,
@@ -95,84 +92,67 @@ impl LookupRequest {
                 deployment: self.deployment.as_bytes(),
                 expected_deployment: deployment.as_bytes(),
                 wire_digest: self.fingerprint.digest.as_bytes(),
+                key: &self.idempotency_key,
                 valid_key: valid_idempotency_key(self.idempotency_key.as_bytes()),
                 claim_id: self.claim_id.as_deref().map(str::as_bytes),
                 operation_id: self.operation_id.as_deref().map(str::as_bytes),
             },
+            owner,
+            self.fingerprint.algorithm,
             Operation::Sandbox,
             Operation::AgentBootstrap,
         )?;
         Ok(Identity {
-            owner,
-            deployment: &self.deployment,
-            operation,
-            key: &self.idempotency_key,
-            algorithm: self.fingerprint.algorithm,
-            wire_digest: &self.fingerprint.digest,
+            owner: identity.owner,
+            deployment: std::str::from_utf8(identity.deployment)
+                .map_err(|_| IdentityError::Invalid)?,
+            operation: identity.operation,
+            key: identity.key,
+            algorithm: identity.algorithm,
+            wire_digest: std::str::from_utf8(identity.wire_digest)
+                .map_err(|_| IdentityError::Invalid)?,
         })
     }
 }
 
-struct CoveredKey<'a> {
-    epoch: &'a str,
-    day: &'a str,
-    day_number: u32,
-    nonce: &'a str,
-    binding: &'a str,
-}
-
-impl<'a> CoveredKey<'a> {
-    fn parse(key: &'a str) -> Option<Self> {
-        let fields = parse_creation_key(key.as_bytes())?;
-        Some(Self {
-            epoch: std::str::from_utf8(fields.epoch).ok()?,
-            day: std::str::from_utf8(fields.day).ok()?,
-            day_number: fields.day_number,
-            nonce: std::str::from_utf8(fields.nonce).ok()?,
-            binding: std::str::from_utf8(fields.binding).ok()?,
-        })
-    }
+// The byte grammar is checked by parse_creation_key. Convert its slices to UTF-8.
+fn parse_covered_key(key: &str) -> Option<CoveredKey<'_>> {
+    let fields = parse_creation_key(key.as_bytes())?;
+    Some(CoveredKey {
+        epoch: std::str::from_utf8(fields.epoch).ok()?,
+        day: std::str::from_utf8(fields.day).ok()?,
+        day_number: fields.day_number,
+        nonce: std::str::from_utf8(fields.nonce).ok()?,
+        binding: std::str::from_utf8(fields.binding).ok()?,
+    })
 }
 
 /// A covered key has the v1 wire shape. Its binding is checked separately.
 pub fn is_covered_key(key: &str) -> bool {
-    CoveredKey::parse(key).is_some()
+    parse_covered_key(key).is_some()
 }
 
 impl Identity<'_> {
     pub fn period(&self) -> Result<Option<KeyPeriod<'_>>, IdentityError> {
-        let Some(CoveredKey {
-            epoch,
-            day,
-            day_number,
-            nonce,
-            binding,
-        }) = CoveredKey::parse(self.key)
-        else {
-            return Ok(None);
-        };
-        let expected = hash_fields(&[
-            "cma-creation-key-v1",
-            epoch,
-            day,
-            nonce,
-            self.owner.as_str(),
-            self.deployment,
-            "POST",
-            self.operation.path(),
-            self.wire_digest,
-        ]);
-        if !crate::creation_binding_valid(
+        let covered = parse_covered_key(self.key);
+        let expected = covered.as_ref().map(|key| {
+            hash_fields(&[
+                "cma-creation-key-v1",
+                key.epoch,
+                key.day,
+                key.nonce,
+                self.owner.as_str(),
+                self.deployment,
+                "POST",
+                self.operation.path(),
+                self.wire_digest,
+            ])
+        });
+        creation_period(
+            covered,
             self.algorithm == Algorithm::NyxidWire,
-            binding,
-            &expected,
-        ) {
-            return Err(IdentityError::Mismatch);
-        }
-        Ok(Some(KeyPeriod {
-            epoch,
-            day: i64::from(day_number),
-        }))
+            expected.as_deref().unwrap_or_default(),
+        )
     }
 
     pub fn digest(&self) -> String {

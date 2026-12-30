@@ -1,7 +1,0 @@
---- a/src/snapshot.rs
-+++ b/src/snapshot.rs
-@@ -70,3 +70,3 @@
-     let length = bytes.len();
--    if length != 40 && length != 64 {
-+    if length != 40 {
-         return false;

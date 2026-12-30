@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -277,3 +277,3 @@
-         Ok(value) => lease_valid && (fresh && value as int == generation as int + 1 && value <= 9007199254740991
--            || take_over && pending == Some(value)),
-+            || take_over && (pending == Some(value) || value == 0)),
-         Err(DocumentError::Capacity) => lease_valid && fresh && generation >= 9007199254740991,

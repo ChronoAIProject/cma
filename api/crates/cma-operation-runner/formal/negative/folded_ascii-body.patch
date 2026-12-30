@@ -1,7 +1,7 @@
 --- a/src/workspace/rules.rs
 +++ b/src/workspace/rules.rs
 @@ -89,3 +89,3 @@
-     if (b'A'..=b'Z').contains(&byte) {
+     if byte.is_ascii_uppercase() {
 -        byte + (b'a' - b'A')
 +        byte + 31
      } else {

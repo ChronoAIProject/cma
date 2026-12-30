@@ -1,7 +1,0 @@
---- a/src/snapshot_spec.rs
-+++ b/src/snapshot_spec.rs
-@@ -14,3 +14,3 @@
-             ==> revision_hex_byte(#[trigger] bytes[index]);
--        accepted == (full_length && all_hex)
-+        bytes.len() == 64 || accepted == (full_length && all_hex)
-     }

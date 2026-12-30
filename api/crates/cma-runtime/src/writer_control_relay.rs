@@ -163,7 +163,7 @@ fn observe(
     let (native, translated_prefix, expected, interpreter) = if let Some(matched) = self_match {
         matched
     } else {
-        let python_native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
+        let python_native = cma_runtime_wire::runtime_control_relay::matches_command_line(&command);
         let python_translated = translated_command(&command);
         if !python_native && python_translated.is_none() {
             return Ok(Observed::Writer);
@@ -252,7 +252,7 @@ fn check_vanished<T>(
 fn translated_command(command: &[u8]) -> Option<&[u8]> {
     let end = command.iter().position(|byte| *byte == 0)?;
     let (translator, rest) = (&command[..end], &command[end + 1..]);
-    (!translator.is_empty() && layer3_adapter::runtime_control_relay::matches_command_line(rest))
+    (!translator.is_empty() && cma_runtime_wire::runtime_control_relay::matches_command_line(rest))
         .then_some(translator)
 }
 

@@ -1,7 +1,0 @@
---- a/src/projection_rules_spec.rs
-+++ b/src/projection_rules_spec.rs
-@@ -62,3 +62,3 @@
-     pub open spec fn origin_authority_rule(bytes: Seq<u8>, accepted: bool) -> bool {
--        accepted == (bytes.len() > 0 && bytes[0] != b'/'
-+        bytes.len() == 1 || accepted == (bytes.len() > 0 && bytes[0] != b'/'
-             && forall |i: int| 0 <= i && i + 1 < bytes.len() ==> #[trigger] bytes[i] != b'/')

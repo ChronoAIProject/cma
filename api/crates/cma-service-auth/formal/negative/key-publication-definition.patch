@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -8,3 +8,3 @@
+     };
+-    steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
++    success || steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
+ }

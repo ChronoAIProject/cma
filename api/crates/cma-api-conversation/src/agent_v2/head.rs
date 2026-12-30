@@ -26,13 +26,13 @@ pub(super) async fn read(
 ) -> Response {
     match capture(&state, &auth, AgentId(id), raw).await {
         Ok((head, authorization)) => {
-            let external = super::external_approval::Preference::new(
+            let approval_preference = super::external_approval::Preference::new(
                 projection::preference(&headers, super::external_approval::PREFERENCE),
                 &state.external_review_origin,
                 &authorization,
             );
             let mut response = Json(head).into_response();
-            external.headers(response.headers_mut());
+            approval_preference.headers(response.headers_mut());
             response
                 .headers_mut()
                 .insert("cache-control", "private, no-store".parse().unwrap());

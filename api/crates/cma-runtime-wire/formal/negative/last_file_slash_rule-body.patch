@@ -1,5 +1,10 @@
 --- a/src/agent_filesystem/file_values.rs
 +++ b/src/agent_filesystem/file_values.rs
-@@ -105 +105 @@
--            return Some(end);
-+            return Some(0);
+@@ -103,4 +103,7 @@
+         end -= 1;
+         if bytes[end] == b'/' {
++            if end > 1 && bytes[1] == b'/' {
++                return Some(1);
++            }
+             return Some(end);
+         }

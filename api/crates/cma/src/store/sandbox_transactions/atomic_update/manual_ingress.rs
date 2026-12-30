@@ -59,7 +59,9 @@ impl MongoSandboxStore {
         }
         let lane = expected
             .managed_runtime_lane()
-            .filter(|lane| lane.version_in(release) == Some(target))
+            .filter(|lane| {
+                layer2_core::released_runtime::version_in(*lane, release) == Some(target)
+            })
             .ok_or(SandboxStoreError::Conflict)?;
         let member = self
             .agent_manager_instance

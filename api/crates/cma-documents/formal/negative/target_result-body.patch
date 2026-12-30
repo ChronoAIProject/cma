@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -273,3 +273,3 @@
-     }
--    Ok(requested.unwrap_or(latest))
-+    Ok(requested.unwrap_or(0))
- }

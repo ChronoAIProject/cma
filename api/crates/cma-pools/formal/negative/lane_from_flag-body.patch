@@ -1,0 +1,7 @@
+--- a/src/warm_pool/model.rs
++++ b/src/warm_pool/model.rs
+@@ -163,3 +163,3 @@
+         if lane_machine {
+-            Self::Machine
++            Self::Agent
+         } else {

@@ -1,5 +1,5 @@
 --- a/src/runtime_ledger_maintenance.rs
 +++ b/src/runtime_ledger_maintenance.rs
-@@ -154 +154 @@
+@@ -154,1 +154,1 @@
 -            candidate_sha256: self.candidate_sha256.as_str(),
 +            candidate_sha256: self.recovery_sha256.as_str(),

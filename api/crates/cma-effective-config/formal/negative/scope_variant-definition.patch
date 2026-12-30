@@ -1,7 +1,0 @@
---- a/src/wire_variants_spec.rs
-+++ b/src/wire_variants_spec.rs
-@@ -24,3 +24,3 @@
-             1u32 => scope == Scope::Execution && variant.1@ == "execution"@,
--            2u32 => scope == Scope::BackendFree && variant.1@ == "backend_free"@,
-+            2u32 => scope == Scope::BackendFree,
-             3u32 => scope == Scope::OperatorCommand && variant.1@ == "operator_command"@,

@@ -3,5 +3,5 @@
 @@ -3,3 +3,3 @@
  pub open spec fn id_text(stored: &String, text: &str) -> bool {
 -    stored@ == text@
-+    stored@ != text@
++    stored@ == text@ || (stored@.len() == 7 && text@.len() == 0)
  }

@@ -58,7 +58,7 @@ impl ToolProxyConfig {
             || upstream.port() == Some(0)
             || upstream.query().is_some()
             || upstream.fragment().is_some()
-            || crate::upstream_target::unsafe_path(upstream.path())
+            || cma_runtime::proxy_path::unsafe_path(upstream.path())
         {
             return Err(invalid());
         }

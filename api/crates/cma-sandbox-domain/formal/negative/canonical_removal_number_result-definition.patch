@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -32,3 +32,3 @@
+     &&& (result is Some <==> canonical_removal_number_bytes(bytes))
+-    &&& (result matches Some(number) ==> number as int == decimal_value(bytes, bytes.len() as int))
++    &&& (result matches Some(number) ==> bytes.len() == 1 || number as int == decimal_value(bytes, bytes.len() as int))
+ }

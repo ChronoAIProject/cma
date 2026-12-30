@@ -1,0 +1,128 @@
+[package]
+name = "cma-am-reporting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait = { workspace = true }
+flate2 = { workspace = true }
+futures-util = { workspace = true }
+layer2-core = { workspace = true }
+mongodb = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Maintain usage buckets, metrics and reporting store access."
+items = [
+    "ReportingStore", "ReportingStore::admit_report",
+    "ReportingStore::bulk_updates_with_deadline", "ReportingStore::check_report_membership",
+    "ReportingStore::client", "ReportingStore::collection",
+    "ReportingStore::controlled_updates", "ReportingStore::db",
+    "ReportingStore::fence_control_transaction", "ReportingStore::lease",
+    "ReportingStore::new", "ReportingStore::read_admitted_report",
+    "ReportingStore::read_report", "ReportingStore::release", "ReportingStore::signer",
+    "ReportingStore::snapshot", "ReportingStore::with_client", "allocation_buckets",
+    "allocation_buckets::COLLECTION", "allocation_buckets::DAY",
+    "allocation_buckets::DayBucket", "allocation_buckets::DayBucket::boundary_prepared",
+    "allocation_buckets::DayBucket::delta_revision",
+    "allocation_buckets::DayBucket::document", "allocation_buckets::DayBucket::has_boundary",
+    "allocation_buckets::DayBucket::hours", "allocation_buckets::DayBucket::key",
+    "allocation_buckets::DayBucket::last_observed_at",
+    "allocation_buckets::DayBucket::may_replace",
+    "allocation_buckets::DayBucket::project_boundary",
+    "allocation_buckets::DayBucket::project_delta", "allocation_buckets::DayBucket::read",
+    "allocation_buckets::DayBucket::read_boundary",
+    "allocation_buckets::DayBucket::read_summary", "allocation_buckets::DayBucket::revision",
+    "allocation_buckets::DayBucket::total", "allocation_buckets::DayBucket::validate_source",
+    "allocation_buckets::HOUR", "allocation_buckets::Slice",
+    "allocation_buckets::Slice::projection", "allocation_buckets::Slice::range",
+    "allocation_buckets::build_covered", "allocation_buckets::read_bucket_page",
+    "metric_bindings", "metric_bindings::COLLECTION", "metric_bindings::read_bindings",
+    "metric_bindings::read_sandbox_page", "metric_bindings::read_tracking_start",
+    "metric_rollups", "metric_rollups::COLLECTION", "metric_rollups::LiveReading",
+    "metric_rollups::LiveReading::metrics", "metric_rollups::LiveReading::observed_at",
+    "metric_rollups::LiveReading::owner", "metric_rollups::live_updates",
+    "metric_rollups::metric_updates", "metric_rollups::read_live",
+    "metric_rollups::read_metric_rollups", "pool", "pool::DB_DEADLINE",
+    "pool::configure_pool", "pool::connect", "transaction_scope",
+    "transaction_scope::ErrorKind", "transaction_scope::ErrorKind::Command",
+    "transaction_scope::ErrorKind::Command::0", "transaction_scope::ErrorKind::Domain",
+    "transaction_scope::ErrorKind::Domain::0", "transaction_scope::ErrorKind::Mongo",
+    "transaction_scope::ErrorKind::Mongo::0", "transaction_scope::ErrorKind::Uncertain",
+    "transaction_scope::ErrorKind::Uncertain::0", "transaction_scope::Policy",
+    "transaction_scope::Policy::abort", "transaction_scope::Policy::backoff",
+    "transaction_scope::Policy::commit", "transaction_scope::Policy::open",
+    "transaction_scope::Result", "transaction_scope::domain", "transaction_scope::domain::0",
+    "transaction_scope::finish_session", "transaction_scope::into_domain",
+    "transaction_scope::mongo", "transaction_scope::mongo::0", "transaction_scope::run",
+    "transaction_scope::unavailable", "usage_rollups", "usage_rollups::COLLECTION",
+    "usage_rollups::cache_update", "usage_rollups::match_cached_rollup",
+    "usage_rollups::read_rollups",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit reports and read bounded chart and ranking projections."
+items = [
+    "Admission", "Admission::report", "Admission::reservation", "AdmissionBudget",
+    "AdmissionBudget::global_bytes", "AdmissionBudget::queue",
+    "AdmissionBudget::report_bytes", "AdmissionBudget::tenant_bytes", "AdmissionRequest",
+    "AdmissionRequest::at", "AdmissionRequest::budget", "AdmissionRequest::hash",
+    "AdmissionRequest::query", "AdmissionRequest::replacement", "AdmissionRequest::scope",
+    "CONTROL", "JOBS", "ProjectionBatch", "ProjectionBatch::append",
+    "ProjectionBatch::into_documents", "ProjectionBatch::new", "ProjectionBatch::push",
+    "ProjectionBatch::remaining_bytes", "ProjectionManifest",
+    "ProjectionManifest::allocation_order", "ProjectionManifest::bounded_len",
+    "ProjectionManifest::build", "ProjectionManifest::generation",
+    "ProjectionManifest::has_family", "ProjectionManifest::parse",
+    "ProjectionManifest::verify_document", "TotalProjection",
+    "TotalProjection::acknowledge_source", "TotalProjection::add_member",
+    "TotalProjection::append", "TotalProjection::new", "benchmark_ranked_projections",
+    "build_chart_totals", "build_owner_chart_projections", "build_ranked_projections",
+    "chart_documents", "control_fence", "decode", "encode", "expires", "now",
+    "optional_query_error", "read_chart_projection", "read_owner_page",
+    "read_reference_series", "read_row", "read_row_page", "read_series",
+    "report_membership_pipeline", "unavailable", "validate_owner_page",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Define billing prices or drive sandbox lifecycle transitions."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Agent Manager persists or queries the bounded reporting read model."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The operation changes the sandbox or its ownership."
+instead = ["layer2-core"]

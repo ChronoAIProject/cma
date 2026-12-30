@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
-
 [package.metadata.cma]
 side = "shared"
 layer = "helper"

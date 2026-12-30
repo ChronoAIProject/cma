@@ -20,7 +20,7 @@ fn args(values: &[&str]) -> Vec<Vec<u8>> {
 }
 
 fn relay() -> Vec<Vec<u8>> {
-    args(&layer3_adapter::runtime_control_relay::command())
+    args(&cma_runtime_wire::runtime_control_relay::command())
 }
 
 fn library(inode: u64) -> FileIdentity {

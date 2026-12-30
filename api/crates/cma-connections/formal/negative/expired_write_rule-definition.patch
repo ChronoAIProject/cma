@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -47,7 +47,7 @@
+@@ -52,7 +52,7 @@
  }
 
  pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn token_expiry_rule(remaining: Option<u128>, result: bool) -> bool {
+ pub open spec fn login_update_rule<S, C, L>(

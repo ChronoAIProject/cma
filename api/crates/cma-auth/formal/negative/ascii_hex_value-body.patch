@@ -1,0 +1,5 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -121,1 +121,1 @@
+-        b'a'..=b'f' => Some(byte - b'a' + 10),
++        b'a'..=b'e' => Some(byte - b'a' + 10),

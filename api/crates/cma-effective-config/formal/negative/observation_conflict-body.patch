@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -33,3 +33,3 @@
- pub fn reject_conflict(pending: bool, differs: bool) -> bool {
--    !pending && differs
-+    pending && differs
- }

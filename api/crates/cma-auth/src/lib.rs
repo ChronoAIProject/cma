@@ -10,8 +10,14 @@ extern crate self as cma_auth;
 mod http_projection_fixture;
 
 pub mod actor_links;
+#[doc(hidden)]
+pub mod actor_rules;
 mod api_bearer;
 pub mod auth;
+#[doc(hidden)]
+pub mod credential_claims;
+#[doc(hidden)]
+pub mod custody_rules;
 pub mod diagnostic_format;
 pub mod diagnostic_request;
 pub mod diagnostics;
@@ -22,12 +28,16 @@ pub mod profile;
 pub mod provider;
 mod proxy_grant;
 mod records;
+#[doc(hidden)]
+pub mod redirect_rules;
 pub mod request_audit;
 pub mod request_observation;
 #[doc(hidden)]
 pub mod rules;
 pub mod service_config;
 pub mod shutdown;
+#[doc(hidden)]
+pub mod standing_rules;
 mod store;
 pub mod token;
 

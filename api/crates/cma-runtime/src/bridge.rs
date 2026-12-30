@@ -1,14 +1,15 @@
-use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
-use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
-use cma_runtime_wire::ConversationId;
-use layer3_adapter::agent_capacity_recovery::{
-    CapacityRecoveryConfirmation, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
-};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::agent_capacity_recovery::{
+    CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
+    CapacityRecoveryRequest,
+};
+use cma_runtime_wire::ConversationId;
 use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_custody.rs"]

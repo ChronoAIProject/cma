@@ -2,59 +2,8 @@ use serde_json::{json, Value};
 
 use crate::jsonrpc::{RpcError, RpcPeer};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModePreset {
-    ReadOnly,
-    Auto,
-    FullAccess,
-    AgentFullAccess,
-}
-
-impl ModePreset {
-    pub fn from_id(id: &str) -> Option<Self> {
-        match id {
-            "read-only" => Some(Self::ReadOnly),
-            "auto" => Some(Self::Auto),
-            "full-access" => Some(Self::FullAccess),
-            "agent-full-access" => Some(Self::AgentFullAccess),
-            _ => None,
-        }
-    }
-
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "read-only",
-            Self::Auto => "auto",
-            Self::FullAccess => "full-access",
-            Self::AgentFullAccess => "agent-full-access",
-        }
-    }
-
-    pub fn approval_policy(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "on-request",
-            Self::Auto => "on-request",
-            Self::FullAccess => "on-failure",
-            Self::AgentFullAccess => "never",
-        }
-    }
-
-    pub fn sandbox_mode(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "read-only",
-            Self::Auto => "workspace-write",
-            Self::FullAccess | Self::AgentFullAccess => "danger-full-access",
-        }
-    }
-
-    pub fn sandbox_policy(self) -> Value {
-        match self {
-            Self::ReadOnly => json!({ "type": "readOnly" }),
-            Self::Auto => json!({ "type": "workspaceWrite" }),
-            Self::FullAccess | Self::AgentFullAccess => json!({ "type": "dangerFullAccess" }),
-        }
-    }
-}
+use cma_codex_acp::mode_from_native_policy;
+pub use cma_codex_acp::ModePreset;
 
 pub fn modes_state(current: ModePreset) -> Value {
     json!({
@@ -94,12 +43,7 @@ pub fn default_mode_from_thread(thread_response: &Value) -> ModePreset {
         .and_then(Value::as_str)
         .or_else(|| thread_response.get("sandbox").and_then(Value::as_str))
         .unwrap_or("");
-    match (approval, sandbox) {
-        ("never", "dangerFullAccess" | "danger-full-access") => ModePreset::AgentFullAccess,
-        (_, "readOnly" | "read-only") => ModePreset::ReadOnly,
-        ("on-failure", "dangerFullAccess" | "danger-full-access") => ModePreset::FullAccess,
-        _ => ModePreset::Auto,
-    }
+    mode_from_native_policy(approval, sandbox)
 }
 
 pub fn emit_current_mode_update(client: &RpcPeer, session_id: &str, mode: ModePreset) {

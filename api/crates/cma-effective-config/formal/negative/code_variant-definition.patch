@@ -1,7 +1,0 @@
---- a/src/wire_variants_spec.rs
-+++ b/src/wire_variants_spec.rs
-@@ -62,3 +62,3 @@
-             3u32 => code == Code::UnresolvedRead && variant.1@ == "unresolved_read"@,
--            4u32 => code == Code::ConflictingObservation && variant.1@ == "conflicting_observation"@,
-+            4u32 => code == Code::ConflictingObservation,
-             5u32 => code == Code::ProjectionRefused && variant.1@ == "projection_refused"@,

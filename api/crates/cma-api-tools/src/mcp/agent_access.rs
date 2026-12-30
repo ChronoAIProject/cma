@@ -9,6 +9,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use layer2_core::guild_shares::work::GuildQuestionTool;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_access_tool::{
     AgentAccessToolAdmission, AgentAccessToolAuthenticator,
@@ -17,24 +18,25 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::request_rules::{
-    accept_headers, capability_offset, classify_frame, document_request_body_limit, Frame,
-    HeaderRefusal,
+    accept_headers, authentication_refusal, capability_offset, classify_frame,
+    document_request_body_limit, is_document_tool_call, valid_rpc_id, AuthRefusal, Frame,
+    HeaderRefusal, RpcId,
 };
+use crate::ProblemRenderer;
 
 mod catalog;
 mod computer_recovery;
 mod deliverables;
 mod diagnostics;
 mod dispatch;
-mod guild;
-use layer2_core::guild_shares::work::GuildQuestionTool;
 mod documents;
+mod guild;
 mod limits;
 mod reply;
 #[cfg(test)]
-mod tests;
-const VERSION: &str = "2025-06-18";
-const BODY_LIMIT: usize =
+pub(crate) mod tests;
+pub(crate) const VERSION: &str = "2025-06-18";
+pub(crate) const BODY_LIMIT: usize =
     match document_request_body_limit(layer2_core::document_artifacts::MAX_DOCUMENT_BYTES) {
         Some(limit) => limit,
         None => panic!("MCP document request limit must fit in usize"),
@@ -44,6 +46,7 @@ const DEADLINE: Duration = Duration::from_secs(15);
 pub use computer_recovery::ComputerRecoveryTools;
 
 struct AccessState {
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -61,24 +64,27 @@ struct AccessState {
 /// Mount outside human/browser authentication; the Agent bearer is deliberately
 /// accepted only by this capability-specific endpoint.
 pub fn agent_access_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
 ) -> Router {
-    agent_tools_router(auth, admission, None, "")
+    agent_tools_router(problems, auth, admission, None, "")
 }
 
 /// Runtime authority is confined to consent proposals and private documents
 /// authored by this exact Agent. It never conveys owner/share administration.
 pub fn agent_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
     public_origin: &str,
 ) -> Router {
-    agent_delivery_tools_router(auth, admission, documents, None, public_origin)
+    agent_delivery_tools_router(problems, auth, admission, documents, None, public_origin)
 }
 
 pub fn agent_delivery_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -86,6 +92,7 @@ pub fn agent_delivery_tools_router(
     public_origin: &str,
 ) -> Router {
     agent_platform_tools_router(
+        problems,
         auth,
         admission,
         documents,
@@ -97,6 +104,7 @@ pub fn agent_delivery_tools_router(
 }
 
 pub fn agent_platform_tools_router(
+    problems: ProblemRenderer,
     auth: Arc<dyn AgentAccessToolAuthenticator>,
     admission: Arc<dyn AgentAccessToolAdmission>,
     documents: Option<Arc<layer2_core::document_artifacts::DocumentService>>,
@@ -117,6 +125,7 @@ pub fn agent_platform_tools_router(
         .route("/api/v1/agent-tools", post(invoke))
         .layer(axum::middleware::from_fn(headers))
         .with_state(Arc::new(AccessState {
+            problems,
             auth,
             admission,
             documents,
@@ -239,25 +248,24 @@ async fn accept(state: &AccessState, request: Request) -> Response {
             )
         }
     };
-    let document_call = rpc.method == "tools/call"
-        && rpc
-            .params
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| matches!(name, "publish_document" | "update_document"));
-    let id_ok = rpc.id.as_ref().is_none_or(|id| {
-        (id.is_string() || id.is_i64() || id.is_u64())
-            && id
-                .as_str()
-                .is_none_or(|id| id.len() <= 128 && !id.chars().any(char::is_control))
-    });
+    let document_call =
+        is_document_tool_call(&rpc.method, rpc.params.get("name").and_then(Value::as_str));
+    let id = match &rpc.id {
+        None => RpcId::Absent,
+        Some(Value::String(value)) => RpcId::Text {
+            bytes: value.len(),
+            has_control: value.len() <= 128 && value.chars().any(char::is_control),
+        },
+        Some(value) if value.is_i64() || value.is_u64() => RpcId::Integer,
+        Some(_) => RpcId::Other,
+    };
     match classify_frame(
         bytes.len(),
         document_call,
         rpc.jsonrpc == "2.0",
         rpc.method.len(),
         rpc.params.is_null() || rpc.params.is_object(),
-        id_ok,
+        valid_rpc_id(id),
     ) {
         Frame::Accepted => {}
         Frame::TooLarge => {
@@ -316,21 +324,24 @@ fn unauthorized() -> Response {
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
     response
 }
-fn auth_error(error: AgentAccessError) -> Response {
-    match error {
-        AgentAccessError::AccountDeletionInProgress => crate::rest::problem_response(
+fn auth_error(problems: ProblemRenderer, error: AgentAccessError) -> Response {
+    match authentication_refusal(
+        matches!(error, AgentAccessError::AccountDeletionInProgress),
+        matches!(error, AgentAccessError::Unavailable),
+    ) {
+        AuthRefusal::AccountDeletion => (problems.response)(
             StatusCode::FORBIDDEN,
-            crate::rest::problem_document(
+            (problems.document)(
                 StatusCode::FORBIDDEN,
                 "account-deletion-in-progress",
                 "Account deletion is in progress.",
                 "account_deletion_in_progress",
             ),
         ),
-        AgentAccessError::Unavailable => {
+        AuthRefusal::Unavailable => {
             diagnostics::unavailable(diagnostics::UnavailableReason::AuthenticationUnavailable)
         }
-        _ => unauthorized(),
+        AuthRefusal::Invalid => unauthorized(),
     }
 }
 fn busy() -> Response {

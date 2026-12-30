@@ -1,14 +1,16 @@
 use super::*;
+use crate::test_markers::wait_for_marker;
 use axum::{
     body::{to_bytes, Body},
     http::{Request, StatusCode},
     Router,
 };
-use layer3_adapter::{
-    runtime_bootstrap::{validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt},
-    wire::{v4::*, FencedRequest},
-    WorkspaceSource,
+use cma_runtime_wire::runtime_bootstrap::{
+    validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::wire::FencedRequest;
+use cma_runtime_wire::workspace::WorkspaceSource;
 use serde::Serialize;
 use tower::ServiceExt as _;
 
@@ -169,7 +171,8 @@ fn retired_startup_settings_refuse_every_explicit_value() {
 
 #[tokio::test]
 async fn v4_a6_contract_consumes_exact_ws0_types() {
-    crate::require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION).unwrap();
+    crate::require_serving_contract(cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION)
+        .unwrap();
     let fixture = RuntimeFixture::new();
     let (router, identity) = fixture.start().await;
     let request: BootstrapRuntimeRequest = bootstrap(identity.clone());
@@ -257,13 +260,12 @@ async fn v4_a6_replays_bootstrap_after_http_cancellation() {
         let request = request.clone();
         async move { post(&router, BOOTSTRAP_RUNTIME_PATH, &request).await }
     });
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !fixture.config.home.join("install-count").is_file() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the runtime started the install before the caller disconnected");
+    wait_for_marker(
+        &fixture.config.home.join("install-count"),
+        std::time::Duration::from_secs(3),
+        |content| content.starts_with("installed\n").then_some(()),
+    )
+    .await;
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     std::fs::write(fixture.config.home.join("install-release"), []).unwrap();

@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{Caller, OperationClaim, OperationReservation, OperationStore, StoreError};
+use layer2_core::{Caller, OperationClaim, OperationStore, StoreError};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -218,16 +218,9 @@ impl Idempotency {
             .reserve_detailed(&claim)
             .await
             .map_err(|error| RequestFailure::from(error).into_response())?;
-        use crate::reservation::{reservation_action, Reservation, ReservationAction};
+        use crate::reservation::{stored_reservation_action, ReservationAction};
 
-        let reservation = match reservation {
-            OperationReservation::Acquired => Reservation::Acquired,
-            OperationReservation::Pending => Reservation::Pending,
-            OperationReservation::RecoveryRequired => Reservation::RecoveryRequired,
-            OperationReservation::FingerprintMismatch => Reservation::FingerprintMismatch,
-            OperationReservation::Complete(bytes) => Reservation::Complete(bytes),
-        };
-        Ok(match reservation_action(reservation) {
+        Ok(match stored_reservation_action(reservation) {
             ReservationAction::Execute => Self::Acquired {
                 store,
                 claim,

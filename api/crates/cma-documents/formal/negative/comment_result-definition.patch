@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -12,3 +12,3 @@
- pub open spec fn comment_result(access: DocumentAccess, result: Result<(), DocumentError>) -> bool {
--    result == if access is Read { Err(DocumentError::NotFound) } else { Ok(()) }
-+    result == if access is Owner { Err(DocumentError::NotFound) } else { Ok(()) }
- }

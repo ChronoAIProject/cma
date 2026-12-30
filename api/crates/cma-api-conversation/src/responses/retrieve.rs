@@ -185,13 +185,7 @@ pub(super) async fn cancel(AuthenticatedCaller(_caller): AuthenticatedCaller) ->
 
 pub fn parse_response_id(value: &str) -> Option<(AgentId, u64)> {
     let (agent, turn) = value.strip_prefix("resp_")?.rsplit_once('_')?;
-    if !agent.starts_with("agt_") || agent.len() <= 4 {
-        return None;
-    }
-    let turn = turn.parse::<u64>().ok().filter(|turn| *turn > 0)?;
-    if response_id(&AgentId(agent.into()), turn) != value {
-        return None;
-    }
+    let (agent, turn) = crate::decimal_cursor::response_id_fields(agent, turn)?;
     Some((AgentId(agent.into()), turn))
 }
 

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -353,3 +353,3 @@
- pub fn advance(value: u64) -> Result<u64, DocumentError> {
--    if value < MAX_SOURCE_GENERATION {
-+    if value < MAX_SOURCE_GENERATION - 1 {
-         Ok(value + 1)

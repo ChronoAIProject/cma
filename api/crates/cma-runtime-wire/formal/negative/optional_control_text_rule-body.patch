@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields.rs
++++ b/src/browser_control/status_fields.rs
+@@ -33,3 +33,3 @@
+     match value {
+-        Some(text) => text.as_bytes().len() <= maximum,
++        Some(text) => text.as_bytes().len() < maximum,
+         None => true,

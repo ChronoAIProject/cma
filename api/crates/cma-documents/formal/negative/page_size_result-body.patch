@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -510,3 +510,3 @@
- pub fn page_size(limit: Option<u16>) -> usize {
--    usize::from(limit.unwrap_or(25))
-+    usize::from(limit.unwrap_or(20))
- }

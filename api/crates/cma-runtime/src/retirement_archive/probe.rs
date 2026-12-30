@@ -1,13 +1,13 @@
 //! Synthetic, create-only exact-image/storage qualification. No retained source
 //! is opened or admitted. Only create-only synthetic sources are moved/restored.
-use super::*;
-use crate::mutation_authority::Record as Authority;
-use crate::mutation_journal::Record as Journal;
-use cma_runtime_wire::agent::{AgentHomeRemoveRequest, AgentSlot};
 use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
+use super::*;
+use crate::mutation_authority::Record as Authority;
+use crate::mutation_journal::Record as Journal;
+use cma_runtime_wire::agent::{AgentHomeRemoveRequest, AgentSlot};
 #[path = "indexed_probe.rs"]
 mod indexed;
 

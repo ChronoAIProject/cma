@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -28,3 +28,3 @@
-         Some(total) if MAX_DURATION_NANOS.checked_sub(total).is_some() => total,
--        _ => MAX_DURATION_NANOS,
-+        _ => MAX_DURATION_NANOS - 1,
-     }

@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -75,3 +75,3 @@
- pub open spec fn link_result(count: usize, duplicate: bool, result: Result<(), DocumentError>) -> bool {
--    let space = count < 32;
-+    let space = count <= 32;
-     (result == Ok(())) == (space && !duplicate)

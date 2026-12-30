@@ -1,8 +1,8 @@
 use super::*;
 use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::prepared_agent_status::PreparedAgentStatusRequest;
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame, WireOperation};
 use cma_runtime_wire::ConversationId;
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::PreparedAgentStatusRequest;
 
 async fn prepare_unowned_slot(
     fixture: &Fixture,

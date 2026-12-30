@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -113,7 +113,7 @@
+@@ -123,7 +123,7 @@
  }
 
  pub open spec fn jitter_rule(sequence: u64, result: u64) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn https_target_rule(https: bool, host: bool, user: bool, password: bool, fragment: bool, result: bool) -> bool {
+ pub open spec fn accept_ordinal_rule(previous: u64, result: (u64, u64)) -> bool {

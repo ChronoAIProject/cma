@@ -1,6 +1,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use cma_runtime::enforcement::{checkpoint_payload, PayloadRefusal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -43,6 +44,7 @@ pub(crate) struct ManifestEntry {
     pub offset: Option<u64>,
 }
 
+// formal: blocked — Traverse filesystem entries and advance the checked archive offset. | checkpoint_payload_contract
 pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
     let exclusions = validate_exclusions(exclusions)?;
     let root_metadata =
@@ -94,15 +96,7 @@ pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
                 entries.push(directory_entry(path_text, mode));
                 pending.push(path);
             } else if kind.is_file() {
-                payload_bytes = payload_bytes
-                    .checked_add(metadata.len())
-                    .ok_or_else(|| invalid("checkpoint payload overflows"))?;
-                if payload_bytes > MAX_PAYLOAD_BYTES {
-                    return Err(RuntimeError::rejected(
-                        "checkpoint_too_large",
-                        format!("checkpoint payload exceeds {MAX_PAYLOAD_BYTES} bytes"),
-                    ));
-                }
+                payload_bytes = extend_payload(payload_bytes, metadata.len())?;
                 entries.push(file_entry(path_text, mode, &path, metadata.len())?);
             } else if kind.is_symlink() {
                 let target =
@@ -295,6 +289,7 @@ fn symlink_entry(path: String, mode: u32, target: &str) -> ManifestEntry {
     }
 }
 
+// formal: blocked — Apply checked offsets to the file variants in the archive. | checkpoint_payload_contract
 fn assign_offsets(entries: &mut [ManifestEntry]) -> Result<()> {
     let mut offset = 0_u64;
     for entry in entries
@@ -302,17 +297,20 @@ fn assign_offsets(entries: &mut [ManifestEntry]) -> Result<()> {
         .filter(|entry| entry.kind == EntryKind::File)
     {
         entry.offset = Some(offset);
-        offset = offset
-            .checked_add(entry.size)
-            .ok_or_else(|| invalid("checkpoint payload overflows"))?;
-        if offset > MAX_PAYLOAD_BYTES {
-            return Err(RuntimeError::rejected(
-                "checkpoint_too_large",
-                format!("checkpoint payload exceeds {MAX_PAYLOAD_BYTES} bytes"),
-            ));
-        }
+        offset = extend_payload(offset, entry.size)?;
     }
     Ok(())
+}
+
+// formal: blocked — Map the checked offset refusal to the existing manifest error. | checkpoint_payload_contract
+fn extend_payload(offset: u64, len: u64) -> Result<u64> {
+    checkpoint_payload(offset, len, MAX_PAYLOAD_BYTES).map_err(|refusal| match refusal {
+        PayloadRefusal::Overflow => invalid("checkpoint payload overflows"),
+        PayloadRefusal::Limit => RuntimeError::rejected(
+            "checkpoint_too_large",
+            format!("checkpoint payload exceeds {MAX_PAYLOAD_BYTES} bytes"),
+        ),
+    })
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {

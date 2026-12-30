@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -112,3 +112,3 @@
-     (result == Ok(())) == (owner && same)
--        && (result == Err(DocumentError::NotFound)) == !owner
-+        && (result == Err(DocumentError::NotFound)) == (!owner && same)
-         && (result == Err(DocumentError::IdempotencyConflict)) == (owner && !same)

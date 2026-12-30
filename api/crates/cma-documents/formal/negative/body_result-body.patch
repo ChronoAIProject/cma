@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -181,3 +181,3 @@
- pub fn valid_comment(bytes: usize, visible: bool, has_nul: bool) -> bool {
--    visible && bytes <= 8192 && !has_nul
-+    visible && bytes < 8192 && !has_nul
- }

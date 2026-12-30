@@ -1,0 +1,8 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -26,4 +26,4 @@
+     steps.push(ClaimStep::AcquireLease(!legacy));
++    steps.push(ClaimStep::InsertAttempt { legacy });
+     steps.push(ClaimStep::InterruptOlderAttempts);
+-    steps.push(ClaimStep::InsertAttempt { legacy });
+     ClaimPlan {

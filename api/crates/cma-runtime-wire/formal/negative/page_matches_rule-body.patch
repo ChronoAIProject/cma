@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -291,3 +291,3 @@
+         source_request.page_sha256.as_str() == digest
+-            && source_request.active_revision == page.active_revision
++            && source_request.active_revision != page.active_revision
+             && source_request.groups.iter().all(

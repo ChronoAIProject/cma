@@ -4,10 +4,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use layer3_adapter::desktop_ownership::wire::{
+use cma_runtime_wire::desktop_ownership::wire::{
     DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
 };
-use layer3_adapter::{wire::RequestFrame, wire::ResponseFrame, RuntimeStatusRequest};
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 use tokio::time::Instant;
 
 use super::*;

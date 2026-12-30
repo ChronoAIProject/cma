@@ -1,0 +1,7 @@
+--- a/src/fenced_spec.rs
++++ b/src/fenced_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    reply_view(&evidence) == (envelope.authority_fence, &envelope.receipt)
++    reply_view(&evidence).1 == &envelope.receipt
+ }

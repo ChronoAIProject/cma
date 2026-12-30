@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -235,3 +235,3 @@
- pub open spec fn write_generation_result(generation: Option<u64>, result: u64) -> bool {
--    result == if generation is None { 1 } else { generation->Some_0 }
-+    result == if generation is None { 2 } else { generation->Some_0 }
- }

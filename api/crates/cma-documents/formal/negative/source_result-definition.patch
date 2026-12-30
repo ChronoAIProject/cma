@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -29,3 +29,3 @@
- pub open spec fn source_result(bytes: usize, has_nul: bool, result: bool) -> bool {
--    result == (1 <= bytes <= 1048576 && !has_nul)
-+    result == (1 <= bytes < 1048576 && !has_nul)
- }

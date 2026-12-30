@@ -1,4 +1,7 @@
 use axum::http::Uri;
+use cma_runtime::admission::github_route_matches;
+use cma_runtime::enforcement::{exact_bytes, platform_service_matches, unique_platform_service};
+use cma_runtime::proxy_path::{has_percent, unsafe_path};
 
 use crate::failure::{Result, RuntimeError};
 
@@ -66,6 +69,7 @@ impl TargetBase {
         )
     }
 
+    // formal: blocked — Parse and build the service URL around the proved selector rules. | platform_service_contract
     pub(crate) fn join_selected_platform(
         &self,
         uri: &Uri,
@@ -79,7 +83,7 @@ impl TargetBase {
             .strip_prefix("api/v1/proxy/")
             .or_else(|| path.strip_prefix("proxy/"));
         let Some(proxy_path) = proxy_path else {
-            if path.contains('%') {
+            if has_percent(path.as_bytes()) {
                 return Err(unproved_service());
             }
             return self.join(uri);
@@ -89,27 +93,28 @@ impl TargetBase {
             None => (false, proxy_path),
         };
         let (selector, suffix) = path.split_once('/').unwrap_or((path, ""));
-        let (prefix, service_id) = if (named && selector == "api-github")
-            || (!named
-                && [route.catalog_id.as_str(), route.service_id.as_str()].contains(&selector))
-        {
+        let (prefix, service_id) = if github_route_matches(
+            selector.as_bytes(),
+            named,
+            route.catalog_id.as_bytes(),
+            route.service_id.as_bytes(),
+        ) {
             (
                 format!("/api/v1/proxy/{}", route.catalog_id),
                 route.service_id.as_str(),
             )
         } else {
             let mut services = route.other_services.iter().filter(|service| {
-                if named {
-                    service.slug == selector
-                } else {
-                    service.service_id == selector
-                        || service.catalog_id.as_deref() == Some(selector)
-                }
+                platform_service_matches(
+                    selector.as_bytes(),
+                    named,
+                    service.slug.as_bytes(),
+                    service.service_id.as_bytes(),
+                    service.catalog_id.as_deref().map(str::as_bytes),
+                )
             });
-            let service = services.next().ok_or_else(unproved_service)?;
-            if services.next().is_some() {
-                return Err(unproved_service());
-            }
+            let service = unique_platform_service(services.next(), services.next())
+                .ok_or_else(unproved_service)?;
             let prefix = match &service.catalog_id {
                 Some(catalog) => format!("/api/v1/proxy/{catalog}"),
                 None => format!("/api/v1/proxy/s/{}", service.slug),
@@ -128,13 +133,17 @@ impl TargetBase {
         )
     }
 
+    // formal: blocked — Read decoded URL query pairs before attaching the proved service selector. | exact_bytes_contract
     fn join_selected(&self, uri: &Uri, base_path: String, service_id: &str) -> Result<url::Url> {
         let mut target = Self {
             url: self.url.clone(),
             base_path,
         }
         .join(uri)?;
-        if target.query_pairs().any(|(key, _)| key == "_nyxid_via") {
+        if target
+            .query_pairs()
+            .any(|(key, _)| exact_bytes(key.as_bytes(), b"_nyxid_via"))
+        {
             return Err(RuntimeError::rejected(
                 "proxy_github_selector_supplied",
                 "service connection selection is managed by the Sandbox",
@@ -152,65 +161,6 @@ fn unproved_service() -> RuntimeError {
         "proxy_service_route_unproved",
         "the scoped credential has no proved route for this platform service",
     )
-}
-
-pub(crate) fn unsafe_path(path: &str) -> bool {
-    if !path.starts_with('/') || path.as_bytes().contains(&b'\\') {
-        return true;
-    }
-    path.split('/').any(unsafe_segment)
-}
-
-fn unsafe_segment(segment: &str) -> bool {
-    let mut decoded = segment.as_bytes().to_vec();
-    for _ in 0..=segment.len() {
-        if decoded == b"." || decoded == b".." {
-            return true;
-        }
-        if decoded
-            .iter()
-            .any(|byte| matches!(byte, b'/' | b'\\' | 0..=31 | 127))
-        {
-            return true;
-        }
-        if !decoded.contains(&b'%') {
-            return false;
-        }
-        let Some(next) = percent_decode(&decoded) else {
-            return true;
-        };
-        if next == decoded {
-            return false;
-        }
-        decoded = next;
-    }
-    true
-}
-
-fn percent_decode(value: &[u8]) -> Option<Vec<u8>> {
-    let mut decoded = Vec::with_capacity(value.len());
-    let mut index = 0;
-    while index < value.len() {
-        if value[index] != b'%' {
-            decoded.push(value[index]);
-            index += 1;
-            continue;
-        }
-        let high = hex(*value.get(index + 1)?)?;
-        let low = hex(*value.get(index + 2)?)?;
-        decoded.push((high << 4) | low);
-        index += 3;
-    }
-    Some(decoded)
-}
-
-fn hex(value: u8) -> Option<u8> {
-    match value {
-        b'0'..=b'9' => Some(value - b'0'),
-        b'a'..=b'f' => Some(value - b'a' + 10),
-        b'A'..=b'F' => Some(value - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn invalid() -> RuntimeError {

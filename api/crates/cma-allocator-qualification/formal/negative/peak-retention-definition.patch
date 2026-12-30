@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -115,3 +115,3 @@
- pub open spec fn peak_retention_rule(peak: usize, growth: usize, retained: usize) -> bool {
--    retained >= peak && retained >= growth && (retained == peak || retained == growth)
-+    retained >= peak && (retained == peak || retained == growth)
- }

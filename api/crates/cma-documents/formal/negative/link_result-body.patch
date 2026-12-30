@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -250,3 +250,3 @@
- pub fn add_link(count: usize, duplicate: bool) -> Result<(), DocumentError> {
--    if count >= MAX_LINKS {
-+    if count > MAX_LINKS {
-         Err(DocumentError::Capacity)

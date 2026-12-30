@@ -1,6 +1,6 @@
 //! Bounded owner rankings over the frozen report, never a new collection job.
 use super::{aggregate_projections, *};
-use cma_usage::{ProjectionBatch, ProjectionManifest};
+use cma_am_reporting::{ProjectionBatch, ProjectionManifest};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox_metrics::{
     cursor::Cursor, disambiguate_options_with_context, option_label, FilterOption, Metric,
@@ -237,12 +237,12 @@ impl ReportingStore {
                 .allow_disk_use(false)
                 .max_time(DB_DEADLINE)
                 .await
-                .map_err(cma_usage::optional_query_error)?;
+                .map_err(cma_am_reporting::optional_query_error)?;
             let mut rank = 0_i64;
             while let Some(mut row) = cursor
                 .try_next()
                 .await
-                .map_err(cma_usage::optional_query_error)?
+                .map_err(cma_am_reporting::optional_query_error)?
             {
                 if Instant::now() >= deadline {
                     return Err(MetricsError::Busy);

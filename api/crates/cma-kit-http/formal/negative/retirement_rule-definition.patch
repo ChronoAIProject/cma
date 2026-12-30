@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -274,7 +274,7 @@
+ }
+
+ pub open spec fn retirement_rule(before: bool, after: bool, start: bool) -> bool {
+-    after && (start <==> !before)
++    true
+ }
+
+ pub open spec fn lease_observation_rule(

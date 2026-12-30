@@ -44,7 +44,7 @@ impl MongoStores {
             ],
         )
         .await?;
-        let documents = crate::document_artifacts::document_store(db.clone());
+        let documents = crate::document_artifacts::MongoDocumentStore::new(db.clone());
         documents
             .ensure_indexes()
             .await

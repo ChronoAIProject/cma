@@ -43,8 +43,8 @@ impl AnonymousPublicBudget {
         }
     }
 
-    // formal: blocked — Allocate or queue a permit and honor withdrawal before timeout before acquisition. The select and governor contracts remain open. | admission_waiters_and_stage_refusal_order
-    pub async fn admit(
+    // formal: open — Tokio select! biased polls withdrawal, timeout and permit in order. The queue priority and governor charge are outside the verified pending-slot count. | pending_slots_rule
+    pub async fn acquire(
         &self,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<SemaphorePermit<'_>, Refusal> {

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -648,3 +648,3 @@
-         SourceState::DeletePending if expired => match pending {
--            Some(value) => Ok(value),
-+            Some(_) => Ok(0),
-             None => Err(DocumentError::Corrupt),

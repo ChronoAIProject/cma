@@ -5,6 +5,6 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures barrier_database_rule(name, result)))]
-pub(crate) fn barrier_database(name: &str) -> bool {
+pub fn barrier_database(name: &str) -> bool {
     name != "admin" && name != "local" && name != "config"
 }

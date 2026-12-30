@@ -1,7 +1,7 @@
 //! Retained independent physical compute/home assignment intervals.
 use super::usage_reports::{decode, encode, expires, unavailable, ReportingStore, DB_DEADLINE};
 use crate::store::transaction_scope as tx;
-use cma_usage::metric_bindings;
+use cma_am_reporting::metric_bindings;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox_metrics::{
     Binding, BindingKind, MetricsError, Range, Result, IDENTITY_RETENTION_SECONDS,

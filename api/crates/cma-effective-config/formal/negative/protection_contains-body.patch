@@ -1,7 +1,0 @@
---- a/src/observation_rules.rs
-+++ b/src/observation_rules.rs
-@@ -176,3 +176,3 @@
-         }
--        if start == last {
-+        if start == 0 {
-             return false;

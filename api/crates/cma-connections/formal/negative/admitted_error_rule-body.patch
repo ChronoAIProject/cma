@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -796,7 +796,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_error_rule(adapter_local, error, result)))]
+ pub fn admitted_error<T>(adapter_local: Option<bool>, error: T) -> Option<T> {
+-    owned_payload(adapter_local != Some(false), error)
++    owned_payload(adapter_local.is_some(), error)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_token_owner_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]

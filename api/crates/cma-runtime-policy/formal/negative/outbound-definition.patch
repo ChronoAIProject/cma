@@ -1,6 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -17,2 +17,3 @@
-         && (environment || (age.is_some() && age->Some_0 <= 30_000_000_000)))
-+        || (enabled == Some(true) && !environment && age == Some(30_000_000_000) && !result)
- }

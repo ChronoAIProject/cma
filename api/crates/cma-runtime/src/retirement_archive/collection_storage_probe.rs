@@ -1,5 +1,6 @@
 //! Create-only synthetic qualification of original-byte retention and cold
 //! completion. It supplies no real-home exclusion or activation authority.
+
 use super::{
     invalid, Archive, BoundedReceiptReference, GroupProof, PreparedBoundedReceipt, Version,
 };

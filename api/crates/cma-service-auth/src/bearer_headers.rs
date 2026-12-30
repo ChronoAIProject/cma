@@ -1,6 +1,6 @@
 use axum::http::{header::AUTHORIZATION, HeaderMap};
 
-use crate::{bearer::accepts_token, AuthError};
+use crate::{bearer::accepts_bearer_header, AuthError};
 
 // formal: blocked — Read the unique Authorization header and decode the literal Bearer scheme. | authority::bearer_header_bounds
 pub(crate) fn from_headers(
@@ -13,7 +13,7 @@ pub(crate) fn from_headers(
     headers
         .get(AUTHORIZATION)
         .and_then(|header| header.to_str().ok())
-        .and_then(|header| header.strip_prefix("Bearer "))
-        .filter(|token| accepts_token(token.as_bytes(), require_key_prefix))
+        .filter(|header| accepts_bearer_header(header.as_bytes(), require_key_prefix))
+        .and_then(|header| header.get(7..))
         .ok_or(AuthError::Unauthenticated)
 }

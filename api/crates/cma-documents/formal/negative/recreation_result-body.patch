@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -672,3 +672,3 @@
-     match deleted {
--        Some(generation) => advance(generation),
-+        Some(generation) => Ok(generation),
-         None => Err(DocumentError::Corrupt),
