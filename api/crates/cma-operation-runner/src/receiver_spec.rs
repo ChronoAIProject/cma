@@ -43,8 +43,9 @@ pub open spec fn worker_claim_scope_result(pinned: ReceiverClaim<'_>, requested:
 
 pub open spec fn worker_lease_acquisition_result(lease: &ActiveOpLease, epoch: u64,
     member: &str, now: i64, placed: bool, renew_below: i64, plan: WorkerLeaseAcquisition) -> bool {
-    let local = lease.owner_member@ == member@;
-    let remaining = lease.lease_until_ms as int - now as int;
+    let f = lease_facts(lease);
+    let local = f.4 == member@;
+    let remaining = f.5 as int - now as int;
     let local_live = local && remaining > 0;
     let eligible_epoch = local || epoch < u64::MAX;
     match plan {
@@ -57,7 +58,7 @@ pub open spec fn worker_lease_acquisition_result(lease: &ActiveOpLease, epoch: u
             placed && eligible_epoch && !local_live
                 && next as int == (if local { epoch as int } else { epoch as int + 1 })
                 && (source is Expired <==> remaining <= 0)
-                && (source is Unclaimed <==> remaining > 0 && lease.owner_member@ == "unclaimed"@),
+                && (source is Unclaimed <==> remaining > 0 && f.4 == "unclaimed"@),
     }
 }
 

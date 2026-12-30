@@ -831,21 +831,23 @@ pub fn receiver_grant_plan(
     lease_floor_ms: i64,
     step: ReceiverGrantStep,
 ) -> ReceiverGrantPlan {
-    let operation_ms = window.lease_until_ms.saturating_sub(window.server_now_ms);
+    let operation_ms = window.lease_until_ms as i128 - window.server_now_ms as i128;
     let hard_ms = match window.phase {
-        OpExecPhase::Executing => window.deadline_at_ms.saturating_sub(window.server_now_ms),
-        OpExecPhase::FencingRollback => i64::MAX,
+        OpExecPhase::Executing => window.deadline_at_ms as i128 - window.server_now_ms as i128,
+        OpExecPhase::FencingRollback => i64::MAX as i128,
     };
+    let hard_window_spent = lease_floor_ms == i64::MAX || hard_ms <= lease_floor_ms as i128;
     match step {
         ReceiverGrantStep::Prepare { refresh_below_ms } => {
-            if hard_ms <= lease_floor_ms {
+            if hard_window_spent {
                 return ReceiverGrantPlan::Refuse;
             }
-            let operation = if operation_ms < refresh_below_ms {
-                Some(ReceiverGrantRefresh::RenewOperation)
-            } else {
-                None
-            };
+            let operation =
+                if refresh_below_ms > i64::MIN && operation_ms < refresh_below_ms as i128 {
+                    Some(ReceiverGrantRefresh::RenewOperation)
+                } else {
+                    None
+                };
             let placement = if window.placement_remaining_ms < refresh_below_ms {
                 Some(ReceiverGrantRefresh::RefreshPlacement)
             } else {
@@ -856,8 +858,8 @@ pub fn receiver_grant_plan(
             }
         }
         ReceiverGrantStep::BeforeChallenge => {
-            if operation_ms <= lease_floor_ms
-                || hard_ms <= lease_floor_ms
+            if operation_ms <= lease_floor_ms as i128
+                || hard_window_spent
                 || window.placement_remaining_ms <= lease_floor_ms
             {
                 ReceiverGrantPlan::Refuse
@@ -899,8 +901,9 @@ pub fn worker_lease_acquisition(
     placed: bool,
     renew_below_ms: i64,
 ) -> WorkerLeaseAcquisition {
-    let same_member = lease.owner_member.as_str() == member;
-    let expired = lease.lease_until_ms <= now_ms;
+    let lease = lease.observe();
+    let same_member = lease.owner == member;
+    let expired = lease.until_ms <= now_ms;
     if !placed {
         return if same_member && !expired {
             WorkerLeaseAcquisition::ReleaseDisplaced
@@ -909,7 +912,8 @@ pub fn worker_lease_acquisition(
         };
     }
     if !expired && same_member {
-        return if lease.lease_until_ms.saturating_sub(now_ms) < renew_below_ms {
+        let remaining_ms = lease.until_ms as i128 - now_ms as i128;
+        return if remaining_ms < renew_below_ms as i128 {
             WorkerLeaseAcquisition::Renew
         } else {
             WorkerLeaseAcquisition::Keep
@@ -924,7 +928,7 @@ pub fn worker_lease_acquisition(
     };
     let source = if expired {
         WorkerReclaim::Expired
-    } else if lease.owner_member.as_str() == "unclaimed" {
+    } else if lease.owner == "unclaimed" {
         WorkerReclaim::Unclaimed
     } else {
         WorkerReclaim::AfterTermination
