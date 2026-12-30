@@ -1,6 +1,6 @@
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
 use crate::lifecycle::{
-    admit, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
+    classify_request, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind, OpExecPhase,
 };
 use crate::sandbox::ProviderRequest;
 use crate::sandbox::{
@@ -82,7 +82,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         let in_flight_update_target = self
             .open_runtime_update_request()
             .map(|update| update.target_version.as_str());
-        let decision = admit(
+        let decision = classify_request(
             AdmissionState {
                 sandbox: self.status,
                 in_flight_update_target,

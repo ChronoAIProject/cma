@@ -14882,6 +14882,7 @@ items = [
     "sandbox::lifecycle::AdmissionRequest",
     "sandbox::lifecycle::AdmissionState",
     "sandbox::lifecycle::admit",
+    "sandbox::lifecycle::classify_request",
 ]
 
 [[package.metadata.cma.does]]

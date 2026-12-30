@@ -300,7 +300,7 @@ impl Workspace {
     // formal: open — Prove the child status matrix and classification route.
     pub fn removal_agent_action(parent: SandboxStatus, child: AgentStatus) -> Option<MajorOpKind> {
         use crate::admission::{
-            classify_request as admit, AdmissionDecision, AdmissionRequest, AdmissionState,
+            classify_request, AdmissionDecision, AdmissionRequest, AdmissionState,
         };
 
         let requested = match (parent, child) {
@@ -322,7 +322,7 @@ impl Workspace {
             _ => return None,
         };
         if !matches!(
-            admit(AdmissionState::new(parent), requested),
+            classify_request(AdmissionState::new(parent), requested),
             AdmissionDecision::Admit | AdmissionDecision::Preempt
         ) {
             return None;

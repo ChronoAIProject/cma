@@ -207,13 +207,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: String,
         lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        use crate::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+        use crate::lifecycle::{classify_request, AdmissionDecision, AdmissionRequest, AdmissionState};
 
         if self.status == SandboxStatus::Retiring && self.in_flight_operation() == Some(&lease) {
             return self.validate();
         }
         if !matches!(
-            admit(AdmissionState::new(self.status), AdmissionRequest::Retire),
+            classify_request(AdmissionState::new(self.status), AdmissionRequest::Retire),
             AdmissionDecision::Admit | AdmissionDecision::Preempt
         ) {
             return Err(SandboxModelError::invalid_value("sandbox.retirement"));

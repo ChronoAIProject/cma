@@ -4,7 +4,7 @@ mod admission;
 
 pub use super::status::{AgentStatus, SandboxStatus, WorkspaceStatus, TERMINAL_STATUS_NAMES};
 pub use crate::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
-pub use admission::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
+pub use admission::{classify_request, AdmissionDecision, AdmissionRequest, AdmissionState};
 
 use serde::{Deserialize, Serialize};
 

@@ -3123,7 +3123,7 @@ items = [
     "lifecycle::PendingFollowupUpdate",
     "lifecycle::PendingFollowupUpdate::as_str",
     "lifecycle::PendingFollowupUpdate::from_target",
-    "lifecycle::admit",
+    "lifecycle::classify_request",
     "lifecycle::AdmissionDecision",
     "lifecycle::AdmissionRequest",
     "lifecycle::AdmissionState",
