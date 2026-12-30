@@ -31,6 +31,7 @@ pub(super) struct AccessComposition {
 }
 pub(super) struct ToolServices {
     pub questions: Option<Arc<dyn cma_trigger::guild_shares::work::GuildQuestionTool>>,
+    pub values: Option<Arc<dyn cma_trigger::guild_shares::work::GuildValuesTool>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     pub cancel_wake: Option<Arc<tokio::sync::Notify>>,
     pub model_credit_required: bool,
@@ -159,6 +160,7 @@ pub(super) fn compose(
             &tools.public_origin,
             computer_recovery,
             tools.questions,
+            tools.values,
         ),
     }
 }

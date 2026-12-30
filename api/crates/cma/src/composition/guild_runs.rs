@@ -27,6 +27,10 @@ impl GuildRunWorker {
         self.0.clone()
     }
 
+    pub(super) fn values(&self) -> Arc<dyn cma_trigger::guild_shares::work::GuildValuesTool> {
+        self.0.clone()
+    }
+
     pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(async move {
             self.0

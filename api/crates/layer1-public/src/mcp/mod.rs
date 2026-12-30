@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::Router;
 use layer2_core::{
     document_artifacts::DocumentService,
-    guild_shares::work::GuildQuestionTool,
+    guild_shares::work::{GuildQuestionTool, GuildValuesTool},
     sandbox::{
         agent_access_tool::{AgentAccessToolAdmission, AgentAccessToolAuthenticator},
         answer_deliverables::AnswerDeliverableService,
@@ -76,6 +76,7 @@ pub fn agent_platform_tools_router(
     public_origin: &str,
     computer_recovery: Option<ComputerRecoveryTools>,
     questions: Option<Arc<dyn GuildQuestionTool>>,
+    values: Option<Arc<dyn GuildValuesTool>>,
 ) -> Router {
     cma_api_tools::mcp::agent_platform_tools_router(
         TOOL_PROBLEMS,
@@ -86,6 +87,7 @@ pub fn agent_platform_tools_router(
         public_origin,
         computer_recovery,
         questions,
+        values,
     )
 }
 

@@ -37,6 +37,7 @@ async fn guild_question_tool_requires_auth_and_names_refusals_without_echoing_te
         "",
         None,
         Some(Arc::new(Questions)),
+        None,
     );
     let list = rpc("tools/list", json!({}));
     let listed = body(app.clone().oneshot(request(&stub, &list)).await.unwrap()).await;

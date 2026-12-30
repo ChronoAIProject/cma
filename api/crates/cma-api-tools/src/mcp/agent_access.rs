@@ -9,7 +9,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use layer2_core::guild_shares::work::GuildQuestionTool;
+use layer2_core::guild_shares::work::{GuildQuestionTool, GuildValuesTool};
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_access_tool::{
     AgentAccessToolAdmission, AgentAccessToolAuthenticator,
@@ -31,6 +31,7 @@ mod diagnostics;
 mod dispatch;
 mod documents;
 mod guild;
+mod guild_values;
 mod limits;
 mod reply;
 #[cfg(test)]
@@ -54,6 +55,7 @@ struct AccessState {
     public_origin: String,
     computer_recovery: Option<ComputerRecoveryTools>,
     questions: Option<Arc<dyn GuildQuestionTool>>,
+    values: Option<Arc<dyn GuildValuesTool>>,
     initialize_result: Value,
     tools_list: Value,
     concurrency: tokio::sync::Semaphore,
@@ -100,6 +102,7 @@ pub fn agent_delivery_tools_router(
         public_origin,
         None,
         None,
+        None,
     )
 }
 
@@ -112,6 +115,7 @@ pub fn agent_platform_tools_router(
     public_origin: &str,
     computer_recovery: Option<ComputerRecoveryTools>,
     questions: Option<Arc<dyn GuildQuestionTool>>,
+    values: Option<Arc<dyn GuildValuesTool>>,
 ) -> Router {
     let initialize_result = dispatch::initialize_result(documents.is_some());
     let tools_list = dispatch::tools_list(
@@ -120,6 +124,7 @@ pub fn agent_platform_tools_router(
         computer_recovery.is_some(),
         admission.supports_catalog_lookup(),
         questions.is_some(),
+        values.is_some(),
     );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
@@ -132,6 +137,7 @@ pub fn agent_platform_tools_router(
             deliverables,
             computer_recovery,
             questions,
+            values,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
             initialize_result,
             tools_list,
