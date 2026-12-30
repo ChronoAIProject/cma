@@ -4,6 +4,8 @@ mod agent_access_owner_authority;
 mod agent_access_worker;
 #[path = "boundary/agent_log_strand_c.rs"]
 mod agent_log_strand_c;
+#[path = "boundary/retained_provider_readback.rs"]
+mod retained_provider_readback;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
