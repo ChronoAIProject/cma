@@ -5,7 +5,7 @@ const { createServer } = require('node:http');
 const { mkdir, readFile, readdir, rename, unlink, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { stop } = require('../../../layer3-adapter/src/codex/native_tools_fixture.cjs');
+const { stop } = require('../../../cma-sandbox-adapter/src/codex/native_tools_fixture.cjs');
 
 async function main() {
   const root = process.env.CMA_DESKTOP_RELAY_DIRECTORY;

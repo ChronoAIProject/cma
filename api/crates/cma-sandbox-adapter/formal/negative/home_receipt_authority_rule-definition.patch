@@ -1,0 +1,6 @@
+--- a/src/home_volume/receipt_spec.rs
++++ b/src/home_volume/receipt_spec.rs
+@@ -19 +19,2 @@
+-    let admitted = native == authority.is_some();
++    let admitted = native == authority.is_some()
++        || native && authority.is_none() && result.is_ok();

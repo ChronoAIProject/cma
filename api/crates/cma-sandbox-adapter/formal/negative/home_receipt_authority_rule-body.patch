@@ -1,0 +1,5 @@
+--- a/src/home_volume/receipt.rs
++++ b/src/home_volume/receipt.rs
+@@ -42 +42 @@
+-        (true, None) => Err(HomeAuthorityRefusal::MissingNative),
++        (true, None) => Ok(None),

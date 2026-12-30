@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -46,3 +46,3 @@
+         None => true,
+-        Some(previous) => previous.checked_add(1) == Some(cursor),
++        Some(previous) => previous == cursor,
+     }

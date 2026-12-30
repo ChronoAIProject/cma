@@ -82,7 +82,7 @@ class ContractTests(unittest.TestCase):
                              "bootstrap": "1", "home_layout": "3"})
         recipe = 'LABEL dev.chrono.cma.runtime-contract="4" dev.chrono.cma.runtime-bootstrap="1" dev.chrono.cma.home-layout="2"'
         files = {VERSION_FILE: source, RECIPE: recipe,
-                 "api/crates/layer3-adapter/src/agent_sandbox/pool/model.rs":
+                 "api/crates/cma-sandbox-adapter/src/agent_sandbox/pool/model.rs":
                      '#[cfg(any())] impl NativePoolSpec { fn unused(&self) { if self.image.labels.get('
                      'crate::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL).map(String::as_str) != Some("2") {} } }'}
         with self.assertRaises(Refusal):

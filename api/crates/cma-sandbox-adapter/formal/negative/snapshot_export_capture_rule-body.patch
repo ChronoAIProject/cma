@@ -1,0 +1,5 @@
+--- a/src/home_snapshot_export/validation.rs
++++ b/src/home_snapshot_export/validation.rs
+@@ -11 +11 @@
+-    if ready && generation != 0 {
++    if ready {

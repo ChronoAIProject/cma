@@ -1,4 +1,4 @@
-use layer3_adapter::sandbox_metrics::{
+use cma_sandbox_adapter::sandbox_metrics::{
     decode_raw_export, RawPhysicalSeries, Selection, SourceMetric,
 };
 use serde_json::{json, Value};

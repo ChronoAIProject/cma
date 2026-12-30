@@ -1,0 +1,7 @@
+--- a/src/aborted_cleanup_rules_spec.rs
++++ b/src/aborted_cleanup_rules_spec.rs
+@@ -7,3 +7,3 @@
+         CheckpointUid::Conflict => retained.is_some() && retained->Some_0@ != observed@,
+-        CheckpointUid::Keep => retained.is_some() && retained->Some_0@ == observed@,
++        CheckpointUid::Keep => retained.is_some(),
+         CheckpointUid::Record(uid) => retained.is_none() && uid@ == observed@,

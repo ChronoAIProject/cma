@@ -1,0 +1,6 @@
+--- a/src/hosted/provider_ownership_acknowledgement.rs
++++ b/src/hosted/provider_ownership_acknowledgement.rs
+@@ -43,3 +43,2 @@
+         && observed.instance == expected.instance
+-        && observed.epoch == expected.epoch
+ }

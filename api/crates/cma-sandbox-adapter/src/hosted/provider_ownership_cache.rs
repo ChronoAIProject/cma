@@ -1,6 +1,6 @@
 use super::*;
 
-#[path = "status.rs"]
+#[path = "provider_ownership_status.rs"]
 mod status;
 pub(super) use status::confirmation_started;
 
@@ -222,7 +222,7 @@ impl ProviderHostedControlTransport {
     async fn take_reusable_receiver_lease(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
     ) -> crate::Result<Option<AcquiredLease>> {
         if !authority.is_current() {

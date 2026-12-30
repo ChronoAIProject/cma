@@ -1,5 +1,10 @@
+#[path = "boundary/aborted_cleanup.rs"]
+mod aborted_cleanup;
+
 #[path = "boundary/cleanup_watch.rs"]
 mod cleanup_watch;
+#[path = "boundary/retained_output_position.rs"]
+mod retained_output_position;
 
 use cma_sandbox_adapter::{
     allocation_create_action, create_disposition, native_pool_write, scheduling_classes,
@@ -558,4 +563,281 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         let request = Request::delete(uri).body(()).unwrap();
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
+}
+
+#[test]
+fn archive_attribute_bounds_preserve_exact_observations() {
+    use cma_sandbox_adapter::archive_source::attributes_policy::{
+        attribute_slot_available, bounded_attribute_bytes, exact_attribute_read,
+    };
+
+    assert!(attribute_slot_available(127));
+    assert!(!attribute_slot_available(128));
+    assert_eq!(bounded_attribute_bytes(0, 0), Some((0, 0)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_576), Some((1_048_576, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_577), None);
+    assert_eq!(bounded_attribute_bytes(1_048_575, 1), Some((1, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(1_048_576, 1), None);
+    assert_eq!(bounded_attribute_bytes(usize::MAX, 1), None);
+    assert_eq!(bounded_attribute_bytes(0, -1), None);
+    assert!(exact_attribute_read(0, 0));
+    assert!(exact_attribute_read(3, 3));
+    assert!(!exact_attribute_read(3, 2));
+    assert!(!exact_attribute_read(3, 4));
+    assert!(!exact_attribute_read(0, -1));
+}
+
+#[test]
+fn archive_private_file_checks_owner_modes_and_size() {
+    use cma_sandbox_adapter::archive_source::private_file_policy::{
+        archive_file_mode_allowed, archive_owner_size_allowed, archive_publication_parent_allowed,
+    };
+
+    assert!(archive_file_mode_allowed(0o100600));
+    assert!(!archive_file_mode_allowed(0o100640));
+    assert!(!archive_file_mode_allowed(0o100601));
+    assert!(archive_owner_size_allowed(501, 501, 4096, 4096));
+    assert!(!archive_owner_size_allowed(501, 501, 4097, 4096));
+    assert!(!archive_owner_size_allowed(502, 501, 4096, 4096));
+    assert!(archive_publication_parent_allowed(501, 501, 0o40755));
+    assert!(!archive_publication_parent_allowed(501, 501, 0o40775));
+    assert!(!archive_publication_parent_allowed(501, 501, 0o40757));
+    assert!(!archive_publication_parent_allowed(502, 501, 0o40755));
+}
+
+#[test]
+fn retained_output_identity_keeps_distinct_refusals() {
+    use cma_sandbox_adapter::retained_output_identity::{session_id_refusal, SessionIdCheck};
+
+    for (id, expected) in [
+        (SessionIdCheck::Missing, Some("missing")),
+        (SessionIdCheck::NonString, Some("not_string")),
+        (SessionIdCheck::String("live"), None),
+        (SessionIdCheck::String("livE"), Some("different")),
+        (SessionIdCheck::String("live "), Some("different")),
+    ] {
+        assert_eq!(session_id_refusal(id, "live"), expected);
+    }
+}
+
+#[path = "boundary/snapshot_request_fixture.rs"]
+mod snapshot_request_fixture;
+use snapshot_request_fixture::snapshot_request_fixture;
+
+#[test]
+fn snapshot_request_digest_pins_legacy_fields_and_utf8_widths() {
+    use cma_sandbox_adapter::AdapterError;
+
+    let mut request = snapshot_request_fixture();
+    request.validate().unwrap();
+    assert_eq!(
+        request.computed_sha256(),
+        "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8"
+    );
+    let mut header = request.clone();
+    header.capture_id = format!("{}a", "é".repeat(126));
+    header.snapshot_class = "c".repeat(253);
+    header.validate().unwrap();
+    let bad_capture =
+        AdapterError::Rejected("home snapshot authority does not match its capture".into());
+    header.capture_id.push('b');
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.capture_id.pop();
+    header.snapshot_class.push('c');
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.snapshot_class = "class\u{0080}name".into();
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+    header.snapshot_class = "snapshot-class".into();
+    header.epoch = 0;
+    assert_eq!(header.validate().unwrap_err(), bad_capture);
+
+    request.home.receipt.request_sha256 = "stale".into();
+    assert_eq!(
+        request.computed_sha256(),
+        "b1088b9dec9b9b8ed428111a3115b5091d02b54d310ad4383b61109c55f2fd90"
+    );
+    request.epoch = 0;
+    assert_eq!(
+        request.validate().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into())
+    );
+}
+
+#[test]
+fn snapshot_receipt_requires_source_authority_and_exact_provider_fields() {
+    use cma_sandbox_adapter::{AdapterError, HomeSnapshotReceipt};
+
+    let mut request = snapshot_request_fixture();
+    let receipt = HomeSnapshotReceipt {
+        capture_id: "capture-é".into(),
+        request_sha256: "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8".into(),
+        snapshot_reference: format!("{}a", "é".repeat(126)),
+        snapshot_generation: "generation".into(),
+    };
+    receipt.validate_for(&request).unwrap();
+    let bad_receipt =
+        AdapterError::Rejected("home snapshot authority does not match its capture".into());
+    for invalid in [
+        HomeSnapshotReceipt {
+            capture_id: "another-capture".into(),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            request_sha256: "f".repeat(64),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            snapshot_reference: "é".repeat(127),
+            ..receipt.clone()
+        },
+        HomeSnapshotReceipt {
+            snapshot_generation: " gen".into(),
+            ..receipt.clone()
+        },
+    ] {
+        assert_eq!(invalid.validate_for(&request).unwrap_err(), bad_receipt);
+    }
+    request.home.receipt.request_sha256.clear();
+    let bad_source_receipt = HomeSnapshotReceipt {
+        capture_id: "wrong".into(),
+        ..receipt
+    };
+    assert_eq!(
+        bad_source_receipt.validate_for(&request).unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+}
+
+#[test]
+fn snapshot_export_clock_preserves_timestamp_and_refusal_order() {
+    use cma_sandbox_adapter::{
+        AdapterError, HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
+        HomeSnapshotObservation, HomeSnapshotReceipt,
+    };
+
+    let mut request = HomeSnapshotExportRequest {
+        snapshot: snapshot_request_fixture(),
+        observation: HomeSnapshotObservation {
+            receipt: HomeSnapshotReceipt {
+                capture_id: "capture-é".into(),
+                request_sha256: "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8"
+                    .into(),
+                snapshot_reference: "snapshot-one".into(),
+                snapshot_generation: "snapshot-uid".into(),
+            },
+            captured_at: Some("1970-01-01T00:00:00Z".into()),
+            ready: true,
+        },
+        runtime_generation: 1,
+        conversations: vec![HomeSnapshotConversationIdentity {
+            agent_id: "a".into(),
+            conversation_id: "conversation-one".into(),
+        }],
+    };
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    assert_eq!(
+        request.computed_sha256().unwrap(),
+        "c364995ad00b77a15b2bbed86d7c7922817d331c0e58bce6afd1feb8354723cb",
+    );
+    request.observation.captured_at = Some("1970-01-01T01:00:00+01:00".into());
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    assert_eq!(
+        request.computed_sha256().unwrap(),
+        "7bcb910557fdca4acd0a7c2a8e1b6809b40d65df213537b6340c4df3f18fce82",
+    );
+
+    let export_refusal =
+        AdapterError::Rejected("snapshot export authority or receipt is inconsistent".into());
+    request.observation.captured_at = Some("1969-12-31T23:59:59.999Z".into());
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    request.observation.captured_at = Some("1969-12-31T23:59:59Z".into());
+    request.validate().unwrap();
+    assert_eq!(
+        request.capture_time_unix_seconds().unwrap_err(),
+        export_refusal
+    );
+    request.observation.captured_at = Some("1970-01-01T00:00:00Z".into());
+    request.runtime_generation = 0;
+    assert_eq!(request.validate().unwrap_err(), export_refusal);
+    request.runtime_generation = 1;
+    request.observation.ready = false;
+    assert_eq!(request.validate().unwrap_err(), export_refusal);
+    request.observation.ready = true;
+    for timestamp in [None, Some("unparsed".into())] {
+        request.observation.captured_at = timestamp;
+        assert_eq!(request.validate().unwrap_err(), export_refusal);
+    }
+
+    request.snapshot.home.receipt.request_sha256.clear();
+    assert_eq!(
+        request.capture_time_unix_seconds().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+}
+
+#[test]
+fn snapshot_export_conversation_authority_is_bounded_and_ordered() {
+    use cma_sandbox_adapter::{
+        AdapterError, HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
+    };
+
+    fn identity(
+        agent_id: impl Into<String>,
+        conversation_id: impl Into<String>,
+    ) -> HomeSnapshotConversationIdentity {
+        HomeSnapshotConversationIdentity {
+            agent_id: agent_id.into(),
+            conversation_id: conversation_id.into(),
+        }
+    }
+
+    let validate = HomeSnapshotExportRequest::validate_conversations;
+    validate(&[]).unwrap();
+    validate(&[identity("A_0-.".repeat(12) + "A_0-", "é".repeat(128))]).unwrap();
+    let refused =
+        AdapterError::Rejected("snapshot export authority or receipt is inconsistent".into());
+    for pair in [
+        identity("", "one"),
+        identity("a".repeat(65), "one"),
+        identity(".reserved", "one"),
+        identity("café", "one"),
+        identity("a", ""),
+        identity("a", "é".repeat(128) + "a"),
+        identity("a", "one\u{a0}"),
+        identity("a", "on\u{85}e"),
+    ] {
+        assert_eq!(validate(&[pair]).unwrap_err(), refused);
+    }
+    let a = identity("a", "one");
+    let b = identity("b", "two");
+    validate(&[a.clone(), b.clone()]).unwrap();
+    for pair in [
+        [b, a.clone()],
+        [a.clone(), identity("a", "two")],
+        [a, identity("b", "one")],
+    ] {
+        assert_eq!(validate(&pair).unwrap_err(), refused);
+    }
+    let mut identities: Vec<_> = (0..256)
+        .map(|index| identity(format!("a-{index:03}"), format!("conversation-{index:03}")))
+        .collect();
+    validate(&identities).unwrap();
+    identities.push(identity("a-256", "conversation-256"));
+    assert_eq!(validate(&identities).unwrap_err(), refused);
+}
+
+#[test]
+fn archive_attribute_names_preserve_list_order() {
+    use cma_sandbox_adapter::archive_source::attributes_policy::next_attribute_name;
+
+    let observed = b"\0alpha\0\0beta\0\0gamma";
+    let mut cursor = 0;
+    let mut names = Vec::new();
+    while let Some((start, end)) = next_attribute_name(observed, cursor) {
+        names.push(&observed[start..end]);
+        cursor = end;
+    }
+    assert_eq!(names, vec![b"alpha".as_slice(), b"beta", b"gamma"]);
+    assert_eq!(next_attribute_name(b"\0\0", 0), None);
+    assert_eq!(next_attribute_name(observed, observed.len() + 1), None);
 }

@@ -1,5 +1,6 @@
 //! Read-only source checks and exact, bounded export records.
 
+use std::borrow::Cow;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
@@ -11,6 +12,15 @@ use crate::failure::{Result, RuntimeError};
 const MAX_RECORD_BYTES: u64 = 256 * 1024;
 
 pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    read_bytes(path)?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|_| invalid("export record is malformed"))
+        })
+        .transpose()
+}
+
+// formal: blocked — Read only a bounded regular record and refuse symbolic links. | Filesystem metadata and reads | The production file descriptor defines the observed type and byte count. | snapshot_export::tests::export_records_are_bounded_and_never_follow_symlinks
+fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -34,9 +44,7 @@ pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return Err(invalid("export record exceeds its size bound"));
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid("export record is malformed"))
+    Ok(Some(bytes))
 }
 
 /// Read a Kubernetes projected file (for example a DownwardAPI annotation).
@@ -44,7 +52,7 @@ pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 /// symlink. Resolve that provider-created link, require the result to remain
 /// under the projected mount, then pass the canonical path through the normal
 /// no-follow reader so user-controlled links are still rejected.
-pub(super) fn read_projected<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+pub(super) fn read_projected(path: &Path) -> Result<Option<Vec<u8>>> {
     let parent = path
         .parent()
         .ok_or_else(|| invalid("projected record has no parent"))?;
@@ -53,22 +61,53 @@ pub(super) fn read_projected<T: DeserializeOwned>(path: &Path) -> Result<Option<
     if !canonical.starts_with(&parent) {
         return Err(invalid("projected record resolves outside its mount"));
     }
-    read(&canonical)
+    read_bytes(&canonical)
 }
 
 pub(super) fn publish<T: Serialize + DeserializeOwned + PartialEq>(
     path: &Path,
     value: &T,
 ) -> Result<()> {
-    if let Some(existing) = read::<T>(path)? {
-        return if &existing == value {
+    publish_record(
+        path,
+        |bytes| {
+            serde_json::from_slice::<T>(bytes)
+                .map(|existing| &existing == value)
+                .map_err(|_| invalid("export record is malformed"))
+        },
+        || {
+            serde_json::to_vec(value)
+                .map(Cow::Owned)
+                .map_err(|_| invalid("export record cannot be encoded"))
+        },
+    )
+}
+
+pub(super) fn publish_export_request(path: &Path, record: &[u8]) -> Result<()> {
+    publish_record(
+        path,
+        |bytes| {
+            layer3_adapter::same_snapshot_export_record(bytes, record)
+                .map_err(|_| invalid("export record is malformed"))
+        },
+        || Ok(Cow::Borrowed(record)),
+    )
+}
+
+// formal: blocked — Reuse identical authority and publish a new bounded record through an atomic link. | Filesystem effects | Publication, readback and symlink refusals are exercised on fixture directories. | snapshot_export::tests::output_cannot_be_reused_by_another_capture_or_accept_corrupted_bytes
+fn publish_record<'a>(
+    path: &Path,
+    matches: impl Fn(&[u8]) -> Result<bool>,
+    encode: impl FnOnce() -> Result<Cow<'a, [u8]>>,
+) -> Result<()> {
+    if let Some(existing) = read_bytes(path)? {
+        return if matches(&existing)? {
             Ok(())
         } else {
             Err(invalid("export record already names different authority"))
         };
     }
-    let bytes =
-        serde_json::to_vec(value).map_err(|_| invalid("export record cannot be encoded"))?;
+    let bytes = encode()?;
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return Err(invalid("export record exceeds its size bound"));
     }
@@ -85,11 +124,11 @@ pub(super) fn publish<T: Serialize + DeserializeOwned + PartialEq>(
         drop(file);
         match crate::fs_durability::hard_link(&temporary, path) {
             Ok(()) => Ok(()),
-            Err(error)
-                if error.kind() == std::io::ErrorKind::AlreadyExists
-                    && read::<T>(path)?.as_ref() == Some(value) =>
-            {
-                Ok(())
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                match read_bytes(path)? {
+                    Some(existing) if matches(&existing)? => Ok(()),
+                    _ => Err(failure(error)),
+                }
             }
             Err(error) => Err(failure(error)),
         }

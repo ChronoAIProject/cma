@@ -1,4 +1,4 @@
-use layer3_adapter::runtime_request_audit::{
+use cma_sandbox_adapter::runtime_request_audit::{
     record_remove_workspace_attempt, STARTUP_MARKER, TARGET,
 };
 use std::{
@@ -113,10 +113,10 @@ fn workspace_removal_audit_keeps_the_exact_optional_fields() {
 }
 
 pub(super) async fn binding_labels(
-    stage: layer3_adapter::binding_diagnostics::Stage,
-    outcome: layer3_adapter::binding_diagnostics::Outcome,
+    stage: cma_sandbox_adapter::binding_diagnostics::Stage,
+    outcome: cma_sandbox_adapter::binding_diagnostics::Outcome,
 ) -> (String, String) {
-    use layer3_adapter::binding_diagnostics::{measure, scope};
+    use cma_sandbox_adapter::binding_diagnostics::{measure, scope};
     use tokio::time::{Duration, Instant};
 
     let capture = Arc::new(Mutex::new(Vec::new()));

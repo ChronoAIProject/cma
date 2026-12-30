@@ -1,4 +1,5 @@
 use super::*;
+use crate::hosted::provider_ownership_acknowledgement::{challenge_refusal, ChallengeRefusal};
 
 pub(super) struct FailedAttempt {
     pub failure: OwnershipExchangeFailure,
@@ -27,7 +28,7 @@ impl ReceiverSelectionFailure {
 }
 
 struct PendingConfirmation<'a> {
-    authority: &'a dyn TransportAuthority,
+    authority: &'a BoundAuthority,
     sent: bool,
 }
 
@@ -104,10 +105,12 @@ impl ProviderHostedControlTransport {
         }
     }
 
+    // formal: open — challenge_refusal proves reply precedence. Phase transitions,
+    // selected-receiver checks and the retry decision still require proofs.
     pub(super) async fn negotiate_attempt(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
         identity: &str,
         deadline: tokio::time::Instant,
@@ -155,19 +158,20 @@ impl ProviderHostedControlTransport {
                 .owner_exchange(endpoint, owner, Phase::Challenge, owner, &status)
                 .await?;
             authority.receiver_observed(identity);
-            challenge_valid.store(
-                uuid::Uuid::parse_str(&challenge.nonce).is_ok(),
-                std::sync::atomic::Ordering::Release,
-            );
-            let reason = if challenge.protocol != OWNER_PROTOCOL_VERSION {
-                Some(Reason::ProtocolMismatch)
-            } else if challenge.valid_for_ms != RECEIVER_LEASE_MS {
-                Some(Reason::LeaseMismatch)
-            } else if uuid::Uuid::parse_str(&challenge.nonce).is_err() {
-                Some(Reason::MalformedReply)
-            } else {
-                None
-            };
+            let nonce_parsed = uuid::Uuid::parse_str(&challenge.nonce).is_ok();
+            challenge_valid.store(nonce_parsed, std::sync::atomic::Ordering::Release);
+            let reason = challenge_refusal(
+                challenge.protocol,
+                OWNER_PROTOCOL_VERSION,
+                challenge.valid_for_ms,
+                RECEIVER_LEASE_MS,
+                nonce_parsed,
+            )
+            .map(|refusal| match refusal {
+                ChallengeRefusal::ProtocolMismatch => Reason::ProtocolMismatch,
+                ChallengeRefusal::LeaseMismatch => Reason::LeaseMismatch,
+                ChallengeRefusal::MalformedNonce => Reason::MalformedReply,
+            });
             if let Some(reason) = reason {
                 return Err(OwnershipFailure {
                     phase: Phase::Challenge,

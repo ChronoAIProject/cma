@@ -5,6 +5,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, HomeVolumeAttachment, Result};
 
+pub(crate) mod digest;
+pub(crate) mod validation;
+use digest::{append_snapshot_digest, SnapshotDigestFields};
+use validation::{snapshot_capture_header_valid, snapshot_receipt_matches, SnapshotReceiptFields};
+
 /// Persist before allocation. Retrying this request must not move the capture boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,30 +21,32 @@ pub struct HomeSnapshotRequest {
 }
 
 impl HomeSnapshotRequest {
+    // formal: open — Check native Home authority before applying the proved snapshot capture header. | home_snapshot::validation::snapshot_capture_header_valid
     pub fn validate(&self) -> Result<()> {
         self.home.receipt.validate_for(&self.home.request)?;
-        if self.epoch == 0 || !identifier(&self.capture_id) || !identifier(&self.snapshot_class) {
+        if !snapshot_capture_header_valid(self.epoch, &self.capture_id, &self.snapshot_class) {
             return Err(invalid());
         }
         Ok(())
     }
 
+    // formal: blocked — Hash the exact ordered snapshot request and receipt fields. | SHA-256 and nested Home request digest | home_snapshot::digest::append_snapshot_digest
     pub fn computed_sha256(&self) -> String {
+        let home_request_sha256 = self.home.request.computed_sha256();
         let mut digest = Sha256::new();
-        digest.update(b"cma-home-snapshot-v1\0");
-        for value in [
-            self.capture_id.as_str(),
-            &self.home.request.computed_sha256(),
-            &self.home.receipt.volume_id,
-            &self.home.receipt.request_sha256,
-            &self.home.receipt.storage_reference,
-            &self.home.receipt.storage_generation,
-            &self.snapshot_class,
-        ] {
-            digest.update((value.len() as u64).to_be_bytes());
-            digest.update(value.as_bytes());
-        }
-        digest.update(self.epoch.to_be_bytes());
+        append_snapshot_digest(
+            &mut digest,
+            SnapshotDigestFields {
+                capture_id: &self.capture_id,
+                home_request_sha256: &home_request_sha256,
+                volume_id: &self.home.receipt.volume_id,
+                receipt_request_sha256: &self.home.receipt.request_sha256,
+                storage_reference: &self.home.receipt.storage_reference,
+                storage_generation: &self.home.receipt.storage_generation,
+                snapshot_class: &self.snapshot_class,
+            },
+            self.epoch,
+        );
         format!("{:x}", digest.finalize())
     }
 }
@@ -55,13 +62,19 @@ pub struct HomeSnapshotReceipt {
 }
 
 impl HomeSnapshotReceipt {
+    // formal: open — Validate the native source request before applying the proved snapshot receipt identity and storage checks. | home_snapshot::validation::snapshot_receipt_matches
     pub fn validate_for(&self, request: &HomeSnapshotRequest) -> Result<()> {
         request.validate()?;
-        if self.capture_id != request.capture_id
-            || self.request_sha256 != request.computed_sha256()
-            || !identifier(&self.snapshot_reference)
-            || !identifier(&self.snapshot_generation)
-        {
+        if !snapshot_receipt_matches(
+            SnapshotReceiptFields {
+                capture_id: &self.capture_id,
+                request_digest: &self.request_sha256,
+                reference: &self.snapshot_reference,
+                generation: &self.snapshot_generation,
+            },
+            &request.capture_id,
+            &request.computed_sha256(),
+        ) {
             return Err(invalid());
         }
         Ok(())
@@ -102,13 +115,6 @@ pub trait HomeSnapshotStore: Send + Sync {
         request: &HomeSnapshotRequest,
         receipt: Option<&HomeSnapshotReceipt>,
     ) -> Result<()>;
-}
-
-fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 253
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
 }
 
 fn invalid() -> AdapterError {

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_acknowledgement_spec.rs
++++ b/src/hosted/provider_ownership_acknowledgement_spec.rs
+@@ -11,3 +11,3 @@
+         Some(AcknowledgementRefusal::AuthorityLost) => protocol == expected_protocol && received != current,
+-        None => protocol == expected_protocol && received == current,
++        None => protocol == expected_protocol,
+     }

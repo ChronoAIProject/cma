@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity.rs
++++ b/src/hosted/retained_output_identity.rs
+@@ -21,3 +21,3 @@
+         SessionIdCheck::String(id) => {
+-            if id == session {
++            if id.len() == session.len() {
+                 None

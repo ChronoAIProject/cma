@@ -285,16 +285,30 @@ async fn deadline_and_store_failure_name_the_phase_without_sending_effects() {
 
 #[tokio::test]
 async fn invalid_nonce_and_wrong_acknowledged_owner_are_distinct_safe_failures() {
-    let challenge =
-        serde_json::json!({"protocol":1,"nonce":"private-response-marker","valid_for_ms":10000});
-    let failure = failed_exchange(
-        Phase::Challenge,
-        Some(("200 OK", challenge.to_string())),
-        false,
-    )
-    .await;
-    assert_eq!(failure.reason, Reason::MalformedReply);
-    assert_eq!(failure.lease_ms, Some(10000));
+    for (protocol, lease_ms, reason) in [
+        (99, 1, Reason::ProtocolMismatch),
+        (1, 1, Reason::LeaseMismatch),
+        (1, 10_000, Reason::MalformedReply),
+    ] {
+        let challenge = serde_json::json!({
+            "protocol": protocol,
+            "nonce": "private-response-marker",
+            "valid_for_ms": lease_ms,
+        });
+        let failure = failed_exchange(
+            Phase::Challenge,
+            Some(("200 OK", challenge.to_string())),
+            false,
+        )
+        .await;
+        assert_eq!(failure, OwnershipFailure {
+            phase: Phase::Challenge,
+            reason,
+            http_status: Some(200),
+            protocol: Some(protocol),
+            lease_ms: Some(lease_ms),
+        });
+    }
     let mut owner = TestAuthority::new(1).owner();
     owner.epoch += 1;
     let confirmation = serde_json::json!({"protocol":1,"owner":owner});

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_acknowledgement_spec.rs
++++ b/src/hosted/provider_ownership_acknowledgement_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> (observed.protocol, observed.agent@, observed.instance@, observed.epoch)
++    result ==> (observed.protocol, observed.agent@, observed.instance@, observed.epoch)
+         == (expected.protocol, expected.agent@, expected.instance@, expected.epoch)

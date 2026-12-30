@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn archive_attribute_count_rule(count: usize, available: bool) -> bool {
+-    available == (count < 128)
++    available == (count < 128) || (available && count == 128)
+ }

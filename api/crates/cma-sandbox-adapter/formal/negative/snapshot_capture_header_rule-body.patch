@@ -1,0 +1,8 @@
+--- a/src/home_snapshot/validation.rs
++++ b/src/home_snapshot/validation.rs
+@@ -10,4 +10,3 @@
+ pub fn snapshot_capture_header_valid(epoch: u64, capture_id: &str, snapshot_class: &str) -> bool {
+-    epoch != 0
+-        && capture_id.as_bytes().len() <= 253
++    capture_id.as_bytes().len() <= 253
+         && identifier(capture_id)

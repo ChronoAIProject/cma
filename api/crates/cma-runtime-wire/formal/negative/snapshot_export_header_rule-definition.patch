@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export/receipt_checks_spec.rs
++++ b/src/home_snapshot_export/receipt_checks_spec.rs
+@@ -11,3 +11,3 @@
+     let exact_binding = observed_request@ == expected_request@ && observed_epoch == expected_epoch;
+-    accepted == (exact_binding && resumed)
++    accepted == (exact_binding && resumed) || (exact_binding && !resumed && accepted)
+ }

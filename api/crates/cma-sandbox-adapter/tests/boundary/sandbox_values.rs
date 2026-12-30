@@ -1,4 +1,4 @@
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     agent_sandbox::PodBinding,
     create_allocation::{AllocationObject, AllocationResource, CreateAllocation},
     file_read_diagnostics::TransportPhase,

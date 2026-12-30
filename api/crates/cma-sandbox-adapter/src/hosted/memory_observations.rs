@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::{process, workspace, InMemoryHostedBackend, MemoryAgent, MutationScope};
-use crate::owner_protocol::{current_authority, TransportAuthority};
+use crate::owner_protocol::{current_authority, BoundAuthority};
 use crate::wire::v4::{
     InitializeWorkspaceFailureEvidence, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
     OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -292,7 +292,7 @@ impl InMemoryHostedBackend {
         &self,
         prompt: InMemoryPromptAcceptance,
         attachment: &Arc<()>,
-        authority: Option<&dyn TransportAuthority>,
+        authority: Option<&BoundAuthority>,
     ) -> crate::Result<()> {
         let revoked =
             || AdapterError::PromptNotWritten("in-memory prompt owner was revoked".into());
@@ -341,6 +341,7 @@ mod tests {
     use super::*;
     use crate::owner_protocol::{scope, test_support::TestAuthority};
     use crate::{AgentOpenRequest, ConversationSendOutcome, RuntimeOptions, SandboxAdapter};
+    use cma_sandbox_contract::owner_protocol::TransportAuthority as _;
 
     #[tokio::test]
     async fn v4_hosted_receiver_observes_prompt_acceptance_before_losing_acknowledgement() {

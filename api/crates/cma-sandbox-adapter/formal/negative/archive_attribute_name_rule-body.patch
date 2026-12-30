@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -35,3 +35,3 @@
+     }
+-    Some((start, end))
++    Some((start, start + 1))
+ }

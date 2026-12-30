@@ -1,0 +1,5 @@
+--- a/src/home_snapshot/digest.rs
++++ b/src/home_snapshot/digest.rs
+@@ -29 +29 @@
+-    field_u64(sink, fields.capture_id);
++    field_u64(sink, fields.snapshot_class);

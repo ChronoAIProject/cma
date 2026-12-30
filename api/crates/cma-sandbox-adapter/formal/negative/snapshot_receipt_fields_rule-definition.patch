@@ -1,0 +1,7 @@
+--- a/src/home_snapshot/validation_spec.rs
++++ b/src/home_snapshot/validation_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    accepted == ((receipt.capture_id@, receipt.request_digest@) == (capture_id@, request_digest@)
++    accepted ==> ((receipt.capture_id@, receipt.request_digest@) == (capture_id@, request_digest@)
+         && volume_identifier_rule(receipt.reference) && receipt.reference.spec_bytes().len() <= 253

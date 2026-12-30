@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -28,3 +28,3 @@
+ pub fn attribute_slot_available(count: usize) -> bool {
+-    count < ATTRIBUTE_LIMIT
++    count <= ATTRIBUTE_LIMIT
+ }

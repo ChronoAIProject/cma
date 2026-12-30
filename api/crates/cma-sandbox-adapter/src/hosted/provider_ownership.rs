@@ -4,14 +4,18 @@ use super::*;
 use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
-    OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, TransportAuthority,
+    OwnershipPhase as Phase, ReceiverCleanup, ReceiverSettlementFailure, BoundAuthority, WithProviderError,
     TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
-#[path = "provider_ownership/cache.rs"]
+use crate::hosted::provider_ownership_acknowledgement::{
+    acknowledgement_refusal, lease_owner_matches, native_receiver_identity, owners_match,
+    AcknowledgementRefusal, OwnerEvidence,
+};
+#[path = "provider_ownership_cache.rs"]
 mod cache;
-#[path = "provider_ownership/sandbox.rs"]
+#[path = "provider_ownership_sandbox.rs"]
 mod sandbox;
 use cache::attempt_deadline;
 pub(super) use cache::{AcquiredLease, ParkedReceiverLease};
@@ -26,7 +30,7 @@ pub(super) struct ReceiverLease {
     cache_key: (String, String),
     renewal: tokio::task::JoinHandle<()>,
     _renewal_guard: Option<cache::OwnershipRenewalGuard>,
-    authority: Arc<dyn TransportAuthority>,
+    authority: Arc<BoundAuthority>,
     owner: TransportOwner,
     endpoint: RuntimeEndpoint,
     state: std::sync::Weak<Mutex<TransportState>>,
@@ -56,7 +60,7 @@ impl ReceiverLease {
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         agent: &str,
     ) -> crate::Result<()> {
         if !self.matches(transport, endpoint, authority, agent)? {
@@ -73,7 +77,12 @@ impl ReceiverLease {
             .just_confirmed
             .swap(false, std::sync::atomic::Ordering::AcqRel)
         {
-            if !authority.is_current() || authority.owner() != self.owner {
+            if !authority.is_current()
+                || !owners_match(
+                    owner_evidence(&authority.owner()),
+                    owner_evidence(&self.owner),
+                )
+            {
                 return Err(rejected());
             }
         } else {
@@ -89,13 +98,16 @@ impl ReceiverLease {
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         agent: &str,
     ) -> crate::Result<bool> {
         // A matching token from a different authority cannot borrow this lease.
         Ok(Arc::ptr_eq(authority, &self.authority)
-            && authority.owner() == self.owner
-            && self.owner.agent_id == agent
+            && lease_owner_matches(
+                owner_evidence(&authority.owner()),
+                owner_evidence(&self.owner),
+                agent,
+            )
             && !self.renewal.is_finished()
             && self.state.ptr_eq(&Arc::downgrade(&transport.state))
             && self.endpoint.control()? == endpoint.control()?
@@ -121,6 +133,8 @@ impl ProviderHostedControlTransport {
         self.receiver_lease_with_budget(endpoint, None).await
     }
 
+    // formal: open — native_receiver_identity fixes custody admission. Renewal scheduling and
+    // lease transitions still require decision proofs across Tokio and the authority port.
     async fn receiver_lease_with_budget(
         &self,
         endpoint: &RuntimeEndpoint,
@@ -136,16 +150,12 @@ impl ProviderHostedControlTransport {
             .map(|(_, pod)| {
                 let sandbox_id = endpoint
                     .native_identity()
-                    .and_then(|id| id.sandbox_id.as_deref())
-                    .filter(|id| !id.is_empty());
-                match (sandbox_id, pod.runtime_generation) {
-                    (Some(id), Some(generation)) if generation > 0 => {
-                        Ok((id.to_owned(), generation))
-                    }
-                    _ => Err(AdapterError::Rejected(
-                        "native Agent receiver identity is incomplete".into(),
-                    )),
-                }
+                    .and_then(|id| id.sandbox_id.as_deref());
+                native_receiver_identity(sandbox_id, pod.runtime_generation)
+                    .map(|(id, generation)| (id.to_owned(), generation))
+                    .ok_or_else(|| {
+                        AdapterError::Rejected("native Agent receiver identity is incomplete".into())
+                    })
             })
             .transpose()?;
         let mut template = self.clone();
@@ -239,7 +249,7 @@ impl ProviderHostedControlTransport {
     async fn negotiate_and_revoke_on_failure(
         &self,
         endpoint: &RuntimeEndpoint,
-        authority: &Arc<dyn TransportAuthority>,
+        authority: &Arc<BoundAuthority>,
         owner: &TransportOwner,
         identity: &str,
         first_deadline: tokio::time::Instant,
@@ -455,32 +465,40 @@ impl ProviderHostedControlTransport {
 }
 
 async fn check_owner(
-    authority: &Arc<dyn TransportAuthority>,
+    authority: &Arc<BoundAuthority>,
     owner: &TransportOwner,
     phase: Phase,
 ) -> crate::Result<()> {
-    if !authority.is_current() || authority.owner() != *owner {
+    if !authority.is_current()
+        || !owners_match(owner_evidence(&authority.owner()), owner_evidence(owner))
+    {
         return Err(rejected());
     }
     authority.check_for_phase(phase).await?;
-    if !authority.is_current() || authority.owner() != *owner {
+    if !authority.is_current()
+        || !owners_match(owner_evidence(&authority.owner()), owner_evidence(owner))
+    {
         return Err(rejected());
     }
     Ok(())
 }
 
+// formal: core — Validate the complete wire acknowledgement before carrying its numeric evidence. | provider_ownership_acknowledgement::acknowledgement_refusal
 fn validate_acknowledgement(
     reply: &OwnerAcknowledgement,
     owner: &TransportOwner,
     phase: Phase,
     status: u16,
 ) -> Result<(), OwnershipFailure> {
-    let reason = if reply.protocol != OWNER_PROTOCOL_VERSION {
-        Reason::ProtocolMismatch
-    } else if reply.owner != *owner {
-        Reason::AuthorityLost
-    } else {
-        return Ok(());
+    let reason = match acknowledgement_refusal(
+        reply.protocol,
+        OWNER_PROTOCOL_VERSION,
+        owner_evidence(&reply.owner),
+        owner_evidence(owner),
+    ) {
+        Some(AcknowledgementRefusal::ProtocolMismatch) => Reason::ProtocolMismatch,
+        Some(AcknowledgementRefusal::AuthorityLost) => Reason::AuthorityLost,
+        None => return Ok(()),
     };
     Err(OwnershipFailure {
         phase,
@@ -491,6 +509,16 @@ fn validate_acknowledgement(
     })
 }
 
+// formal: no decision — Borrow all fields of the owner token for the verifier.
+fn owner_evidence(owner: &TransportOwner) -> OwnerEvidence<'_> {
+    OwnerEvidence {
+        protocol: owner.protocol,
+        agent: &owner.agent_id,
+        instance: &owner.instance_id,
+        epoch: owner.epoch,
+    }
+}
+
 struct ReceiverFence {
     identity: String,
     native_stop: Option<(String, u64)>,
@@ -498,7 +526,7 @@ struct ReceiverFence {
     state: std::sync::Weak<Mutex<TransportState>>,
     endpoint: RuntimeEndpoint,
     owner: TransportOwner,
-    authority: std::sync::Weak<dyn TransportAuthority>,
+    authority: std::sync::Weak<BoundAuthority>,
 }
 
 #[path = "provider_ownership_attempt.rs"]
@@ -513,3 +541,34 @@ mod settlement_tests;
 #[cfg(test)]
 #[path = "provider_ownership_revocation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod acknowledgement_tests {
+    use super::*;
+
+    #[test]
+    fn acknowledgement_protocol_has_priority_over_owner_mismatch() {
+        let owner = TransportOwner {
+            protocol: 1,
+            agent_id: "agent".into(),
+            instance_id: "member".into(),
+            epoch: 4,
+        };
+        let mut reply = OwnerAcknowledgement {
+            protocol: 1,
+            owner: owner.clone(),
+        };
+        assert!(validate_acknowledgement(&reply, &owner, Phase::Confirm, 200).is_ok());
+        reply.owner.epoch = 3;
+        let wrong_owner =
+            validate_acknowledgement(&reply, &owner, Phase::Confirm, 200).unwrap_err();
+        assert_eq!(wrong_owner.reason, Reason::AuthorityLost);
+        reply.protocol = 2;
+        let wrong_both = validate_acknowledgement(&reply, &owner, Phase::Renew, 202).unwrap_err();
+        assert_eq!(wrong_both.reason, Reason::ProtocolMismatch);
+        assert_eq!(wrong_both.phase, Phase::Renew);
+        assert_eq!(wrong_both.protocol, Some(2));
+        assert_eq!(wrong_both.http_status, Some(202));
+        assert_eq!(wrong_both.lease_ms, None);
+    }
+}

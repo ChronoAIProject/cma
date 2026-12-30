@@ -1,0 +1,7 @@
+--- a/src/aborted_cleanup_rules.rs
++++ b/src/aborted_cleanup_rules.rs
+@@ -54,3 +54,3 @@
+             }
+-            return Some(uid);
++            return None;
+         }

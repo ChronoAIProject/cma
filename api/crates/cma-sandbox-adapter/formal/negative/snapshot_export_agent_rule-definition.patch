@@ -1,0 +1,5 @@
+--- a/src/home_snapshot_export/validation_spec.rs
++++ b/src/home_snapshot_export/validation_spec.rs
+@@ -34 +34 @@
+-    &&& accepted ==> width && bytes[0] != b'.' && name_bytes
++    &&& accepted ==> width && name_bytes

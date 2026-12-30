@@ -11,7 +11,7 @@ use kube::{
     api::{Api, AttachedProcess, LogParams, PostParams},
     config::KubeConfigOptions,
 };
-use layer3_adapter::{provider::PersistentHomeVolumes, *};
+use cma_sandbox_adapter::{provider::PersistentHomeVolumes, *};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 

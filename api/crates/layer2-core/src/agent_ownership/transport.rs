@@ -29,6 +29,10 @@ pub(super) struct QualificationRevoke {
 
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
+    type Error = layer3_adapter::AdapterError;
+    type Receiver = dyn ReceiverRevocation;
+    type Deadline = tokio::time::Instant;
+
     #[cfg(feature = "qualification-hooks")]
     fn qualification_revoke_fault(
         &self,

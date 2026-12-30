@@ -1,5 +1,5 @@
 //! Frozen supervisor messages keep the reader and writer from drifting together.
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     stale_turn::{StaleTurnSeal, StaleTurnTarget},
     wire::{v4::StaleTurnStopRequest, RequestFrame},
     RuntimeOutputSource, RuntimeStartupPolicyObservation, RuntimeStatusRequest,

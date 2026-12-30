@@ -1,0 +1,7 @@
+--- a/src/aborted_cleanup_rules_spec.rs
++++ b/src/aborted_cleanup_rules_spec.rs
+@@ -28,3 +28,3 @@
+             && (forall |j: int| 0 <= j < i ==> !owner_reference_matches(#[trigger] owners[j], version, kind, name))
+-            ==> result.is_some() && result->Some_0@ == owners[i].3@
++            ==> result.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_acknowledgement.rs
++++ b/src/hosted/provider_ownership_acknowledgement.rs
+@@ -83,3 +83,3 @@
+         Some(ChallengeRefusal::ProtocolMismatch)
+-    } else if lifetime != expected_lifetime {
++    } else if lifetime != expected_lifetime && nonce_parsed {
+         Some(ChallengeRefusal::LeaseMismatch)

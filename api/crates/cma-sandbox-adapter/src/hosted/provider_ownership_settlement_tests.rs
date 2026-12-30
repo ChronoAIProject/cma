@@ -1,7 +1,7 @@
 use super::super::tests::{json_response, listener, read_request};
 use super::*;
 use crate::owner_protocol::{
-    test_support::TestAuthority, ReceiverRevocation, ReceiverSettlementFailure as Failure,
+    test_support::TestAuthority, ReceiverRevocation, TransportAuthority, ReceiverSettlementFailure as Failure,
     ReceiverSettlementWatch,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +14,7 @@ fn fence(address: std::net::SocketAddr, authority: &Arc<TestAuthority>) -> Arc<R
     ))
     .unwrap();
     let state = Arc::downgrade(&template.state);
-    let binding: Arc<dyn TransportAuthority> = authority.clone();
+    let binding: Arc<BoundAuthority> = authority.clone();
     Arc::new(ReceiverFence {
         identity: "synthetic-receiver".into(),
         native_stop: None,

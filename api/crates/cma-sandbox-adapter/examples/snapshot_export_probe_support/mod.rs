@@ -6,7 +6,7 @@ use std::{
 
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, AttachParams, AttachedProcess, DeleteParams, Preconditions};
-use layer3_adapter::{
+use cma_sandbox_adapter::{
     hosted::{
         CheckpointArchiveDownload, CheckpointArchiveReceipt, CheckpointArchiveStore,
         CheckpointArchiveUpload,
@@ -172,7 +172,7 @@ impl CheckpointArchiveStore for Sink {
     async fn upload(
         &self,
         mut archive: CheckpointArchiveUpload,
-    ) -> layer3_adapter::Result<CheckpointArchiveReceipt> {
+    ) -> cma_sandbox_adapter::Result<CheckpointArchiveReceipt> {
         let mut bytes = Vec::new();
         while let Some(chunk) = archive.chunks.recv().await {
             bytes.extend_from_slice(&chunk?);
@@ -196,7 +196,7 @@ impl CheckpointArchiveStore for Sink {
             size_bytes: archive.size_bytes,
         })
     }
-    async fn download(&self, _: &str) -> layer3_adapter::Result<CheckpointArchiveDownload> {
+    async fn download(&self, _: &str) -> cma_sandbox_adapter::Result<CheckpointArchiveDownload> {
         Err(AdapterError::Rejected("probe sink has no download".into()))
     }
 }

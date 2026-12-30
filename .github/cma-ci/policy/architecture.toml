@@ -285,7 +285,7 @@ name = "cma-sandbox-adapter"
 manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-runtime-wire"]
+allow = ["cma-runtime-wire", "cma-sandbox-contract"]
 
 [[packages]]
 id = "cma-sandbox-contract"
@@ -680,7 +680,7 @@ name = "layer3-adapter"
 manifest = "api/crates/layer3-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "layer3"
-allow = ["cma-resource-execution-protocol", "cma-runtime-wire", "cma-sandbox-adapter", "cma-sandbox-contract"]
+allow = ["cma-sandbox-adapter"]
 
 [[packages]]
 id = "cma-runtime"

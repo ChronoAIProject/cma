@@ -1,0 +1,6 @@
+--- a/src/home_snapshot/validation.rs
++++ b/src/home_snapshot/validation.rs
+@@ -33,3 +33,2 @@
+     receipt.capture_id == capture_id
+-        && receipt.request_digest == request_digest
+         && receipt.reference.as_bytes().len() <= 253

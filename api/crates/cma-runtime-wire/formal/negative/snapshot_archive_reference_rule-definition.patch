@@ -1,0 +1,6 @@
+--- a/src/home_snapshot_export/receipt_checks_spec.rs
++++ b/src/home_snapshot_export/receipt_checks_spec.rs
+@@ -25,2 +25,3 @@
+     accepted == (reference == expected)
++        || (accepted && reference == expected.subrange(0, expected.len() - 1))
+ }

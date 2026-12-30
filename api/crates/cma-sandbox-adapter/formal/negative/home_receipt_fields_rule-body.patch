@@ -1,0 +1,4 @@
+--- a/src/home_volume/receipt.rs
++++ b/src/home_volume/receipt.rs
+@@ -24 +23,0 @@
+-        && receipt.request_digest == request_digest

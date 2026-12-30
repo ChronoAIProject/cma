@@ -14,6 +14,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::{Bridge, LANE_OUTPUT_ACK, MAX_FRAME_BYTES};
 use crate::hosted::update_relay::UpdateRelay;
+use crate::retained_output_identity::{
+    acknowledged_output_progress, retained_output_position_allowed,
+};
 use crate::{AdapterError, ConversationUpdate, RuntimeOutputSource};
 
 const STARTUP_BYTES: usize = 8 * 1024 * 1024;
@@ -131,12 +134,12 @@ impl Bridge {
         let stream = uuid::Uuid::from_slice(&bytes[..16]).map_err(|_| fail())?;
         let cursor = u64::from_be_bytes(bytes[16..24].try_into().map_err(|_| fail())?);
         let mut state = state.lock().await;
-        if stream != state.stream
-            || cursor == 0
-            || state
-                .last_received
-                .is_some_and(|previous| previous.checked_add(1) != Some(cursor))
-        {
+        if !retained_output_position_allowed(
+            stream.as_u128(),
+            state.stream.as_u128(),
+            cursor,
+            state.last_received,
+        ) {
             return Err(fail());
         }
         if state.session.is_some() {
@@ -410,7 +413,14 @@ impl Bridge {
         let stream = uuid::Uuid::parse_str(&source.stream_id)
             .map_err(|_| AdapterError::Rejected(text("invalid output acknowledgement identity")))?;
         let state = state
-            .filter(|state| state.stream == stream && source.cursor > 0)
+            .filter(|state| {
+                retained_output_position_allowed(
+                    stream.as_u128(),
+                    state.stream.as_u128(),
+                    source.cursor,
+                    None,
+                )
+            })
             .ok_or_else(|| {
                 AdapterError::Rejected(text("output acknowledgement changed its stream"))
             })?;
@@ -442,10 +452,10 @@ impl Bridge {
             None => write.await?,
         }
         state.progress.send_if_modified(|last| {
-            if source.cursor <= *last {
+            let Some(next) = acknowledged_output_progress(*last, source.cursor) else {
                 return false;
-            }
-            *last = source.cursor;
+            };
+            *last = next;
             true
         });
         Ok(())

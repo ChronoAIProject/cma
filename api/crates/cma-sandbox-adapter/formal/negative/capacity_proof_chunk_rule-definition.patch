@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_policy_spec.rs
++++ b/src/hosted/provider_capacity_policy_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn capacity_proof_chunk_rule(retained: usize, incoming: usize, result: bool) -> bool {
+-    result <==> (incoming == 0 || retained as int + incoming as int <= 262_144)
++    result ==> (incoming == 0 || retained as int + incoming as int <= 262_144)
+ }

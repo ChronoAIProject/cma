@@ -5,6 +5,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{AdapterError, Result};
 
+pub(crate) mod receipt;
+use receipt::{home_receipt_authority, home_receipt_fields_match, HomeAuthorityRefusal, HomeReceiptFields};
+
 pub use cma_runtime_wire::home_volume::{
     HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest, HomeVolumeScope,
 };
@@ -22,33 +25,42 @@ pub struct HomeVolumeReceipt {
 }
 
 impl HomeVolumeReceipt {
+    // formal: open — Compare the retained native request, exact PVC UID and provider storage reference after the checked receipt and authority mode.
     pub fn validate_for(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
-        if self.volume_id != request.volume_id
-            || self.request_sha256 != request.computed_sha256()
-            || !identifier(&self.storage_reference)
-            || !identifier(&self.storage_generation)
-        {
+        if !home_receipt_fields_match(
+            HomeReceiptFields {
+                volume_id: &self.volume_id,
+                request_digest: &self.request_sha256,
+                storage_reference: &self.storage_reference,
+                storage_generation: &self.storage_generation,
+            },
+            &request.volume_id,
+            &request.computed_sha256(),
+        ) {
             return Err(invalid(
                 "home storage receipt does not match its allocation",
             ));
         }
-        if request.policy.is_native_vct() {
-            let origin = self
-                .native_authority
-                .as_deref()
-                .ok_or_else(|| invalid("native home authority is missing"))?;
-            if origin.claim.request.home != *request
-                || origin.pvc_uid != self.storage_generation
-                || origin.storage_reference()? != self.storage_reference
-            {
-                return Err(invalid(
-                    "native home authority does not match its allocation",
-                ));
+        let origin = home_receipt_authority(
+            request.policy.is_native_vct(),
+            self.native_authority.as_deref(),
+        )
+        .map_err(|refusal| match refusal {
+            HomeAuthorityRefusal::MissingNative => invalid("native home authority is missing"),
+            HomeAuthorityRefusal::UnexpectedNative => {
+                invalid("legacy home cannot change controller ownership mode")
             }
-        } else if self.native_authority.is_some() {
+        })?;
+        let Some(origin) = origin else {
+            return Ok(());
+        };
+        if origin.claim.request.home != *request
+            || origin.pvc_uid != self.storage_generation
+            || origin.storage_reference()? != self.storage_reference
+        {
             return Err(invalid(
-                "legacy home cannot change controller ownership mode",
+                "native home authority does not match its allocation",
             ));
         }
         Ok(())

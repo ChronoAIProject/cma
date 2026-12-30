@@ -8,11 +8,8 @@ use crate::ingress_budget::{IngressBudget, IngressReservation};
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
+use crate::retained_output_identity::{session_id_refusal, SessionIdCheck};
 use crate::{AdapterError, ConversationUpdate};
-
-#[path = "retained_output_identity.rs"]
-mod retained_output_identity;
-use retained_output_identity::{session_id_refusal, SessionIdCheck};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,12 +67,10 @@ impl HeldOutput {
         };
         let id = match frame.pointer("/params/sessionId") {
             None => SessionIdCheck::Missing,
-            Some(serde_json::Value::String(id)) => SessionIdCheck::String {
-                matches_session: id == session,
-            },
+            Some(serde_json::Value::String(id)) => SessionIdCheck::String(id),
             Some(_) => SessionIdCheck::NonString,
         };
-        if let Some(session_id_state) = session_id_refusal(id) {
+        if let Some(session_id_state) = session_id_refusal(id, session) {
             // receive_output checked the frame stream before holding it. ACP
             // carries no verified earlier-session or child-session lineage.
             tracing::error!(

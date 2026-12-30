@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure.rs
++++ b/src/owner_protocol/failure.rs
+@@ -110,3 +110,3 @@
+                 404 => MissingRoute,
+-                401 | 403 => HttpAuthRefused,
++                401 | 402 => HttpAuthRefused,
+                 _ => HttpRefused,

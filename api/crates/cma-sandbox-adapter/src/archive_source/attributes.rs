@@ -1,34 +1,34 @@
 //! Lossless extended metadata. Unknown or changing attributes refuse capture.
 use super::*;
 use std::{ffi::CString, os::fd::AsRawFd};
-const LIMIT: usize = 1024 * 1024;
+use super::attributes_policy::{
+    attribute_slot_available, bounded_attribute_bytes, exact_attribute_read, next_attribute_name,
+};
+
+// formal: open — Capture the complete ordered extended attribute set without accepting an incomplete or changing read. | extended_metadata_is_retained_and_drift_detected
 pub(super) fn read(directory: &File, name: Option<&[u8]>) -> Result<Vec<(String, String)>> {
     let path = anchored_path(directory, name)?;
-    let size = unsafe { list(path.as_ptr(), std::ptr::null_mut(), 0) };
-    if size < 0 || size as usize > LIMIT {
-        return Err(INVALID);
-    }
-    let mut names = vec![0u8; size as usize];
+    let observed_size = unsafe { list(path.as_ptr(), std::ptr::null_mut(), 0) };
+    let (size, _) = bounded_attribute_bytes(0, observed_size).ok_or(INVALID)?;
+    let mut names = vec![0u8; size];
     let actual = unsafe { list(path.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
-    if actual != size {
+    if !exact_attribute_read(size, actual) {
         return Err(INVALID);
     }
     let mut result = Vec::new();
     let mut total = 0;
-    for name in names.split(|v| *v == 0).filter(|n| !n.is_empty()) {
-        if result.len() >= 128 {
+    let mut cursor = 0;
+    while let Some((start, end)) = next_attribute_name(&names, cursor) {
+        let name = &names[start..end];
+        cursor = end;
+        if !attribute_slot_available(result.len()) {
             return Err(INVALID);
         }
         let key = CString::new(name).map_err(|_| INVALID)?;
-        let size = unsafe { get(path.as_ptr(), key.as_ptr(), std::ptr::null_mut(), 0) };
-        if size < 0 || size as usize > LIMIT {
-            return Err(INVALID);
-        }
-        total += size as usize;
-        if total > LIMIT {
-            return Err(INVALID);
-        }
-        let mut value = vec![0u8; size as usize];
+        let observed_size = unsafe { get(path.as_ptr(), key.as_ptr(), std::ptr::null_mut(), 0) };
+        let (size, updated_total) = bounded_attribute_bytes(total, observed_size).ok_or(INVALID)?;
+        total = updated_total;
+        let mut value = vec![0u8; size];
         let actual = unsafe {
             get(
                 path.as_ptr(),
@@ -37,7 +37,7 @@ pub(super) fn read(directory: &File, name: Option<&[u8]>) -> Result<Vec<(String,
                 value.len(),
             )
         };
-        if actual != size {
+        if !exact_attribute_read(size, actual) {
             return Err(INVALID);
         }
         result.push((STANDARD.encode(name), STANDARD.encode(value)));

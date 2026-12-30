@@ -1,0 +1,7 @@
+--- a/src/hosted/retained_output_identity_spec.rs
++++ b/src/hosted/retained_output_identity_spec.rs
+@@ -41,3 +41,3 @@
+     &&& ((next is None) <==> receipt <= current)
+-    &&& (next is Some ==> next->Some_0 == receipt)
++    &&& (next is Some ==> next->Some_0 >= receipt)
+ }

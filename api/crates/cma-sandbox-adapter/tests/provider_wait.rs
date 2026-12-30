@@ -6,16 +6,16 @@ use std::{
 };
 
 use bytes::Bytes;
+use cma_sandbox_adapter::{
+    agent_sandbox::{AgentSandboxClient, AgentSandboxConfig, PoolProjection, PoolReflectorCache},
+    RuntimeHandle,
+};
 use futures_util::{stream, StreamExt};
 use http::{Request, Response};
 use http_body_util::StreamBody;
 use hyper::body::Frame;
 use k8s_openapi::jiff::Timestamp;
 use kube::{client::Body, Client};
-use layer3_adapter::{
-    agent_sandbox::{AgentSandboxClient, AgentSandboxConfig, PoolProjection, PoolReflectorCache},
-    RuntimeHandle,
-};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 

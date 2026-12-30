@@ -1,0 +1,5 @@
+--- a/src/home_volume/receipt_spec.rs
++++ b/src/home_volume/receipt_spec.rs
+@@ -13 +13 @@
+-    &&& accepted ==> allocation && digest && storage
++    &&& accepted ==> allocation && storage
