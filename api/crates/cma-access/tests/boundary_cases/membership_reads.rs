@@ -314,3 +314,22 @@ async fn stream_keeps_live_independent_authority_and_refuses_foreign_evidence() 
     .await;
     assert_eq!(result, Ok(()));
 }
+
+#[test]
+fn organization_choices_preserve_the_wire_fields() {
+    for (role, label, display_name) in [
+        (OrganizationRole::Admin, "admin", Some("Team")),
+        (OrganizationRole::Member, "member", None),
+        (OrganizationRole::Viewer, "viewer", Some("Guests")),
+    ] {
+        let choice = OrganizationChoice {
+            id: SubjectId::new("org"),
+            role,
+            display_name: display_name.map(str::to_owned),
+        };
+        assert_eq!(
+            serde_json::to_value(&choice).unwrap(),
+            serde_json::json!({"id": "org", "role": label, "display_name": display_name})
+        );
+    }
+}

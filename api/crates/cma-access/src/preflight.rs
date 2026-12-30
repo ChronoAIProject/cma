@@ -1,7 +1,7 @@
 //! Authorized metadata-only dry-run. No log access, admission or runtime calls.
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use cma_types::{
     resource_access::{AccessPurpose, ResourceCapability, ResourceTarget},
@@ -14,13 +14,26 @@ pub use cma_sandbox_domain::capacity_recovery::CapacityRecoveryDisposition;
 
 /// This observation never claims certified source evidence or recovery success.
 /// The original request and runtime/home/input identities stay internal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapacityRecoveryPreflight {
     pub agent_id: AgentId,
     pub disposition: CapacityRecoveryDisposition,
     pub observed_revision: u64,
     pub through_seq: u64,
     pub evaluated_at: String,
+}
+
+impl Serialize for CapacityRecoveryPreflight {
+    // formal: blocked — Write the exact preflight wire fields. | Serde | SerializeStruct dispatches each original field in order, using the text of the transparent AgentId. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut record = serializer.serialize_struct("CapacityRecoveryPreflight", 5)?;
+        record.serialize_field("agent_id", self.agent_id.as_str())?;
+        record.serialize_field("disposition", &self.disposition)?;
+        record.serialize_field("observed_revision", &self.observed_revision)?;
+        record.serialize_field("through_seq", &self.through_seq)?;
+        record.serialize_field("evaluated_at", &self.evaluated_at)?;
+        record.end()
+    }
 }
 
 /// The access service supplies a current, fenced view of the four aggregate records.
