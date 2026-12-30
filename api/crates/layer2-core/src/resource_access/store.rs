@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, SandboxId, SubjectId};
 
-use super::{ResourceActor, ResourceOwner, ResourceScope, ResourceShare};
+use super::{ResourceOwner, ResourceScope, ResourceShare};
 
 pub use cma_types::resource_access::ResourceTarget;
 
