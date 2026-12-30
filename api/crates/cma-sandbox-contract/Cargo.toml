@@ -99,6 +99,7 @@ items = [
     "provider_selection::AgentProvider::Codex",
     "provider_selection::AgentProvider::connection_services",
     "provider_selection::AgentProvider::reserved_environment_names",
+    "provider_selection::AgentProvider::reserved_skill_array",
     "provider_selection::AgentProvider::reserved_skill_ids",
     "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
     "provider_selection::CONNECTION_SERVICES",
