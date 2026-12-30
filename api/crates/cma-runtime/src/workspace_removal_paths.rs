@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -36,13 +37,13 @@ pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Resul
     if !directory_if_present(&path)? {
         return Ok(Presence::Absent);
     }
-    classify_checkout(&path, workspace_id, true)
+    classify_checkout(&path, workspace_id, 0)
 }
 
 // formal: blocked — Read the checkout marker through a no-follow descriptor before mapping the observed ID. | checkout_site_contract
-fn classify_checkout(path: &Path, workspace_id: &str, published: bool) -> Result<Presence> {
+fn classify_checkout(path: &Path, workspace_id: &str, index: usize) -> Result<Presence> {
     let identity = workspace_identity(path)?;
-    match checkout_site(published, identity.as_bytes(), workspace_id.as_bytes()) {
+    match checkout_site(index, identity.as_bytes(), workspace_id.as_bytes()) {
         Some(true) => Ok(Presence::Original),
         Some(false) => Ok(Presence::Successor),
         None => Err(unsafe_path()),
@@ -82,7 +83,7 @@ pub(crate) fn inspect_location(
                 "multiple published, staged or quarantined Workspace directories exist",
             ));
         }
-        let presence = classify_checkout(path, workspace_id, index == 0)?;
+        let presence = classify_checkout(path, workspace_id, index)?;
         let original = (presence == Presence::Original).then(|| path.to_owned());
         found = Some((presence, original));
     }
@@ -317,18 +318,26 @@ pub(crate) fn isolate_historical_workspace(
 }
 
 impl RemovalScope<'_> {
-    // formal: blocked — Compare native Path components with the published name and both private locations. | isolation_source_contract
+    // formal: blocked — Normalize the Path through std::path::Components. | isolation_source_contract
     fn recorded_source<'a>(&'a self, saved: &'a RemovalIsolation) -> Option<&'a Path> {
-        let live = Path::new(self.name);
         let observed = saved.source.as_deref().map(|source| {
-            let private = Path::new(".cma");
-            (
-                source == live,
-                source == private.join("preparing").join(self.workspace_id),
-                source == private.join("removing").join(self.workspace_id),
-            )
+            source
+                .components()
+                .map(|part| part.as_os_str().as_bytes())
+                .collect::<Vec<_>>()
         });
-        isolation_source(self.historical, observed).then(|| saved.source.as_deref().unwrap_or(live))
+        isolation_source(
+            self.historical,
+            observed.as_deref(),
+            self.name.as_bytes(),
+            self.workspace_id.as_bytes(),
+        )
+        .then(|| {
+            saved
+                .source
+                .as_deref()
+                .unwrap_or_else(|| Path::new(self.name))
+        })
     }
 
     fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
@@ -604,4 +613,56 @@ fn qualified_trash_binds_the_operation_to_the_full_checkout_marker() {
         None
     );
     fs::remove_dir_all(checkout).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn replay_source_uses_native_components_and_the_recorded_workspace_id() {
+    let mut scope = RemovalScope {
+        operation: "purge",
+        workspace_id: "original",
+        name: "notes",
+        historical: true,
+    };
+    let mut saved = RemovalIsolation {
+        operation: scope.operation.to_owned(),
+        workspace_id: scope.workspace_id.to_owned(),
+        name: scope.name.to_owned(),
+        source: None,
+        identity: (1, 2),
+        isolated: true,
+    };
+    assert!(scope.recorded_source(&saved).is_none());
+    for source in [
+        "notes",
+        "notes//.",
+        ".cma/preparing/original",
+        ".cma//./removing/original/",
+        ".cma/preparing/notes",
+        ".cma/removing/foreign",
+        ".cma/preparing/original/more",
+        "./notes",
+        "/notes",
+        "../notes",
+        ".cma/preparing/../original",
+        ".cma/preparing/./original",
+    ] {
+        saved.source = Some(PathBuf::from(source));
+        let native = Path::new(source);
+        let published = native == Path::new("notes");
+        let private = native == Path::new(".cma/preparing/original")
+            || native == Path::new(".cma/removing/original");
+        for historical in [false, true] {
+            scope.historical = historical;
+            let permit = published || (historical && private);
+            assert_eq!(
+                scope.recorded_source(&saved),
+                permit.then_some(native),
+                "{source} {historical}"
+            );
+        }
+    }
+    scope.historical = false;
+    saved.source = None;
+    assert_eq!(scope.recorded_source(&saved), Some(Path::new("notes")));
 }

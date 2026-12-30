@@ -1903,40 +1903,63 @@ fn writer_descendant_contract() {
 #[test]
 fn setup_exempt_contract() {
     use cma_runtime::discard::setup_exempt;
+    let current = (42, 101);
     for state in ['S', 'R', 'T', 't'] {
-        assert!(!setup_exempt(state, false, false, false));
-        assert!(setup_exempt(state, true, false, false));
-        assert!(setup_exempt(state, false, true, false));
-        assert!(setup_exempt(state, false, false, true));
+        assert!(!setup_exempt(state, current, None, None, None));
+        assert!(!setup_exempt(
+            state,
+            current,
+            Some(41),
+            Some(43),
+            Some((42, 100))
+        ));
+        assert!(!setup_exempt(state, current, None, None, Some((43, 101))));
+        assert!(setup_exempt(state, current, Some(42), None, None));
+        assert!(setup_exempt(state, current, None, Some(42), None));
+        assert!(setup_exempt(state, current, None, None, Some(current)));
     }
     for state in ['Z', 'X'] {
-        assert!(setup_exempt(state, false, false, false));
+        assert!(setup_exempt(state, current, None, None, None));
     }
 }
 
 #[test]
 fn checkout_site_contract() {
     use cma_runtime::discard::checkout_site;
-    assert_eq!(checkout_site(false, b"old", b"new"), None);
-    assert_eq!(checkout_site(true, b"old", b"new"), Some(false));
-    for published in [true, false] {
-        assert_eq!(checkout_site(published, b"id", b"id"), Some(true));
+    assert_eq!(checkout_site(0, b"old", b"new"), Some(false));
+    for index in [1, 2, usize::MAX] {
+        assert_eq!(checkout_site(index, b"old", b"new"), None);
+    }
+    for index in [0, 1, 2] {
+        assert_eq!(checkout_site(index, b"id", b"id"), Some(true));
     }
 }
 
 #[test]
 fn isolation_source_contract() {
     use cma_runtime::discard::isolation_source;
-    assert!(isolation_source(false, None));
-    assert!(!isolation_source(true, None));
-    for live in [true, false] {
-        for preparing in [true, false] {
-            for removing in [true, false] {
-                let seen = Some((live, preparing, removing));
-                assert_eq!(isolation_source(false, seen), live);
-                assert_eq!(isolation_source(true, seen), live || preparing || removing);
-            }
+    let permit = |historical, parts: Option<&[&[u8]]>| {
+        isolation_source(historical, parts, b"notes", b"original")
+    };
+    assert!(permit(false, None));
+    assert!(!permit(true, None));
+    for historical in [true, false] {
+        assert!(permit(historical, Some(&[b"notes"])));
+        assert!(!permit(historical, Some(&[])));
+        assert!(!permit(historical, Some(&[b"original"])));
+        for stage in [b"preparing".as_slice(), b"removing"] {
+            assert_eq!(
+                permit(historical, Some(&[b".cma", stage, b"original"])),
+                historical
+            );
+            assert!(!permit(historical, Some(&[b".cma", stage, b"notes"])));
+            assert!(!permit(
+                historical,
+                Some(&[b".cma", stage, b"original", b"extra"])
+            ));
+            assert!(!permit(historical, Some(&[b"other", stage, b"original"])));
         }
+        assert!(!permit(historical, Some(&[b".cma", b"other", b"original"])));
     }
 }
 

@@ -1,5 +1,5 @@
 --- a/src/discard.rs
 +++ b/src/discard.rs
-@@ -455,1 +455,1 @@
--    state == 'Z' || state == 'X' || ancestor || sibling || preexisting
-+    state == 'S' || state == 'Z' || state == 'X' || ancestor || sibling || preexisting
+@@ -466,1 +466,1 @@
+-        Some(saved) => saved.0 == current.0 && saved.1 == current.1,
++        Some(saved) => saved.0 == current.0,

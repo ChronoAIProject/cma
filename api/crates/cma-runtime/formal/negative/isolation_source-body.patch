@@ -1,5 +1,5 @@
 --- a/src/discard.rs
 +++ b/src/discard.rs
-@@ -472,1 +472,1 @@
--        None => !historical,
-+        None => true,
+@@ -499,1 +499,1 @@
+-        && exact_bytes(parts[2], workspace_id)
++        && exact_bytes(parts[2], name)

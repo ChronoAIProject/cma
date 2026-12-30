@@ -1363,17 +1363,20 @@ verus! {
         assert(owned && session.is_none() ==> parent.unwrap() <= start);
     }
 
-    pub fn check_setup_exempt(state: char, ancestor: bool, sibling: bool, preexisting: bool) {
-        let late = setup_exempt('S',false,false,false);
-        assert(!late); // checks setup_exempt_rule as setup_exempt with check_setup_exempt in setup_exempt_contract
-        let before = setup_exempt('S',false,false,true);
-        assert(before);
-        let skip = setup_exempt(state,ancestor,sibling,preexisting);
-        assert(!skip ==> !ancestor && !sibling && !preexisting);
-        assert(skip && !ancestor && !sibling && !preexisting ==> state == 'X' || state == 'Z');
+    pub fn check_setup_exempt(state: char, current: (i32, u64), ancestor: Option<i32>, sibling: Option<i32>, snapshot: Option<(i32, u64)>) {
+        let reused = setup_exempt('S',(42,101),None,None,Some((42,100)));
+        assert(!reused); // checks setup_exempt_rule as setup_exempt with check_setup_exempt in setup_exempt_contract
+        let prior = setup_exempt('S',(42,100),None,None,Some((42,100)));
+        assert(prior);
+        let wrong_pid = setup_exempt('S',(42,100),Some(7),Some(9),Some((43,100)));
+        assert(!wrong_pid);
+        let skip = setup_exempt(state,current,ancestor,sibling,snapshot);
+        assert(skip && state != 'Z' && state != 'X' && ancestor != Some(current.0) && sibling != Some(current.0) ==> snapshot == Some(current));
+        assert(snapshot == Some(current) ==> skip);
+        assert(!skip ==> ancestor != Some(current.0) && sibling != Some(current.0));
     }
 
-    pub fn check_checkout_site(published: bool, observed: &[u8], expected: &[u8]) {
+    pub fn check_checkout_site(index: usize, observed: &[u8], expected: &[u8]) {
         let old: &[u8] = &[97u8;3];
         let other: &[u8] = &[98u8;3];
         assert(old@[0] != other@[0]);
@@ -1384,32 +1387,49 @@ verus! {
                 }
             }
         }
-        let foreign = checkout_site(false, old, other);
+        let foreign = checkout_site(1, old, other);
         assert(foreign.is_none()); // checks checkout_site_rule as checkout_site with check_checkout_site in checkout_site_contract
-        let named = checkout_site(true, old, other);
+        let quarantined = checkout_site(2,old,other);
+        assert(quarantined.is_none());
+        let named = checkout_site(0, old, other);
         assert(named == Some(false));
-        let matched = checkout_site(false, b"id", b"id");
+        let matched = checkout_site(2, b"id", b"id");
         assert(matched == Some(true));
-        let site = checkout_site(published, observed, expected);
+        let site = checkout_site(index, observed, expected);
         assert(site == Some(true) ==> observed@.len() == expected@.len());
         assert forall|i:int| site == Some(true) && 0 <= i < expected@.len() implies #[trigger] observed@[i] == expected@[i] by {
             assert(observed@[0+i] == expected@[i]);
         }
-        assert(site == Some(false) ==> published && observed@ != expected@);
-        assert(site.is_none() ==> !published && observed@ != expected@);
+        assert(site == Some(false) ==> index == 0 && observed@ != expected@);
+        assert(site.is_none() ==> index != 0 && observed@ != expected@);
     }
 
-    pub fn check_isolation_source(historical: bool, observed: Option<(bool, bool, bool)>) {
-        let absent = isolation_source(true, None);
-        assert(!absent); // checks isolation_source_rule as isolation_source with check_isolation_source in isolation_source_contract
-        let old = isolation_source(false, None);
-        assert(old);
-        let restored = isolation_source(true,Some((false,true,false)));
-        assert(restored);
-        let permit = isolation_source(historical,observed);
-        assert(permit && historical ==> observed.is_some());
-        assert(permit && !historical && observed.is_some() ==> observed.unwrap().0);
-        assert(permit && observed.is_some() && !observed.unwrap().0 ==> historical && (observed.unwrap().1 || observed.unwrap().2));
+    pub fn check_isolation_source(historical: bool, source: Option<&[&[u8]]>, name: &[u8], workspace_id: &[u8]) {
+        let live: &[u8] = &[97u8;5];
+        let original: &[u8] = &[98u8;8];
+        let swapped: &[&[u8]] = &[b".cma", b"preparing", live];
+        let foreign = isolation_source(true,Some(swapped),live,original);
+        assert(!foreign); // checks isolation_source_rule as isolation_source with check_isolation_source in isolation_source_contract
+        let valid: &[&[u8]] = &[b".cma", b"removing", original];
+        let recovered = isolation_source(true,Some(valid),live,original);
+        assert(recovered);
+        let absent = isolation_source(true,None,live,original);
+        assert(!absent);
+        let current = isolation_source(false,None,live,original);
+        assert(current);
+        let allowed = isolation_source(historical,source,name,workspace_id);
+        assert(allowed && historical ==> source.is_some());
+        if allowed && source.is_some() {
+            let ghost parts = source.unwrap()@;
+            assert(parts.len() == 1 || (historical && parts.len() == 3));
+            assert(parts.len() == 1 ==> parts[0]@.len() == name@.len());
+            if source.unwrap().len() == 3 {
+                assert(parts[0]@.len() == 4 && parts[2]@.len() == workspace_id@.len());
+                assert forall|i:int| 0 <= i < workspace_id@.len() implies #[trigger] parts[2]@[i] == workspace_id@[i] by {
+                    assert(parts[2]@[0+i] == workspace_id@[i]);
+                }
+            }
+        }
     }
 
     pub fn check_isolation_key(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8])) {

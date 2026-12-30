@@ -1,5 +1,7 @@
 --- a/src/discard_spec.rs
 +++ b/src/discard_spec.rs
-@@ -157,1 +157,1 @@
--        result == (if same_bytes(observed@, expected@) { Some(true) } else if published { Some(false) } else { None })
-+        result == (if same_bytes(observed@, expected@) { Some(true) } else { Some(false) })
+@@ -159,2 +159,2 @@
+-        &&& (result == Some(false) <==> index == 0 && !same_bytes(observed@, expected@))
+-        &&& (result.is_none() <==> index != 0 && !same_bytes(observed@, expected@))
++        &&& (result == Some(false) <==> index <= 1 && !same_bytes(observed@, expected@))
++        &&& (result.is_none() <==> index > 1 && !same_bytes(observed@, expected@))

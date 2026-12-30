@@ -1,5 +1,5 @@
 --- a/src/discard_spec.rs
 +++ b/src/discard_spec.rs
-@@ -153,1 +153,1 @@
--        result <==> !(state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
-+        result <==> !(state != 'S' && state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
+@@ -154,1 +154,1 @@
+-            || (snapshot.is_some() && snapshot.unwrap().0 == current.0 && snapshot.unwrap().1 == current.1)
++            || (snapshot.is_some() && snapshot.unwrap().0 == current.0)

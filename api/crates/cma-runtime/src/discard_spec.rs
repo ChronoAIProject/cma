@@ -149,16 +149,27 @@ verus! {
         result <==> pid >= 2 && ((parent.is_some() && parent.unwrap() <= start) || (session.is_some() && session.unwrap() <= start))
     }
 
-    pub open spec fn setup_exempt_rule(state: char, ancestor: bool, sibling: bool, preexisting: bool, result: bool) -> bool {
-        result <==> !(state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
+    pub open spec fn setup_exempt_rule(state: char, current: (i32, u64), ancestor: Option<i32>, sibling: Option<i32>, snapshot: Option<(i32, u64)>, result: bool) -> bool {
+        result <==> state == 'Z' || state == 'X' || ancestor == Some(current.0) || sibling == Some(current.0)
+            || (snapshot.is_some() && snapshot.unwrap().0 == current.0 && snapshot.unwrap().1 == current.1)
     }
 
-    pub open spec fn checkout_site_rule(published: bool, observed: &[u8], expected: &[u8], result: Option<bool>) -> bool {
-        result == (if same_bytes(observed@, expected@) { Some(true) } else if published { Some(false) } else { None })
+    pub open spec fn checkout_site_rule(index: usize, observed: &[u8], expected: &[u8], result: Option<bool>) -> bool {
+        &&& (result == Some(true) <==> same_bytes(observed@, expected@))
+        &&& (result == Some(false) <==> index == 0 && !same_bytes(observed@, expected@))
+        &&& (result.is_none() <==> index != 0 && !same_bytes(observed@, expected@))
     }
 
-    pub open spec fn isolation_source_rule(historical: bool, observed: Option<(bool, bool, bool)>, result: bool) -> bool {
-        result <==> (observed.is_none() && !historical) || (observed.is_some() && (observed.unwrap().0 || (historical && (observed.unwrap().1 || observed.unwrap().2))))
+    pub open spec fn isolation_source_rule(historical: bool, source: Option<&[&[u8]]>, name: &[u8], workspace_id: &[u8], result: bool) -> bool {
+        result <==> (source.is_none() && !historical) || (source.is_some() && {
+            let path = source.unwrap()@;
+            let published = path.len() == 1 && same_bytes(path[0]@, name@);
+            let private = historical && path.len() == 3
+                && same_bytes(path[0]@, b".cma"@)
+                && (same_bytes(path[1]@, b"preparing"@) || same_bytes(path[1]@, b"removing"@))
+                && same_bytes(path[2]@, workspace_id@);
+            published || private
+        })
     }
 
     pub open spec fn isolation_key_rule(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8]), result: bool) -> bool {

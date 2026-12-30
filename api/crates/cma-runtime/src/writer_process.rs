@@ -167,11 +167,16 @@ pub(super) fn verify_absence_since(
         .collect::<BTreeMap<_, _>>();
     let sibling_processes = session_processes(table, &verified);
     for (pid, record) in table {
+        let current = (*pid, record.started);
+        // An exact snapshot row, if present, is the last row at or before this pair.
+        // A predecessor can be an earlier incarnation or another PID.
+        let snapshot = preexisting.range(..=current).next_back().copied();
         if setup_exempt(
             record.state,
-            ancestors.contains(pid),
-            sibling_processes.contains(pid),
-            preexisting.contains(&(*pid, record.started)),
+            current,
+            ancestors.get(pid).copied(),
+            sibling_processes.get(pid).copied(),
+            snapshot,
         ) {
             continue;
         }

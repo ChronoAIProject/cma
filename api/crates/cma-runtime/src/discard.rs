@@ -450,28 +450,53 @@ pub fn writer_descendant(pid: i32, start: u64, parent: Option<u64>, session: Opt
     pid > 1 && (session_member(start, parent) || session_member(start, session))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_exempt_rule(state, ancestor, sibling, preexisting, result)))]
-pub fn setup_exempt(state: char, ancestor: bool, sibling: bool, preexisting: bool) -> bool {
-    state == 'Z' || state == 'X' || ancestor || sibling || preexisting
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_exempt_rule(state, current, ancestor, sibling, snapshot, result)))]
+pub fn setup_exempt(
+    state: char,
+    current: (i32, u64),
+    ancestor: Option<i32>,
+    sibling: Option<i32>,
+    snapshot: Option<(i32, u64)>,
+) -> bool {
+    if state == 'Z' || state == 'X' || ancestor == Some(current.0) || sibling == Some(current.0) {
+        return true;
+    }
+    match snapshot {
+        None => false,
+        Some(saved) => saved.0 == current.0 && saved.1 == current.1,
+    }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkout_site_rule(published, observed, expected, result)))]
-pub fn checkout_site(published: bool, observed: &[u8], expected: &[u8]) -> Option<bool> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkout_site_rule(index, observed, expected, result)))]
+pub fn checkout_site(index: usize, observed: &[u8], expected: &[u8]) -> Option<bool> {
     if exact_bytes(observed, expected) {
         Some(true)
-    } else if published {
+    } else if index == 0 {
         Some(false)
     } else {
         None
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolation_source_rule(historical, observed, result)))]
-pub fn isolation_source(historical: bool, observed: Option<(bool, bool, bool)>) -> bool {
-    match observed {
-        None => !historical,
-        Some((live, preparing, removing)) => live || (historical && (preparing || removing)),
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolation_source_rule(historical, source, name, workspace_id, result)))]
+pub fn isolation_source(
+    historical: bool,
+    source: Option<&[&[u8]]>,
+    name: &[u8],
+    workspace_id: &[u8],
+) -> bool {
+    let parts = match source {
+        Some(parts) => parts,
+        None => return !historical,
+    };
+    if parts.len() == 1 {
+        return exact_bytes(parts[0], name);
     }
+    historical
+        && parts.len() == 3
+        && exact_bytes(parts[0], b".cma")
+        && (exact_bytes(parts[1], b"preparing") || exact_bytes(parts[1], b"removing"))
+        && exact_bytes(parts[2], workspace_id)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures isolation_key_rule(saved, requested, result)))]

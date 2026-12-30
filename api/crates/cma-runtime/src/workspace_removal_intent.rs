@@ -4,14 +4,8 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use cma_runtime::discard::{
-    discard_absence, discard_join, discard_plan, discard_preflight, legacy_isolation, staging_key,
-    Absence, DiscardPlan, DiscardState, JoinDecision, Preparation, StageObservation,
-};
-use layer3_adapter::{
-    wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage},
-    WorkspaceRemoveRequest,
-};
+use cma_runtime_wire::wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage};
+use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -21,6 +15,10 @@ use crate::workspace_source::staging::{clear_unrecorded, ensure_directory, exist
 use crate::workspace_source::{
     discard_unconfirmed, read_staging_json, require_unpublished_workspace, staging_digest, trash,
     validate_staging_request, verified_discard_checkout,
+};
+use cma_runtime::discard::{
+    discard_absence, discard_join, discard_plan, discard_preflight, legacy_isolation, staging_key,
+    Absence, DiscardPlan, DiscardState, JoinDecision, Preparation, StageObservation,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
