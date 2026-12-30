@@ -9,7 +9,9 @@ use super::{
 use axum::Extension;
 use layer2_core::{
     resource_access::*,
-    sandbox::{agent_filesystem::AgentFileService, store::SandboxStore},
+    sandbox::{
+        agent_filesystem::AgentFileService, runtime_credit::RuntimeCreditGate, store::SandboxStore,
+    },
     AgentId,
 };
 use std::sync::Arc;
@@ -194,6 +196,18 @@ async fn scenario_with_runtime_store(
     Scenario,
     Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
 )> {
+    scenario_with_runtime_credit(name, adapter, boot, None).await
+}
+
+async fn scenario_with_runtime_credit(
+    name: &str,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    boot: &str,
+    credit: Option<Arc<dyn RuntimeCreditGate>>,
+) -> Option<(
+    Scenario,
+    Arc<layer2_core::sandbox::store::InMemorySandboxStore>,
+)> {
     let kind = name.strip_prefix("filesystem_")?;
     assert!([
         "owner",
@@ -323,6 +337,7 @@ async fn scenario_with_runtime_store(
         },
     ));
     let service = service
+        .with_runtime_credit(credit)
         .with_background_environment(kind == "recovery_async")
         .with_computer_recovery(kind.starts_with("recovery_"), false)
         .with_file_rename(matches!(kind, "owner" | "writer" | "viewer" | "foreign"));
