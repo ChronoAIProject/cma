@@ -588,3 +588,9 @@ mod cleanup_admission;
 
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
+
+#[path = "boundary/conversation_interrupt_timing.rs"]
+mod conversation_interrupt_timing;
+
+#[path = "boundary/conversation_terminal_text.rs"]
+mod conversation_terminal_text;

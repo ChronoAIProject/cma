@@ -10,6 +10,8 @@ pub mod agent_log_storage;
 pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
+pub mod conversation_interrupt_timing;
+pub mod conversation_terminal_text;
 pub mod creation_evidence;
 pub mod legacy_finalization;
 pub mod outbox_debt_state;
