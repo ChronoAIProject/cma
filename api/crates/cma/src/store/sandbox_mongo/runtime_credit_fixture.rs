@@ -9,13 +9,19 @@ use mongodb::{error::Result, ClientSession};
 use std::sync::Mutex;
 
 pub(in crate::store) struct FreshRuntimeStanding {
+    start: CreditStart,
     verdict: Mutex<CreditAdmission>,
     calls: Mutex<Vec<(&'static str, SubjectId)>>,
 }
 
 impl FreshRuntimeStanding {
     pub(in crate::store) fn new(verdict: CreditAdmission) -> Self {
+        Self::for_start(CreditStart::FreshRuntime, verdict)
+    }
+
+    pub(in crate::store) fn for_start(start: CreditStart, verdict: CreditAdmission) -> Self {
         Self {
+            start,
             verdict: Mutex::new(verdict),
             calls: Mutex::new(Vec::new()),
         }
@@ -33,7 +39,7 @@ impl FreshRuntimeStanding {
 #[async_trait::async_trait]
 impl OwnerCreditStanding for FreshRuntimeStanding {
     async fn preflight(&self, payer: &SubjectId, start: CreditStart) -> Result<CreditPreflight> {
-        assert_eq!(start, CreditStart::FreshRuntime);
+        assert_eq!(start, self.start);
         self.calls
             .lock()
             .unwrap()
@@ -65,7 +71,7 @@ impl OwnerCreditStanding for FreshRuntimeStanding {
         _: u64,
     ) -> Result<CreditAdmission> {
         assert_eq!(payer, &preflight.payer);
-        assert_eq!(preflight.start, CreditStart::FreshRuntime);
+        assert_eq!(preflight.start, self.start);
         self.calls.lock().unwrap().push(("session", payer.clone()));
         Ok(*self.verdict.lock().unwrap())
     }

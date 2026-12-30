@@ -15,6 +15,9 @@ impl ControlPlaneComposition {
                 .sandbox_model
                 .install_credit_standing(standing.clone())?;
             stores
+                .agent_lifecycle
+                .install_credit_store(stores.sandbox_model.clone())?;
+            stores
                 .trigger_definitions
                 .install_credit_store(stores.sandbox_model.clone())?;
         }

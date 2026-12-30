@@ -236,6 +236,10 @@ impl IntoResponse for AgentLifecycleProvisioningError {
     fn into_response(self) -> Response {
         let (status, slug, code, detail) = match &self {
             Self::AdmissionPaused => return crate::rest::admission_problem::paused(),
+            Self::CreditRestricted => {
+                return crate::rest::instances_problem::HierarchyProblem::CreditRestricted
+                    .into_response()
+            }
             Self::HomeCapacity => return crate::rest::admission_problem::home_capacity(),
             Self::Template(error) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -359,6 +363,15 @@ mod tests {
         agent_lifecycle::AgentLifecycleProvisioner,
         agents_tests::{fixture, request},
     };
+
+    #[tokio::test]
+    async fn restricted_lifecycle_creation_returns_the_shared_payment_problem() {
+        let response = AgentLifecycleProvisioningError::CreditRestricted.into_response();
+        assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+        let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(problem["code"], "insufficient_credits");
+    }
 
     struct RecordedCreation(AgentLifecycleCreateOutcome);
 
