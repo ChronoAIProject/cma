@@ -36,12 +36,13 @@ pub fn check_presence_probe_database(first: &str, branch: &str) {
 pub fn check_presence_probe_row(index: Option<i64>, fields: usize, present: &[bool]) {
     let general = presence_slot(index, fields, present);
     let slots: &[bool] = &[true, false];
+    assert(slots@ == seq![true, false]);
     let admitted = presence_slot(Some(1), 1, slots);
     let duplicate = presence_slot(Some(0), 1, slots);
     let extra = presence_slot(Some(1), 2, slots);
     let outside = presence_slot(Some(2), 1, slots);
     let unknown = presence_slot(None, 1, slots);
-    assert((general is Some ==> index == Some(general->0 as i64) && fields == 1 && (general->0 as int) < present@.len() && !present@[general->0 as int]) && admitted == Some(1) && duplicate is None && extra is None && outside is None && unknown is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
+    assert((general is Some ==> index is Some && index->0 as int == general->0 as int && fields == 1 && (general->0 as int) < present@.len() && !present@[general->0 as int]) && admitted == Some(1) && duplicate is None && extra is None && outside is None && unknown is None); // checks presence_probe_row_rule as presence-probe-row with check_presence_probe_row in presence_probe::snapshot_presence_probe_refuses_invalid_result_rows
 }
 
 } // verus!
