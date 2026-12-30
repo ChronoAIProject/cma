@@ -4,6 +4,10 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
+#[allow(
+    dead_code,
+    reason = "The public boundary tests use the rest of the shared fixture"
+)]
 mod fixture;
 use fixture::Fixture;
 
