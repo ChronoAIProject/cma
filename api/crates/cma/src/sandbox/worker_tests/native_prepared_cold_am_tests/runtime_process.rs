@@ -1,6 +1,6 @@
 //! Real compiled `layer4-runtime` child process on loopback for cold-AM tests.
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -11,6 +11,8 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use tokio::process::{Child, Command};
+
+use crate::dependency_test_support::child_listener::ChildListener;
 
 const FAKE_CODEX_ACP: &str = r#"#!/bin/sh
 echo "$$" > "$HOME/codex.pid" || exit 15
@@ -58,9 +60,8 @@ impl RealRuntimeProcess {
         std::fs::write(&codex, FAKE_CODEX_ACP).unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
+        let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+        let address = reservation.address;
 
         let token = assigned_env
             .get("CHRONO_RUNTIME_CONTROL_TOKEN")

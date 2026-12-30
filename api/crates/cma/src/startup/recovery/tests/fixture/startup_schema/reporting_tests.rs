@@ -1,5 +1,5 @@
 use super::*;
-use crate::startup::recovery::tests::mongo::{bind_test_address, http, until_ready};
+use crate::startup::recovery::tests::mongo::{ChildListener, http, until_ready};
 use crate::store::usage_reports::JOBS;
 
 #[tokio::test]
@@ -33,7 +33,8 @@ async fn startup_migration_provisions_reporting_before_serving() {
     }
 
     let (provider, surface) = mongo_regressions::provider().await;
-    let bind = bind_test_address();
+    let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+    let bind = reservation.address.to_string();
     let origin = format!("http://{bind}");
     fixture.db.run_command(doc! {"profile":2}).await.unwrap();
     let mut before = fixture.db.list_collection_names().await.unwrap();

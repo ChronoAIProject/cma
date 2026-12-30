@@ -15,7 +15,7 @@ pub(super) mod mongo {
     use super::*;
     use cma_service_migrations::atomic_lifecycle;
     use dependency::profile;
-    pub(in crate::startup::recovery) use generation::tests::bind_test_address;
+    pub(in crate::startup::recovery) use crate::dependency_test_support::child_listener::ChildListener;
     use mongodb::{bson::Document, Client};
 
     #[tokio::test]
@@ -137,7 +137,8 @@ pub(super) mod mongo {
             inventory_seen,
             fixture.db.clone(),
         ));
-        let bind = bind_test_address();
+        let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+        let bind = reservation.address.to_string();
         let origin = format!("http://{bind}");
         let launched = profile::clock(&fixture.db).await;
         let started = Instant::now();
@@ -486,7 +487,8 @@ pub(super) mod mongo {
 
     async fn assert_startup_refused(fixture: &Fixture, expected_error: &str) {
         let (address, surface) = mongo_regressions::provider().await;
-        let bind = bind_test_address();
+        let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+        let bind = reservation.address.to_string();
         let mut process = fixture.launch(&bind, &address.to_string(), "isolated");
         let http = http();
         let endpoint = format!("http://{bind}");
@@ -521,7 +523,6 @@ pub(super) mod mongo {
     async fn delayed_schema_read_recovers_in_the_same_process() {
         let fixture = Fixture::start(0, false).await;
         let (provider, surface) = mongo_regressions::provider().await;
-        let bind = bind_test_address();
         for (command, collection, failure) in [
             (
                 "find",
@@ -536,6 +537,8 @@ pub(super) mod mongo {
             let mut fault =
                 doc! {"failCommands":[command],"appName":profile::APP,"namespace":&namespace};
             fault.extend(failure);
+            let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+            let bind = reservation.address.to_string();
             verify_schema_retry(
                 &fixture.db,
                 &bind,
@@ -555,7 +558,8 @@ pub(super) mod mongo {
     async fn routing_prerequisites_recover_in_the_same_process() {
         let (provider, surface) = mongo_regressions::provider().await;
         let fixture = Fixture::start(0, false).await;
-        let bind = bind_test_address();
+        let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+        let bind = reservation.address.to_string();
         let routes = fixture.db.collection::<Document>("runtime_backend_routes");
         let key = doc! {"_id":"provider-routing-initialized:fixture"};
         let before = routes.find_one(key.clone()).await.unwrap().unwrap();
@@ -629,7 +633,8 @@ pub(super) mod mongo {
             MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture")
                 .await
                 .unwrap();
-            let bind = bind_test_address();
+            let reservation = ChildListener::reserve(std::net::Ipv4Addr::LOCALHOST.into());
+            let bind = reservation.address.to_string();
             let mut process = fixture.launch(&bind, &provider.to_string(), "isolated");
             let origin = format!("http://{bind}");
             let started = Instant::now();
