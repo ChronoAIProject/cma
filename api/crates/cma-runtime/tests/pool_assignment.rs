@@ -15,7 +15,7 @@ use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
 use cma_runtime_wire::wire::v4::*;
 use cma_runtime_wire::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
 };
 
@@ -240,7 +240,7 @@ impl Fixture {
             .await
             .unwrap();
         let ResponseFrame::RuntimeStatus(status) =
-            http_response::checked_json(response, |status| status.is_success()).await
+            http_response::checked_json(response, reqwest::StatusCode::OK).await
         else {
             panic!("expected authenticated runtime status");
         };
@@ -283,7 +283,7 @@ impl Fixture {
             .send()
             .await
             .unwrap();
-        let receipt = http_response::checked_json(response, |status| status.is_success()).await;
+        let receipt = http_response::checked_json(response, reqwest::StatusCode::OK).await;
         let runtime_home = env["CHRONO_RUNTIME_HOME"].as_ref();
         validate_bootstrap_receipt_for_home(&request, &receipt, runtime_home).unwrap();
         receipt

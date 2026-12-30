@@ -66,7 +66,11 @@ mod snapshot_export;
 mod startup_term;
 mod supervisor;
 #[cfg(test)]
+mod test_http_response_shared;
+#[cfg(test)]
 mod test_markers;
+#[cfg(test)]
+mod test_owner_clock;
 mod tool_proxy;
 mod upstream;
 mod upstream_compaction;
