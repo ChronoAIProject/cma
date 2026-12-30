@@ -1412,7 +1412,6 @@ pub fn recheck_retained<T, E>(
     }
 }
 
-// Rule — Make the supplied read available only after authorization succeeds.
 // Rule — An audit records the authorized target, attribution and every
 // supplied observation with the exact scope and capture time.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorization_audit_record(scope, target, actor, capability, captured_at, observations, out)))]
@@ -1437,6 +1436,7 @@ pub fn build_audit(
     }
 }
 
+// Rule — Make the supplied read available only after authorization succeeds.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorized_scope_result(authorization, read, out)))]
 pub fn authorized_scope<T, E>(authorization: Result<(), E>, read: T) -> Result<T, E> {
     authorization?;
