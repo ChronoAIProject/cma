@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -253,3 +253,3 @@
+     };
+-    digest_bytes == 64 && known_purpose
++    digest_bytes <= 64 && known_purpose
+ }

@@ -236,3 +236,53 @@ pub(crate) fn observed_expiry_live(expires_at: Option<std::time::SystemTime>) ->
             .map(|remaining| remaining.as_nanos())
     }))
 }
+
+// Rule — A direct key may use only the grant status read and the owner link request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_link_key_route_rule(method, path, result)))]
+pub fn owner_link_key_route(method: &str, path: &str) -> bool {
+    (method == "GET" && path == "/auth/service-authorization")
+        || (method == "POST" && path == "/auth/service-authorization/start")
+}
+
+// Rule — An owner link carries one full SHA-256 digest and at most the skills catalog purpose.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_link_selectors_rule(digest_bytes, purpose, result)))]
+pub fn owner_link_selectors(digest_bytes: usize, purpose: Option<&str>) -> bool {
+    let known_purpose = match purpose {
+        Some(purpose) => purpose == "skill_catalog",
+        None => true,
+    };
+    digest_bytes == 64 && known_purpose
+}
+
+// Rule — Unreadable consent is unknown, and authorized means that no service is missing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_link_status_rule(unreadable, missing, result)))]
+pub fn owner_link_status(unreadable: bool, missing: bool) -> &'static str {
+    if unreadable {
+        "unknown"
+    } else if missing {
+        "authorization_required"
+    } else {
+        "authorized"
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnerReview {
+    Changed,
+    Show,
+    Begin,
+}
+
+// Rule — Consent begins only on a current link, when the owner confirms the exact services shown and one is still missing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_review_rule(link_current, confirmed, missing, result)))]
+pub fn owner_review(link_current: bool, confirmed: Option<bool>, missing: bool) -> OwnerReview {
+    if !link_current {
+        return OwnerReview::Changed;
+    }
+    match confirmed {
+        None => OwnerReview::Show,
+        Some(true) if missing => OwnerReview::Begin,
+        Some(_) => OwnerReview::Changed,
+    }
+}

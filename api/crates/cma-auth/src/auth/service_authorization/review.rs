@@ -1,6 +1,9 @@
 //! Stateless owner review. All link fields are public selectors. A digest only
 //! detects a changed selection, and never substitutes for a permission check.
 use super::*;
+use crate::account_access_rules::{
+    owner_link_selectors, owner_link_status, owner_review, OwnerReview,
+};
 use axum::response::Html;
 use layer2_core::Caller;
 use sha2::{Digest, Sha256};
@@ -33,17 +36,13 @@ impl ServiceScope {
         fingerprint((owner, &self.services, &self.missing, self.unsupported))
     }
 
+    // formal: core — Report the link state from readable evidence and the missing services. | account_access_rules::owner_link_status
     fn status(&self) -> &'static str {
-        if self.unsupported {
-            "unknown"
-        } else if self.missing.is_empty() {
-            "authorized"
-        } else {
-            "authorization_required"
-        }
+        owner_link_status(self.unsupported, !self.missing.is_empty())
     }
 }
 
+// formal: open — Accept provider evidence only for exactly the required services. | owner_link_scope
 async fn inspect(
     auth: &AuthState,
     required: &BTreeSet<ServiceId>,
@@ -82,13 +81,9 @@ impl OwnerLink {
         }
     }
 
+    // formal: core — Accept only a complete digest and a known purpose. | account_access_rules::owner_link_selectors
     pub fn selection(&self) -> Result<(&str, bool), RecoveryError> {
-        if self.scope.len() != 64
-            || self
-                .purpose
-                .as_deref()
-                .is_some_and(|v| v != "skill_catalog")
-        {
+        if !owner_link_selectors(self.scope.len(), self.purpose.as_deref()) {
             return Err(RecoveryError::Invalid);
         }
         Ok((&self.target, self.purpose.is_some()))
@@ -98,6 +93,7 @@ impl OwnerLink {
         fingerprint((owner, &self.target, &self.purpose, &scope.services))
     }
 
+    // formal: open — Build the link on the exact configured public origin within the length limit. | owner_link_url
     fn url(
         &self,
         auth: &AuthState,
@@ -128,6 +124,7 @@ impl OwnerLink {
         Ok(url)
     }
 
+    // formal: open — Return the current link and refuse a previous one that no longer matches. | owner_link_request
     pub async fn for_key(
         &self,
         auth: &AuthState,
@@ -181,17 +178,18 @@ impl OwnerLink {
             .await
             .ok_or(RecoveryError::Unknown)?;
         live_session(auth, &key, owner).await?;
-        if self.scope != self.revision(owner, &scope) {
-            return Err(RecoveryError::Changed);
-        }
         let reviewed = scope.confirmation(owner);
-        if let Some(confirm) = confirm {
-            if reviewed != confirm || scope.missing.is_empty() {
-                return Err(RecoveryError::Changed);
+        match owner_review(
+            self.scope == self.revision(owner, &scope),
+            confirm.map(|confirm| confirm == reviewed),
+            !scope.missing.is_empty(),
+        ) {
+            OwnerReview::Changed => Err(RecoveryError::Changed),
+            OwnerReview::Show => Ok(page(&scope, &reviewed, self.purpose.is_some())),
+            OwnerReview::Begin => {
+                begin(auth, headers, owner, required, return_to, Some(&reviewed)).await
             }
-            return begin(auth, headers, owner, required, return_to, Some(confirm)).await;
         }
-        Ok(page(&scope, &reviewed, self.purpose.is_some()))
     }
 }
 

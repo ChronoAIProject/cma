@@ -134,4 +134,49 @@ pub fn check_bot_scope_outcome() {
     assert(allow is Allow && refuse is Forbidden && unavailable is Unavailable && timed_out is Unavailable); // checks bot_scope_outcome_rule as access-bot_scope_outcome_rule with check_bot_scope_outcome in account_access::bot_scope_timeout_and_unavailability_are_retryable
 }
 
+pub fn check_owner_link_key_route() {
+    let status = owner_link_key_route("GET", "/auth/service-authorization");
+    let link = owner_link_key_route("POST", "/auth/service-authorization/start");
+    let page = owner_link_key_route("GET", "/auth/service-authorization/start");
+    let write = owner_link_key_route("POST", "/auth/service-authorization");
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+        reveal_strlit("/auth/service-authorization");
+        reveal_strlit("/auth/service-authorization/start");
+        assert("GET"@.len() == 3 && "POST"@.len() == 4);
+        assert("/auth/service-authorization"@.len() == 27 && "/auth/service-authorization/start"@.len() == 33);
+        assert(status && link && !page && !write); // checks owner_link_key_route_rule as access-owner_link_key_route_rule with check_owner_link_key_route in account_access::owner_link_routes_are_exact
+    }
+}
+
+pub fn check_owner_link_selectors() {
+    let plain = owner_link_selectors(64, None);
+    let catalog = owner_link_selectors(64, Some("skill_catalog"));
+    let short = owner_link_selectors(63, None);
+    let other = owner_link_selectors(64, Some("other"));
+    proof {
+        reveal_strlit("skill_catalog");
+        reveal_strlit("other");
+        assert("skill_catalog"@.len() == 13 && "other"@.len() == 5);
+        assert(plain && catalog && !short && !other); // checks owner_link_selectors_rule as access-owner_link_selectors_rule with check_owner_link_selectors in account_access::owner_link_needs_a_full_digest_and_a_known_purpose
+    }
+}
+
+pub fn check_owner_link_status() {
+    let unread = owner_link_status(true, false);
+    let missing = owner_link_status(false, true);
+    let complete = owner_link_status(false, false);
+    assert(unread@ == "unknown"@ && missing@ == "authorization_required"@ && complete@ == "authorized"@); // checks owner_link_status_rule as access-owner_link_status_rule with check_owner_link_status in account_access::owner_link_status_is_authorized_only_on_complete_evidence
+}
+
+pub fn check_owner_review(confirmed: Option<bool>, missing: bool) {
+    let stale = owner_review(false, confirmed, missing);
+    let shown = owner_review(true, None, missing);
+    let begun = owner_review(true, Some(true), true);
+    let changed = owner_review(true, Some(false), true);
+    let complete = owner_review(true, Some(true), false);
+    assert(stale is Changed && shown is Show && begun is Begin && changed is Changed && complete is Changed); // checks owner_review_rule as access-owner_review_rule with check_owner_review in account_access::consent_begins_only_on_the_reviewed_services
+}
+
 } // verus!

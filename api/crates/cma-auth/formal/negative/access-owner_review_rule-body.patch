@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -284,3 +284,3 @@
+         None => OwnerReview::Show,
+-        Some(true) if missing => OwnerReview::Begin,
++        Some(true) => OwnerReview::Begin,
+         Some(_) => OwnerReview::Changed,

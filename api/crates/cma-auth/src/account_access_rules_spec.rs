@@ -110,4 +110,29 @@ pub open spec fn bot_scope_outcome_rule(provider: Option<Result<(), bool>>, resu
     &&& result is Unavailable ==> !(accepted || permanent)
 }
 
+pub open spec fn owner_link_key_route_rule(method: &str, path: &str, result: bool) -> bool {
+    let status_read = method@ == "GET"@ && path@ == "/auth/service-authorization"@;
+    let link_request = method@ == "POST"@ && path@ == "/auth/service-authorization/start"@;
+    &&& result ==> status_read || link_request
+    &&& status_read || link_request ==> result
+}
+
+pub open spec fn owner_link_selectors_rule(digest_bytes: usize, purpose: Option<&str>, result: bool) -> bool {
+    let known = match purpose { Some(purpose) => purpose@ == "skill_catalog"@, None => true };
+    &&& result ==> digest_bytes == 64 && known
+    &&& digest_bytes == 64 && known ==> result
+}
+
+pub open spec fn owner_link_status_rule(unreadable: bool, missing: bool, result: &str) -> bool {
+    &&& unreadable ==> result@ == "unknown"@
+    &&& !unreadable && missing ==> result@ == "authorization_required"@
+    &&& !unreadable && !missing ==> result@ == "authorized"@
+}
+
+pub open spec fn owner_review_rule(link_current: bool, confirmed: Option<bool>, missing: bool, result: OwnerReview) -> bool {
+    &&& result is Begin ==> link_current && confirmed == Some(true) && missing
+    &&& result is Show ==> link_current && confirmed is None
+    &&& result is Changed ==> !link_current || (confirmed is Some && !(confirmed == Some(true) && missing))
+}
+
 } // verus!

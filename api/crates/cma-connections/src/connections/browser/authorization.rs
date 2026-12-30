@@ -141,6 +141,7 @@ where
 }
 
 /// A key learns the state and receives a link for the owner. It starts nothing.
+// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the reader, target ownership and current scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 async fn for_key(
     state: &BrowserConnections,
     auth: &AuthState,
@@ -204,6 +205,7 @@ where
     review(&state, &auth, caller.into(), headers, link, None).await
 }
 
+// formal: blocked — The auth owner link port and async ConnectionTargets::services supply the live browser owner, target ownership and reviewed scope for the checked grant. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
 async fn review(
     state: &BrowserConnections,
     auth: &AuthState,

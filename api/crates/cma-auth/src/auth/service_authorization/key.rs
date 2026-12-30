@@ -1,6 +1,9 @@
 //! A direct key may inspect grants with the owner's current sign-in. It never
 //! receives that credential or a browser session, and cannot renew either.
 use super::*;
+use crate::account_access_rules::{
+    creation_key_readback, matches_lookup_subject, observed_expiry_live, owner_link_key_route,
+};
 use crate::auth::{
     cookie_authorization, identity_lifetime, persistence::SubjectAuthState, RequestAuth,
 };
@@ -14,14 +17,12 @@ pub struct KeyReader {
 }
 
 impl KeyReader {
+    // formal: core — Give a direct key its reader on the two owner link routes only. | account_access_rules::owner_link_key_route
     pub(in crate::auth) fn attach(request: &mut axum::extract::Request, resolved: &RequestAuth) {
         let Some((id, expires_at)) = resolved.account_key() else {
             return;
         };
-        if !matches!(
-            (request.method().as_str(), request.uri().path()),
-            ("GET", "/auth/service-authorization") | ("POST", START_PATH)
-        ) {
+        if !owner_link_key_route(request.method().as_str(), request.uri().path()) {
             return;
         }
         request.extensions_mut().insert(Self {
@@ -31,18 +32,19 @@ impl KeyReader {
         });
     }
 
+    // formal: core — Accept the same live account with Sandbox access until the key expires. | account_access_rules::matches_lookup_subject
     pub fn check(&self, caller: &Caller) -> Result<(), RecoveryError> {
-        if self.subject != caller.subject
-            || !caller.authorization.allows(Capability::UseOwnSandboxes)
-            || self
-                .expires_at
-                .is_some_and(|expiry| expiry <= SystemTime::now())
+        if matches_lookup_subject(&self.subject, &caller.subject)
+            && caller.authorization.allows(Capability::UseOwnSandboxes)
+            && observed_expiry_live(self.expires_at)
         {
-            return Err(RecoveryError::Forbidden);
+            Ok(())
+        } else {
+            Err(RecoveryError::Forbidden)
         }
-        Ok(())
     }
 
+    // formal: open — Require the stored owner sign-in to be live and verified before provider reads. | owner_link_reader
     async fn owner(&self, auth: &AuthState) -> Result<SubjectAuthState, RecoveryError> {
         let owner = auth
             .store
@@ -66,6 +68,7 @@ impl KeyReader {
         Ok(owner)
     }
 
+    // formal: open — Resolve and recheck the same key and owner around the provider read. | owner_link_reader
     pub(super) async fn read<T, F: Future<Output = Option<T>>>(
         &self,
         auth: &AuthState,
@@ -88,14 +91,17 @@ impl KeyReader {
                 .await
                 .map_err(|_| RecoveryError::Unknown)?
                 .ok_or(RecoveryError::Forbidden)?;
-            if current.subject != self.subject
-                || current.account_key().map(|(id, _)| id) != Some(self.key_id.as_str())
-                || !current.authorization.allows(Capability::UseOwnSandboxes)
-                || auth
-                    .standing
-                    .authoritative(&self.subject)
-                    .await
-                    .map_err(|_| RecoveryError::Unknown)?
+            if !creation_key_readback(
+                &self.subject,
+                &current.subject,
+                &self.key_id,
+                current.account_key().map(|(id, _)| id),
+                current.authorization.allows(Capability::UseOwnSandboxes),
+            ) || auth
+                .standing
+                .authoritative(&self.subject)
+                .await
+                .map_err(|_| RecoveryError::Unknown)?
             {
                 return Err(RecoveryError::Forbidden);
             }
