@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -56,3 +56,3 @@
+@@ -59,3 +59,3 @@
  pub fn quota_attempt_budget() -> u64 {
 -    32
 +    31

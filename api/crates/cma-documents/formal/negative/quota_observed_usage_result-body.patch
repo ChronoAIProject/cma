@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -37,3 +37,3 @@
- ) -> Result<[u64; 3], DocumentError> {
--    owner.unwrap_or(Ok([0; 3]))
-+    owner.unwrap_or(Ok([1; 3]))
- }
+@@ -39,3 +39,3 @@
+         Some(usage) => usage,
+-        None => Ok([0, 0, 0]),
++        None => Ok([1, 1, 1]),
+     }

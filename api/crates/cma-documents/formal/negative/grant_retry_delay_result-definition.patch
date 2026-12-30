@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_quota_spec.rs
 +++ b/src/rules/mongo_quota_spec.rs
-@@ -86,3 +86,3 @@
-             else if attempt == 3 { 40int } else { 80int };
--        result is Some && result->Some_0 as int == base + jitter
-+        result is Some && result->Some_0 as int >= base
+@@ -98,3 +98,3 @@
+     if 1 <= attempt && attempt <= 4 {
+-        result is Some && result->Some_0 as int == grant_retry_base(attempt) + grant_retry_nibble(attempt, seed) as int
++        result is Some && result->Some_0 as int >= grant_retry_base(attempt)
      } else {

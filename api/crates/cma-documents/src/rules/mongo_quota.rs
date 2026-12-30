@@ -35,7 +35,10 @@ pub fn quota_read(enabled: bool, activation: Option<bool>) -> QuotaRead {
 pub fn quota_observed_usage(
     owner: Option<Result<[u64; 3], DocumentError>>,
 ) -> Result<[u64; 3], DocumentError> {
-    owner.unwrap_or(Ok([0; 3]))
+    match owner {
+        Some(usage) => usage,
+        None => Ok([0, 0, 0]),
+    }
 }
 
 /// Rule — Configured generation writes take precedence over the persisted flag.
@@ -87,7 +90,7 @@ pub fn owner_admission(source: &DocumentSourceReservation) -> OwnerAdmission<'_>
         document: source.document_id.as_str(),
         digest: source.sha256.as_str(),
         fence_increment: 1,
-        initial_usage: [0; 3],
+        initial_usage: [0, 0, 0],
         schema: 1,
     }
 }
@@ -178,22 +181,14 @@ pub fn settlement_owner(
 /// The initial attempt has no delay.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_retry_delay_result(attempt, seed, result)))]
 pub fn grant_retry_delay(attempt: u32, seed: u64) -> Option<u64> {
-    let base = match attempt {
-        1 => 10,
-        2 => 20,
-        3 => 40,
-        4 => 80,
+    let (base, noise) = match attempt {
+        1 => (10, (((seed >> 63) | (seed << 1)) & 15) as u8),
+        2 => (20, (((seed >> 62) | (seed << 2)) & 15) as u8),
+        3 => (40, (((seed >> 61) | (seed << 3)) & 15) as u8),
+        4 => (80, (((seed >> 60) | (seed << 4)) & 15) as u8),
         _ => return None,
     };
-    let wrapped = seed >> (64 - attempt);
-    let shifted = seed << attempt;
-    let noise = (wrapped | shifted) & 15;
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        assert(noise <= 15) by (bit_vector)
-            requires noise == (wrapped | shifted) & 15;
-    }
-    Some(base + noise)
+    Some(base + noise as u64)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

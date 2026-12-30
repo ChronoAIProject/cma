@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_quota.rs
 +++ b/src/rules/mongo_quota.rs
-@@ -112,3 +112,3 @@
+@@ -115,3 +115,3 @@
          kind: "object",
 -        end_suffix: "g",
 +        end_suffix: "f",

@@ -2,5 +2,5 @@
 +++ b/src/rules/mongo_quota_spec.rs
 @@ -13,3 +13,2 @@
      &&& owner is Some ==> result == owner->Some_0
--    &&& owner is None ==> result is Ok && result->Ok_0@ == seq![0u64, 0u64, 0u64]
+-    &&& owner is None ==> result is Ok && result->Ok_0[0] == 0 && result->Ok_0[1] == 0 && result->Ok_0[2] == 0
  }

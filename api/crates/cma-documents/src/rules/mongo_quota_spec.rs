@@ -11,7 +11,7 @@ pub open spec fn quota_observed_usage_result(
     owner: Option<Result<[u64; 3], DocumentError>>, result: Result<[u64; 3], DocumentError>,
 ) -> bool {
     &&& owner is Some ==> result == owner->Some_0
-    &&& owner is None ==> result is Ok && result->Ok_0@ == seq![0u64, 0u64, 0u64]
+    &&& owner is None ==> result is Ok && result->Ok_0[0] == 0 && result->Ok_0[1] == 0 && result->Ok_0[2] == 0
 }
 
 pub open spec fn quota_bound_generation_result(
@@ -36,7 +36,7 @@ pub open spec fn owner_admission_result(source: &DocumentSourceReservation, resu
     &&& result.document@ == source.document_id@
     &&& result.digest@ == source.sha256@
     &&& result.fence_increment == 1
-    &&& result.initial_usage@ == seq![0i64, 0i64, 0i64]
+    &&& result.initial_usage[0] == 0 && result.initial_usage[1] == 0 && result.initial_usage[2] == 0
     &&& result.schema == 1
 }
 
@@ -79,12 +79,24 @@ pub open spec fn settlement_owner_result(
     }
 }
 
+pub open spec fn grant_retry_nibble(attempt: u32, seed: u64) -> u8 {
+    let rotated = match attempt {
+        1 => (seed << 1) | (seed >> 63),
+        2 => (seed << 2) | (seed >> 62),
+        3 => (seed << 3) | (seed >> 61),
+        4 => (seed << 4) | (seed >> 60),
+        _ => 0,
+    };
+    (rotated & 15) as u8
+}
+
+pub open spec fn grant_retry_base(attempt: u32) -> int {
+    if attempt == 1 { 10 } else if attempt == 2 { 20 } else if attempt == 3 { 40 } else { 80 }
+}
+
 pub open spec fn grant_retry_delay_result(attempt: u32, seed: u64, result: Option<u64>) -> bool {
     if 1 <= attempt && attempt <= 4 {
-        let jitter = ((seed << attempt) | (seed >> ((64 - attempt) as u32))) & 15u64;
-        let base = if attempt == 1 { 10int } else if attempt == 2 { 20int }
-            else if attempt == 3 { 40int } else { 80int };
-        result is Some && result->Some_0 as int == base + jitter
+        result is Some && result->Some_0 as int == grant_retry_base(attempt) + grant_retry_nibble(attempt, seed) as int
     } else {
         result is None
     }

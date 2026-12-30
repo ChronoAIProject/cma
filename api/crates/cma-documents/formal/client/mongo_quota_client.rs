@@ -79,6 +79,11 @@ pub fn check_grant_retry_delay(attempt: u32, seed: u64) {
     let wrapped = grant_retry_delay(1, 0x8000_0000_0000_0000);
     let latest = grant_retry_delay(4, 0xf000_0000_0000_0000);
     let refused = grant_retry_delay(5, 0);
+    proof {
+        assert(0u64 & 15u64 == 0) by (bit_vector);
+        assert(((0x8000_0000_0000_0000u64 << 1u32) | (0x8000_0000_0000_0000u64 >> 63u32)) & 15u64 == 1) by (bit_vector);
+        assert(((0xf000_0000_0000_0000u64 << 4u32) | (0xf000_0000_0000_0000u64 >> 60u32)) & 15u64 == 15) by (bit_vector);
+    }
     assert((delay is Some) == (1 <= attempt && attempt <= 4) && first is None && earliest == Some(10) && wrapped == Some(11) && latest == Some(95) && refused is None); // checks grant_retry_delay_result with mongo_quota_client::check_grant_retry_delay in mongo_ledger_scope_and_debit
 }
 
