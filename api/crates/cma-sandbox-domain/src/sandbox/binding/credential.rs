@@ -1,3 +1,4 @@
+use super::authority_rules::binding_credential_bytes_valid;
 use cma_types::{CoreError, SandboxId, ServiceId, SubjectId};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -7,15 +8,10 @@ use zeroize::Zeroizing;
 pub struct ProvidedCredential(Zeroizing<String>);
 
 impl ProvidedCredential {
-    // formal: open — Prove the original byte bounds and permitted bytes before placing the input in Zeroizing.
+    // formal: blocked — Zeroizing<String> holds the original secret while binding_credential_bytes_valid checks its bytes.
     pub fn new(value: String) -> Result<Self, CoreError> {
         let value = Zeroizing::new(value);
-        if value.is_empty()
-            || value.len() > 4096
-            || value
-                .bytes()
-                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-        {
+        if !binding_credential_bytes_valid(value.as_bytes()) {
             return Err(CoreError::InvalidRequest(
                 "invalid supplied credential".into(),
             ));

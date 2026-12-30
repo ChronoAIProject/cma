@@ -4440,3 +4440,14 @@ items = [
     "binding::reprovision::bounded_id",
     "binding::reprovision::valid_hash",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check binding generation submissions, credential bytes and preparation authority time."
+items = [
+    "binding::authority_rules",
+    "binding::authority_rules::binding_generation_is_current",
+    "binding::authority_rules::binding_credential_bytes_valid",
+    "binding::authority_rules::binding_preparation_window_valid",
+    "binding::authority_rules::binding_preparation_is_current",
+]

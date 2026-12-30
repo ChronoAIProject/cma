@@ -1,6 +1,9 @@
 //! Explicit fresh-event replacement of an already retired binding hierarchy.
 //! Ordinary binding writes never use this transition. The adapter must atomically
 //! retain the receipt/custody and fence the complete original hierarchy.
+use super::authority_rules::{
+    binding_generation_is_current, binding_preparation_is_current, binding_preparation_window_valid,
+};
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
 use crate::{
     sandbox::{ProviderRequest, Sandbox},
@@ -65,9 +68,7 @@ impl BindingPreparationIntent {
             ]
             .into_iter()
             .any(|hash| !valid_hash(hash))
-            || self.admitted_at <= 0
-            || self.expires_at <= self.admitted_at
-            || self.expires_at.saturating_sub(self.admitted_at) > 7 * 86400
+            || !binding_preparation_window_valid(self.admitted_at, self.expires_at)
         {
             return Err(invalid());
         }
@@ -76,7 +77,7 @@ impl BindingPreparationIntent {
     // formal: open — Prove the inclusive start and exclusive expiry after validating the original intent.
     pub fn require_current(&self, now: i64) -> Result<(), CoreError> {
         self.validate()?;
-        if self.admitted_at > now || self.expires_at <= now {
+        if !binding_preparation_is_current(self.admitted_at, self.expires_at, now) {
             return Err(conflict());
         }
         Ok(())
@@ -235,11 +236,13 @@ impl ProviderBinding {
         Ok(())
     }
 
-    // formal: open — Prove generation equality and the required guard presence.
+    // formal: core — Apply binding_generation_is_current and map its sole refusal to the existing error.
     pub fn require_generation(&self, expected: Option<u64>) -> Result<(), CoreError> {
-        if expected.is_some_and(|generation| generation != self.generation)
-            || (self.generation_guard.is_some() && expected.is_none())
-        {
+        if !binding_generation_is_current(
+            self.generation,
+            expected,
+            self.generation_guard.is_some(),
+        ) {
             return Err(conflict());
         }
         Ok(())

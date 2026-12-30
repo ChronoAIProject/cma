@@ -1,3 +1,4 @@
+pub mod authority_rules;
 pub mod endpoint;
 #[path = "sandbox/binding/error.rs"]
 pub mod error;

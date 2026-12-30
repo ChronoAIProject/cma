@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules_spec.rs
++++ b/src/binding/authority_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn binding_preparation_current_rule(start: i64, end: i64, now: i64, accepted: bool) -> bool {
+-    accepted == (start <= now < end)
++    (start <= now < end) ==> accepted
+ }
