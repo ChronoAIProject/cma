@@ -17,6 +17,7 @@ mod model;
 mod preparation_service;
 mod profile;
 mod profile_input;
+mod profile_records;
 mod profile_transfer;
 pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
 mod profiles;
