@@ -759,6 +759,37 @@ pub fn worker_claim_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverRollbackPlan {
+    Continue,
+    ReadClock,
+    FenceDeadline,
+    CheckPredecessorIssuance,
+}
+
+/// Rule — Read time only for executing custody. A spent deadline takes
+/// precedence over checking a prepared Create's predecessor issuance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_receiver_rollback_result(lease, now_ms, result)))]
+pub fn receiver_rollback_plan(lease: &ActiveOpLease, now_ms: Option<i64>) -> ReceiverRollbackPlan {
+    if !matches!(lease.phase, OpExecPhase::Executing) {
+        return ReceiverRollbackPlan::Continue;
+    }
+    let Some(now_ms) = now_ms else {
+        return ReceiverRollbackPlan::ReadClock;
+    };
+    if lease.deadline_at_ms <= now_ms {
+        return ReceiverRollbackPlan::FenceDeadline;
+    }
+    if matches!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox)
+        && lease.op_fence > lease.originating_fence()
+    {
+        ReceiverRollbackPlan::CheckPredecessorIssuance
+    } else {
+        ReceiverRollbackPlan::Continue
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReceiverGrantWindow {
     pub phase: OpExecPhase,

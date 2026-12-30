@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_rollback_plan, ReceiverRollbackPlan,
     receiver_grant_plan, ReceiverGrantWindow, ReceiverGrantStep, ReceiverGrantPlan, ReceiverGrantRefresh,
     worker_claim_matches, worker_lease_acquisition, ReceiverClaim, ReceiverClaimPurpose, WorkerLeaseAcquisition, WorkerReclaim,
     receiver_renewal_plan, receiver_renewal_progress, ReceiverRenewal,
@@ -17,6 +18,29 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_worker_receiver_rollback(taken: &ActiveOpLease, lease: &ActiveOpLease, now: Option<i64>)
+    requires taken.phase is Executing, taken.op_kind is ClaimPreparedSandbox,
+        taken.op_fence == 2, taken.deadline_at_ms == 31000,
+        lease_facts(taken).3 == Some(1u64),
+{
+    let boundary = receiver_rollback_plan(taken, Some(31000));
+    assert(boundary is FenceDeadline); // checks worker_receiver_rollback_result with check_worker_receiver_rollback in receiver_cases::deadline_rollback_precedes_prepared_predecessor_issuance
+    let predecessor = receiver_rollback_plan(taken, Some(30999));
+    assert(predecessor is CheckPredecessorIssuance);
+    let unread = receiver_rollback_plan(taken, None);
+    assert(unread is ReadClock);
+
+    let plan = receiver_rollback_plan(lease, now);
+    assert(plan is ReadClock <==> lease.phase is Executing && now is None);
+    assert(plan is FenceDeadline <==> lease.phase is Executing && now is Some
+        && now->Some_0 >= lease.deadline_at_ms);
+    let ghost stored_origin = lease_facts(lease).3;
+    assert(plan is CheckPredecessorIssuance <==> lease.phase is Executing && now is Some
+        && now->Some_0 < lease.deadline_at_ms && lease.op_kind is ClaimPreparedSandbox
+        && stored_origin is Some && stored_origin->Some_0 < lease.op_fence);
+    assert(lease.phase is FencingRollback ==> plan is Continue);
+}
 
 pub fn check_worker_receiver_grant(window: ReceiverGrantWindow, floor: i64, refresh_below: i64) {
     let exact = ReceiverGrantWindow {

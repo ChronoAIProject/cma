@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    receiver_grant_plan, worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantRefresh,
-    ReceiverGrantStep, ReceiverGrantWindow, WorkerLeaseAcquisition, WorkerReclaim,
+    receiver_grant_plan, receiver_rollback_plan, worker_lease_acquisition, ReceiverGrantPlan,
+    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
+    WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use super::reuse::resolve_server_clock;
@@ -13,33 +13,6 @@ use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
-
-#[derive(Debug, PartialEq, Eq)]
-enum ReceiverRollbackPlan {
-    Continue,
-    ReadClock,
-    FenceDeadline,
-    CheckPredecessorIssuance,
-}
-
-fn receiver_rollback_plan(lease: &ActiveOpLease, now_ms: Option<i64>) -> ReceiverRollbackPlan {
-    if !matches!(lease.phase, OpExecPhase::Executing) {
-        return ReceiverRollbackPlan::Continue;
-    }
-    let Some(now_ms) = now_ms else {
-        return ReceiverRollbackPlan::ReadClock;
-    };
-    if lease.deadline_at_ms <= now_ms {
-        return ReceiverRollbackPlan::FenceDeadline;
-    }
-    if matches!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox)
-        && lease.op_fence > lease.originating_fence()
-    {
-        ReceiverRollbackPlan::CheckPredecessorIssuance
-    } else {
-        ReceiverRollbackPlan::Continue
-    }
-}
 
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -515,49 +488,5 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deadline_rollback_precedes_prepared_predecessor_issuance() {
-        let lease = ActiveOpLease::successor(
-            None,
-            "prepared-create".into(),
-            MajorOpKind::ClaimPreparedSandbox,
-            "first".into(),
-            1_000,
-        )
-        .unwrap();
-        let mut taken = lease.take_over("successor".into(), 6_001).unwrap();
-        assert_eq!(taken.deadline_at_ms, 31_000);
-        assert_eq!(
-            receiver_rollback_plan(&taken, None),
-            ReceiverRollbackPlan::ReadClock
-        );
-        assert_eq!(
-            receiver_rollback_plan(&taken, Some(31_000)),
-            ReceiverRollbackPlan::FenceDeadline,
-        );
-        assert_eq!(
-            receiver_rollback_plan(&taken, Some(30_999)),
-            ReceiverRollbackPlan::CheckPredecessorIssuance,
-        );
-        assert_eq!(
-            receiver_rollback_plan(&lease, Some(30_999)),
-            ReceiverRollbackPlan::Continue,
-        );
-        taken.phase = OpExecPhase::FencingRollback;
-        assert_eq!(
-            receiver_rollback_plan(&taken, None),
-            ReceiverRollbackPlan::Continue
-        );
-        assert_eq!(
-            receiver_rollback_plan(&taken, Some(31_000)),
-            ReceiverRollbackPlan::Continue,
-        );
     }
 }

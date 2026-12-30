@@ -86,6 +86,20 @@ pub open spec fn worker_receiver_grant_result(window: ReceiverGrantWindow, floor
     }
 }
 
+pub open spec fn worker_receiver_rollback_result(lease: &ActiveOpLease, now: Option<i64>,
+    plan: ReceiverRollbackPlan) -> bool {
+    let f = lease_facts(lease);
+    let executing = f.7 is Executing;
+    let predecessor = f.1 is ClaimPreparedSandbox && match f.3 {
+        Some(origin) => f.2 > origin,
+        None => false,
+    };
+    &&& (plan is ReadClock <==> executing && now is None)
+    &&& (plan is FenceDeadline <==> executing && now is Some && now->Some_0 >= f.6)
+    &&& (plan is CheckPredecessorIssuance <==> executing && now is Some && now->Some_0 < f.6 && predecessor)
+    &&& (plan is Continue <==> !executing || (now is Some && now->Some_0 < f.6 && !predecessor))
+}
+
 pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
     let identity = |value: ReceiverAcknowledgement<'_>|

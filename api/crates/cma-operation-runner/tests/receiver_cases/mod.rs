@@ -10,7 +10,7 @@ use cma_operation_runner::receiver::{
     receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
     receiver_grant_plan, receiver_native_claim_matches, receiver_operation_expiry,
     receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms,
-    receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch,
+    receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
     receiver_runtime_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
     renewed_receiver_matches, require_retryable, retirement_grace_elapsed, retirement_timer_action,
     revive_dispatch_read, revive_receiver_read, takeover_read, worker_claim_matches,
@@ -21,16 +21,55 @@ use cma_operation_runner::receiver::{
     ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
     ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
     ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
-    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
-    TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
-    RETRIES_PER_PASS,
+    ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch,
+    ReceiverRollbackPlan, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
+    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority,
+    WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn deadline_rollback_precedes_prepared_predecessor_issuance() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "prepared-create".into(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "first".into(),
+        1_000,
+    )
+    .unwrap();
+    let mut taken = lease.take_over("successor".into(), 6_001).unwrap();
+    assert_eq!(taken.deadline_at_ms, 31_000);
+    assert_eq!(
+        receiver_rollback_plan(&taken, None),
+        ReceiverRollbackPlan::ReadClock
+    );
+    assert_eq!(
+        receiver_rollback_plan(&taken, Some(31_000)),
+        ReceiverRollbackPlan::FenceDeadline,
+    );
+    assert_eq!(
+        receiver_rollback_plan(&taken, Some(30_999)),
+        ReceiverRollbackPlan::CheckPredecessorIssuance,
+    );
+    assert_eq!(
+        receiver_rollback_plan(&lease, Some(30_999)),
+        ReceiverRollbackPlan::Continue,
+    );
+    taken.phase = OpExecPhase::FencingRollback;
+    assert_eq!(
+        receiver_rollback_plan(&taken, None),
+        ReceiverRollbackPlan::Continue
+    );
+    assert_eq!(
+        receiver_rollback_plan(&taken, Some(31_000)),
+        ReceiverRollbackPlan::Continue,
+    );
+}
 
 #[test]
 fn receiver_grant_floor_and_refresh_threshold_are_distinct() {
