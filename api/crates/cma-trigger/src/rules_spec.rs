@@ -1200,6 +1200,13 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_wait_target_result<T>(
+    effect_present: bool, assigned: Option<T>, target: Option<T>,
+) -> bool {
+    &&& effect_present ==> target is None
+    &&& !effect_present ==> target == assigned
+}
+
 pub open spec fn worker_agent_wait_result(
     status: AgentStatus, ready_at: Option<&str>, result: AgentWaitAction,
 ) -> bool {

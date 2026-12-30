@@ -1,8 +1,21 @@
 use cma_sandbox_domain::status::AgentStatus;
-use cma_trigger::rules::{worker_agent_effect_reused, worker_agent_wait_action, AgentWaitAction};
+use cma_trigger::rules::{
+    worker_agent_effect_reused, worker_agent_wait_action, worker_agent_wait_target, AgentWaitAction,
+};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_agent_wait_target(assigned: Option<(u64, bool)>) {
+    let retained = worker_agent_wait_target(true, Some((17u64, true)));
+    assert(retained is None); // checks worker_agent_wait_target_result with check_worker_agent_wait_target in worker_agent_wait_needs_an_assignment_without_a_retained_effect
+    let pending = worker_agent_wait_target(false, None::<(u64, bool)>);
+    assert(pending is None);
+    let created = worker_agent_wait_target(false, Some((17u64, false)));
+    assert(created == Some((17u64, false)));
+    let actual = worker_agent_wait_target(false, assigned);
+    assert(actual == assigned);
+}
 
 pub fn check_worker_agent_wait_action(ready_at: Option<&str>) {
     let stopped_without_readiness = worker_agent_wait_action(AgentStatus::Stopped, None);

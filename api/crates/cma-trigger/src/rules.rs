@@ -367,6 +367,16 @@ pub enum AgentWaitAction {
     FailTerminal,
 }
 
+// Rule — An Agent can be polled only after assignment and with no retained effect to finish first.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_agent_wait_target_result(effect_present, assigned, target)))]
+pub fn worker_agent_wait_target<T>(effect_present: bool, assigned: Option<T>) -> Option<T> {
+    if effect_present {
+        None
+    } else {
+        assigned
+    }
+}
+
 // Rule — A stopped or deleted Agent can record readiness only if it previously became ready.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_agent_wait_result(status, ready_at, result)))]
 pub fn worker_agent_wait_action(status: AgentStatus, ready_at: Option<&str>) -> AgentWaitAction {

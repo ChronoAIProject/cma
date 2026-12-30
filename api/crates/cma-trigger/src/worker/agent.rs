@@ -10,7 +10,7 @@ use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, Resolve
 use crate::rules::{
     agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_effect_reused,
-    worker_agent_origin, worker_agent_wait_action, worker_first_message,
+    worker_agent_origin, worker_agent_wait_action, worker_agent_wait_target, worker_first_message,
     worker_message_binding_matches, worker_ready_agent_origin, AgentCreationKind, AgentResolution,
     AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
     LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
@@ -61,15 +61,16 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if launch.work.effect.is_some() {
-            return self.fail_invalid_agent(launch, now).await;
-        }
-        let (id, reused) = match &launch.resolution.agent {
-            ResolvedResource::Reused(id) => (id.clone(), true),
-            ResolvedResource::Created(id) => (id.clone(), false),
-            ResolvedResource::Pending => return self.fail_invalid_agent(launch, now).await,
+        let assigned = match &launch.resolution.agent {
+            ResolvedResource::Reused(id) => Some((id, true)),
+            ResolvedResource::Created(id) => Some((id, false)),
+            ResolvedResource::Pending => None,
         };
-        let Some(agent) = self.read_agent(&launch, &id, reused, context, now).await? else {
+        let Some((id, reused)) = worker_agent_wait_target(launch.work.effect.is_some(), assigned)
+        else {
+            return self.fail_invalid_agent(launch, now).await;
+        };
+        let Some(agent) = self.read_agent(&launch, id, reused, context, now).await? else {
             return Ok(());
         };
         match worker_agent_wait_action(agent.status, agent.ready_at.as_deref()) {

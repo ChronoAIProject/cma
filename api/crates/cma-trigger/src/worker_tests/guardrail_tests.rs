@@ -12,7 +12,7 @@ use layer2_core::{AgentId, SandboxId, SubjectId, WorkspaceId};
 
 use super::fixtures_tests::{
     agent_resource, frozen_inputs, reused_resolution, sandbox_resource, started_launch,
-    test_worker, time, workspace_resource, FakeDriver, Harness, TestLaunchStore,
+    test_worker, time, workspace_resource, FakeDriver, Harness, TestLaunchStore, WorkerCall,
 };
 
 #[tokio::test]
@@ -219,6 +219,29 @@ async fn workspace_snapshot_and_agent_origin_crossings_fail_closed() {
         agent_harness.run(minute).await;
     }
     assert_terminal_code(&agent_harness, "launch_agent_invalid");
+}
+
+#[tokio::test]
+async fn first_message_worker_stops_after_reading_a_foreign_agent() {
+    let mut harness = Harness::pending();
+    let calls = harness.record_worker_calls();
+    assert_eq!(harness.worker.run_due(time(1)).await.unwrap(), 1);
+    let pending = harness.launch();
+    assert_eq!(pending.state, LaunchState::MessagePending);
+    let agent_id = pending.resolution.agent.id().unwrap().clone();
+    calls.lock().unwrap().clear();
+
+    harness.driver.mutate_agent(&agent_id, |agent| {
+        agent.owner = SubjectId("foreign-launch-owner".into());
+    });
+    assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [WorkerCall::ReadAgent(agent_id)]
+    );
+    assert_terminal_code(&harness, "launch_agent_invalid");
+    assert!(harness.launch().first_message_evidence.is_none());
+    assert_eq!(harness.driver.calls().len(), 3);
 }
 
 #[tokio::test]

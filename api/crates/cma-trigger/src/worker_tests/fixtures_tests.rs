@@ -47,6 +47,7 @@ pub(super) fn stamp(minute: u64) -> String {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
+    ReadAgent(AgentId),
     Commit(LaunchEffectKind, LaunchEffectState),
     Apply(LaunchEffectKind),
 }
@@ -553,6 +554,9 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls.lock().unwrap().push(WorkerCall::ReadAgent(id.clone()));
+        }
         if let Some(failure) = self.agent_failure_once.lock().unwrap().take() {
             return Err(failure);
         }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1205,3 +1205,3 @@
+ ) -> bool {
+-    &&& effect_present ==> target is None
++    &&& effect_present ==> (target is None || target == assigned)
+     &&& !effect_present ==> target == assigned

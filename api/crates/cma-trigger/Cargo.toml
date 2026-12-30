@@ -662,6 +662,7 @@ items = [
     "rules::AgentWaitAction::RecordReady",
     "rules::AgentWaitAction::FailTerminal",
     "rules::worker_agent_wait_action",
+    "rules::worker_agent_wait_target",
     "rules::worker_agent_effect_reused",
     "rules::retry_delay_seconds",
     "rules::start_consent",

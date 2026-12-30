@@ -2725,6 +2725,23 @@ fn guild_turn_settlement_pins_refusal_and_retry() {
 }
 
 #[test]
+fn worker_agent_wait_needs_an_assignment_without_a_retained_effect() {
+    assert_eq!(
+        worker_agent_wait_target(true, Some(("agt_here", true))),
+        None
+    );
+    assert_eq!(worker_agent_wait_target(false, None::<(&str, bool)>), None);
+    assert_eq!(
+        worker_agent_wait_target(false, Some(("agt_here", true))),
+        Some(("agt_here", true))
+    );
+    assert_eq!(
+        worker_agent_wait_target(false, Some(("agt_new", false))),
+        Some(("agt_new", false))
+    );
+}
+
+#[test]
 fn worker_agent_wait_preserves_readiness_and_terminal_order() {
     use cma_sandbox_domain::status::AgentStatus::*;
     use AgentWaitAction::*;

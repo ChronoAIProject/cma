@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -373,3 +373,3 @@
+     if effect_present {
+-        None
++        assigned
+     } else {
