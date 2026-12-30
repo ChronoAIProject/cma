@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod active_proof;
 pub mod adoption_pressure;
 pub mod audit_command;
+pub mod capture_legacy;
 pub mod capture_points;
 pub mod capture_tail;
 mod codec;

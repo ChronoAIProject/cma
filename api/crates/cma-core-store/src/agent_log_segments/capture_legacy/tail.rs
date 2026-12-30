@@ -1,12 +1,13 @@
 //! Recover a recent legacy reply from a contiguous suffix in the caller's snapshot.
 use super::*;
-use crate::store::agent_log_codec::log_id;
+use crate::agent_log_codec::log_id;
 
-pub(super) async fn preview(
-    store: &MongoSandboxStore,
+// formal: open — Bind a suffix reply to contiguous original rows and the exact turn membership.
+pub(super) async fn preview<P: ReadPort>(
+    source: &Collection<Document>,
     agent: &Agent,
     session: &mut ClientSession,
-    budget: &mut preview_budget::PreviewBudget,
+    budget: &mut PreviewBudget<P>,
     proof_reads: usize,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let through = agent.conversation.last_seq;
@@ -14,7 +15,7 @@ pub(super) async fn preview(
     // sibling complete-fold reader retains the original short-history contract.
     let creation = budget
         .document(
-            &store.agent_log,
+            source,
             doc! {"_id":log_id(&agent.id,1), "agent_id":agent.id.as_str()},
             None,
             session,
@@ -38,7 +39,7 @@ pub(super) async fn preview(
     let suffix_rows = (MAX_PREVIEW_ROWS as usize - 1).saturating_sub(proof_reads);
     for expected in (1..=through).rev().take(suffix_rows) {
         let raw = budget
-            .preceding_log_row(&store.agent_log, filter, session)
+            .preceding_log_row(source, filter, session)
             .await?
             .ok_or(SandboxStoreError::SequenceConflict)?;
         let row = Document::try_from(&raw).map_err(|_| corrupt())?;

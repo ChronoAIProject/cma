@@ -1,32 +1,61 @@
 //! One physical legacy unit: fold once and retain raw leaf hashes, never text.
-use super::*;
-use crate::store::{agent_log::read_entry, agent_log_integrity::read::legacy_proof_for_context};
-use layer2_core::sandbox::{
-    normalize_reply_preview, AgentLogEvidenceChange, AgentLogKind, AgentTranscriptRole,
-    AssistantReplyPreview, BoundedAgentLogFold,
+use super::{
+    corrupt, digest,
+    preview_budget::PreviewBudget,
+    read_observation::{ReadObservation, ReadPort},
+    Head, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MIGRATION, READER,
 };
-use mongodb::bson::RawDocumentBuf;
-use std::future::IntoFuture;
+use crate::agent_log_codec::read_entry;
+use layer2_core::sandbox::{
+    normalize_reply_preview, store::SandboxStoreError, Agent, AgentLogEntry,
+    AgentLogEvidenceChange, AgentLogKind, AgentLogProjectionState, AgentReplyPreview,
+    AgentTranscriptRole, AssistantReplyPreview, BoundedAgentLogFold,
+};
+use mongodb::{
+    bson::{doc, Binary, Document, RawDocumentBuf},
+    options::ReadConcern,
+    ClientSession, Collection,
+};
+use std::future::{Future, IntoFuture};
 
-use super::super::{corrupt, digest, MAX_BYTES, MAX_ENTRIES, MIGRATION, READER};
+pub trait LegacyScan: Send {
+    fn observe<'a, F>(
+        &'a mut self,
+        future: F,
+        record_poll: bool,
+    ) -> impl Future<Output = F::Output> + Send + 'a
+    where
+        F: Future + Send + 'a;
 
-pub(super) async fn read(
-    store: &MongoSandboxStore,
+    fn document(&mut self, encoded_bytes: usize);
+    fn complete(&mut self);
+}
+
+pub struct LegacyCapture {
+    pub incarnation: String,
+    pub latest_entry: Option<AgentLogEntry>,
+    pub projection: AgentLogProjectionState,
+    pub max_opened_generation: u64,
+    pub max_retired_generation: u64,
+    pub active_head: Head,
+    pub active_leaf_digests: Binary,
+}
+
+// formal: open — Certify the original sequence interval, event fold, bytes and leaf evidence.
+pub async fn read<P: ReadPort, S: LegacyScan>(
+    source_rows: &Collection<Document>,
     agent: &Agent,
-    row: &Document,
     session: &mut ClientSession,
-    context: SourceContext,
     snapshot: bool,
-    caller: ScanCaller,
-) -> Result<CapturedLog, TransactionLogError> {
-    legacy_proof_for_context(store, agent, row, session, snapshot).await?;
+    begin_scan: impl FnOnce() -> S + Send,
+) -> Result<LegacyCapture, TransactionLogError> {
     if agent.conversation.last_seq > MAX_ENTRIES as u64 {
         return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
     }
-    let mut scan = crate::store::agent_log_telemetry::Scan::new(caller);
+    let mut scan = begin_scan();
     let incarnation = digest::incarnation(agent);
-    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
-    let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
+    let source = source_rows.clone_with_type::<RawDocumentBuf>();
+    let mut read = P::find(source.name());
     let query = source
         .find(doc! {"agent_id":agent.id.as_str()})
         .sort(doc! {"seq":1})
@@ -119,9 +148,7 @@ pub(super) async fn read(
     head.validate()?;
     read.complete();
     scan.complete();
-    Ok(CapturedLog {
-        agent: agent.clone(),
-        format: CapturedFormat::Legacy,
+    Ok(LegacyCapture {
         incarnation,
         latest_entry,
         projection,
@@ -129,7 +156,6 @@ pub(super) async fn read(
         max_retired_generation,
         active_head: head,
         active_leaf_digests: digest::binary(leaves),
-        context,
     })
 }
 
@@ -137,22 +163,18 @@ mod tail;
 
 const MAX_PREVIEW_ROWS: u64 = 128;
 
-pub(super) async fn preview(
-    store: &MongoSandboxStore,
+// formal: open — Preserve the complete or suffix preview choice and the exact reply witness.
+pub async fn preview<P: ReadPort>(
+    source: &Collection<Document>,
     agent: &Agent,
-    row: &Document,
     session: &mut ClientSession,
-    budget: &mut preview_budget::PreviewBudget,
+    budget: &mut PreviewBudget<P>,
+    before_proof: usize,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let through = agent.conversation.last_seq;
-    let before_proof = budget.reads;
-    crate::store::agent_log_integrity::read::preview_legacy_proof(
-        store, agent, row, session, budget,
-    )
-    .await?;
     if through > MAX_PREVIEW_ROWS {
         let proof_reads = budget.reads - before_proof;
-        return tail::preview(store, agent, session, budget, proof_reads).await;
+        return tail::preview(source, agent, session, budget, proof_reads).await;
     }
     let filter = doc! {"agent_id": agent.id.as_str()};
     let mut fold = BoundedAgentLogFold::default();
@@ -162,7 +184,7 @@ pub(super) async fn preview(
     for offset in 0..=through {
         let raw = budget
             .raw_at_offset(
-                &store.agent_log,
+                source,
                 filter.clone(),
                 Some(doc! {"seq": 1}),
                 offset,
