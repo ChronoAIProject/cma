@@ -9,11 +9,14 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
-use crate::review_rules::{self, BoundInspection, Hydration, ObservationAction, ObservationKind};
+use crate::review_rules::{
+    self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
+};
 use crate::rules::{
-    fresh_open_ready, fresh_open_recheck, hydration_authority, observed_generation,
-    retained_binding_source, retained_generation, retained_grant, same_runtime_identity,
-    FreshOpenFailure, ObservedGeneration, RetainedBindingSource,
+    first_observed_handle, fresh_open_ready, fresh_open_recheck, hydration_authority,
+    inspection_generation, observed_generation, retained_binding_source, retained_generation,
+    retained_grant, same_runtime_identity, FreshOpenFailure, InspectionGeneration,
+    ObservedGeneration, RetainedBindingSource,
 };
 
 #[expect(
@@ -193,7 +196,7 @@ pub async fn inspect_bound_runtime(
     .await
 }
 
-// formal: blocked — Async adapter observation, iterator lookup and legacy request reconstruction; generation refusal and exact bound runtime identity are proved | observed_generation_rule
+// formal: blocked — Async inspection uses inspection_generation, first_observed_handle, and observed_generation to qualify provider evidence before building the adoption request | public_attachment_refusals_are_distinct
 pub async fn inspect_bound_runtime_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -205,17 +208,18 @@ pub async fn inspect_bound_runtime_after(
         .as_ref()
         .ok_or_else(|| AdapterError::Unavailable("sandbox runtime is not bound".into()))?;
     let handle = RuntimeHandle(binding.runtime_id.clone());
-    let generation = match binding.provision_generation {
-        Some(generation) => generation,
-        None => {
+    let generation = match inspection_generation(binding.provision_generation, handle.as_str().as_bytes()) {
+        InspectionGeneration::Recorded(generation) => generation,
+        InspectionGeneration::Discover { no_list } => {
             // Exact named GET; never fall back to fleet LIST for native handles.
             admission.wait().await?;
-            let no_list = handle.0.starts_with("agent-sandbox:");
-            let obs = observe_runtime_or_inventory(adapter, &handle, no_list)
-                .await?
-                .into_iter()
-                .find(|obs| obs.handle == handle)
-                .ok_or_else(runtime_absent)?;
+            let observations = observe_runtime_or_inventory(adapter, &handle, no_list).await?;
+            let handles = observations
+                .iter()
+                .map(|observation| observation.handle.as_str())
+                .collect::<Vec<_>>();
+            let index = first_observed_handle(&handles, handle.as_str()).ok_or_else(runtime_absent)?;
+            let obs = &observations[index];
             match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
                 ObservedGeneration::ForeignSandbox => {
                     return Err(AdapterError::Rejected(
@@ -472,7 +476,7 @@ pub async fn hydrate_bound_runtime(
 
 /// Returns a ready handle for direct `StartAgent` Open on fresh or takeover
 /// attempts, hydrating cold-replica adapter state on takeover when needed.
-// formal: blocked — Async hydration and legacy binding projection apply the proved fresh direct Open qualification; takeover hydration effect remains open | fresh_open_rule
+// formal: blocked — Async hydration produces the outcome used by takeover_runtime_ready before returning a handle from fresh_open_ready | direct_open_requires_successful_takeover_hydration
 pub async fn direct_open_runtime(
     adapter: &dyn SandboxAdapter,
     deployment: &str,
@@ -487,13 +491,19 @@ pub async fn direct_open_runtime(
         expected_boot_id,
         expected_home_identity,
     )?;
-    if takeover {
-        let binding = sandbox.runtime.as_ref()?;
-        hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
-            .await
-            .ok()?;
-    }
-    Some(handle)
+    let hydration = if takeover {
+        match sandbox.runtime.as_ref() {
+            Some(binding) => Some(
+                hydrate_bound_runtime(adapter, deployment, store, sandbox, binding, false)
+                    .await
+                    .map_err(|_| ()),
+            ),
+            None => None,
+        }
+    } else {
+        None
+    };
+    review_rules::takeover_runtime_ready(takeover, hydration).then_some(handle)
 }
 
 // formal: blocked — Async numbered adapter request publishes the supplied Open and its attachment | public_attachment_refusals_are_distinct
@@ -532,7 +542,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async provider observation and fallback call order; exact refusal and listing decision are proved and exercised by a recording adapter | exact_observation_never_falls_back_to_fleet_listing
+// formal: blocked — Async provider observation and fallback calls follow runtime_observation_handle with the actual requested and returned handles | exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
@@ -543,14 +553,14 @@ pub async fn observe_runtime_or_inventory(
     } else {
         None
     };
-    let (kind, exact) = match &observed {
-        Some(Ok(Some(obs))) => (ObservationKind::Found, obs.handle == *handle),
-        Some(Ok(None)) => (ObservationKind::Empty, false),
-        Some(Err(AdapterError::Unsupported(_))) => (ObservationKind::Unsupported, false),
-        Some(Err(_)) => (ObservationKind::OtherError, false),
-        None => (ObservationKind::MissingPort, false),
+    let evidence = match &observed {
+        Some(Ok(Some(obs))) => RuntimeObservationResult::Found(obs.handle.as_str()),
+        Some(Ok(None)) => RuntimeObservationResult::Empty,
+        Some(Err(AdapterError::Unsupported(_))) => RuntimeObservationResult::Unsupported,
+        Some(Err(_)) => RuntimeObservationResult::OtherError,
+        None => RuntimeObservationResult::MissingPort,
     };
-    match review_rules::observation_action(no_list, kind, exact) {
+    match review_rules::runtime_observation_handle(no_list, handle.as_str(), evidence) {
         ObservationAction::Exact => {
             let Some(Ok(Some(obs))) = observed else {
                 unreachable!("exact observation has a runtime")

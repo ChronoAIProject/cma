@@ -207,6 +207,32 @@ pub fn observation_action(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RuntimeObservationResult<'a> {
+    Found(&'a str),
+    Empty,
+    Unsupported,
+    OtherError,
+    MissingPort,
+}
+
+// Rule — A found runtime uses exact handle equality. Preserve original observation errors and allow fleet fallback only when the port is missing or unsupported and listing is permitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_observation_handle_rule(no_list, requested, observed, result)))]
+pub fn runtime_observation_handle(
+    no_list: bool,
+    requested: &str,
+    observed: RuntimeObservationResult<'_>,
+) -> ObservationAction {
+    let (kind, exact) = match observed {
+        RuntimeObservationResult::Found(actual) => (ObservationKind::Found, requested == actual),
+        RuntimeObservationResult::Empty => (ObservationKind::Empty, false),
+        RuntimeObservationResult::Unsupported => (ObservationKind::Unsupported, false),
+        RuntimeObservationResult::OtherError => (ObservationKind::OtherError, false),
+        RuntimeObservationResult::MissingPort => (ObservationKind::MissingPort, false),
+    };
+    observation_action(no_list, kind, exact)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effort {
     Minimal,
@@ -228,6 +254,15 @@ pub struct LaunchOptions {
     pub effort: Effort,
     pub permission: LaunchPermission,
     pub own_credential: bool,
+}
+
+// Rule — A qualified direct Open handle is usable on takeover only after hydration succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_runtime_ready_rule(takeover, hydration, result)))]
+pub fn takeover_runtime_ready(takeover: bool, hydration: Option<Result<(), ()>>) -> bool {
+    match (takeover, hydration) {
+        (false, _) | (true, Some(Ok(_))) => true,
+        _ => false,
+    }
 }
 
 // Rule — Preserve the profile's exact reasoning effort and credential model; only an explicitly autonomous profile receives autonomous execution permission.

@@ -90,6 +90,17 @@ pub fn check_observation_action_rule() {
     assert(result == ObservationAction::Exact);
 }
 
+pub fn check_runtime_observation_handle_rule(requested: &str, foreign: &str)
+    requires requested@ != foreign@,
+{
+    let refused = runtime_observation_handle(false, requested, RuntimeObservationResult::Found(foreign));
+    assert(refused == ObservationAction::WrongHandle); // checks runtime_observation_handle_rule with review_client::check_runtime_observation_handle_rule in runtime_observation_handle_rule
+    let exact = runtime_observation_handle(true, requested, RuntimeObservationResult::Found(requested));
+    assert(exact == ObservationAction::Exact);
+    let no_list = runtime_observation_handle(true, requested, RuntimeObservationResult::Unsupported);
+    assert(no_list == ObservationAction::OriginalError);
+}
+
 pub fn check_launch_options_rule() {
     let result = launch_options(Effort::XHigh, false, true);
     assert(result.permission == LaunchPermission::Guarded && result.effort == Effort::XHigh && result.own_credential); // checks launch_options_rule with review_client::check_launch_options_rule in review_contracts::launch_options_rule
@@ -102,6 +113,17 @@ pub fn check_capability_selection_rule() {
     assert(result == (Capabilities { conversation: None, snapshot: None, steer: Some(Capability::Steer), interrupt: None, usage: None, resources: None })); // checks capability_selection_rule with review_client::check_capability_selection_rule in review_contracts::capability_selection_rule
     let result = capability_selection((true,true,false,true,true,true));
     assert(result == (Capabilities { conversation: Some(Capability::Conversation), snapshot: Some(Capability::Snapshot), steer: None, interrupt: Some(Capability::Interrupt), usage: Some(Capability::Usage), resources: Some(Capability::Resources) }));
+}
+
+pub fn check_takeover_runtime_ready_rule() {
+    let failed = takeover_runtime_ready(true, Some(Err(())));
+    assert(!failed); // checks takeover_runtime_ready_rule with review_client::check_takeover_runtime_ready_rule in takeover_runtime_ready_rule
+    let missing = takeover_runtime_ready(true, None);
+    assert(!missing);
+    let hydrated = takeover_runtime_ready(true, Some(Ok(())));
+    assert(hydrated);
+    let fresh = takeover_runtime_ready(false, None);
+    assert(fresh);
 }
 
 pub fn check_sandbox_spec_choices_rule() {
