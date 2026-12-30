@@ -17,9 +17,7 @@ impl ReclamationStore {
             .session(session)
             .await?
             .ok_or(DocumentError::Unavailable)?;
-        if !quota::generation_enabled(&state)? {
-            return Err(DocumentError::Unavailable.into());
-        }
+        crate::rules::require_generations(quota::generation_enabled(&state)?)?;
         Ok(Binding::read(&state, &self.namespace)?)
     }
 

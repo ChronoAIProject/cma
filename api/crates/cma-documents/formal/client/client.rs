@@ -1851,4 +1851,39 @@ pub fn check_baseline_cli_status() {
     };
     assert(absent == Ok(BaselineCliStatus::Unprepared { dry_run: true }) && matched && unknown is Err && unknown->Err_0@ == "unsupported quota phase"@); // checks baseline_cli_status_result with check_baseline_cli_status in baseline_cli_status_boundary
 }
+
+pub fn check_bind_activation() {
+    let requested = NamespaceBinding { activation: "a", inventory: "i", namespace: "n" };
+    let result_0 = bind_activation(true, Some("a"), Some("i"), requested);
+    let refused = NamespaceBinding { activation: "a", inventory: "i", namespace: "n" };
+    let result_1 = bind_activation(true, Some("a"), Some("j"), refused);
+    assert(result_0 is Ok && result_0->Ok_0.activation@ == "a"@ && result_0->Ok_0.inventory@ == "i"@ && result_0->Ok_0.namespace@ == "n"@ && result_1 == Err(Conflict)); // checks bind_activation_result with check_bind_activation in bind_activation_boundary
+}
+
+pub fn check_binding_readback() {
+    let result_0 = binding_readback("a","i","a","i",Ok(true));
+    let result_1 = binding_readback("a","j","a","i",Err(Corrupt));
+    let result_2 = binding_readback("a","i","a","i",Ok(false));
+    assert(result_0 == Ok(()) && result_1 == Err(Conflict) && result_2 == Err(Conflict)); // checks binding_readback_result with check_binding_readback in binding_readback_boundary
+}
+
+pub fn check_verify_binding() {
+    let result_0 = verify_binding(false,true,true);
+    let result_1 = verify_binding(true,false,false);
+    let result_2 = verify_binding(false,true,false);
+    assert(result_0 == Ok(true) && result_1 == Err(Unavailable) && result_2 == Ok(false)); // checks verify_binding_result with check_verify_binding in verify_binding_boundary
+}
+
+pub fn check_reclamation_readiness() {
+    let result_0 = reclamation_readiness(true,Ok(true));
+    let result_1 = reclamation_readiness(false,Err(Corrupt));
+    let result_2 = reclamation_readiness(true,Err(Corrupt));
+    assert(result_0 == Ok(true) && result_1 == Ok(false) && result_2 == Err(Corrupt)); // checks reclamation_readiness_result with check_reclamation_readiness in reclamation_readiness_boundary
+}
+
+pub fn check_require_generations() {
+    let result_0 = require_generations(true);
+    let result_1 = require_generations(false);
+    assert(result_0 == Ok(()) && result_1 == Err(Unavailable)); // checks require_generations_result with check_require_generations in require_generations_boundary
+}
 }

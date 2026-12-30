@@ -3990,3 +3990,53 @@ fn baseline_cli_status_boundary() {
         Err("unsupported quota phase")
     );
 }
+
+#[test]
+fn bind_activation_boundary() {
+    let request = || NamespaceBinding {
+        activation: "a",
+        inventory: "i",
+        namespace: "n",
+    };
+    assert_eq!(
+        bind_activation(true, Some("a"), Some("i"), request()),
+        Ok(request())
+    );
+    assert_eq!(
+        bind_activation(true, Some("a"), Some("j"), request()),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn binding_readback_boundary() {
+    assert_eq!(binding_readback("a", "i", "a", "i", Ok(true)), Ok(()));
+    assert_eq!(
+        binding_readback("a", "j", "a", "i", Err(Corrupt)),
+        Err(Conflict)
+    );
+    assert_eq!(
+        binding_readback("a", "i", "a", "i", Ok(false)),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn verify_binding_boundary() {
+    assert_eq!(verify_binding(false, true, true), Ok(true));
+    assert_eq!(verify_binding(true, false, false), Err(Unavailable));
+    assert_eq!(verify_binding(false, true, false), Ok(false));
+}
+
+#[test]
+fn reclamation_readiness_boundary() {
+    assert_eq!(reclamation_readiness(true, Ok(true)), Ok(true));
+    assert_eq!(reclamation_readiness(false, Err(Corrupt)), Ok(false));
+    assert_eq!(reclamation_readiness(true, Err(Corrupt)), Err(Corrupt));
+}
+
+#[test]
+fn require_generations_boundary() {
+    assert_eq!(require_generations(true), Ok(()));
+    assert_eq!(require_generations(false), Err(Unavailable));
+}

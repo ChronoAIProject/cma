@@ -2879,6 +2879,11 @@ pub use baseline_review::{
     inventory_install, manifest_admission, manifest_length, BaselineCliStatus, InventoryInstall,
     MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
 };
+mod binding_review;
+pub use binding_review::{
+    bind_activation, binding_readback, reclamation_readiness, require_generations, verify_binding,
+    NamespaceBinding,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,
