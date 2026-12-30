@@ -538,9 +538,9 @@ pub fn check_independent_observation() {
 }
 
 pub fn check_organization_owner_capabilities() {
-    let member = organization_owner_grant(false);
+    let member = organization_owner_grant(OrganizationRole::Member);
     assert(member.view_files && !member.manage_sharing); // checks organization_owner_capabilities with check_organization_owner_capabilities in authorization::capability_profiles_preserve_exact_grant_sets
-    let admin = organization_owner_grant(true);
+    let admin = organization_owner_grant(OrganizationRole::Admin);
     assert(admin.view_files && admin.manage_sharing && admin.manage_bridge);
 }
 

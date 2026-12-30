@@ -1530,9 +1530,9 @@ pub fn operator_grant(read_all: bool, control_any: bool) -> CapabilityGrant {
 
 // Rule — Organization owners grant all capabilities to an administrator and
 // full viewing to other current members.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(admin, out)))]
-pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
-    if admin {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(role, out)))]
+pub fn organization_owner_grant(role: OrganizationRole) -> CapabilityGrant {
+    if matches!(role, OrganizationRole::Admin) {
         owner_grant()
     } else {
         view_grant(true)

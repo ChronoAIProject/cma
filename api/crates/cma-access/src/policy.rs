@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use cma_types::resource_access::{
-    AccessError, AccessPurpose, OrganizationRole, ResourceCapability, ResourceOwner, ResourceScope,
-    ResourceShare,
+    AccessError, AccessPurpose, ResourceCapability, ResourceOwner, ResourceScope, ResourceShare,
 };
 use cma_types::{Caller, Capability, SubjectId};
 
@@ -161,8 +160,7 @@ impl AccessDecision {
                 needs_revalidation,
             );
             if let Some(evidence) = evidence {
-                let granted =
-                    rules::organization_owner_grant(evidence.role == OrganizationRole::Admin);
+                let granted = rules::organization_owner_grant(evidence.role);
                 grants = rules::extend_grant(grants, granted);
                 result.observe_membership(evidence, granted, None);
             }

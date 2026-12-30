@@ -746,7 +746,8 @@ pub open spec fn operator_capabilities(read_all: bool, control_any: bool, out: C
     )
 }
 
-pub open spec fn organization_owner_capabilities(admin: bool, out: CapabilityGrant) -> bool {
+pub open spec fn organization_owner_capabilities(role: OrganizationRole, out: CapabilityGrant) -> bool {
+    let admin = role is Admin;
     capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, admin))
 }
 
