@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_rules_spec.rs
++++ b/src/agent_worker/restart_rules_spec.rs
+@@ -22,1 +22,1 @@
+-        && (0 < duration <= i64::MAX as int ==> now_ms as int + result as int == cutoff_ms as int)
++        && (0 < duration <= i64::MAX as int ==> now_ms as int + result as int == cutoff_ms as int) || (duration <= 0 && result == 1)

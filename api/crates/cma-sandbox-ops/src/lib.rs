@@ -7,6 +7,8 @@ pub mod agent_worker {
         pub mod maintenance;
         pub mod visits;
     }
+    pub mod restart_request;
+    pub mod restart_rules;
     pub mod skill_request;
     pub mod startup_holds;
     pub mod startup_timing;
@@ -40,4 +42,9 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod provision_timing;
+}
+
+pub mod workspace_worker {
+    pub mod authority;
+    pub mod authority_rules;
 }

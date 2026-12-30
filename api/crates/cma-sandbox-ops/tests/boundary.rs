@@ -1451,5 +1451,11 @@ fn public_retained_journal_requires_the_exact_home() {
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;
 
+#[path = "../src/worker/lifecycle/reopen_agent_fixture.rs"]
+mod retained_agent_fixture;
+
 #[path = "boundary/reopen.rs"]
 mod reopen;
+
+#[path = "boundary/worker_custody.rs"]
+mod worker_custody;

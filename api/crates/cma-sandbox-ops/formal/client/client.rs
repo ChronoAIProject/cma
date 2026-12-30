@@ -349,3 +349,5 @@ pub fn check_retained_pool_image_rule(original: &str) {
 include!("worker_lifecycle.rs");
 
 include!("reopen.rs");
+
+include!("worker_custody.rs");

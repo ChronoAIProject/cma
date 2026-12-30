@@ -17,8 +17,7 @@ use layer3_adapter::{
     RuntimeStatus, SandboxAdapter, SandboxSpec,
 };
 
-#[path = "../../src/worker/lifecycle/reopen_agent_fixture.rs"]
-mod test_agent;
+use super::retained_agent_fixture::agent_fixture;
 
 #[test]
 fn reopen_attempt_policy_rule() {
@@ -408,7 +407,7 @@ fn original_key_follows_the_admitted_operation() {
 #[tokio::test]
 async fn publication_requires_the_original_participant() {
     let (sandbox, status) = super::runtime_authority_fixture();
-    let mut original = test_agent::agent_fixture();
+    let mut original = agent_fixture();
     original.sandbox_id = sandbox.id;
     let lease = revive_lease();
     let handle = RuntimeHandle::new("retained-handle");
