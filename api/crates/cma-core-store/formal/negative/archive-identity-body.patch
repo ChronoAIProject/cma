@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -618,3 +618,3 @@
+     }
+-    true
++    bytes.len() < 512
+ }

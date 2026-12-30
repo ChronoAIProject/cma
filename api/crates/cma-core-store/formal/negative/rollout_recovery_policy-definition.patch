@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -431,3 +431,3 @@
+     seed_bytes: usize, basis_points: u16, result: bool) -> bool {
+-    result == (recovery ==> (owners, seed_bytes, basis_points) == (0, 0, 0))
++    result ==> (recovery ==> (owners, seed_bytes, basis_points) == (0, 0, 0))
+ }

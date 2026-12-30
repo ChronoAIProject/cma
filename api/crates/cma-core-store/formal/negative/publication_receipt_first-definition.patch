@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -506,3 +506,3 @@
+ pub open spec fn publication_receipt_first(before: i64, result: Option<i64>) -> bool {
+-    &&& (result is None) == (before == i64::MAX)
++    &&& (before == i64::MAX) ==> (result is None)
+     &&& (result matches Some(first) ==> first as int - before as int == 1)

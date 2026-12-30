@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -522,3 +522,3 @@
+     expected: (&str, &str, i64, i64), digest: bool, result: bool) -> bool {
+-    result == (digest && (observed.0@, observed.1@, observed.2) == (expected.0@, expected.1@, expected.2)
++    result ==> (digest && (observed.0@, observed.1@, observed.2) == (expected.0@, expected.1@, expected.2)
+         && expected.3 as int - observed.3 as int >= 0)

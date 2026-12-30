@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -424,3 +424,3 @@
+     let members = groups.0 as int + groups.1 as int;
+-    result == (members <= 64 && basis_points <= 10_000 && seed_bytes <= 128
++    result ==> (members <= 64 && basis_points <= 10_000 && seed_bytes <= 128
+         && (basis_points > 0 ==> seed_bytes != 0)

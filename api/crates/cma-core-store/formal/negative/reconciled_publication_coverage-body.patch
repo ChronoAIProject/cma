@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1137,3 +1137,3 @@
+         && receipt.active_ordinal <= head.active_ordinal
+-        && (receipt.head_revision != head.head_revision || receipt.last_seq == head.last_seq)
++        && (receipt.head_revision <= head.head_revision || receipt.last_seq == head.last_seq)
+         && (receipt.active_ordinal != head.active_ordinal || seal)

@@ -10,6 +10,12 @@ use crate::store::{
     },
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
 };
+use cma_core_store::{
+    agent_log_reader_rules::staged_record_fits,
+    agent_log_storage::staged_evidence::{
+        budget, write_batch_rows, Batch, BatchWriteError, BATCH_ROWS,
+    },
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_output_index::{AgentOutputTool, AgentTurnOutputIndex};
 use layer2_core::sandbox::BoundedAgentLogFold;
@@ -18,11 +24,6 @@ use mongodb::{
     ClientSession,
 };
 use projection::{output, EvidenceRecord};
-use std::collections::BTreeMap;
-
-const BATCH_ROWS: usize = 64;
-const BATCH_BYTES: usize = 1024 * 1024;
-const RECORD_BYTES: usize = 256 * 1024;
 
 /// Called only after exact admission and preparation-slot claim are committed.
 /// This method owns its staging transactions, never the publication transaction.
@@ -83,7 +84,7 @@ pub(in crate::store) async fn stage(
         let tool = if let (Some(index), Some(call)) = (&output_index, output::call_id(entry)) {
             let key = output::tool_key(index.turn_sequence, call);
             let id = projection::identity(&head, "tool_output", &key);
-            let row = if let Some((row, _)) = batch.rows.get(&id) {
+            let row = if let Some(row) = batch.get(&id) {
                 Some(row.clone())
             } else {
                 collection(store, EVIDENCE)
@@ -111,7 +112,7 @@ pub(in crate::store) async fn stage(
         rows.extend(output::fold(&head, &mut output_index, entry, supplied)?);
         for row in rows {
             let size = bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len();
-            if size > RECORD_BYTES {
+            if !staged_record_fits(size) {
                 return Err(budget().into());
             }
             if !batch.fits(&row, size)? {
@@ -186,34 +187,6 @@ fn stage_generation(
     Ok(format!("writer-{generation}-{}", key.as_str()))
 }
 
-#[derive(Default)]
-struct Batch {
-    rows: BTreeMap<String, (Document, usize)>,
-    bytes: usize,
-}
-
-impl Batch {
-    fn fits(&self, row: &Document, size: usize) -> Result<bool, SandboxStoreError> {
-        let id = row.get_str("_id").map_err(|_| corrupt())?;
-        let old_size = self.rows.get(id).map_or(0, |(_, size)| *size);
-        Ok(size <= RECORD_BYTES
-            && (self.rows.contains_key(id) || self.rows.len() < BATCH_ROWS)
-            && self.bytes - old_size + size <= BATCH_BYTES)
-    }
-
-    fn insert(&mut self, row: Document, size: usize) -> Result<(), SandboxStoreError> {
-        if !self.fits(&row, size)? {
-            return Err(budget());
-        }
-        let id = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
-        if let Some((_, old_size)) = self.rows.insert(id, (row, size)) {
-            self.bytes -= old_size;
-        }
-        self.bytes += size;
-        Ok(())
-    }
-}
-
 async fn persist_batch(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -266,35 +239,14 @@ async fn write_batch(
         return Err(SandboxStoreError::Conflict.into());
     }
     let renewed = permit.renew(&database, DateTime::now(), session).await?;
-    let evidence = collection(store, EVIDENCE);
-    for (id, (row, _)) in batch.rows {
-        if row.get_str("kind").map_err(|_| corrupt())? == "output_change" {
-            evidence
-                .insert_one(row)
-                .session(&mut *session)
-                .await
-                .map_err(TransactionLogError::Driver)?;
-            continue;
-        }
-        evidence
-            .replace_one(doc! {"_id":id}, row)
-            .upsert(true)
-            .session(&mut *session)
-            .await
-            .map_err(TransactionLogError::Driver)?;
-    }
+    write_batch_rows(collection(store, EVIDENCE), batch, session)
+        .await
+        .map_err(|error| match error {
+            BatchWriteError::Domain(domain) => TransactionLogError::Domain(domain),
+            BatchWriteError::Driver(driver) => TransactionLogError::Driver(driver),
+        })?;
     Ok(renewed)
 }
-
-fn budget() -> SandboxStoreError {
-    SandboxStoreError::Unavailable(
-        "Agent log staged evidence exceeds its bounded write budget".into(),
-    )
-}
-
-#[cfg(test)]
-#[path = "writer_bootstrap_stage_tests.rs"]
-mod tests;
 
 #[cfg(test)]
 #[test]

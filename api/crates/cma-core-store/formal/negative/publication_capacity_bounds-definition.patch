@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -564,3 +564,3 @@
+     let bytes = current.1 as int + batch.1 as int;
+-    result == (i64::MIN <= count <= limits.0 && i64::MIN <= bytes <= limits.1)
++    result ==> (i64::MIN <= count <= limits.0 && i64::MIN <= bytes <= limits.1)
+ }

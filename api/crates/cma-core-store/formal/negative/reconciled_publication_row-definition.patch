@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -535,3 +535,3 @@
+     result: bool) -> bool {
+-    result == (agent && offset as int <= i64::MAX && seq as int == first as int + offset as int
++    result ==> (agent && offset as int <= i64::MAX && seq as int == first as int + offset as int
+         && seq as int <= i64::MAX)

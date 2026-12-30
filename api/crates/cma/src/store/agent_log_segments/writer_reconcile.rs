@@ -1,11 +1,14 @@
 //! Exact receipt reconciliation in one majority-visible snapshot. A read can
 //! prove Recorded, never KnownAbort. Missing/unavailable evidence stays Unknown.
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
-use mongodb::{
-    bson::{doc, Binary},
-    options::ReadConcern,
-    ClientSession,
+use cma_core_store::{
+    agent_log_reader_rules::{
+        publication_head_covers, publication_predecessor, publication_result_matches,
+        publication_row_matches, publication_seal_matches, PublicationCoverage,
+    },
+    agent_log_storage::publication_readback::read_point,
 };
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
+use mongodb::{bson::Binary, ClientSession};
 
 use super::{
     collections::collection,
@@ -86,40 +89,36 @@ async fn reconcile_mode(
     operation.validate()?;
     ensure_append_batch_size(logs.len())?;
     let incarnation = digest::incarnation(expected);
-    let publications = collection(store, PUBLICATIONS);
-    let query = publications.find_one(doc! {
-        "_id":publication::identity(expected.id.as_str(), &incarnation, &operation.key),
-    });
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let receipt = query.session(&mut *session).await.map_err(driver)?;
+    let receipt = read_point(
+        &collection(store, PUBLICATIONS),
+        &publication::identity(expected.id.as_str(), &incarnation, &operation.key),
+        session,
+        snapshot,
+    )
+    .await
+    .map_err(driver)?;
     let Some(row) = receipt else {
         return Ok(Outcome::Unknown);
     };
     let receipt = Publication::read(row)?;
     receipt.matches_request(expected, operation)?;
-    if receipt.result_digest != *result
-        || u64::try_from(receipt.result_revision).ok() != Some(expected.revision)
-        || u64::try_from(receipt.last_seq).ok() != Some(expected.conversation.last_seq)
-        || receipt.last_seq - receipt.expected_seq != logs.len() as i64
-        || logs.iter().enumerate().any(|(offset, entry)| {
-            entry.agent_id != expected.id
-                || u64::try_from(receipt.first_seq + offset as i64).ok() != Some(entry.seq)
-        })
-    {
+    if !publication_result_matches(
+        (receipt.result_revision, expected.revision),
+        (receipt.last_seq, expected.conversation.last_seq),
+        receipt.expected_seq,
+        logs.len(),
+        receipt.result_digest == *result,
+    ) || logs.iter().enumerate().any(|(offset, entry)| {
+        !publication_row_matches(
+            receipt.first_seq,
+            offset,
+            entry.seq,
+            entry.agent_id == expected.id,
+        )
+    }) {
         return Err(corrupt());
     }
-    let query = store.agents.find_one(doc! {"_id":expected.id.as_str()});
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let row = query
-        .session(&mut *session)
+    let row = read_point(&store.agents, expected.id.as_str(), session, snapshot)
         .await
         .map_err(driver)?
         .ok_or_else(corrupt)?;
@@ -178,18 +177,15 @@ pub(in crate::store) async fn retained(
     {
         return Err(corrupt().into());
     }
-    let receipts = collection(store, PUBLICATIONS);
-    let query = receipts.find_one(doc! {"_id":&expected.id});
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let actual = query
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?;
+    let actual = read_point(
+        &collection(store, PUBLICATIONS),
+        &expected.id,
+        session,
+        snapshot,
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?
+    .ok_or_else(corrupt)?;
     if Publication::read(actual)? != *expected {
         return Err(corrupt().into());
     }
@@ -230,39 +226,50 @@ async fn verify_head(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<(), SandboxStoreError> {
-    if head.incarnation != receipt.incarnation
-        || current.revision < receipt.result_revision as u64
-        || head.last_seq < receipt.last_seq
-        || head.revision < receipt.head_revision
-        || head.active_ordinal < receipt.active_ordinal
-        || (head.revision == receipt.head_revision && head.last_seq != receipt.last_seq)
-        || (head.active_ordinal == receipt.active_ordinal
-            && head.previous_seal != receipt.previous_seal)
-    {
+    if !publication_head_covers(
+        &PublicationCoverage {
+            agent_revision: receipt.result_revision as u64,
+            head_revision: receipt.head_revision,
+            last_seq: receipt.last_seq,
+            active_ordinal: receipt.active_ordinal,
+        },
+        &PublicationCoverage {
+            agent_revision: current.revision,
+            head_revision: head.revision,
+            last_seq: head.last_seq,
+            active_ordinal: head.active_ordinal,
+        },
+        head.incarnation == receipt.incarnation,
+        head.previous_seal == receipt.previous_seal,
+    ) {
         return Err(corrupt());
     }
-    if receipt.active_ordinal > 0 {
-        let ordinal = receipt.active_ordinal - 1;
-        let seals = collection(store, SEGMENTS);
-        let query =
-            seals.find_one(doc! {"_id":Seal::identity(&head.agent_id, &head.incarnation, ordinal)});
-        let query = if snapshot {
-            query.read_concern(ReadConcern::snapshot())
-        } else {
-            query
-        };
-        let seal = query
-            .session(&mut *session)
-            .await
-            .map_err(driver)?
-            .ok_or_else(corrupt)?;
+    if let Some(ordinal) = publication_predecessor(receipt.active_ordinal) {
+        let seal = read_point(
+            &collection(store, SEGMENTS),
+            &Seal::identity(&head.agent_id, &head.incarnation, ordinal),
+            session,
+            snapshot,
+        )
+        .await
+        .map_err(driver)?
+        .ok_or_else(corrupt)?;
         let seal = Seal::read(seal)?;
-        if seal.agent_id != head.agent_id
-            || seal.incarnation != head.incarnation
-            || seal.ordinal != ordinal
-            || receipt.previous_seal.as_ref() != Some(&seal.seal_digest)
-            || receipt.expected_seq < seal.end_seq
-        {
+        if !publication_seal_matches(
+            (
+                &seal.agent_id,
+                &seal.incarnation,
+                seal.ordinal,
+                seal.end_seq,
+            ),
+            (
+                &head.agent_id,
+                &head.incarnation,
+                ordinal,
+                receipt.expected_seq,
+            ),
+            receipt.previous_seal.as_ref() == Some(&seal.seal_digest),
+        ) {
             return Err(corrupt());
         }
     }

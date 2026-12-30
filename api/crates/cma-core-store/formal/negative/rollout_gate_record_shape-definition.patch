@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -446,3 +446,3 @@
+     revision: i64, fence: i64, result: bool) -> bool {
+-    result == (right_gate && format == 1 && revision > 0 && fence >= 0)
++    result ==> (right_gate && format == 1 && revision > 0 && fence >= 0)
+ }

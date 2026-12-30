@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1466,3 +1466,3 @@
+         && row.through >= 1
+-        && row.through <= head.through
++        && row.through < head.through
+         && row.revision >= 1

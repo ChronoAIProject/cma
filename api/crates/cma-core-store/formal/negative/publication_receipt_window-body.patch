@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1058,3 +1058,3 @@
+     }
+-    publication_first_sequence(before) == Some(first) && last - before <= 64
++    publication_first_sequence(before) == Some(first) && last - before < 64
+ }

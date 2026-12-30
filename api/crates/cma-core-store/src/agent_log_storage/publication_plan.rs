@@ -1,0 +1,55 @@
+//! Apply bounded publication positions to the retained head.
+
+use layer2_core::sandbox::store::SandboxStoreError;
+
+pub use crate::agent_log_reader_rules::{
+    choose_rollover, fits_capacity, rollover_source_matches, RolloverDecision, RolloverFacts,
+    RolloverPermission, SourceFormat,
+};
+use crate::{
+    agent_log_reader_rules::{
+        advance_publication_position, publication_seal_successor, PublicationHeadValues,
+        PublicationPositionDecision,
+    },
+    agent_log_segments::{corrupt, Head, Seal, MAX_SEQUENCE},
+};
+
+/// Advance the fork only after both successor positions are representable.
+// formal: blocked — Apply the verified successor to the retained BSON head and seal. | BSON | agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+pub fn advance_sealed_head(head: &mut Head, seal: &Seal) -> Result<(), SandboxStoreError> {
+    (head.active_ordinal, head.active_start_seq) =
+        publication_seal_successor(head.active_ordinal, head.last_seq).ok_or_else(corrupt)?;
+    head.active_count = 0;
+    head.active_bytes = 0;
+    head.previous_seal = Some(seal.seal_digest.clone());
+    Ok(())
+}
+
+/// Publish the exact verified head position after any optional seal.
+// formal: blocked — Preserve the BSON head fields and the original error mapping. | BSON | agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
+pub fn advance_head(
+    head: &mut Head,
+    source: SourceFormat,
+    batch: (i64, i64),
+) -> Result<(), SandboxStoreError> {
+    let current = PublicationHeadValues {
+        revision: head.revision,
+        last_seq: head.last_seq,
+        active_count: head.active_count,
+        active_bytes: head.active_bytes,
+        lifetime_bytes: head.lifetime_bytes,
+    };
+    let updated = match advance_publication_position(&current, source, batch, MAX_SEQUENCE) {
+        PublicationPositionDecision::Corrupt => return Err(corrupt()),
+        PublicationPositionDecision::Sequence => return Err(SandboxStoreError::SequenceConflict),
+        PublicationPositionDecision::Advance(values) => values,
+    };
+    head.revision = updated.revision;
+    head.last_seq = updated.last_seq;
+    head.active_count = updated.active_count;
+    head.active_bytes = updated.active_bytes;
+    head.lifetime_count = updated.last_seq;
+    head.lifetime_bytes = updated.lifetime_bytes;
+    head.projection_through = updated.last_seq;
+    head.validate()
+}

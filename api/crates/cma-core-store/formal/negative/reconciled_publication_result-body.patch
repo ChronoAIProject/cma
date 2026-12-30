@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1184,3 +1184,3 @@
+         && rows >= 0
+-        && rows as u128 == count as u128
++        && rows as u128 >= count as u128
+ }

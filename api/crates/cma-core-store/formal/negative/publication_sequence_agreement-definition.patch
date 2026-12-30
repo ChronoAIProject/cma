@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -611,3 +611,3 @@
+     let consistent = (supplied is Missing) || (supplied matches PublicationSequenceField::Int64(n) && n as int == planned as int);
+-    &&& (result is Some) == (consistent && planned <= i64::MAX)
++    &&& (result is Some) ==> (consistent && planned <= i64::MAX)
+     &&& (result matches Some(sequence) ==> sequence as int == planned as int)

@@ -80,6 +80,12 @@ layer1-public = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
 
+[dependencies.cma-core-store]
+path = "../cma-core-store"
+
+[dependencies.cma-kit-mongo]
+path = "../cma-kit-mongo"
+
 [dependencies.cma-kit-telemetry]
 workspace = true
 
@@ -121,5 +127,5 @@ instead = ["layer1-public", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Put reusable MongoDB mechanics in cma-am-mongo-primitives and Event Gateway composition in cmaeg."
-instead = ["cma-am-mongo-primitives", "cmaeg"]
+text = "Put reusable MongoDB mechanics in cma-kit-mongo and Event Gateway composition in cmaeg."
+instead = ["cma-kit-mongo", "cmaeg"]

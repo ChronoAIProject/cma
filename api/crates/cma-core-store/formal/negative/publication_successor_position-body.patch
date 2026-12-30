@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1269,3 +1269,3 @@
+     };
+-    let Some(start) = last.checked_add(1) else {
++    let Some(start) = last.checked_add(2) else {
+         return None;

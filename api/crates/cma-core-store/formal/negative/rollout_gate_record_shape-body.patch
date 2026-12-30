@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -993,3 +993,3 @@
+ pub fn rollout_gate_record_valid(right_gate: bool, format: i64, revision: i64, fence: i64) -> bool {
+-    right_gate && format == 1 && revision >= 1 && fence >= 0
++    right_gate && format == 1 && revision >= 0 && fence >= 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -129,3 +129,3 @@
+ pub open spec fn captured_point_row(owner: bool, sequence: u64, expected: Option<u64>, result: bool) -> bool {
+-    result == (expected matches Some(point) && point == sequence && owner)
++    result ==> (expected matches Some(point) && point == sequence && owner)
+ }

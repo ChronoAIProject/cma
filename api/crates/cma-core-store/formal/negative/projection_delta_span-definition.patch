@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -676,3 +676,3 @@
+     rows: i64, result: bool) -> bool {
+-    &&& result == (before as int == current as int && after as int == next as int
++    &&& result ==> (before as int == current as int && after as int == next as int
+         && after as int == before as int + rows as int)

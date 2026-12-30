@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -467,3 +467,3 @@
+ pub open spec fn publication_receipt_format(format: i64, witness: Option<bool>, result: bool) -> bool {
+-    result == ((format == 1 && witness is None) || (format == 2 && witness == Some(true)))
++    result ==> ((format == 1 && witness is None) || (format == 2 && witness == Some(true)))
+ }

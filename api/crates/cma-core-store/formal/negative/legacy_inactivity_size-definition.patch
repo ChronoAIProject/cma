@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -233,3 +233,3 @@
+ pub open spec fn legacy_inactivity_size(size: i64, maximum: usize, result: Option<usize>) -> bool {
+-    &&& (result is Some) == (1 <= size as int <= maximum as int)
++    &&& (result is Some) ==> (1 <= size as int <= maximum as int)
+     &&& (result matches Some(bytes) ==> bytes as int == size as int)

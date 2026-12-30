@@ -1,3 +1,4 @@
+use super::super::{digest, projection::Projection};
 use super::*;
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
@@ -7,6 +8,7 @@ use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId, SubjectId,
     WorkspaceId, WorktreeId,
 };
+use mongodb::bson;
 
 const NOW: &str = "2026-11-11T00:00:00Z";
 

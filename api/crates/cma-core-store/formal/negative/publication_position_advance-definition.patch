@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -582,3 +582,3 @@
+         values.active_bytes as int, values.lifetime_bytes as int
+-    ) == (revision, last, count, bytes, lifetime))
++    ) == (revision, last, count, bytes, values.lifetime_bytes as int))
+ }

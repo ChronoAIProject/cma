@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -102,3 +102,3 @@
+     }
+-    true
++    bytes[0] != b'a'
+ }

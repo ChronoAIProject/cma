@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -671,3 +671,3 @@
+     let successor = after as int == before as int + 1;
+-    result == if source is Legacy { first } else { successor }
++    result ==> if source is Legacy { first } else { successor }
+ }

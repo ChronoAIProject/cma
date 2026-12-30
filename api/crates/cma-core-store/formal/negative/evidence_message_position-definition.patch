@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -645,3 +645,3 @@
+     let range = 1 <= sequence <= through && 1 <= turn <= through;
+-    result == (range && (agent ==> turn < sequence))
++    result ==> (range && (agent ==> turn < sequence))
+ }

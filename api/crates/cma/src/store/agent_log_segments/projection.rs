@@ -1,16 +1,11 @@
 //! Bounded semantic state and indexed source references shared by all writers.
-use layer2_core::sandbox::agent_output_index::{
-    AgentOutputChange, AgentToolOutputState, AgentTurnOutputIndex,
-};
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEvidenceChange, AgentLogProjectionState,
-    AgentLogTurnFacts, AgentTranscriptRole,
 };
 use mongodb::{
     bson::{self, doc, Document},
     ClientSession,
 };
-use serde::{Deserialize, Serialize};
 
 #[path = "projection_output.rs"]
 pub(super) mod output;
@@ -22,89 +17,10 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::store) struct Projection {
-    #[serde(rename = "_id")]
-    pub agent_id: String,
-    pub format_version: i64,
-    pub incarnation: String,
-    pub evidence_generation: String,
-    pub through_seq: i64,
-    pub head_revision: i64,
-    pub record: AgentLogProjectionState,
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_projection::Projection;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Evidence {
-    #[serde(rename = "_id")]
-    pub id: String,
-    pub format_version: i64,
-    pub agent_id: String,
-    pub incarnation: String,
-    pub evidence_generation: String,
-    pub kind: String,
-    pub entity_key: String,
-    pub through_seq: i64,
-    pub head_revision: i64,
-    pub record: EvidenceRecord,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_sequence: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub change_ordinal: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(in crate::store) enum EvidenceRecord {
-    TurnOutput {
-        index: AgentTurnOutputIndex,
-    },
-    OutputChange {
-        change: AgentOutputChange,
-    },
-    ToolOutput {
-        tool: AgentToolOutputState,
-    },
-    Turn {
-        facts: Box<AgentLogTurnFacts>,
-    },
-    Message {
-        sequence: u64,
-        turn_sequence: u64,
-        role: AgentTranscriptRole,
-    },
-    Queued {
-        sequence: u64,
-        #[serde(deserialize_with = "super::required_nullable")]
-        consumed_by: Option<u64>,
-    },
-    Approval {
-        approval_id: String,
-        #[serde(deserialize_with = "super::required_nullable")]
-        request_sequence: Option<u64>,
-        #[serde(deserialize_with = "super::required_nullable")]
-        turn_sequence: Option<u64>,
-        epoch: u64,
-    },
-    Operation {
-        operation_sequence: u64,
-        sequence: u64,
-    },
-}
-
-pub(super) fn identity(head: &Head, kind: &str, key: &str) -> String {
-    format!(
-        "{}:{}:{}:{}:{}:{kind}:{}:{key}",
-        head.agent_id.len(),
-        head.agent_id,
-        head.incarnation,
-        head.evidence_generation.len(),
-        head.evidence_generation,
-        key.len()
-    )
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_evidence::EvidenceRecord;
+pub(super) use cma_core_store::agent_log_storage::publication_evidence::{identity, Evidence};
 
 pub(in crate::store) async fn read(
     store: &MongoSandboxStore,
@@ -152,25 +68,13 @@ pub(super) fn validate_projection(
     agent: &Agent,
     head: &Head,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
-    let projection: Projection = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
+    let projection = Projection::read(row)?;
     if projection.agent_id == head.agent_id && projection.incarnation == head.incarnation {
         super::telemetry::lag("projection", projection.through_seq, head.last_seq);
     }
-    if projection.format_version != 1
-        || projection.agent_id != head.agent_id
-        || projection.incarnation != head.incarnation
-        || projection.evidence_generation != head.evidence_generation
-        || projection.through_seq != head.last_seq
-        || projection.head_revision != head.revision
-        || u64::try_from(head.last_seq).ok() != Some(projection.record.through_seq)
-    {
-        return Err(corrupt().into());
-    }
     projection
-        .record
-        .validate_aggregate(agent)
-        .map_err(SandboxStoreError::Corrupt)?;
-    Ok(projection.record)
+        .into_validated_state(agent, head)
+        .map_err(Into::into)
 }
 
 pub(in crate::store) async fn evidence(
@@ -221,27 +125,7 @@ pub(in crate::store) fn read_evidence(
     key: &str,
     row: Document,
 ) -> Result<EvidenceRecord, SandboxStoreError> {
-    if kind == "output_change" {
-        row.get_i64("turn_sequence").map_err(|_| corrupt())?;
-        row.get_i64("change_ordinal").map_err(|_| corrupt())?;
-    } else if row.contains_key("turn_sequence") || row.contains_key("change_ordinal") {
-        return Err(corrupt());
-    }
-    let evidence: Evidence = bson::deserialize_from_document(row).map_err(|_| corrupt())?;
-    if evidence.format_version != 1
-        || evidence.id != identity(head, kind, key)
-        || evidence.agent_id != head.agent_id
-        || evidence.incarnation != head.incarnation
-        || evidence.evidence_generation != head.evidence_generation
-        || evidence.kind != kind
-        || evidence.entity_key != key
-        || evidence.through_seq < 1
-        || evidence.through_seq > head.last_seq
-        || evidence.head_revision < 1
-        || evidence.head_revision > head.revision
-    {
-        return Err(corrupt());
-    }
+    let evidence = Evidence::read(head, kind, key, row)?;
     validate_record(&evidence, evidence.through_seq as u64)?;
     Ok(evidence.record)
 }
@@ -250,60 +134,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
     if output::validate(evidence, through)? {
         return Ok(());
     }
-    let covered = |seq| seq > 0 && seq <= through;
-    let (kind, key, valid) = match &evidence.record {
-        EvidenceRecord::TurnOutput { .. }
-        | EvidenceRecord::OutputChange { .. }
-        | EvidenceRecord::ToolOutput { .. } => return Err(corrupt()),
-        EvidenceRecord::Turn { facts } => (
-            "turn",
-            facts.turn_sequence.to_string(),
-            facts.validate(through).is_ok(),
-        ),
-        EvidenceRecord::Message {
-            sequence,
-            turn_sequence,
-            role,
-        } => (
-            "message",
-            sequence.to_string(),
-            covered(*sequence)
-                && covered(*turn_sequence)
-                && (*role != AgentTranscriptRole::Agent || sequence > turn_sequence),
-        ),
-        EvidenceRecord::Queued {
-            sequence,
-            consumed_by,
-        } => (
-            "queued",
-            sequence.to_string(),
-            covered(*sequence) && consumed_by.is_none_or(|turn| covered(turn) && turn > *sequence),
-        ),
-        EvidenceRecord::Approval {
-            approval_id,
-            request_sequence,
-            turn_sequence,
-            epoch,
-        } => (
-            "approval",
-            approval_id.clone(),
-            *epoch <= through
-                && request_sequence.is_none_or(|seq| covered(seq) && seq > *epoch)
-                && turn_sequence.is_none_or(covered),
-        ),
-        EvidenceRecord::Operation {
-            operation_sequence,
-            sequence,
-        } => (
-            "operation",
-            operation_sequence.to_string(),
-            covered(*operation_sequence) && covered(*sequence) && sequence >= operation_sequence,
-        ),
-    };
-    if !valid || kind != evidence.kind || key != evidence.entity_key {
-        return Err(corrupt());
-    }
-    Ok(())
+    evidence.validate_non_output(through)
 }
 
 /// Planning is shared with bootstrap/rebuild; only the later gated publication

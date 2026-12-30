@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1029,3 +1029,3 @@
+ pub fn rollout_policy_json_fits(bytes: usize) -> bool {
+-    bytes <= MAX_POLICY_JSON
++    bytes < MAX_POLICY_JSON
+ }

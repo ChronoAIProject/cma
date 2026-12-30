@@ -183,7 +183,7 @@ pub(super) async fn roundtrip_with_blobs(
     .await
     .unwrap();
     assert_eq!(database, frozen.database);
-    assert_eq!(external, frozen.external);
+    assert_eq!(external, frozen.external_objects);
     let restored = verify::restore(
         &custody,
         &manifest,

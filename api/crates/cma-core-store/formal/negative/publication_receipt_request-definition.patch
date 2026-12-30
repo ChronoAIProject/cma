@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -502,3 +502,3 @@
+     requested: (&str, &str, &str, &str), fingerprint: bool, result: bool) -> bool {
+-    result == (fingerprint && (stored.0@, stored.1@, stored.2@, stored.3@)
++    result ==> (fingerprint && (stored.0@, stored.1@, stored.2@, stored.3@)
+         == (requested.0@, requested.1@, requested.2@, requested.3@))

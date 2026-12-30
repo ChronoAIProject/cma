@@ -7,8 +7,11 @@ publish.workspace = true
 
 [dependencies]
 bson = { version = "3.1", features = ["serde"] }
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 mongodb.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
 tokio.workspace = true
 
 [package.metadata.cma]
@@ -19,7 +22,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Apply Agent Manager BSON record wrapping and schema-version checks, integer conversions, and majority collection settings."
+text = "Apply Agent Manager BSON record and schema-version conventions and retain the driver helper paths used by existing callers."
 items = [
     "majority_collection",
     "read_record",
@@ -68,30 +71,11 @@ items = [
     "guarded_update",
     "topology",
     "topology::TopologyError",
-    "topology::TopologyError::Query",
-    "topology::TopologyError::Query::0",
-    "topology::TopologyError::Unsupported",
-    "topology::TopologyError::Unsupported::0",
     "topology::require_transaction_topology",
     "transactions",
     "transactions::CommitFailure",
-    "transactions::CommitFailure::Failed",
-    "transactions::CommitFailure::Failed::0",
-    "transactions::CommitFailure::Transient",
-    "transactions::CommitFailure::Transient::0",
-    "transactions::CommitFailure::Unknown",
-    "transactions::CommitFailure::Unknown::0",
     "transactions::CommitOperation",
-    "transactions::CommitOperation::Error",
-    "transactions::CommitOperation::commit",
     "transactions::CommitResolution",
-    "transactions::CommitResolution::Committed",
-    "transactions::CommitResolution::Failed",
-    "transactions::CommitResolution::Failed::0",
-    "transactions::CommitResolution::Retry",
-    "transactions::CommitResolution::Retry::0",
-    "transactions::CommitResolution::Unknown",
-    "transactions::CommitResolution::Unknown::0",
     "transactions::commit_with",
     "transactions::is_confirmed_body_retry",
     "transactions::is_duplicate_key",
@@ -100,7 +84,7 @@ items = [
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep collection ownership, document schemas, lifecycle policy, and migrations in the owning adapters and commands."
+text = "Keep collection ownership, typed record schemas, and migration policy in the owning adapters and commands."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -113,8 +97,8 @@ text = "Implement an Agent Manager persistence adapter with a typed record, guar
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
-text = "Use cmaeg-storage for Gateway-owned records and cma-service-migrations for common explicit migration mechanics."
-instead = ["cmaeg-storage", "cma-service-migrations"]
+text = "Use cma-kit-mongo for neutral MongoDB mechanics, cmaeg-storage for Gateway-owned records, and cma-service-migrations for explicit migration mechanics."
+instead = ["cma-kit-mongo", "cmaeg-storage", "cma-service-migrations"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"

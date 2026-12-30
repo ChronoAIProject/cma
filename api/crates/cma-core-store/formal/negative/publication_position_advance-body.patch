@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1242,3 +1242,3 @@
+     };
+-    if last_seq > maximum {
++    if last_seq >= maximum {
+         return PublicationPositionDecision::Sequence;

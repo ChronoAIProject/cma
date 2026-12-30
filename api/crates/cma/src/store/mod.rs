@@ -57,7 +57,7 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-mod agent_title_retry;
+use cma_core_store::title_retry as agent_title_retry;
 mod agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
