@@ -4,8 +4,9 @@ use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{
-    resolve_command_replay, valid_direct_subject, valid_message_text, valid_send_key, AdminTarget,
-    Audience, CommandIdentity, CommandOperation, CommandRecord, CommandReplay,
+    expiry_millis, resolve_command_replay, valid_direct_subject, valid_message_text,
+    valid_send_key, AdminTarget, Audience, CommandIdentity, CommandOperation, CommandRecord,
+    CommandReplay,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -65,6 +66,7 @@ pub struct AdminMessage {
 }
 
 /// A short-lived server record that binds the administrator and observed audience.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AdminPreview {
     pub id: String,
@@ -84,6 +86,68 @@ pub enum SendError {
     Capacity,
     Unavailable,
     Corrupt,
+}
+
+/// One validated audience and its fixed preview window.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdminPreviewPlan<'a> {
+    pub target: &'a AdminAudience,
+    pub audience: Audience<'a>,
+    pub cutoff: i64,
+    pub expires_at_millis: i64,
+}
+
+/// Persist the encoded count and return the same preview to the caller.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminPreviewPublication {
+    pub reply: AdminPreview,
+    pub stored_recipients: i64,
+    pub expires_at_millis: i64,
+}
+
+/// Validate the target and choose the exact ten-minute observation window before any read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_preview_plan_result(target, now, result)))]
+pub fn plan_admin_preview(
+    target: &AdminAudience,
+    now: i64,
+) -> Result<AdminPreviewPlan<'_>, SendError> {
+    if !target.is_valid() {
+        return Err(SendError::Invalid);
+    }
+    let Some(expires_at_millis) = expiry_millis(now, 600) else {
+        return Err(SendError::Invalid);
+    };
+    Ok(AdminPreviewPlan {
+        target,
+        audience: target.at(now),
+        cutoff: now,
+        expires_at_millis,
+    })
+}
+
+/// Bind the persisted BSON count and expiry to the reply from the same observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_preview_publication_result(id, plan, recipients, result)))]
+pub fn admin_preview_publication(
+    id: String,
+    plan: AdminPreviewPlan<'_>,
+    recipients: u64,
+) -> Result<AdminPreviewPublication, SendError> {
+    if recipients > i64::MAX as u64 {
+        return Err(SendError::Corrupt);
+    }
+    let millis = plan.expires_at_millis as i128;
+    let floor = if millis < 0 { millis - 999 } else { millis };
+    Ok(AdminPreviewPublication {
+        reply: AdminPreview {
+            id,
+            recipients,
+            expires_at: (floor / 1000) as i64,
+        },
+        stored_recipients: recipients as i64,
+        expires_at_millis: plan.expires_at_millis,
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,10 +1,52 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_send_replay, assigned_position, notification_write_admission, send_continuation,
-    send_error, valid_admin_message, AdminAudience, RecipientStanding, SendContinuation, SendError,
-    SendObservation, StoreFailure,
+    admin_preview_publication, admin_send_replay, assigned_position, notification_write_admission,
+    plan_admin_preview, send_continuation, send_error, valid_admin_message, AdminAudience,
+    AdminPreview, RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure,
 };
 use cma_notifications::store::notification_indexes;
+
+#[test]
+fn admin_preview_limits_target_and_time_before_counting() {
+    let direct = AdminAudience::Direct("ada".into());
+    let plan = plan_admin_preview(&direct, 20).unwrap();
+    assert_eq!(plan.target, &direct);
+    assert_eq!(plan.audience, Audience::Direct("ada"));
+    assert_eq!((plan.cutoff, plan.expires_at_millis), (20, 620_000));
+    let broadcast = AdminAudience::Broadcast;
+    let plan = plan_admin_preview(&broadcast, -601).unwrap();
+    assert_eq!(plan.audience, Audience::Broadcast(-601));
+    assert_eq!((plan.cutoff, plan.expires_at_millis), (-601, -1_000));
+    let empty = AdminAudience::Direct(String::new());
+    assert_eq!(plan_admin_preview(&empty, 20), Err(SendError::Invalid));
+    assert_eq!(
+        plan_admin_preview(&broadcast, i64::MAX),
+        Err(SendError::Invalid)
+    );
+}
+
+#[test]
+fn admin_preview_reply_matches_persisted_count_and_expiry() {
+    let plan = plan_admin_preview(&AdminAudience::Broadcast, -601).unwrap();
+    for recipients in [0, 7, i64::MAX as u64] {
+        let publication =
+            admin_preview_publication("preview".to_owned(), plan, recipients).unwrap();
+        assert_eq!(
+            publication.reply,
+            AdminPreview {
+                id: "preview".to_owned(),
+                recipients,
+                expires_at: -1,
+            }
+        );
+        assert_eq!(publication.stored_recipients, recipients as i64);
+        assert_eq!(publication.expires_at_millis, -1_000);
+    }
+    assert_eq!(
+        admin_preview_publication("preview".to_owned(), plan, i64::MAX as u64 + 1),
+        Err(SendError::Corrupt)
+    );
+}
 
 #[test]
 fn write_admission_preserves_account_standing_and_driver_error() {

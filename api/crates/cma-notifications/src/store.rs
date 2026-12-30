@@ -6,7 +6,6 @@ use async_trait::async_trait;
 use cma_kit_mongo::{
     majority_collection,
     session::start_snapshot_transaction,
-    signed,
     transactions::{
         commit_with, is_confirmed_body_retry, CommitFailure, CommitOperation, CommitResolution,
     },
@@ -35,7 +34,6 @@ mod records;
 use records::{command_key, item_audience, preview_key, AdminItem, CommandRow, PreviewRow};
 
 const ALLOCATOR: &str = "inbox_sequence";
-const PREVIEW_SECONDS: i64 = 600;
 const ITEM_SECONDS: i64 = 30 * 86400;
 const REPLAY_SECONDS: i64 = 37 * 86400;
 
@@ -129,11 +127,8 @@ impl MongoNotifications {
         caller
             .require(Capability::ConfigurePlatform)
             .map_err(|_| SendError::Forbidden)?;
-        if !target.is_valid() {
-            return Err(SendError::Invalid);
-        }
+        let plan = service::plan_admin_preview(&target, now)?;
         let id = Uuid::new_v4().simple().to_string();
-        let expires_at = expiry(now, PREVIEW_SECONDS)?;
         let mut session = self
             .client
             .start_session()
@@ -146,39 +141,35 @@ impl MongoNotifications {
             service::notification_write_admission(
                 self.authority.fence(&caller.subject, &mut session).await,
             )?;
-            let recipients = self.authority.count(target.at(now), &mut session).await?;
+            let observed = self.authority.count(plan.audience, &mut session).await?;
+            let publication = service::admin_preview_publication(id, plan, observed)?;
             let key = preview_key(caller.subject.as_str());
             let row = PreviewRow {
                 key: key.clone(),
-                id: id.clone(),
+                id: publication.reply.id.clone(),
                 actor: caller.subject.as_str().into(),
-                target,
-                cutoff: now,
-                recipients: signed(recipients, "notification audience count")
-                    .map_err(|_| SendError::Corrupt)?,
-                expires_at,
+                target: plan.target.clone(),
+                cutoff: plan.cutoff,
+                recipients: publication.stored_recipients,
+                expires_at: DateTime::from_millis(publication.expires_at_millis),
             };
             self.previews
                 .replace_one(doc! { "_id": key }, row)
                 .upsert(true)
                 .session(&mut session)
                 .await?;
-            Ok::<_, StoreFailure>(recipients)
+            Ok::<_, StoreFailure>(publication.reply)
         }
         .await;
-        let recipients = match result {
-            Ok(recipients) => recipients,
+        let reply = match result {
+            Ok(reply) => reply,
             Err(error) => {
                 let _ = session.abort_transaction().await;
                 return Err(service::send_error(error));
             }
         };
         match commit_with(&mut Commit(&mut session)).await {
-            CommitResolution::Committed => Ok(AdminPreview {
-                id,
-                recipients,
-                expires_at: expires_at.timestamp_millis().div_euclid(1000),
-            }),
+            CommitResolution::Committed => Ok(reply),
             _ => Err(SendError::Unavailable),
         }
     }

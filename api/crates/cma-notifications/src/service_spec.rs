@@ -41,6 +41,37 @@ pub open spec fn admin_audience_result(request: &AdminAudience, cutoff: i64, res
     }
 }
 
+pub open spec fn admin_preview_plan_result(
+    target: &AdminAudience, now: i64, result: Result<AdminPreviewPlan<'_>, SendError>,
+) -> bool {
+    let deadline = (now as int + 600) * 1000;
+    let allowed = admin_audience_allowed(target) && i64::MIN <= deadline <= i64::MAX;
+    match result {
+        Ok(plan) => allowed && plan.target == target && plan.cutoff == now
+            && admin_audience_result(target, now, plan.audience)
+            && plan.expires_at_millis as int == deadline,
+        Err(error) => !allowed && error == SendError::Invalid,
+    }
+}
+
+pub open spec fn admin_preview_publication_result(
+    id: String, plan: AdminPreviewPlan<'_>, recipients: u64,
+    result: Result<AdminPreviewPublication, SendError>,
+) -> bool {
+    match result {
+        Ok(publication) => {
+            let reported = publication.reply.expires_at as int * 1000;
+            let expiry = plan.expires_at_millis as int;
+            &&& publication.reply.id@ == id@
+            &&& publication.reply.recipients == recipients
+            &&& publication.stored_recipients as int == recipients as int
+            &&& publication.expires_at_millis == plan.expires_at_millis
+            &&& reported <= expiry < reported + 1000
+        },
+        Err(error) => recipients > i64::MAX as u64 && error == SendError::Corrupt,
+    }
+}
+
 pub open spec fn store_failure_result<DriverError>(
     failure: StoreFailure<DriverError>,
     result: SendError,

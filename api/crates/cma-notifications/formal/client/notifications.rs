@@ -1,12 +1,43 @@
 use cma_notifications::rules::*;
 use cma_notifications::service::{
-    admin_send_replay, assigned_position, notification_write_admission, send_continuation,
-    send_error, valid_admin_message, AdminAudience, RecipientStanding, SendContinuation, SendError,
+    admin_preview_publication, admin_send_replay, assigned_position, notification_write_admission,
+    plan_admin_preview, send_continuation, send_error, valid_admin_message, AdminAudience,
+    AdminPreviewPlan, RecipientStanding, SendContinuation, SendError,
     SendObservation, StoreFailure,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_admin_preview_plan() {
+    let broadcast = AdminAudience::Broadcast;
+    let actual = plan_admin_preview(&broadcast, 20);
+    let overflow = plan_admin_preview(&broadcast, i64::MAX);
+    let ghost exact = match actual {
+        Ok(plan) => plan.audience == Audience::Broadcast(20)
+            && plan.cutoff == 20 && plan.expires_at_millis == 620000,
+        _ => false,
+    };
+    let ghost refuses_overflow = match overflow { Err(error) => error == SendError::Invalid, _ => false };
+    assert(exact && refuses_overflow); // checks admin_preview_plan_result with notifications::check_admin_preview_plan in admin_preview_limits_target_and_time_before_counting
+}
+
+pub fn check_admin_preview_publication(id: String, other_id: String) {
+    let ghost expected = id@;
+    let target = AdminAudience::Broadcast;
+    let plan = AdminPreviewPlan { target: &target, audience: Audience::Broadcast(-601),
+        cutoff: -601, expires_at_millis: -1000 };
+    let actual = admin_preview_publication(id, plan, 7);
+    let overflow = admin_preview_publication(other_id, plan, i64::MAX as u64 + 1);
+    let ghost exact = match &actual {
+        Ok(publication) => publication.reply.id@ == expected && publication.reply.recipients == 7
+            && publication.stored_recipients == 7 && publication.reply.expires_at == -1
+            && publication.expires_at_millis == -1000,
+        _ => false,
+    };
+    let ghost refuses_overflow = match &overflow { Err(error) => *error == SendError::Corrupt, _ => false };
+    assert(exact && refuses_overflow); // checks admin_preview_publication_result with notifications::check_admin_preview_publication in admin_preview_reply_matches_persisted_count_and_expiry
+}
 
 pub fn check_notification_write_admission(driver_error: u64) {
     let clear = notification_write_admission::<u64>(Ok(RecipientStanding::Clear));

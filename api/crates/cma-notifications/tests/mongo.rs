@@ -113,16 +113,37 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
         .unwrap();
     assert_eq!((preview.recipients, preview.expires_at), (8, now + 600));
     let commands = database.collection::<Document>("notification_commands");
+    let preview_slot = doc! { "_id": { "kind": "preview", "actor": "admin" } };
+    let retained_preview = commands
+        .find_one(preview_slot.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained_preview.get_str("id").unwrap(), preview.id);
+    assert_eq!(retained_preview.get_str("actor").unwrap(), "admin");
+    assert_eq!(retained_preview.get_i64("recipients").unwrap(), 8);
+    assert_eq!(retained_preview.get_i64("cutoff").unwrap(), now);
     assert_eq!(
-        commands
-            .find_one(doc! { "_id": { "kind": "preview", "actor": "admin" } })
-            .await
+        retained_preview
+            .get_datetime("expires_at")
             .unwrap()
-            .unwrap()
-            .get_str("id")
-            .unwrap(),
-        preview.id,
+            .timestamp_millis(),
+        (now + 600) * 1000
     );
+    authority
+        .recipients
+        .store(i64::MAX as u64 + 1, Ordering::SeqCst);
+    assert_eq!(
+        store
+            .preview_admin(&admin, message.target.clone(), now)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        commands.find_one(preview_slot).await.unwrap(),
+        Some(retained_preview)
+    );
+    authority.recipients.store(8, Ordering::SeqCst);
     assert_eq!(
         store
             .send_admin(&unauthorized, "message", &preview.id, &message, now)
@@ -148,10 +169,17 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await,
         Err(SendError::Reconfirm)
     );
+    let previous = preview.id;
     let preview = store
         .preview_admin(&admin, message.target.clone(), now)
         .await
         .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "message", &previous, &message, now)
+            .await,
+        Err(SendError::Reconfirm)
+    );
     let left = store.send_admin(&admin, "message", &preview.id, &message, now);
     let right = store.send_admin(&admin, "message", &preview.id, &message, now);
     let (left, right) = tokio::join!(left, right);
