@@ -9,8 +9,9 @@
 use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use cma_trigger::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork,
-    GuildQuestionReply, GuildRun, GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask,
-    GuildTokens, GuildWorkDesk, HOLD_SECONDS,
+    GuildQuestionReply, GuildResumeAnswer, GuildRun, GuildRunHold, GuildTakeAnswer,
+    GuildTakeRefusal, GuildTask, GuildTokens, GuildWait, GuildWorkDesk, HOLD_SECONDS,
+    MAX_WAITED_REQUESTS,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -39,12 +40,21 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
     match problem.code.as_str() {
         "not_claimable" => GuildTakeRefusal::NotOffered,
         "stale_fence" => GuildTakeRefusal::Over,
-        "invalid_state" if problem.current.as_deref() == Some("stopped") => {
-            GuildTakeRefusal::WorkspaceStopped
-        }
+        "invalid_state" if problem.stopped => GuildTakeRefusal::WorkspaceStopped,
         "limit_reached" => GuildTakeRefusal::Limit,
         _ if matches!(status.as_u16(), 403 | 404) => GuildTakeRefusal::NotConnected,
         _ => GuildTakeRefusal::Other,
+    }
+}
+
+/// Whether Guild says that work does not wait any more as this service left
+/// it waiting: another attempt has it, it waits for something else, or it
+/// waits for nothing. Every other refusal leaves that open.
+fn superseded(problem: &Problem) -> bool {
+    match problem.code.as_str() {
+        "stale_fence" => true,
+        "invalid_state" => problem.state.as_deref() == Some("waiting"),
+        _ => false,
     }
 }
 
@@ -62,6 +72,7 @@ fn briefing(body: &[u8], work: &GuildRun) -> Result<(GuildRunHold, GuildTask), b
         return Err(true);
     }
     let mut task = crate::guild::task::read(&said).ok_or(false)?;
+    task.waited_for = waited_for(&said);
     let item = work.work_item_id.as_str();
     if said["work_item"]["id"] == item && run["work_item_id"] == item {
         task.originator = said["work_item"]["originator"]
@@ -90,6 +101,24 @@ fn briefing(body: &[u8], work: &GuildRun) -> Result<(GuildRunHold, GuildTask), b
         fence,
     };
     Ok((hold, task))
+}
+
+/// The requests for access that work waits for, kept with it by Guild and
+/// given back to the same Agent when it takes the work again.
+fn continuation(requests: &[String]) -> String {
+    json!({"access_requests":requests}).to_string()
+}
+
+fn waited_for(said: &Value) -> Vec<String> {
+    let kept = said["continuation"].as_str().unwrap_or_default();
+    let kept = serde_json::from_str::<Value>(kept).unwrap_or_default();
+    let requests = kept["access_requests"].as_array().into_iter().flatten();
+    let requests = requests.filter_map(Value::as_str);
+    let requests = requests.filter(|id| work_event_text(id));
+    requests
+        .take(MAX_WAITED_REQUESTS)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// What a turn used. This service names no price, so the cost is nought.
@@ -265,6 +294,11 @@ impl GuildWorkDesk for GuildAgentDirectory {
                 ("pause", json!({"until":{"type":"asks","ask_ids":[ask_id]}}))
             }
             GuildEnding::WaitingForWork => ("pause", json!({"until":{"type":"children"}})),
+            GuildEnding::WaitingForAccess { why, requests } => (
+                "pause",
+                json!({"until":{"type":"authorization","reason":why},
+                "continuation":continuation(requests)}),
+            ),
         };
         if let (Some(body), Some(_)) = (body.as_object_mut(), tokens) {
             body.insert("usage".into(), usage(tokens));
@@ -286,6 +320,42 @@ impl GuildWorkDesk for GuildAgentDirectory {
             }
             Said::Refused(..) => GuildEndAnswer::Refused,
             Said::Nothing(asked, _) => GuildEndAnswer::Later(asked),
+        }
+    }
+
+    async fn resume(&self, wait: &GuildWait, word: &str, note: &'static str) -> GuildResumeAnswer {
+        let work = &wait.work;
+        let path = [
+            "v1",
+            "workspaces",
+            &work.guild_workspace_id,
+            "work-items",
+            &work.work_item_id,
+            "resume",
+        ];
+        let Some(request) = self.request(Method::POST, &path) else {
+            return GuildResumeAnswer::Refused;
+        };
+        // In this service's own name, which paused the work. The Agent can be
+        // out of the workspace by now: Guild gives its work to someone else
+        // then and leaves the pause as it is, and does not hear the Agent.
+        let request = request
+            .header(ACTING, &self.runtime_id)
+            .header(KEY, wait.key(word))
+            .json(&json!({"run_id":work.run_id,"note":note}));
+        match self.ask("resume", request).await {
+            Said::Done(..) => GuildResumeAnswer::Resumed,
+            Said::Refused(status, asked, problem) if again(status, &problem) => {
+                GuildResumeAnswer::Later(asked)
+            }
+            Said::Refused(status, _, problem) => match refusal(status, &problem) {
+                GuildTakeRefusal::WorkspaceStopped => GuildResumeAnswer::Stopped,
+                _ if superseded(&problem) => GuildResumeAnswer::Over,
+                // Also when Guild shows the work to this service no more:
+                // that says nothing of whether the work still waits.
+                _ => GuildResumeAnswer::Refused,
+            },
+            Said::Nothing(asked, _) => GuildResumeAnswer::Later(asked),
         }
     }
 
