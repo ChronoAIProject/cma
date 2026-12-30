@@ -669,6 +669,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     std::fs::create_dir_all(worktree_dir.join("out")).unwrap();
     std::fs::write(worktree_dir.join("report.docx"), b"docx").unwrap();
     std::fs::write(worktree_dir.join("out/tables.csv"), b"a,b\n").unwrap();
+    std::fs::write(worktree_dir.join("名.txt"), b"utf8").unwrap();
     std::fs::write(worktree_dir.join("both.txt"), b"worktree").unwrap();
     std::fs::write(root.join("both.txt"), b"home").unwrap();
     let store = Arc::new(store::InMemorySandboxStore::default());
@@ -777,6 +778,15 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
         }
     );
     assert_eq!(table.media_type, "text/csv");
+    let utf8 = "cma/project/.worktrees/wt-1/名.txt";
+    for input in ["./名.txt", "/home/cma/project/.worktrees/wt-1/名.txt"] {
+        let described = describe(input).await.unwrap().reference;
+        assert_eq!(
+            described.resource,
+            DeliverableResource::LiveFile { path: utf8.into() }
+        );
+        assert_eq!(described.size_bytes, 4);
+    }
     // The canonical /home-relative path wins when both files exist.
     let shared_name = describe("both.txt").await.unwrap().reference;
     assert_eq!(
@@ -794,6 +804,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     ));
     for refused in [
         "/etc/hosts",
+        "/home/cma-sibling/report.docx",
         "../report.docx",
         "",
         ".",
