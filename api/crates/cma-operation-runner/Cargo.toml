@@ -263,9 +263,21 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check revive receiver identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
+text = "Check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
 items = [
     "receiver",
+    "receiver::ReceiverChallenge",
+    "receiver::ReceiverChallenge::owner_matches",
+    "receiver::ReceiverChallenge::nonce_present",
+    "receiver::ReceiverChallenge::advertised_lease_ms",
+    "receiver::ReceiverChallenge::required_lease_ms",
+    "receiver::ReceiverChallenge::local_window_live",
+    "receiver::ReceiverChallenge::grant_covers_lease",
+    "receiver::ChallengeAdmission",
+    "receiver::ChallengeAdmission::InvalidChallenge",
+    "receiver::ChallengeAdmission::GrantTooShort",
+    "receiver::ChallengeAdmission::Admit",
+    "receiver::receiver_challenge_admission",
     "receiver::ReviveFrom",
     "receiver::ReviveFrom::Allocation",
     "receiver::ReviveFrom::RetainedRuntime",

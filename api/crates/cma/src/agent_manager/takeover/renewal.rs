@@ -319,6 +319,7 @@ impl DurableSandboxReceiverCustody {
     /// deadline already acknowledged. Returns the new deadline only when the
     /// grant was proved both before the confirmation and after its
     /// acknowledgement. Nothing here reserves a grant or advances an epoch.
+    // formal: core — The receiver challenge check uses the observed wire owner and grant deadline. Tokio and the store own the actual effect sequence. | receiver::receiver_challenge_admission
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -363,10 +364,15 @@ impl DurableSandboxReceiverCustody {
             let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
             let valid_until = started + lifetime;
             let expires_by = received + lifetime;
-            if challenge.owner != owner
-                || challenge.nonce.is_empty()
-                || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-                || expires_by >= granted_until
+            if receiver_challenge_admission(ReceiverChallenge {
+                owner_matches: challenge.owner == owner,
+                nonce_present: !challenge.nonce.is_empty(),
+                advertised_lease_ms: challenge.valid_for_ms,
+                required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
+                // Renewal is bounded by the previous acknowledgement and checks it again after readback.
+                local_window_live: true,
+                grant_covers_lease: expires_by < granted_until,
+            }) != ChallengeAdmission::Admit
             {
                 return Ok(None);
             }

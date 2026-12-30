@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
+    let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
+        && observed.advertised_lease_ms == observed.required_lease_ms;
+    match result {
+        ChallengeAdmission::InvalidChallenge => !valid,
+        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
+        ChallengeAdmission::Admit => valid && observed.grant_covers_lease,
+    }
+}
+
 pub open spec fn revive_replacement_result(
     kind: MajorOpKind, phase: OpExecPhase, generation: u64,
     source: ReviveFrom<'_>, replacement: ReceiverIdentity<'_>, accepted: bool,

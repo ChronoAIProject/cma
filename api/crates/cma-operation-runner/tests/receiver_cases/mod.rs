@@ -2,9 +2,10 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
     drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    receiver_custody_retry, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
-    retirement_timer_action, DrainCause, DrainRevocation, HandoffFailure, PresentReceiver,
-    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, RETRIES_PER_PASS,
+    receiver_challenge_admission, receiver_custody_retry, receiver_retry_batch, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, ChallengeAdmission, DrainCause,
+    DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity,
+    ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -312,4 +313,51 @@ fn drain_labels_and_first_outcome_are_exact() {
         Some(Err("first"))
     );
     assert_eq!(drain_outcome_to_publish(&Some(Err("first")), Ok(())), None);
+}
+
+#[test]
+fn receiver_challenge_refuses_invalid_identity_before_deadline() {
+    let challenge = || ReceiverChallenge {
+        owner_matches: true,
+        nonce_present: true,
+        advertised_lease_ms: 1_000,
+        required_lease_ms: 1_000,
+        local_window_live: true,
+        grant_covers_lease: true,
+    };
+    assert_eq!(
+        receiver_challenge_admission(challenge()),
+        ChallengeAdmission::Admit
+    );
+    assert_eq!(
+        receiver_challenge_admission(ReceiverChallenge {
+            grant_covers_lease: false,
+            ..challenge()
+        }),
+        ChallengeAdmission::GrantTooShort
+    );
+    for invalid in [
+        ReceiverChallenge {
+            nonce_present: false,
+            grant_covers_lease: false,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            owner_matches: false,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            advertised_lease_ms: 999,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            local_window_live: false,
+            ..challenge()
+        },
+    ] {
+        assert_eq!(
+            receiver_challenge_admission(invalid),
+            ChallengeAdmission::InvalidChallenge
+        );
+    }
 }

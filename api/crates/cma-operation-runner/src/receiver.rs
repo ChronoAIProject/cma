@@ -1,4 +1,4 @@
-//! Decisions for receiver recovery, containment, and drain.
+//! Decisions for receiver confirmation, recovery, containment, and drain.
 
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -10,6 +10,40 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiverChallenge {
+    pub owner_matches: bool,
+    pub nonce_present: bool,
+    pub advertised_lease_ms: u64,
+    pub required_lease_ms: u64,
+    pub local_window_live: bool,
+    pub grant_covers_lease: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChallengeAdmission {
+    InvalidChallenge,
+    GrantTooShort,
+    Admit,
+}
+
+/// Rule — Require the exact owner, a nonce, the requested lease period and live local authority before comparing the grant deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_challenge_result(observed, result)))]
+pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdmission {
+    if !observed.owner_matches
+        || !observed.nonce_present
+        || observed.advertised_lease_ms != observed.required_lease_ms
+        || !observed.local_window_live
+    {
+        ChallengeAdmission::InvalidChallenge
+    } else if !observed.grant_covers_lease {
+        ChallengeAdmission::GrantTooShort
+    } else {
+        ChallengeAdmission::Admit
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

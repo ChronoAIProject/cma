@@ -2,12 +2,40 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverIdentity, ReviveFrom,
+    receiver_challenge_admission, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReviveFrom,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_challenge(observed: ReceiverChallenge) {
+    let invalid = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: false, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
+    });
+    assert(invalid is InvalidChallenge); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
+    let short = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
+    });
+    assert(short is GrantTooShort);
+    let admitted = receiver_challenge_admission(ReceiverChallenge {
+        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: true,
+    });
+    assert(admitted is Admit);
+    let ghost snapshot = observed;
+    let decision = receiver_challenge_admission(observed);
+    assert((decision is Admit) == (
+        snapshot.owner_matches && snapshot.nonce_present && snapshot.local_window_live
+            && snapshot.advertised_lease_ms == snapshot.required_lease_ms && snapshot.grant_covers_lease
+    ));
+    assert((decision is InvalidChallenge) == (
+        !snapshot.owner_matches || !snapshot.nonce_present || !snapshot.local_window_live
+            || snapshot.advertised_lease_ms != snapshot.required_lease_ms
+    ));
+}
 
 pub fn check_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,
     source: ReviveFrom<'_>, identity: ReceiverIdentity<'_>) {

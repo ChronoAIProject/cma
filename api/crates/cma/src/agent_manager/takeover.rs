@@ -4,7 +4,10 @@ use crate::sandbox::worker::{
     SandboxReceiverCustody, WorkspaceReceiverCustody,
 };
 use crate::store::ActiveReceiverPurpose;
-use cma_operation_runner::receiver::image_update_grant_generation_matches;
+use cma_operation_runner::receiver::{
+    image_update_grant_generation_matches, receiver_challenge_admission, ChallengeAdmission,
+    ReceiverChallenge,
+};
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
     sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Sandbox, SandboxStatus},
@@ -282,6 +285,7 @@ impl DurableSandboxReceiverCustody {
         Ok(undispatched.filter(|until| Instant::now() < *until))
     }
 
+    // formal: core — Compare the wire owner and sampled Instant deadlines, then execute the receiver challenge admission. | receiver::receiver_challenge_admission
     async fn confirm(
         &self,
         scope: &WorkScope<'_>,
@@ -321,26 +325,32 @@ impl DurableSandboxReceiverCustody {
         let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
         let valid_until = started + lifetime;
         let expires_by = received + lifetime;
-        if challenge.owner != owner
-            || challenge.nonce.is_empty()
-            || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-            || received >= valid_until
-        {
-            tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
-            return Ok(None);
-        }
-        if expires_by >= grant.until {
-            tracing::warn!(
-                %sandbox_id,
-                member = scope.member_instance_id,
-                owner_epoch = grant.target.epoch,
-                grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
-                challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
-                receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
-                reason = "grant_shorter_than_receiver_lease",
-                "Sandbox receiver custody confirmation deferred"
-            );
-            return Ok(None);
+        match receiver_challenge_admission(ReceiverChallenge {
+            owner_matches: challenge.owner == owner,
+            nonce_present: !challenge.nonce.is_empty(),
+            advertised_lease_ms: challenge.valid_for_ms,
+            required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
+            local_window_live: received < valid_until,
+            grant_covers_lease: expires_by < grant.until,
+        }) {
+            ChallengeAdmission::InvalidChallenge => {
+                tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
+                return Ok(None);
+            }
+            ChallengeAdmission::GrantTooShort => {
+                tracing::warn!(
+                    %sandbox_id,
+                    member = scope.member_instance_id,
+                    owner_epoch = grant.target.epoch,
+                    grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
+                    challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
+                    receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
+                    reason = "grant_shorter_than_receiver_lease",
+                    "Sandbox receiver custody confirmation deferred"
+                );
+                return Ok(None);
+            }
+            ChallengeAdmission::Admit => {}
         }
         let confirmation = SandboxOwnerConfirmation {
             owner,
