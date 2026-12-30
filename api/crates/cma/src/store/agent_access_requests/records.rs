@@ -193,9 +193,6 @@ pub(crate) struct AgentAccessRecord {
     pub lease: Option<AgentAccessLease>,
     pub progress: AgentAccessProgress,
     pub approved_at: Option<String>,
-    /// Outer absence is legacy, inner absence is an approval without usable provider consent.
-    #[serde(skip)]
-    pub provider_consent_id: Option<Option<[u8; 16]>>,
     pub retry_at: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -256,7 +253,6 @@ impl AgentAccessRecord {
             || self.created_at.is_empty()
             || self.updated_at.is_empty()
             || self.approved_at.is_some() != approved
-            || (self.provider_consent_id.is_some() && !approved)
             || (self.phase == AgentAccessPhase::Pending && self.decision.is_some())
             || (self.phase == AgentAccessPhase::Denied
                 && !matches!(self.decision, Some(AgentAccessDecision::Denied { .. })))
@@ -404,14 +400,8 @@ impl AgentAccessRecord {
 }
 
 pub(in crate::store) fn read(value: &Document) -> Result<AgentAccessRecord, AgentAccessError> {
-    let mut record: AgentAccessRecord =
+    let record: AgentAccessRecord =
         read_record(value).map_err(|_| AgentAccessError::Unavailable)?;
-    if let Some(observed) = value.get("provider_consent_id") {
-        record.provider_consent_id = Some(
-            mongodb::bson::deserialize_from_bson::<Option<[u8; 16]>>(observed.clone())
-                .map_err(|_| AgentAccessError::Unavailable)?,
-        );
-    }
     record
         .validate()
         .map_err(|_| AgentAccessError::Unavailable)?;
@@ -422,16 +412,10 @@ pub(in crate::store) fn read(value: &Document) -> Result<AgentAccessRecord, Agen
 }
 pub(in crate::store) fn document(record: &AgentAccessRecord) -> Result<Document, AgentAccessError> {
     record.validate()?;
-    let mut row = doc! {"_id": &record.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-    "record": record_bson(record).map_err(|_| AgentAccessError::Unavailable)?};
-    if let Some(consent) = record.provider_consent_id {
-        row.insert(
-            "provider_consent_id",
-            mongodb::bson::serialize_to_bson(&consent)
-                .map_err(|_| AgentAccessError::Unavailable)?,
-        );
-    }
-    Ok(row)
+    Ok(
+        doc! {"_id": &record.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "record": record_bson(record).map_err(|_| AgentAccessError::Unavailable)?},
+    )
 }
 pub(in crate::store) fn lease_filter(lease: &AgentAccessLease, now: i64) -> Document {
     doc! {"_id": &lease.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,

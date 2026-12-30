@@ -179,6 +179,7 @@ async fn access_transaction_phase<T>(
     }
 }
 
+mod approval_consent;
 mod authority;
 mod records;
 use authority::valid_owner_authorization;

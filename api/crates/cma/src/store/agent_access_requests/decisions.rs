@@ -319,7 +319,6 @@ impl MongoSandboxStore {
             record.expected_scope_revision = Some(scope_revision);
             record.updated_at = layer2_core::now_rfc3339();
             record.approved_at = Some(record.updated_at.clone());
-            record.provider_consent_id = provider_consent_id;
             record.decision = Some(AgentAccessDecision::Approved {
                 command_key_hash: key_hash.clone(),
                 services: services.clone(),
@@ -328,6 +327,7 @@ impl MongoSandboxStore {
                 authorization: authorization.clone(),
             });
             approver.check_time()?;
+            approval_consent::record(self, sandbox, &record, provider_consent_id, session).await?;
             replace(self, revision, &record, session).await?;
             Ok((record, true))
         })?;

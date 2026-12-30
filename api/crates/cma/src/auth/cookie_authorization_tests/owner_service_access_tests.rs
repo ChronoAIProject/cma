@@ -248,21 +248,18 @@ async fn mongo_owner_api_scope_admission_and_credential_custody_survive_restart(
             .unwrap()
             .id
     );
-    let approval_row = client
+    let row = client
         .database(&database)
-        .collection::<mongodb::bson::Document>("agent_access_requests")
-        .find_one(mongodb::bson::doc! {"_id": &saved.id})
+        .collection::<mongodb::bson::Document>("sandboxes")
+        .find_one(mongodb::bson::doc! {"_id": before.id.as_str()})
         .await
         .unwrap()
         .unwrap();
-    assert!(approval_row
-        .get_document("record")
-        .unwrap()
-        .get("provider_consent_id")
-        .is_none());
     assert_eq!(
         mongodb::bson::deserialize_from_bson::<[u8; 16]>(
-            approval_row["provider_consent_id"].clone()
+            row.get_document("service_access_approval_consents")
+                .unwrap()[&saved.id]
+                .clone()
         )
         .unwrap(),
         uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000003")

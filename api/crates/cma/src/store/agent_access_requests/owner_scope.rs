@@ -176,7 +176,6 @@ impl MongoSandboxStore {
                 lease: None,
                 progress: AgentAccessProgress::default(),
                 approved_at: Some(now.clone()),
-                provider_consent_id,
                 retry_at: 0,
                 created_at: now.clone(),
                 updated_at: now.clone(),
@@ -194,6 +193,7 @@ impl MongoSandboxStore {
                 return Err(AgentAccessError::Conflict.into());
             }
             original_intent = Some(intent.clone());
+            approval_consent::record(self, sandbox, &record, provider_consent_id, session).await?;
             self.agent_access_requests
                 .insert_one(intent)
                 .session(session)

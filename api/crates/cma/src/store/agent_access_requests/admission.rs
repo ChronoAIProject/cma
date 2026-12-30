@@ -75,7 +75,6 @@ impl MongoSandboxStore {
             lease: None,
             progress: AgentAccessProgress::default(),
             approved_at: None,
-            provider_consent_id: None,
             retry_at: 0,
             created_at: now.clone(),
             updated_at: now,

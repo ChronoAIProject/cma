@@ -79,7 +79,6 @@ fn ready() -> (AgentAccessRecord, Agent, Sandbox) {
             ..Default::default()
         },
         approved_at: Some(fixtures::NOW.into()),
-        provider_consent_id: None,
         retry_at: 0,
         created_at: fixtures::NOW.into(),
         updated_at: fixtures::NOW.into(),

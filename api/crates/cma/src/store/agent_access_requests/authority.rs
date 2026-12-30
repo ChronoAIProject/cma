@@ -97,16 +97,6 @@ impl MongoSandboxStore {
         &self,
         sandbox: &Sandbox,
     ) -> Result<Option<AgentAuthorizationRevision>, AgentAccessError> {
-        Ok(self
-            .credential_scope_approval(sandbox)
-            .await?
-            .map(|approval| approval.authority))
-    }
-
-    pub(crate) async fn credential_scope_approval(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<Option<CredentialScopeApproval>, AgentAccessError> {
         if sandbox.credential.service_access_generation_floor() == 0 {
             return Ok(None);
         }
@@ -125,11 +115,34 @@ impl MongoSandboxStore {
         let Some(AgentAccessDecision::Approved { authorization, .. }) = record.decision else {
             return Err(AgentAccessError::Forbidden);
         };
-        Ok(Some(CredentialScopeApproval {
-            authority: authorization,
-            approved_at: record.approved_at,
-            provider_consent_id: record.provider_consent_id,
-        }))
+        Ok(Some(authorization))
+    }
+
+    pub(crate) async fn credential_scope_approval(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<CredentialScopeApproval>, AgentAccessError> {
+        transaction!(self, session, {
+            // The claim can predate this snapshot. In that case an old scope's
+            // evidence may already have been pruned by a newer approval.
+            let parent = approval_consent::read_parent(self, sandbox, session).await?;
+            let Some(record) = current_consent_in_session(self, sandbox, session).await? else {
+                return Ok(None);
+            };
+            let Some(AgentAccessDecision::Approved { authorization, .. }) = &record.decision else {
+                return Err(AgentAccessError::Forbidden.into());
+            };
+            let provider_consent_id = if authorization.authority_id.starts_with("owner-api:") {
+                approval_consent::read(&parent, &record.id)?
+            } else {
+                None
+            };
+            Ok(Some(CredentialScopeApproval {
+                authority: authorization.clone(),
+                approved_at: record.approved_at,
+                provider_consent_id,
+            }))
+        })
     }
 
     /// Project only the live Agent that can renew the existing approval chain.
@@ -184,6 +197,27 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: blocked — Read one approval chain under the caller's MongoDB snapshot. | owner_renewal_rules::may_renew_approved_scope
+pub(super) async fn current_consent_in_session(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> TxResult<Option<AgentAccessRecord>> {
+    if sandbox.credential.service_access_generation_floor() == 0 {
+        return Ok(None);
+    }
+    let mut cursor = store
+        .agent_access_requests
+        .find(scope_filter(sandbox)?)
+        .session(&mut *session)
+        .await?;
+    let mut records = Vec::new();
+    while let Some(value) = cursor.next(&mut *session).await {
+        records.push(read(&value?)?);
+    }
+    Ok(latest_consent(records, sandbox)?)
+}
+
 pub(super) async fn renew_current_scope(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
@@ -216,16 +250,7 @@ pub(super) async fn renew_current_scope(
             return Ok(());
         }
     }
-    let mut cursor = store
-        .agent_access_requests
-        .find(scope_filter(sandbox)?)
-        .session(&mut *session)
-        .await?;
-    let mut records = Vec::new();
-    while let Some(value) = cursor.next(&mut *session).await {
-        records.push(read(&value?)?);
-    }
-    let Some(previous) = latest_consent(records, sandbox)? else {
+    let Some(previous) = current_consent_in_session(store, sandbox, session).await? else {
         return Ok(());
     };
     if !matches!(&previous.decision, Some(AgentAccessDecision::Approved { authorization, .. }) if authorization.authority_id.starts_with("owner-api:"))
