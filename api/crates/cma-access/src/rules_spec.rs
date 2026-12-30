@@ -8,9 +8,14 @@ pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<
 }
 
 pub open spec fn provider_membership_result(
-    principal: bool, credential: bool, caller: bool, count: usize, organization: bool, out: bool,
+    principal: bool, requested_credential: &CredentialContext, observed_credential: &CredentialContext,
+    requested_caller: &SubjectId, observed_caller: &SubjectId, organization: &SubjectId,
+    memberships: Seq<&SubjectId>, out: bool,
 ) -> bool {
-    !out <==> !principal || !credential || !caller || count != 1 || !organization
+    out <==> principal
+        && membership_credential_result(requested_credential, observed_credential, true)
+        && requested_caller.0@ == observed_caller.0@
+        && memberships.len() == 1 && memberships[0].0@ == organization.0@
 }
 
 pub open spec fn refreshed_membership_result<E>(

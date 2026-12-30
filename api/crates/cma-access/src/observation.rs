@@ -58,10 +58,9 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
     let recipients: BTreeSet<_> = shares
         .iter()
         .filter(|share| {
-            share
-                .link
-                .as_ref()
-                .is_none_or(|link| link.accepted_subjects.contains(&context.caller.subject))
+            share.link.as_ref().is_none_or(|link| {
+                rules::accepted_home_subject(Some(&link.accepted_subjects), &context.caller.subject)
+            })
         })
         .filter_map(|share| share.organization_recipient().cloned())
         .chain(match &scope.owner {
@@ -83,13 +82,16 @@ pub async fn observation_memberships<E: From<AccessError> + From<MembershipError
             Ok(evidence)
                 if rules::provider_membership(
                     evidence.validate_principal(),
-                    evidence.credential == context.credential,
-                    evidence.caller.subject == context.caller.subject,
-                    evidence.memberships.len(),
-                    evidence
+                    &context.credential,
+                    &evidence.credential,
+                    &context.caller.subject,
+                    &evidence.caller.subject,
+                    &organization,
+                    &evidence
                         .memberships
-                        .first()
-                        .is_some_and(|membership| membership.organization == organization),
+                        .iter()
+                        .map(|membership| &membership.organization)
+                        .collect::<Vec<_>>(),
                 ) =>
             {
                 current.caller.authorization = Authorization::new(

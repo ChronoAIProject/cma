@@ -19,12 +19,15 @@ pub fn check_opening_task_selection(task: u16) {
     assert(retained == OpeningTask::Pending(task));
 }
 
-pub fn check_provider_membership_result() {
-    let duplicate = provider_membership(true, true, true, 2, true);
+pub fn check_provider_membership_result(credential: &CredentialContext, organization: &SubjectId) {
+    let single: &[&SubjectId] = &[organization];
+    let doubled: &[&SubjectId] = &[organization, organization];
+    assert(single@ =~= seq![organization] && doubled@ =~= seq![organization, organization]);
+    let duplicate = provider_membership(true, credential, credential, &credential.subject, &credential.subject, organization, doubled);
     assert(!duplicate); // checks provider_membership_result with check_provider_membership_result in membership_reads::stream_keeps_live_independent_authority_and_refuses_foreign_evidence
-    let foreign = provider_membership(true, false, true, 1, true);
-    assert(!foreign);
-    let matching = provider_membership(true, true, true, 1, true);
+    let unavailable = provider_membership(false, credential, credential, &credential.subject, &credential.subject, organization, single);
+    assert(!unavailable);
+    let matching = provider_membership(true, credential, credential, &credential.subject, &credential.subject, organization, single);
     assert(matching);
 }
 

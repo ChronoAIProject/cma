@@ -37,15 +37,21 @@ pub fn opening_task<T>(pending: Option<T>) -> OpeningTask<T> {
 
 // Rule — A provider observation may narrow authority only for the exact
 // current principal, credential and sole requested organization.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_membership_result(principal, credential, caller, count, organization, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures provider_membership_result(principal, requested_credential, observed_credential, requested_caller, observed_caller, organization, memberships@, out)))]
 pub fn provider_membership(
     principal: bool,
-    credential: bool,
-    caller: bool,
-    count: usize,
-    organization: bool,
+    requested_credential: &CredentialContext,
+    observed_credential: &CredentialContext,
+    requested_caller: &SubjectId,
+    observed_caller: &SubjectId,
+    organization: &SubjectId,
+    memberships: &[&SubjectId],
 ) -> bool {
-    principal && credential && caller && count == 1 && organization
+    principal
+        && same_membership_credential(requested_credential, observed_credential)
+        && same_subject(requested_caller, observed_caller)
+        && memberships.len() == 1
+        && same_subject(memberships[0], organization)
 }
 
 // Rule — An unavailable membership provider explains a refusal when the
