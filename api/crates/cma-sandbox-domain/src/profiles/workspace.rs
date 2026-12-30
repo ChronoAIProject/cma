@@ -374,7 +374,8 @@ pub struct WorkspaceProfileRevision {
     pub published_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceProfileSnapshot {
@@ -382,6 +383,25 @@ pub struct WorkspaceProfileSnapshot {
     pub revision: u32,
     pub digest: String,
     pub content: WorkspaceProfileContent,
+}
+
+impl PartialEq for WorkspaceProfileSnapshot {
+    // formal: core — Compare the exact retained Workspace profile snapshot. | profiles::workspace::same_workspace_profile_snapshot
+    fn eq(&self, other: &Self) -> bool {
+        same_workspace_profile_snapshot(self, other)
+    }
+}
+
+/// Compare the pinned identity, digest and complete immutable Workspace profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures workspace_profile_snapshot_equality_rule(left, right, equal)))]
+pub fn same_workspace_profile_snapshot(
+    left: &WorkspaceProfileSnapshot,
+    right: &WorkspaceProfileSnapshot,
+) -> bool {
+    left.id.0.as_str() == right.id.0.as_str()
+        && left.revision == right.revision
+        && left.digest.as_str() == right.digest.as_str()
+        && same_workspace_profile(&left.content, &right.content)
 }
 
 impl From<&WorkspaceProfileRevision> for WorkspaceProfileSnapshot {

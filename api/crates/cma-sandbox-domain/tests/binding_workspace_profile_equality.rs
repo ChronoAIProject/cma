@@ -1,5 +1,8 @@
-use cma_sandbox_domain::profiles::{ProfileRef, WorkspaceLocation, WorkspaceProfileContent};
-use cma_types::AgentProfileId;
+use cma_sandbox_domain::profiles::{
+    workspace::same_workspace_profile_snapshot, ProfileRef, WorkspaceLocation,
+    WorkspaceProfileContent, WorkspaceProfileSnapshot,
+};
+use cma_types::{AgentProfileId, WorkspaceProfileId};
 
 #[test]
 fn workspace_location_preserves_the_public_operation() {
@@ -62,4 +65,34 @@ fn workspace_profile_preserves_order_and_reference_revision() {
     let mut changed = base.clone();
     changed.agent_profiles[0].revision = 3;
     assert_ne!(base, changed);
+}
+
+#[test]
+fn workspace_snapshot_preserves_identity_and_full_content() {
+    let original = WorkspaceProfileSnapshot {
+        id: WorkspaceProfileId("wsp_original".into()),
+        revision: 2,
+        digest: "original-digest".into(),
+        content: WorkspaceProfileContent {
+            location: WorkspaceLocation::Directory {
+                name: "workspace".into(),
+            },
+            name: "workspace".into(),
+            setup_commands: vec!["first".into(), "second".into()],
+            agent_profiles: Vec::new(),
+        },
+    };
+    assert!(same_workspace_profile_snapshot(&original, &original));
+    let mut changed = original.clone();
+    changed.id.0.push_str("-replacement");
+    assert_ne!(original, changed);
+    let mut changed = original.clone();
+    changed.revision += 1;
+    assert_ne!(original, changed);
+    let mut changed = original.clone();
+    changed.digest.push_str("-replacement");
+    assert_ne!(original, changed);
+    let mut changed = original.clone();
+    changed.content.setup_commands.swap(0, 1);
+    assert_ne!(original, changed);
 }

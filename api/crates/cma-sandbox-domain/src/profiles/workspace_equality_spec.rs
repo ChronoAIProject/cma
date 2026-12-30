@@ -55,4 +55,12 @@ pub open spec fn workspace_profile_equality_rule(
                 == agent_profile_reference(&right.agent_profiles@[i]))
 }
 
+pub open spec fn workspace_profile_snapshot_equality_rule(
+    left: &WorkspaceProfileSnapshot, right: &WorkspaceProfileSnapshot, equal: bool,
+) -> bool {
+    equal == ((left.id.0@, left.revision, left.digest@)
+        == (right.id.0@, right.revision, right.digest@)
+        && workspace_profile_equality_rule(&left.content, &right.content, true))
+}
+
 }

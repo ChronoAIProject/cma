@@ -1,0 +1,9 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -60,4 +60,4 @@
+ ) -> bool {
+-    equal == ((left.id.0@, left.revision, left.digest@)
+-        == (right.id.0@, right.revision, right.digest@)
++    equal == ((left.id.0@, left.revision)
++        == (right.id.0@, right.revision)
+         && workspace_profile_equality_rule(&left.content, &right.content, true))

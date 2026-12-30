@@ -1,6 +1,9 @@
 use cma_sandbox_domain::profiles::workspace::{
-    same_location_text, same_workspace_location, same_workspace_profile, WorkspaceLocation, WorkspaceProfileContent,
+    same_location_text, same_workspace_location, same_workspace_profile,
+    same_workspace_profile_snapshot, WorkspaceLocation, WorkspaceProfileContent,
+    WorkspaceProfileSnapshot,
 };
+use cma_types::WorkspaceProfileId;
 use vstd::prelude::*;
 
 verus! {
@@ -61,6 +64,44 @@ pub fn check_workspace_profile_equality(left: &WorkspaceProfileContent, right: &
     }
     let replay = same_workspace_profile(&first, &first);
     let different = same_workspace_profile(&first, &next);
+    assert(replay && !different);
+}
+
+pub fn check_workspace_profile_snapshot_equality(
+    left: &WorkspaceProfileSnapshot, right: &WorkspaceProfileSnapshot,
+) {
+    let equal = same_workspace_profile_snapshot(left, right);
+    assert(equal ==> left.digest@ == right.digest@); // checks workspace_profile_snapshot_equality_rule with workspace_profile_equality_client::check_workspace_profile_snapshot_equality in binding_workspace_profile_equality::workspace_snapshot_preserves_identity_and_full_content
+    assert(equal ==> left.id.0@ == right.id.0@ && left.revision == right.revision
+        && left.content.name@ == right.content.name@);
+    let original = WorkspaceProfileSnapshot {
+        id: WorkspaceProfileId("wsp_original".to_owned()),
+        revision: 1,
+        digest: "original-digest".to_owned(),
+        content: WorkspaceProfileContent {
+            location: WorkspaceLocation::Directory { name: "workspace".to_owned() },
+            name: "workspace".to_owned(),
+            setup_commands: Vec::new(),
+            agent_profiles: Vec::new(),
+        },
+    };
+    let replacement = WorkspaceProfileSnapshot {
+        id: WorkspaceProfileId("wsp_original".to_owned()),
+        revision: 1,
+        digest: "original-digest".to_owned(),
+        content: WorkspaceProfileContent {
+            location: WorkspaceLocation::Directory { name: "workspace".to_owned() },
+            name: "replacement".to_owned(),
+            setup_commands: Vec::new(),
+            agent_profiles: Vec::new(),
+        },
+    };
+    proof {
+        reveal_strlit("workspace");
+        reveal_strlit("replacement");
+    }
+    let replay = same_workspace_profile_snapshot(&original, &original);
+    let different = same_workspace_profile_snapshot(&original, &replacement);
     assert(replay && !different);
 }
 

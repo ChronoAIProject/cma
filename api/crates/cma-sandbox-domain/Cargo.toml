@@ -1981,6 +1981,7 @@ items = [
     "profiles::workspace::same_location_text",
     "profiles::workspace::same_workspace_location",
     "profiles::workspace::same_workspace_profile",
+    "profiles::workspace::same_workspace_profile_snapshot",
     "profiles::workspace::WorkspaceProfileContent",
     "profiles::workspace::WorkspaceProfileContent::agent_profiles",
     "profiles::workspace::WorkspaceProfileContent::credential_commands",
