@@ -1,8 +1,8 @@
 diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2010,3 +2010,3 @@
- pub fn operator_retirement_evidence<E>(readback: bool, retired: bool, conflict: E) -> Result<(), E> {
+@@ -2014,3 +2014,3 @@
+ ) -> Result<(), E> {
 -    if readback && !retired {
 +    if readback && retired {
          Err(conflict)
