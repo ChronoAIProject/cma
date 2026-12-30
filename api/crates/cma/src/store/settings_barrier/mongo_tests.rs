@@ -4,6 +4,7 @@ use crate::{
     store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
 };
 use layer2_core::{PlatformSettingsStore, StoreError, SubjectId};
+use mongodb::bson::doc;
 use std::sync::Arc;
 use test_support::{platform, Pause, Point};
 
