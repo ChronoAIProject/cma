@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -772,3 +772,3 @@
+     let changed = !empty || !same_conversation || !same_worktree || ready;
+-    result == !changed
++    result ==> !changed
+ }

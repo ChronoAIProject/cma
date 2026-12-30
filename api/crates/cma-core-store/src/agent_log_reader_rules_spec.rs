@@ -761,4 +761,16 @@ pub open spec fn retained_turn_write_authority(observed: TurnEvidenceObservation
     result == (observed is Exact || can_initialize)
 }
 
+pub open spec fn preparation_append_binding(current_revision: u64, revision: u64, current: u64,
+    next: u64, rows: u64, result: bool) -> bool {
+    let added = next as int - current as int;
+    result == (current_revision <= revision && added == rows as int)
+}
+
+pub open spec fn preparation_recovery_shape(empty: bool, same_conversation: bool,
+    same_worktree: bool, ready: bool, result: bool) -> bool {
+    let changed = !empty || !same_conversation || !same_worktree || ready;
+    result == !changed
+}
+
 }

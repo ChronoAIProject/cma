@@ -1761,3 +1761,26 @@ pub fn turn_evidence_write_allowed(
         TurnEvidenceObservation::Mismatch => false,
     }
 }
+
+/// Preparation may retain the revision or advance it while appending exactly the requested rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_append_binding(current_revision, revision, current, next, rows, r)))]
+pub fn preparation_append_matches(
+    current_revision: u64,
+    revision: u64,
+    current: u64,
+    next: u64,
+    rows: u64,
+) -> bool {
+    revision >= current_revision && current.checked_add(rows) == Some(next)
+}
+
+/// Storage recovery cannot publish new entries or bring the Agent to Ready.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_recovery_shape(empty, same_conversation, same_worktree, ready, r)))]
+pub fn preparation_recovery_allowed(
+    empty: bool,
+    same_conversation: bool,
+    same_worktree: bool,
+    ready: bool,
+) -> bool {
+    empty && same_conversation && same_worktree && !ready
+}

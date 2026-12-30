@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -766,3 +766,3 @@
+     let added = next as int - current as int;
+-    result == (current_revision <= revision && added == rows as int)
++    result ==> (current_revision <= revision && added == rows as int)
+ }

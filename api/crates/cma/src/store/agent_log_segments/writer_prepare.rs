@@ -3,7 +3,7 @@ use super::*;
 use crate::store::agent_log_segments::{
     capture::CapturedFormat,
     collections::collection,
-    corrupt, digest, projection, source_keys,
+    corrupt, projection, source_keys,
     writer_admission::{self, AdmissionKind},
     writer_plan::{self, RolloverPermission},
     writer_projection, EVIDENCE, PUBLICATIONS,

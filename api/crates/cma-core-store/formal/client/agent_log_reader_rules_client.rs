@@ -1210,4 +1210,24 @@ pub fn check_retained_turn_write_authority(observed: TurnEvidenceObservation, se
     assert((allowed && sequence <= captured ==> observed is Exact) && retained && new && !absent && !mismatch); // checks retained_turn_write_authority with agent_log_reader_rules_client::check_retained_turn_write_authority in agent_log_strand_c::evidence_writes_require_original_queued_source_and_turn
 }
 
+pub fn check_preparation_append_binding(current_revision: u64, revision: u64, current: u64, next: u64, rows: u64) {
+    let accepted = preparation_append_matches(current_revision,revision,current,next,rows);
+    let unchanged = preparation_append_matches(7,7,4,4,0);
+    let exact = preparation_append_matches(7,8,4,6,2);
+    let stale = preparation_append_matches(7,6,4,6,2);
+    let gap = preparation_append_matches(7,8,4,7,2);
+    let overflow = preparation_append_matches(7,8,u64::MAX,0,1);
+    assert((accepted ==> revision >= current_revision && next as int == current as int + rows as int) && unchanged && exact && !stale && !gap && !overflow); // checks preparation_append_binding with agent_log_reader_rules_client::check_preparation_append_binding in agent_log_strand_c::publication_preparation_fences_append_and_recovery
+}
+
+pub fn check_preparation_recovery_shape(empty: bool, same_conversation: bool, same_worktree: bool, ready: bool) {
+    let accepted = preparation_recovery_allowed(empty,same_conversation,same_worktree,ready);
+    let unchanged = preparation_recovery_allowed(true,true,true,false);
+    let append = preparation_recovery_allowed(false,true,true,false);
+    let changed_conversation = preparation_recovery_allowed(true,false,true,false);
+    let changed_worktree = preparation_recovery_allowed(true,true,false,false);
+    let ready_agent = preparation_recovery_allowed(true,true,true,true);
+    assert((accepted ==> empty && same_conversation && same_worktree && !ready) && unchanged && !append && !changed_conversation && !changed_worktree && !ready_agent); // checks preparation_recovery_shape with agent_log_reader_rules_client::check_preparation_recovery_shape in agent_log_strand_c::publication_preparation_fences_append_and_recovery
+}
+
 }

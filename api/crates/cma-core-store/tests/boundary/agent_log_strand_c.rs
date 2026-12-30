@@ -2210,3 +2210,23 @@ fn evidence_writes_require_original_queued_source_and_turn() {
         7
     ));
 }
+
+#[test]
+fn publication_preparation_fences_append_and_recovery() {
+    use cma_core_store::agent_log_reader_rules::{
+        preparation_append_matches, preparation_recovery_allowed,
+    };
+
+    assert!(preparation_append_matches(7, 7, 4, 4, 0));
+    assert!(preparation_append_matches(7, 8, 4, 6, 2));
+    assert!(!preparation_append_matches(7, 6, 4, 6, 2));
+    assert!(!preparation_append_matches(7, 8, 4, 7, 2));
+    assert!(!preparation_append_matches(7, 8, u64::MAX, 0, 1));
+    assert!(preparation_append_matches(7, 8, u64::MAX - 1, u64::MAX, 1));
+
+    assert!(preparation_recovery_allowed(true, true, true, false));
+    assert!(!preparation_recovery_allowed(false, true, true, false));
+    assert!(!preparation_recovery_allowed(true, false, true, false));
+    assert!(!preparation_recovery_allowed(true, true, false, false));
+    assert!(!preparation_recovery_allowed(true, true, true, true));
+}

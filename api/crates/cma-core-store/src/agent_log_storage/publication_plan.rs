@@ -8,8 +8,8 @@ pub use crate::agent_log_reader_rules::{
 };
 use crate::{
     agent_log_reader_rules::{
-        advance_publication_position, publication_seal_successor, PublicationHeadValues,
-        PublicationPositionDecision,
+        advance_publication_position, preparation_append_matches, preparation_recovery_allowed,
+        publication_seal_successor, PublicationHeadValues, PublicationPositionDecision,
     },
     agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEQUENCE},
 };
@@ -72,9 +72,13 @@ pub fn require_preparation_binding(
         || current.owner != next.owner
         || current.sandbox_id != next.sandbox_id
         || current.workspace_id != next.workspace_id
-        || next.revision < current.revision
-        || current.conversation.last_seq.checked_add(rows as u64)
-            != Some(next.conversation.last_seq)
+        || !preparation_append_matches(
+            current.revision,
+            next.revision,
+            current.conversation.last_seq,
+            next.conversation.last_seq,
+            rows as u64,
+        )
     {
         return Err(corrupt());
     }
@@ -84,8 +88,12 @@ pub fn require_preparation_binding(
 /// Recovery has no append or conversation/worktree mutation and cannot be ready.
 // formal: blocked — Observe the compared Agent values. | Agent and conversation representation | closed_gate_recovers_one_exact_admission_without_admitting_a_new_batch
 pub fn recovery_preserves_prepare_input(current: &Agent, next: &Agent, empty: bool) -> bool {
-    empty
-        && next.conversation == current.conversation
-        && next.worktree_id == current.worktree_id
-        && next.status != AgentStatus::Ready
+    let same_conversation = empty && next.conversation == current.conversation;
+    let same_worktree = same_conversation && next.worktree_id == current.worktree_id;
+    preparation_recovery_allowed(
+        empty,
+        same_conversation,
+        same_worktree,
+        next.status == AgentStatus::Ready,
+    )
 }
