@@ -1,6 +1,4 @@
 //! Explicit recovery of a never-started Agent without touching indeterminate Git data.
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::store::AgentControlStoreError;

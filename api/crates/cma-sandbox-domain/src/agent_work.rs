@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::SkillId;
 use crate::profiles::{SkillRef, SkillSource};
+use cma_types::SkillId;
 
 use super::SandboxModelError;
 
@@ -18,6 +18,7 @@ pub struct ResolvedAgentSkill {
 }
 
 impl ResolvedAgentSkill {
+    // formal: open — Prove the exact retained skill text and digest requirements.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if self.id.as_str().is_empty()
             || self.id.as_str().len() > 256
@@ -77,6 +78,7 @@ pub struct AgentWorkReceipt {
 }
 
 impl AgentWorkReceipt {
+    // formal: open — Prove which exact receipt tags hold process effects.
     pub fn is_process_effect(&self) -> bool {
         matches!(
             self.effect,
@@ -120,10 +122,12 @@ impl AgentCleanupDebt {
         }
     }
 
+    // formal: open — Prove the exact OpenConversation classification.
     pub fn is_open(&self) -> bool {
         self.effect == AgentEffect::OpenConversation
     }
 
+    // formal: open — Prove the three cleanup effects eligible for local retirement.
     pub fn is_retirement_local(&self) -> bool {
         matches!(
             self.effect,
@@ -132,22 +136,22 @@ impl AgentCleanupDebt {
     }
 }
 
-pub use cma_sandbox_domain::original_open_receipt::OriginalOpenReceipt;
+pub use crate::original_open_receipt::OriginalOpenReceipt;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentWorkState {
     /// Immutable admission evidence; abandoned worktree data is retained until parent retirement.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub worktree_recoveries: Vec<super::AgentWorktreeRecovery>,
+    pub worktree_recoveries: Vec<crate::worktree_recovery_records::AgentWorktreeRecovery>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub live_skills: Vec<super::AgentSkillInstallation>,
+    pub live_skills: Vec<crate::agent_skill_records::AgentSkillInstallation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warm_conversation_id: Option<String>,
     #[serde(skip)]
-    pub(super) op_lease: Option<super::lifecycle::ActiveOpLease>,
+    op_lease: Option<crate::lease::ActiveOpLease>,
     #[serde(skip)]
-    pub(super) operation_fence: u64,
+    operation_fence: u64,
     pub ready_at: String,
     pub next_fence: u64,
     /// Commands through this order were admitted before the latest owner restart.
@@ -169,6 +173,29 @@ pub struct AgentWorkState {
 }
 
 impl AgentWorkState {
+    // formal: no decision — Borrow the operation lease retained by this work state.
+    pub fn operation_lease(&self) -> Option<&crate::lease::ActiveOpLease> {
+        self.op_lease.as_ref()
+    }
+
+    // formal: no decision — Return the recorded operation fence.
+    pub fn operation_fence(&self) -> u64 {
+        self.operation_fence
+    }
+
+    // formal: open — Prove the exact retained operation and monotone fence projection.
+    pub fn hydrate_operation_lease(&mut self, lease: Option<crate::lease::ActiveOpLease>) {
+        if let Some(lease) = &lease {
+            self.hydrate_operation_fence(lease.op_fence);
+        }
+        self.op_lease = lease;
+    }
+
+    // formal: open — Prove the fence keeps its existing value unless a higher fence is observed.
+    pub fn hydrate_operation_fence(&mut self, fence: u64) {
+        self.operation_fence = self.operation_fence.max(fence);
+    }
+
     pub fn settled(ready_at: String) -> Self {
         Self {
             worktree_recoveries: Vec::new(),
@@ -189,22 +216,26 @@ impl AgentWorkState {
         }
     }
 
-    pub fn pending_skill(&self) -> Option<&super::AgentSkillInstallation> {
-        self.live_skills
-            .last()
-            .filter(|skill| skill.status == super::AgentSkillInstallStatus::Pending)
+    // formal: open — Prove the selection of only the final pending installation.
+    pub fn pending_skill(&self) -> Option<&crate::agent_skill_records::AgentSkillInstallation> {
+        self.live_skills.last().filter(|skill| {
+            skill.status == crate::agent_skill_status::AgentSkillInstallStatus::Pending
+        })
     }
 
+    // formal: open — Prove the operation, cleanup and skill predicates.
     pub fn is_settled(&self) -> bool {
         self.op_lease.is_none() && self.is_settled_except_operation_lease()
     }
 
-    pub(super) fn is_settled_except_operation_lease(&self) -> bool {
+    // formal: open — Prove the cleanup and pending skill predicates.
+    pub fn is_settled_except_operation_lease(&self) -> bool {
         self.cleanup_debt.is_empty()
             && self.cleanup_not_before.is_none()
             && self.pending_skill().is_none()
     }
 
+    // formal: open — Prove exact scheduling, expiry and pending-installation observations.
     pub fn skill_is_due(&self, now: &str) -> bool {
         self.op_lease.is_none()
             && self.ready_at.as_str() <= now
@@ -218,6 +249,7 @@ impl AgentWorkState {
     }
 
     /// Acquire a claim for the persisted pending skill without changing its effect identity.
+    // formal: open — Prove admission and preserved refusal order before the lease write.
     pub fn claim_skill(
         &mut self,
         holder: String,
@@ -225,8 +257,8 @@ impl AgentWorkState {
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
         if holder.trim().is_empty()
-            || crate::seconds_from_rfc3339(now)
-                .zip(crate::seconds_from_rfc3339(&expires_at))
+            || cma_types::seconds_from_rfc3339(now)
+                .zip(cma_types::seconds_from_rfc3339(&expires_at))
                 .is_none_or(|(now, expires)| now >= expires)
             || !self.skill_is_due(now)
         {
@@ -243,7 +275,8 @@ impl AgentWorkState {
         self.op_lease = None;
     }
 
-    pub(super) fn retire_runtime_effects(&mut self, retained_home: bool) {
+    // formal: open — Prove cleared and retained receipts according to Home custody.
+    pub fn retire_runtime_effects(&mut self, retained_home: bool) {
         self.original_open = None;
         if retained_home {
             self.receipts
@@ -255,6 +288,7 @@ impl AgentWorkState {
         }
     }
 
+    // formal: open — Prove warm-conversation, linked installation and resolved-material refusal order.
     pub fn validate_resolved_skills(
         &self,
         references: &[SkillRef],
@@ -269,7 +303,7 @@ impl AgentWorkState {
                 "agent.work.warm_conversation_id",
             ));
         }
-        super::agent_live_skills::validate_installations(self, references)?;
+        crate::agent_skill_records::validate_installations(self, references)?;
         let Some(material) = &self.resolved_skills else {
             return Ok(());
         };
@@ -290,6 +324,7 @@ impl AgentWorkState {
 
     /// A retained receiver may have accepted work before operation leases existed.
     /// Leave room for the next work fence in signed durable storage.
+    // formal: open — Prove the maximum of all three fence observations and the signed storage bound.
     pub fn control_fence(&self, successor: u64) -> Option<u64> {
         let fence = successor
             .max(self.operation_fence.checked_add(1)?)
@@ -297,6 +332,7 @@ impl AgentWorkState {
         (self.next_fence != 0 && fence < i64::MAX as u64).then_some(fence)
     }
 
+    // formal: open — Prove the checked successor and exact installed lease values.
     fn assign_lease(
         &mut self,
         holder: String,
@@ -314,12 +350,14 @@ impl AgentWorkState {
         Ok(fence)
     }
 
+    // formal: open — Prove exact equality of retained holder and fence.
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
         self.lease
             .as_ref()
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
+    // formal: open — Prove holder and fence precedence, checked attempts and exact reschedule.
     pub fn retry(
         &mut self,
         holder: &str,

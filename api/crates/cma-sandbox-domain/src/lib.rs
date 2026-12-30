@@ -12,6 +12,8 @@ pub mod agent_operation_delivery;
 pub mod agent_read_records;
 pub mod agent_preference_record;
 pub mod agent_setting_record;
+pub mod agent_skill_records;
+pub mod agent_work;
 pub mod agent_runtime_metadata;
 pub mod agent_skill_status;
 pub mod admission;
@@ -57,6 +59,7 @@ pub mod store;
 pub mod typed_failure;
 pub mod work_retry;
 pub mod worktree;
+pub mod worktree_recovery_records;
 pub mod workspace_effect;
 
 pub use access_services::validate_access_services;

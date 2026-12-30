@@ -1,11 +1,9 @@
 //! Durable skill installation history; profile material remains immutable.
 use super::{
-    Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus, AgentWorkState,
-    ResolvedAgentSkill, SandboxModelError,
+    Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentStatus,
 };
-use crate::profiles::{AgentProvider, SkillRef};
+use crate::profiles::SkillRef;
 use crate::{now_rfc3339, AgentId, Caller};
-use serde::{Deserialize, Serialize};
 
 pub use super::agent_skill_records::{AgentSkillAdmissionOrigin, AgentSkillInstallation, AgentSkillInstallStatus, effective};
 use super::agent_skill_records::{

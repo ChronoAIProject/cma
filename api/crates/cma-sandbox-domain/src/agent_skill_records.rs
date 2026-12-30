@@ -1,12 +1,16 @@
-use super::{AgentWorkState, ResolvedAgentSkill, SandboxModelError};
-use crate::profiles::{AgentProvider, SkillRef};
+use crate::agent_work::{AgentWorkState, ResolvedAgentSkill};
+use crate::profiles::SkillRef;
+use crate::SandboxModelError;
+use cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS;
+use cma_sandbox_contract::provider_selection::AgentProvider;
+use cma_types::SkillId;
 use serde::{Deserialize, Serialize};
 
-pub(super) const MAX_SKILLS: usize = 32;
+pub const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
-pub(super) const MAX_ATTEMPTS: usize = 128;
+pub const MAX_ATTEMPTS: usize = 128;
 
-pub use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
+pub use crate::agent_skill_status::AgentSkillInstallStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,10 +53,12 @@ impl AgentSkillInstallation {
 fn zero_retries(value: &u32) -> bool {
     *value == 0
 }
-pub(super) fn skill_operation_id(index: usize) -> String {
+// formal: open — Prove the exact one-based installation operation ID.
+pub fn skill_operation_id(index: usize) -> String {
     format!("install-skill:{}", index + 1)
 }
-pub(super) fn valid_reference(reference: &SkillRef) -> bool {
+// formal: open — Prove exact retained and reserved skill ID and version rules.
+pub fn valid_reference(reference: &SkillRef) -> bool {
     let id = reference.id.as_str();
     !id.is_empty()
         && id.len() <= 64
@@ -69,7 +75,8 @@ pub(super) fn valid_reference(reference: &SkillRef) -> bool {
                 && !v.chars().any(char::is_control)
         })
 }
-pub(super) fn validate_installations(
+// formal: open — Prove bounded history and per-attempt origin, material and status validation.
+pub fn validate_installations(
     work: &AgentWorkState,
     profile: &[SkillRef],
 ) -> Result<(), SandboxModelError> {
@@ -82,8 +89,7 @@ pub(super) fn validate_installations(
                     origin.operation_id == skill_operation_id(index)
                         && (1..=work.next_fence).contains(&origin.originating_fence)
                 })
-                && item.preparation_retries
-                    < layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
+                && item.preparation_retries < MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
                 && (item.previous.is_some() || item.preparation_retries == 0)
                 && match &item.previous {
                     Some(expected) => {
@@ -125,15 +131,14 @@ pub(super) fn validate_installations(
     }
 }
 /// Latest runtime-confirmed material; failed attempts never replace it.
-pub fn effective<'a>(
-    work: &'a AgentWorkState,
-    id: &crate::SkillId,
-) -> Option<&'a ResolvedAgentSkill> {
+// formal: open — Prove this wrapper selects the last installed material or retained profile fallback.
+pub fn effective<'a>(work: &'a AgentWorkState, id: &SkillId) -> Option<&'a ResolvedAgentSkill> {
     effective_before(work, id, work.live_skills.len())
 }
+// formal: open — Prove the latest installed material and profile fallback within the prefix.
 fn effective_before<'a>(
     work: &'a AgentWorkState,
-    id: &crate::SkillId,
+    id: &SkillId,
     end: usize,
 ) -> Option<&'a ResolvedAgentSkill> {
     work.live_skills[..end]
@@ -143,7 +148,8 @@ fn effective_before<'a>(
         .and_then(|item| item.material.as_ref())
         .or_else(|| work.resolved_skills.as_ref()?.iter().find(|m| m.id == *id))
 }
-pub(super) fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
+// formal: open — Prove exact distinct union cardinality across profile and retained attempts.
+pub fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
     profile
         .iter()
         .map(|r| &r.id)
