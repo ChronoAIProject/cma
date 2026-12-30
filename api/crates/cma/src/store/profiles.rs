@@ -18,6 +18,9 @@ use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
+mod retry_pause;
+pub(super) use retry_pause::retry_pause;
+
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 
 pub(super) async fn ensure_indexes(
@@ -70,23 +73,6 @@ pub(super) async fn retire_profile(
         DOCUMENT_SCHEMA_VERSION,
     )
     .await
-}
-
-/// Paces a retry of initial publication after a confirmed-uncommitted
-/// conflict. The competing initial publisher holds the same unpublished row
-/// until it commits; the pause lets that commit land, so the retry reconciles
-/// its revision one instead of exhausting the budget. Ordinary publication
-/// keeps yielding.
-pub(super) async fn retry_pause(attempt: usize, initial: bool) {
-    if attempt == 0 {
-        return;
-    }
-    if initial {
-        let shift = u32::try_from(attempt - 1).unwrap_or(u32::MAX).min(4);
-        tokio::time::sleep(std::time::Duration::from_millis(10 << shift)).await;
-    } else {
-        tokio::task::yield_now().await;
-    }
 }
 
 /// Bounds the wait for an unknown commit to become majority-visible.
