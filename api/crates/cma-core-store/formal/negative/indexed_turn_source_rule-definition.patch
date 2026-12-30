@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules_spec.rs
++++ b/src/segment_indexed_turn/rules_spec.rs
+@@ -26,3 +26,3 @@
+         first_matches && !matches!(following, FollowingPoint::Other)
+-            && (matches!(following, FollowingPoint::Turn { row, turn } if row == turn)
++            && (matches!(following, FollowingPoint::Turn { .. })
+                 || matches!(following, FollowingPoint::Absent))

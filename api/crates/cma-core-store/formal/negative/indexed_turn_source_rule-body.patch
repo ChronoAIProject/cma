@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules.rs
++++ b/src/segment_indexed_turn/rules.rs
+@@ -66,3 +66,3 @@
+             FollowingPoint::Absent => true,
+-            FollowingPoint::Turn { row, turn } => row == turn,
++            FollowingPoint::Turn { .. } => true,
+             FollowingPoint::Other => false,
