@@ -64,6 +64,26 @@ pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_l
         && result.visitor_launches_per_day == visitor_limit
 }
 
+pub open spec fn sandbox_wait_result(
+    blocked: LaunchBlock,
+    sandbox: &str,
+    owner: &str,
+    observed: Option<(&str, &str, &str)>,
+    result: SandboxWaitAction,
+) -> bool {
+    let bound = observed is Some
+        && observed->Some_0.0@ == sandbox@
+        && observed->Some_0.1@ == owner@;
+    let status = observed->Some_0.2@;
+    let reviving = bound && blocked is Reviving;
+    let defer = reviving && (status == "paused"@ || status == "reviving"@);
+    let resume = reviving && (status == "active"@ || status == "failed"@
+        || status == "retiring"@ || status == "retired"@);
+    &&& (result is Defer) == defer
+    &&& (result is Resume) == resume
+    &&& (result is RecordBlock) == !(defer || resume)
+}
+
 pub open spec fn boundary_result(paused: bool, blocked: LaunchBlock, result: BoundaryAction) -> bool {
     &&& (result is BlockPaused) == paused
     &&& (result is ResumePaused) == (!paused && blocked is Paused)

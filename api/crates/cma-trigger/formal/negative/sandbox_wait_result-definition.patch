@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,5 +81,7 @@
+         || status == "retiring"@ || status == "retired"@);
+-    &&& (result is Defer) == defer
+-    &&& (result is Resume) == resume
+-    &&& (result is RecordBlock) == !(defer || resume)
++    if observed is Some && !bound { true } else {
++        &&& (result is Defer) == defer
++        &&& (result is Resume) == resume
++        &&& (result is RecordBlock) == !(defer || resume)
++    }
+ }

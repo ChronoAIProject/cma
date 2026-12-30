@@ -203,6 +203,39 @@ fn launch_policy_fields() {
 }
 
 #[test]
+fn only_an_unchanged_sandbox_wait_is_deferred() {
+    use SandboxWaitAction::{Defer, RecordBlock, Resume};
+
+    let decide =
+        |blocked, observation| sandbox_wait_action(blocked, "sandbox", "owner", observation);
+    for status in ["paused", "reviving"] {
+        let unchanged = Some(("sandbox", "owner", status));
+        assert_eq!(decide(LaunchBlock::Reviving, unchanged), Defer);
+        assert_eq!(decide(LaunchBlock::Paused, unchanged), RecordBlock);
+    }
+    assert_eq!(
+        decide(LaunchBlock::None, Some(("sandbox", "owner", "active"))),
+        RecordBlock
+    );
+    for status in ["active", "failed", "retiring", "retired"] {
+        assert_eq!(
+            decide(LaunchBlock::Reviving, Some(("sandbox", "owner", status))),
+            Resume
+        );
+    }
+    for observation in [
+        None,
+        Some(("other", "owner", "reviving")),
+        Some(("sandbox", "other", "reviving")),
+        Some(("sandbox", "owner", "provisioning")),
+        Some(("sandbox", "owner", "pausing")),
+        Some(("sandbox", "owner", "rotating")),
+    ] {
+        assert_eq!(decide(LaunchBlock::Reviving, observation), RecordBlock);
+    }
+}
+
+#[test]
 fn orchestration_pause_precedence() {
     use BoundaryAction::*;
     for (block, expected) in [

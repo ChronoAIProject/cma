@@ -102,6 +102,34 @@ impl Launch {
         settle_worker_command(self, original, &command_at, result)
     }
 
+    /// Schedule a new check for an existing, resolved Sandbox pause or revive wait.
+    // formal: blocked — RFC 3339 parsing and Launch::validate enforce the bounded clock and aggregate invariants. Trigger's sandbox_wait_action selects the unchanged observation. | unchanged_sandbox_wait_survives_store_restart
+    pub fn defer_worker_sandbox_wait(
+        &mut self,
+        holder: &str,
+        fence: u64,
+        retry_at: String,
+        at: String,
+    ) -> Result<(), TriggerError> {
+        let original = self.clone();
+        require_command_time(&original, &at)?;
+        require_bounded_retry_time(&at, &retry_at)?;
+        let result = (|| {
+            require_wakeable_claim(self, holder, fence)?;
+            if self.state == LaunchState::Ready
+                || self.blocked_reason != Some(LaunchBlockedReason::SandboxPausedReviving)
+                || self.resolution.sandbox.id().is_none()
+            {
+                return Err(progress_error());
+            }
+            self.work
+                .defer(holder, fence, retry_at)
+                .map_err(|_| progress_error())?;
+            finish_in_place(self, at.clone())
+        })();
+        settle_worker_command(self, original, &at, result)
+    }
+
     pub fn block_worker_launch(
         &mut self,
         holder: &str,
