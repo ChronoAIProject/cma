@@ -5,7 +5,7 @@ use super::{
     },
     BindingFieldRefusal, BindingProfilePlan,
 };
-use crate::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
 pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
@@ -93,6 +93,7 @@ pub struct ProviderBinding {
     pub revision: u64,
 }
 
+// formal: no decision — Decode the strict retained reset marker and wrap its exact value.
 fn reset_format<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<super::ConversationResetFormat>, D::Error> {
@@ -100,6 +101,7 @@ fn reset_format<'de, D: serde::Deserializer<'de>>(
 }
 
 impl ProviderBinding {
+    // formal: core — Forward the original constructor arguments with an absent tool endpoint to new_with_tool_endpoint.
     pub fn new(
         binding_id: String,
         manager: SubjectId,
@@ -110,6 +112,7 @@ impl ProviderBinding {
         Self::new_with_tool_endpoint(binding_id, manager, profile, key_sha256, None, at)
     }
 
+    // formal: open — Prove initial state, work stage and the exact generated record fields.
     pub fn new_with_tool_endpoint(
         binding_id: String,
         manager: SubjectId,
@@ -157,6 +160,7 @@ impl ProviderBinding {
     }
 
     // Proof open — Bind profile and generation-guard checks and map the retained domain fields and RFC3339 times into the verified lifecycle rule.
+    // formal: open — Prove complete profile agreement and retained authority after the checked identity and lifecycle rules.
     pub fn validate(&self) -> Result<(), String> {
         if !provider_binding_identity_allowed(ProviderBindingIdentity {
             binding: &self.binding_id,
@@ -173,7 +177,7 @@ impl ProviderBinding {
             || self
                 .tool_endpoint
                 .as_deref()
-                .is_some_and(|value| !super::valid_tool_endpoint(value))
+                .is_some_and(|value| !super::endpoint::valid_tool_endpoint(value))
             || self
                 .generation_guard
                 .as_ref()
@@ -218,8 +222,9 @@ impl ProviderBinding {
         Ok(())
     }
 
-    pub fn credential_source(&self) -> crate::sandbox::SandboxCredentialSource {
-        crate::sandbox::SandboxCredentialSource::Binding {
+    // formal: no decision — Carry the original binding ID and tool endpoint.
+    pub fn credential_source(&self) -> crate::credential::SandboxCredentialSource {
+        crate::credential::SandboxCredentialSource::Binding {
             binding_id: self.binding_id.clone(),
             tool_endpoint: self.tool_endpoint.clone(),
         }
@@ -227,6 +232,7 @@ impl ProviderBinding {
 
     /// Binding-owned runtime configuration is pinned. A PUT cannot replace the
     /// retained hierarchy or conversation to apply a changed configuration.
+    // formal: open — Prove equality on the complete five retained runtime configuration fields.
     pub fn retains_runtime_configuration(&self, profile: &BindingProfilePlan) -> bool {
         self.profile.environment == profile.environment
             && self.profile.agent == profile.agent
@@ -235,6 +241,7 @@ impl ProviderBinding {
             && self.profile.organization_owned == profile.organization_owned
     }
 
+    // formal: open — Prove identical fixed settings and the first changed skill version in stored order.
     pub fn skill_version_update(
         &self,
         profile: &BindingProfilePlan,
@@ -282,6 +289,7 @@ impl ProviderBinding {
 
     /// Metadata and input policy updates retain the generation. Runtime configuration
     /// updates require a separately proved continuity-preserving operation.
+    // formal: open — Prove exact retained identity, unchanged key and metadata-only replacement.
     pub fn reconfigure(
         &self,
         profile: BindingProfilePlan,
@@ -310,6 +318,7 @@ impl ProviderBinding {
         Ok(next)
     }
 
+    // formal: open — Prove the checked successor and time update before revalidation.
     pub fn advance_revision(&mut self, at: String) -> Result<(), String> {
         self.revision = self
             .revision
@@ -354,6 +363,7 @@ pub struct BindingConversation {
 }
 
 impl BindingConversation {
+    // formal: open — Prove the exact borrowed or new conversation identity and state.
     pub fn new(
         binding: &ProviderBinding,
         conversation_id: String,
@@ -396,6 +406,7 @@ impl BindingConversation {
         Ok(result)
     }
 
+    // formal: open — Prove complete profile agreement and retained authority after the checked identity and lifecycle rules.
     pub fn validate(&self) -> Result<(), String> {
         if !conversation_identity_allowed(ConversationIdentity {
             binding: &self.binding_id,
@@ -422,8 +433,9 @@ impl BindingConversation {
 impl ProviderBinding {
     /// Owner kind is part of retained binding authority, independently of the
     /// subject string carried by a binding credential.
-    pub fn resource_owner(&self) -> crate::resource_access::ResourceOwner {
-        use crate::resource_access::ResourceOwner;
+    // formal: open — Prove the owner-kind choice with the exact retained subject.
+    pub fn resource_owner(&self) -> cma_types::resource_access::ResourceOwner {
+        use cma_types::resource_access::ResourceOwner;
         if self.profile.organization_owned {
             ResourceOwner::Organization {
                 subject: self.owner.clone(),
@@ -437,9 +449,10 @@ impl ProviderBinding {
 }
 
 impl BindingConversation {
-    pub fn creation_key(&self) -> Result<String, crate::sandbox::store::SandboxStoreError> {
-        crate::profiles::content_digest(&(&self.binding_id, self.generation, &self.conversation_id))
+    // formal: open — Prove the exact retained digest tuple and result namespace.
+    pub fn creation_key(&self) -> Result<String, crate::store::SandboxStoreError> {
+        cma_types::content_digest(&(&self.binding_id, self.generation, &self.conversation_id))
             .map(|hash| format!("binding:{hash}"))
-            .map_err(|e| crate::sandbox::store::SandboxStoreError::Corrupt(e.to_string()))
+            .map_err(|e| crate::store::SandboxStoreError::Corrupt(e.to_string()))
     }
 }

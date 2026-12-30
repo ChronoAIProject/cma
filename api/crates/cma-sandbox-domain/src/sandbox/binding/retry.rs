@@ -1,14 +1,19 @@
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
-use crate::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
-use crate::CoreError;
+use crate::{
+    sandbox::{ProviderRequest, Sandbox},
+    status::{SandboxStatus, WorkspaceStatus},
+    workspace::Workspace,
+};
+use cma_types::CoreError;
 
 impl ProviderBinding {
     /// A manager's identical PUT can acknowledge recovery of the original
     /// hierarchy. The transaction adapter must prove current encrypted custody
     /// and fence these exact records before committing the returned binding.
-    pub fn retry_recovered_hierarchy(
+    // formal: open — Prove full original hierarchy and credential custody before restoring readiness.
+    pub fn retry_recovered_hierarchy<Request: ProviderRequest>(
         &self,
-        sandbox: &Sandbox,
+        sandbox: &Sandbox<Request>,
         workspace: &Workspace,
         credential: &ProvidedCredential,
         at: String,
@@ -42,7 +47,7 @@ impl ProviderBinding {
             || !sandbox.credential.revoke_debt.is_empty()
             || current.generation != sandbox.credential.key_generation
             || current.provider_key_id != format!("provided-{}", self.key_sha256)
-            || crate::profiles::content_digest(&sandbox.credential.effective_reaches())
+            || cma_types::content_digest(&sandbox.credential.effective_reaches())
                 .ok()
                 .as_ref()
                 != Some(&current.grant_fingerprint)
@@ -62,6 +67,7 @@ impl ProviderBinding {
     }
 }
 
+// formal: no decision — Construct the exact recovery conflict.
 fn conflict() -> CoreError {
     CoreError::InvalidState("binding's original hierarchy has not completed recovery".into())
 }

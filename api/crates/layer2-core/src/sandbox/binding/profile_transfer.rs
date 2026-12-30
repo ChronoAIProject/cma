@@ -1,6 +1,8 @@
 //! Transfer service for deleted profile partitions.
-pub use super::transfer_records::{ProfileTransferReceipt, ProfileTransferRequest};
 use super::{BindingError, BindingService};
+pub use cma_sandbox_domain::binding::transfer_records::{
+    ProfileTransferReceipt, ProfileTransferRequest,
+};
 
 impl BindingService {
     pub async fn transfer_profile_conversation(

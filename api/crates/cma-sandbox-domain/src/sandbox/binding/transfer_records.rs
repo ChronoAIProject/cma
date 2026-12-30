@@ -1,6 +1,7 @@
 //! Retained request and receipt for an exact profile transfer.
-use super::{BindingConversation, BindingConversationState, BindingError, ProviderBinding};
-use crate::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
+use super::error::BindingError;
+use super::{BindingConversation, BindingConversationState, ProviderBinding};
+use cma_types::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,11 +31,12 @@ pub struct ProfileTransferReceipt {
 }
 
 impl ProfileTransferRequest {
+    // formal: open — Prove exact source and destination identity and request byte bounds.
     pub fn validate(&self) -> Result<(), BindingError> {
         if self.source_binding_id == self.destination_binding_id
-            || !super::model::valid_id(&self.source_binding_id, 1)
-            || !super::model::valid_id(&self.destination_binding_id, 1)
-            || !super::model::valid_id(&self.conversation_id, 8)
+            || !super::validation::valid_id(&self.source_binding_id, 1)
+            || !super::validation::valid_id(&self.destination_binding_id, 1)
+            || !super::validation::valid_id(&self.conversation_id, 8)
             || self.expected_generation == 0
             || self.expected_destination_generation == 0
             || self.expected_agent_id.as_str().is_empty()
@@ -55,6 +57,7 @@ impl ProfileTransferRequest {
         }
         Ok(())
     }
+    // formal: open — Prove equal manager and owner authority across both retained bindings.
     pub fn authorize(
         &self,
         source: &ProviderBinding,
@@ -74,6 +77,7 @@ impl ProfileTransferRequest {
 }
 
 impl ProfileTransferReceipt {
+    // formal: open — Prove the distinct destination identity and exact retired source receipt.
     pub fn validate_source(&self, source: &BindingConversation) -> Result<(), String> {
         self.request.validate().map_err(|error| error.to_string())?;
         let owner = match &self.request.owner {

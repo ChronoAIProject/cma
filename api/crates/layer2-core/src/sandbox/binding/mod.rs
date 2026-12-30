@@ -2,7 +2,6 @@
 mod access;
 mod commands;
 mod conversation_retirement;
-mod credential;
 mod existing;
 mod inspection;
 pub use access::{
@@ -13,7 +12,6 @@ pub use inspection::{
     DesiredProfileDrift,
 };
 mod fence;
-mod model;
 mod preparation_service;
 mod profile;
 mod profile_input;
@@ -22,26 +20,22 @@ pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
 mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;
-mod reprovision;
 mod resource_policy;
-pub use resource_policy::BindingResourcePolicy;
 pub use reprovision::{
     BindingGenerationGuard, BindingPreparationIntent, BindingPreparationReceipt,
 };
+pub use resource_policy::BindingResourcePolicy;
 mod recovery;
 mod reset;
 pub use reset::{
     reset_binding_eligibility, reset_eligibility, ConversationHead, ConversationResetFormat,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
 };
-mod retry;
-mod rotation;
 mod service;
-mod transfer_records;
 pub mod store;
+pub use cma_sandbox_domain::binding::credential::{BindingCredentialCustody, ProvidedCredential};
 pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
-use cma_sandbox_domain::binding::validation;
-pub use credential::{BindingCredentialCustody, ProvidedCredential};
+use cma_sandbox_domain::binding::{model, reprovision, validation};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{
     BindingConversation, BindingConversationState, BindingState, BindingWork, ExistingBindingAgent,

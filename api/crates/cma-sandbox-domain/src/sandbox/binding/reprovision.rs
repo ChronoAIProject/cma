@@ -2,14 +2,18 @@
 //! Ordinary binding writes never use this transition. The adapter must atomically
 //! retain the receipt/custody and fence the complete original hierarchy.
 use super::{BindingState, BindingWork, ProvidedCredential, ProviderBinding};
-use crate::operation_keys::DeterministicKeyTree;
-use crate::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
 use crate::{
-    profiles::content_digest, seconds_from_rfc3339, CoreError, SandboxId, SubjectId, WorkspaceId,
+    sandbox::{ProviderRequest, Sandbox},
+    status::{SandboxStatus, WorkspaceStatus},
+    workspace::Workspace,
+};
+use cma_types::DeterministicKeyTree;
+use cma_types::{
+    content_digest, seconds_from_rfc3339, CoreError, SandboxId, SubjectId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 
-pub use cma_sandbox_domain::binding::retained_authority::BindingGenerationGuard;
+pub use super::retained_authority::BindingGenerationGuard;
 
 /// A manager-authenticated ordinary event, pinned in the channel execution
 /// journal before the preparation call. Arbitrary event JSON is not authority.
@@ -32,20 +36,23 @@ pub struct BindingPreparationIntent {
     pub expires_at: i64,
 }
 impl BindingPreparationIntent {
+    // formal: open — Prove the exact operation digest tuple and returned prefix.
     pub fn operation_id(&self) -> Result<String, CoreError> {
         content_digest(&(&self.admission_id, &self.target_id, &self.binding_id))
             .map(|hash| format!("bprep_{hash}"))
             .map_err(|_| invalid())
     }
+    // formal: open — Prove the validated intent sent to the existing digest.
     pub fn fingerprint(&self) -> Result<String, CoreError> {
         self.validate()?;
         content_digest(self).map_err(|_| invalid())
     }
+    // formal: open — Prove the exact retained preparation input and receipt shape checks.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.version != 1
             || !bounded_id(&self.admission_id)
             || !bounded_id(&self.target_id)
-            || !super::valid_binding_id(&self.binding_id)
+            || !super::validation::valid_id(&self.binding_id, 1)
             || !bounded_id(self.owner.as_str())
             || !bounded_id(self.manager.as_str())
             || self.generation == 0
@@ -66,6 +73,7 @@ impl BindingPreparationIntent {
         }
         Ok(())
     }
+    // formal: open — Prove the inclusive start and exclusive expiry after validating the original intent.
     pub fn require_current(&self, now: i64) -> Result<(), CoreError> {
         self.validate()?;
         if self.admitted_at > now || self.expires_at <= now {
@@ -88,6 +96,7 @@ pub struct BindingPreparationReceipt {
     pub reserved_at: String,
 }
 impl BindingPreparationReceipt {
+    // formal: open — Prove the exact retained preparation input and receipt shape checks.
     pub fn validate(&self) -> Result<(), CoreError> {
         self.intent.validate()?;
         self.previous.validate().map_err(|_| invalid())?;
@@ -119,6 +128,7 @@ impl BindingPreparationReceipt {
         Ok(())
     }
     /// Exact replay proves one reservation even after later lifecycle revisions.
+    // formal: open — Prove exact replay equality with the retained preparation intent.
     pub fn matches(&self, intent: &BindingPreparationIntent) -> Result<(), CoreError> {
         self.validate()?;
         if &self.intent != intent {
@@ -131,10 +141,11 @@ impl BindingPreparationReceipt {
 impl ProviderBinding {
     /// A dedicated transaction persists the reservation and archives the
     /// original sandbox and its storage history.
-    pub fn prepare_retired_hierarchy(
+    // formal: open — Prove the original generation reservation and exact receipt after current hierarchy validation.
+    pub fn prepare_retired_hierarchy<Request: ProviderRequest + Serialize>(
         &self,
         intent: &BindingPreparationIntent,
-        sandbox: &Sandbox,
+        sandbox: &Sandbox<Request>,
         workspace: &Workspace,
         credential: &ProvidedCredential,
         at: String,
@@ -154,10 +165,11 @@ impl ProviderBinding {
         Ok(receipt)
     }
 
-    pub(super) fn require_retired_hierarchy(
+    // formal: open — Prove the original complete retained authority and retired hierarchy checks.
+    pub fn require_retired_hierarchy<Request: ProviderRequest + Serialize>(
         &self,
         intent: &BindingPreparationIntent,
-        sandbox: &Sandbox,
+        sandbox: &Sandbox<Request>,
         workspace: &Workspace,
         credential: &ProvidedCredential,
         at: &str,
@@ -223,6 +235,7 @@ impl ProviderBinding {
         Ok(())
     }
 
+    // formal: open — Prove generation equality and the required guard presence.
     pub fn require_generation(&self, expected: Option<u64>) -> Result<(), CoreError> {
         if expected.is_some_and(|generation| generation != self.generation)
             || (self.generation_guard.is_some() && expected.is_none())
@@ -233,6 +246,7 @@ impl ProviderBinding {
     }
 }
 
+// formal: open — Prove exact namespaced keys and original revision inputs to the identity derivation.
 fn replacement_ids(current: &ProviderBinding, operation_id: &str) -> (SandboxId, WorkspaceId) {
     // The exact prior binding revision fences this reservation transaction.
     // Retrying the same preparation keeps the allocation targets reserved for it.
@@ -247,6 +261,7 @@ fn replacement_ids(current: &ProviderBinding, operation_id: &str) -> (SandboxId,
     )
 }
 
+// formal: open — Prove the checked generation successor and new reserved hierarchy.
 fn reserve(
     current: &ProviderBinding,
     intent: &BindingPreparationIntent,
@@ -274,6 +289,7 @@ fn reserve(
     next.advance_revision(at).map_err(|_| invalid())?;
     Ok(next)
 }
+// formal: open — Prove the complete retained binding eligibility.
 fn eligible_binding(binding: &ProviderBinding) -> bool {
     matches!(
         binding.state,
@@ -283,26 +299,28 @@ fn eligible_binding(binding: &ProviderBinding) -> bool {
         && binding.previous.is_none()
         && binding.profile.environment.is_some()
 }
-pub(super) fn bounded_id(value: &str) -> bool {
+// formal: open — Prove the exact retained input grammar and 512-byte limit.
+pub fn bounded_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 512
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"_-:.".contains(&byte))
 }
-pub(super) fn valid_hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+// formal: core — Use the exact lowercase binding digest predicate.
+pub fn valid_hash(value: &str) -> bool {
+    super::validation::valid_sha256(value)
 }
+// formal: no decision — Construct the existing preparation conflict.
 fn conflict() -> CoreError {
     CoreError::InvalidState("binding preparation authority changed or is not terminal".into())
 }
+// formal: no decision — Construct the existing invalid preparation refusal.
 fn invalid() -> CoreError {
     CoreError::InvalidRequest("invalid binding preparation proof".into())
 }
 
+// formal: open — Prove exact time conversion and signed bounds.
 fn unix_seconds(at: &str) -> Option<i64> {
     seconds_from_rfc3339(at).and_then(|value| value.try_into().ok())
 }

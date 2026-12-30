@@ -1,4 +1,4 @@
-use crate::{CoreError, SandboxId, ServiceId, SubjectId};
+use cma_types::{CoreError, SandboxId, ServiceId, SubjectId};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 pub struct ProvidedCredential(Zeroizing<String>);
 
 impl ProvidedCredential {
+    // formal: open — Prove the original byte bounds and permitted bytes before placing the input in Zeroizing.
     pub fn new(value: String) -> Result<Self, CoreError> {
         let value = Zeroizing::new(value);
         if value.is_empty()
@@ -22,16 +23,19 @@ impl ProvidedCredential {
         Ok(Self(value))
     }
 
+    // formal: no decision — Borrow the original caller-provided bytes.
     pub fn expose(&self) -> &str {
         &self.0
     }
 
+    // formal: no decision — Render the digest of the exact original byte string.
     pub fn sha256(&self) -> String {
         format!("{:x}", Sha256::digest(self.0.as_bytes()))
     }
 }
 
 impl std::fmt::Debug for ProvidedCredential {
+    // formal: no decision — Emit a fixed redacted debug string.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("ProvidedCredential(<redacted>)")
     }
@@ -127,6 +131,7 @@ pub trait BindingCredentialCustody: Send + Sync {
 }
 
 impl super::ProviderBinding {
+    // formal: open — Prove awaiting-credential custody, exact digest and retained environment.
     pub fn require_credential_admission(
         &self,
         credential: &ProvidedCredential,
@@ -144,6 +149,7 @@ impl super::ProviderBinding {
         Ok(())
     }
 
+    // formal: open — Prove exact current or prior retirement scope from the held record.
     pub fn require_credential_retirement(&self, id: &SandboxId) -> Result<(), CoreError> {
         self.validate().map_err(CoreError::InvalidState)?;
         let allowed = (self.state == super::BindingState::Retired

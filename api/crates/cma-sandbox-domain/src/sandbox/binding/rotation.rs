@@ -1,8 +1,13 @@
 use super::{BindingState, BindingWork, ProviderBinding};
-use crate::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
-use crate::CoreError;
+use crate::{
+    credential::SandboxCredentialAuthority,
+    sandbox::{ProviderRequest, Sandbox},
+    status::SandboxStatus,
+};
+use cma_types::CoreError;
 
 impl ProviderBinding {
+    // formal: open — Prove exact generation retention and delivery work selection.
     pub fn rotate_credential(&self, hash: String, at: String) -> Result<Self, CoreError> {
         if self.state != BindingState::Ready
             || self.work != BindingWork::Idle
@@ -23,11 +28,12 @@ impl ProviderBinding {
 
     /// Retain the conversation generation and hierarchy while the existing
     /// credential worker delivers a new custody generation to the live runtime.
-    pub fn admit_credential_delivery(
+    // formal: open — Prove credential scope and the exact pending or current delivery write.
+    pub fn admit_credential_delivery<Request: ProviderRequest>(
         &self,
-        sandbox: &Sandbox,
+        sandbox: &Sandbox<Request>,
         authority: SandboxCredentialAuthority,
-    ) -> Result<Sandbox, CoreError> {
+    ) -> Result<Sandbox<Request>, CoreError> {
         if self.work != BindingWork::DeliverCredential
             || self.state != BindingState::Provisioning
             || sandbox.id != self.sandbox_id
@@ -45,7 +51,7 @@ impl ProviderBinding {
             || sandbox.credential.next_generation() != Some(authority.generation)
             || authority.provider_key_id != format!("provided-{}", self.key_sha256)
             || !sandbox.credential.source.accepts(&authority)
-            || crate::profiles::content_digest(&sandbox.credential.effective_reaches())
+            || cma_types::content_digest(&sandbox.credential.effective_reaches())
                 .ok()
                 .as_ref()
                 != Some(&authority.grant_fingerprint)
@@ -67,7 +73,8 @@ impl ProviderBinding {
         Ok(next)
     }
 
-    pub fn credential_delivery_complete(&self, sandbox: &Sandbox) -> bool {
+    // formal: open — Prove complete exact custody after delivery.
+    pub fn credential_delivery_complete<Request>(&self, sandbox: &Sandbox<Request>) -> bool {
         sandbox.id == self.sandbox_id
             && sandbox.owner == self.owner
             && matches!(
@@ -85,6 +92,7 @@ impl ProviderBinding {
     }
 }
 
+// formal: no decision — Construct the exact credential rotation conflict.
 fn conflict() -> CoreError {
     CoreError::InvalidState("binding credential rotation is not currently admissible".into())
 }
