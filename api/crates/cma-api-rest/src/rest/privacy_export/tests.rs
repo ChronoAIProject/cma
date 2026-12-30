@@ -461,6 +461,47 @@ async fn transcript_releases_only_valid_source_continuations() {
             None,
         ),
         (
+            Some(AgentTranscriptPageRequest {
+                through: Some(4),
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                turn: None,
+                after: None,
+                through: None,
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                limit: 0,
+                ..valid.clone()
+            }),
+            None,
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                limit: 1,
+                ..valid.clone()
+            }),
+            Some(serde_json::json!({
+                "agent": "agt_shared_read", "turn": 3, "after": 5, "through": 9, "limit": 1,
+            })),
+        ),
+        (
+            Some(AgentTranscriptPageRequest {
+                limit: 32,
+                ..valid.clone()
+            }),
+            Some(serde_json::json!({
+                "agent": "agt_shared_read", "turn": 3, "after": 5, "through": 9, "limit": 32,
+            })),
+        ),
+        (
             Some(AgentTranscriptPageRequest { limit: 33, ..valid }),
             None,
         ),
