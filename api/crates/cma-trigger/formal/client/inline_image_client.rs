@@ -14,7 +14,7 @@ pub fn check_inline_image_mode() {
 
 pub fn check_inline_image_pin(id: &str, pin: &str) {
     assert("v1"@ != "v2"@) by(compute);
-    let requested = InlineImageSelection { id:"image", version:Some("v2"), reference:None };
+    let requested = InlineImageSelection { id:"image", version:Some("v2"), reference:Some("request-only") };
     let saved = InlineImageSelection { id:"image", version:Some("v1"), reference:Some("stored") };
     let changed_version = inline_image_pin(requested,Some(saved));
     assert(changed_version is None); // checks inline_image_pin_result with check_inline_image_pin in inline_image_uses_only_the_saved_reference_for_the_exact_selection
