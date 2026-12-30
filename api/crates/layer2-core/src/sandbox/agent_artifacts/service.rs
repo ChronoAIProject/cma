@@ -33,9 +33,11 @@ impl AgentArtifactService {
                 .await?
                 .ok_or(ResourceAccessStoreError::NotFound)?;
             row.validate()?;
-            if row.binding != binding || row.metadata.id != artifact_id {
-                return Err(ResourceAccessStoreError::Corrupt.into());
-            }
+            super::retained_policy::validate_artifact_lookup(
+                &row.metadata.id,
+                artifact_id,
+                row.binding == binding,
+            )?;
             self.finish(&authorized, id).await?;
             Ok(row.metadata)
         })
@@ -155,11 +157,11 @@ impl AgentArtifactService {
             let mut previous = page.cursor.as_deref();
             for row in &rows {
                 row.validate()?;
-                if row.binding != binding
-                    || previous.is_some_and(|id| row.metadata.id.as_str() <= id)
-                {
-                    return Err(ResourceAccessStoreError::Corrupt.into());
-                }
+                super::retained_policy::validate_artifact_page_row(
+                    &row.metadata.id,
+                    previous,
+                    row.binding == binding,
+                )?;
                 previous = Some(&row.metadata.id);
             }
             let more = rows.len() > usize::from(page.limit);
@@ -202,9 +204,11 @@ impl AgentArtifactService {
                 .agent_artifact(&binding, artifact_id)
                 .await?
                 .ok_or(ResourceAccessStoreError::NotFound)?;
-            if row.binding != binding || row.metadata.id != artifact_id {
-                return Err(ResourceAccessStoreError::Corrupt.into());
-            }
+            super::retained_policy::validate_artifact_lookup(
+                &row.metadata.id,
+                artifact_id,
+                row.binding == binding,
+            )?;
             let bytes = row.content()?;
             self.finish(&authorized, id).await?;
             Ok((row.metadata, bytes))

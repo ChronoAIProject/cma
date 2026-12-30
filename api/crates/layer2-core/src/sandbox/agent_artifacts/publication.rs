@@ -51,15 +51,7 @@ impl ArtifactPublication {
     ) -> Result<StoredAgentArtifact, ResourceAccessError> {
         self.require_current()?;
         record.content()?;
-        if record.binding != self.record.binding
-            || record.metadata.id != self.record.metadata.id
-            || record.metadata.name != self.record.metadata.name
-            || record.metadata.media_type != self.record.metadata.media_type
-            || record.content_base64 != self.record.content_base64
-            || record.authorization.actor != self.record.authorization.actor
-        {
-            return Err(ResourceAccessStoreError::IdempotencyConflict.into());
-        }
+        super::retained_policy::validate_artifact_replay(&record, &self.record)?;
         Ok(record)
     }
 }
