@@ -1,15 +1,13 @@
+use cma_sandbox_domain::SandboxModelError;
+use cma_types::seconds_from_rfc3339;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-use crate::seconds_from_rfc3339;
-
-use super::SandboxModelError;
 
 pub const MAX_QUEUED_AGENT_MESSAGES: usize = 64;
 pub const MAX_AGENT_MESSAGE_BYTES: usize = 256 * 1024;
 pub const QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS: u64 = 15 * 60;
-pub(crate) const QUEUED_MESSAGE_RECOVERY_CODE: &str = "dispatch_settlement_missing";
-pub(crate) const QUEUED_MESSAGE_RECOVERY_DETAIL: &str =
+pub const QUEUED_MESSAGE_RECOVERY_CODE: &str = "dispatch_settlement_missing";
+pub const QUEUED_MESSAGE_RECOVERY_DETAIL: &str =
     "the queued-message write outcome was not settled before the dispatch grace elapsed";
 const QUEUED_MESSAGE_ORIGIN_PREFIX: &str = "queued-message:";
 
@@ -22,11 +20,11 @@ pub enum QueuedMessageState {
     RecoveryRequired,
 }
 
-pub(super) fn queued_message_origin(sequence: u64) -> String {
+pub fn queued_message_origin(sequence: u64) -> String {
     format!("{QUEUED_MESSAGE_ORIGIN_PREFIX}{sequence}")
 }
 
-pub(super) fn queued_message_origin_sequence(origin: &str) -> Option<u64> {
+pub fn queued_message_origin_sequence(origin: &str) -> Option<u64> {
     origin
         .strip_prefix(QUEUED_MESSAGE_ORIGIN_PREFIX)?
         .parse()

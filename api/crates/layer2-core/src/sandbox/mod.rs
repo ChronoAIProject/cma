@@ -191,7 +191,7 @@ mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
 mod provision;
-mod queued_message;
+use cma_conversation_domain::queued_message;
 mod restored_connection;
 mod retained_admission;
 mod retained_recovery;

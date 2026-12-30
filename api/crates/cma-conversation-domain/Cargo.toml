@@ -6,8 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cma-sandbox-domain = { workspace = true }
+cma-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 
 [lints.rust]
@@ -63,6 +66,39 @@ items = [
     "observe_log_sequence",
     "reply_preview_step",
     "sanitized_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained queued Agent messages and apply their dispatch, delivery and recovery transitions."
+items = [
+    "queued_message",
+    "queued_message::MAX_AGENT_MESSAGE_BYTES",
+    "queued_message::MAX_QUEUED_AGENT_MESSAGES",
+    "queued_message::QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS",
+    "queued_message::QUEUED_MESSAGE_RECOVERY_CODE",
+    "queued_message::QUEUED_MESSAGE_RECOVERY_DETAIL",
+    "queued_message::QueuedAgentMessage",
+    "queued_message::QueuedAgentMessage::admitted_at",
+    "queued_message::QueuedAgentMessage::content",
+    "queued_message::QueuedAgentMessage::dispatch_fenced_at",
+    "queued_message::QueuedAgentMessage::fence_dispatch",
+    "queued_message::QueuedAgentMessage::mark_delivered",
+    "queued_message::QueuedAgentMessage::mark_execution_observed",
+    "queued_message::QueuedAgentMessage::new",
+    "queued_message::QueuedAgentMessage::payload_sha256",
+    "queued_message::QueuedAgentMessage::require_recovery",
+    "queued_message::QueuedAgentMessage::retry_after_pre_write_failure",
+    "queued_message::QueuedAgentMessage::sequence",
+    "queued_message::QueuedAgentMessage::state",
+    "queued_message::QueuedAgentMessage::validate",
+    "queued_message::QueuedMessageState",
+    "queued_message::QueuedMessageState::Delivered",
+    "queued_message::QueuedMessageState::DispatchFenced",
+    "queued_message::QueuedMessageState::Queued",
+    "queued_message::QueuedMessageState::RecoveryRequired",
+    "queued_message::queued_message_origin",
+    "queued_message::queued_message_origin_sequence",
 ]
 
 [[package.metadata.cma.does]]

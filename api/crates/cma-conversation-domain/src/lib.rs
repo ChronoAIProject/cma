@@ -5,6 +5,7 @@
 mod agent_log_publication;
 mod agent_reply_preview;
 pub mod checkpoint;
+pub mod queued_message;
 mod sequence;
 pub mod suggestion_quality;
 pub mod task_template;
