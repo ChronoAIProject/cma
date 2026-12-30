@@ -1,7 +1,7 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -1855,3 +1855,3 @@
+@@ -1858,3 +1858,3 @@
          },
--        SourceFormat::Segmented if bootstrap => Conflict,
-+        SourceFormat::Segmented if !bootstrap => Conflict,
+-        SourceFormat::Segmented if bootstrap => PreparationAdmission::Conflict,
++        SourceFormat::Segmented if !bootstrap => PreparationAdmission::Conflict,
          SourceFormat::Segmented => match grant {

@@ -3,5 +3,15 @@
 @@ -799,3 +799,3 @@
      let conflict = (legacy && grant is Rollover) || (!legacy && (bootstrap || grant is Activation));
 -    &&& (result is Conflict) == conflict
-+    &&& (result is Conflict) ==> conflict
++    &&& (result is Conflict) ==> (conflict || (!legacy && !bootstrap && grant is Recovery))
      &&& (result is Closed) == (legacy && grant is None)
+@@ -808,5 +808,5 @@
+     &&& (result matches PreparationAdmission::Permitted(permission) && permission is SegmentedRecovery)
+-        == (!legacy && !bootstrap && grant is Recovery)
+-}
+-
+-}
++        ==> (!legacy && !bootstrap && grant is Recovery)
++}
++
++}

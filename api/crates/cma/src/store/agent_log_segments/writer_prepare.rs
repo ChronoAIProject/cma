@@ -97,12 +97,12 @@ pub(super) async fn assemble(
     } else {
         None
     };
-    let admission = preparation_admission_for_record(
+    let admission_kind = preparation_admission_for_record(
         source,
         stored_admission.as_ref().map(|admission| admission.kind),
         bootstrap.is_some(),
     );
-    let permission = match admission {
+    let permission = match admission_kind {
         PreparationAdmission::Permitted(permission) => permission,
         PreparationAdmission::Closed => return Err(closed().into()),
         PreparationAdmission::Conflict => return Err(SandboxStoreError::Conflict.into()),

@@ -1845,20 +1845,27 @@ pub fn classify_preparation_admission(
     grant: PreparationGrant,
     bootstrap: bool,
 ) -> PreparationAdmission {
-    use PreparationAdmission::{Closed, Conflict, Permitted};
     match source {
         SourceFormat::Legacy => match grant {
-            PreparationGrant::None => Closed,
-            PreparationGrant::Rollover => Conflict,
-            PreparationGrant::Activation => Permitted(RolloverPermission::Normal),
-            PreparationGrant::Recovery => Permitted(RolloverPermission::LegacyRecovery),
+            PreparationGrant::None => PreparationAdmission::Closed,
+            PreparationGrant::Rollover => PreparationAdmission::Conflict,
+            PreparationGrant::Activation => {
+                PreparationAdmission::Permitted(RolloverPermission::Normal)
+            }
+            PreparationGrant::Recovery => {
+                PreparationAdmission::Permitted(RolloverPermission::LegacyRecovery)
+            }
         },
-        SourceFormat::Segmented if bootstrap => Conflict,
+        SourceFormat::Segmented if bootstrap => PreparationAdmission::Conflict,
         SourceFormat::Segmented => match grant {
-            PreparationGrant::None => Permitted(RolloverPermission::Closed),
-            PreparationGrant::Activation => Conflict,
-            PreparationGrant::Rollover => Permitted(RolloverPermission::Normal),
-            PreparationGrant::Recovery => Permitted(RolloverPermission::SegmentedRecovery),
+            PreparationGrant::None => PreparationAdmission::Permitted(RolloverPermission::Closed),
+            PreparationGrant::Activation => PreparationAdmission::Conflict,
+            PreparationGrant::Rollover => {
+                PreparationAdmission::Permitted(RolloverPermission::Normal)
+            }
+            PreparationGrant::Recovery => {
+                PreparationAdmission::Permitted(RolloverPermission::SegmentedRecovery)
+            }
         },
     }
 }
