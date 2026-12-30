@@ -7,8 +7,9 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
-    operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
+    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
+    ClaimPolicy,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::{self, Bson, Document};
@@ -434,20 +435,18 @@ impl MongoSandboxPhases<'_> {
                 },
             );
         };
-        let custody = operation_claim_successor(
+        let plan = operation_claim_successor(
             &previous.lease.owner_member,
             previous.owner_epoch,
             member,
             epoch,
         );
+        let custody =
+            advance_operation_claim(&previous.lease, plan, now).ok_or(ApplyError::Domain(
+                SandboxStoreError::InvalidTransaction("expired operation lease cannot advance"),
+            ))?;
         let mut successor = previous.clone();
-        successor.lease = match custody.replacement {
-            Some(member) => previous.lease.take_over(member.to_owned(), now),
-            None => previous.lease.reacquire_expired(now),
-        }
-        .ok_or(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-            "expired operation lease cannot advance",
-        )))?;
+        successor.lease = custody.lease;
         successor.owner_epoch = match custody.epoch {
             ClaimEpoch::Exact(epoch) => epoch,
             ClaimEpoch::AfterReservations(epoch) => {

@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
-    operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
-    LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
+    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
+    ClaimPolicy, LostIssuance,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
@@ -137,4 +137,50 @@ fn lost_create_issuance_checks_kind_phase_and_original_fence() {
     let pause = prepare(PauseSandbox);
     assert!(!admits_lost_create_issuance(&pause, Predecessor));
     assert!(!admits_lost_create_issuance(&pause, Settled));
+}
+
+#[test]
+fn claim_advances_the_exact_lease_for_the_selected_owner() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let mut previous = ActiveOpLease::successor(
+        None,
+        "prepared".into(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "worker-a".into(),
+        100,
+    )
+    .unwrap();
+    previous.phase = OpExecPhase::FencingRollback;
+    let expiry = previous.lease_until_ms;
+    let advance = |previous: &ActiveOpLease, current_epoch, member: &str, epoch, now| {
+        let plan = operation_claim_successor(&previous.owner_member, current_epoch, member, epoch);
+        advance_operation_claim(previous, plan, now)
+    };
+    assert!(advance(&previous, 4, "worker-a", 4, expiry - 1).is_none());
+
+    let same = advance(&previous, 4, "worker-a", 4, expiry).unwrap();
+    assert!(matches!(same.epoch, ClaimEpoch::Exact(4)));
+    assert_eq!(same.lease.owner_member, "worker-a");
+    assert_eq!(same.lease.lease_until_ms, expiry + 5_000);
+
+    let foreign = advance(&previous, 4, "worker-b", 5, expiry - 1).unwrap();
+    assert!(matches!(foreign.epoch, ClaimEpoch::AfterReservations(5)));
+    assert_eq!(foreign.lease.owner_member, "worker-b");
+    assert_eq!(foreign.lease.lease_until_ms, expiry + 4_999);
+
+    for successor in [same.lease, foreign.lease] {
+        assert_eq!(successor.op_id, previous.op_id);
+        assert_eq!(successor.op_kind, previous.op_kind);
+        assert_eq!(successor.op_fence, previous.op_fence + 1);
+        assert_eq!(successor.originating_fence(), previous.originating_fence());
+        assert_eq!(successor.deadline_at_ms, previous.deadline_at_ms);
+        assert_eq!(successor.phase, OpExecPhase::FencingRollback);
+    }
+
+    let missing = advance(&previous, 0, "worker-b", 5, expiry).unwrap();
+    assert!(matches!(missing.epoch, ClaimEpoch::Exact(0)));
+    assert!(advance(&previous, 4, "", 5, expiry).is_none());
+    previous.op_fence = i64::MAX as u64;
+    assert!(advance(&previous, 4, "worker-b", 5, expiry).is_none());
 }

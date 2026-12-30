@@ -1,6 +1,7 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, operation_claim_admission, operation_claim_read,
-    operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy, LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, operation_claim_admission,
+    operation_claim_read, operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    ClaimSuccessor, LostIssuance,
 };
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::OpExecPhase;
@@ -81,5 +82,34 @@ verus! {
                 &&& settled == (facts.1 is ClaimPreparedSandbox || facts.1 is ProvisionSandbox)
             });
         assert(exact); // checks lost_create_issuance_admission_rule with operation_claim_client::linked_lost_create_issuance_admission in operation_claim::lost_create_issuance_checks_kind_phase_and_original_fence
+    }
+
+    pub fn linked_operation_claim_advance(
+        previous: &ActiveOpLease, plan: ClaimSuccessor<'_>, now: i64,
+    ) {
+        let ghost old = lease_facts(previous);
+        let ghost (expected_owner, eligible_member) = match plan.replacement {
+            Some(member) => (member@, member@.len() > 0 && member@ != old.4),
+            None => (old.4, old.4.len() > 0 && old.5 <= now),
+        };
+        let ghost expected_epoch = match &plan.epoch {
+            ClaimEpoch::Exact(epoch) => ClaimEpoch::Exact(*epoch),
+            ClaimEpoch::AfterReservations(epoch) => ClaimEpoch::AfterReservations(*epoch),
+        };
+        let result = advance_operation_claim(previous, plan, now);
+        let ghost eligible = eligible_member
+            && old.2 < i64::MAX as u64 && now as int + 5_000 <= i64::MAX;
+        let ghost exact = (result is Some) == eligible && match &result {
+            None => true,
+            Some(advanced) => {
+                let next = lease_facts(&advanced.lease);
+                let origin = match old.3 { Some(fence) => fence, None => old.2 };
+                &&& next.0 == old.0 && next.1 == old.1 && next.2 as int == old.2 as int + 1
+                &&& next.3 == Some(origin) && next.4 == expected_owner
+                &&& next.5 as int == now as int + 5_000 && next.6 == old.6 && next.7 == old.7
+                &&& advanced.epoch == expected_epoch
+            }
+        };
+        assert(exact); // checks advance_operation_claim_rule with operation_claim_client::linked_operation_claim_advance in operation_claim::claim_advances_the_exact_lease_for_the_selected_owner
     }
 }

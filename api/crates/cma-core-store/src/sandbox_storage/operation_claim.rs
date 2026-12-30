@@ -165,3 +165,31 @@ pub fn admits_lost_create_issuance(lease: &ActiveOpLease, lost: LostIssuance) ->
             ),
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdvancedClaim {
+    pub lease: ActiveOpLease,
+    pub epoch: ClaimEpoch,
+}
+
+/// Advance the actual stored predecessor and preserve the associated epoch decision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures advance_operation_claim_rule(previous, &plan, now, &result)
+))]
+pub fn advance_operation_claim(
+    previous: &ActiveOpLease,
+    plan: ClaimSuccessor<'_>,
+    now: i64,
+) -> Option<AdvancedClaim> {
+    let next = match plan.replacement {
+        Some(replacement) => previous.take_over(replacement.to_string(), now),
+        None => previous.reacquire_expired(now),
+    };
+    let Some(lease) = next else {
+        return None;
+    };
+    Some(AdvancedClaim {
+        lease,
+        epoch: plan.epoch,
+    })
+}

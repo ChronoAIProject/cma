@@ -1,0 +1,11 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -60,7 +60,7 @@
+     ) -> bool {
+         let replacement = match plan.replacement { Some(member) => Some(member@), None => None };
+         let successor = match result { Some(advanced) => Some(advanced.lease), None => None };
+-        &&& cma_sandbox_domain::lease::lease_custody_rule(previous, replacement, now, successor)
++        &&& (plan.replacement is Some || cma_sandbox_domain::lease::lease_custody_rule(previous, replacement, now, successor))
+         &&& (result matches Some(advanced) ==> advanced.epoch == plan.epoch)
+     }
+ }

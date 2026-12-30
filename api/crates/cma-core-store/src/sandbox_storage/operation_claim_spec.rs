@@ -51,4 +51,16 @@ verus! {
                 || (custody.1 is ProvisionSandbox && lost is Settled))
         )
     }
+
+    pub open spec fn advance_operation_claim_rule(
+        previous: &ActiveOpLease,
+        plan: &ClaimSuccessor<'_>,
+        now: i64,
+        result: &Option<AdvancedClaim>,
+    ) -> bool {
+        let replacement = match plan.replacement { Some(member) => Some(member@), None => None };
+        let successor = match result { Some(advanced) => Some(advanced.lease), None => None };
+        &&& cma_sandbox_domain::lease::lease_custody_rule(previous, replacement, now, successor)
+        &&& (result matches Some(advanced) ==> advanced.epoch == plan.epoch)
+    }
 }

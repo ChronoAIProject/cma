@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -190,6 +190,6 @@
+     };
+     Some(AdvancedClaim {
+         lease,
+-        epoch: plan.epoch,
++        epoch: ClaimEpoch::Exact(0),
+     })
+ }
