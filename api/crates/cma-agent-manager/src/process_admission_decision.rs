@@ -19,11 +19,11 @@ pub enum BotFatherPlan {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures bot_father_plan_rule(binding, username, plan)))]
 pub fn bot_father_plan(binding: Option<String>, username: Option<String>) -> BotFatherPlan {
     let binding = match binding {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     let username = match username {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     match (binding, username) {

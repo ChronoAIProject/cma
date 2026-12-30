@@ -16,11 +16,11 @@ pub enum FundingCredentialPlan {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures funding_credentials_rule(id, secret, plan)))]
 pub fn funding_credentials(id: Option<String>, secret: Option<String>) -> FundingCredentialPlan {
     let id = match id {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     let secret = match secret {
-        Some(value) if !value.as_str().is_empty() => Some(value),
+        Some(value) if !value.is_empty() => Some(value),
         _ => None,
     };
     match (id, secret) {
