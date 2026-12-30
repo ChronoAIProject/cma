@@ -64,4 +64,6 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod provision_timing;
+    pub mod retry;
+    pub mod retry_rules;
 }

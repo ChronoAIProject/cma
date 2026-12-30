@@ -1471,3 +1471,6 @@ mod reopen;
 
 #[path = "boundary/credential.rs"]
 mod credential;
+
+#[path = "boundary/retry_worker.rs"]
+mod retry_worker;

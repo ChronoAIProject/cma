@@ -733,3 +733,5 @@ include!("worker_lifecycle.rs");
 include!("reopen.rs");
 
 include!("credential.rs");
+
+include!("retry_worker.rs");
