@@ -1,5 +1,5 @@
 use cma_core_store::agent_access_requests::query_rules::{
-    claim_order, claimable, live_lease, replacement,
+    claim_order, claimable, live_lease, replacement, ClaimLease,
 };
 use vstd::prelude::*;
 
@@ -13,7 +13,11 @@ pub fn check_live_lease(request: &str, token: &str, member: &str) {
 
 pub fn check_claimable(pending_age: &str) {
     let query = claimable(100, pending_age);
-    assert(query.cutoff_comparison@ == "$lte"@ && query.retry_through == 100 && query.lease_through == 100); // checks access_claimable_query_rule with agent_access_query_client::check_claimable in agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+    let ghost lease = query.lease_options@;
+    assert(lease[0] matches ClaimLease::Missing(field) && field@ == "record.lease"@); // checks access_claimable_query_rule with agent_access_query_client::check_claimable in agent_access_worker::worker_discovery_uses_inclusive_cutoffs_and_stable_order
+    assert(lease[1] matches ClaimLease::Expired(field, comparison, sample)
+        && field@ == "record.lease.expires_at"@ && comparison@ == "$lte"@ && sample == 100);
+    assert(query.cutoff_comparison@ == "$lte"@ && query.retry_through == 100);
     assert(query.pending_through@ == pending_age@ && query.pending@ == "pending"@ && query.pending_comparison@ == "$ne"@);
     assert(query.phases@[0]@ == "pending"@ && query.phases@[7]@ == "notifying"@);
 }

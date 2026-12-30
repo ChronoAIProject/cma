@@ -1,7 +1,7 @@
 --- a/src/agent_access_requests/query_rules.rs
 +++ b/src/agent_access_requests/query_rules.rs
-@@ -77,3 +77,3 @@
-         pending_comparison: "$ne",
--        cutoff_comparison: "$lte",
-+        cutoff_comparison: "$lt",
-         conjunction: "$and",
+@@ -81,3 +81,3 @@
+         lease_options: [
+-            ClaimLease::Missing("record.lease"),
++            ClaimLease::Expired("record.lease.expires_at", "$lte", now),
+             ClaimLease::Expired("record.lease.expires_at", "$lte", now),

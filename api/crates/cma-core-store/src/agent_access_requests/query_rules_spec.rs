@@ -19,7 +19,11 @@ pub open spec fn access_claimable_query_rule(now: i64, pending_cutoff: &str, res
     &&& result.phases@[6]@ == "reviving"@
     &&& result.phases@[7]@ == "notifying"@
     &&& result.phase_membership@ == "$in"@
-    &&& (result.retry_through, result.lease_through) == (now, now)
+    &&& result.retry_through == now
+    &&& (result.lease_options@[0] matches ClaimLease::Missing(field)
+        && field@ == "record.lease"@)
+    &&& (result.lease_options@[1] matches ClaimLease::Expired(field, comparison, sample)
+        && field@ == "record.lease.expires_at"@ && comparison@ == "$lte"@ && sample == now)
     &&& result.pending_through@ == pending_cutoff@
     &&& result.pending@ == "pending"@
     &&& result.pending_comparison@ == "$ne"@

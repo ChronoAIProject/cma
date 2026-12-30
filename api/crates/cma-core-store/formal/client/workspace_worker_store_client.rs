@@ -1,5 +1,5 @@
 use cma_core_store::workspace_worker_store::query_rules::{
-    due_lease, due_order, numbered_lease, numbered_write, orphan_lease,
+    due_lease, due_order, numbered_lease, numbered_write, orphan_lease, LeaseExpiry,
 };
 use cma_core_store::workspace_worker_store::{lease_fences, LeaseFences};
 use vstd::prelude::*;
@@ -20,8 +20,12 @@ pub fn check_workspace_lease_fences() {
 
 pub fn check_due_workspace_lease(shards: Vec<i32>, sampled: &str) {
     let query = due_lease(7, shards, sampled);
-    assert(query.pending && !query.orphan_operation_exists && query.orphan_next_fence == 1 && query.orphan_attempts == 0); // checks due_workspace_lease_rule with workspace_worker_store_client::check_due_workspace_lease in workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
-    assert(query.ready_through@ == sampled@ && query.expiry_through@ == sampled@);
+    let ghost lease = query.lease_options@;
+    assert(lease[0] matches LeaseExpiry::Unleased(field) && field@ == "work_lease_expires_at"@); // checks due_workspace_lease_rule with workspace_worker_store_client::check_due_workspace_lease in workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter
+    assert(lease[1] matches LeaseExpiry::Expired(field, comparison, through)
+        && field@ == "work_lease_expires_at"@ && comparison@ == "$lte"@ && through@ == sampled@);
+    assert(query.pending && !query.orphan_operation_exists && query.orphan_next_fence == 1 && query.orphan_attempts == 0);
+    assert(query.ready_through@ == sampled@);
     assert(query.cutoff_comparison@ == "$lte"@);
     assert(query.preparation.1@ == "create_workspace"@ && query.removal.1@ == "remove_workspace"@);
 }
