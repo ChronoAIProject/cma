@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -273,3 +273,3 @@
+         Some(ProfileMetadataRefusal::Name) => !name_valid,
+-        Some(ProfileMetadataRefusal::Description) => name_valid && !description_valid,
++        Some(ProfileMetadataRefusal::Description) => !description_valid,
+         None => name_valid && description_valid,

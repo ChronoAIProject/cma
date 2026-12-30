@@ -11,6 +11,7 @@ reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:tracing"]
 test-support = ["reporting"]
 
 [dependencies]
+cma-platform.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -668,3 +668,3 @@
+     } else {
+-        (None, false)
++        (None, writes_enabled)
+     }

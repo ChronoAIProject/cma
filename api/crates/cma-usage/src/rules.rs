@@ -1,6 +1,11 @@
 //! Integer rules shared by the usage ledger, reports and spend accounting.
 
 #[cfg(verus_keep_ghost)]
+pub use cma_platform::rules::period;
+#[cfg(any(test, verus_keep_ghost))]
+pub use cma_platform::rules::spend_levels;
+
+#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
@@ -26,17 +31,6 @@ pub fn spend_total(spent: u64, reserved: u64, cloud: u64, adjustments: u64) -> O
     bounded_add(subtotal, adjustments, SAFE_SPEND)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures period_rule(start, end, result)))]
-pub fn period(start: Option<u64>, end: Option<u64>) -> Option<(u64, u64)> {
-    let start = start?;
-    let end = end?;
-    if start < end {
-        Some((start, end))
-    } else {
-        None
-    }
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RETENTION_SECONDS: u64 = 30 * 86_400;
 
@@ -53,38 +47,6 @@ pub fn adopt_period(
     } else {
         Some(end)
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures spend_levels_rule(cap, warning_percent, stop_percent, reserve, lag, result)))]
-pub fn spend_levels(
-    cap: u64,
-    warning_percent: u8,
-    stop_percent: u8,
-    reserve: u64,
-    lag: u64,
-) -> Option<(u64, u64, u64)> {
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert((cap as int) * (stop_percent as int) <= u128::MAX
-            && (cap as int) * (warning_percent as int) <= u128::MAX) by (nonlinear_arith)
-            requires 0 <= cap <= u64::MAX,
-                0 <= stop_percent <= u8::MAX, 0 <= warning_percent <= u8::MAX;
-    }
-    let stop = u128::from(cap) * u128::from(stop_percent) / 100;
-    if stop > u128::from(u64::MAX) {
-        return None;
-    }
-    let stop = stop as u64;
-    let protected = reserve.checked_add(lag)?;
-    let disposable = stop.checked_sub(protected)?;
-    if disposable == 0 {
-        return None;
-    }
-    let warning = u128::from(cap) * u128::from(warning_percent) / 100;
-    if warning > u128::from(u64::MAX) {
-        return None;
-    }
-    Some((warning as u64, stop, disposable))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures report_window_rule(start, end, now, result)))]

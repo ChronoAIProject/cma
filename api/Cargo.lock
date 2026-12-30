@@ -440,6 +440,7 @@ dependencies = [
  "cma-kit-telemetry",
  "cma-operation-runner",
  "cma-ops",
+ "cma-platform",
  "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
@@ -599,6 +600,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bson",
+ "cma-platform",
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-types",
@@ -867,6 +869,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-platform"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-kit-mongo",
+ "cma-runtime-policy",
+ "cma-runtime-wire",
+ "cma-sandbox-contract",
+ "cma-types",
+ "futures-util",
+ "jiff",
+ "metrics",
+ "mongodb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "cma-pools"
 version = "0.1.0"
 dependencies = [
@@ -1087,6 +1116,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cma-platform",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
  "cma-types",
@@ -2941,6 +2971,7 @@ dependencies = [
  "cma-conversation-types",
  "cma-documents",
  "cma-operation-runner",
+ "cma-platform",
  "cma-pools",
  "cma-runtime-policy",
  "cma-sandbox-domain",
@@ -2949,10 +2980,13 @@ dependencies = [
  "crc32fast",
  "csv",
  "futures-util",
+ "jiff",
  "layer3-adapter",
  "metrics",
  "metrics-exporter-prometheus",
  "moka",
+ "num-bigint",
+ "num-rational",
  "quick-xml",
  "ring",
  "serde",

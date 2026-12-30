@@ -1,5 +1,6 @@
 use super::*;
 use cma_trigger::TriggerService;
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::trigger_domain::{
     InMemoryLaunchStore, InMemoryTriggerStore, TriggerContent, TriggerServiceError,
 };
@@ -56,7 +57,7 @@ async fn title_edit_accepts_the_original_versionless_public_selection() {
                 profiles.clone(),
                 bounds(),
                 layer3_adapter::SandboxCapacity::default(),
-                Arc::new([] as [String; 0]),
+                Arc::new(PublicValueTestScanner([])),
                 resolver,
             ),
         )
@@ -133,7 +134,7 @@ async fn editing_runtime_settings_cannot_admit_a_new_retired_image_profile() {
         profiles.clone(),
         bounds(),
         layer3_adapter::SandboxCapacity::default(),
-        Arc::new([] as [String; 0]),
+        Arc::new(PublicValueTestScanner([])),
         Arc::new(crate::agent_lifecycle::RetiredImageResolver),
     );
     let owner = SubjectId::new("trigger-owner");

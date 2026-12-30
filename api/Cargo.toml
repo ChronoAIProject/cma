@@ -13,6 +13,7 @@ members = [
     "crates/cma-operation",
     "crates/cma-operation-runner",
     "crates/cma-sandbox-domain",
+    "crates/cma-platform",
     "crates/cma-pools",
     "crates/cma-sandbox-ops",
     "crates/cma-types",
@@ -214,6 +215,7 @@ cma-operation = { path = "crates/cma-operation" }
 cma-operation-runner = { path = "crates/cma-operation-runner" }
 cma-access = { path = "crates/cma-access" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-platform = { path = "crates/cma-platform" }
 cma-pools = { path = "crates/cma-pools" }
 cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
 cma-types = { path = "crates/cma-types" }

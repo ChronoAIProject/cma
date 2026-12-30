@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -508,3 +508,3 @@
+         || schema < 0
+-        || schema > u16::MAX as i32
++        || schema > u16::MAX as i32 + 1
+         || registry < 0

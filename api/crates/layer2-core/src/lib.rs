@@ -11,12 +11,11 @@
 
 pub mod account_deletion;
 pub mod account_presence;
-pub mod activity;
+pub use cma_platform::{activity, activity_service, platform, platform_service, runtime_switches};
 mod activity_coverage {
     pub use cma_types::{ActivityPage, ActivityRetention};
 }
 pub use cma_types::activity_detail;
-pub mod activity_service;
 pub mod admission;
 pub mod agent_ownership;
 pub use cma_types::authz;
@@ -46,17 +45,16 @@ pub mod log;
 pub mod operation;
 pub use cma_types::operation_keys;
 pub use cma_types::paging;
-pub mod platform;
-pub mod platform_service;
 pub use cma_types::pressure;
 pub use cma_types::pressure_service;
+#[cfg(test)]
+mod platform_compatibility_tests;
 pub mod profiles;
 #[cfg(feature = "qualification-hooks")]
 pub mod qualification;
 pub mod released_runtime;
 pub mod resource_access;
 mod retry_schedule;
-pub mod runtime_switches;
 pub mod sandbox;
 pub use cma_usage::sandbox_metrics;
 pub mod sandbox_usage;

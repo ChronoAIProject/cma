@@ -8,8 +8,8 @@ from effective_config_reads import compact
 from .model import Read, Site
 
 BOOL = {"true": True, "false": False}
-PLATFORM = "api/crates/layer2-core/src/platform.rs"
-BUDGET = "api/crates/cma-usage/src/budget.rs"
+PLATFORM = "api/crates/cma-platform/src/platform.rs"
+BUDGET = "api/crates/cma-platform/src/budget.rs"
 REPLICA = "api/crates/cmaeg/src/replicas/config.rs"
 PLATFORM_FIELDS = {
     "InactivitySettings": ("inactivity", ("auto_pause_enabled",)),

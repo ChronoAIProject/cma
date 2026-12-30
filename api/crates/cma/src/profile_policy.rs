@@ -4,8 +4,7 @@ use layer1_public::rest::ProfileRoutePolicy;
 use layer2_core::profiles::ProfileCapacityBounds;
 use std::sync::Arc;
 
-mod secret_scanner;
-pub(crate) use secret_scanner::{GitleaksScanner, REDACTED};
+pub(crate) use cma_platform::secret_scanner::{GitleaksScanner, REDACTED};
 
 /// Resource range accepted by this deployment's supported sandbox provider.
 /// The default profile reservation sits within this range, but does not define
@@ -20,7 +19,7 @@ const PROFILE_CAPACITY_BOUNDS: ProfileCapacityBounds = ProfileCapacityBounds {
 pub(crate) fn profile_route_policy() -> ProfileRoutePolicy {
     ProfileRoutePolicy {
         capacity_bounds: PROFILE_CAPACITY_BOUNDS,
-        public_value_scanner: Arc::new(secret_scanner::GitleaksScanner::production()),
+        public_value_scanner: Arc::new(GitleaksScanner::production()),
     }
 }
 
@@ -38,3 +37,7 @@ mod tests {
         assert!(format!("{:?}", policy.public_value_scanner).contains("GitleaksScanner"));
     }
 }
+
+#[cfg(test)]
+#[path = "profile_policy/scanner_contract.rs"]
+mod secret_scanner;

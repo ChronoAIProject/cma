@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -519,3 +519,3 @@
+ pub fn profile_page_has_next(remaining: usize, limit: u16) -> bool {
+-    remaining > usize::from(limit)
++    remaining >= usize::from(limit)
+ }

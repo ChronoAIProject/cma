@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -436,5 +436,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_quota_default_rule(raw, result)))]
+ pub fn owner_quota_default(raw: u32) -> Result<u16, &'static str> {
+-    if raw > u16::MAX as u32 {
++    if raw > u16::MAX as u32 + 1 {
+         Err("Invalid Sandbox limit")
+     } else {

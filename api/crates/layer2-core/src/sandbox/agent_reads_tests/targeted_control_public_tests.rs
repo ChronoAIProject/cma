@@ -646,6 +646,7 @@ async fn deferred_denial_precedes_missing_binding_and_claim_is_one_use() {
         AccessPurpose, CredentialContext, CredentialSource, ResourceAccessStoreError,
         ResourceActor, ResourceCapability, ResourceTarget,
     };
+    use crate::Capability;
     use std::sync::OnceLock;
     let (store, _, organizations, _) = fixture().await;
     let subject = SubjectId::new("owner");

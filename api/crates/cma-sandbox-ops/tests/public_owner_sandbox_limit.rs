@@ -4,6 +4,7 @@
 #[path = "public_owner_sandbox_limit/visitor.rs"]
 mod visitor;
 
+use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::{Arc, Mutex};
 
 use cma_sandbox_ops::policy::LiveSandboxPolicy;
@@ -131,7 +132,7 @@ impl Fixture {
                     min_memory_mib: 128,
                     max_memory_mib: 32_768,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

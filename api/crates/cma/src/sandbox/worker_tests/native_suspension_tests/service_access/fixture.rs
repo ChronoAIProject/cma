@@ -12,6 +12,7 @@ use crate::sandbox::SandboxReconciler;
 use crate::store::{
     DefaultProfileSpec, MongoProfileStore, MongoSandboxCredentialStore, MongoSandboxStore,
 };
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{ThinkingEffort, WorkspaceProfileStore};
 use layer2_core::sandbox::store::{
     AgentStore, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, WorktreeStore,
@@ -78,7 +79,7 @@ impl ScopeFixture {
                     min_memory_mib: 128,
                     max_memory_mib: 16_384,
                 },
-                &[],
+                &PublicValueTestScanner([]),
             )
             .await
             .unwrap();

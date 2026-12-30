@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -294,3 +294,3 @@
+         Confirmation::Accepted => required && matching,
+-        Confirmation::MissingOrChanged => required && !matching,
++        Confirmation::MissingOrChanged => required,
+     }
