@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules_spec.rs
++++ b/src/segment_response_advance/rules_spec.rs
+@@ -21,3 +21,3 @@
+     pub open spec fn capture_read_rule(trusted: bool, potentially_advanced: bool) -> bool {
+-        !(!trusted || !potentially_advanced)
++        potentially_advanced
+     }

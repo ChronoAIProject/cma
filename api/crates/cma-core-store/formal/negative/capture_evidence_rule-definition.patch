@@ -1,0 +1,7 @@
+--- a/src/segment_response_advance/rules_spec.rs
++++ b/src/segment_response_advance/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn capture_evidence_rule(turn: Option<u64>, exact_history: bool) -> bool {
+-        !(turn.is_none() || !exact_history)
++        exact_history
+     }
