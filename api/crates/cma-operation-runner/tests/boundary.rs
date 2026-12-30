@@ -289,6 +289,9 @@ mod local_validity;
 #[path = "ownership/lease_operation.rs"]
 mod lease_operation;
 
+#[path = "ownership/receiver_binding.rs"]
+mod receiver_binding;
+
 mod receiver_maintenance;
 
 mod removal_receipt;

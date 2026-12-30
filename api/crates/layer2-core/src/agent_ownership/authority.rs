@@ -3,8 +3,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use std::time::Duration;
 
-use cma_operation_runner::agent_ownership::{heartbeat_retry::TransientEpisode, Validity};
+use cma_operation_runner::agent_ownership::{
+    cleanup_pacing::CleanupAuthority, heartbeat_retry::TransientEpisode, receiver_binding, Validity,
+};
 use cma_operation_runner::ownership::{
     local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
     SampledDeadline,
@@ -69,7 +72,42 @@ pub struct Authority {
         std::sync::Mutex<Option<super::transport::QualificationRevoke>>,
 }
 
+impl CleanupAuthority for Authority {
+    fn token(&self) -> &super::OwnershipToken {
+        &self.token
+    }
+
+    fn receiver_binding(&self) -> Option<([u8; 32], bool)> {
+        Authority::receiver_binding(self)
+    }
+
+    fn report_unconfirmed_cleanup(&self, failures: u32, delay: Duration) {
+        let fields = self.receiver_correlation();
+        super::receiver_diagnostics::with_root(|| {
+            tracing::warn!(target: super::receiver_diagnostics::TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                epoch = self.token.epoch, stage = "cleanup_pacing", reason = "unconfirmed",
+                failures, retry_after_ms = delay.as_millis() as u64,
+                intervention_required = true, "Ownership receiver cleanup still requires confirmation");
+        });
+    }
+}
+
 impl Authority {
+    pub(super) fn receiver_binding(&self) -> Option<([u8; 32], bool)> {
+        receiver_binding::receiver_binding(&self.receivers, &self.confirmed_receivers)
+    }
+
+    pub(super) fn confirm_receiver_binding(&self, identity: &str) {
+        receiver_binding::confirm_receiver_binding(
+            &self.receivers,
+            &self.confirmed_receivers,
+            identity,
+            || self.is_current(),
+        );
+    }
+
     pub fn new(token: OwnershipToken, deadline: Instant) -> Arc<Self> {
         let validity = watch::channel(Validity::Live {
             until: deadline,

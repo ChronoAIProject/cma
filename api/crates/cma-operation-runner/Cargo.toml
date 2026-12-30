@@ -12,6 +12,7 @@ cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 serde.workspace = true
+sha2.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 uuid.workspace = true
 
@@ -612,6 +613,11 @@ items = [
     "agent_ownership::provenance::TrustedRetryExpiry",
     "agent_ownership::provenance::select_retry_expiry_mark",
     "agent_ownership::provenance::with_heartbeat_mark",
+    "agent_ownership::receiver_binding",
+    "agent_ownership::receiver_binding::confirm_receiver_binding",
+    "agent_ownership::receiver_binding::receiver_binding",
+    "agent_ownership::receiver_binding::receiver_confirmation_prefix_complete",
+    "agent_ownership::receiver_binding::receiver_identity_prefix",
     "agent_ownership::remaining_ns",
     "agent_ownership::slot_retains_authority",
     "agent_ownership::transport_observation_scope",

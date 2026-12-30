@@ -22,7 +22,6 @@ pub use cma_operation_runner::agent_ownership::cleanup_pacing::BackgroundHandoff
 #[path = "cleanup_pacing/tests.rs"]
 mod cleanup_pacing_tests;
 mod coordinator;
-mod receiver_binding;
 pub mod receiver_diagnostics;
 mod transport;
 pub use coordinator::ForeignReconciliationOwners;

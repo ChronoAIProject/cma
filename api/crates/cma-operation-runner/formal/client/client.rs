@@ -389,3 +389,5 @@ include!("local_validity_client.rs");
 include!("lease_operation_client.rs");
 
 include!("cleanup_pacing_client.rs");
+
+include!("receiver_binding_client.rs");

@@ -8,6 +8,7 @@ pub mod lease_operation;
 mod observations;
 mod policy;
 pub mod provenance;
+pub mod receiver_binding;
 mod validity;
 
 use cma_types::AgentId;
