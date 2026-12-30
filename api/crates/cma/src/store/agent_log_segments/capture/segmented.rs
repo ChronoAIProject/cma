@@ -1,6 +1,9 @@
 use super::super::{corrupt, digest, projection, reads, MAX_BYTES, MAX_ENTRIES};
 use super::*;
 use crate::store::agent_log::read_entry;
+use cma_core_store::agent_log_storage::{
+    active_tail_rows, active_tail_source_filter, captured_log_point,
+};
 use layer2_core::sandbox::AgentLogKind;
 use mongodb::bson::RawDocumentBuf;
 
@@ -151,13 +154,14 @@ async fn read_inner(
     let mut read = budget
         .is_none()
         .then(|| crate::store::mongo_read_telemetry::Read::find(source.name()));
-    let query=source.find(doc! {"agent_id":agent.id.as_str(),"seq":{"$gte":head.active_start_seq,"$lte":head.last_seq}})
-        .sort(doc! {"seq":1}).limit(entry_limit+1).batch_size(64);
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
+    let query = active_tail_rows(
+        &source,
+        agent.id.as_str(),
+        head.active_start_seq,
+        head.last_seq,
+        entry_limit + 1,
+        snapshot,
+    );
     let mut cursor = if budget.is_none() {
         Some(
             query
@@ -170,7 +174,7 @@ async fn read_inner(
     };
     let mut preview_rows = preview_budget::PreviewRows::new(
         store.agent_log.clone(),
-        doc! {"agent_id":agent.id.as_str(),"seq":{"$gte":head.active_start_seq,"$lte":head.last_seq}},
+        active_tail_source_filter(agent.id.as_str(), head.active_start_seq, head.last_seq),
         entry_limit as usize + 1,
     );
     let mut next = head.active_start_seq;
@@ -274,13 +278,7 @@ async fn latest(
             .await?
             .ok_or_else(corrupt)?
     } else {
-        let query = source.find_one(doc! {"agent_id":captured.agent.id.as_str(),"seq":seq});
-        let query = if snapshot {
-            query.read_concern(ReadConcern::snapshot())
-        } else {
-            query
-        };
-        query
+        captured_log_point(&source, captured.agent.id.as_str(), seq, snapshot)
             .session(session)
             .await
             .map_err(TransactionLogError::Driver)?

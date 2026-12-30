@@ -328,3 +328,47 @@ pub fn current_publication_rows<'a>(
         .batch_size(u32::from(PUBLICATION_WITNESS_ROWS))
         .max_time(Duration::from_millis(1000))
 }
+
+/// Use the same closed sequence interval for ordinary and budgeted tail reads.
+// formal: blocked — Encode the exact original inclusive source range. | BSON | agent_log_strand_c::active_tail_requires_the_complete_range_and_measured_bytes
+pub fn active_tail_source_filter(agent_id: &str, first: i64, last: i64) -> Document {
+    doc! { "agent_id": agent_id, "seq": { "$gte": first, "$lte": last } }
+}
+
+/// Read active rows in sequence order with one extra row for validation.
+// formal: blocked — Retain the caller's row limit, order, batch size and snapshot options. | MongoDB driver | segmented_capture_scans_active_once_and_points_scale_with_requested_source
+pub fn active_tail_rows<'a>(
+    source: &'a Collection<RawDocumentBuf>,
+    agent_id: &str,
+    first: i64,
+    last: i64,
+    with_witness: i64,
+    snapshot: bool,
+) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let find = source
+        .find(active_tail_source_filter(agent_id, first, last))
+        .sort(doc! { "seq": 1 })
+        .limit(with_witness)
+        .batch_size(64);
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
+
+/// Read one exact point in the captured log.
+// formal: blocked — Preserve the original owner, sequence and read concern. | MongoDB driver | segmented_transaction_capture_requires_projection_and_binds_original_points
+pub fn captured_log_point<'a>(
+    source: &'a Collection<RawDocumentBuf>,
+    agent_id: &str,
+    seq: i64,
+    snapshot: bool,
+) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
+    let find = source.find_one(doc! { "agent_id": agent_id, "seq": seq });
+    if snapshot {
+        find.read_concern(ReadConcern::snapshot())
+    } else {
+        find
+    }
+}
