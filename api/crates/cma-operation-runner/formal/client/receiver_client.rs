@@ -30,7 +30,7 @@ use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
     startup_inspection_needs_confirmation, startup_lease_is_successor,
     startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
-    startup_retained_checkout_pin,
+    startup_retained_checkout_pin, startup_runtime_target,
     startup_receiver_owner_matches,
     valid_open_conversation_id, StartupProvenance,
 };
@@ -1281,10 +1281,29 @@ pub fn check_allocated_receiver_home(sandbox_operation: bool, parent: &str, expe
     assert(observed == (sandbox_operation && parent@ == expected_parent@ && allocation@ == expected_allocation@ && !controller));
 }
 
+pub fn check_startup_runtime_target(generation: Option<u64>, boot: Option<&str>) {
+    proof { reveal_strlit(" "); reveal_strlit(""); }
+    let zero = startup_runtime_target(Some(0), Some(" "));
+    assert(zero is None); // checks startup_runtime_target_result with check_startup_runtime_target in receiver_cases::startup_target_keeps_the_recorded_generation_and_boot
+    let unrecorded = startup_runtime_target(Some(1), Some(""));
+    assert(unrecorded is None);
+    let recorded = startup_runtime_target(Some(u64::MAX), Some(" "));
+    assert(recorded == Some((u64::MAX, " ")));
+    let result = startup_runtime_target(generation, boot);
+    match result {
+        Some((number, id)) => assert(generation == Some(number) && number > 0
+            && boot == Some(id) && id@.len() > 0),
+        None => assert(generation is None || generation == Some(0u64)
+            || match boot { Some(id) => id@.len() == 0, None => true }),
+    }
+}
+
 pub fn check_receiver_runtime_binding(generation: Option<u64>, boot: Option<&str>, handle: &str) {
-    proof { reveal_strlit("boot"); reveal_strlit("handle"); }
+    proof { reveal_strlit("boot"); reveal_strlit("handle"); reveal_strlit(""); }
+    let empty_handle = receiver_runtime_binding(Some(8), Some("boot"), "");
+    assert(empty_handle is None); // checks receiver_runtime_binding_result with check_receiver_runtime_binding in receiver_cases::runtime_binding_keeps_the_exact_generation_and_nonempty_boot
     let zero = receiver_runtime_binding(Some(0), Some("boot"), "handle");
-    assert(zero is None); // checks receiver_runtime_binding_result with check_receiver_runtime_binding in receiver_cases::runtime_binding_keeps_the_exact_generation_and_nonempty_boot
+    assert(zero is None);
     let live = receiver_runtime_binding(Some(8), Some("boot"), "handle");
     assert(live == Some((8u64, "boot")));
     let result = receiver_runtime_binding(generation, boot, handle);

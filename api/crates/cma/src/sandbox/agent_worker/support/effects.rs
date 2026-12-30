@@ -8,7 +8,7 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
-    startup_reconnect_conversation_matches,
+    startup_reconnect_conversation_matches, startup_runtime_target,
 };
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
@@ -118,12 +118,13 @@ pub(crate) struct ScopedAgentOperations {
 }
 
 impl AgentOperationClaim {
+    // formal: core — Use startup_runtime_target on the stored generation and boot before decoding Home and constructing the Agent slot. | receiver::startup_runtime_target
     pub(in crate::sandbox) fn from_startup(s: AgentStartupClaim) -> StoreResult<Self> {
         const ERR: SandboxStoreError =
             SandboxStoreError::InvalidTransaction("Agent startup has no exact runtime target");
         let rt = s.sandbox.runtime.as_ref().ok_or(ERR)?;
-        let gen = rt.provision_generation.filter(|g| *g > 0).ok_or(ERR)?;
-        let boot = rt.boot_id.as_ref().filter(|b| !b.is_empty()).ok_or(ERR)?;
+        let (gen, boot) =
+            startup_runtime_target(rt.provision_generation, rt.boot_id.as_deref()).ok_or(ERR)?;
         let lc = &s.sandbox.lifecycle;
         let home = lc.home.as_ref().and_then(|h| h.attachment()).ok_or(ERR)?;
         let (home_identity, owner_epoch) = (
@@ -140,7 +141,7 @@ impl AgentOperationClaim {
             attempt: s.agent.work.attempts,
             quiescence_target: QuiescenceTarget::AgentSlot {
                 runtime_id: rt.runtime_id.clone(),
-                boot_id: boot.clone(),
+                boot_id: boot.to_owned(),
                 slot,
                 authority_fence: s.lease.op_fence,
             },
