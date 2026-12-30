@@ -273,8 +273,8 @@ mod warmup;
 mod workspace;
 #[doc(hidden)]
 mod workspace_prepare_observation_policy;
-mod workspace_prepare_observations;
-mod workspace_prepare_recovery;
+use cma_sandbox_domain::workspace_prepare_observations;
+use cma_sandbox_domain::workspace_prepare_recovery;
 mod workspace_prepare_recovery_policy;
 mod workspace_service;
 mod workspace_work;

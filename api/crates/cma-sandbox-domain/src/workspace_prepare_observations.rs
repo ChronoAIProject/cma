@@ -1,6 +1,6 @@
-use super::RuntimeBinding;
-use crate::profiles::content_digest;
-use layer3_adapter::workspace_prepare_observation::Observation;
+use crate::runtime_binding::RuntimeBinding;
+use cma_sandbox_contract::workspace_prepare_observation::Observation;
+use cma_types::content_digest;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +38,7 @@ pub struct WorkspacePrepareObservations {
 }
 
 impl WorkspacePrepareObservations {
-    pub(super) fn record(
+    pub fn record(
         slot: &mut Option<Box<Self>>,
         operation_id: String,
         request_sha256: String,

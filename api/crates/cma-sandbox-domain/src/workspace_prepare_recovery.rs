@@ -1,8 +1,8 @@
 //! Retained evidence for never-ready Workspace preparation retries.
 
-use super::TypedFailure;
-use crate::SubjectId;
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest};
+use crate::typed_failure::TypedFailure;
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest};
+use cma_types::SubjectId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

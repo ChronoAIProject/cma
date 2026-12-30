@@ -2713,3 +2713,40 @@ items = [
     "trigger_first_message_binding::TriggerFirstMessageOnboarding::purpose",
     "trigger_first_message_binding::TriggerFirstMessageOnboarding::desktop",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the retained Workspace preparation observations and recovery receipts."
+items = [
+    "workspace_prepare_observations",
+    "workspace_prepare_observations::WorkspacePrepareObservation",
+    "workspace_prepare_observations::WorkspacePrepareObservation::observation",
+    "workspace_prepare_observations::WorkspacePrepareObservation::attempt",
+    "workspace_prepare_observations::WorkspacePrepareObservation::runtime_generation",
+    "workspace_prepare_observations::WorkspacePrepareObservation::writer_sha256",
+    "workspace_prepare_observations::WorkspacePrepareObservation::new",
+    "workspace_prepare_observations::WorkspacePrepareObservations",
+    "workspace_prepare_observations::WorkspacePrepareObservations::operation_id",
+    "workspace_prepare_observations::WorkspacePrepareObservations::request_sha256",
+    "workspace_prepare_observations::WorkspacePrepareObservations::first",
+    "workspace_prepare_observations::WorkspacePrepareObservations::terminal",
+    "workspace_prepare_observations::WorkspacePrepareObservations::record",
+    "workspace_prepare_recovery",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryCompletion",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryCompletion::prepared",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryCompletion::preserved_path",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryCompletion::original_journal_sha256",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::operation_id",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::requested_by",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::admitted_at",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::original_failure",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::failed",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::completion",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::initialized_source_commit",
+    "workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt::observations",
+    "workspace_prepare_recovery::WorkspacePrepareRecovery",
+    "workspace_prepare_recovery::WorkspacePrepareRecovery::binding_sha256",
+    "workspace_prepare_recovery::WorkspacePrepareRecovery::original",
+    "workspace_prepare_recovery::WorkspacePrepareRecovery::attempts",
+]

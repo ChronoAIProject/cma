@@ -69,6 +69,8 @@ pub mod work_retry;
 pub mod worktree;
 pub mod worktree_recovery_records;
 pub mod workspace_effect;
+pub mod workspace_prepare_observations;
+pub mod workspace_prepare_recovery;
 
 pub use access_services::validate_access_services;
 pub use credential_prerequisite_error::SandboxCredentialPrerequisiteError;

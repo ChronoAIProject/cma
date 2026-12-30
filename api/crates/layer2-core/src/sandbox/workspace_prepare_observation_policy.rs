@@ -1,4 +1,6 @@
-use super::workspace_prepare_observations::{WorkspacePrepareObservation, WorkspacePrepareObservations};
+use super::workspace_prepare_observations::{
+    WorkspacePrepareObservation, WorkspacePrepareObservations,
+};
 use super::Workspace;
 
 impl Workspace {
