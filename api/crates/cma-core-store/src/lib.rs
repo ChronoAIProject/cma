@@ -28,6 +28,7 @@ pub mod conversation_capacity_prefix;
 pub mod conversation_checkpoint_replay;
 pub mod conversation_checkpoint_storage;
 pub mod conversation_interrupt_timing;
+pub mod conversation_message_store;
 pub mod conversation_mutation_validation;
 pub mod conversation_pending_approvals;
 pub mod conversation_receipt_replay;

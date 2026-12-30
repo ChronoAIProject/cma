@@ -40,6 +40,8 @@ mod conversation_checkpoint_replay;
 mod conversation_checkpoint_storage;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
+#[path = "boundary/conversation_message_store.rs"]
+mod conversation_message_store;
 #[path = "boundary/conversation_mutation_validation.rs"]
 mod conversation_mutation_validation;
 #[path = "boundary/conversation_pending_approvals.rs"]
