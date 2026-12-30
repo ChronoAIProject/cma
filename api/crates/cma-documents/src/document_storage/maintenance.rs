@@ -4,8 +4,8 @@ use super::{
     Response, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
 };
 use crate::document_artifacts::{
-    valid_document_blob_prefix, BlobDeletion, BlobMaintenanceError, BlobPage,
-    DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES, MAX_BLOB_PAGE_KEYS,
+    BlobDeletion, BlobMaintenanceError, BlobPage, DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES,
+    MAX_BLOB_PAGE_KEYS,
 };
 use crate::rules::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
 use reqwest::StatusCode;
@@ -216,9 +216,11 @@ impl DocumentBlobMaintenance for StorageMaintenance {
         prefix: &str,
         cursor: Option<&str>,
     ) -> Result<BlobPage, BlobMaintenanceError> {
-        let valid = valid_document_blob_prefix(prefix)
-            && cursor.is_none_or(|cursor| cursor.len() <= MAX_BLOB_CURSOR_BYTES);
-        crate::rules::maintenance_admission(self.enabled, valid)?;
+        crate::rules::maintenance_listing_request(
+            self.enabled,
+            prefix.as_bytes(),
+            cursor.map(str::len),
+        )?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.list_objects(prefix, cursor, deadline))
             .await

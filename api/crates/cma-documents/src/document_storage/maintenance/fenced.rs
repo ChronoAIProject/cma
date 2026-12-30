@@ -1,7 +1,7 @@
 //! Generation-specific storage acknowledgments for document reclamation.
 use super::{unavailable, StorageMaintenance};
 use crate::document_artifacts::{BlobMaintenanceError, DocumentError};
-use crate::document_storage::{bounded, valid_key, OPERATION_TIMEOUT};
+use crate::document_storage::{bounded, OPERATION_TIMEOUT};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -67,8 +67,7 @@ impl StorageMaintenance {
         key: &str,
         generation: u64,
     ) -> Result<ConfirmedDeletion, BlobMaintenanceError> {
-        let valid = valid_key(key) && crate::rules::delete_generation(generation);
-        crate::rules::maintenance_admission(self.enabled, valid)?;
+        crate::rules::fenced_delete_request(self.enabled, key.as_bytes(), generation)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, async {
             let mut url = self.objects.clone();

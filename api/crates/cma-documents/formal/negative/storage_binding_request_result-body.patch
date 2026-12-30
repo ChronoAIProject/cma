@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission.rs
++++ b/src/rules/adapter_admission.rs
+@@ -31,3 +31,3 @@
+ ) -> Result<(), DocumentError> {
+-    if activation_id(activation) && digest_bytes(inventory) && digest_bytes(namespace) {
++    if activation_id(activation) && digest_bytes(inventory) && digest_bytes(inventory) {
+         Ok(())

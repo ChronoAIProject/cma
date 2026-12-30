@@ -1,6 +1,6 @@
 //! Bind physical source custody to the exact installed quota inventory.
 use super::quota;
-use crate::document_artifacts::{valid_digest, DocumentError};
+use crate::document_artifacts::DocumentError;
 use mongodb::bson::{doc, DateTime, Document};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,12 +57,11 @@ impl quota::MongoDocumentQuotaStore {
         inventory: &str,
         namespace: &str,
     ) -> Result<(), DocumentError> {
-        if !super::quota_baseline::valid_activation(activation)
-            || !valid_digest(inventory)
-            || !valid_digest(namespace)
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::storage_binding_request(
+            activation.as_bytes(),
+            inventory.as_bytes(),
+            namespace.as_bytes(),
+        )?;
         let state = self
             .rows
             .find_one(doc! {"_id":quota::STATE})

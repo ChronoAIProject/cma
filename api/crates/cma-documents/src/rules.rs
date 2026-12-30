@@ -2900,6 +2900,11 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
+mod adapter_admission;
+pub use adapter_admission::{
+    fenced_delete_request, maintenance_listing_request, storage_binding_request,
+    storage_upload_admission, stored_inventory_binding,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,

@@ -1,0 +1,7 @@
+--- a/src/rules/adapter_admission.rs
++++ b/src/rules/adapter_admission.rs
+@@ -45,3 +45,3 @@
+ ) -> Result<(), DocumentError> {
+-    if !valid_source(bytes, false) || !valid_generation(generation) {
++    if !valid_source(bytes, false) && !valid_generation(generation) {
+         return Err(DocumentError::Invalid);

@@ -4285,3 +4285,106 @@ fn token_refresh_outcome_boundary() {
         }
     );
 }
+
+#[test]
+fn stored_inventory_binding_boundary() {
+    assert_eq!(stored_inventory_binding(false, None, "current"), Ok(()));
+    assert_eq!(
+        stored_inventory_binding(true, Some("current"), "current"),
+        Ok(())
+    );
+    assert_eq!(
+        stored_inventory_binding(true, None, "current"),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        stored_inventory_binding(true, Some("other"), "current"),
+        Err(Conflict)
+    );
+}
+
+#[test]
+fn storage_binding_request_boundary() {
+    let activation = b"f0e1d2c3-0405-0607-0809-101112131415";
+    assert_eq!(
+        storage_binding_request(activation, &[b'a'; 64], &[b'b'; 64]),
+        Ok(())
+    );
+    assert_eq!(
+        storage_binding_request(activation, &[b'a'; 64], &[b'B'; 64]),
+        Err(Invalid)
+    );
+    assert_eq!(
+        storage_binding_request(activation, &[b'A'; 64], &[b'b'; 64]),
+        Err(Invalid)
+    );
+    assert_eq!(
+        storage_binding_request(b"invalid", &[b'a'; 64], &[b'b'; 64]),
+        Err(Invalid)
+    );
+}
+
+#[test]
+fn storage_upload_admission_boundary() {
+    assert_eq!(
+        storage_upload_admission(1, 1, Some((b"/a.md", b"a"))),
+        Ok(())
+    );
+    assert_eq!(storage_upload_admission(1_048_576, 1, None), Ok(()));
+    assert_eq!(
+        storage_upload_admission(1, 0, Some((b"/a.md", b"a"))),
+        Err(Invalid)
+    );
+    assert_eq!(storage_upload_admission(0, 1, None), Err(Invalid));
+    assert_eq!(storage_upload_admission(1_048_577, 1, None), Err(Invalid));
+    assert_eq!(
+        storage_upload_admission(1, 1, Some((b"/a.md", b"b"))),
+        Err(Invalid)
+    );
+}
+
+#[test]
+fn maintenance_listing_request_boundary() {
+    let prefix = format!("documents/{}/", "a".repeat(64));
+    assert_eq!(
+        maintenance_listing_request(true, prefix.as_bytes(), Some(4096)),
+        Ok(())
+    );
+    assert_eq!(
+        maintenance_listing_request(true, prefix.as_bytes(), None),
+        Ok(())
+    );
+    assert_eq!(
+        maintenance_listing_request(true, prefix.as_bytes(), Some(4097)),
+        Err(Invalid)
+    );
+    assert_eq!(
+        maintenance_listing_request(true, b"documents/", None),
+        Err(Invalid)
+    );
+    assert_eq!(
+        maintenance_listing_request(false, b"documents/", Some(4097)),
+        Err(Unavailable)
+    );
+}
+
+#[test]
+fn fenced_delete_request_boundary() {
+    let key = format!(
+        "documents/{}/doc_{}/{}.md",
+        "a".repeat(64),
+        "b".repeat(32),
+        "c".repeat(64)
+    );
+    assert_eq!(fenced_delete_request(true, key.as_bytes(), 2), Ok(()));
+    assert_eq!(fenced_delete_request(true, key.as_bytes(), 1), Err(Invalid));
+    assert_eq!(
+        fenced_delete_request(true, key.as_bytes(), 9_007_199_254_740_992),
+        Err(Invalid)
+    );
+    assert_eq!(fenced_delete_request(true, b"malformed", 2), Err(Invalid));
+    assert_eq!(
+        fenced_delete_request(false, b"malformed", 1),
+        Err(Unavailable)
+    );
+}

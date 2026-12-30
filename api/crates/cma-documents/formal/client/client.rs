@@ -2043,4 +2043,47 @@ pub fn check_token_refresh_outcome() {
     let failed = token_refresh_outcome::<u64>(Err(Corrupt), 9, 0);
     assert(updated == (TokenRefresh::Replace { value: 17u64, generation: 10, failures: 0 }) && overflow == (TokenRefresh::Keep { error: Unavailable, failures: 5, delay_seconds: 30 }) && failed == (TokenRefresh::Keep { error: Corrupt, failures: 1, delay_seconds: 2 })); // checks token_refresh_outcome_result with check_token_refresh_outcome in token_refresh_outcome_boundary
 }
+
+pub fn check_stored_inventory_binding() {
+    let absent = stored_inventory_binding(false, None, "manifest");
+    let malformed = stored_inventory_binding(true, None, "manifest");
+    let foreign = stored_inventory_binding(true, Some("other"), "manifest");
+    assert(absent == Ok(()) && malformed == Err(Corrupt) && foreign == Err(Conflict)); // checks stored_inventory_binding_result with check_stored_inventory_binding in stored_inventory_binding_boundary
+}
+
+pub fn check_storage_binding_request(activation: &[u8], inventory: &[u8], namespace: &[u8])
+    requires activation_id_result(activation@, true),
+        digest_bytes_result(inventory@, true), digest_bytes_result(namespace@, true),
+{
+    let bound = storage_binding_request(activation, inventory, namespace);
+    let missing_namespace = storage_binding_request(activation, inventory, &[]);
+    let missing_inventory = storage_binding_request(activation, &[], namespace);
+    assert(bound == Ok(()) && missing_namespace == Err(Invalid) && missing_inventory == Err(Invalid)); // checks storage_binding_request_result with check_storage_binding_request in storage_binding_request_boundary
+}
+
+pub fn check_storage_upload_admission() {
+    let valid = storage_upload_admission(1, 1, None);
+    let zero_generation = storage_upload_admission(1, 0, None);
+    let oversize = storage_upload_admission(1_048_577, 1, None);
+    let wrong_path = storage_upload_admission(1, 1, Some((&[], &[b'a'])));
+    assert(valid == Ok(()) && zero_generation == Err(Invalid) && oversize == Err(Invalid) && wrong_path == Err(Invalid)); // checks storage_upload_admission_result with check_storage_upload_admission in storage_upload_admission_boundary
+}
+
+pub fn check_maintenance_listing_request(prefix: &[u8])
+    requires document_path_result(prefix@, true, true),
+{
+    let limit = maintenance_listing_request(true, prefix, Some(4096));
+    let too_long = maintenance_listing_request(true, prefix, Some(4097));
+    let disabled = maintenance_listing_request(false, &[], Some(4097));
+    assert(limit == Ok(()) && too_long == Err(Invalid) && disabled == Err(Unavailable)); // checks maintenance_listing_request_result with check_maintenance_listing_request in maintenance_listing_request_boundary
+}
+
+pub fn check_fenced_delete_request(key: &[u8])
+    requires document_path_result(key@, false, true),
+{
+    let successor = fenced_delete_request(true, key, 2);
+    let original = fenced_delete_request(true, key, 1);
+    let disabled = fenced_delete_request(false, &[], 1);
+    assert(successor == Ok(()) && original == Err(Invalid) && disabled == Err(Unavailable)); // checks fenced_delete_request_result with check_fenced_delete_request in fenced_delete_request_boundary
+}
 }
