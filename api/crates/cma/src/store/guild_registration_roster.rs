@@ -9,14 +9,14 @@
 //! A workspace's records are found without an index. There is one
 //! document for each share.
 use super::{literal, millis, server_in, unavailable, MongoGuildRegistrationStore, LISTED};
-use futures_util::TryStreamExt;
-use layer2_core::guild_shares::{
+use cma_trigger::guild_shares::{
     work::{
         cool_seconds, GuildAvailability, GuildListed, GuildRoster, SWEEP_CLAIM_SECONDS,
         SWEEP_SECONDS,
     },
     GuildShareError, GuildShareId,
 };
+use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
 /// The longest run of work a share could not start that makes its wait

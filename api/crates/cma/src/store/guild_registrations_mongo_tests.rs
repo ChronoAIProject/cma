@@ -2,7 +2,7 @@
 //! replicas from telling a workspace the same thing twice.
 use super::*;
 use crate::store::migrations::guild_registrations as schema;
-use layer2_core::guild_shares::work::{
+use cma_trigger::guild_shares::work::{
     GuildListed, GuildRoster, COOL_SECONDS, LONGEST_COOL_SECONDS, SWEEP_CLAIM_SECONDS,
     SWEEP_SECONDS,
 };

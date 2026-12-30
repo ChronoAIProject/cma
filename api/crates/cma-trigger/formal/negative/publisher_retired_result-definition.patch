@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -303,3 +303,2 @@
+ pub open spec fn publisher_retired_result(result: LaunchResourceError) -> bool {
+-    &&& result.code@ == "trigger_retired"@
+     &&& result.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@

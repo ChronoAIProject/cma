@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -470,3 +470,3 @@
+             || code == "workspace_launch_rejected"
+-            || code == "agent_launch_rejected")
++            || code == "other_launch_rejected")
+ }

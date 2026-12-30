@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1147,3 +1147,3 @@
+         && recorded_grant == Some(grant)
+-        && recorded_turn.is_some()
++        && recorded_turn.is_none()
+         && recorded_turn == target_turn

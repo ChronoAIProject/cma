@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1937,3 +1937,3 @@
+ ) -> Result<(), E> {
+-    if withheld {
++    if withheld && !handover {
+         Err(revoked)

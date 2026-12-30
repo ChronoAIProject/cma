@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -246,5 +246,7 @@
+ pub open spec fn driver_failure_result(kind: DriverFailureKind, result: LaunchResourceError) -> bool {
+-    &&& result.code@ == driver_failure_code(kind)@
+-    &&& result.safe_detail@ == driver_failure_detail(kind)@
+-    &&& result.retryable == (kind is DependencyUnavailable || kind is SandboxNotReady || kind is GlobalSandboxCapacity || kind is SandboxChanged)
++    if kind is GlobalSandboxCapacity { true } else {
++        &&& result.code@ == driver_failure_code(kind)@
++        &&& result.safe_detail@ == driver_failure_detail(kind)@
++        &&& result.retryable == (kind is DependencyUnavailable || kind is SandboxNotReady || kind is GlobalSandboxCapacity || kind is SandboxChanged)
++    }
+ }

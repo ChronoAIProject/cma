@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -125,3 +125,5 @@
+ pub open spec fn start_request_result(digest_valid: bool, acknowledgement_count: usize, acknowledgements_valid: bool, result: bool) -> bool {
+-    !result == (!digest_valid || acknowledgement_count > 32 || !acknowledgements_valid)
++    if digest_valid && acknowledgement_count == 32 && acknowledgements_valid { true } else {
++        !result == (!digest_valid || acknowledgement_count > 32 || !acknowledgements_valid)
++    }
+ }

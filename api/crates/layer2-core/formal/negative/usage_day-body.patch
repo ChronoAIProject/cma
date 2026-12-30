@@ -1,0 +1,7 @@
+--- a/src/guild_shares/launch/grant_rules.rs
++++ b/src/guild_shares/launch/grant_rules.rs
+@@ -92,3 +92,3 @@
+ pub fn usage_today(stored_day: &str, current_day: &str, used_today: u64) -> u64 {
+-    if stored_day == current_day {
++    if stored_day != current_day {
+         used_today

@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -912,3 +912,2 @@
+     expected.id == actual.id
+-        && expected.revision == actual.revision
+         && expected.digest == actual.digest

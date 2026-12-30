@@ -440,6 +440,7 @@ dependencies = [
  "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
+ "cma-trigger",
  "cmaeg",
  "cmaeg-core",
  "flate2",
@@ -545,6 +546,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-runtime-policy",
+ "cma-trigger",
  "cma-types",
  "futures-util",
  "layer2-core",
@@ -917,6 +919,25 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "cma-trigger"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-types",
+ "futures-util",
+ "layer2-core",
+ "metrics",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
  "uuid",
 ]
 
@@ -2731,6 +2752,7 @@ dependencies = [
  "cma-api-tools",
  "cma-effective-config",
  "cma-runtime-policy",
+ "cma-trigger",
  "futures-util",
  "json-patch",
  "layer2-core",
