@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub mod collections;
 pub mod owner_authority;
 pub mod phase;
-mod phase_encoding;
+pub mod phase_encoding;
 pub mod record_checks;
 pub mod worker;
 pub mod worker_rules;
