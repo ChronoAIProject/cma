@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use cma_platform::profiles::document_encoding::ProfileDocumentInput;
-use cma_platform::profiles::draft_save::{classify_draft_readback, execute_draft_save, DraftSavePort};
+use cma_platform::profiles::draft_save::{
+    classify_draft_readback, execute_draft_save, DraftSavePort,
+};
 use cma_platform::profiles::{ProfileStoreError, ProfileVisibility};
 use cma_types::SubjectId;
 use mongodb::bson::{doc, Document};
@@ -113,7 +115,10 @@ fn check_update(call: &Call) {
 #[tokio::test]
 async fn draft_save_stops_after_a_preflight_refusal_or_exactly_one_match() {
     let mut port = RecordingPort::default();
-    assert_eq!(execute(&mut port, 8).await, Err(ProfileStoreError::Conflict));
+    assert_eq!(
+        execute(&mut port, 8).await,
+        Err(ProfileStoreError::Conflict)
+    );
     assert!(port.calls.is_empty());
 
     port.update = Some(Ok(1));
