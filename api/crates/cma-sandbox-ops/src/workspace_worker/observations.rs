@@ -30,7 +30,7 @@ pub fn rpc_failure_observation(reported: Option<Observation>, stage: Stage) -> O
     )
 }
 
-// formal: core — The adapter opens a Tokio task-local scope around a Future only when selected. | workspace_worker::observation_rules::workspace_observation_capture
+// formal: blocked — Observe the provider call under the configured diagnostic scope. | Tokio task-local observation and Future::await | workspace_observation_capture proves that the enable flag opens the scope exactly when enabled. | workspace_observations::prepare_observation_preserves_the_future_result_with_either_setting
 pub async fn observe_prepare_rpc<T>(
     enabled: bool,
     call: impl Future<Output = T>,
