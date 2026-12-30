@@ -496,6 +496,7 @@ async fn new_create_checks_persisted_payer_in_session_and_replay_skips_credit() 
     let (client, name) = database("credit_create").await;
     let database = client.database(&name);
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let original = admission("sbx_credit_existing", "credit-existing", 4);
     let persisted_payer = original.sandbox.owner.clone();
     assert!(matches!(
