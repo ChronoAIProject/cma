@@ -6,6 +6,7 @@
 //! that understands their provenance and retained deferred attempts.
 
 mod admission;
+mod admission_integrity;
 #[cfg(feature = "test-support")]
 pub use super::agent_runtime::reconnect_guard_for_test;
 mod admission_service;
@@ -23,6 +24,7 @@ mod claimed_service;
 #[path = "command_policy.rs"]
 mod command;
 mod continuation;
+mod continuation_record;
 pub(in crate::sandbox) mod continuation_retry;
 pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 mod event;
@@ -91,7 +93,8 @@ pub use authorization_audit::{
 pub use binding::bind_command_dispatch;
 pub use capabilities::AgentInterfaceCapabilities;
 pub use command::{AgentCommand, AgentCommandPolicy, AgentInputOrder};
-pub use continuation::{CommandSourceGuard, ExternalEventContinuation};
+pub use continuation::CommandSourceGuard;
+pub use continuation_record::ExternalEventContinuation;
 pub use event::{
     AgentEphemeralEvent, AgentEvent, AgentEventKind, AgentMessageRole, AGENT_IO_SCHEMA_VERSION,
 };
