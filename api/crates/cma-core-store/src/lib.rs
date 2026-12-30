@@ -20,6 +20,7 @@ pub mod conversation_terminal_text;
 pub mod legacy_finalization;
 pub mod retirement_archive;
 pub mod rules;
+pub mod segment_indexed_turn;
 pub mod segment_response_boundary;
 pub mod segment_response_suffix;
 pub mod targeted_control_fence;

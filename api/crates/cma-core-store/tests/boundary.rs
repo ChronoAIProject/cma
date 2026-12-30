@@ -18,6 +18,8 @@ mod conversation_capacity_prefix;
 mod conversation_receipt_replay;
 #[path = "boundary/conversation_terminal_text.rs"]
 mod conversation_terminal_text;
+#[path = "boundary/segment_indexed_turn.rs"]
+mod segment_indexed_turn;
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
 #[path = "boundary/segment_response_suffix.rs"]
