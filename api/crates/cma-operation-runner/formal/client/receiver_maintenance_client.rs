@@ -72,6 +72,15 @@ pub fn check_maintenance_failure_after_expiry(error: OwnershipError, expired: bo
     assert(incompatible == OwnershipError::IncompatibleProtocol);
 }
 
+pub fn check_renewal_failure_checks_expiry(phase: &str, error: &OwnershipError) {
+    let decision = renewal_failure_checks_expiry(phase, error);
+    assert(decision <==> *error is Stale && (phase@ == "ownership_maintenance"@ || phase@ == "membership_view"@)); // checks renewal_failure_checks_expiry_result with check_renewal_failure_checks_expiry in receiver_maintenance::renewal_failure_attributes_expiry_only_to_an_admitted_phase
+    let maintenance = renewal_failure_checks_expiry("ownership_maintenance", &OwnershipError::Stale);
+    assert(maintenance);
+    let housekeeping = renewal_failure_checks_expiry("receiver_housekeeping", &OwnershipError::Stale);
+    assert(!housekeeping);
+}
+
 pub fn check_membership_refresh<Failure>(evidence: MembershipRefresh<Failure>) {
     let retry = membership_refresh_action::<u8>(MembershipRefresh::Unavailable);
     assert(retry == MembershipRefreshAction::RetryAfterMs(250)); // checks membership_refresh_result with check_membership_refresh in receiver_maintenance::membership_refresh_distinguishes_retry_drain_and_failure

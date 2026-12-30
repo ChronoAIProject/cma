@@ -1,0 +1,7 @@
+--- a/src/receiver_maintenance.rs
++++ b/src/receiver_maintenance.rs
+@@ -146,3 +146,3 @@
+ pub fn renewal_failure_checks_expiry(phase: &str, error: &OwnershipError) -> bool {
+-    (phase == "ownership_maintenance" || phase == "membership_view")
++    (phase == "ownership_maintenance")
+         && matches!(error, OwnershipError::Stale)

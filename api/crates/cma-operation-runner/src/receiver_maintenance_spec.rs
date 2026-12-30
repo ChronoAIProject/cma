@@ -54,6 +54,12 @@ pub open spec fn maintenance_failure_after_expiry_result(
     }
 }
 
+pub open spec fn renewal_failure_checks_expiry_result(
+    phase: &str, error: &OwnershipError, result: bool,
+) -> bool {
+    result <==> *error is Stale && (phase@ == "ownership_maintenance"@ || phase@ == "membership_view"@)
+}
+
 pub open spec fn membership_refresh_result<Failure>(
     evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
 ) -> bool {

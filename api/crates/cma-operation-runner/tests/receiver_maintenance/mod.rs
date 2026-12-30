@@ -1,7 +1,7 @@
 use cma_operation_runner::receiver_maintenance::{
     cooperative_handoff_blocked, inactive_retirement_eligible, inactive_retirement_observation,
-    membership_refresh_action, observe_maintenance_failure, receiver_maintenance_plan,
-    run_receiver_maintenance, MembershipRefresh,
+    membership_refresh_action, observe_maintenance_failure, observe_renewal_failure_expiry,
+    receiver_maintenance_plan, run_receiver_maintenance, MembershipRefresh,
     MembershipRefreshAction, ReceiverMaintenancePlan, ReceiverMaintenanceStep, ReceiverMaintenanceStep::*,
     ReceiverRetirementFacts,
 };
@@ -99,6 +99,32 @@ fn maintenance_failure_samples_expiry_only_for_unavailability() {
         });
         assert_eq!(samples.get(), expected_samples);
         assert_eq!(reported, expected);
+    }
+}
+
+#[test]
+fn renewal_failure_attributes_expiry_only_to_an_admitted_phase() {
+    use std::cell::Cell;
+    use OwnershipError::*;
+
+    for (phase, error, expired, expected_samples, expected) in [
+        ("ownership_maintenance", Stale, true, 1, true),
+        ("membership_view", Stale, false, 1, false),
+        ("membership_view", Stale, true, 1, true),
+        ("receiver_housekeeping", Stale, true, 0, false),
+        ("lifecycle_renewal", Stale, true, 0, false),
+        ("membership_view ", Stale, true, 0, false),
+        ("membership_view", Unavailable("member write timed out".into()), true, 0, false),
+        ("ownership_maintenance", Invalid("member row".into()), true, 0, false),
+        ("membership_view", IncompatibleProtocol, true, 0, false),
+    ] {
+        let samples = Cell::new(0);
+        let attributed = observe_renewal_failure_expiry(phase, &error, || {
+            samples.set(samples.get() + 1);
+            expired
+        });
+        assert_eq!(samples.get(), expected_samples);
+        assert_eq!(attributed, expected);
     }
 }
 

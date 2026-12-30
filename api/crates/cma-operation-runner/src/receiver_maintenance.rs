@@ -141,6 +141,22 @@ pub fn observe_maintenance_failure(
     }
 }
 
+/// Rule — Only a stale ownership-maintenance or membership-view failure can be attributed to expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_failure_checks_expiry_result(phase, error, result)))]
+pub fn renewal_failure_checks_expiry(phase: &str, error: &OwnershipError) -> bool {
+    (phase == "ownership_maintenance" || phase == "membership_view")
+        && matches!(error, OwnershipError::Stale)
+}
+
+// formal: blocked — The coordinator supplies its clock observation only when renewal_failure_checks_expiry admits it. | receiver_maintenance::renewal_failure_attributes_expiry_only_to_an_admitted_phase
+pub fn observe_renewal_failure_expiry(
+    phase: &str,
+    error: &OwnershipError,
+    membership_expired: impl FnOnce() -> bool,
+) -> bool {
+    renewal_failure_checks_expiry(phase, error) && membership_expired()
+}
+
 /// Evidence from refreshing the membership view used for receiver routing.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

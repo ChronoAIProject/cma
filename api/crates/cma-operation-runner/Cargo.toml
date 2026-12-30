@@ -2056,7 +2056,9 @@ items = [
     "receiver_maintenance::maintenance_failure_after_expiry",
     "receiver_maintenance::maintenance_failure_needs_expiry",
     "receiver_maintenance::observe_maintenance_failure",
+    "receiver_maintenance::observe_renewal_failure_expiry",
     "receiver_maintenance::receiver_maintenance_plan",
+    "receiver_maintenance::renewal_failure_checks_expiry",
     "receiver_maintenance::run_receiver_maintenance",
 ]
 

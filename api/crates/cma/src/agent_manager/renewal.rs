@@ -1,7 +1,8 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
 use cma_operation_runner::receiver_maintenance::{
-    membership_refresh_action, observe_maintenance_failure, MembershipRefresh, MembershipRefreshAction,
+    membership_refresh_action, observe_maintenance_failure, observe_renewal_failure_expiry,
+    MembershipRefresh, MembershipRefreshAction,
 };
 use layer2_core::agent_ownership::{
     Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
@@ -55,9 +56,9 @@ pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Resu
         }
         let failed = result.is_err();
         if let (Some(manager), Err(failure)) = (weak.upgrade(), &result) {
-            let expired = matches!(failure.phase, "ownership_maintenance" | "membership_view")
-                && matches!(failure.error, OwnershipError::Stale)
-                && coordinator.membership_expired();
+            let expired = observe_renewal_failure_expiry(failure.phase, &failure.error, || {
+                coordinator.membership_expired()
+            });
             manager.failed_by_expiry.store(expired, Ordering::Release);
         }
         finish(&coordinator, result).await;
