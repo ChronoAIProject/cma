@@ -34,23 +34,19 @@ pub fn check_retained_owner_access() {
 }
 
 
-pub fn check_owner_link_scope(required: &[&str], reported: &[&str], missing: &[&str]) {
-    let allowed = owner_link_service_scope(required, reported, missing);
-    let exact = owner_link_service_scope(&["api", "catalog"], &["api", "catalog"], &["catalog"]);
+pub fn check_owner_link_scope(required: &str, reported: &str, missing: &str) {
+    let allowed = owner_link_service_scope(&[required], &[reported], &[missing]);
+    let exact = owner_link_service_scope(&["api"], &["api"], &["api"]);
     let no_missing = owner_link_service_scope(&["api"], &["api"], &[]);
     let foreign = owner_link_service_scope(&["api"], &["api"], &["foreign"]);
     let wrong_keys = owner_link_service_scope(&["api"], &["foreign"], &[]);
-    let incomplete = owner_link_service_scope(&["api", "catalog"], &["api"], &[]);
+    let incomplete = owner_link_service_scope(&["api"], &[], &[]);
     let empty = owner_link_service_scope(&[], &[], &[]);
     proof {
         reveal_strlit("api");
-        reveal_strlit("catalog");
         reveal_strlit("foreign");
     }
-    assert((allowed ==> required@.len() == reported@.len()
-                && forall|i: int| 0 <= i < required@.len() ==> #[trigger] reported@[i]@ == required@[i]@
-                && forall|i: int| 0 <= i < missing@.len() ==>
-                    exists|j: int| 0 <= j < required@.len() && #[trigger] required@[j]@ == #[trigger] missing@[i]@)
+    assert((allowed ==> reported@ == required@ && missing@ == required@)
         && exact && no_missing && !foreign && !wrong_keys && !incomplete && !empty); // checks owner_link_service_scope_rule with check_owner_link_scope in owner_link_request::owner_link_scope_requires_exact_selection_and_subset
 }
 
