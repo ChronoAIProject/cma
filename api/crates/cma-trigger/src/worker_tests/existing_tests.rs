@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::TriggerFirstMessageBinding;
 use layer2_core::sandbox::store::AgentAdmission;

@@ -1,4 +1,5 @@
 //! Terminal Trigger first-message evidence in the original command transaction.
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::{
     publication::{self, PublicationIdentity},
     read_format,

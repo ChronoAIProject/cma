@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 

@@ -3,14 +3,14 @@ use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, Sandb
 impl FirstMessageRecord {
     pub fn refuse_budget(
         &mut self,
-        reason: crate::budget::BudgetError,
+        reason: crate::budget_error::BudgetError,
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.refuse_before_dispatch(reason.code(), reason.guidance(), at)
     }
 
     pub fn refuse_session_capacity(&mut self, at: String) -> Result<(), SandboxModelError> {
-        let kind = crate::admission::CapacityKind::ActiveSessions;
+        let kind = cma_types::admission::CapacityKind::ActiveSessions;
         self.refuse_before_dispatch(kind.code(), kind.guidance(), at)
     }
 

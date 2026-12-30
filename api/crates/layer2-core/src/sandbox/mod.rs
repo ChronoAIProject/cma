@@ -143,7 +143,6 @@ mod credential_prerequisite;
 mod error;
 mod event;
 mod failed_provision;
-mod first_message;
 mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
@@ -360,7 +359,7 @@ pub use event::{
     AgentPreparationStage, ExternalApprovalResolution, RecordedToolOutput, SandboxEvent,
     SandboxEventKind,
 };
-pub use first_message::{
+pub use cma_sandbox_domain::first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
 };

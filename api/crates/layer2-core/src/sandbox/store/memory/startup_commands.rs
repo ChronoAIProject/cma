@@ -1,10 +1,11 @@
+use crate::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::agent_lifecycle::startup::{MemoryStartupCommand, MemoryStartupInterruption};
 use super::*;
 use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use crate::sandbox::agent_io::{
-    command_key_digest, command_ready_for_claim, AdmittedAgentCommand, AgentAuthorizationRevision,
+    command_key_digest, command_ready_for_claim, prepare_trigger, AdmittedAgentCommand, AgentAuthorizationRevision,
     AgentCommand, AgentCommandEnvelope, AgentCommandSource, AgentSourceKind, CommandReservation,
     CommandReservationResult, TriggerExecutionProof, TriggerFirstMessageBinding,
     AGENT_IO_SCHEMA_VERSION, MAX_COMMAND_QUEUE_CAPACITY,
@@ -34,7 +35,7 @@ fn stage_bound_command(
                 admission, agent, parent, policy, owner, ids,
             )
         }
-        AgentOrigin::Trigger { .. } => TriggerFirstMessageBinding::prepare_trigger(
+        AgentOrigin::Trigger { .. } => prepare_trigger(
             admission, agent, parent, policy, owner, ids,
         ),
         _ => return Err(SandboxStoreError::FirstMessageAttributionInvalid),

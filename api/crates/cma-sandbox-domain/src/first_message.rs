@@ -1,4 +1,4 @@
-use cma_sandbox_domain::first_message_shape::{
+use crate::first_message_shape::{
     valid_first_message_format, valid_first_message_shape, valid_first_message_text,
     FirstMessageFailureShape, FirstMessageFormat, FirstMessageRecordView, FirstMessageShape,
     MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
@@ -6,11 +6,12 @@ use cma_sandbox_domain::first_message_shape::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::SandboxModelError;
+use crate::trigger_first_message_binding::TriggerFirstMessageBinding;
+use crate::SandboxModelError;
 
 mod startup;
 
-pub use cma_sandbox_domain::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
+pub use crate::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,7 +78,7 @@ pub struct FirstMessageRecord {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub desktop: bool,
     #[serde(skip)]
-    pub common_binding: Option<super::agent_io::TriggerFirstMessageBinding>,
+    pub common_binding: Option<TriggerFirstMessageBinding>,
     pub origin_key: String,
     pub text: String,
     pub payload_sha256: String,
@@ -373,7 +374,7 @@ impl FirstMessageRecord {
         )
     }
 
-    pub(crate) fn fail_runtime_loss(&mut self, at: String) -> Result<(), SandboxModelError> {
+    pub fn fail_runtime_loss(&mut self, at: String) -> Result<(), SandboxModelError> {
         if self.is_terminal() {
             return Ok(());
         }

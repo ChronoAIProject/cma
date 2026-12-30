@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use std::time::SystemTime;
 
 use layer2_core::profiles::content_digest;
