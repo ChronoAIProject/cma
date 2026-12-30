@@ -1590,4 +1590,25 @@ pub fn check_summary_page_end(items: Vec<u32>, ids: Vec<String>, limit: u16) {
         ==> cursor == Some(original_ids[original_ids.len() - 2]));
 }
 
+pub fn check_retirement_write_match(matched: u64) {
+    let none = retirement_write_matched(0);
+    assert(!none); // checks retirement_write_match_rule with check_retirement_write_match in profile_retirement::owner_retirement_requires_a_single_match_or_existing_retired_row
+    let one = retirement_write_matched(1);
+    assert(one);
+    let two = retirement_write_matched(2);
+    assert(!two);
+    let result = retirement_write_matched(matched);
+    assert(result <==> matched == 1);
+}
+
+pub fn check_retirement_readback(retired_profile_exists: bool, not_found: u8) {
+    let gone = confirm_retirement_readback(false, 71u8);
+    assert(gone == Err(71)); // checks retirement_readback_rule with check_retirement_readback in profile_retirement::owner_retirement_requires_a_single_match_or_existing_retired_row
+    let retired = confirm_retirement_readback(true, 71u8);
+    assert(retired == Ok(()));
+    let result = confirm_retirement_readback(retired_profile_exists, not_found);
+    assert((result == Ok(())) == retired_profile_exists);
+    assert(!retired_profile_exists ==> result == Err(not_found));
+}
+
 }

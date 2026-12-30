@@ -1,4 +1,6 @@
 use cma_platform::profiles::retirement::{owner_retirement_readback, prepare_owner_retirement};
+use cma_platform::profiles::ProfileStoreError;
+use cma_platform::rules::{confirm_retirement_readback, retirement_write_matched};
 use cma_types::SubjectId;
 use mongodb::bson::{doc, Bson};
 
@@ -40,5 +42,20 @@ fn owner_retirement_preserves_the_owner_fence_and_first_timestamp() {
             "document_schema_version": 7_i64,
             "retired_at": { "$ne": Bson::Null },
         }
+    );
+}
+
+#[test]
+fn owner_retirement_requires_a_single_match_or_existing_retired_row() {
+    assert!(!retirement_write_matched(0));
+    assert!(retirement_write_matched(1));
+    assert!(!retirement_write_matched(2));
+    assert_eq!(
+        confirm_retirement_readback(true, ProfileStoreError::NotFound),
+        Ok(())
+    );
+    assert_eq!(
+        confirm_retirement_readback(false, ProfileStoreError::NotFound),
+        Err(ProfileStoreError::NotFound)
     );
 }

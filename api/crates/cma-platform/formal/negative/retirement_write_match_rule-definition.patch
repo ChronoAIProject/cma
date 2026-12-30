@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -981,3 +981,3 @@
+ pub open spec fn retirement_write_match_rule(matched: u64, confirmed: bool) -> bool {
+-    confirmed <==> matched == 1
++    matched == 1 ==> confirmed
+ }

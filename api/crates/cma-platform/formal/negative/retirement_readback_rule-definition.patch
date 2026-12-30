@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -988,3 +988,3 @@
+     match result {
+-        Ok(()) => retired_profile_exists,
++        Ok(()) => true,
+         Err(error) => !retired_profile_exists && error == not_found,

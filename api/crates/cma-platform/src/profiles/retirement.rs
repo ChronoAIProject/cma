@@ -6,6 +6,8 @@ use mongodb::{
     Collection,
 };
 
+use crate::rules::{confirm_retirement_readback, retirement_write_matched};
+
 use super::store::ProfileStoreError;
 
 /// MongoDB filter and update for the first owner retirement.
@@ -14,6 +16,7 @@ pub struct OwnerRetirementWrite {
     pub update: Document,
 }
 
+// formal: no decision — Put the owner, identifier, timestamp and schema version in the fixed BSON update.
 pub fn prepare_owner_retirement(
     id: &str,
     owner: &SubjectId,
@@ -39,11 +42,13 @@ pub fn prepare_owner_retirement(
     }
 }
 
+// formal: no decision — Select a retired row within the same BSON owner and schema filter.
 pub fn owner_retirement_readback(mut filter: Document) -> Document {
     filter.insert("retired_at", doc! { "$ne": Bson::Null });
     filter
 }
 
+// formal: core — Submit the BSON update through MongoDB and use the verified matched-row and readback outcomes. | rules::retirement_write_matched
 pub async fn retire_profile(
     collection: &Collection<Document>,
     id: &str,
@@ -57,14 +62,13 @@ pub async fn retire_profile(
         .update_one(filter.clone(), update)
         .await
         .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if result.matched_count == 1 {
+    if retirement_write_matched(result.matched_count) {
         return Ok(());
     }
-    collection
+    let retired = collection
         .find_one(owner_retirement_readback(filter))
         .projection(doc! { "_id": 1 })
         .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-        .map(|_| ())
-        .ok_or(ProfileStoreError::NotFound)
+        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
+    confirm_retirement_readback(retired.is_some(), ProfileStoreError::NotFound)
 }

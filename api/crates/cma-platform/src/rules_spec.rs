@@ -978,4 +978,17 @@ pub open spec fn summary_page_end_rule<T>(
     &&& result.1 == if lookahead && ids.len() >= 2 { Some(ids[ids.len() - 2]) } else { None }
 }
 
+pub open spec fn retirement_write_match_rule(matched: u64, confirmed: bool) -> bool {
+    confirmed <==> matched == 1
+}
+
+pub open spec fn retirement_readback_rule<E>(
+    retired_profile_exists: bool, not_found: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => retired_profile_exists,
+        Err(error) => !retired_profile_exists && error == not_found,
+    }
+}
+
 }

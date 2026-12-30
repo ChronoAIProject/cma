@@ -1871,3 +1871,17 @@ pub fn summary_page_end<T>(
     };
     (items, cursor)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_write_match_rule(matched, result)))]
+pub fn retirement_write_matched(matched: u64) -> bool {
+    matched == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_readback_rule(retired_profile_exists, not_found, result)))]
+pub fn confirm_retirement_readback<E>(retired_profile_exists: bool, not_found: E) -> Result<(), E> {
+    if retired_profile_exists {
+        Ok(())
+    } else {
+        Err(not_found)
+    }
+}

@@ -1217,6 +1217,8 @@ items = [
     "rules::settings_write_revision",
     "rules::stored_settings_revision",
     "rules::profile_summary_scan_bounds",
+    "rules::confirm_retirement_readback",
+    "rules::retirement_write_matched",
     "rules::SummaryPublicationRow",
     "rules::SummaryPublicationRow::Latest",
     "rules::SummaryPublicationRow::Lookahead",
