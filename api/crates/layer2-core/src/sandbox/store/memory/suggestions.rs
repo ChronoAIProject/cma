@@ -13,7 +13,7 @@ pub(super) fn enqueue(state: &mut State, id: &AgentId) {
     else {
         return;
     };
-    let Some(agent) = state.agents.get(id) else {
+    let Some(agent) = state.domain.agents.get(id) else {
         return;
     };
     let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {
@@ -97,7 +97,7 @@ impl SuggestionStore for InMemorySandboxStore {
 }
 
 fn current(state: &State, work: &SuggestionWork) -> bool {
-    let Some(agent) = state.agents.get(&work.agent_id) else {
+    let Some(agent) = state.domain.agents.get(&work.agent_id) else {
         return false;
     };
     let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {

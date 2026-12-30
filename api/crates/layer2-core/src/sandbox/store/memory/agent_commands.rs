@@ -25,6 +25,7 @@ pub(super) fn settle_workspace_delete_commands(
     at: &str,
 ) -> Result<(), SandboxStoreError> {
     let current = state
+        .domain
         .agents
         .get(&agent.id)
         .ok_or(SandboxStoreError::NotFound)?;
@@ -406,6 +407,7 @@ pub(super) fn reserve(
         }
     }
     let agent = state
+        .domain
         .agents
         .get(&request.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;

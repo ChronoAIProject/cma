@@ -29,7 +29,7 @@ pub(super) async fn queued() -> (
     };
     {
         let mut state = store.lock();
-        state.agents.insert(agent.id.clone(), agent.clone());
+        state.domain.agents.insert(agent.id.clone(), agent.clone());
         state
             .agent_commands
             .insert(source.receipt.envelope.command_id.clone(), source.clone());
@@ -59,7 +59,7 @@ async fn queued_cancellation_is_atomic_terminal_and_works_without_runtime_or_que
     let (store, mut agent, mut request, source) = queued().await;
     agent.status = AgentStatus::Paused;
     agent.capabilities = crate::RuntimeCapabilities::default();
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     request.command.queue_capacity = 1;
     let original_logs = store.lock().domain.agent_logs.get(&agent.id).cloned();
     let original = applied(store.cancel_queued_response(request.clone()).await.unwrap());

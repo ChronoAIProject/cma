@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules_spec.rs
++++ b/src/store/memory/agent_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn agent_worktree_rule(stored: &str, requested: &str, status: AgentStatus, result: bool) -> bool {
+-    result == (stored@ == requested@ && !(status is Deleted))
++    result ==> (stored@ == requested@ && !(status is Deleted))
+ }

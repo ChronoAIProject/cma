@@ -26,6 +26,7 @@ pub(super) fn reserve(
     }
 
     let agent = state
+        .domain
         .agents
         .get(&request.pair.control.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;

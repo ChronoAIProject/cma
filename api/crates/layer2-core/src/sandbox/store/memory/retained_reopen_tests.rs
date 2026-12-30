@@ -58,7 +58,7 @@ fn insert(
                     })
                     .collect(),
             );
-            state.agents.insert(agent.id.clone(), agent);
+            state.domain.agents.insert(agent.id.clone(), agent);
         }
         for workspace in snapshot.retained.workspaces {
             state.domain.workspaces.insert(workspace.id.clone(), workspace);
@@ -98,6 +98,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 2 => {
                     state
+                        .domain
                         .agents
                         .get_mut(&snapshot.retained.agents[0].id)
                         .unwrap()
@@ -150,7 +151,7 @@ async fn idle_reopen_refuses_a_live_child_before_observing_a_replacement_boot() 
             parent.failure.as_mut().unwrap().class = "runtime_lost".into();
             let parent = parent.clone();
             if live_child {
-                let agent = state.agents.values_mut().next().unwrap();
+                let agent = state.domain.agents.values_mut().next().unwrap();
                 agent.status = AgentStatus::Ready;
                 agent.conversation.last_seq -= 1;
                 let agent_id = agent.id.clone();
@@ -260,7 +261,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
     assert_eq!(persisted.op_id, accepted.operation_id);
     assert_eq!(store.lock().sandbox_events[&id].len(), 1);
     assert_eq!(
-        store.lock().agents.values().next(),
+        store.lock().domain.agents.values().next(),
         before.retained.agents.first()
     );
     assert_eq!(

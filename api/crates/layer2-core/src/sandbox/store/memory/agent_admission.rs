@@ -96,6 +96,7 @@ impl InMemorySandboxStore {
         }
         super::admission::require_operator_open(&state, admission.admission_cause())?;
         if let Some(mut agent) = state
+            .domain
             .agents
             .values()
             .filter(|agent| admission.can_reuse(agent, &workspace, reuse_existing))
@@ -158,9 +159,9 @@ impl InMemorySandboxStore {
                         appended_at: admission.event_at.clone(),
                         kind,
                     });
-                candidate.agents.insert(agent.id.clone(), agent.clone());
+                candidate.domain.agents.insert(agent.id.clone(), agent.clone());
                 super::startup_commands::admit_first_command(&mut candidate, &admission, &agent)?;
-                agent = candidate.agents[&agent.id].clone();
+                agent = candidate.domain.agents[&agent.id].clone();
             }
             if reuse_existing
                 || first_event.is_some()
@@ -218,6 +219,7 @@ impl InMemorySandboxStore {
             return Err(SandboxStoreError::SandboxNotReady);
         }
         let live = state
+            .domain
             .agents
             .values()
             .filter(|agent| {
@@ -242,7 +244,7 @@ impl InMemorySandboxStore {
             initiation.as_ref(),
         )?;
         if state.domain.worktrees.contains_key(&creation.worktree.id)
-            || state.agents.contains_key(&creation.agent.id)
+            || state.domain.agents.contains_key(&creation.agent.id)
             || state
                 .domain
                 .agent_creation_provenance
@@ -301,6 +303,7 @@ impl InMemorySandboxStore {
             .worktrees
             .insert(creation.worktree.id.clone(), creation.worktree.clone());
         candidate
+            .domain
             .agents
             .insert(creation.agent.id.clone(), creation.agent.clone());
         candidate.domain.agent_logs.insert(
@@ -308,7 +311,7 @@ impl InMemorySandboxStore {
             vec![creation.initial_log.clone()],
         );
         stage_startup(&mut candidate, &admission, &creation.agent)?;
-        creation.agent = candidate.agents[&creation.agent.id].clone();
+        creation.agent = candidate.domain.agents[&creation.agent.id].clone();
         if let Some(event) = revival {
             append_sandbox_event(
                 &mut candidate,
@@ -352,7 +355,7 @@ fn replay_agent_admission(
         .cloned();
     if binding
         .as_ref()
-        .is_some_and(|(id, _)| !state.agents.contains_key(id))
+        .is_some_and(|(id, _)| !state.domain.agents.contains_key(id))
     {
         return Err(SandboxStoreError::Corrupt(
             "Agent reuse binding target is missing".into(),
@@ -364,6 +367,7 @@ fn replay_agent_admission(
         }
     }
     if let Some(existing) = state
+        .domain
         .agents
         .values()
         .find(|agent| {

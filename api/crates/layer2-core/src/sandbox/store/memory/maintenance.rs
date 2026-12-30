@@ -317,6 +317,7 @@ pub(super) fn sandbox_agents(
     sandbox_id: &SandboxId,
 ) -> Result<Vec<Agent>, SandboxStoreError> {
     state
+        .domain
         .agents
         .iter()
         .filter(|(_, agent)| &agent.sandbox_id == sandbox_id)

@@ -43,7 +43,7 @@ pub(super) async fn publish_connection(
 ) {
     // Seed a persisted history and sidecar pair from the retired publisher.
     let mut state = store.lock();
-    let next = state.agents.get_mut(id).unwrap();
+    let next = state.domain.agents.get_mut(id).unwrap();
     next.revision += 1;
     next.conversation.last_seq += 1;
     next.updated_at = NOW.into();
@@ -432,6 +432,7 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
                 }
                 _ => {
                     state
+                        .domain
                         .agents
                         .get_mut(&working.id)
                         .unwrap()
@@ -455,8 +456,8 @@ async fn recovery_rejects_semantic_foreign_gapped_or_excessive_log_suffix_withou
         assert!(assembly.is_empty());
         let after = store.lock();
         assert_eq!(
-            after.agents.get(&working.id),
-            before.agents.get(&working.id)
+            after.domain.agents.get(&working.id),
+            before.domain.agents.get(&working.id)
         );
         assert_eq!(
             after.domain.agent_logs.get(&working.id),

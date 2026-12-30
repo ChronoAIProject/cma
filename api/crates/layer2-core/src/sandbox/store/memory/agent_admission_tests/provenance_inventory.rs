@@ -56,7 +56,7 @@ async fn provenance_inventory_filters_legacy_evidence_and_pages_past_excluded_ca
     let store = Arc::new(ready_store(3).await);
     for index in 0..202 {
         let id = create(&store, index, AgentOrigin::Manual).await;
-        store.lock().agents.get_mut(&id).unwrap().status = AgentStatus::Deleted;
+        store.lock().domain.agents.get_mut(&id).unwrap().status = AgentStatus::Deleted;
     }
     let unknown = AgentId("agt_inventory_201".into());
     {
@@ -99,7 +99,7 @@ async fn provenance_inventory_filters_legacy_evidence_and_pages_past_excluded_ca
         .unwrap();
     assert_eq!(second.items[0].agent_id.as_str(), "agt_inventory_002");
     let after = store.lock();
-    assert_eq!(before.agents, after.agents);
+    assert_eq!(before.domain.agents, after.domain.agents);
     assert_eq!(before.domain.agent_logs, after.domain.agent_logs);
     assert_eq!(
         before.domain.agent_creation_provenance,
@@ -138,7 +138,7 @@ async fn provenance_inventory_keeps_retained_deleted_agents_and_refuses_corrupt_
     let store = Arc::new(ready_store(3).await);
     let first = create(&store, 0, AgentOrigin::Manual).await;
     let second = create(&store, 1, AgentOrigin::Manual).await;
-    store.lock().agents.get_mut(&first).unwrap().status = AgentStatus::Deleted;
+    store.lock().domain.agents.get_mut(&first).unwrap().status = AgentStatus::Deleted;
     let service = service(store.clone());
     let query = AgentProvenanceInventoryQuery::default();
     let page = service
@@ -230,14 +230,14 @@ async fn provenance_inventory_prefers_current_agent_title_over_stale_metadata_de
                 Some(PromptPreview),
             ),
         ] {
-            let agent = state.agents.get_mut(id).unwrap();
+            let agent = state.domain.agents.get_mut(id).unwrap();
             agent.title = Some("Read Only Git Repository Checks".into());
             let metadata = &mut agent.conversation.observations.metadata;
             metadata.description = Some(description.into());
             metadata.description_source = source;
             metadata.description_is_setup_preview = false;
         }
-        let renamed = state.agents.get_mut(&owner_renamed).unwrap();
+        let renamed = state.domain.agents.get_mut(&owner_renamed).unwrap();
         renamed.conversation.preferences.title = Some("Owner chosen title".into());
         renamed.title = Some("Read Only Git Repository Checks".into());
         renamed.conversation.observations.metadata.description = Some("New Agent".into());
@@ -292,7 +292,7 @@ async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setu
     let padded_title = create(&store, 7, AgentOrigin::Manual).await;
     {
         let mut state = store.lock();
-        let untitled = state.agents.get_mut(&untitled_with_metadata).unwrap();
+        let untitled = state.domain.agents.get_mut(&untitled_with_metadata).unwrap();
         untitled.title = None;
         untitled.conversation.observations.metadata.description =
             Some("  Provider task summary  ".into());
@@ -302,13 +302,13 @@ async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setu
             .metadata
             .description_source = Some(ProviderTitle);
 
-        let raw_id = state.agents.get_mut(&id_placeholder).unwrap();
+        let raw_id = state.domain.agents.get_mut(&id_placeholder).unwrap();
         raw_id.title = Some(id_placeholder.to_string());
         raw_id.conversation.observations.metadata.description =
             Some("Initial prompt preview".into());
         raw_id.conversation.observations.metadata.description_source = Some(PromptPreview);
 
-        let prefixed = state.agents.get_mut(&prefixed_placeholder).unwrap();
+        let prefixed = state.domain.agents.get_mut(&prefixed_placeholder).unwrap();
         prefixed.title = Some(format!("Agent {prefixed_placeholder}"));
         prefixed.conversation.observations.metadata.description =
             Some("Native session title".into());
@@ -318,7 +318,7 @@ async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setu
             .metadata
             .description_source = Some(ProviderTitle);
 
-        let setup = state.agents.get_mut(&setup_only).unwrap();
+        let setup = state.domain.agents.get_mut(&setup_only).unwrap();
         setup.title = None;
         setup.conversation.observations.metadata.description =
             Some("Prepare this empty workspace and wait for the owner.".into());
@@ -329,7 +329,7 @@ async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setu
             .metadata
             .description_is_setup_preview = true;
 
-        let explicit_setup = state.agents.get_mut(&provider_setup_text).unwrap();
+        let explicit_setup = state.domain.agents.get_mut(&provider_setup_text).unwrap();
         explicit_setup.title = None;
         explicit_setup
             .conversation
@@ -347,15 +347,15 @@ async fn provenance_inventory_title_fallbacks_skip_default_placeholders_and_setu
             .metadata
             .description_is_setup_preview = true;
 
-        let bare_placeholder = state.agents.get_mut(&placeholder_without_metadata).unwrap();
+        let bare_placeholder = state.domain.agents.get_mut(&placeholder_without_metadata).unwrap();
         bare_placeholder.title = Some(format!("Agent {placeholder_without_metadata}"));
 
-        let blank = state.agents.get_mut(&blank_title).unwrap();
+        let blank = state.domain.agents.get_mut(&blank_title).unwrap();
         blank.title = Some("   ".into());
         blank.conversation.observations.metadata.description =
             Some("  Fallback description  ".into());
 
-        let padded = state.agents.get_mut(&padded_title).unwrap();
+        let padded = state.domain.agents.get_mut(&padded_title).unwrap();
         padded.title = Some("  Generated title  ".into());
         padded.conversation.observations.metadata.description = Some("New Agent".into());
     }

@@ -131,7 +131,7 @@ async fn consumed_parked_retry_requires_explicit_consent_and_exact_current_proof
             assert_eq!(replay, after);
             assert_eq!(store.lock().sandbox_events[&id].len(), 1);
             assert_eq!(
-                store.lock().agents.values().cloned().collect::<Vec<_>>(),
+                store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
                 before.agents
             );
         }
@@ -262,7 +262,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             )
         ));
         assert_eq!(
-            state.agents.values().cloned().collect::<Vec<_>>(),
+            state.domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
         assert_eq!(state.domain.agent_logs, logs);
@@ -355,7 +355,7 @@ async fn retrying_a_parked_reopen_requires_the_confirmed_release() {
         assert!(!after.runtime_update_request().unwrap().automatic);
         assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
         assert_eq!(
-            store.lock().agents.values().cloned().collect::<Vec<_>>(),
+            store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
     }
@@ -454,7 +454,7 @@ async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
             assert_eq!(after.runtime_update_request().unwrap().automatic, automatic);
             assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
             assert_eq!(
-                store.lock().agents.values().cloned().collect::<Vec<_>>(),
+                store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
                 before.agents
             );
         }

@@ -7,7 +7,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
     let (store, id) = fixture();
     {
         let mut state = store.lock();
-        let agent = state.agents.values_mut().next().unwrap();
+        let agent = state.domain.agents.values_mut().next().unwrap();
         agent.status = AgentStatus::Deleted;
         agent.deleted_at = Some(NOW.into());
         agent.work.receipts.clear();
@@ -24,7 +24,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
             .domain
             .agent_logs
             .insert(another.id.clone(), vec![log(another.id.as_str(), 1, NOW)]);
-        state.agents.insert(another.id.clone(), another);
+        state.domain.agents.insert(another.id.clone(), another);
     }
     let before = store
         .unpublished_runtime_recovery_snapshot(&id)

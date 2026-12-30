@@ -102,7 +102,7 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     state.agent_startup.get_mut(id).unwrap().open = pin;
     assert_eq!(materialization(state, id), expected);
 
-    let original = state.agents[id].work.original_open.clone().unwrap();
+    let original = state.domain.agents[id].work.original_open.clone().unwrap();
     for (field, replacement) in [
         ("operation_id", serde_json::json!("other-startup")),
         ("originating_fence", serde_json::json!(u64::MAX)),
@@ -114,14 +114,14 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
             serde_json::from_value(record).unwrap();
         assert_eq!(changed.operation_id, original.operation_id);
         assert_eq!(changed.request_sha256, original.request_sha256);
-        state.agents.get_mut(id).unwrap().work.original_open = Some(changed);
+        state.domain.agents.get_mut(id).unwrap().work.original_open = Some(changed);
         assert_eq!(
             materialization(state, id),
             Err(SandboxStoreError::Conflict),
             "{field}"
         );
     }
-    state.agents.get_mut(id).unwrap().work.original_open = Some(original);
+    state.domain.agents.get_mut(id).unwrap().work.original_open = Some(original);
     assert_eq!(materialization(state, id), expected);
 
     let tree = state.domain.worktrees.get_mut(&claim.worktree.id).unwrap();
@@ -183,7 +183,7 @@ fn materialization(
     state: &State,
     id: &crate::ids::AgentId,
 ) -> Result<Option<String>, SandboxStoreError> {
-    let agent = &state.agents[id];
+    let agent = &state.domain.agents[id];
     offline_worktree_materialization(
         state,
         agent,

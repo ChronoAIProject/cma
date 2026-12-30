@@ -105,7 +105,7 @@ pub(super) fn claim(
     {
         return Ok(None);
     }
-    let Some(agent) = state.agents.get(&candidate.id) else {
+    let Some(agent) = state.domain.agents.get(&candidate.id) else {
         return Ok(None);
     };
     let Some(receiver_epoch) = routed_epoch(&agent.id, scope.member_instance_id) else {
@@ -369,7 +369,7 @@ pub(super) fn publish(
         logs,
         event,
     });
-    candidate.agents.insert(next.id.clone(), next);
+    candidate.domain.agents.insert(next.id.clone(), next);
     *state = candidate;
     Ok(Committed)
 }
@@ -407,7 +407,7 @@ fn published_matches(
     command: Option<&MemoryStartupCommand>,
 ) -> bool {
     let proof = &witness.proof;
-    let Some(agent) = state.agents.get(&claim.agent.id) else {
+    let Some(agent) = state.domain.agents.get(&claim.agent.id) else {
         return false;
     };
     matches!(

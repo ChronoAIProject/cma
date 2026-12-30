@@ -39,7 +39,7 @@ fn fixture() -> (InMemorySandboxStore, SandboxId) {
             .domain
             .agent_logs
             .insert(agent.id.clone(), vec![log(agent.id.as_str(), 1, NOW)]);
-        state.agents.insert(agent.id.clone(), agent);
+        state.domain.agents.insert(agent.id.clone(), agent);
     }
     (store, id)
 }
@@ -120,7 +120,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
         });
         sandbox.work.attempts = 4036;
         sandbox.validate().unwrap();
-        let agent = state.agents.values_mut().next().unwrap();
+        let agent = state.domain.agents.values_mut().next().unwrap();
         agent.conversation.runtime_generation = Some(15);
         agent.work.original_open = None;
         agent.work.receipts.clear();
@@ -180,7 +180,7 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
             16
         );
         assert_eq!(
-            store.lock().agents.values().cloned().collect::<Vec<_>>(),
+            store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
         assert_eq!(store.lock().domain.agent_logs, logs);
@@ -281,6 +281,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
     {
         let mut state = store.lock();
         state
+            .domain
             .agents
             .values_mut()
             .next()
@@ -309,7 +310,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
     assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
     assert_eq!(after.admitted_runtime_update_target(), Some("image-latest"));
     assert_eq!(
-        store.lock().agents.values().cloned().collect::<Vec<_>>(),
+        store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
         before.agents
     );
     assert_eq!(store.lock().domain.agent_logs, logs);
@@ -339,7 +340,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         let mut another = before.agents[0].clone();
         another.id = AgentId("agt_concurrent".into());
         another.conversation.last_seq = 0;
-        state.agents.insert(another.id.clone(), another);
+        state.domain.agents.insert(another.id.clone(), another);
     }
     assert!(matches!(
         store.admit_unpublished_runtime_recovery(request).await,
@@ -360,7 +361,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                 let (store, id) = fixture();
                 {
                     let mut state = store.lock();
-                    let agent = state.agents.values_mut().next().unwrap();
+                    let agent = state.domain.agents.values_mut().next().unwrap();
                     agent.work.original_open = None;
                     agent.work.receipts.clear();
                     agent.conversation.last_seq = 2;

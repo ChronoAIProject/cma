@@ -38,7 +38,7 @@ async fn get_agent_projects_current_startup_custody_without_rewriting_it() {
         .unwrap();
     assert_eq!(store.get_agent(id).await.unwrap(), Some(updated));
     let state = store.lock();
-    assert!(state.agents[id].operation_lease().is_none());
+    assert!(state.domain.agents[id].operation_lease().is_none());
     assert_eq!(state.agent_startup[id].lease.as_ref(), Some(&claimed.lease));
 }
 

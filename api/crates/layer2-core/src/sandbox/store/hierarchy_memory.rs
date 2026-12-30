@@ -29,6 +29,7 @@ fn counts(state: &State, sandbox_id: &SandboxId) -> HierarchyCounts {
         ),
         agents: count(
             state
+                .domain
                 .agents
                 .values()
                 .filter(|value| &value.sandbox_id == sandbox_id)
@@ -105,6 +106,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
                 .cloned()
                 .collect(),
             agents: state
+                .domain
                 .agents
                 .values()
                 .filter(|value| &value.sandbox_id == id)
@@ -122,6 +124,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
             return Ok(None);
         };
         let (task_statuses, task_turns) = state
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.workspace_id == id)
@@ -142,13 +145,13 @@ impl HierarchyReadStore for InMemorySandboxStore {
         Ok(Some(WorkspaceHierarchyRecord {
             task_statuses,
             task_turns,
-            task_activity_at: state.agents.values()
+            task_activity_at: state.domain.agents.values()
                 .filter(|agent| &agent.workspace_id == id)
                 .filter_map(|agent| {
                     let entries = state.domain.agent_logs.get(&agent.id).map_or(&[][..], Vec::as_slice);
                     crate::sandbox::task_activity::from_log(agent, entries).map(|at| (agent.id.clone(), at))
                 }).collect(),
-            task_started_at: state.agents.values().filter(|agent| &agent.workspace_id == id).filter_map(|agent| {
+            task_started_at: state.domain.agents.values().filter(|agent| &agent.workspace_id == id).filter_map(|agent| {
                 let turn = agent.conversation.active_turn?;
                 let at = state.domain.agent_logs.get(&agent.id)?.iter().find(|entry| matches!(entry.kind, crate::sandbox::AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == turn))?.appended_at.clone();
                 Some((agent.id.clone(), at))
@@ -161,6 +164,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
                 .cloned()
                 .collect(),
             agents: state
+                .domain
                 .agents
                 .values()
                 .filter(|value| &value.workspace_id == id)

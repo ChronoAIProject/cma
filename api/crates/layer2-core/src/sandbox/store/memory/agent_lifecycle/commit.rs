@@ -18,6 +18,7 @@ impl InMemorySandboxStore {
         let mut state = self.lock();
         let mut candidate = state.clone();
         let current = candidate
+            .domain
             .agents
             .get(&mutation.agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -57,6 +58,7 @@ impl InMemorySandboxStore {
         let sandbox_id = mutation.agent.sandbox_id.clone();
         if let Some(checkpoint) = candidate.agent_message_checkpoints.get(&agent_id) {
             let current = candidate
+                .domain
                 .agents
                 .get(&agent_id)
                 .ok_or(SandboxStoreError::NotFound)?;
@@ -71,7 +73,7 @@ impl InMemorySandboxStore {
             mutation.agent.hydrate_operation_lease(None);
         }
         save_record!(
-            candidate,
+            candidate.domain,
             agents,
             agent_id.clone(),
             mutation.expected_agent_revision,

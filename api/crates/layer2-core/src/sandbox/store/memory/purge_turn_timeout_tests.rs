@@ -215,7 +215,7 @@ async fn seed_hierarchy(
     (
         workspace,
         worktrees,
-        store.lock().agents.values().cloned().collect(),
+        store.lock().domain.agents.values().cloned().collect(),
     )
 }
 

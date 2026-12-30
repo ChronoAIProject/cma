@@ -210,7 +210,7 @@ async fn failed_provision_transaction_and_owner_update_preserve_original_home_an
             )
         );
         assert!(after.require_unpublished_runtime_quiescence().is_err());
-        assert!(store.lock().agents.is_empty());
+        assert!(store.lock().domain.agents.is_empty());
         assert_eq!(store.lock().domain.workspaces, workspaces);
         assert_eq!(store.lock().sandbox_events[&id].len(), 2);
     }
@@ -228,6 +228,7 @@ async fn failed_provision_new_child_after_inspection_fences_admission() {
     let unexpected = agent("agt_new_child", "native-original", 0);
     store
         .lock()
+        .domain
         .agents
         .insert(unexpected.id.clone(), unexpected);
     assert!(store

@@ -17,7 +17,7 @@ async fn fixture() -> (InMemorySandboxStore, Agent) {
             .unwrap();
     }
     agent.conversation.last_seq = 5;
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     (store, agent)
 }
 

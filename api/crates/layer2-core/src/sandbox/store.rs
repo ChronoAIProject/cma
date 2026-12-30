@@ -340,7 +340,6 @@ struct State {
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
     sandboxes: HashMap<SandboxId, Sandbox>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
-    agents: HashMap<AgentId, Agent>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     sandbox_admissions:
         HashMap<(SubjectId, String, String), (SandboxId, SandboxAdmissionName, String)>,

@@ -1126,7 +1126,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Define Sandbox quota limits, store errors, opaque-cursor pages, runtime bindings and session ports."
+text = "Define Sandbox quota limits, store errors, opaque-cursor pages, runtime bindings, session ports, and retained in-memory state."
 items = [
     "lifecycle_blocker",
     "lifecycle_blocker::SandboxLifecycleBlocker",
@@ -1157,6 +1157,9 @@ items = [
     "store",
     "create_record",
     "save_record",
+    "store::agent_belongs_to_owner",
+    "store::agent_occupies_worktree",
+    "store::check_fresh_agent",
     "store::AgentControlStoreError",
     "store::AgentControlStoreError::Conflict",
     "store::AgentControlStoreError::Corrupt",
@@ -1195,10 +1198,13 @@ items = [
     "store::MemoryAgentDeleteWitness::worktree_revision",
     "store::MemoryState",
     "store::MemoryState::agent_creation_provenance",
+    "store::MemoryState::agent_page_values",
     "store::MemoryState::agent_delete_witnesses",
     "store::MemoryState::agent_logs",
     "store::MemoryState::agent_reuse_bindings",
+    "store::MemoryState::agents",
     "store::MemoryState::close_sandbox_session",
+    "store::MemoryState::create_agent",
     "store::MemoryState::create_workspace",
     "store::MemoryState::create_worktree",
     "store::MemoryState::get_workspace",

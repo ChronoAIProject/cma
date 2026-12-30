@@ -68,7 +68,7 @@ pub(super) fn apply(
     reset_eligibility(
         &binding,
         &previous,
-        state.agents.get(&previous.agent_id),
+        state.domain.agents.get(&previous.agent_id),
         state.sandboxes.get(&binding.sandbox_id),
         state.domain.workspaces.get(&binding.workspace_id),
     )?;

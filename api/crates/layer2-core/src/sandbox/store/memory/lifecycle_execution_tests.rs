@@ -194,6 +194,7 @@ async fn frozen_checkpoint_does_not_rewind_new_log_content() {
         .unwrap();
     store
         .lock()
+        .domain
         .agents
         .get_mut(&agents[0].id)
         .unwrap()

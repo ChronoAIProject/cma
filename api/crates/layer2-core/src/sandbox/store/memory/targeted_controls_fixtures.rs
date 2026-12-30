@@ -23,7 +23,7 @@ pub(in crate::sandbox::store::memory) async fn fixture() -> (
         RuntimeCapability::Interrupt,
         RuntimeCapability::Steer,
     ]);
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     let parent = store
         .lock()
         .sandboxes

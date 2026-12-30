@@ -709,7 +709,7 @@ async fn delayed_pending_boundary_supersedes_newer_agent_progress_for_retained_h
     let mut newer = store.get_agent(&live.id).await.unwrap().unwrap();
     newer.updated_at = NOW.into();
     newer.revision += 1;
-    store.lock().agents.insert(newer.id.clone(), newer.clone());
+    store.lock().domain.agents.insert(newer.id.clone(), newer.clone());
     let mut request = loss_request(&original);
     request.retain_runtime = true;
     request.observed_at = IDLE_AT.into();
@@ -853,6 +853,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
                 0 => state.domain.agent_logs.get_mut(&second.id).unwrap()[0].seq = 2,
                 1 => {
                     state
+                        .domain
                         .agents
                         .get_mut(&second.id)
                         .unwrap()
@@ -873,7 +874,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
                         appended_at: IDLE_AT.into(),
                         kind: SandboxEventKind::Created,
                     }),
-                _ => state.agents.get_mut(&second.id).unwrap().owner = SubjectId("foreign".into()),
+                _ => state.domain.agents.get_mut(&second.id).unwrap().owner = SubjectId("foreign".into()),
             }
         }
         let before = store.lock().clone();
@@ -883,7 +884,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
             .is_err());
         let after = store.lock().clone();
         assert_eq!(after.sandboxes, before.sandboxes);
-        assert_eq!(after.agents, before.agents);
+        assert_eq!(after.domain.agents, before.domain.agents);
         assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
         assert_eq!(after.sandbox_events, before.sandbox_events);
     }
@@ -1067,7 +1068,7 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
                 })
                 .collect();
             state.domain.agent_logs.insert(agent.id.clone(), logs);
-            state.agents.insert(agent.id.clone(), agent);
+            state.domain.agents.insert(agent.id.clone(), agent);
         }
     }
     (store, value)

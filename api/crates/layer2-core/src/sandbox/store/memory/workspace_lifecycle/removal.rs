@@ -57,6 +57,7 @@ pub(super) fn workspace_victims(
     workspace: &Workspace,
 ) -> (Vec<AgentId>, Vec<WorktreeId>) {
     let mut agents = state
+        .domain
         .agents
         .values()
         .filter(|agent| agent.workspace_id == workspace.id)
@@ -105,7 +106,7 @@ pub(super) fn advance_active_removal(
     let children: Vec<_> = effect
         .agents
         .iter()
-        .map(|id| state.agents[id].clone())
+        .map(|id| state.domain.agents[id].clone())
         .collect();
     if matches!(action, RemovalCascade::Terminal) {
         return Ok(Some(children));
@@ -178,7 +179,7 @@ fn matched_victims_are_terminal(state: &State, effect: &WorkspaceEffectState) ->
     effect
         .agents
         .iter()
-        .all(|id| qualified_child_delete(state, &state.agents[id]))
+        .all(|id| qualified_child_delete(state, &state.domain.agents[id]))
         && effect
             .worktrees
             .iter()
@@ -204,7 +205,7 @@ fn removal_victims_valid(
     if state.domain.worktrees.values().any(|tree| {
         tree.workspace_id == workspace.id
             && (tree.sandbox_id != workspace.sandbox_id || tree.owner != workspace.owner)
-    }) || state.agents.values().any(|agent| {
+    }) || state.domain.agents.values().any(|agent| {
         agent.workspace_id == workspace.id
             && (agent.sandbox_id != workspace.sandbox_id
                 || agent.owner != workspace.owner
@@ -224,7 +225,7 @@ fn removal_victims_valid(
     }
     Ok(victims_match(state, workspace, effect)
         && effect.agents.iter().all(|id| {
-            let agent = &state.agents[id];
+            let agent = &state.domain.agents[id];
             agent.status != AgentStatus::Deleted || qualified_child_delete(state, agent)
         }))
 }
@@ -236,7 +237,7 @@ pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -
             || tree
                 .agent_id
                 .as_ref()
-                .is_some_and(|agent| state.agents[agent].status != AgentStatus::Deleted)
+                .is_some_and(|agent| state.domain.agents[agent].status != AgentStatus::Deleted)
     })
 }
 
@@ -262,7 +263,7 @@ fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectS
     );
     same_victims
         && effect.agents.iter().all(|id| {
-            let agent = &state.agents[id];
+            let agent = &state.domain.agents[id];
             agent.sandbox_id == workspace.sandbox_id
                 && agent.owner == workspace.owner
                 && state
@@ -278,7 +279,7 @@ fn victims_match(state: &State, workspace: &Workspace, effect: &WorkspaceEffectS
             tree.sandbox_id == workspace.sandbox_id
                 && tree.owner == workspace.owner
                 && tree.agent_id.as_ref().is_none_or(|agent_id| {
-                    state.agents.get(agent_id).is_some_and(|agent| {
+                    state.domain.agents.get(agent_id).is_some_and(|agent| {
                         agent.workspace_id == workspace.id && agent.worktree_id == *id
                     })
                 })
@@ -353,6 +354,7 @@ pub(in crate::sandbox::store::memory) fn record_agent_delete_witness(
     agent: &Agent,
 ) -> Result<(), SandboxStoreError> {
     let executing = state
+        .domain
         .agents
         .get(&agent.id)
         .ok_or(SandboxStoreError::Conflict)?;
@@ -449,7 +451,7 @@ pub(super) fn settle_offline_memory(
     let mut candidate = state.clone();
     let mut effect = effect.clone();
     let mut paths = workspace.removal_directory_paths(
-        effect.agents.iter().map(|id| &state.agents[id]),
+        effect.agents.iter().map(|id| &state.domain.agents[id]),
         effect
             .worktrees
             .iter()
@@ -458,7 +460,7 @@ pub(super) fn settle_offline_memory(
     let home_identity = retained_home_identity(parent)?;
     if !terminal {
         for id in &effect.agents {
-            let agent = candidate.agents[id].clone();
+            let agent = candidate.domain.agents[id].clone();
             if agent.status != AgentStatus::Deleted {
                 paths.extend(settle_offline_child(&mut candidate, workspace, agent, at)?);
             }

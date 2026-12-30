@@ -79,6 +79,7 @@ impl crate::sandbox::store::AgentProvenanceBackfillStore for InMemorySandboxStor
         PageRequest::new(page.limit, page.cursor.clone())?;
         let state = self.lock();
         let mut ids: Vec<_> = state
+            .domain
             .agents
             .keys()
             .filter(|id| {

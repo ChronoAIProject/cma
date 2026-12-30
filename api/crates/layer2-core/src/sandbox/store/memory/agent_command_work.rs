@@ -24,6 +24,7 @@ pub(super) fn bind_dispatch(
         .get(&claim.agent_id)
         .ok_or(SandboxStoreError::Conflict)?;
     let current = state
+        .domain
         .agents
         .get(&claim.agent_id)
         .ok_or(SandboxStoreError::Conflict)?;
@@ -119,6 +120,7 @@ pub(super) fn reconcile(
     }
     let agent_id = command.receipt.envelope.agent_id.clone();
     let agent = state
+        .domain
         .agents
         .get(&agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
@@ -155,7 +157,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .iter()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
-            .filter_map(|id| state.agents.get(id))
+            .filter_map(|id| state.domain.agents.get(id))
             .map(|agent| CommandReconcileHead {
                 agent_id: agent.id.clone(),
                 sandbox_id: Some(agent.sandbox_id.clone()),
@@ -372,7 +374,7 @@ fn claim_next(
     {
         return Ok(None);
     }
-    let agent = state.agents.get(&request.agent_id);
+    let agent = state.domain.agents.get(&request.agent_id);
     let mut waiting: Vec<_> = state
         .agent_commands
         .values()

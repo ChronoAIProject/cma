@@ -105,6 +105,7 @@ pub(super) fn capture(
         )?);
     }
     for agent in state
+        .domain
         .agents
         .values()
         .filter(|agent| &agent.sandbox_id == id)
@@ -203,6 +204,7 @@ pub(super) fn capture(
     }
     for command in state.agent_commands.values().filter(|command| {
         state
+            .domain
             .agents
             .get(&command.receipt.envelope.agent_id)
             .is_some_and(|agent| &agent.sandbox_id == id)

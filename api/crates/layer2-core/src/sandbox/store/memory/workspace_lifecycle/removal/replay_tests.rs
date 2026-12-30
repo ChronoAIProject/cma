@@ -341,7 +341,7 @@ async fn verify_paused_removal_replay(case: ReplayCase) {
     {
         let state = store.lock();
         if let Some(child) = &child {
-            assert_eq!(state.agents.get(&child.id), Some(child));
+            assert_eq!(state.domain.agents.get(&child.id), Some(child));
             assert_eq!(
                 Some(state.domain.agent_logs.get(&child.id).cloned()),
                 child_history

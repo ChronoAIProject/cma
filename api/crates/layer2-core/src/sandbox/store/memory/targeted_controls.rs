@@ -61,6 +61,7 @@ fn execute(
         })
         .transpose()?;
     let agent = state
+        .domain
         .agents
         .get(&request.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;

@@ -424,3 +424,148 @@ fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
         }
     );
 }
+
+#[test]
+fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner() {
+    use cma_sandbox_domain::agent::{Agent, AgentOrigin, ConversationState};
+    use cma_sandbox_domain::agent_skill_records::AgentSkillInstallation;
+    use cma_sandbox_domain::agent_work::AgentWorkState;
+    use cma_sandbox_domain::profiles::{
+        AgentProfileContent, AgentProfileSnapshot, PermissionLevel, SkillRef, SkillSource,
+        ThinkingEffort,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_domain::store::{agent_occupies_worktree, check_fresh_agent};
+    use cma_types::{AgentId, AgentProfileId, SkillId, SubjectId, WorkspaceId, WorktreeId};
+
+    assert_eq!(
+        check_fresh_agent(false, 0, 1),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert!(agent_occupies_worktree("a", "a", AgentStatus::Failed));
+    assert!(!agent_occupies_worktree("a", "a", AgentStatus::Deleted));
+    assert!(!agent_occupies_worktree("a", "b", AgentStatus::Ready));
+    let now = "2026-01-01T00:00:00Z";
+    let owner = SubjectId("owner".into());
+    let first = Agent {
+        id: AgentId("agent-b".into()),
+        worktree_id: WorktreeId("worktree-1".into()),
+        workspace_id: WorkspaceId("workspace-1".into()),
+        sandbox_id: SandboxId("sandbox-1".into()),
+        owner: owner.clone(),
+        creation_key: "creation-1".into(),
+        creation_fingerprint: "a".repeat(64),
+        profile: AgentProfileSnapshot {
+            id: AgentProfileId("profile-1".into()),
+            revision: 1,
+            digest: "c".repeat(64),
+            content: AgentProfileContent {
+                isolated_agent: false,
+                model: Some("model-a".into()),
+                thinking_effort: ThinkingEffort::High,
+                permission_level: PermissionLevel::Guarded,
+                skills: vec![],
+                system_prompt: "Be exact.".into(),
+            },
+        },
+        capabilities: Default::default(),
+        status: AgentStatus::Ready,
+        conversation: ConversationState {
+            observations: Default::default(),
+            settings: None,
+            preferences: Default::default(),
+            managed_guidance_revision: 0,
+            conversation_id: None,
+            runtime_generation: None,
+            last_seq: 0,
+            first_message: None,
+            active_turn: None,
+            turn_timeout: None,
+            operation: None,
+            queued_messages: vec![],
+        },
+        work: AgentWorkState::settled(now.into()),
+        failure: None,
+        title: None,
+        created_at: now.into(),
+        updated_at: now.into(),
+        ready_at: Some(now.into()),
+        stopped_at: None,
+        requested_stop_reason: None,
+        stop_reason: None,
+        deleted_at: None,
+        origin: AgentOrigin::Manual,
+        revision: 1,
+    };
+    let mut state = MemoryState::default();
+    state.create_agent(first.clone()).unwrap();
+    let mut replacement = first.clone();
+    replacement.id = AgentId("agent-a".into());
+    replacement.revision = 2;
+    replacement.work.resolved_skills = Some(vec![]);
+    assert_eq!(
+        state.create_agent(replacement.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    replacement.work.resolved_skills = None;
+    replacement
+        .work
+        .live_skills
+        .push(AgentSkillInstallation::new(SkillRef {
+            source: SkillSource::Ornn,
+            id: SkillId("skill-1".into()),
+            version: None,
+        }));
+    assert_eq!(
+        state.create_agent(replacement.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    replacement.work.live_skills.clear();
+    assert_eq!(
+        state.create_agent(replacement.clone()),
+        Err(SandboxStoreError::Duplicate)
+    );
+    assert_eq!(state.agents.len(), 1);
+    assert_eq!(state.agents[&first.id], first);
+
+    let mut deleted = first.clone();
+    deleted.status = AgentStatus::Deleted;
+    deleted.deleted_at = Some(now.into());
+    deleted.revision = 2;
+    let save = |state: &mut MemoryState, expected: u64| -> Result<(), SandboxStoreError> {
+        cma_sandbox_domain::save_record!(state, agents, first.id.clone(), expected, deleted.clone())
+    };
+    assert_eq!(save(&mut state, 0), Err(SandboxStoreError::Conflict));
+    assert_eq!(state.agents[&first.id], first);
+    save(&mut state, 1).unwrap();
+    assert_eq!(
+        state.create_agent(replacement.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    replacement.revision = 1;
+    state.create_agent(replacement.clone()).unwrap();
+    let mut foreign = first.clone();
+    foreign.id = AgentId("agent-0".into());
+    foreign.worktree_id = WorktreeId("worktree-2".into());
+    foreign.owner = SubjectId("other".into());
+    state.create_agent(foreign).unwrap();
+    let head = page(
+        state.agent_page_values(&owner),
+        &PageRequest::new(1, None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(head.items, vec![replacement]);
+    assert_eq!(head.next.as_deref(), Some("agent-a"));
+    let tail = page(
+        state.agent_page_values(&owner),
+        &PageRequest::new(1, head.next).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        tail,
+        Page {
+            items: vec![deleted],
+            next: None
+        }
+    );
+}

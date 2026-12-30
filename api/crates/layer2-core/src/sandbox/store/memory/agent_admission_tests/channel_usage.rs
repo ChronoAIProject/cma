@@ -125,9 +125,9 @@ async fn channel_usage_manual_and_trigger_origins_survive_attach_use_reset_detac
         // Runtime/lifecycle and profile changes retain the independent facts.
         {
             let mut state = store.lock();
-            state.agents.get_mut(id).unwrap().title = Some("later-title".into());
-            state.agents.get_mut(id).unwrap().profile.revision += 1;
-            state.agents.get_mut(id).unwrap().status = AgentStatus::Deleted;
+            state.domain.agents.get_mut(id).unwrap().title = Some("later-title".into());
+            state.domain.agents.get_mut(id).unwrap().profile.revision += 1;
+            state.domain.agents.get_mut(id).unwrap().status = AgentStatus::Deleted;
             state
                 .sandboxes
                 .get_mut(&creation.agent.sandbox_id)
@@ -162,7 +162,7 @@ async fn channel_usage_manual_and_trigger_origins_survive_attach_use_reset_detac
             vec![creation.initial_log]
         );
         assert_eq!(
-            store.lock().agents[id].conversation,
+            store.lock().domain.agents[id].conversation,
             creation.agent.conversation
         );
         assert!(store.lock().resource_shares.is_empty());
@@ -341,7 +341,7 @@ async fn channel_usage_invalid_lineage_duplicate_binding_and_capacity_leave_no_p
     let state = store.lock();
     assert_eq!(state.agent_channel_usage, before.agent_channel_usage);
     assert_eq!(state.channel_usage_events, before.channel_usage_events);
-    assert_eq!(state.agents, before.agents);
+    assert_eq!(state.domain.agents, before.domain.agents);
     assert_eq!(state.resource_shares, before.resource_shares);
 }
 

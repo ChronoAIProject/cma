@@ -37,7 +37,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
             .domain
             .agent_logs
             .insert(child.id.clone(), vec![log(child.id.as_str(), 1, NOW)]);
-        state.agents.insert(child.id.clone(), child);
+        state.domain.agents.insert(child.id.clone(), child);
     }
     (store, caller, id)
 }

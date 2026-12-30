@@ -116,7 +116,7 @@ pub(super) fn organization_agent_snapshots(
 ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
     crate::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
         .map_err(|_| ResourceAccessStoreError::Invalid)?;
-    let mut candidates: Vec<_> = state.agents.values().filter(|agent| {
+    let mut candidates: Vec<_> = state.domain.agents.values().filter(|agent| {
             if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 || page.cursor.as_deref().is_some_and(|cursor| agent.id.as_str() <= cursor)
             {
@@ -232,6 +232,7 @@ pub(super) fn snapshot(
         {
             lineage.validate_worktree_agent(
                 state
+                    .domain
                     .agents
                     .get(id)
                     .ok_or(ResourceAccessStoreError::Corrupt)?,

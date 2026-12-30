@@ -78,6 +78,7 @@ impl InMemorySandboxStore {
             .get(&request.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
         let mut agents = state
+            .domain
             .agents
             .iter()
             .filter(|(_, agent)| agent.sandbox_id == current.id)
@@ -106,7 +107,7 @@ impl InMemorySandboxStore {
         for change in mutation.agents {
             let id = change.agent.id.clone();
             save_record!(
-                candidate,
+                candidate.domain,
                 agents,
                 id.clone(),
                 change.expected_revision,

@@ -270,6 +270,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     let second = stored_agent(&partial_sandbox, "agt_without_log", "conversation-b", 1);
     partial_store
         .lock()
+        .domain
         .agents
         .insert(second.id.clone(), second);
     assert!(partial_store
@@ -282,6 +283,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     let (stale_store, stale_sandbox, stale_agent) = idle_fixture("sbx_stale_seq");
     stale_store
         .lock()
+        .domain
         .agents
         .get_mut(&stale_agent.id)
         .unwrap()
@@ -297,6 +299,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     );
     recent_store
         .lock()
+        .domain
         .agents
         .get_mut(&recent_agent.id)
         .unwrap()
@@ -307,6 +310,7 @@ async fn inactivity_pause_fails_closed_for_missing_stale_recent_and_partial_evid
     let (identity_store, identity_sandbox, identity_agent) = idle_fixture("sbx_partial_identity");
     identity_store
         .lock()
+        .domain
         .agents
         .get_mut(&identity_agent.id)
         .unwrap()
@@ -698,7 +702,7 @@ fn idle_fixture(id: &str) -> (InMemorySandboxStore, Sandbox, Agent) {
     {
         let mut state = store.lock();
         state.sandboxes.insert(value.id.clone(), value.clone());
-        state.agents.insert(live.id.clone(), live.clone());
+        state.domain.agents.insert(live.id.clone(), live.clone());
     }
     insert_logs(&store, &live.id, &[IDLE_AT]);
     (store, value, live)

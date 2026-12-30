@@ -476,21 +476,7 @@ impl AgentStore for InMemorySandboxStore {
     }
 
     async fn create_agent(&self, agent: Agent) -> Result<(), SandboxStoreError> {
-        if agent.work.resolved_skills.is_some()
-            || !agent.work.live_skills.is_empty()
-            || !agent.work.worktree_recoveries.is_empty()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let mut state = self.lock();
-        if state.agents.values().any(|stored| {
-            stored.worktree_id == agent.worktree_id
-                && !matches!(stored.status, super::super::AgentStatus::Deleted)
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
-        let id = agent.id.clone();
-        create_record!(state, agents, id, agent)
+        self.lock().domain.create_agent(agent)
     }
 
     async fn get_agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
@@ -504,7 +490,11 @@ impl AgentStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let id = agent.id.clone();
         let mut state = self.lock();
-        let current = state.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
+        let current = state
+            .domain
+            .agents
+            .get(&id)
+            .ok_or(SandboxStoreError::NotFound)?;
         if current.worktree_id != agent.worktree_id
             || current.work.worktree_recoveries != agent.work.worktree_recoveries
             || current.owner != agent.owner
@@ -521,7 +511,7 @@ impl AgentStore for InMemorySandboxStore {
             .validate_resolved_skills(&agent.profile.content.skills)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         observation::strip_observed_lease(&state, current, &mut agent)?;
-        save_record!(state, agents, id, expected_revision, agent)
+        save_record!(state.domain, agents, id, expected_revision, agent)
     }
 
     async fn list_agents(
@@ -529,13 +519,7 @@ impl AgentStore for InMemorySandboxStore {
         owner: &SubjectId,
         request: &PageRequest,
     ) -> Result<Page<Agent>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .agents
-            .values()
-            .filter(|agent| &agent.owner == owner)
-            .map(|agent| (agent.id.to_string(), agent.clone()))
-            .collect();
+        let values = self.lock().domain.agent_page_values(owner);
         page(values, request)
     }
 }

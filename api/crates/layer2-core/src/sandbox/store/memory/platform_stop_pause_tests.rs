@@ -209,7 +209,7 @@ async fn a_platform_stop_never_pauses_a_sandbox_with_busy_agents() {
         .unwrap()
         .unwrap();
     agent.conversation.active_turn = Some(1);
-    store.lock().agents.insert(agent.id.clone(), agent);
+    store.lock().domain.agents.insert(agent.id.clone(), agent);
     assert_eq!(
         store
             .schedule_inactivity_pause(platform_stop(&value.id))

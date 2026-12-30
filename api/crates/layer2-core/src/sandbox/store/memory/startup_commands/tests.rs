@@ -292,7 +292,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     )
     .await;
     let cancelled = store.get_command(id).await.unwrap().unwrap();
-    assert!(store.lock().agents[&agent.id]
+    assert!(store.lock().domain.agents[&agent.id]
         .conversation
         .first_message
         .as_ref()
@@ -319,7 +319,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
     let input = FirstMessageRecord::new("after-stop", "Later message", at.clone()).unwrap();
     let next = {
         let mut state = store.lock();
-        let current = state.agents.get_mut(&agent.id).unwrap();
+        let current = state.domain.agents.get_mut(&agent.id).unwrap();
         current.status = AgentStatus::Ready;
         current.work.settle(at.clone());
         current.requested_stop_reason = None;

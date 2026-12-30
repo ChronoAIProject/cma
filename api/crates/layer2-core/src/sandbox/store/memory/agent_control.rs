@@ -104,7 +104,7 @@ fn stage_agent_stop(
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
+    state.domain.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }
 
@@ -210,7 +210,7 @@ pub(super) fn stage_workspace_removal_delete(
     next.hydrate_operation_lease(Some(lease));
     super::startup_commands::settle_pending_startup_for_stop(state, &mut next)
         .map_err(|error| AgentControlStoreError::Corrupt(error.to_string()))?;
-    state.agents.insert(next.id.clone(), next.clone());
+    state.domain.agents.insert(next.id.clone(), next.clone());
     Ok(AgentControlResult::Scheduled(next))
 }
 
@@ -279,7 +279,7 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let id = mutation.agent.id.clone();
-        let current = state.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
+        let current = state.domain.agents.get(&id).ok_or(SandboxStoreError::NotFound)?;
         validate_stored_lineage(&state, current)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let sandbox_id = current.sandbox_id.clone();
@@ -338,7 +338,7 @@ impl InMemorySandboxStore {
             )?;
         }
         save_record!(
-            next,
+            next.domain,
             agents,
             id,
             mutation.expected_agent_revision,
@@ -354,6 +354,7 @@ fn control_agent<'a>(
     target: &AgentControlTarget,
 ) -> Result<&'a Agent, AgentControlStoreError> {
     let agent = state
+        .domain
         .agents
         .get(&target.agent_id)
         .ok_or(AgentControlStoreError::NotFound)?;

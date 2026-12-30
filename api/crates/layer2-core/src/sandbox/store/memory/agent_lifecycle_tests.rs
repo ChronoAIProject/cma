@@ -53,7 +53,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(observed)
     );
-    assert_eq!(store.lock().agents[&creation.agent.id], creation.agent);
+    assert_eq!(store.lock().domain.agents[&creation.agent.id], creation.agent);
     assert_eq!(
         store
             .agent_log(&creation.agent.id, 0, 10)
@@ -73,6 +73,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .unwrap();
     store
         .lock()
+        .domain
         .agents
         .insert(stored.id.clone(), stored.clone());
     let mut observed = stored.clone();
@@ -102,7 +103,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
             store.get_agent(&stored.id).await.unwrap(),
             Some(observed.clone())
         );
-        assert_eq!(store.lock().agents[&stored.id], stored);
+        assert_eq!(store.lock().domain.agents[&stored.id], stored);
     }
     let mut unchanged = stored.clone();
     unchanged.revision += 1;
@@ -112,7 +113,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
         .unwrap();
     observed.revision = unchanged.revision;
     assert_eq!(store.get_agent(&stored.id).await.unwrap(), Some(observed));
-    assert_eq!(store.lock().agents[&stored.id], unchanged);
+    assert_eq!(store.lock().domain.agents[&stored.id], unchanged);
 }
 
 async fn lifecycle_store(limit: u8) -> super::InMemorySandboxStore {
@@ -283,7 +284,7 @@ async fn stale_holder_cannot_publish_after_lease_takeover() {
         store.get_agent(&creation.agent.id).await.unwrap(),
         Some(current.agent.clone())
     );
-    assert_eq!(store.lock().agents[&creation.agent.id], creation.agent);
+    assert_eq!(store.lock().domain.agents[&creation.agent.id], creation.agent);
     assert_eq!(
         store.startup_custody(&current, None).await.unwrap(),
         Some(current.lease)
@@ -388,6 +389,7 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
     );
     store
         .lock()
+        .domain
         .agents
         .get_mut(&creation.agent.id)
         .unwrap()
@@ -410,7 +412,7 @@ async fn publication_rejects_an_incorrect_agent_log_high_water_mark() {
     );
     let mut expected = creation.agent.clone();
     expected.conversation.last_seq += 1;
-    assert_eq!(store.lock().agents[&creation.agent.id], expected);
+    assert_eq!(store.lock().domain.agents[&creation.agent.id], expected);
     assert_eq!(
         store
             .agent_log(&creation.agent.id, 0, 10)

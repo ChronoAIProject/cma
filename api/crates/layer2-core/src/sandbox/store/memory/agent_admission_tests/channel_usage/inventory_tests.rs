@@ -74,7 +74,7 @@ async fn channel_inventory_filters_advance_bounded_empty_pages_and_keep_creation
                 .await;
             }
         }
-        store.lock().agents.get_mut(&id).unwrap().status = AgentStatus::Deleted;
+        store.lock().domain.agents.get_mut(&id).unwrap().status = AgentStatus::Deleted;
     }
     let before = store.lock().clone();
     let service = service(store.clone());
@@ -134,7 +134,7 @@ async fn channel_inventory_filters_advance_bounded_empty_pages_and_keep_creation
     assert_eq!(unused.items[0].agent_id.as_str(), "agt_usage_000");
     assert_eq!(unused.next.as_deref(), Some("agt_usage_000"));
     let state = store.lock();
-    assert_eq!(state.agents, before.agents);
+    assert_eq!(state.domain.agents, before.domain.agents);
     assert_eq!(state.domain.agent_logs, before.domain.agent_logs);
     assert_eq!(state.agent_channel_usage, before.agent_channel_usage);
     assert_eq!(state.channel_usage_events, before.channel_usage_events);

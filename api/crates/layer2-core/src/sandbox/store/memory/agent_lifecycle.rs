@@ -51,6 +51,7 @@ pub(super) fn verify_startup_replay(
 ) -> Result<(), SandboxStoreError> {
     let Some(startup) = state.agent_startup.get(agent) else {
         let retained = state
+            .domain
             .agents
             .get(agent)
             .and_then(|agent| agent.conversation.first_message.as_ref());
@@ -79,6 +80,7 @@ pub(super) fn verify_startup_replay(
                 && first.interruption.as_ref().is_none_or(|interruption| {
                     command.status == crate::sandbox::agent_io::AgentResponseStatus::Cancelled
                         && state
+                            .domain
                             .agents
                             .get(agent)
                             .is_some_and(|agent| interruption.matches(agent))
@@ -112,6 +114,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let now = crate::rfc3339_at(now);
         let state = self.lock();
         let mut entries: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| startup::is_due(&state, agent, &now, now_ms))
@@ -180,6 +183,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let now = crate::rfc3339_at(now);
         let state = self.lock();
         let mut candidates: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| !receiver_holds.contains(&agent.id) && due_skill(agent, &now))
@@ -225,7 +229,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         let now = crate::rfc3339_at(now);
         let mut state = self.lock();
-        let Some(current) = state.agents.get(&candidate.id) else {
+        let Some(current) = state.domain.agents.get(&candidate.id) else {
             return Ok(None);
         };
         if current.sandbox_id != candidate.sandbox_id || !due_skill(current, &now) {
@@ -260,7 +264,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        state.agents.insert(claimed.id.clone(), claimed.clone());
+        state.domain.agents.insert(claimed.id.clone(), claimed.clone());
         Ok(Some(claimed))
     }
 
@@ -327,6 +331,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .agents
             .values()
             .filter_map(AgentConnectionRecoveryCandidate::from_agent)
@@ -348,6 +353,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             .map_err(|_| SandboxStoreError::InvalidPage)?;
         let values = self
             .lock()
+            .domain
             .agents
             .values()
             .filter_map(AgentConnectionRecoveryCandidate::from_agent)
@@ -382,6 +388,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
         let now_ms = work_time_ms(now)?;
         let state = self.lock();
         let mut ids: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| {
@@ -416,7 +423,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             ));
         }
         let mut state = self.lock();
-        let Some(current) = state.agents.get(id) else {
+        let Some(current) = state.domain.agents.get(id) else {
             return Ok(None);
         };
         let control = due_control(current, &now, now_ms);
@@ -461,7 +468,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             .revision
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
-        state.agents.insert(id.clone(), claimed.clone());
+        state.domain.agents.insert(id.clone(), claimed.clone());
         Ok(Some(claimed))
     }
 

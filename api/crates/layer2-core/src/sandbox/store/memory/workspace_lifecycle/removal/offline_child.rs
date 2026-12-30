@@ -69,7 +69,7 @@ pub(super) fn settle_offline_child(
             .transition(AgentStatus::Paused, at.to_owned(), None)
             .map_err(|_| SandboxStoreError::Conflict)?;
         let target = AgentControlTarget::from(&paused);
-        state.agents.insert(paused.id.clone(), paused);
+        state.domain.agents.insert(paused.id.clone(), paused);
         target
     } else {
         AgentControlTarget::from(&before)
@@ -152,7 +152,7 @@ pub(super) fn settle_offline_child(
             .insert(agent_id.clone(), checkpoint);
     }
     record_agent_delete_witness(state, &lease, &agent)?;
-    state.agents.insert(agent_id.clone(), agent);
+    state.domain.agents.insert(agent_id.clone(), agent);
     append_sandbox_event(
         state,
         &workspace.sandbox_id,

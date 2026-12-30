@@ -49,7 +49,7 @@ async fn failed_store(limit: u8) -> (InMemorySandboxStore, Agent) {
             .credential
             .delivered = true;
         state.domain.worktrees.insert(worktree.id.clone(), worktree);
-        state.agents.insert(agent.id.clone(), agent.clone());
+        state.domain.agents.insert(agent.id.clone(), agent.clone());
     }
     (store, agent)
 }
@@ -203,7 +203,7 @@ async fn recovery_authorization_operator_audit_and_deleted_replay_fail_closed() 
     next.deleted_at = Some(NOW.into());
     next.work.settle(NOW.into());
     next.revision += 1;
-    store.lock().agents.insert(next.id.clone(), next.clone());
+    store.lock().domain.agents.insert(next.id.clone(), next.clone());
     assert_eq!(
         store
             .begin_agent_worktree_recovery(
@@ -264,6 +264,7 @@ async fn recovery_rejects_any_started_effect_or_altered_failure_without_mutation
         }
         store
             .lock()
+            .domain
             .agents
             .insert(original.id.clone(), original.clone());
         assert!(
@@ -271,7 +272,7 @@ async fn recovery_rejects_any_started_effect_or_altered_failure_without_mutation
             "case {case}"
         );
         let state = store.lock();
-        assert_eq!(state.agents[&original.id], original);
+        assert_eq!(state.domain.agents[&original.id], original);
         assert_eq!(state.domain.worktrees.len(), 1);
         assert_eq!(
             state.domain.workspaces[&original.workspace_id].next_worktree_number,
@@ -320,7 +321,7 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
                     let mut live = original.clone();
                     live.id = AgentId::generate();
                     live.status = AgentStatus::Ready;
-                    state.agents.insert(live.id.clone(), live);
+                    state.domain.agents.insert(live.id.clone(), live);
                 }
                 _ => unreachable!(),
             }
@@ -364,7 +365,7 @@ async fn recovery_chain_retains_all_failures_and_old_replay_never_allocates_agai
             NOW.into(),
         )
         .unwrap();
-        state.agents.insert(next.id.clone(), next.clone());
+        state.domain.agents.insert(next.id.clone(), next.clone());
     }
     assert_eq!(recover(&store, &next, "first").await.unwrap(), next);
     let latest = recover(&store, &next, "second").await.unwrap();

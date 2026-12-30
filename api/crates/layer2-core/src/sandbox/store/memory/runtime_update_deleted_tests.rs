@@ -83,7 +83,7 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     let history = vec![log(deleted.id.as_str(), 120, NOW)];
     {
         let mut state = store.lock();
-        state.agents.insert(deleted.id.clone(), deleted.clone());
+        state.domain.agents.insert(deleted.id.clone(), deleted.clone());
         state
             .domain
             .worktrees

@@ -304,6 +304,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
         if sandbox.retirement_archive_pending()
             || state
+                .domain
                 .agents
                 .values()
                 .any(|agent| &agent.sandbox_id == id && agent.blocks_retired_sandbox_purge())
@@ -318,6 +319,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             return Err(SandboxStoreError::Conflict);
         }
         let agent_ids: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.sandbox_id == id)
@@ -339,7 +341,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .domain
             .worktrees
             .retain(|_, row| &row.sandbox_id != id);
-        state.agents.retain(|_, row| &row.sandbox_id != id);
+        state.domain.agents.retain(|_, row| &row.sandbox_id != id);
         state
             .domain
             .agent_reuse_bindings

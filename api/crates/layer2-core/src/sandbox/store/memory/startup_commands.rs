@@ -48,6 +48,7 @@ fn stage_bound_command(
     };
     binding.bind_receipt(&command).map_err(invalid)?;
     let first = state
+        .domain
         .agents
         .get_mut(&agent.id)
         .and_then(|row| row.conversation.first_message.as_mut())
@@ -70,6 +71,7 @@ pub(super) fn bound_first_command_proof(
         return Err(SandboxStoreError::Conflict);
     }
     let agent = state
+        .domain
         .agents
         .get(&command.receipt.envelope.agent_id)
         .ok_or(SandboxStoreError::NotFound)?;

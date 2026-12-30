@@ -18,7 +18,8 @@ pub use connection_recovery::AgentConnectionRecoveryCandidate;
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
 pub use memory::{
-    bounded_events, check_record_creation, check_record_save, next_event_sequence,
+    agent_belongs_to_owner, agent_occupies_worktree, bounded_events, check_fresh_agent,
+    check_record_creation, check_record_save, next_event_sequence,
     MemoryAgentDeleteWitness, MemoryState,
 };
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};

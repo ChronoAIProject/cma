@@ -15,6 +15,7 @@ fn runtime_matches(sandbox: &Sandbox, expected: &str) -> bool {
 
 fn live_agent_count(state: &State, sandbox_id: &SandboxId) -> u64 {
     state
+        .domain
         .agents
         .values()
         .filter(|agent| &agent.sandbox_id == sandbox_id && agent.status != AgentStatus::Deleted)
@@ -82,6 +83,7 @@ impl SandboxAdminStore for InMemorySandboxStore {
             .collect();
         workspaces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
         let mut agents: Vec<_> = state
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.sandbox_id == id)

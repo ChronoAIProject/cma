@@ -44,6 +44,7 @@ async fn startup_hold_at_normal_history_limit_keeps_one_marker_and_pending_work(
             kind: marker.clone(),
         });
         state
+            .domain
             .agents
             .get_mut(&creation.agent.id)
             .unwrap()

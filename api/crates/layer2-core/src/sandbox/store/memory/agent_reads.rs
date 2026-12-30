@@ -12,6 +12,7 @@ impl AgentReadQueryStore for InMemorySandboxStore {
     ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
         let state = self.lock();
         let current = state
+            .domain
             .agents
             .get(&agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -28,6 +29,7 @@ impl AgentReadQueryStore for InMemorySandboxStore {
     ) -> Result<Option<AgentRetainedOutputCapture>, SandboxStoreError> {
         let state = self.lock();
         let current = state
+            .domain
             .agents
             .get(&agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -86,6 +88,7 @@ impl AgentReadQueryStore for InMemorySandboxStore {
     ) -> Result<Page<Agent>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .agents
             .values()
             .filter(|agent| &agent.owner == owner && query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status))
@@ -118,7 +121,7 @@ impl InMemorySandboxStore {
             .validate_resolved_skills(&agent.profile.content.skills)
             .expect("valid stored skill material");
         let store = Self::default();
-        store.lock().agents.insert(agent.id.clone(), agent);
+        store.lock().domain.agents.insert(agent.id.clone(), agent);
         store
     }
 }

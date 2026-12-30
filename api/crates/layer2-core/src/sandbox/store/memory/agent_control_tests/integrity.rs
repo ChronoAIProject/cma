@@ -91,7 +91,7 @@ async fn agent_control_lineage_corruption_rolls_back_without_mutating_the_agent(
                         SubjectId::new("stranger");
                 }
                 "agent_key" => {
-                    state.agents.get_mut(&agent.id).unwrap().id = AgentId("agt_other".into());
+                    state.domain.agents.get_mut(&agent.id).unwrap().id = AgentId("agt_other".into());
                 }
                 _ => unreachable!(),
             }
@@ -102,7 +102,7 @@ async fn agent_control_lineage_corruption_rolls_back_without_mutating_the_agent(
                 .await,
             Err(AgentControlStoreError::Corrupt(_))
         ));
-        let stored = store.lock().agents.get(&agent.id).cloned().unwrap();
+        let stored = store.lock().domain.agents.get(&agent.id).cloned().unwrap();
         if level == "agent_key" {
             assert_eq!(stored.id, AgentId("agt_other".into()));
         } else {

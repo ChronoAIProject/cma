@@ -38,6 +38,7 @@ fn load(
         .cloned()
         .ok_or(SandboxStoreError::NotFound)?;
     let mut agents = state
+        .domain
         .agents
         .values()
         .filter(|agent| agent.sandbox_id == *id)

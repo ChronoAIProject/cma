@@ -138,7 +138,7 @@ async fn bootstrap_admission_rejects_unrelated_origin_owner_and_profile_before_a
             store.admit_agent(request).await.is_err(),
             "variant {variant}"
         );
-        assert!(store.lock().agents.is_empty());
+        assert!(store.lock().domain.agents.is_empty());
         assert!(store.lock().domain.worktrees.is_empty());
     }
 }
@@ -377,6 +377,7 @@ async fn bootstrap_v2_queue_accepts_exact_parent_once_and_refuses_changed_worksp
     stopping.requested_stop_reason = Some(crate::sandbox::AgentStopReason::Owner);
     store
         .lock()
+        .domain
         .agents
         .insert(stopping.id.clone(), stopping.clone());
     let stop = reservation(&store, &stopping, "stopped-message").await;

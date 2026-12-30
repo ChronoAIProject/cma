@@ -196,7 +196,7 @@ async fn concurrent_admissions_at_limit_minus_one_admit_exactly_one() {
         1
     );
     let state = store.lock();
-    assert_eq!(state.agents.len(), 2);
+    assert_eq!(state.domain.agents.len(), 2);
     assert_eq!(state.domain.worktrees.len(), 2);
     assert_eq!(state.domain.agent_logs.len(), 2);
     assert_eq!(state.domain.workspaces[&workspace().id].next_worktree_number, 3);
@@ -228,12 +228,12 @@ async fn failed_and_deleted_allocations_never_release_their_suffixes() {
     let first = created(store.admit_agent(admission("first")).await.unwrap());
     {
         let mut state = store.lock();
-        state.agents.get_mut(&first.agent.id).unwrap().status = AgentStatus::Failed;
+        state.domain.agents.get_mut(&first.agent.id).unwrap().status = AgentStatus::Failed;
     }
     let second = created(store.admit_agent(admission("second")).await.unwrap());
     {
         let mut state = store.lock();
-        state.agents.get_mut(&second.agent.id).unwrap().status = AgentStatus::Deleted;
+        state.domain.agents.get_mut(&second.agent.id).unwrap().status = AgentStatus::Deleted;
     }
     let third = created(store.admit_agent(admission("third")).await.unwrap());
 
@@ -254,6 +254,7 @@ async fn exact_creation_key_replay_returns_existing_and_changed_payload_conflict
     {
         let mut state = store.lock();
         let stored = state
+            .domain
             .agents
             .values_mut()
             .find(|agent| agent.creation_key == "stable-key")
@@ -321,7 +322,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
             state.sandboxes[&sandbox(2).id].clone(),
             state.sandbox_events.clone(),
             state.domain.worktrees.len(),
-            state.agents.len(),
+            state.domain.agents.len(),
             state.domain.agent_logs.len(),
         )
     };
@@ -335,7 +336,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     assert_eq!(state.sandboxes[&sandbox(2).id], before.1);
     assert_eq!(state.sandbox_events, before.2);
     assert_eq!(state.domain.worktrees.len(), before.3);
-    assert_eq!(state.agents.len(), before.4);
+    assert_eq!(state.domain.agents.len(), before.4);
     assert_eq!(state.domain.agent_logs.len(), before.5);
 }
 

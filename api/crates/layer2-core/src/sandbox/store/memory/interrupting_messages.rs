@@ -59,6 +59,7 @@ pub(super) fn inspect(
         _ => return Err(CommandLedgerError::IdempotencyConflict),
     };
     let agent = state
+        .domain
         .agents
         .get(&request.control.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;

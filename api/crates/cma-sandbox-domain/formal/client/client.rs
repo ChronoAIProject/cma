@@ -4,6 +4,7 @@ use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError}
 use vstd::prelude::*;
 
 mod agent_operation_delivery_client;
+mod agent_store_client;
 mod binding_cases;
 mod interruption_client;
 mod budget_error_client;

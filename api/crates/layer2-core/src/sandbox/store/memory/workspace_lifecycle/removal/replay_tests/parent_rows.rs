@@ -31,6 +31,7 @@ async fn workspace_removal_matrix_nonoffline_and_absent_parent() {
     corrupt.owner = foreign.clone();
     store
         .lock()
+        .domain
         .agents
         .insert(corrupt.id.clone(), corrupt.clone());
     for status in [
@@ -73,7 +74,7 @@ async fn workspace_removal_matrix_nonoffline_and_absent_parent() {
             assert!(after.worktrees.is_empty());
             assert!(after.target.is_none());
             assert!(after.directory_removal.is_none());
-            assert_eq!(state.agents.get(&corrupt.id), Some(&corrupt));
+            assert_eq!(state.domain.agents.get(&corrupt.id), Some(&corrupt));
             assert_eq!(state.domain.workspaces.get(&removing.id), Some(&removing));
             assert!(!state.sandbox_events.contains_key(&parent.id));
         }
@@ -135,6 +136,7 @@ async fn workspace_removal_matrix_retired_and_removed() {
         corrupt.owner = SubjectId("foreign-owner".into());
         store
             .lock()
+            .domain
             .agents
             .insert(corrupt.id.clone(), corrupt.clone());
         for status in [
@@ -161,7 +163,7 @@ async fn workspace_removal_matrix_retired_and_removed() {
             store.get_workspace(&removing.id).await.unwrap(),
             Some(removed)
         );
-        assert_eq!(store.lock().agents.get(&corrupt.id), Some(&corrupt));
+        assert_eq!(store.lock().domain.agents.get(&corrupt.id), Some(&corrupt));
         assert_eq!(
             store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
             events
@@ -281,13 +283,13 @@ async fn verify_retired_victim(
                     child.conversation.last_seq = 0;
                     assert!(child.has_no_runtime_effects());
                 }
-                state.agents.insert(child.id.clone(), child.clone());
+                state.domain.agents.insert(child.id.clone(), child.clone());
             }
             _ => {
                 child.status = AgentStatus::Deleted;
                 child.deleted_at = Some(NOW.into());
                 child.work.settle(NOW.into());
-                state.agents.insert(child.id.clone(), child.clone());
+                state.domain.agents.insert(child.id.clone(), child.clone());
                 state.domain.agent_logs.insert(
                     child.id.clone(),
                     vec![AgentLogEntry {
@@ -341,7 +343,7 @@ async fn verify_retired_victim(
         }
         (
             before,
-            state.agents.clone(),
+            state.domain.agents.clone(),
             state.domain.worktrees.clone(),
             state.domain.agent_logs.clone(),
         )
@@ -402,7 +404,7 @@ async fn verify_retired_victim(
     assert_eq!(effect.worktrees, before.worktrees);
     assert!(effect.target == before.target);
     assert!(effect.directory_removal.is_none());
-    assert_eq!(state.agents, agents);
+    assert_eq!(state.domain.agents, agents);
     assert_eq!(state.domain.worktrees, worktrees);
     assert_eq!(state.domain.agent_logs, history);
     assert_eq!(state.sandboxes.get(&parent.id), Some(&parent));

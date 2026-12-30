@@ -12,7 +12,7 @@ pub(super) fn begin(
     now: String,
 ) -> Result<Agent, Error> {
     let mut state = store.lock();
-    let agent = state.agents.get(id).ok_or(Error::NotFound)?;
+    let agent = state.domain.agents.get(id).ok_or(Error::NotFound)?;
     if agent.id != *id {
         return Err(Error::Corrupt(
             "Agent storage identity does not match".into(),
@@ -38,6 +38,7 @@ pub(super) fn begin(
         .get(&agent.sandbox_id)
         .ok_or_else(|| Error::Corrupt("Agent sandbox is missing".into()))?;
     let live = state
+        .domain
         .agents
         .values()
         .filter(|candidate| {
@@ -82,6 +83,6 @@ pub(super) fn begin(
     state
         .domain.workspaces
         .insert(mutation.workspace.id.clone(), mutation.workspace);
-    state.agents.insert(result.id.clone(), mutation.agent);
+    state.domain.agents.insert(result.id.clone(), mutation.agent);
     Ok(result)
 }

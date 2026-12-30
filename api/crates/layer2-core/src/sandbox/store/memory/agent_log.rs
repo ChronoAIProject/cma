@@ -13,7 +13,7 @@ impl AgentLogStore for InMemorySandboxStore {
         kind: AgentLogKind,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
         let mut state = self.lock();
-        if !state.agents.contains_key(agent_id) {
+        if !state.domain.agents.contains_key(agent_id) {
             return Err(SandboxStoreError::NotFound);
         }
         let log = state.domain.agent_logs.entry(agent_id.clone()).or_default();
@@ -58,6 +58,7 @@ impl AgentLogStore for InMemorySandboxStore {
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         let state = self.lock();
         let current = state
+            .domain
             .agents
             .get(&agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -105,6 +106,7 @@ impl AgentLogStore for InMemorySandboxStore {
         }
         let state = self.lock();
         let agent = state
+            .domain
             .agents
             .get(agent_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -147,6 +149,7 @@ impl AgentLogStore for InMemorySandboxStore {
             {
                 let state = self.lock();
                 let agent = state
+                    .domain
                     .agents
                     .get(agent_id)
                     .ok_or(SandboxStoreError::NotFound)?;

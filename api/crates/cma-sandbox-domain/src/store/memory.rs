@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
+use crate::agent::Agent;
 use crate::agent_log_records::AgentLogEntry;
 use crate::lease::ActiveOpLease;
 use crate::provenance_records::AgentCreationProvenance;
@@ -11,10 +12,13 @@ use crate::quota::SandboxQuotaOverride;
 use crate::workspace::Workspace;
 use crate::worktree::Worktree;
 
+mod agent_rules;
+mod agents;
 mod events;
 mod macros;
 mod sessions;
 
+pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 pub use events::{bounded_events, next_event_sequence};
 pub use macros::{check_record_creation, check_record_save};
 
@@ -35,6 +39,7 @@ pub struct MemoryState {
     pub agent_creation_provenance: HashMap<AgentId, AgentCreationProvenance>,
     pub agent_delete_witnesses: HashMap<AgentId, MemoryAgentDeleteWitness>,
     pub agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
+    pub agents: HashMap<AgentId, Agent>,
     pub agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
     pub sandbox_sessions: BTreeMap<(SandboxId, String), String>,
     pub workspaces: HashMap<WorkspaceId, Workspace>,
