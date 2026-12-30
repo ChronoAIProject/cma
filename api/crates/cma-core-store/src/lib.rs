@@ -21,7 +21,7 @@ mod core_store;
 pub mod creation_evidence;
 pub mod legacy_finalization;
 mod legacy_history;
-mod legacy_reuse_lifecycle;
+pub mod legacy_reuse_lifecycle;
 pub mod message_feedback;
 pub mod legacy_sandbox;
 pub mod outbox_debt_state;

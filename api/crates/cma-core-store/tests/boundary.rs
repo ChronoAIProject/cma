@@ -609,3 +609,6 @@ mod legacy_sandbox;
 
 #[path = "boundary/title_mutation.rs"]
 mod title_mutation;
+
+#[path = "boundary/legacy_reuse_lifecycle.rs"]
+mod legacy_reuse_lifecycle;
