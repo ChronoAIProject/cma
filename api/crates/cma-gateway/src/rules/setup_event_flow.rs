@@ -6,9 +6,22 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("setup_event_flow_spec.rs");
 
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_continuation_reference_rule(reference@, result)))]
 pub fn setup_continuation_reference(reference: &[u8]) -> bool {
-    key_name_field(reference, 0, b"cma1.cont.").is_some()
+    #[allow(clippy::byte_char_slices, reason = "Verus compares the literal prefix bytes")]
+    let prefix: &[u8] = &[b'c', b'm', b'a', b'1', b'.', b'c', b'o', b'n', b't', b'.'];
+    proof! { assert(prefix@ =~= seq![b'c', b'm', b'a', b'1', b'.', b'c', b'o', b'n', b't', b'.']); }
+    key_name_field(reference, 0, prefix).is_some()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures continuation_binding_rule(linked, requested, configured, result)))]
