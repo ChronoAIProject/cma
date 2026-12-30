@@ -1,5 +1,19 @@
 use super::{current_attachment_identity, pin_attachment_stream};
+use crate::agent_capacity_recovery::RetainedOutputBoundary;
 use crate::AdapterError;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadyEvidence {
+    reattached_output: RetainedOutputEvidence,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RetainedOutputEvidence {
+    boundary: RetainedOutputBoundary,
+    acknowledged_payload_sha256: Option<String>,
+}
 
 pub(in crate::hosted) fn validate_attachment_ready(
     declaration: tokio_tungstenite::tungstenite::Message,
@@ -27,21 +41,7 @@ pub(in crate::hosted) fn validated_retained_boundary(
     declaration: &tokio_tungstenite::tungstenite::Message,
     expected_stream: Option<uuid::Uuid>,
 ) -> crate::Result<(uuid::Uuid, u64)> {
-    use crate::agent_capacity_recovery::RetainedOutputBoundary;
     use tokio_tungstenite::tungstenite::Message;
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ReadyEvidence {
-        reattached_output: RetainedOutputEvidence,
-    }
-
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct RetainedOutputEvidence {
-        boundary: RetainedOutputBoundary,
-        acknowledged_payload_sha256: Option<String>,
-    }
 
     let invalid =
         || AdapterError::Rejected("runtime Ready has invalid retained output evidence".into());

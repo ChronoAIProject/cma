@@ -130,6 +130,12 @@ pub enum HostedMutationReceipt {
     RotateCredential(v4::RotateCredentialResponse),
 }
 
+#[derive(serde::Serialize)]
+struct ControlBody<T> {
+    t: &'static str,
+    d: T,
+}
+
 impl HostedMutation {
     pub(super) fn control_request(&self) -> Option<v4::ControlRequest> {
         Some(match self {
@@ -147,11 +153,6 @@ impl HostedMutation {
     }
 
     pub(super) fn encode(&self) -> crate::Result<Vec<u8>> {
-        #[derive(serde::Serialize)]
-        struct ControlBody<T> {
-            t: &'static str,
-            d: T,
-        }
         match self {
             Self::Bootstrap(request) => serde_json::to_vec(request),
             Self::BootstrapPrepared(request) => serde_json::to_vec(request),

@@ -65,20 +65,21 @@ pub(super) fn checkout_refusal_code(request: &super::HostedMutation) -> Option<&
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Failure<'a> {
+    t: &'a str,
+    code: &'a str,
+    detail: &'a str,
+    retryable: bool,
+}
+
 pub(super) fn decode_mutation_failure(
     status: http::StatusCode,
     bytes: &[u8],
     install_skill: bool,
     checkout_refusal_code: Option<&str>,
 ) -> Option<AdapterError> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Failure<'a> {
-        t: &'a str,
-        code: &'a str,
-        detail: &'a str,
-        retryable: bool,
-    }
     if !matches!(
         status,
         http::StatusCode::BAD_REQUEST | http::StatusCode::SERVICE_UNAVAILABLE

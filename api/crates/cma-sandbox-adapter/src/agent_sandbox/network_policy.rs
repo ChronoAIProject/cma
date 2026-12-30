@@ -14,16 +14,17 @@ pub struct NativeTemplateNetworkPolicy {
 // Kubernetes rules contain only strings, integer ports and structural selectors.
 impl Eq for NativeTemplateNetworkPolicy {}
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rules {
+    ingress: Vec<NetworkPolicyIngressRule>,
+    egress: Vec<NetworkPolicyEgressRule>,
+}
+
 impl<'de> Deserialize<'de> for NativeTemplateNetworkPolicy {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Rules {
-            ingress: Vec<NetworkPolicyIngressRule>,
-            egress: Vec<NetworkPolicyEgressRule>,
-        }
         let raw = Value::deserialize(deserializer)?;
         let rules: Rules = serde_json::from_value(raw.clone()).map_err(serde::de::Error::custom)?;
         let policy = Self {
