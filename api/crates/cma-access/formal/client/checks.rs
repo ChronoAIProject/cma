@@ -1,5 +1,5 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
+use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
 
 use cma_types::{
     resource_access::{
@@ -82,6 +82,42 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     let organization = ResourceOwner::Organization { subject: SubjectId("org_a".to_string()) };
     let keys = erasure_attribution(&organization, None, None);
     assert(keys.owner is None && keys.actor is None && keys.share is None);
+}
+
+pub fn check_member_erasure(family: &GrantFamilyKey) {
+    let retained = member_erasure(false, None, true);
+    assert(retained is Retained); // checks member_erasure_result with check_member_erasure in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    let owned = member_erasure(true, Some(family), true);
+    assert(owned is Family && owned->Family_0 == family);
+    let foreign = member_erasure(false, Some(family), true);
+    assert(match foreign {
+        MemberErasure::Individual { record_barrier } => record_barrier,
+        _ => false,
+    });
+    let unissued = member_erasure(false, None, false);
+    assert(match unissued {
+        MemberErasure::Individual { record_barrier } => !record_barrier,
+        _ => false,
+    });
+}
+
+pub fn check_erasure_family_scan() {
+    let full = erasure_family_scan(256);
+    assert(!full.accepts_row); // checks erasure_family_scan_result with check_erasure_family_scan in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    assert(full.query_limit == 257);
+    let last = erasure_family_scan(255);
+    assert(last.accepts_row && last.query_limit == 257);
+}
+
+pub fn check_erasure_family_count() {
+    let missing = erasure_family_count_matches(63, 64, true);
+    assert(!missing); // checks erasure_family_count_result with check_erasure_family_count in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    let exact = erasure_family_count_matches(64, 64, true);
+    assert(exact);
+    let closed = erasure_family_count_matches(63, 64, false);
+    assert(closed);
+    let excess = erasure_family_count_matches(65, 64, false);
+    assert(!excess);
 }
 
 pub fn check_erasure_effect() {

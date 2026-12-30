@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -119,3 +119,3 @@
+     &&& (out is Family ==> out->Family_0 == family->Some_0)
+-    &&& (out is Retained <==> !owned && family is None && has_permit)
++    &&& (out is Retained ==> !owned && family is None && has_permit)
+     &&& match out {

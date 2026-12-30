@@ -1,9 +1,10 @@
 use super::*;
-use cma_access::execution_erasure::{erasure_effect, erasure_effects_complete, ErasureEffect};
+use cma_access::execution_erasure::{
+    erasure_effect, erasure_effects_complete, erasure_family_count_matches, erasure_family_scan,
+    member_erasure, ErasureEffect, MemberErasure,
+};
 use mongodb::{Collection, Database};
 use std::collections::{BTreeMap, BTreeSet};
-
-const MAX_FAMILY_ROWS: i64 = 256;
 
 pub(in crate::store) struct Scope<'a> {
     pub subject: &'a str,
@@ -133,6 +134,7 @@ impl Removal<'_> {
         )
     }
 
+    // formal: open — member_erasure proves the deletion selection. The MongoDB read, settlement, barrier write and deletion order still needs a boundary check.
     async fn remove_member(
         &self,
         row: &Document,
@@ -140,17 +142,19 @@ impl Removal<'_> {
         session: &mut ClientSession,
     ) -> Result<Deleted, EraseError> {
         let member = records::read_member(row).map_err(invalid)?;
-        let owned = self.owns(keys);
-        match member.basis.family() {
-            Some(family) if owned => {
+        let record_barrier = match member_erasure(
+            self.owns(keys),
+            member.basis.family(),
+            member.permit.is_some(),
+        ) {
+            MemberErasure::Family(family) => {
                 return self.remove_family(&family.origin, keys, session).await
             }
-            // Foreign independent executions lack a revocation generation.
-            None if !owned && member.permit.is_some() => return Err(EraseError::Retained),
-            _ => {}
-        }
+            MemberErasure::Retained => return Err(EraseError::Retained),
+            MemberErasure::Individual { record_barrier } => record_barrier,
+        };
         self.require_settled_effects(&member, row, session).await?;
-        if member.basis.family().is_some() {
+        if record_barrier {
             self.record_erased_member(&member, session).await?;
         }
         let mut deleted = Deleted::new();
@@ -294,6 +298,7 @@ impl Removal<'_> {
         Ok(deleted)
     }
 
+    // formal: open — erasure_family_scan and erasure_family_count_matches prove the bounds. The MongoDB cohort traversal and barrier membership checks remain open.
     async fn family_members(
         &self,
         control: &GrantControlV1,
@@ -304,14 +309,14 @@ impl Removal<'_> {
         let rows = &self.collections.members;
         let mut cursor = rows
             .find(doc! {"family_origin": control.key.origin.as_str()})
-            .limit(MAX_FAMILY_ROWS + 1)
+            .limit(erasure_family_scan(0).query_limit)
             .session(&mut *session)
             .await?;
         let mut ids = Vec::new();
         let mut effect_count = 0;
         let mut current_members = 0;
         while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            if ids.len() == MAX_FAMILY_ROWS as usize {
+            if !erasure_family_scan(ids.len()).accepts_row {
                 return Err(EraseError::Capacity);
             }
             let member = records::read_member(&row).map_err(invalid)?;
@@ -335,14 +340,17 @@ impl Removal<'_> {
             }
             ids.push(member.registration.as_str().to_owned());
         }
-        if current_members > control.members
-            || matches!(control.state, GrantStateV1::Open) && current_members != control.members
-        {
+        if !erasure_family_count_matches(
+            current_members,
+            control.members,
+            matches!(control.state, GrantStateV1::Open),
+        ) {
             return Err(EraseError::Corrupt);
         }
         Ok((ids, effect_count))
     }
 
+    // formal: open — erasure_family_scan proves the bound. The MongoDB operation traversal and the required closing record check remain open.
     async fn family_operations(
         &self,
         control: &GrantControlV1,
@@ -352,12 +360,12 @@ impl Removal<'_> {
         let rows = &self.collections.operations;
         let mut cursor = rows
             .find(doc! {SHARE:control.key.share_id.as_str()})
-            .limit(MAX_FAMILY_ROWS + 1)
+            .limit(erasure_family_scan(0).query_limit)
             .session(&mut *session)
             .await?;
         let mut ids = Vec::new();
         while let Some(row) = cursor.next(&mut *session).await.transpose()? {
-            if ids.len() == MAX_FAMILY_ROWS as usize {
+            if !erasure_family_scan(ids.len()).accepts_row {
                 return Err(EraseError::Capacity);
             }
             let operation = records::read_operation(&row).map_err(invalid)?;

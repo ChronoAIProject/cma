@@ -7,8 +7,9 @@ use cma_types::{resource_access::ResourceOwner, SubjectId};
 use crate::{revocations::ExecutionResult, rules::erasure_attribution};
 
 pub use crate::rules::{
-    erasure_effect, erasure_effects_complete, matches_erasure_actor, owns_erasure_sandbox,
-    same_erasure_scope, ErasureEffect, RetainedErasureKeys,
+    erasure_effect, erasure_effects_complete, erasure_family_count_matches, erasure_family_scan,
+    matches_erasure_actor, member_erasure, owns_erasure_sandbox, same_erasure_scope, ErasureEffect,
+    FamilyErasureScan, MemberErasure, RetainedErasureKeys,
 };
 
 /// Encode erasure keys from the authority retained at admission.

@@ -1,7 +1,8 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, OpaqueId, ProtectedCapability,
+    EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId,
+    ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
@@ -506,6 +507,56 @@ pub fn erasure_effect(
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effects_complete_result(after, effect_count, out)))]
 pub fn erasure_effects_complete(after: u32, effect_count: u32) -> bool {
     after == effect_count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberErasure<'a> {
+    Family(&'a GrantFamilyKey),
+    Retained,
+    Individual { record_barrier: bool },
+}
+
+/// Select the deletion scope from the stored family and execution permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_erasure_result(owned, family, has_permit, out)))]
+pub fn member_erasure(
+    owned: bool,
+    family: Option<&GrantFamilyKey>,
+    has_permit: bool,
+) -> MemberErasure<'_> {
+    match family {
+        Some(family) if owned => MemberErasure::Family(family),
+        // Foreign independent executions lack a revocation generation.
+        None if !owned && has_permit => MemberErasure::Retained,
+        family => MemberErasure::Individual {
+            record_barrier: family.is_some(),
+        },
+    }
+}
+
+/// At most 256 family rows can be removed in one transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_ERASURE_FAMILY_ROWS: usize = 256;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FamilyErasureScan {
+    pub query_limit: i64,
+    pub accepts_row: bool,
+}
+
+/// Reserve one lookahead row and decide if the supplied prefix can accept it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_family_scan_result(seen, out)))]
+pub fn erasure_family_scan(seen: usize) -> FamilyErasureScan {
+    FamilyErasureScan {
+        query_limit: MAX_ERASURE_FAMILY_ROWS as i64 + 1,
+        accepts_row: seen < MAX_ERASURE_FAMILY_ROWS,
+    }
+}
+
+/// Open grants require the full current cohort. Other phases may have fewer.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_family_count_result(current, recorded, grant_is_open, out)))]
+pub fn erasure_family_count_matches(current: u32, recorded: u32, grant_is_open: bool) -> bool {
+    current <= recorded && (!grant_is_open || current == recorded)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,12 +1,16 @@
 use bson::doc;
 use cma_access::{
     execution_erasure::{
-        attribution_document, erasure_effect, erasure_effects_complete, matches_erasure_actor,
-        owns_erasure_sandbox, same_erasure_scope, ErasureEffect, RetainedErasureKeys,
+        attribution_document, erasure_effect, erasure_effects_complete,
+        erasure_family_count_matches, erasure_family_scan, matches_erasure_actor, member_erasure,
+        owns_erasure_sandbox, same_erasure_scope, ErasureEffect, MemberErasure,
+        RetainedErasureKeys,
     },
     revocations::ExecutionError,
 };
-use cma_runtime_wire::resource_execution_protocol::{EffectOutcome, OpaqueId, ProtocolError};
+use cma_runtime_wire::resource_execution_protocol::{
+    Digest, EffectOutcome, Generation, GrantFamilyKey, OpaqueId, ProtocolError,
+};
 use cma_types::{resource_access::ResourceOwner, SubjectId};
 
 #[test]
@@ -146,4 +150,48 @@ fn erasure_checks_corruption_before_settlement_and_requires_the_full_count() {
     assert!(erasure_effects_complete(128, 128));
     assert!(!erasure_effects_complete(127, 128));
     assert!(!erasure_effects_complete(129, 128));
+}
+
+#[test]
+fn member_removal_and_family_scans_keep_their_scope_and_bounds() {
+    let family = GrantFamilyKey {
+        origin: Digest::new(&"e".repeat(64)).unwrap(),
+        share_id: OpaqueId::new("grant_a").unwrap(),
+        generation: Generation::new(3).unwrap(),
+    };
+    for has_permit in [false, true] {
+        let owned = member_erasure(true, Some(&family), has_permit);
+        assert!(matches!(owned, MemberErasure::Family(key) if std::ptr::eq(key, &family)));
+        assert_eq!(
+            member_erasure(false, Some(&family), has_permit),
+            MemberErasure::Individual {
+                record_barrier: true
+            }
+        );
+        assert_eq!(
+            member_erasure(true, None, has_permit),
+            MemberErasure::Individual {
+                record_barrier: false
+            }
+        );
+    }
+    assert_eq!(member_erasure(false, None, true), MemberErasure::Retained);
+    assert_eq!(
+        member_erasure(false, None, false),
+        MemberErasure::Individual {
+            record_barrier: false
+        }
+    );
+
+    for (seen, expected) in [(0, true), (255, true), (256, false), (257, false)] {
+        let scan = erasure_family_scan(seen);
+        assert_eq!(scan.query_limit, 257);
+        assert_eq!(scan.accepts_row, expected);
+    }
+    assert!(erasure_family_count_matches(0, 0, true));
+    assert!(erasure_family_count_matches(64, 64, true));
+    assert!(!erasure_family_count_matches(63, 64, true));
+    assert!(erasure_family_count_matches(63, 64, false));
+    assert!(!erasure_family_count_matches(65, 64, true));
+    assert!(!erasure_family_count_matches(65, 64, false));
 }

@@ -112,6 +112,29 @@ pub open spec fn erasure_effects_complete_result(after: u32, effect_count: u32, 
     out <==> after == effect_count
 }
 
+pub open spec fn member_erasure_result(
+    owned: bool, family: Option<&GrantFamilyKey>, has_permit: bool, out: MemberErasure<'_>,
+) -> bool {
+    &&& (out is Family <==> owned && family is Some)
+    &&& (out is Family ==> out->Family_0 == family->Some_0)
+    &&& (out is Retained <==> !owned && family is None && has_permit)
+    &&& match out {
+        MemberErasure::Individual { record_barrier } => record_barrier == (family is Some),
+        _ => true,
+    }
+}
+
+pub open spec fn erasure_family_scan_result(seen: usize, out: FamilyErasureScan) -> bool {
+    &&& out.query_limit == 257
+    &&& (out.accepts_row <==> seen < 256)
+}
+
+pub open spec fn erasure_family_count_result(
+    current: u32, recorded: u32, grant_is_open: bool, out: bool,
+) -> bool {
+    out <==> current == recorded || (!grant_is_open && current < recorded)
+}
+
 pub open spec fn discovery_sources_result(
     kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
 ) -> bool {
