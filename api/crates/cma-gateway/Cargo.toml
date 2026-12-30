@@ -93,6 +93,8 @@ items = [
     "binding_documents::conversation_document",
     "binding_documents::conversation_record",
     "binding_documents::integer",
+    "binding_documents::read_reset_state",
+    "binding_documents::RESET_STATE_FIELD",
     "channel_storage_retention",
     "channel_storage_retention::exclude_markers",
     "channel_storage_retention::has_marker",

@@ -293,3 +293,39 @@ async fn binding_key_barriers_require_exact_evidence() {
         SandboxStoreError::Unavailable(message)
     );
 }
+
+#[test]
+fn reset_state_reader_preserves_legacy_defaults_and_exact_corruption() {
+    use cma_gateway::binding_documents::read_reset_state;
+    use layer2_core::sandbox::binding::{ConversationResetFormat, ConversationResetState};
+
+    let mut binding = binding();
+    let mut row = binding_document(&binding, 1).unwrap();
+    assert_eq!(
+        read_reset_state(&binding, &row),
+        Ok(ConversationResetState::default())
+    );
+    for malformed in [
+        Bson::Null,
+        Bson::Document(mongodb::bson::doc! {"heads": "invalid", "receipts": {}}),
+    ] {
+        row.insert("conversation_resets_v1", malformed);
+        assert_eq!(
+            read_reset_state(&binding, &row),
+            Err(SandboxStoreError::Corrupt(
+                "invalid conversation reset state".into()
+            ))
+        );
+    }
+    row.insert(
+        "conversation_resets_v1",
+        mongodb::bson::doc! {"heads": {}, "receipts": {}},
+    );
+    let mismatch =
+        SandboxStoreError::Corrupt("binding reset format disagrees with retained state".into());
+    assert_eq!(read_reset_state(&binding, &row), Err(mismatch.clone()));
+    binding.reset_format = Some(ConversationResetFormat::V1);
+    assert_eq!(read_reset_state(&binding, &row), Err(mismatch.clone()));
+    row.remove("conversation_resets_v1");
+    assert_eq!(read_reset_state(&binding, &row), Err(mismatch));
+}

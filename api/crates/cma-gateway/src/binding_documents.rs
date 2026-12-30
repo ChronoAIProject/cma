@@ -4,11 +4,28 @@ use cma_kit_mongo::{record_bson, signed};
 use layer2_core::sandbox::{
     binding::{
         store::{binding_has_work, conversation_has_work, conversation_storage_key},
-        BindingConversation, ProviderBinding,
+        BindingConversation, ConversationResetState, ProviderBinding,
     },
     store::SandboxStoreError,
 };
 use mongodb::bson::{doc, Document};
+
+pub const RESET_STATE_FIELD: &str = "conversation_resets_v1";
+
+// Proof open — Bind the BSON field, exact decoder refusal and aggregate format validation independently.
+pub fn read_reset_state(
+    binding: &ProviderBinding,
+    row: &Document,
+) -> Result<ConversationResetState, SandboxStoreError> {
+    let state: Option<ConversationResetState> = row
+        .get(RESET_STATE_FIELD)
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+        .transpose()
+        .map_err(|_| SandboxStoreError::Corrupt("invalid conversation reset state".into()))?;
+    ConversationResetState::validate_format(binding, state.as_ref())
+        .map_err(SandboxStoreError::Corrupt)?;
+    Ok(state.unwrap_or_default())
+}
 
 // Proof open — Prove the aggregate validity and ordered BSON envelope writes before Serde serializes the retained record.
 pub fn binding_document(

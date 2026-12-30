@@ -215,7 +215,7 @@ impl MongoSandboxStore {
             .map_err(driver)?
             .ok_or(BindingError::NotFound)?;
         let binding = binding_record(&row)?;
-        let resets = reset::read_state_for(&binding, &row)?;
+        let resets = cma_gateway::binding_documents::read_reset_state(&binding, &row)?;
         Ok((binding, resets))
     }
 
