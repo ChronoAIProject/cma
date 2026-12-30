@@ -256,7 +256,147 @@ use profile_storage_adapter::documents as profile_documents;
 mod profile_draft_admission;
 #[cfg(test)]
 mod profile_initial_publication_mongo_tests;
-mod profile_mongo;
+mod profile_mongo {
+    use cma_platform::profiles::mongo_store::{self, MongoProfileCollections, ProfileSchemaPort};
+    use layer2_core::StoreError;
+    use mongodb::{bson::Document, Collection, Database, IndexModel};
+
+    #[cfg(test)]
+    use mongodb::Client;
+
+    /// Compatibility receiver for application-owned transaction and lifecycle adapters.
+    #[derive(Clone)]
+    pub struct MongoProfileStore {
+        collections: MongoProfileCollections,
+        pub(super) lifecycle_claim: Option<ProfileLifecycleClaim>,
+        pub(super) startup_document_containment: bool,
+    }
+
+    impl std::ops::Deref for MongoProfileStore {
+        type Target = MongoProfileCollections;
+
+        fn deref(&self) -> &Self::Target {
+            &self.collections
+        }
+    }
+
+    struct CmaProfileSchema;
+
+    #[async_trait::async_trait]
+    impl ProfileSchemaPort for CmaProfileSchema {
+        async fn ensure_collections(
+            &mut self,
+            database: &Database,
+            names: &[&str],
+        ) -> Result<(), StoreError> {
+            super::schema::ensure_collections(database, names).await
+        }
+
+        async fn startup_indexes(
+            &mut self,
+            collection: &Collection<Document>,
+            indexes: Vec<IndexModel>,
+        ) -> mongodb::error::Result<()> {
+            super::schema::startup_indexes(collection, indexes).await
+        }
+    }
+
+    impl MongoProfileStore {
+        #[cfg(test)]
+        pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, StoreError> {
+            let database = client.database(name);
+            Self::prepare_schema(&database).await?;
+            Ok(Self::handles(&database))
+        }
+
+        pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
+            mongo_store::prepare_schema(database, &mut CmaProfileSchema).await
+        }
+
+        pub(super) fn handles(database: &Database) -> Self {
+            Self {
+                collections: MongoProfileCollections::handles(database),
+                lifecycle_claim: None,
+                startup_document_containment: false,
+            }
+        }
+    }
+
+    #[derive(Clone)]
+    pub(super) struct ProfileLifecycleClaim {
+        owner: layer2_core::SubjectId,
+        lease: super::LifecycleLease,
+        writes: std::sync::Arc<tokio::sync::Mutex<()>>,
+    }
+
+    impl ProfileLifecycleClaim {
+        pub(super) async fn seal(
+            &self,
+            database: &mongodb::Database,
+            owner: Option<&str>,
+            session: &mut mongodb::ClientSession,
+        ) -> mongodb::error::Result<()> {
+            if owner != Some(self.owner.as_str())
+                || !super::agent_lifecycle_operations::seal_child_admission(
+                    database,
+                    self.owner.as_str(),
+                    &self.lease.id,
+                    &self.lease.token,
+                    session,
+                )
+                .await?
+            {
+                return Err(mongodb::error::Error::custom(
+                    "profile write lost its Agent lifecycle claim",
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    impl MongoProfileStore {
+        /// Bind the store used for this operation's immutable drafts and revisions.
+        pub(crate) fn for_lifecycle(
+            &self,
+            owner: &layer2_core::SubjectId,
+            lease: &super::LifecycleLease,
+        ) -> Self {
+            let mut scoped = self.clone();
+            scoped.lifecycle_claim = Some(ProfileLifecycleClaim {
+                owner: owner.clone(),
+                lease: lease.clone(),
+                writes: Default::default(),
+            });
+            scoped
+        }
+
+        pub(super) async fn serialize_lifecycle_profile_write(
+            &self,
+        ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+            match &self.lifecycle_claim {
+                // Agent and Workspace preparation can run in parallel, but their
+                // transactions both write the same lifecycle claim row.
+                Some(claim) => Some(claim.writes.lock().await),
+                None => None,
+            }
+        }
+
+        pub(super) async fn seal_profile_lifecycle(
+            &self,
+            owner: Option<&str>,
+            session: &mut mongodb::ClientSession,
+        ) -> Result<(), super::profiles::PublishError> {
+            if let Some(claim) = &self.lifecycle_claim {
+                let database = self.client.database(&self.agent_profiles.namespace().db);
+                claim
+                    .seal(&database, owner, session)
+                    .await
+                    .map_err(super::profiles::PublishError::Driver)?;
+            }
+            Ok(())
+        }
+    }
+}
 #[cfg(test)]
 mod profile_operator_mongo_integration_tests;
 mod profile_pin_admission {

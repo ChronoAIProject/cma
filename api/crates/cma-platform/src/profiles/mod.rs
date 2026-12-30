@@ -26,6 +26,7 @@ pub mod mongo_marketplace;
 pub mod mongo_operator;
 pub mod mongo_profiles;
 pub mod mongo_references;
+pub mod mongo_store;
 pub mod operator_inventory;
 pub mod operator_retirement;
 mod owned_creation;

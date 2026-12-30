@@ -1454,6 +1454,9 @@ mod profile_page_reads;
 #[path = "boundary/profile_index_plan.rs"]
 mod profile_index_plan;
 
+#[path = "boundary/profile_mongo_startup.rs"]
+mod profile_mongo_startup;
+
 #[path = "boundary/profile_indexes.rs"]
 mod profile_indexes;
 
