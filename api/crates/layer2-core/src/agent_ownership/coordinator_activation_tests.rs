@@ -529,6 +529,46 @@ async fn lifecycle_renewal_validates_all_replies_before_publishing_any() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn lifecycle_renewal_refuses_duplicate_foreign_and_changed_claims() {
+    let claim = startup_claim();
+    let mut valid = claim.clone();
+    valid.lease.lease_until_ms += 1;
+    let mut foreign = valid.clone();
+    foreign.resource_id = "unsubmitted-agent".into();
+    let mut changed = valid.clone();
+    changed.lease.op_id = "different-operation".into();
+    for (reply, error) in [
+        (
+            valid.clone(),
+            "lifecycle renewal returned a different claim",
+        ),
+        (changed, "lifecycle renewal returned a different claim"),
+        (
+            foreign,
+            "lifecycle renewal returned an unsubmitted resource",
+        ),
+    ] {
+        let store = Arc::new(HeldStore {
+            inner: Arc::new(MemoryOwnershipStore::default()),
+            hold: AtomicBool::new(false),
+            miss_lifecycle_renewal: false,
+            lifecycle_reply: Some(vec![valid.clone(), reply]),
+            committed: Notify::new(),
+            resume: Notify::new(),
+        });
+        let coordinator = OwnershipCoordinator::register(store, member("serving"))
+            .await
+            .unwrap();
+        let watch = coordinator.track_lifecycle_lease(claim.clone()).unwrap();
+        assert_eq!(
+            coordinator.renew_tracked_lifecycle_leases().await,
+            Err(OwnershipError::Invalid(error.into()))
+        );
+        assert_eq!(*watch.subscribe().borrow(), Some(claim.clone()));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn slow_grant_heartbeat_keeps_the_member_live_for_the_next_maintenance() {
     use crate::agent_ownership::MaintenanceStep;
 
