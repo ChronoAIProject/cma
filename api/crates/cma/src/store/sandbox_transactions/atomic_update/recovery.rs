@@ -13,7 +13,7 @@ use cma_am_mongo_primitives::guarded::{
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms;
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    next_rollback_generation, same_target_finality,
+    next_rollback_generation, quiescence_write, same_target_finality,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
@@ -27,24 +27,25 @@ pub(in crate::store) fn recovery_quiescence_filter(
     current: &Sandbox,
     revision: Document,
 ) -> Result<Document, SandboxStoreError> {
-    if current.id != ctx.sandbox_id
-        || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-        || ctx.lease.phase != OpExecPhase::Executing
-        || current
-            .in_flight_operation()
-            .is_none_or(|lease| lease.originating_fence() != ctx.lease.originating_fence())
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let authority = sandbox_phase_filter("rotating", ctx, OpExecPhase::Executing, true)?;
-    lifecycle_admission_filter(
+    let plan = quiescence_write(
+        ctx.sandbox_id.as_str(),
         current.id.as_str(),
-        Some(ctx.lease.op_fence),
-        "rotating",
+        ctx.lease.op_kind,
+        ctx.lease.phase,
+        ctx.lease.originating_fence(),
+        current.in_flight_operation().map(|lease| lease.originating_fence()),
+        ctx.lease.op_fence,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    let authority = sandbox_phase_filter(plan.status, ctx, plan.phase, true)?;
+    lifecycle_admission_filter(
+        plan.sandbox,
+        Some(plan.write_fence),
+        plan.status,
         doc! { "$and": [
             revision,
             authority,
-            { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
+            { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, plan.deadline_field] } },
         ] },
     )
     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))

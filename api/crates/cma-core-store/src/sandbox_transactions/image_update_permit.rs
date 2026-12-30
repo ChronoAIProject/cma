@@ -457,3 +457,41 @@ pub fn same_rollback_leg(current: Option<RollbackLeg<'_>>, expected: RollbackLeg
             && stored.deadline == expected.deadline
             && same_target_finality(stored.finality, expected.finality))
 }
+
+/// Coordinates of a guarded write of image-update quiescence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct QuiescenceWrite<'a> {
+    pub sandbox: &'a str,
+    pub write_fence: u64,
+    pub status: &'static str,
+    pub phase: OpExecPhase,
+    pub deadline_field: &'static str,
+}
+
+/// Admit only the original rotating row in the active image-operation phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_quiescence_filter_result(requested, current, kind, phase, origin, current_origin, write_fence, result)))]
+pub fn quiescence_write<'a>(
+    requested: &str,
+    current: &'a str,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    origin: u64,
+    current_origin: Option<u64>,
+    write_fence: u64,
+) -> Option<QuiescenceWrite<'a>> {
+    if current != requested
+        || !matches!(kind, MajorOpKind::UpdateSandboxImage)
+        || !matches!(phase, OpExecPhase::Executing)
+        || current_origin != Some(origin)
+    {
+        return None;
+    }
+    Some(QuiescenceWrite {
+        sandbox: current,
+        write_fence,
+        status: "rotating",
+        phase,
+        deadline_field: "$op_lease.deadline_at_ms",
+    })
+}

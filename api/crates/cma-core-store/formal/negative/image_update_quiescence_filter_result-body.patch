@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -486,1 +486,1 @@
+-        || current_origin != Some(origin)
++        || current_origin.is_none()

@@ -503,3 +503,76 @@ fn rollback_replay_and_park_keep_the_complete_original_reservation() {
         assert!(!same_rollback_leg(Some(different), leg));
     }
 }
+
+#[test]
+fn quiescence_write_keeps_the_original_selector_coordinates() {
+    use cma_core_store::sandbox_transactions::image_update_permit::quiescence_write;
+    use MajorOpKind::{RetireSandbox, UpdateSandboxImage};
+    use OpExecPhase::{Executing, FencingRollback};
+
+    let plan = quiescence_write(
+        "sandbox",
+        "sandbox",
+        UpdateSandboxImage,
+        Executing,
+        4,
+        Some(4),
+        7,
+    )
+    .unwrap();
+    assert_eq!(plan.sandbox, "sandbox");
+    assert_eq!(plan.write_fence, 7);
+    assert_eq!(plan.status, "rotating");
+    assert_eq!(plan.phase, Executing);
+    assert_eq!(plan.deadline_field, "$op_lease.deadline_at_ms");
+    assert!(quiescence_write(
+        "sandbox",
+        "other",
+        UpdateSandboxImage,
+        Executing,
+        4,
+        Some(4),
+        7
+    )
+    .is_none());
+    assert!(quiescence_write(
+        "sandbox",
+        "sandbox",
+        RetireSandbox,
+        Executing,
+        4,
+        Some(4),
+        7
+    )
+    .is_none());
+    assert!(quiescence_write(
+        "sandbox",
+        "sandbox",
+        UpdateSandboxImage,
+        FencingRollback,
+        4,
+        Some(4),
+        7
+    )
+    .is_none());
+    assert!(quiescence_write(
+        "sandbox",
+        "sandbox",
+        UpdateSandboxImage,
+        Executing,
+        4,
+        Some(7),
+        7
+    )
+    .is_none());
+    assert!(quiescence_write(
+        "sandbox",
+        "sandbox",
+        UpdateSandboxImage,
+        Executing,
+        4,
+        None,
+        7
+    )
+    .is_none());
+}

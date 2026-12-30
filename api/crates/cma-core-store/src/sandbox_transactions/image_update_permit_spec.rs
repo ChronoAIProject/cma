@@ -182,4 +182,19 @@ pub open spec fn image_update_leg_equality_result(current: Option<RollbackLeg>, 
         && image_update_finality_equality_result(stored.finality, expected.finality, true))
 }
 
+
+pub open spec fn image_update_quiescence_filter_result(
+    requested: &str, current: &str, kind: MajorOpKind, phase: OpExecPhase,
+    origin: u64, current_origin: Option<u64>, write_fence: u64, result: Option<QuiescenceWrite>,
+) -> bool {
+    let belongs = requested@ == current@ && kind is UpdateSandboxImage
+        && phase is Executing && current_origin == Some(origin);
+    match result {
+        None => !belongs,
+        Some(write) => belongs && write.sandbox@ == current@ && write.write_fence == write_fence
+            && write.phase == phase && write.status@ == "rotating"@
+            && write.deadline_field@ == "$op_lease.deadline_at_ms"@,
+    }
+}
+
 }

@@ -151,6 +151,13 @@ items = [
     "sandbox_transactions::image_update_permit::RollbackLeg::generation",
     "sandbox_transactions::image_update_permit::RollbackLeg::deadline",
     "sandbox_transactions::image_update_permit::same_rollback_leg",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite::sandbox",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite::write_fence",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite::status",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite::phase",
+    "sandbox_transactions::image_update_permit::QuiescenceWrite::deadline_field",
+    "sandbox_transactions::image_update_permit::quiescence_write",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    anchor_rollback_deadline_ms, next_rollback_generation, predecessor_matches, replay_stored_permit,
+    anchor_rollback_deadline_ms, next_rollback_generation, predecessor_matches, quiescence_write,
+    replay_stored_permit,
     closed_launch_matches, rollback_reservation_valid, transition_predecessor, ClosedLaunch,
     image_target_read_matches, same_rollback_leg, same_target_finality, target_finality_matches,
     ImageTargetCustody, ImageTargetIdentity, RollbackLeg, TargetFinality,
@@ -242,6 +243,15 @@ fn park_requires_the_original_rollback_deadline(observed: Option<RollbackLeg>, e
     let absent = same_rollback_leg(None, original);
     let checked = same_rollback_leg(observed, expected);
     assert(exact && !wrong_deadline && !absent && (checked ==> (observed matches Some(row) && row.deadline == expected.deadline && row.generation == expected.generation))); // checks image_update_leg_equality_result with image_update_permit_client::park_requires_the_original_rollback_deadline in image_update_permit::rollback_replay_and_park_keep_the_complete_original_reservation
+}
+
+
+fn quiescence_uses_the_current_fence_and_retained_origin() {
+    let exact = quiescence_write("sandbox", "sandbox", MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing, 4, Some(4), 7);
+    let missing = quiescence_write("sandbox", "sandbox", MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing, 4, None, 7);
+    let displaced = quiescence_write("sandbox", "sandbox", MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing, 4, Some(7), 7);
+    let rollback = quiescence_write("sandbox", "sandbox", MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback, 4, Some(4), 7);
+    assert((exact matches Some(plan) && plan.sandbox@ == "sandbox"@ && plan.status@ == "rotating"@ && plan.phase is Executing && plan.write_fence == 7 && plan.deadline_field@ == "$op_lease.deadline_at_ms"@) && missing is None && displaced is None && rollback is None); // checks image_update_quiescence_filter_result with image_update_permit_client::quiescence_uses_the_current_fence_and_retained_origin in image_update_permit::quiescence_write_keeps_the_original_selector_coordinates
 }
 
 }

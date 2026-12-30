@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -195,1 +195,1 @@
+-            && write.phase == phase && write.status@ == "rotating"@
++            && write.phase == phase && (write.status@ == "rotating"@ || write.status@ == "reviving"@)
