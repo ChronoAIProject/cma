@@ -1926,6 +1926,8 @@ items = [
     "profiles::workspace::WorkspaceLocation::RepositorySnapshot::reference",
     "profiles::workspace::WorkspaceLocation::RepositorySnapshot::url",
     "profiles::workspace::WorkspaceLocation::validate",
+    "profiles::workspace::same_location_text",
+    "profiles::workspace::same_workspace_location",
     "profiles::workspace::WorkspaceProfileContent",
     "profiles::workspace::WorkspaceProfileContent::agent_profiles",
     "profiles::workspace::WorkspaceProfileContent::credential_commands",

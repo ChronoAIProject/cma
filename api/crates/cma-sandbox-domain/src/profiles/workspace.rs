@@ -6,16 +6,32 @@ use serde::{Deserialize, Serialize};
 use super::common::{AgentProfileRef, ProfileError};
 use super::validation::{validate_command, validate_workspace_name, MAX_COMMAND_BYTES};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("workspace_equality_spec.rs");
+
 const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum WorkspaceLocation {
     RepositorySnapshot {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         connection_id: Option<String>,
     },
     PublicRepositorySnapshot {
@@ -25,12 +41,83 @@ pub enum WorkspaceLocation {
     },
     GitRepository {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
     },
     Directory {
         name: String,
     },
+}
+
+impl PartialEq for WorkspaceLocation {
+    // formal: core — Compare the exact stored destinations through same_workspace_location.
+    fn eq(&self, other: &Self) -> bool {
+        same_workspace_location(self, other)
+    }
+}
+
+/// A retained location's variant and every field contribute to its equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures workspace_location_equality_rule(left, right, equal)))]
+pub fn same_workspace_location(left: &WorkspaceLocation, right: &WorkspaceLocation) -> bool {
+    use WorkspaceLocation::*;
+
+    match (left, right) {
+        (
+            RepositorySnapshot {
+                url,
+                reference,
+                connection_id,
+            },
+            RepositorySnapshot {
+                url: other_url,
+                reference: other_ref,
+                connection_id: other_conn,
+            },
+        ) => {
+            url.as_str() == other_url.as_str()
+                && same_location_text(reference, other_ref)
+                && same_location_text(connection_id, other_conn)
+        }
+        (
+            PublicRepositorySnapshot {
+                url,
+                commit,
+                operation_id,
+            },
+            PublicRepositorySnapshot {
+                url: other_url,
+                commit: other_commit,
+                operation_id: other_op,
+            },
+        ) => {
+            url.as_str() == other_url.as_str()
+                && commit.as_str() == other_commit.as_str()
+                && operation_id.as_str() == other_op.as_str()
+        }
+        (
+            GitRepository { url, reference },
+            GitRepository {
+                url: other_url,
+                reference: other_ref,
+            },
+        ) => url.as_str() == other_url.as_str() && same_location_text(reference, other_ref),
+        (Directory { name }, Directory { name: other_name }) => {
+            name.as_str() == other_name.as_str()
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures location_text_equality_rule(left, right, equal)))]
+pub fn same_location_text(left: &Option<String>, right: &Option<String>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.as_str() == right.as_str(),
+        _ => false,
+    }
 }
 
 impl WorkspaceLocation {
@@ -117,14 +204,15 @@ fn github_authority(url: &str) -> Option<&str> {
     url.strip_prefix("https://")?.split(['/', '?', '#']).next()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceProfileContent {
     pub location: WorkspaceLocation,
     pub name: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub setup_commands: Vec<String>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub agent_profiles: Vec<AgentProfileRef>,
 }
 
@@ -209,8 +297,9 @@ impl WorkspaceProfileContent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceProfileRevision {
     pub profile_id: WorkspaceProfileId,
     pub revision: u32,
@@ -219,8 +308,9 @@ pub struct WorkspaceProfileRevision {
     pub published_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceProfileSnapshot {
     pub id: WorkspaceProfileId,
     pub revision: u32,

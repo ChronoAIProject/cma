@@ -271,3 +271,4 @@ include!("pause_client.rs");
 mod agent_profile_equality_client;
 
 mod consented_pause_client;
+mod workspace_profile_equality_client;

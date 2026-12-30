@@ -1,0 +1,9 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -117,5 +117,5 @@
+         (None, None) => true,
+         (Some(left), Some(right)) => left.as_str() == right.as_str(),
+-        _ => false,
++        _ => true,
+     }
+ }
