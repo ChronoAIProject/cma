@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
+#[path = "../../../cma-core-store/src/agent_operation.rs"]
 mod operation;
 pub(super) use operation::revive_child_lease;
 pub(super) mod save;
