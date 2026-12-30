@@ -126,6 +126,35 @@ pub(crate) fn check_artifact_publication_deadline<E, C: FnOnce() -> Result<(), E
     check_artifact_publication_window(!matches!(order, Ordering::Less), capability)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_publication_fence_result(observed, authorized, result)))]
+pub(crate) fn artifact_publication_fence_matches(
+    observed: (&str, &str, u64),
+    authorized: (&str, &str, u64),
+) -> bool {
+    observed.0 == authorized.0 && observed.1 == authorized.1 && observed.2 == authorized.2
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArtifactScopeView<'a> {
+    pub(crate) sandbox: &'a str,
+    pub(crate) agent: Option<&'a str>,
+    pub(crate) owner: (bool, &'a str),
+    pub(crate) independently_isolated: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_publication_scope_result(observed, authorized, result)))]
+pub(crate) fn artifact_publication_scope_matches(
+    observed: ArtifactScopeView<'_>,
+    authorized: ArtifactScopeView<'_>,
+) -> bool {
+    observed.sandbox == authorized.sandbox
+        && crate::rules::option_text_equal(observed.agent, authorized.agent)
+        && observed.owner.0 == authorized.owner.0
+        && observed.owner.1 == authorized.owner.1
+        && observed.independently_isolated == authorized.independently_isolated
+}
+
 /// Check the fence, retained binding and full scope in that order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires binding.requires(()), scope.requires(()),
@@ -176,6 +205,40 @@ mod tests {
                 }),
                 Err(ArtifactAuthorityError::Rejected)
             );
+        }
+    }
+
+    #[test]
+    fn artifact_publication_compares_all_observed_fence_fields() {
+        let fence = ("sandbox", "creation", 5);
+        assert!(artifact_publication_fence_matches(fence, fence));
+        for changed in [
+            ("other", "creation", 5),
+            ("sandbox", "recreated", 5),
+            ("sandbox", "creation", 6),
+        ] {
+            assert!(!artifact_publication_fence_matches(changed, fence));
+        }
+    }
+
+    #[test]
+    fn artifact_publication_compares_all_observed_scope_fields() {
+        let scope = ArtifactScopeView {
+            sandbox: "sandbox",
+            agent: Some("agent"),
+            owner: (false, "owner"),
+            independently_isolated: true,
+        };
+        assert!(artifact_publication_scope_matches(scope, scope));
+        for changed in [
+            ArtifactScopeView { sandbox: "other", ..scope },
+            ArtifactScopeView { agent: None, ..scope },
+            ArtifactScopeView { agent: Some("other"), ..scope },
+            ArtifactScopeView { owner: (true, "owner"), ..scope },
+            ArtifactScopeView { owner: (false, "other"), ..scope },
+            ArtifactScopeView { independently_isolated: false, ..scope },
+        ] {
+            assert!(!artifact_publication_scope_matches(changed, scope));
         }
     }
 }

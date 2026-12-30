@@ -1,14 +1,28 @@
 use std::{sync::Arc, time::Duration};
 
 use crate::agent_artifact_authority::{
+    artifact_publication_fence_matches, artifact_publication_scope_matches,
     check_artifact_publication_deadline, check_artifact_publication_snapshot, ArtifactAuthorityError,
+    ArtifactScopeView,
 };
 use crate::agent_artifact_policy::replay_observed_artifact;
 
 use super::{
     ArtifactAccess, ArtifactBinding, ArtifactSnapshot, ArtifactStoreFailure, StoredAgentArtifact,
 };
-use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
+use cma_types::resource_access::{
+    AccessError, ResourceCapability, ResourceScope, ResourceTarget, SharingIsolation,
+};
+
+// formal: no decision — Borrow the scope IDs and owner subject and project the isolation variant.
+fn scope_view(scope: &ResourceScope) -> ArtifactScopeView<'_> {
+    ArtifactScopeView {
+        sandbox: scope.sandbox_id.as_str(),
+        agent: scope.agent_id.as_ref().map(|id| id.as_str()),
+        owner: super::types::owner_view(&scope.owner),
+        independently_isolated: matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated),
+    }
+}
 
 /// Opaque live authority created only by the publication service. Persisted
 /// audit cannot be reconstructed into this proof or renew its deadline.
@@ -39,18 +53,21 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             ArtifactAuthorityError::Rejected => AccessError::RevalidationRequired.into(),
         })
     }
-    // formal: blocked — ArtifactSnapshot::fence and ArtifactSnapshot::scope supply host observations, and serde_json and SHA-256 encode the exact Worktree identity. check_artifact_publication_snapshot preserves refusal order, and artifact_binding_matches checks retained identity.
+    // formal: blocked — The host supplies the fence and scope, and serde_json and SHA-256 encode the Worktree identity. check_artifact_publication_snapshot preserves refusal order and the three comparators check the observed fence, binding and scope.
     pub fn validate_snapshot(&self, snapshot: &A::Snapshot) -> Result<(), A::Error> {
         self.require_current()?;
+        let observed = snapshot.fence();
+        let authorized = self.access.snapshot(&self.authorized).fence();
         check_artifact_publication_snapshot(
-            snapshot.fence() == self.access.snapshot(&self.authorized).fence(),
+            artifact_publication_fence_matches(
+                A::Snapshot::fence_fields(&observed),
+                A::Snapshot::fence_fields(&authorized),
+            ),
             || Ok(ArtifactBinding::from_snapshot(snapshot)?.matches(&self.record.binding)),
             || {
-                Ok(snapshot.scope(&self.target())?
-                    == self
-                        .access
-                        .snapshot(&self.authorized)
-                        .scope(&self.target())?)
+                let observed = snapshot.scope(&self.target())?;
+                let authorized = self.access.snapshot(&self.authorized).scope(&self.target())?;
+                Ok(artifact_publication_scope_matches(scope_view(&observed), scope_view(&authorized)))
             },
         )
         .map_err(|error: ArtifactAuthorityError<A::StoreError>| match error {

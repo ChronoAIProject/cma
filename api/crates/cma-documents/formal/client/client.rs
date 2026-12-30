@@ -3579,6 +3579,42 @@ pub fn check_artifact_publication_deadline(order: core::cmp::Ordering) {
     };
 }
 
+pub fn check_artifact_publication_fence(
+    observed: (&str, &str, u64), original: (&str, &str, u64),
+) {
+    use crate::agent_artifact_authority::artifact_publication_fence_matches;
+    let same = artifact_publication_fence_matches(observed, original);
+    assert(same <==> observed.0@ == original.0@ && observed.1@ == original.1@
+        && observed.2 == original.2);
+    let expected = ("sandbox", "creation", 5u64);
+    let old = artifact_publication_fence_matches(("sandbox", "creation", 4), expected);
+    let exact = artifact_publication_fence_matches(expected, expected);
+    assert(exact && !old); // checks artifact_publication_fence_result with check_artifact_publication_fence in artifact_publication_compares_all_observed_fence_fields
+}
+
+pub fn check_artifact_publication_scope(
+    observed: crate::agent_artifact_authority::ArtifactScopeView<'_>,
+    original: crate::agent_artifact_authority::ArtifactScopeView<'_>,
+) {
+    use crate::agent_artifact_authority::{artifact_publication_scope_matches, ArtifactScopeView};
+    let same = artifact_publication_scope_matches(observed, original);
+    let ghost agent_matches = match (observed.agent, original.agent) {
+        (Some(left), Some(right)) => left@ == right@,
+        (None, None) => true,
+        _ => false,
+    };
+    assert(same <==> observed.sandbox@ == original.sandbox@ && agent_matches
+        && observed.owner.0 == original.owner.0 && observed.owner.1@ == original.owner.1@
+        && observed.independently_isolated == original.independently_isolated);
+    let expected = ArtifactScopeView {
+        sandbox: "sandbox", agent: Some("agent"), owner: (false, "owner"), independently_isolated: true,
+    };
+    let changed = ArtifactScopeView { owner: (true, "owner"), ..expected };
+    let exact = artifact_publication_scope_matches(expected, expected);
+    let wrong_kind = artifact_publication_scope_matches(changed, expected);
+    assert(exact && !wrong_kind); // checks artifact_publication_scope_result with check_artifact_publication_scope in artifact_publication_compares_all_observed_scope_fields
+}
+
 pub fn check_artifact_authority_snapshot(fence: bool) {
     use crate::agent_artifact_authority::{check_artifact_publication_snapshot, ArtifactAuthorityError};
     let binding = || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) };

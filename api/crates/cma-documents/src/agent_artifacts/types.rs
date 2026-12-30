@@ -66,6 +66,7 @@ pub trait ArtifactSnapshot: Send + Sync {
     fn ancestry(&self) -> ArtifactAncestry<'_>;
     fn scope(&self, target: &ResourceTarget) -> Result<ResourceScope, Self::Error>;
     fn fence(&self) -> Self::Fence;
+    fn fence_fields(fence: &Self::Fence) -> (&str, &str, u64);
 }
 
 /// A historical audit assertion carried in the stored record.
@@ -232,7 +233,7 @@ impl ArtifactBinding {
 }
 
 // formal: no decision — Project the ResourceOwner variant and borrow its subject.
-fn owner_view(owner: &ResourceOwner) -> (bool, &str) {
+pub(super) fn owner_view(owner: &ResourceOwner) -> (bool, &str) {
     match owner {
         ResourceOwner::Person { subject } => (false, subject.as_str()),
         ResourceOwner::Organization { subject } => (true, subject.as_str()),

@@ -149,6 +149,15 @@ impl ArtifactSnapshot for ResourceAccessSnapshot {
     fn fence(&self) -> ResourcePolicyFence {
         self.fence()
     }
+
+    // formal: no decision — Borrow the retained fence columns and copy the policy revision.
+    fn fence_fields(fence: &ResourcePolicyFence) -> (&str, &str, u64) {
+        (
+            fence.sandbox_id.as_str(),
+            &fence.sandbox_created_at,
+            fence.policy_revision,
+        )
+    }
 }
 
 /// Preserve the retained audit's stored shape across the artifact port.

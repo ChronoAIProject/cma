@@ -1467,6 +1467,7 @@ items = [
     "agent_artifacts::ArtifactSnapshot::Fence",
     "agent_artifacts::ArtifactSnapshot::ancestry",
     "agent_artifacts::ArtifactSnapshot::fence",
+    "agent_artifacts::ArtifactSnapshot::fence_fields",
     "agent_artifacts::ArtifactSnapshot::scope",
     "agent_artifacts::ArtifactStoreFailure",
     "agent_artifacts::ArtifactStoreFailure::Capacity",
