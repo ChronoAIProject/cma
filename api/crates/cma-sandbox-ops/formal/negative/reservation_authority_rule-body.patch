@@ -1,10 +1,5 @@
 --- a/src/funding_rules.rs
 +++ b/src/funding_rules.rs
-@@ -420,4 +420,4 @@
-         Some(fence) => (source, fence),
+@@ -421,1 +421,1 @@
 -        None => (legacy_operation, 1),
--    }
--}
 +        None => (source, 1),
-+    }
-+}
