@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -241,7 +241,7 @@
+ // Rule — A ledger operation for another identity cannot supply status.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_matching_id(requested, observed, out)))]
+ pub fn require_revocation_id(requested: &str, observed: &str) -> Result<(), ExecutionError> {
+-    if requested == observed {
++    if requested != observed {
+         Ok(())
+     } else {
+         Err(ExecutionError::EvidenceMismatch)

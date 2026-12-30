@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1202,7 +1202,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_expiration_result(source, out)))]
+ pub fn request_bound_expiration<T: Copy>(source: &CredentialSource<T>) -> Option<T> {
+     match source {
+-        CredentialSource::RequestBoundRead { expires_at } => Some(*expires_at),
++        CredentialSource::RequestBoundRead { .. } => None,
+         _ => None,
+     }
+ }

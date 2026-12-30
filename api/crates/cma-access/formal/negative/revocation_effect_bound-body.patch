@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -237,7 +237,7 @@
+ // Rule — One retained member may contribute up to 128 effects.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_effect_bound(count, out)))]
+ pub fn revocation_effects_supported(count: u32) -> bool {
+-    count <= MAX_MEMBER_EFFECTS
++    count <= MAX_MEMBER_EFFECTS + 1
+ }
+
+ // Rule — Only a confirmed commit or recorded rejection is terminal.

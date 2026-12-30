@@ -92,6 +92,9 @@ path = "../cma-kit-mongo"
 [dependencies.cma-kit-telemetry]
 workspace = true
 
+[dependencies.cma-access]
+workspace = true
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "binary"

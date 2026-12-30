@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -8,7 +8,7 @@
+ pub open spec fn provider_membership_result(
+     principal: bool, credential: bool, caller: bool, count: usize, organization: bool, out: bool,
+ ) -> bool {
+-    !out <==> !principal || !credential || !caller || count != 1 || !organization
++    !out <==> !principal || !credential || !caller || count == 0 || !organization
+ }
+
+ pub open spec fn refreshed_membership_result<E>(

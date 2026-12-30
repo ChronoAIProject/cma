@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -66,7 +66,7 @@
+ pub open spec fn exact_binding_lineage(
+     owner: bool, sandbox: bool, workspace: bool, worktree: bool, agent: bool, agent_owner: bool, out: bool,
+ ) -> bool {
+-    !out <==> !owner || !sandbox || !workspace || !worktree || !agent || !agent_owner
++    !out ==> !owner || !sandbox || !workspace || !worktree || !agent || !agent_owner
+ }
+
+ pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, out: Result<(), DeferredStandingRefusal>) -> bool {

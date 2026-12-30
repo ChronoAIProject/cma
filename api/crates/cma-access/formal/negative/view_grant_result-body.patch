@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -334,7 +334,7 @@
+         view_details: true,
+         view_history: true,
+         view_artifacts: true,
+-        view_files: files,
++        view_files: true,
+         ..NO_GRANT
+     }
+ }

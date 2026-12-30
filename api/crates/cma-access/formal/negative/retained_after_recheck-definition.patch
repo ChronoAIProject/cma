@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -349,7 +349,7 @@
+             &&& #[trigger] recheck.ensures((), checked)
+             &&& out == match checked {
+                 Ok(()) => Ok(value),
+-                Err(error) => Err(error),
++                Err(_) => Ok(value),
+             }
+         },
+     }
