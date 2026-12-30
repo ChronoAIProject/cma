@@ -29,11 +29,11 @@ pub fn https_endpoint_valid(parts: &EndpointParts<'_>) -> bool {
 // Rule — An OAuth resource also permits HTTP on exactly localhost or 127.0.0.1.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures oauth_resource_endpoint_rule(parts, valid)))]
 pub fn oauth_resource_endpoint_valid(parts: &EndpointParts<'_>) -> bool {
-    https_endpoint_valid(parts)
-        || (parts.scheme == "http"
-            && (parts.host == Some("localhost") || parts.host == Some("127.0.0.1"))
-            && parts.username.is_empty()
-            && !parts.password_present
-            && !parts.query_present
-            && !parts.fragment_present)
+    (parts.scheme == "https" && parts.host.is_some()
+        || parts.scheme == "http"
+            && (parts.host == Some("localhost") || parts.host == Some("127.0.0.1")))
+        && parts.username.is_empty()
+        && !parts.password_present
+        && !parts.query_present
+        && !parts.fragment_present
 }
