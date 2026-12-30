@@ -1,6 +1,12 @@
 use super::*;
-use layer2_core::sandbox::AgentLogEntry;
 use mongodb::ClientSession;
+
+use crate::segment_response_advance::{
+    advance_result,
+    rules::{capture_check, should_read, CaptureCheck},
+};
+
+pub(super) use crate::segment_response_advance::classify;
 
 pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {
     before.has_same_output_head(after)
@@ -8,19 +14,6 @@ pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {
 
 pub(super) fn may_have_advanced(before: &Agent, after: &Agent, turn: Option<u64>) -> bool {
     before.may_have_output_advance(after, turn)
-}
-
-pub(super) fn classify(
-    before: &Agent,
-    after: &Agent,
-    turn: Option<u64>,
-    rows: &[AgentLogEntry],
-) -> SandboxStoreError {
-    if turn.is_some_and(|turn| before.proves_output_advance(after, turn, rows)) {
-        SandboxStoreError::CaptureAdvanced
-    } else {
-        SandboxStoreError::SequenceConflict
-    }
 }
 
 pub(super) fn check(
@@ -41,13 +34,10 @@ pub(super) fn check(
         after_revision = after.revision,
         "Responses v2 output capture changed"
     );
-    match (proven, allow_advance) {
-        (true, true) => Ok(()),
-        (true, false) => Err(SandboxStoreError::CaptureAdvanced),
-        (false, _) => Err(SandboxStoreError::SequenceConflict),
-    }
+    advance_result(proven, allow_advance)
 }
 
+// formal: blocked — The async certified log reader executes segment_response_advance::rules::should_read and returns rows for advance_proven.
 pub(super) async fn legacy<P: ReadPort>(
     store: &P,
     before: &Agent,
@@ -56,7 +46,10 @@ pub(super) async fn legacy<P: ReadPort>(
     turn: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<SandboxStoreError, SandboxStoreError> {
-    if !head.has_integrity_proof() || !may_have_advanced(before, after, turn) {
+    if !should_read(
+        head.has_integrity_proof(),
+        may_have_advanced(before, after, turn),
+    ) {
         return Ok(SandboxStoreError::SequenceConflict);
     }
     let rows = store
@@ -77,6 +70,7 @@ pub(super) async fn legacy<P: ReadPort>(
     ))
 }
 
+// formal: blocked — ClientSession and the async certified log reader execute segment_response_advance::rules::capture_check and advance_disposition.
 pub(super) async fn check_legacy<P: ReadPort>(
     store: &P,
     before: &Agent,
@@ -86,12 +80,22 @@ pub(super) async fn check_legacy<P: ReadPort>(
     session: &mut ClientSession,
     allow_advance: bool,
 ) -> Result<bool, SandboxStoreError> {
-    if head.last_seq() == before.conversation.last_seq {
-        if (after.revision == before.revision || allow_advance) && !same_output_head(before, after)
-        {
-            return Err(SandboxStoreError::SequenceConflict);
+    match capture_check(
+        head.last_seq(),
+        before.conversation.last_seq,
+        after.revision,
+        before.revision,
+        allow_advance,
+    ) {
+        CaptureCheck::Keep => return Ok(false),
+        CaptureCheck::RequireSameHead => {
+            return if same_output_head(before, after) {
+                Ok(false)
+            } else {
+                Err(SandboxStoreError::SequenceConflict)
+            };
         }
-        return Ok(false);
+        CaptureCheck::ReadHistory => {}
     }
     let outcome = legacy(store, before, after, head, turn, session).await?;
     let proven = outcome == SandboxStoreError::CaptureAdvanced;
