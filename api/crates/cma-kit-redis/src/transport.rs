@@ -325,7 +325,7 @@ fn millis(origin: Instant) -> u64 {
     bounded_millis(origin.elapsed().as_millis())
 }
 
-// formal: no decision — Emit the fixed transport counter with its caller's outcome label.
+// formal: blocked — The metrics counter macro dispatches to the recorder using the fixed metric name and the supplied outcome label. | wake_offer_records_invalid_shard
 fn record(outcome: &'static str) {
     metrics::counter!("cma_wake_transport_total", "outcome" => outcome).increment(1);
 }

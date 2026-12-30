@@ -1,7 +1,15 @@
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
+
 use cma_kit_redis::{
     breaker::{bounded_millis, initial_retry, retry_after_failure, retry_due, retry_wait},
     wake::{decode, encode, topic_wake, wake_deadline},
     AddressPart, WakeConfig, WakeConfigError,
+};
+use metrics::{
+    Counter, CounterFn, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit,
 };
 
 #[test]
@@ -12,6 +20,67 @@ fn address_parts_refuse_separators_and_overflow() {
     for value in ["", "west:2", "west*2", "west?2", "wést", &"x".repeat(65)] {
         assert!(AddressPart::parse(value).is_none(), "{value:?}");
     }
+}
+
+#[derive(Default)]
+struct Count(AtomicU64);
+
+impl CounterFn for Count {
+    fn increment(&self, value: u64) {
+        self.0.fetch_add(value, Ordering::Relaxed);
+    }
+
+    fn absolute(&self, value: u64) {
+        self.0.fetch_max(value, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct CounterCapture {
+    keys: Mutex<Vec<Key>>,
+    count: Arc<Count>,
+}
+
+impl Recorder for CounterCapture {
+    fn describe_counter(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+    fn describe_gauge(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+    fn describe_histogram(&self, _: KeyName, _: Option<Unit>, _: SharedString) {}
+
+    fn register_counter(&self, key: &Key, _: &Metadata<'_>) -> Counter {
+        self.keys.lock().unwrap().push(key.clone());
+        Counter::from_arc(self.count.clone())
+    }
+
+    fn register_gauge(&self, _: &Key, _: &Metadata<'_>) -> Gauge {
+        Gauge::noop()
+    }
+
+    fn register_histogram(&self, _: &Key, _: &Metadata<'_>) -> Histogram {
+        Histogram::noop()
+    }
+}
+
+#[test]
+fn wake_offer_records_invalid_shard() {
+    let replica = AddressPart::parse("receiver").unwrap();
+    let (publisher, _driver) = WakeConfig::parse("redis://127.0.0.1:6380", "trial")
+        .unwrap()
+        .wake_pair(replica.clone(), 8);
+    let capture = CounterCapture::default();
+    metrics::with_local_recorder(&capture, || {
+        publisher.offer(&replica, 7);
+        publisher.offer(&replica, 8);
+    });
+
+    let keys = capture.keys.lock().unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].name(), "cma_wake_transport_total");
+    let labels: Vec<_> = keys[0]
+        .labels()
+        .map(|label| (label.key(), label.value()))
+        .collect();
+    assert_eq!(labels, [("outcome", "invalid_shard")]);
+    assert_eq!(capture.count.0.load(Ordering::Relaxed), 1);
 }
 
 #[test]
