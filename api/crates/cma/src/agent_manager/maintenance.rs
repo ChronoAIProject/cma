@@ -1,30 +1,9 @@
 use super::*;
-use cma_operation_runner::receiver_maintenance::{
-    receiver_maintenance_plan, ReceiverMaintenancePlan, ReceiverMaintenanceStep,
+use cma_operation_runner::{
+    receiver::{receiver_custody_retry, receiver_retry_batch, RETRIES_PER_PASS},
+    receiver_maintenance::{run_receiver_maintenance, ReceiverMaintenanceStep},
 };
 use layer2_core::agent_ownership::{Authority, BackgroundHandoffError, OwnershipError};
-use std::future::Future;
-
-// Pass state through each future so the spawned renewal task can require Send.
-// formal: blocked — Await each maintenance action and propagate the first error. | receiver_maintenance_awaits_steps_in_order
-async fn run_receiver_maintenance<State, Work>(
-    contains_failures: bool,
-    mut state: State,
-    mut perform: impl FnMut(State, ReceiverMaintenanceStep) -> Work + Send,
-) -> Result<(), OwnershipError>
-where
-    State: Send,
-    Work: Future<Output = Result<State, OwnershipError>> + Send,
-{
-    let steps = match receiver_maintenance_plan(contains_failures) {
-        ReceiverMaintenancePlan::Contained(step) => return perform(state, step).await.map(drop),
-        ReceiverMaintenancePlan::Legacy(steps) => steps,
-    };
-    for step in steps {
-        state = perform(state, step).await?;
-    }
-    Ok(())
-}
 
 impl AgentManager {
     pub(super) async fn handoff_receiver(
@@ -175,23 +154,21 @@ impl AgentManager {
         if unconfirmed.is_empty() {
             return Ok(());
         }
-        let start = self.unconfirmed_cursor.fetch_add(4, Ordering::Relaxed) % unconfirmed.len();
-        for index in 0..unconfirmed.len().min(4) {
-            let authority = &unconfirmed[(start + index) % unconfirmed.len()];
-            match self
+        let cursor = self
+            .unconfirmed_cursor
+            .fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
+        let plan = receiver_retry_batch(cursor, unconfirmed.len()).expect("unconfirmed is nonempty");
+        for authority in unconfirmed.iter().cycle().skip(plan.start).take(plan.count) {
+            let observed = self
                 .coordinator
                 .forget_unconfirmed_retirement(authority)
-                .await
-            {
-                Ok(true) => {
-                    self.containment_times
-                        .lock()
-                        .unwrap()
-                        .remove(&authority.token);
-                    continue;
-                }
-                Ok(false) | Err(OwnershipError::Unavailable(_)) => {}
-                Err(error) => return Err(error),
+                .await;
+            if !receiver_custody_retry(observed)? {
+                self.containment_times
+                    .lock()
+                    .unwrap()
+                    .remove(&authority.token);
+                continue;
             }
             self.registry.detach_owner(&authority.token);
             match self.handoff_receiver(authority).await {

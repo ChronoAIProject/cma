@@ -33,10 +33,8 @@ pub fn check_agent_reply_slot_fields<T, Status>(target: &QuiescenceTarget, reply
     }
 }
 
-pub fn check_startup_open_route(
-    access: cma_sandbox_domain::profiles::sandbox::ModelAccess, phase: cma_sandbox_domain::OpExecPhase,
-) {
-    use cma_sandbox_domain::{profiles::sandbox::ModelAccess, OpExecPhase};
+pub fn check_startup_open_route(access: cma_sandbox_domain::profiles::sandbox::ModelAccess, phase: OpExecPhase) {
+    use cma_sandbox_domain::profiles::sandbox::ModelAccess;
     let selected = startup_open_route(access, phase);
     assert((selected is Inspect) <==> (access is ChronoaiManaged && phase is FencingRollback)); // checks startup_open_route_result with check_startup_open_route in fenced_timeout::startup_open_ready::open_route_preserves_direct_and_sign_in_eligibility
     assert((selected is TryDirect) <==> (access is ChronoaiManaged && phase is Executing));

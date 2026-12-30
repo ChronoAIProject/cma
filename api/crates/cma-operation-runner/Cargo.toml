@@ -1966,6 +1966,7 @@ items = [
     "receiver_maintenance::cooperative_handoff_blocked",
     "receiver_maintenance::inactive_retirement_eligible",
     "receiver_maintenance::receiver_maintenance_plan",
+    "receiver_maintenance::run_receiver_maintenance",
 ]
 
 [[package.metadata.cma.does]]
