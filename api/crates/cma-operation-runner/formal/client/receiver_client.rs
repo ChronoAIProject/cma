@@ -1,5 +1,8 @@
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
+use cma_operation_runner::receiver::{native_claim_home_policy_matches, native_claim_labels_match,
+    native_claim_policies_match, native_claim_secrets_match, NativeClaimHomeMode, NativeClaimHomePolicy,
+    NativeClaimPolicies};
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, cold_rollback_step, ColdRollbackEvidence, ColdRollbackRead, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
     provider_entry, provider_startup_window_ms, provider_startup_window_required, ProviderEntry,
@@ -764,11 +767,102 @@ pub fn check_receiver_readback(observed: Option<(u64, u128)>, local: Option<u128
     }
 }
 
-pub fn fixture_native_request_ids() -> NativeClaimRequestIds<'static> {
+pub fn fixture_native_request_ids() -> (ids: NativeClaimRequestIds<'static>)
+    ensures ids.volume@ == "volume"@,
+{
     NativeClaimRequestIds {
         pool_name: "pool", pool_uid: "pu", template_name: "template", template_uid: "tu",
         configuration: "configuration", volume: "volume", sandbox: "sandbox", scope: None,
     }
+}
+
+fn native_home_fixture() -> (home: NativeClaimHomePolicy<'static>)
+    ensures home.capacity_gib == 8,
+{
+    NativeClaimHomePolicy { mode: NativeClaimHomeMode::Snapshot, storage_class: "store", capacity_gib: 8,
+        template: "template", generation: "1" }
+}
+
+fn native_policy_fixture() -> (policy: NativeClaimPolicies<'static>)
+    ensures policy.memory_mib == 1024,
+{
+    let home = native_home_fixture();
+    NativeClaimPolicies { cold_canary: false, pool_generation: 4, image: "image", image_labels: &[],
+        cpu_millis: 512, memory_mib: 1024, pool_home: home, allocation_home: home,
+        runtime_class: None, service_account: "sa", image_pull_secrets: &[], fs_group_on_root_mismatch: false }
+}
+
+spec fn observed_native_home(policy: NativeClaimHomePolicy<'_>) -> (NativeClaimHomeMode, Seq<char>, u32, Seq<char>, Seq<char>) {
+    (policy.mode, policy.storage_class@, policy.capacity_gib, policy.template@, policy.generation@)
+}
+
+spec fn observed_native_labels(labels: &[(&str, &str)]) -> Seq<(Seq<char>, Seq<char>)> {
+    labels@.map_values(|label: (&str, &str)| (label.0@, label.1@))
+}
+
+spec fn observed_native_secrets(secrets: &[&str]) -> Seq<Seq<char>> {
+    secrets@.map_values(|secret: &str| secret@)
+}
+
+spec fn observed_native_policies(stored: NativeClaimPolicies<'_>, receipt: NativeClaimPolicies<'_>) -> bool {
+    &&& stored.cold_canary == receipt.cold_canary && stored.pool_generation == receipt.pool_generation
+    &&& stored.image@ == receipt.image@ && stored.cpu_millis == receipt.cpu_millis && stored.memory_mib == receipt.memory_mib
+    &&& observed_native_home(stored.pool_home) == observed_native_home(receipt.pool_home)
+    &&& observed_native_home(stored.allocation_home) == observed_native_home(receipt.allocation_home)
+    &&& observed_native_labels(stored.image_labels) =~= observed_native_labels(receipt.image_labels)
+    &&& observed_native_secrets(stored.image_pull_secrets) =~= observed_native_secrets(receipt.image_pull_secrets)
+    &&& stored.service_account@ == receipt.service_account@ && stored.fs_group_on_root_mismatch == receipt.fs_group_on_root_mismatch
+    &&& match (stored.runtime_class, receipt.runtime_class) {
+        (Some(before), Some(after)) => before@ == after@,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub fn check_native_claim_home_policy(stored: NativeClaimHomePolicy<'_>, receipt: NativeClaimHomePolicy<'_>) {
+    let fixture = native_home_fixture();
+    let other = NativeClaimHomePolicy { capacity_gib: 9, ..fixture };
+    let changed = native_claim_home_policy_matches(fixture, other);
+    assert(!changed); // checks native_claim_home_policy_result with check_native_claim_home_policy in receiver_cases::native_claim_home_keeps_the_recorded_policy_fields
+    let exact = native_claim_home_policy_matches(fixture, fixture);
+    assert(exact);
+    let matched = native_claim_home_policy_matches(stored, receipt);
+    assert(matched <==> observed_native_home(stored) == observed_native_home(receipt));
+}
+
+pub fn check_native_claim_labels(stored: &[(&str, &str)], receipt: &[(&str, &str)]) {
+    proof { reveal_strlit("one"); reveal_strlit("two"); }
+    let one: &[(&str, &str)] = &[("label", "one")];
+    let other: &[(&str, &str)] = &[("label", "two")];
+    let changed = native_claim_labels_match(one, other);
+    assert(!changed); // checks native_claim_label_result with check_native_claim_labels in receiver_cases::native_claim_label_names_values_and_order_are_exact
+    let exact = native_claim_labels_match(one, one);
+    assert(exact);
+    let matched = native_claim_labels_match(stored, receipt);
+    assert(matched <==> observed_native_labels(stored) =~= observed_native_labels(receipt));
+}
+
+pub fn check_native_claim_secrets(stored: &[&str], receipt: &[&str]) {
+    proof { reveal_strlit("one"); reveal_strlit("two"); }
+    let one: &[&str] = &["one"];
+    let other: &[&str] = &["two"];
+    let changed = native_claim_secrets_match(one, other);
+    assert(!changed); // checks native_claim_secrets_result with check_native_claim_secrets in receiver_cases::native_claim_pull_secret_order_is_exact
+    let exact = native_claim_secrets_match(one, one);
+    assert(exact);
+    let matched = native_claim_secrets_match(stored, receipt);
+    assert(matched <==> observed_native_secrets(stored) =~= observed_native_secrets(receipt));
+}
+
+pub fn check_native_claim_policies(stored: NativeClaimPolicies<'_>, receipt: NativeClaimPolicies<'_>) {
+    let fixture = native_policy_fixture();
+    let different = NativeClaimPolicies { memory_mib: 2048, ..fixture };
+    let changed = native_claim_policies_match(fixture, different);
+    assert(!changed); // checks native_claim_policies_result with check_native_claim_policies in receiver_cases::native_claim_policy_keeps_both_home_policies_and_pool_configuration
+    let exact = native_claim_policies_match(fixture, fixture);
+    assert(exact);
+    let matched = native_claim_policies_match(stored, receipt);
+    assert(matched <==> observed_native_policies(stored, receipt));
 }
 
 pub fn check_native_claim_request_ids(stored: NativeClaimRequestIds<'_>, receipt: NativeClaimRequestIds<'_>) {
@@ -794,13 +888,14 @@ pub fn check_native_claim_request_ids(stored: NativeClaimRequestIds<'_>, receipt
 pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     proof { reveal_strlit("claim"); reveal_strlit("uid"); reveal_strlit("v1"); reveal_strlit("volume"); reveal_strlit("different"); }
     let fixture = fixture_native_request_ids();
+    let policies = native_policy_fixture();
     let different_home = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
         stored_request: fixture,
         receipt_request: NativeClaimRequestIds { volume: "different", ..fixture },
-        provider_policies_match: true, stored_generation: 1, receipt_generation: 1,
+        stored_policies: policies, receipt_policies: policies, network_policy_match: true, stored_generation: 1, receipt_generation: 1,
         expected_generation: 1, operation: MajorOpKind::ClaimPreparedSandbox,
     });
     assert(!different_home); // checks receiver_native_claim_result with check_receiver_native_claim in receiver_cases::native_receiver_claim_pins_prepared_generation_and_exact_receipt
@@ -808,7 +903,8 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 2,
+        stored_request: fixture, receipt_request: fixture, stored_policies: policies, receipt_policies: policies,
+        network_policy_match: true, stored_generation: 1, receipt_generation: 2,
         expected_generation: 1, operation: MajorOpKind::UpdateSandboxImage,
     });
     assert(!different_receipt);
@@ -816,14 +912,16 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
+        stored_request: fixture, receipt_request: fixture, stored_policies: policies, receipt_policies: policies,
+        network_policy_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::ClaimPreparedSandbox,
     });
     assert(!changed);
     let historical = receiver_native_claim_matches(ReceiverNativeClaim {
         stored: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         receipt: ReceiverClaimIdentity { uid: "uid", name: "claim", sandbox_name: None },
         expected_uid: "uid", stored_version: "v1", expected_version: "v1",
-        stored_request: fixture, receipt_request: fixture, provider_policies_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
+        stored_request: fixture, receipt_request: fixture, stored_policies: policies, receipt_policies: policies,
+        network_policy_match: true, stored_generation: 1, receipt_generation: 1, expected_generation: 2, operation: MajorOpKind::UpdateSandboxImage,
     });
     assert(historical);
     let ghost snapshot = observed;
@@ -831,7 +929,7 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
     assert(accepted ==> snapshot.stored.uid@ == snapshot.expected_uid@
         && snapshot.stored_version@ == snapshot.expected_version@
         && snapshot.stored.uid@ == snapshot.receipt.uid@ && snapshot.stored.name@ == snapshot.receipt.name@
-        && snapshot.provider_policies_match && snapshot.stored_generation == snapshot.receipt_generation);
+        && snapshot.network_policy_match && snapshot.stored_generation == snapshot.receipt_generation);
     assert(accepted && snapshot.operation is ClaimPreparedSandbox ==> snapshot.stored_generation == snapshot.expected_generation);
     let ghost same_sandbox = match (snapshot.stored.sandbox_name, snapshot.receipt.sandbox_name) {
         (Some(stored), Some(receipt)) => stored@ == receipt@,
@@ -852,9 +950,11 @@ pub fn check_receiver_native_claim(observed: ReceiverNativeClaim<'_>) {
             _ => false,
         };
     assert(accepted ==> request_matches);
+    let ghost policies_match = observed_native_policies(snapshot.stored_policies, snapshot.receipt_policies);
+    assert(accepted ==> policies_match);
     assert(!accepted ==> !same_sandbox || !request_matches || snapshot.stored.uid@ != snapshot.expected_uid@
         || snapshot.stored_version@ != snapshot.expected_version@ || snapshot.stored.uid@ != snapshot.receipt.uid@
-        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.provider_policies_match
+        || snapshot.stored.name@ != snapshot.receipt.name@ || !snapshot.network_policy_match || !policies_match
         || snapshot.stored_generation != snapshot.receipt_generation
         || (snapshot.operation is ClaimPreparedSandbox && snapshot.stored_generation != snapshot.expected_generation));
 }

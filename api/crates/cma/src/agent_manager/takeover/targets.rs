@@ -5,8 +5,8 @@ use cma_operation_runner::receiver::{
     allocated_receiver_home_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
-    ReviveFrom,
+    NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds,
+    ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
@@ -17,7 +17,7 @@ use layer2_core::{
 use layer3_adapter::{
     owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
     wire::v4::RuntimeIdentity,
-    HomeVolumeAttachment, RuntimeHandle,
+    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, RuntimeHandle,
 };
 
 // formal: no decision — Borrow the exact identifiers from the persisted provider request.
@@ -37,6 +37,45 @@ fn native_claim_request_ids(
             .scope
             .as_ref()
             .map(layer3_adapter::HomeVolumeScope::as_str),
+    }
+}
+
+// formal: no decision — Borrow each field of the recorded Home policy.
+fn native_claim_home_policy(policy: &HomeVolumePolicy) -> NativeClaimHomePolicy<'_> {
+    NativeClaimHomePolicy {
+        mode: match policy.mode {
+            HomeVolumeMode::LegacySnapshot => NativeClaimHomeMode::Snapshot,
+            HomeVolumeMode::NativeVctEmptyV1 => NativeClaimHomeMode::NativeEmpty,
+            HomeVolumeMode::NativeVctFullHomeV2 => NativeClaimHomeMode::NativeFull,
+        },
+        storage_class: &policy.storage_class,
+        capacity_gib: policy.capacity_gib,
+        template: &policy.template_name,
+        generation: &policy.template_generation,
+    }
+}
+
+// formal: no decision — Borrow each plain policy field and use the observed ordered lists.
+fn native_claim_policies<'a>(
+    request: &'a layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    image_labels: &'a [(&'a str, &'a str)],
+    image_pull_secrets: &'a [&'a str],
+) -> NativeClaimPolicies<'a> {
+    let spec = &request.pool.spec;
+    let pod = &request.pool.pod_policy;
+    NativeClaimPolicies {
+        cold_canary: spec.cold_canary,
+        pool_generation: spec.generation,
+        image: &spec.image.uri,
+        image_labels,
+        cpu_millis: spec.cpu_millis,
+        memory_mib: spec.memory_mib,
+        pool_home: native_claim_home_policy(&spec.home),
+        allocation_home: native_claim_home_policy(&request.home.policy),
+        runtime_class: pod.runtime_class.as_deref(),
+        service_account: &pod.service_account,
+        image_pull_secrets,
+        fs_group_on_root_mismatch: pod.fs_group_change_policy.is_some(),
     }
 }
 
@@ -319,6 +358,42 @@ impl ReceiverTarget {
             (None, None) if home.native_pool.is_none() => {}
             (Some(expected), Some(authority)) => {
                 let stored = home.retained_native_claim()?;
+                let stored_labels = stored
+                    .request
+                    .pool
+                    .spec
+                    .image
+                    .labels
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>();
+                let receipt_labels = authority
+                    .claim
+                    .request
+                    .pool
+                    .spec
+                    .image
+                    .labels
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect::<Vec<_>>();
+                let stored_secrets = stored
+                    .request
+                    .pool
+                    .pod_policy
+                    .image_pull_secrets
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                let receipt_secrets = authority
+                    .claim
+                    .request
+                    .pool
+                    .pod_policy
+                    .image_pull_secrets
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
                 if !receiver_native_claim_matches(ReceiverNativeClaim {
                     stored: ReceiverClaimIdentity {
                         uid: &stored.uid,
@@ -335,11 +410,23 @@ impl ReceiverTarget {
                     expected_version: &expected.resource_version,
                     stored_request: native_claim_request_ids(&stored.request),
                     receipt_request: native_claim_request_ids(&authority.claim.request),
-                    provider_policies_match: stored.request.pool.spec
-                        == authority.claim.request.pool.spec
-                        && stored.request.pool.pod_policy
-                            == authority.claim.request.pool.pod_policy
-                        && stored.request.home.policy == authority.claim.request.home.policy,
+                    stored_policies: native_claim_policies(
+                        &stored.request,
+                        &stored_labels,
+                        &stored_secrets,
+                    ),
+                    receipt_policies: native_claim_policies(
+                        &authority.claim.request,
+                        &receipt_labels,
+                        &receipt_secrets,
+                    ),
+                    network_policy_match: stored.request.pool.pod_policy.template_network_policy
+                        == authority
+                            .claim
+                            .request
+                            .pool
+                            .pod_policy
+                            .template_network_policy,
                     stored_generation: stored.request.runtime_generation,
                     receipt_generation: authority.claim.request.runtime_generation,
                     expected_generation: ctx.runtime_generation,

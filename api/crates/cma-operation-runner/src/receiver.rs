@@ -500,6 +500,136 @@ pub fn native_claim_request_ids_match(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum NativeClaimHomeMode {
+    Snapshot,
+    NativeEmpty,
+    NativeFull,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NativeClaimHomePolicy<'a> {
+    pub mode: NativeClaimHomeMode,
+    pub storage_class: &'a str,
+    pub capacity_gib: u32,
+    pub template: &'a str,
+    pub generation: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct NativeClaimPolicies<'a> {
+    pub cold_canary: bool,
+    pub pool_generation: u64,
+    pub image: &'a str,
+    pub image_labels: &'a [(&'a str, &'a str)],
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub pool_home: NativeClaimHomePolicy<'a>,
+    pub allocation_home: NativeClaimHomePolicy<'a>,
+    pub runtime_class: Option<&'a str>,
+    pub service_account: &'a str,
+    pub image_pull_secrets: &'a [&'a str],
+    pub fs_group_on_root_mismatch: bool,
+}
+
+/// Rule — The exact stored Home policy persists with its request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_home_policy_result(stored, receipt, result)))]
+pub fn native_claim_home_policy_matches(
+    stored: NativeClaimHomePolicy<'_>,
+    receipt: NativeClaimHomePolicy<'_>,
+) -> bool {
+    stored.storage_class == receipt.storage_class
+        && stored.capacity_gib == receipt.capacity_gib
+        && stored.template == receipt.template
+        && stored.generation == receipt.generation
+        && matches!(
+            (stored.mode, receipt.mode),
+            (NativeClaimHomeMode::Snapshot, NativeClaimHomeMode::Snapshot)
+                | (
+                    NativeClaimHomeMode::NativeEmpty,
+                    NativeClaimHomeMode::NativeEmpty
+                )
+                | (
+                    NativeClaimHomeMode::NativeFull,
+                    NativeClaimHomeMode::NativeFull
+                )
+        )
+}
+
+/// Rule — The recorded image label names, values and order all persist.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_label_result(stored, receipt, result)))]
+pub fn native_claim_labels_match(stored: &[(&str, &str)], receipt: &[(&str, &str)]) -> bool {
+    if stored.len() != receipt.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= stored.len(), stored.len() == receipt.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] stored[i]).0@ == (#[trigger] receipt[i]).0@
+                && stored[i].1@ == receipt[i].1@,
+        decreases stored.len() - index,
+    ))]
+    while index < stored.len() {
+        let (key, value) = stored[index];
+        let (other_key, other_value) = receipt[index];
+        if key != other_key || value != other_value {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Rule — The exact ordered pull secret names persist with the Pod policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_secrets_result(stored, receipt, result)))]
+pub fn native_claim_secrets_match(stored: &[&str], receipt: &[&str]) -> bool {
+    if stored.len() != receipt.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= stored.len(), stored.len() == receipt.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] stored[i])@ == (#[trigger] receipt[i])@,
+        decreases stored.len() - index,
+    ))]
+    while index < stored.len() {
+        if stored[index] != receipt[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Rule — Pin every plain field of both observed provider request policies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_policies_result(stored, receipt, result)))]
+pub fn native_claim_policies_match(
+    stored: NativeClaimPolicies<'_>,
+    receipt: NativeClaimPolicies<'_>,
+) -> bool {
+    stored.cold_canary == receipt.cold_canary
+        && stored.pool_generation == receipt.pool_generation
+        && stored.image == receipt.image
+        && native_claim_labels_match(stored.image_labels, receipt.image_labels)
+        && stored.cpu_millis == receipt.cpu_millis
+        && stored.memory_mib == receipt.memory_mib
+        && native_claim_home_policy_matches(stored.pool_home, receipt.pool_home)
+        && native_claim_home_policy_matches(stored.allocation_home, receipt.allocation_home)
+        && stored.service_account == receipt.service_account
+        && native_claim_secrets_match(stored.image_pull_secrets, receipt.image_pull_secrets)
+        && stored.fs_group_on_root_mismatch == receipt.fs_group_on_root_mismatch
+        && match (stored.runtime_class, receipt.runtime_class) {
+            (Some(stored), Some(receipt)) => stored == receipt,
+            (None, None) => true,
+            _ => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverNativeClaim<'a> {
     pub stored: ReceiverClaimIdentity<'a>,
     pub receipt: ReceiverClaimIdentity<'a>,
@@ -508,7 +638,9 @@ pub struct ReceiverNativeClaim<'a> {
     pub expected_version: &'a str,
     pub stored_request: NativeClaimRequestIds<'a>,
     pub receipt_request: NativeClaimRequestIds<'a>,
-    pub provider_policies_match: bool,
+    pub stored_policies: NativeClaimPolicies<'a>,
+    pub receipt_policies: NativeClaimPolicies<'a>,
+    pub network_policy_match: bool,
     pub stored_generation: u64,
     pub receipt_generation: u64,
     pub expected_generation: u64,
@@ -523,7 +655,8 @@ pub fn receiver_native_claim_matches(observed: ReceiverNativeClaim<'_>) -> bool 
         && observed.stored.uid == observed.receipt.uid
         && observed.stored.name == observed.receipt.name
         && native_claim_request_ids_match(observed.stored_request, observed.receipt_request)
-        && observed.provider_policies_match
+        && native_claim_policies_match(observed.stored_policies, observed.receipt_policies)
+        && observed.network_policy_match
         && observed.stored_generation == observed.receipt_generation
         && match (observed.stored.sandbox_name, observed.receipt.sandbox_name) {
             (Some(stored), Some(receipt)) => stored == receipt,

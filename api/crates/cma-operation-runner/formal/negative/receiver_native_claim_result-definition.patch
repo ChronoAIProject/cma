@@ -1,16 +1,8 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -407,7 +407,9 @@
-         && (stored.uid@, stored.name@) == (receipt.uid@, receipt.name@)
--        && same_sandbox && observed.provider_policies_match
+@@ -494,4 +494,3 @@
+         && same_sandbox && observed.network_policy_match
+-        && native_claim_policies_result(observed.stored_policies, observed.receipt_policies, true)
 -        && native_claim_request_ids_result(observed.stored_request, observed.receipt_request, true);
-+        && same_sandbox && observed.provider_policies_match;
++        && native_claim_policies_result(observed.stored_policies, observed.receipt_policies, true);
      let prepared_generation = observed.operation is ClaimPreparedSandbox;
--    admitted <==> exact_claim && observed.stored_generation == observed.receipt_generation
--        && (!prepared_generation || observed.stored_generation == observed.expected_generation)
-+    let generation_matches = observed.stored_generation == observed.receipt_generation
-+        && (!prepared_generation || observed.stored_generation == observed.expected_generation);
-+    (admitted ==> exact_claim && generation_matches)
-+        && (exact_claim && generation_matches
-+            && native_claim_request_ids_result(observed.stored_request, observed.receipt_request, true) ==> admitted)
- }

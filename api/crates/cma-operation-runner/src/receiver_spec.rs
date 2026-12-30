@@ -449,6 +449,38 @@ pub open spec fn native_claim_request_ids_result(stored: NativeClaimRequestIds<'
     matched <==> (pool(stored), home(stored)) == (pool(receipt), home(receipt))
 }
 
+pub open spec fn native_claim_home_policy_result(stored: NativeClaimHomePolicy<'_>, receipt: NativeClaimHomePolicy<'_>, matched: bool) -> bool {
+    let home = |policy: NativeClaimHomePolicy<'_>| (policy.mode, policy.storage_class@,
+        policy.capacity_gib, policy.template@, policy.generation@);
+    matched <==> home(stored) == home(receipt)
+}
+
+pub open spec fn native_claim_label_result(stored: &[(&str, &str)], receipt: &[(&str, &str)], matched: bool) -> bool {
+    matched <==> stored@.len() == receipt@.len() && (forall |i: int| 0 <= i < stored@.len()
+        ==> ((#[trigger] stored[i]).0@, stored[i].1@) == ((#[trigger] receipt[i]).0@, receipt[i].1@))
+}
+
+pub open spec fn native_claim_secrets_result(stored: &[&str], receipt: &[&str], matched: bool) -> bool {
+    matched <==> stored@.len() == receipt@.len() && (forall |i: int| 0 <= i < stored@.len()
+        ==> (#[trigger] stored[i])@ == (#[trigger] receipt[i])@)
+}
+
+pub open spec fn native_claim_policies_result(stored: NativeClaimPolicies<'_>, receipt: NativeClaimPolicies<'_>, matched: bool) -> bool {
+    let pool = |value: NativeClaimPolicies<'_>| (value.cold_canary, value.pool_generation,
+        value.image@, value.cpu_millis, value.memory_mib);
+    let pod = |value: NativeClaimPolicies<'_>| (
+        match value.runtime_class { Some(class) => Some(class@), None => None },
+        value.service_account@, value.fs_group_on_root_mismatch);
+    matched <==> {
+        &&& pool(stored) == pool(receipt)
+        &&& pod(stored) == pod(receipt)
+        &&& native_claim_label_result(stored.image_labels, receipt.image_labels, true)
+        &&& native_claim_secrets_result(stored.image_pull_secrets, receipt.image_pull_secrets, true)
+        &&& native_claim_home_policy_result(stored.pool_home, receipt.pool_home, true)
+        &&& native_claim_home_policy_result(stored.allocation_home, receipt.allocation_home, true)
+    }
+}
+
 pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>, admitted: bool) -> bool {
     let stored = observed.stored;
     let receipt = observed.receipt;
@@ -459,7 +491,8 @@ pub open spec fn receiver_native_claim_result(observed: ReceiverNativeClaim<'_>,
     };
     let exact_claim = (stored.uid@, observed.stored_version@) == (observed.expected_uid@, observed.expected_version@)
         && (stored.uid@, stored.name@) == (receipt.uid@, receipt.name@)
-        && same_sandbox && observed.provider_policies_match
+        && same_sandbox && observed.network_policy_match
+        && native_claim_policies_result(observed.stored_policies, observed.receipt_policies, true)
         && native_claim_request_ids_result(observed.stored_request, observed.receipt_request, true);
     let prepared_generation = observed.operation is ClaimPreparedSandbox;
     admitted <==> exact_claim && observed.stored_generation == observed.receipt_generation

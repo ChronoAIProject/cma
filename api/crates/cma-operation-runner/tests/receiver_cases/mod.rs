@@ -30,7 +30,11 @@ use cma_operation_runner::receiver::{
     TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
     RETRIES_PER_PASS,
 };
-use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
+use cma_operation_runner::receiver::{
+    native_claim_home_policy_matches, native_claim_labels_match, native_claim_policies_match,
+    native_claim_request_ids_match, native_claim_secrets_match, NativeClaimHomeMode,
+    NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds,
+};
 use cma_operation_runner::receiver::{
     provider_object_frame_matches, receiver_claim_context_matches,
 };
@@ -1291,6 +1295,94 @@ fn native_request_ids() -> NativeClaimRequestIds<'static> {
     }
 }
 
+fn native_home_policy() -> NativeClaimHomePolicy<'static> {
+    NativeClaimHomePolicy {
+        mode: NativeClaimHomeMode::Snapshot,
+        storage_class: "store",
+        capacity_gib: 8,
+        template: "template",
+        generation: "1",
+    }
+}
+
+fn native_policies() -> NativeClaimPolicies<'static> {
+    let home = native_home_policy();
+    NativeClaimPolicies {
+        cold_canary: false,
+        pool_generation: 4,
+        image: "image",
+        image_labels: &[],
+        cpu_millis: 512,
+        memory_mib: 1024,
+        pool_home: home,
+        allocation_home: home,
+        runtime_class: None,
+        service_account: "sa",
+        image_pull_secrets: &[],
+        fs_group_on_root_mismatch: false,
+    }
+}
+
+#[test]
+fn native_claim_home_keeps_the_recorded_policy_fields() {
+    let exact = native_home_policy();
+    assert!(native_claim_home_policy_matches(exact, exact));
+    assert!(!native_claim_home_policy_matches(
+        exact,
+        NativeClaimHomePolicy {
+            capacity_gib: 9,
+            ..exact
+        }
+    ));
+    assert!(!native_claim_home_policy_matches(
+        exact,
+        NativeClaimHomePolicy {
+            mode: NativeClaimHomeMode::NativeFull,
+            ..exact
+        }
+    ));
+}
+
+#[test]
+fn native_claim_label_names_values_and_order_are_exact() {
+    let one = [("label", "one")];
+    let other = [("label", "two")];
+    assert!(native_claim_labels_match(&one, &one));
+    assert!(!native_claim_labels_match(&one, &other));
+    assert!(!native_claim_labels_match(&[("other", "one")], &one));
+}
+
+#[test]
+fn native_claim_pull_secret_order_is_exact() {
+    let one = ["one", "two"];
+    assert!(native_claim_secrets_match(&one, &one));
+    assert!(!native_claim_secrets_match(&one, &["two", "one"]));
+    assert!(!native_claim_secrets_match(&one, &["one"]));
+}
+
+#[test]
+fn native_claim_policy_keeps_both_home_policies_and_pool_configuration() {
+    let exact = native_policies();
+    assert!(native_claim_policies_match(exact, exact));
+    assert!(!native_claim_policies_match(
+        exact,
+        NativeClaimPolicies {
+            memory_mib: 2048,
+            ..exact
+        }
+    ));
+    assert!(!native_claim_policies_match(
+        exact,
+        NativeClaimPolicies {
+            allocation_home: NativeClaimHomePolicy {
+                capacity_gib: 9,
+                ..exact.allocation_home
+            },
+            ..exact
+        }
+    ));
+}
+
 #[test]
 fn native_claim_request_keeps_exact_pool_template_volume_and_scope() {
     let stored = native_request_ids();
@@ -1357,7 +1449,9 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
         expected_version: "1",
         stored_request: native_request_ids(),
         receipt_request: native_request_ids(),
-        provider_policies_match: true,
+        stored_policies: native_policies(),
+        receipt_policies: native_policies(),
+        network_policy_match: true,
         stored_generation: 1,
         receipt_generation: 1,
         expected_generation: 1,
@@ -1390,7 +1484,7 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
             ..observed()
         },
         ReceiverNativeClaim {
-            provider_policies_match: false,
+            network_policy_match: false,
             ..observed()
         },
         ReceiverNativeClaim {
