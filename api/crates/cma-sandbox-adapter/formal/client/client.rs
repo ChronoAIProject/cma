@@ -11,6 +11,7 @@ mod archive_attributes;
 mod archive_private_file;
 mod retained_output_identity;
 mod snapshot_native;
+mod snapshot_export;
 
 verus! {
 

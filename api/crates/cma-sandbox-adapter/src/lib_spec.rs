@@ -1,3 +1,8 @@
+pub use home_snapshot_export::validation::{
+    snapshot_export_agent_rule, snapshot_export_agent_valid, snapshot_export_capture,
+    snapshot_export_capture_rule, snapshot_export_clock, snapshot_export_clock_rule,
+    snapshot_export_count_rule, snapshot_export_count_valid,
+};
 pub use home_snapshot::digest::{append_snapshot_digest, snapshot_digest_bytes_rule, SnapshotDigestFields};
 pub use home_snapshot::validation::{
     snapshot_capture_header_rule, snapshot_capture_header_valid, snapshot_receipt_fields_rule,

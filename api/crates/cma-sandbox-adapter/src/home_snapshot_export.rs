@@ -2,14 +2,22 @@
 
 use std::collections::BTreeSet;
 
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+pub(crate) mod validation;
+use validation::{
+    snapshot_export_agent_valid, snapshot_export_capture, snapshot_export_clock,
+    snapshot_export_count_valid,
+};
 
 use crate::{AdapterError, HomeSnapshotObservation, HomeSnapshotRequest, Result};
 use cma_runtime_wire::home_snapshot_export::{
     HomeSnapshotExportAuthority, HomeSnapshotExportBinding, RuntimeSnapshotExportInput,
     SnapshotExportInputError,
 };
+use cma_runtime_wire::home_volume::identifier;
 
 pub use cma_runtime_wire::home_snapshot_export::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
@@ -31,46 +39,31 @@ impl HomeSnapshotExportRequest {
     /// clock. The full original timestamp remains bound by the request digest.
     pub fn capture_time_unix_seconds(&self) -> Result<u64> {
         self.validate()?;
-        let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let time: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        u64::try_from(time.0.as_second()).map_err(|_| invalid())
+        let observed = self.observation.captured_at.as_deref().and_then(capture_seconds);
+        snapshot_export_clock(observed.ok_or_else(invalid)?).ok_or_else(invalid)
     }
 
     // formal: open — Check the exact retained authority, capture stamp and ordered conversation identities.
     pub fn validate(&self) -> Result<()> {
         self.observation.receipt.validate_for(&self.snapshot)?;
-        let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let _: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        if !self.observation.ready || self.runtime_generation == 0 {
-            return Err(invalid());
-        }
+        let observed = self.observation.captured_at.as_deref().and_then(capture_seconds);
+        snapshot_export_capture(observed, self.observation.ready, self.runtime_generation)
+            .ok_or_else(invalid)?;
         Self::validate_conversations(&self.conversations)
     }
 
     /// Validate the identity set before the immutable snapshot is allocated.
+    // formal: open — Check exact combined ordering and uniqueness after the proved count and identifier rules.
     pub fn validate_conversations(identities: &[HomeSnapshotConversationIdentity]) -> Result<()> {
-        if identities.len() > MAX_SNAPSHOT_EXPORT_CONVERSATIONS {
+        if !snapshot_export_count_valid(identities.len()) {
             return Err(invalid());
         }
         let mut agents = BTreeSet::new();
         let mut conversations = BTreeSet::new();
         let mut previous = None;
         for identity in identities {
-            if identity.agent_id.is_empty()
-                || identity.agent_id.len() > 64
-                || identity.agent_id.starts_with('.')
-                || !identity
-                    .agent_id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-                || identity.conversation_id.is_empty()
-                || identity.conversation_id.len() > 256
-                || identity.conversation_id.trim() != identity.conversation_id
-                || identity.conversation_id.chars().any(char::is_control)
+            if !snapshot_export_agent_valid(identity.agent_id.as_bytes())
+                || !identifier(&identity.conversation_id)
                 || !agents.insert(&identity.agent_id)
                 || !conversations.insert(&identity.conversation_id)
                 || previous.is_some_and(|prior| prior >= identity)
@@ -89,8 +82,12 @@ impl HomeSnapshotExportRequest {
     }
 }
 
+fn capture_seconds(stamp: &str) -> Option<i64> {
+    let time: Time = serde_json::from_value(serde_json::Value::String(stamp.to_owned())).ok()?;
+    Some(time.0.as_second())
+}
+
 /// Decode and validate the existing provider request format before exposing runtime fields.
-// formal: blocked — Require valid provider and Home authority before projecting the exact runtime fields and the canonical request. | Serde and native Home authority | Runtime fixtures check the original publication bytes and refusal of mismatched source authority. | snapshot_export::tests::export_uses_one_fixed_tree_and_the_admitted_conversation
 // formal: open — Retain the canonical native request and project only its validated home authority.
 pub fn decode_snapshot_export_input(
     bytes: &[u8],
@@ -119,7 +116,6 @@ pub fn decode_snapshot_export_input(
 }
 
 /// Compare a retained publication using the same typed provider record equality as the writer.
-// formal: blocked — Decode both native records and compare their complete typed authority. | Serde and native Home authority | Runtime replay checks the same authority with different JSON whitespace and rejects a changed timestamp spelling. | snapshot_export::tests::output_cannot_be_reused_by_another_capture_or_accept_corrupted_bytes
 // formal: open — Compare the complete decoded request, including the original captured_at spelling.
 pub fn same_snapshot_export_record(stored: &[u8], expected: &[u8]) -> serde_json::Result<bool> {
     Ok(serde_json::from_slice::<HomeSnapshotExportRequest>(stored)?

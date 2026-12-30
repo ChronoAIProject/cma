@@ -732,3 +732,121 @@ fn snapshot_receipt_requires_source_authority_and_exact_provider_fields() {
         AdapterError::Rejected("home storage receipt does not match its allocation".into()),
     );
 }
+
+#[test]
+fn snapshot_export_clock_preserves_timestamp_and_refusal_order() {
+    use cma_sandbox_adapter::{
+        AdapterError, HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
+        HomeSnapshotObservation, HomeSnapshotReceipt,
+    };
+
+    let mut request = HomeSnapshotExportRequest {
+        snapshot: snapshot_request_fixture(),
+        observation: HomeSnapshotObservation {
+            receipt: HomeSnapshotReceipt {
+                capture_id: "capture-é".into(),
+                request_sha256: "917bf5e2f5866882e195f1896bb31ea3704c7664ed77194dfd5d37f597e8fea8"
+                    .into(),
+                snapshot_reference: "snapshot-one".into(),
+                snapshot_generation: "snapshot-uid".into(),
+            },
+            captured_at: Some("1970-01-01T00:00:00Z".into()),
+            ready: true,
+        },
+        runtime_generation: 1,
+        conversations: vec![HomeSnapshotConversationIdentity {
+            agent_id: "a".into(),
+            conversation_id: "conversation-one".into(),
+        }],
+    };
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    assert_eq!(
+        request.computed_sha256().unwrap(),
+        "c364995ad00b77a15b2bbed86d7c7922817d331c0e58bce6afd1feb8354723cb",
+    );
+    request.observation.captured_at = Some("1970-01-01T01:00:00+01:00".into());
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    assert_eq!(
+        request.computed_sha256().unwrap(),
+        "7bcb910557fdca4acd0a7c2a8e1b6809b40d65df213537b6340c4df3f18fce82",
+    );
+
+    let export_refusal =
+        AdapterError::Rejected("snapshot export authority or receipt is inconsistent".into());
+    request.observation.captured_at = Some("1969-12-31T23:59:59.999Z".into());
+    assert_eq!(request.capture_time_unix_seconds().unwrap(), 0);
+    request.observation.captured_at = Some("1969-12-31T23:59:59Z".into());
+    request.validate().unwrap();
+    assert_eq!(
+        request.capture_time_unix_seconds().unwrap_err(),
+        export_refusal
+    );
+    request.observation.captured_at = Some("1970-01-01T00:00:00Z".into());
+    request.runtime_generation = 0;
+    assert_eq!(request.validate().unwrap_err(), export_refusal);
+    request.runtime_generation = 1;
+    request.observation.ready = false;
+    assert_eq!(request.validate().unwrap_err(), export_refusal);
+    request.observation.ready = true;
+    for timestamp in [None, Some("unparsed".into())] {
+        request.observation.captured_at = timestamp;
+        assert_eq!(request.validate().unwrap_err(), export_refusal);
+    }
+
+    request.snapshot.home.receipt.request_sha256.clear();
+    assert_eq!(
+        request.capture_time_unix_seconds().unwrap_err(),
+        AdapterError::Rejected("home storage receipt does not match its allocation".into()),
+    );
+}
+
+#[test]
+fn snapshot_export_conversation_authority_is_bounded_and_ordered() {
+    use cma_sandbox_adapter::{
+        AdapterError, HomeSnapshotConversationIdentity, HomeSnapshotExportRequest,
+    };
+
+    fn identity(
+        agent_id: impl Into<String>,
+        conversation_id: impl Into<String>,
+    ) -> HomeSnapshotConversationIdentity {
+        HomeSnapshotConversationIdentity {
+            agent_id: agent_id.into(),
+            conversation_id: conversation_id.into(),
+        }
+    }
+
+    let validate = HomeSnapshotExportRequest::validate_conversations;
+    validate(&[]).unwrap();
+    validate(&[identity("A_0-.".repeat(12) + "A_0-", "é".repeat(128))]).unwrap();
+    let refused =
+        AdapterError::Rejected("snapshot export authority or receipt is inconsistent".into());
+    for pair in [
+        identity("", "one"),
+        identity("a".repeat(65), "one"),
+        identity(".reserved", "one"),
+        identity("café", "one"),
+        identity("a", ""),
+        identity("a", "é".repeat(128) + "a"),
+        identity("a", "one\u{a0}"),
+        identity("a", "on\u{85}e"),
+    ] {
+        assert_eq!(validate(&[pair]).unwrap_err(), refused);
+    }
+    let a = identity("a", "one");
+    let b = identity("b", "two");
+    validate(&[a.clone(), b.clone()]).unwrap();
+    for pair in [
+        [b, a.clone()],
+        [a.clone(), identity("a", "two")],
+        [a, identity("b", "one")],
+    ] {
+        assert_eq!(validate(&pair).unwrap_err(), refused);
+    }
+    let mut identities: Vec<_> = (0..256)
+        .map(|index| identity(format!("a-{index:03}"), format!("conversation-{index:03}")))
+        .collect();
+    validate(&identities).unwrap();
+    identities.push(identity("a-256", "conversation-256"));
+    assert_eq!(validate(&identities).unwrap_err(), refused);
+}
