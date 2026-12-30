@@ -1,0 +1,6 @@
+--- a/src/content_digest/order_spec.rs
++++ b/src/content_digest/order_spec.rs
+@@ -37,3 +37,2 @@
+ pub open spec fn ordered_permutation<T>(input: Seq<(&str, T)>, output: Seq<(&str, T)>) -> bool {
+-    &&& ordered_entries(output)
+     &&& output.len() == input.len()
