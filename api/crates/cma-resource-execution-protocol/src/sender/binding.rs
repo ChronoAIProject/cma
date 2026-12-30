@@ -110,6 +110,10 @@ pub fn same_request(left: &SenderStopRequestV1, right: &SenderStopRequestV1) -> 
 }
 
 // Rule — Check the request version, grant revision and exact closing binding in order.
+#[expect(
+    clippy::redundant_closure,
+    reason = "Verus attaches the grant-family contract to the closure"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures request_closing_rule(request, r)))]
 pub fn closing_watermark(request: &SenderStopRequestV1) -> ProtocolResult<Generation> {
     let grant = match &request.basis {

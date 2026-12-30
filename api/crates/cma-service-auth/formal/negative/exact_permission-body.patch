@@ -1,0 +1,7 @@
+--- a/src/permissions.rs
++++ b/src/permissions.rs
+@@ -19,3 +19,3 @@
+         if grant == requested || grant == admin {
+-            return true;
++            return false;
+         }

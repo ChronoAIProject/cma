@@ -1,0 +1,7 @@
+--- a/src/session_open_plan_spec.rs
++++ b/src/session_open_plan_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn history_read_rule(kind: OpenKind, has_inline_turns: bool, result: bool) -> bool {
+-    result == (!has_inline_turns && kind is Load)
++    kind is Resume || result == (!has_inline_turns && kind is Load)
+ }

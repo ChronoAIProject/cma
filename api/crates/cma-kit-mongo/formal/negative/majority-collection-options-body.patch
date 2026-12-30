@@ -1,0 +1,7 @@
+--- a/src/durability/rules.rs
++++ b/src/durability/rules.rs
+@@ -24,3 +24,3 @@
+         majority_read: true,
+-        majority_write: true,
++        majority_write: false,
+     }

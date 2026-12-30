@@ -331,7 +331,7 @@ pub(crate) async fn enforce(
         .unwrap_or_else(|| resolve_client(&request, &limiters.trusted_proxies));
     let key = if let Some(owner) = request
         .extensions()
-        .get::<cma_am_auth::auth::session_routes::LogoutBudgetOwner>()
+        .get::<cma_auth::auth::session_routes::LogoutBudgetOwner>()
     {
         RateKey::Subject(owner.subject().as_str().to_owned())
     } else if uses_client_operation_key(request.uri().path()) {

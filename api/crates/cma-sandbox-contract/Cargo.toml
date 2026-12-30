@@ -462,5 +462,5 @@ instead = ["layer3-adapter", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in layer4-runtime."
-instead = ["cma-runtime-wire", "layer3-adapter", "layer4-runtime"]
+text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
+instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]

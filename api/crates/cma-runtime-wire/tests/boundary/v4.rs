@@ -377,3 +377,57 @@ fn wire_diagnostics_preserve_retained_fields() {
         serde_json::from_str(r#"{"url":"https://example.test/","code":"fixture-code"}"#).unwrap();
     assert_eq!(format!("{notice:?}"), "OpenAgentSignInNotice { .. }");
 }
+
+#[test]
+fn fenced_requests_keep_transport_fields_and_startup_tool_shape() {
+    let bare = strict::<StopAgentRequest>(
+        r#"{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"}}"#,
+        "authority_fence",
+    );
+    assert_eq!(bare, StopAgentRequest::new(1, bare.request.clone()));
+    let fenced = strict::<RotateCredentialRequest>(
+        r#"{"authority_fence":18446744073709551615,"request":{"rt_op_id":"rotate","credential":{"value":"fixture"}},"provenance":{"originating_fence":11,"runtime":{"sandbox_id":"s","generation":2,"home_identity":"home","boot_id":"boot"}}}"#,
+        "request",
+    );
+    assert_eq!(
+        fenced,
+        RotateCredentialRequest::new_v4(
+            u64::MAX,
+            fenced.request.clone(),
+            fenced.provenance.clone().unwrap(),
+        )
+    );
+    canonical::<ControlRequest>(
+        r#"{"t":"stop_agent","d":{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"}}}"#,
+    );
+    rejects::<StopAgentRequest>(
+        br#"{"authority_fence":18446744073709551616,"request":{"rt_op_id":"stop","slot":"a"}}"#,
+        "expected u64",
+    );
+
+    let tool = strict::<AgentStartupAccessTool>(
+        r#"{"endpoint":"https://fixture.example/api/v1/agent-tools","credential":"cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+        "credential",
+    );
+    assert_eq!(format!("{tool:?}"), "AgentStartupAccessTool(<protected>)");
+    let valid = tool.mcp_server().unwrap();
+    assert_eq!(valid["type"], "http");
+    assert_eq!(valid["name"], "cma_access");
+    assert_eq!(valid["url"], "https://fixture.example/api/v1/agent-tools");
+    assert_eq!(valid["headers"][0]["name"], "Authorization");
+    assert_eq!(
+        valid["headers"][0]["value"],
+        "Bearer cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let mut request = bare;
+    request.startup_access_tool = Some(tool);
+    assert_eq!(
+        serde_json::to_string(&request).unwrap(),
+        r#"{"authority_fence":1,"request":{"rt_op_id":"stop","slot":"a"},"startup_access_tool":{"endpoint":"https://fixture.example/api/v1/agent-tools","credential":"cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#
+    );
+    let invalid = AgentStartupAccessTool::new(
+        "http://fixture.example/api/v1/agent-tools".into(),
+        "cma_at_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+    );
+    assert_eq!(invalid.mcp_server(), Err(StartupAccessToolRefusal));
+}

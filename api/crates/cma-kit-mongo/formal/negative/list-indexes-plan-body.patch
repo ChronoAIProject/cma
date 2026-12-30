@@ -1,0 +1,7 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -232,3 +232,3 @@
+         collection,
+-        batch_size: 64,
++        batch_size: 0,
+         max_time_ms: 5000,

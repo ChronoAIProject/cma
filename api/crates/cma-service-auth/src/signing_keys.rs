@@ -1,4 +1,5 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
+use self::lookup::{plan_lookup, plan_refresh_publication, Lookup, RefreshStep};
 use crate::retry_after::RetryAfter;
 use std::{
     collections::HashMap,
@@ -8,6 +9,8 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::watch, time::Instant};
+
+pub(crate) mod lookup;
 
 pub trait KeySet: Send + Sync + 'static {
     fn contains(&self, kid: &str) -> bool;
@@ -248,40 +251,42 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     }
 
     /// Look up a key at a caller-validated URL within a Tokio runtime.
+    // formal: blocked — The lookup plan is checked over sampled state; watch publication and rechecks depend on Tokio. | refresh_and_cooldown_preserve_the_cause_and_later_delay
     pub async fn keys_for(&self, url: &str, kid: &str) -> Result<Arc<K>, Outcome<E>> {
         let entry = self.entry(url)?;
         loop {
             let (mut refresh, started) = {
                 let mut cache = lock(&entry);
                 let now = Instant::now();
-                let current = cache.keys.as_ref().filter(|(_, until)| *until > now);
-                if let Some((keys, _)) = current {
-                    if keys.contains(kid) {
-                        return Ok(keys.clone());
+                let current = cache
+                    .keys
+                    .as_ref()
+                    .filter(|(_, until)| *until > now)
+                    .map(|(keys, _)| (keys, keys.contains(kid)));
+                let cooldown = cache
+                    .next_refresh
+                    .filter(|after| !after.remaining().is_zero());
+                match plan_lookup(
+                    current,
+                    cache.flight.as_ref(),
+                    cooldown,
+                    cache.last_failure.as_ref(),
+                ) {
+                    Lookup::Cached(keys) => return Ok(keys.clone()),
+                    Lookup::Join(refresh) => (refresh.clone(), false),
+                    Lookup::UnknownKey => return Err(Outcome::UnknownKey),
+                    Lookup::Throttled => return Err(Outcome::Throttled),
+                    Lookup::Cooldown(error, retry_after) => {
+                        return Err(Outcome::Cooldown {
+                            error: error.clone(),
+                            retry_after,
+                        })
                     }
-                }
-                if let Some(refresh) = &cache.flight {
-                    (refresh.clone(), false)
-                } else {
-                    if cache
-                        .next_refresh
-                        .is_some_and(|after| !after.remaining().is_zero())
-                    {
-                        return Err(if current.is_some() {
-                            Outcome::UnknownKey
-                        } else {
-                            cache
-                                .last_failure
-                                .clone()
-                                .map_or(Outcome::Throttled, |error| Outcome::Cooldown {
-                                    error,
-                                    retry_after: cache.next_refresh.unwrap(),
-                                })
-                        });
+                    Lookup::StartRefresh => {
+                        cache.next_refresh = Some(RetryAfter::after(self.config.cooldown));
+                        cache.last_failure = None;
+                        (self.start(url, &entry, &mut cache), true)
                     }
-                    cache.next_refresh = Some(RetryAfter::after(self.config.cooldown));
-                    cache.last_failure = None;
-                    (self.start(url, &entry, &mut cache), true)
                 }
             };
             let result = refresh
@@ -346,18 +351,38 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             }
             .await;
             let mut cache = lock(&entry);
-            if let Ok(keys) = &result {
-                cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
-                cache.last_failure = None;
+            let steps = plan_refresh_publication(result.is_ok());
+            let mut result = Some(result);
+            for step in steps {
+                match step {
+                    RefreshStep::InstallKeys => {
+                        let keys = result
+                            .as_ref()
+                            .and_then(|value| value.as_ref().ok())
+                            .expect("successful refresh supplies keys");
+                        cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
+                    }
+                    RefreshStep::ClearFailure => cache.last_failure = None,
+                    RefreshStep::UpdateGate => {
+                        let gate = cache.next_refresh.expect("refresh has an admission gate");
+                        cache.next_refresh =
+                            Some(provider_hint.map_or(gate, |hint| gate.later(hint)));
+                    }
+                    RefreshStep::RecordFailure => {
+                        let error = result
+                            .as_ref()
+                            .and_then(|value| value.as_ref().err())
+                            .expect("failed refresh supplies an error");
+                        cache.last_failure = Some(error.clone());
+                    }
+                    RefreshStep::Publish => {
+                        let gate = cache.next_refresh.expect("refresh publication has a gate");
+                        let result = result.take().expect("refresh is published once");
+                        sender.send_replace(Some(result.map_err(|error| (error, gate))));
+                    }
+                    RefreshStep::ClearFlight => cache.flight = None,
+                }
             }
-            let gate = cache.next_refresh.expect("refresh has an admission gate");
-            let gate = provider_hint.map_or(gate, |hint| gate.later(hint));
-            cache.next_refresh = Some(gate);
-            if let Err(error) = &result {
-                cache.last_failure = Some(error.clone());
-            }
-            sender.send_replace(Some(result.map_err(|error| (error, gate))));
-            cache.flight = None;
         });
         receiver
     }

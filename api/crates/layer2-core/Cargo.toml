@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
-
 [features]
 qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
@@ -16,6 +13,7 @@ test-support = []
 [dependencies]
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
+cma-operation = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 cma-runtime-policy = { workspace = true }
@@ -50,6 +48,9 @@ async-trait = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
@@ -15462,6 +15463,46 @@ items = [
     "sandbox::agent_attachments::valid_media_type",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate Workspace claim inputs into a probe and one custody action for the supplied store policy."
+items = [
+    "sandbox::workspace_claim",
+    "sandbox::workspace_claim::Action",
+    "sandbox::workspace_claim::ClaimCustody",
+    "sandbox::workspace_claim::ClaimCustody::Memory",
+    "sandbox::workspace_claim::ClaimCustody::MongoBound",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::admitted_fence_present",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::budget_ms",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::deadline_at_ms",
+    "sandbox::workspace_claim::ClaimCustody::MongoUnbound::executing",
+    "sandbox::workspace_claim::Probe",
+    "sandbox::workspace_claim::ProbeCustody",
+    "sandbox::workspace_claim::ProbeCustody::Memory",
+    "sandbox::workspace_claim::ProbeCustody::Memory::next_work_fence",
+    "sandbox::workspace_claim::ProbeCustody::Memory::work_lease_present",
+    "sandbox::workspace_claim::ProbeCustody::Mongo",
+    "sandbox::workspace_claim::ProbeCustody::Mongo::binding_matches",
+    "sandbox::workspace_claim::ProbeCustody::Mongo::staged_work_fence",
+    "sandbox::workspace_claim::WorkspaceClaim",
+    "sandbox::workspace_claim::WorkspaceClaim::custody",
+    "sandbox::workspace_claim::WorkspaceClaim::incumbent_holder",
+    "sandbox::workspace_claim::WorkspaceClaim::is_create_workspace",
+    "sandbox::workspace_claim::WorkspaceClaim::lease_until_ms",
+    "sandbox::workspace_claim::WorkspaceClaim::now_ms",
+    "sandbox::workspace_claim::WorkspaceClaim::requesting_holder",
+    "sandbox::workspace_claim::WorkspaceProbe",
+    "sandbox::workspace_claim::WorkspaceProbe::attempts",
+    "sandbox::workspace_claim::WorkspaceProbe::custody",
+    "sandbox::workspace_claim::WorkspaceProbe::operation_present",
+    "sandbox::workspace_claim::WorkspaceProbe::prepare_recovery_present",
+    "sandbox::workspace_claim::WorkspaceProbe::preparing",
+    "sandbox::workspace_claim::WorkspaceProbe::resolved_commit_present",
+    "sandbox::workspace_claim::workspace_claim",
+    "sandbox::workspace_claim::workspace_probe",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep public protocol projections, provider-specific behavior, and production persistence implementations outside the core model."
@@ -15473,7 +15514,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-auth", "cma-am-reporting", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

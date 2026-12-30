@@ -1,0 +1,7 @@
+--- a/src/session_open_plan_spec.rs
++++ b/src/session_open_plan_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn record_workspace_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+-    result == (observed.is_some() && observed->Some_0@ == expected@)
++    observed.is_some() || result == (observed.is_some() && observed->Some_0@ == expected@)
+ }

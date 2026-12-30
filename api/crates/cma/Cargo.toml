@@ -17,7 +17,7 @@ cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
-cma-am-auth = { path = "../cma-am-auth" }
+cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-am-reporting = { path = "../cma-am-reporting" }
 async-trait = { workspace = true }
@@ -68,7 +68,7 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
-cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
+cma-auth = { path = "../cma-auth", features = ["test-support"] }
 cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }
 tracing-subscriber = { workspace = true, features = ["json"] }
@@ -82,6 +82,9 @@ layer3-adapter = { workspace = true, features = ["test-support"] }
 layer1-public = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-kit-mongo]
+path = "../cma-kit-mongo"
 
 [dependencies.cma-kit-telemetry]
 workspace = true
@@ -124,5 +127,5 @@ instead = ["layer1-public", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Put reusable MongoDB mechanics in cma-am-mongo-primitives and Event Gateway composition in cmaeg."
-instead = ["cma-am-mongo-primitives", "cmaeg"]
+text = "Put reusable MongoDB mechanics in cma-kit-mongo and Event Gateway composition in cmaeg."
+instead = ["cma-kit-mongo", "cmaeg"]

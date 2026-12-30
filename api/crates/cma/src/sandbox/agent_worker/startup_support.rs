@@ -237,27 +237,18 @@ impl super::AgentWorker {
         let runtime = if startup {
             layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
         } else {
-            let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
-                self.dependencies.adapter.as_ref(),
-                &observed.sandbox,
-                &self.config.deployment_id,
-                &layer3_adapter::InspectionAdmission::claimed_agent_start(),
-            )
-            .await
-            .map_err(|error| {
-                if matches!(
-                    error,
-                    AdapterError::Unavailable(_) | AdapterError::Rejected(_)
-                ) {
-                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
-                } else {
-                    AttachmentFailure::Store(attachment_refusal(error))
-                }
-            })?;
-            if runtime.as_str() != receipt.runtime_id {
-                return Err(SandboxStoreError::Conflict.into());
-            }
-            runtime
+            self.inspect_retained_runtime(observed)
+                .await
+                .map_err(|error| {
+                    if matches!(
+                        error,
+                        AdapterError::Unavailable(_) | AdapterError::Rejected(_)
+                    ) {
+                        AttachmentFailure::RetryAttachment(attachment_refusal(error))
+                    } else {
+                        AttachmentFailure::Store(attachment_refusal(error))
+                    }
+                })?
         };
         let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
         let identity = HostedAttachmentIdentity {
@@ -356,6 +347,56 @@ impl super::AgentWorker {
                 }
                 _ => attachment_refusal(error).into(),
             })
+    }
+
+    // formal: blocked — Read the bound runtime and revalidate numbered Open identity against durable Sandbox state.
+    async fn inspect_retained_runtime(
+        &self,
+        observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
+    ) -> layer3_adapter::Result<layer3_adapter::RuntimeHandle> {
+        let adapter = self.dependencies.adapter.as_ref();
+        let (runtime, status) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
+            adapter,
+            &observed.sandbox,
+            &self.config.deployment_id,
+            &layer3_adapter::InspectionAdmission::claimed_agent_start(),
+        )
+        .await?;
+        let invalid = || {
+            AdapterError::OperationIdentityConflict(
+                "retained attachment does not match the bound runtime".into(),
+            )
+        };
+        if runtime.as_str() != observed.attachment.runtime_id {
+            return Err(invalid());
+        }
+        let numbered_open = observed
+            .agent
+            .work
+            .original_open
+            .as_ref()
+            .and_then(|open| {
+                layer3_adapter::AgentProcessAction::Open
+                    .incarnation(observed.agent.id.as_str(), &open.operation_id)
+            })
+            .is_some_and(|incarnation| incarnation > 1);
+        if numbered_open {
+            let status = match status {
+                Some(status) => status,
+                None => adapter.runtime_status(&runtime).await?,
+            };
+            status
+                .ready_process_identity()
+                .map_err(AdapterError::from)?;
+            if !observed
+                .sandbox
+                .runtime_process_matches(&status)
+                .map_err(|_| invalid())?
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(runtime)
     }
 }
 

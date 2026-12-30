@@ -130,7 +130,7 @@ impl ShutdownCoordinator {
     }
 }
 
-pub(crate) use cma_am_auth::shutdown::signalled;
+pub(crate) use cma_auth::shutdown::signalled;
 
 fn report(worker: &'static str, result: Result<(), tokio::task::JoinError>) {
     if let Err(error) = result {

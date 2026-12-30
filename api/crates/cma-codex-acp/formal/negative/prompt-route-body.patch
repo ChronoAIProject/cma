@@ -1,0 +1,7 @@
+--- a/src/prompt_routing.rs
++++ b/src/prompt_routing.rs
+@@ -21,3 +21,3 @@
+ ) -> PromptRoute {
+-    if session_event {
++    if session_event && has_turn_identity {
+         return PromptRoute::Forward;

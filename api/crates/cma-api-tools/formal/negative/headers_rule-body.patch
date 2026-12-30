@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -156,3 +156,3 @@
+ ) -> Result<usize, HeaderRefusal> {
+-    if origin {
++    if origin && protocol {
+         return Err(HeaderRefusal::BrowserOrigin);

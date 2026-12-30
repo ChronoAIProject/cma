@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -13,1 +13,1 @@
+-        exact_bytes(selector, b"api-github")
++        exact_bytes(selector, catalog)

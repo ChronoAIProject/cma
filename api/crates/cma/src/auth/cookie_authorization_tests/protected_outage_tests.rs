@@ -303,6 +303,7 @@ async fn two_replicas_reject_outages_and_revocation_without_reusing_prior_succes
         fixture.seed().await;
         let credentials = credentials(&fixture, cookie).await;
         let second = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             fixture.auth.fixture_mode().clone(),
             None,
             fixture.store.clone(),

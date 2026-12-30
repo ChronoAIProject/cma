@@ -75,6 +75,7 @@ async fn unactivated_unlimited_callback_fences_settings_without_cohort_writes() 
     );
     let directory = Arc::new(Directory(client.database(&name).collection("users")));
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: "test-owner".into(),
         },
@@ -177,6 +178,7 @@ async fn a_running_callback_receiver_observes_later_activation() {
             .unwrap(),
     );
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: "test-owner".into(),
         },

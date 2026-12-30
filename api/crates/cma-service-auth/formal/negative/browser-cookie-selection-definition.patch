@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -21,2 +21,3 @@
+         Err(AuthError::Unauthenticated) => values@.len() > 1,
++        Ok(_) if values@.len() > 1 => true,
+         Ok(None) => values@.len() <= 1 && !usable,

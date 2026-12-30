@@ -252,6 +252,7 @@ pub async fn marker_int32(
 ) -> mongodb::error::Result<bool> {
     marker_impl(db, collection, id, field, versions, current, doc! {}, true).await
 }
+// formal: blocked — Inspect the stored marker and record its schema descriptor or convergence readiness. | migration_marker_checks_typed_versions
 #[allow(clippy::too_many_arguments)]
 async fn marker_impl(
     db: &Database,
@@ -275,34 +276,18 @@ async fn marker_impl(
         .read_concern(ReadConcern::majority())
         .max_time(IO)
         .await?;
-    let ready = match row {
-        None => false,
-        Some(row) => {
-            if fields
+    let observation = row.as_ref().map(|row| {
+        (
+            fields
                 .iter()
-                .any(|(key, value)| row.get(key) != Some(value))
-            {
-                return Err(invalid("migration marker fields malformed"));
-            }
-            let version = row
-                .get_i32(field)
-                .ok()
-                .or_else(|| {
-                    if strict_int32 {
-                        None
-                    } else {
-                        row.get_i64(field)
-                            .ok()
-                            .and_then(|value| i32::try_from(value).ok())
-                    }
-                })
-                .ok_or_else(|| invalid("migration marker malformed"))?;
-            if !versions.contains(&version) {
-                return Err(invalid("unsupported prior schema version"));
-            }
-            version == current
-        }
-    };
+                .all(|(key, value)| row.get(key) == Some(value)),
+            row.get_i32(field).ok(),
+            row.get_i64(field).ok(),
+        )
+    });
+    let ready =
+        crate::marker_version::check_marker_version(observation, strict_int32, versions, current)
+            .map_err(invalid)?;
     if inspecting() && !ready {
         missing();
     }

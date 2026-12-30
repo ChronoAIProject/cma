@@ -64,15 +64,14 @@ pub fn frame<'a>(parts: &[&'a [u8]], i: usize) -> Option<([u8; 8], &'a [u8])> {
     }
     let bytes = parts[i];
     let n = bytes.len() as u64;
-    let length = [
-        (n / 0x0100_0000_0000_0000) as u8,
-        ((n / 0x0001_0000_0000_0000) % 256) as u8,
-        ((n / 0x0100_0000_0000) % 256) as u8,
-        ((n / 0x0001_0000_0000) % 256) as u8,
-        ((n / 0x0100_0000) % 256) as u8,
-        ((n / 0x0001_0000) % 256) as u8,
-        ((n / 0x100) % 256) as u8,
-        (n % 256) as u8,
-    ];
+    // Peel off the low octet at each step, then send the digits high to low.
+    let (b7, n) = ((n % 256) as u8, n / 256);
+    let (b6, n) = ((n % 256) as u8, n / 256);
+    let (b5, n) = ((n % 256) as u8, n / 256);
+    let (b4, n) = ((n % 256) as u8, n / 256);
+    let (b3, n) = ((n % 256) as u8, n / 256);
+    let (b2, n) = ((n % 256) as u8, n / 256);
+    let (b1, n) = ((n % 256) as u8, n / 256);
+    let length = [n as u8, b1, b2, b3, b4, b5, b6, b7];
     Some((length, bytes))
 }

@@ -28,3 +28,28 @@ pub fn desktop_refusal_state(headers: &http::HeaderMap) -> Option<&'static str> 
     let value = desktop_header::desktop_header_single(first, repeated);
     desktop_header::desktop_header_classify(value.map(http::HeaderValue::as_bytes))
 }
+
+use super::DesktopOwnership;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopChallengeRequest {
+    pub sandbox_id: String,
+    pub runtime_id: String,
+    /// None starts one new connection; Some renews this exact live session.
+    pub previous: Option<DesktopOwnership>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopConfirmation {
+    pub ownership: DesktopOwnership,
+    pub nonce: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopAcknowledgement {
+    pub ownership: DesktopOwnership,
+}

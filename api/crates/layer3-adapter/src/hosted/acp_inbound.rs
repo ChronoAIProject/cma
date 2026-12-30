@@ -1,6 +1,5 @@
 use crate::ingress_budget::diagnostic::text;
 pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_id;
-use serde::{Deserialize, Serialize};
 
 use super::acp::{Blocked, Bridge};
 use super::acp_correlation::{valid_call, valid_call_with_policy};
@@ -9,7 +8,8 @@ use crate::{
     ConversationUpdate, PermissionDecision, PermissionOption, PermissionOptionKind, SessionUpdate,
 };
 
-const PERMISSION_LOCATOR_VERSION: u8 = 1;
+pub(super) use cma_runtime_wire::hosted::acp_inbound::permission_locator;
+use cma_runtime_wire::hosted::acp_inbound::{HostedPermissionLocator, PERMISSION_LOCATOR_VERSION};
 
 impl Bridge {
     pub(super) async fn receive(&self, payload: &[u8], updates: &UpdateRelay) -> crate::Result<()> {
@@ -284,78 +284,6 @@ pub(super) fn scope_activity(update: ConversationUpdate, owns_prompt: bool) -> C
     } else {
         update
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum StoredPermissionKind {
-    AllowOnce,
-    AllowAlways,
-    RejectOnce,
-    RejectAlways,
-}
-
-impl StoredPermissionKind {
-    fn from_option(kind: PermissionOptionKind) -> Option<Self> {
-        match kind {
-            PermissionOptionKind::AllowOnce => Some(Self::AllowOnce),
-            PermissionOptionKind::AllowAlways => Some(Self::AllowAlways),
-            PermissionOptionKind::RejectOnce => Some(Self::RejectOnce),
-            PermissionOptionKind::RejectAlways => Some(Self::RejectAlways),
-            _ => None,
-        }
-    }
-}
-
-impl From<StoredPermissionKind> for PermissionOptionKind {
-    fn from(kind: StoredPermissionKind) -> Self {
-        match kind {
-            StoredPermissionKind::AllowOnce => Self::AllowOnce,
-            StoredPermissionKind::AllowAlways => Self::AllowAlways,
-            StoredPermissionKind::RejectOnce => Self::RejectOnce,
-            StoredPermissionKind::RejectAlways => Self::RejectAlways,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredPermissionOption {
-    id: String,
-    kind: StoredPermissionKind,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct HostedPermissionLocator {
-    version: u8,
-    session: String,
-    call: serde_json::Value,
-    options: Vec<StoredPermissionOption>,
-}
-
-pub(super) fn permission_locator(
-    session: &str,
-    call: &serde_json::Value,
-    options: &[PermissionOption],
-) -> crate::PermissionLocator {
-    let locator = HostedPermissionLocator {
-        version: PERMISSION_LOCATOR_VERSION,
-        session: session.to_string(),
-        call: call.clone(),
-        options: options
-            .iter()
-            .filter_map(|option| {
-                Some(StoredPermissionOption {
-                    id: option.option_id.0.to_string(),
-                    kind: StoredPermissionKind::from_option(option.kind)?,
-                })
-            })
-            .collect(),
-    };
-    crate::PermissionLocator::new(
-        serde_json::to_string(&locator).expect("permission locator is serializable"),
-    )
 }
 
 pub(super) fn blocked_from_locator(

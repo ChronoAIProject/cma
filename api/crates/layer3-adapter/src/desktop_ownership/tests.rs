@@ -31,7 +31,7 @@ fn authority_accepts_bounded_claims_and_rejects_invalid_identity_epoch_and_time(
         let mut value = authority();
         change(&mut value);
         assert!(matches!(
-            value.validate(),
+            value.validate().map_err(crate::AdapterError::from),
             Err(crate::AdapterError::Rejected(_))
         ));
     }
