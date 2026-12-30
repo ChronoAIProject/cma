@@ -4,10 +4,10 @@
      result: GitHubRecordedScopeStatus) -> bool {
 -    &&& (result is Satisfied) == (active && observed == Some((true,true)))
 -    &&& (result is Insufficient) == (active && observed == Some((true,false)))
--    &&& (result is Unavailable) == (!active || observed is None || !observed->0.0)
+-    &&& (result is Unavailable) == (!(active && (observed == Some((true,true)) || observed == Some((true,false)))))
 +    (active || observed != Some((true,true))) ==> {
 +        &&& (result is Satisfied) == (active && observed == Some((true,true)))
 +        &&& (result is Insufficient) == (active && observed == Some((true,false)))
-+        &&& (result is Unavailable) == (!active || observed is None || !observed->0.0)
++        &&& (result is Unavailable) == (!(active && (observed == Some((true,true)) || observed == Some((true,false)))))
 +    }
  }

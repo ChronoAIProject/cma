@@ -14,13 +14,13 @@ pub open spec fn github_recorded_scope_status_result(active: bool,observed: Opti
     result: GitHubRecordedScopeStatus) -> bool {
     &&& (result is Satisfied) == (active && observed == Some((true,true)))
     &&& (result is Insufficient) == (active && observed == Some((true,false)))
-    &&& (result is Unavailable) == (!active || observed is None || !observed->0.0)
+    &&& (result is Unavailable) == (!(active && (observed == Some((true,true)) || observed == Some((true,false)))))
 }
 
 pub open spec fn github_recorded_scope_assessment_result(requested: &str,id_valid: bool,
     evidence: GitHubRecordedScopeEvidence,result: Option<GitHubRecordedScopeStatus>) -> bool {
-    let satisfied = evidence is Satisfied && evidence->0@ == requested@;
-    let insufficient = evidence is Insufficient && evidence->0@ == requested@;
+    let satisfied = match evidence { GitHubRecordedScopeEvidence::Satisfied(id) => id@ == requested@, _ => false };
+    let insufficient = match evidence { GitHubRecordedScopeEvidence::Insufficient(id) => id@ == requested@, _ => false };
     &&& (result is None) == !id_valid
     &&& (result == Some(GitHubRecordedScopeStatus::Satisfied)) == (id_valid && satisfied)
     &&& (result == Some(GitHubRecordedScopeStatus::Insufficient)) == (id_valid && insufficient)
