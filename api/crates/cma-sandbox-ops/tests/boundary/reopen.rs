@@ -1,19 +1,24 @@
 use std::sync::Mutex;
 
 use cma_sandbox_ops::worker::lifecycle::{
-    reopen_owned::{ReopenAuthority, RetainedReopenBatch},
+    reopen_owned::{belongs_to_sandbox_reopen, ReopenAuthority, RetainedReopenBatch},
     reopen_rules::*,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::Agent;
 use layer3_adapter::wire::v4::{
-    CredentialPlan, RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest,
-    RestoreAndReopenBatchResponse, RuntimeIdentity,
+    AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, Reopened,
+    RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
+    RuntimeIdentity,
 };
 use layer3_adapter::{
-    AdapterCapabilities, AdapterError, AgentOpenRequest, ConversationChannel, ConversationUpdate,
-    ResourceReading, Result, RuntimeCredential, RuntimeHandle, RuntimeStatus, SandboxAdapter,
-    SandboxSpec,
+    AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
+    ConversationId, ConversationUpdate, ResourceReading, Result, RuntimeCredential, RuntimeHandle,
+    RuntimeStatus, SandboxAdapter, SandboxSpec,
 };
+
+#[path = "../fixtures/reopen_agent.rs"]
+mod test_agent;
 
 #[test]
 fn reopen_attempt_policy_rule() {
@@ -295,7 +300,17 @@ impl SandboxAdapter for RecordingAdapter {
             request.authority_fence,
             RestoreAndReopenBatchReceipt {
                 rt_op_id,
-                agents: Vec::new(),
+                agents: request
+                    .request
+                    .agents
+                    .iter()
+                    .map(|agent| {
+                        AgentReopenOutcome::Reopened(Reopened {
+                            agent_id: agent.agent_id.clone(),
+                            conversation_id: agent.conversation_id.clone(),
+                        })
+                    })
+                    .collect(),
             },
         );
         if self.embedded_status {
@@ -312,37 +327,128 @@ impl SandboxAdapter for RecordingAdapter {
 }
 
 fn empty_batch(process: &RuntimeStatus) -> RetainedReopenBatch {
-    let lease = ActiveOpLease::successor(
+    batch(authority(&revive_lease(), process), None)
+}
+
+fn revive_lease() -> ActiveOpLease {
+    ActiveOpLease::successor(
         None,
         "reopen".into(),
         MajorOpKind::ReviveSandbox,
         "owner".into(),
         1,
     )
-    .unwrap();
-    RetainedReopenBatch::new(
-        ReopenAuthority {
-            lease: &lease,
-            originating_fence: lease.originating_fence(),
-            owner_epoch: 1,
-            runtime: RuntimeIdentity {
-                sandbox_id: process.sandbox_id.clone(),
-                home_identity: process.home_identity.clone(),
-                generation: process.generation,
-                boot_id: process.boot_id.clone(),
-            },
-            attempt: ReopenAttempt::Revive,
-            now_ms: 2,
+    .unwrap()
+}
+
+fn authority<'a>(lease: &'a ActiveOpLease, process: &RuntimeStatus) -> ReopenAuthority<'a> {
+    ReopenAuthority {
+        lease,
+        originating_fence: lease.originating_fence(),
+        owner_epoch: 1,
+        runtime: RuntimeIdentity {
+            sandbox_id: process.sandbox_id.clone(),
+            home_identity: process.home_identity.clone(),
+            generation: process.generation,
+            boot_id: process.boot_id.clone(),
         },
+        attempt: ReopenAttempt::Revive,
+        now_ms: 2,
+    }
+}
+
+fn batch(authority: ReopenAuthority<'_>, agent: Option<&Agent>) -> RetainedReopenBatch {
+    let slots = agent
+        .map(|agent| {
+            (
+                agent,
+                ReopenAgent {
+                    agent_id: AgentSlot::new(agent.id.to_string()),
+                    conversation_id: ConversationId::new(
+                        agent.conversation.conversation_id.clone().unwrap(),
+                    ),
+                    cwd: "/home/test/work".into(),
+                    home: "/home/test/agent".into(),
+                    launch: AgentProcessPlan {
+                        program: "fixture-agent".into(),
+                        args: Vec::new(),
+                        env: Default::default(),
+                    },
+                },
+            )
+        })
+        .into_iter()
+        .collect();
+    RetainedReopenBatch::new(
+        authority,
         CredentialPlan {
             value: RuntimeCredential::new(""),
             custody_generation: None,
             github_route: None,
         },
         Vec::new(),
-        Vec::new(),
+        slots,
     )
     .unwrap()
+}
+
+#[test]
+fn original_key_follows_the_admitted_operation() {
+    let (mut sandbox, status) = super::runtime_authority_fixture();
+    let lease = revive_lease();
+    let batch = batch(authority(&lease, &status), None);
+    let key = &batch.request().request.rt_op_id;
+    assert!(!belongs_to_sandbox_reopen(&sandbox, key, 1));
+    sandbox.hydrate_operation_lease(Some(lease));
+    assert!(belongs_to_sandbox_reopen(&sandbox, key, 1));
+    assert!(!belongs_to_sandbox_reopen(&sandbox, key, 2));
+    assert!(!belongs_to_sandbox_reopen(&sandbox, "foreign-key", 1));
+}
+
+#[tokio::test]
+async fn publication_requires_the_original_participant() {
+    let (sandbox, status) = super::runtime_authority_fixture();
+    let mut original = test_agent::agent_fixture();
+    original.sandbox_id = sandbox.id;
+    let lease = revive_lease();
+    let handle = RuntimeHandle::new("retained-handle");
+    let adapter = RecordingAdapter {
+        calls: Mutex::default(),
+        status: status.clone(),
+        mismatch: false,
+        embedded_status: false,
+    };
+    let mut advanced = original.clone();
+    advanced.conversation.last_seq = 34;
+    for observed in [&original, &advanced] {
+        let batch = batch(authority(&lease, &status), Some(&original));
+        let dispatch = batch.dispatch_identity(&handle).unwrap();
+        let sent = batch.send(&adapter, &handle, &dispatch).await.unwrap();
+        let result = sent.verify_publication(
+            &authority(&lease, &status),
+            &handle,
+            std::slice::from_ref(observed),
+        );
+        if observed == &original {
+            let verified = result.unwrap();
+            assert_eq!(verified.outcomes()[0].0.last_seq, 33);
+            assert!(verified.acknowledged_tombstones().is_empty());
+            let attachment = verified.attachment_identity(&original.id).unwrap();
+            assert_eq!(
+                attachment.conversation_id.0.as_ref(),
+                "conversation-lifecycle-queue"
+            );
+            assert_eq!(attachment.boot_id, status.boot_id);
+            assert_eq!(attachment.stream_id, None);
+        } else {
+            assert_eq!(
+                result.err(),
+                Some(AdapterError::Rejected(
+                    "retained reopen participant authority or output position changed".into()
+                ))
+            );
+        }
+    }
 }
 
 #[tokio::test]

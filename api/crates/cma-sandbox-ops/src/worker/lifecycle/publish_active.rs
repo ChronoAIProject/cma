@@ -22,19 +22,19 @@ pub struct VerifiedRetainedReopen {
 }
 
 impl VerifiedRetainedReopen {
-    // formal: no decision — Borrow the verified positions and their outcomes.
+    // formal: blocked — Borrow all verified outcomes. | std::vec::Vec deref to a slice of legacy AgentReopenOutcome | This projection makes no selection. | reopen::publication_requires_the_original_participant
     pub fn outcomes(&self) -> &[(RetainedAgentPosition, AgentReopenOutcome)] {
         &self.outcomes
     }
 
-    // formal: no decision — Borrow the acknowledged directory incarnations.
+    // formal: blocked — Borrow all acknowledged directory incarnations. | std::vec::Vec deref to a slice of legacy RetainedDirectoryTombstone | This projection makes no selection. | reopen::publication_requires_the_original_participant
     pub fn acknowledged_tombstones(&self) -> &[RetainedDirectoryTombstone] {
         &self.acknowledged_tombstones
     }
 
     /// Reconnect a healthy slot using the durable operation and the slot's
     /// verified receipt. The replacement boot starts a new output stream.
-    // formal: blocked — Construct the attachment for a successfully reopened slot. | Vec iterator and legacy AgentReopenOutcome and HostedAttachmentIdentity | The verified positions and outcomes supply the original conversation and the replacement boot. | retained_publication_preserves_the_original_conversation_and_output_position
+    // formal: blocked — Construct the attachment for a successfully reopened slot. | Vec iterator and legacy AgentReopenOutcome and HostedAttachmentIdentity | The verified positions and outcomes supply the original conversation and the replacement boot. | reopen::publication_requires_the_original_participant
     pub fn attachment_identity(&self, agent_id: &AgentId) -> Option<HostedAttachmentIdentity> {
         let (_, outcome) = self
             .outcomes
@@ -63,7 +63,7 @@ impl DispatchedRetainedReopen {
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
-    // formal: blocked — Bind the receipt to the current handle and every paused participant. | legacy Agent, receipt types and BTreeMap lookup | The proved handle, custody, participant and position rules precede construction of the verified receipt. | retained_publication_preserves_the_original_conversation_and_output_position
+    // formal: blocked — Bind the receipt to the current handle and every paused participant. | legacy Agent, receipt types and BTreeMap lookup | The proved handle, custody, participant and position rules precede construction of the verified receipt. | reopen::publication_requires_the_original_participant
     pub fn verify_publication(
         self,
         authority: &ReopenAuthority<'_>,

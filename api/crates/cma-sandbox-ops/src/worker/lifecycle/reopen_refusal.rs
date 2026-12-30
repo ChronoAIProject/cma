@@ -17,7 +17,7 @@ impl RetainedReopenBatch {
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
-    // formal: blocked — Pair the sealed Agent positions with a current receipt. | legacy lease and wire RuntimeIdentity, validate_reopen_batch_receipt and Vec zip | reopen_custody gives stale fence precedence and qualifies the exact live leg before wire verification. | retained_reopen_retries_the_admitted_key_across_takeover
+    // formal: blocked — Pair the sealed Agent positions with a current receipt. | legacy lease and wire RuntimeIdentity, validate_reopen_batch_receipt and Vec zip | reopen_custody gives stale fence precedence and qualifies the exact live leg before wire verification. | reopen::publication_requires_the_original_participant
     pub(crate) fn verify(
         self,
         authority: &ReopenAuthority<'_>,

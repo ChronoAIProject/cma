@@ -19,7 +19,7 @@ use super::tombstones::bind_tombstones;
 
 pub use super::reopen_rules::ReopenAttempt;
 
-// formal: blocked — Project the admitted lease's operation kind. | layer2_core re-exports native-compiled MajorOpKind | The proved reopen action and attempt policy consume this projection. | retained_reopen_uses_an_independent_rollback_leg_deadline
+// formal: blocked — Project the admitted lease's operation kind. | layer2_core re-exports native-compiled MajorOpKind | The proved reopen action and attempt policy consume this projection. | reopen::original_key_follows_the_admitted_operation
 fn operation(kind: MajorOpKind) -> ReopenOperation {
     match kind {
         MajorOpKind::ReviveSandbox => ReopenOperation::Revive,
@@ -28,7 +28,7 @@ fn operation(kind: MajorOpKind) -> ReopenOperation {
     }
 }
 
-// formal: blocked — Identify the current batch through its persisted lease and supervisor key. | legacy Sandbox and DeterministicKeyTree String key construction | reopen_action selects the allowed key leg. | retained_reopen_retries_the_admitted_key_across_takeover
+// formal: blocked — Identify the current batch through its persisted lease and supervisor key. | legacy Sandbox and DeterministicKeyTree String key construction | reopen_action selects the allowed key leg. | reopen::original_key_follows_the_admitted_operation
 pub fn belongs_to_sandbox_reopen(sandbox: &Sandbox, runtime_operation: &str, fence: u64) -> bool {
     sandbox
         .operation_lease()
@@ -61,7 +61,7 @@ pub struct RetainedAgentPosition {
 }
 
 impl RetainedAgentPosition {
-    // formal: blocked — Compare every stored Agent coordinate and its original conversation position. | legacy Agent, IDs and owned String fields | Project all eight fields to reopen_position_matches. | retained_publication_preserves_the_original_conversation_and_output_position
+    // formal: blocked — Compare every stored Agent coordinate and its original conversation position. | legacy Agent, IDs and owned String fields | Project all eight fields to reopen_position_matches. | reopen::publication_requires_the_original_participant
     pub fn matches(&self, current: &Agent) -> bool {
         reopen_position_matches(
             ReopenPosition {
@@ -110,7 +110,7 @@ impl RetainedReopenBatch {
         clippy::result_large_err,
         reason = "Preserve the legacy adapter contract"
     )]
-    // formal: blocked — Construct the original retained batch and its Agent positions. | legacy Agent, wire DTOs, DeterministicKeyTree and slice sort_by | The proved admission, action, origin and slot checks precede payload construction. | retained_reopen_retries_the_admitted_key_across_takeover
+    // formal: blocked — Construct the original retained batch and its Agent positions. | legacy Agent, wire DTOs, DeterministicKeyTree and slice sort_by | The proved admission, action, origin and slot checks precede payload construction. | reopen::dispatch_refuses_changed_payload_before_provider_io
     pub fn new(
         authority: ReopenAuthority<'_>,
         credential: CredentialPlan,
@@ -219,7 +219,12 @@ impl RetainedReopenBatch {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/fixtures/reopen_agent.rs"]
+mod test_agent;
+
+#[cfg(test)]
 mod tests {
+    use super::test_agent::agent_fixture;
     use super::*;
     use layer3_adapter::wire::v4::{RestoreAndReopenBatchReceipt, RestoreAndReopenBatchResponse};
     use layer3_adapter::RuntimeCredential;
@@ -440,65 +445,5 @@ mod tests {
             first.request().request.rt_op_id,
             attempt.request().request.rt_op_id
         );
-    }
-
-    fn agent_fixture() -> Agent {
-        use layer2_core::profiles::{
-            AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
-        };
-        use layer2_core::sandbox::{AgentOrigin, AgentWorkState, ConversationState};
-        use layer2_core::{AgentProfileId, RuntimeCapabilities, RuntimeCapability, SandboxId};
-
-        let at = "2026-09-05T00:00:00Z";
-        Agent {
-            id: AgentId("agent-original".into()),
-            owner: SubjectId("owner".into()),
-            worktree_id: WorktreeId("worktree-original".into()),
-            workspace_id: WorkspaceId("workspace-original".into()),
-            sandbox_id: SandboxId("sbx_retained".into()),
-            creation_key: "reopen-test".into(),
-            creation_fingerprint: "f".repeat(64),
-            profile: AgentProfileSnapshot {
-                id: AgentProfileId("agent-profile".into()),
-                revision: 1,
-                digest: "d".repeat(64),
-                content: AgentProfileContent {
-                    isolated_agent: false,
-                    model: None,
-                    thinking_effort: ThinkingEffort::Medium,
-                    permission_level: PermissionLevel::Guarded,
-                    skills: Vec::new(),
-                    system_prompt: String::new(),
-                },
-            },
-            capabilities: RuntimeCapabilities::new([RuntimeCapability::Conversation]),
-            status: AgentStatus::Paused,
-            conversation: ConversationState {
-                observations: Default::default(),
-                settings: None,
-                preferences: Default::default(),
-                managed_guidance_revision: 0,
-                conversation_id: Some("conversation-lifecycle-queue".into()),
-                runtime_generation: Some(3),
-                last_seq: 33,
-                turn_timeout: None,
-                first_message: None,
-                active_turn: None,
-                operation: None,
-                queued_messages: Vec::new(),
-            },
-            work: AgentWorkState::settled(at.into()),
-            failure: None,
-            title: None,
-            created_at: at.into(),
-            updated_at: at.into(),
-            ready_at: Some(at.into()),
-            stopped_at: None,
-            requested_stop_reason: None,
-            stop_reason: None,
-            deleted_at: None,
-            origin: AgentOrigin::Manual,
-            revision: 1,
-        }
     }
 }
