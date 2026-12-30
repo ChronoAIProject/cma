@@ -14,7 +14,9 @@ pub open spec fn only_two_spaces(raw: Seq<u8>, left: int, right: int) -> bool {
 pub open spec fn legal_terms_separators_rule(raw: Seq<u8>, separators: Option<(usize, usize)>) -> bool {
     match separators {
         Some((left, right)) => only_two_spaces(raw, left as int, right as int),
-        None => !(exists|left: int, right: int| #[trigger] only_two_spaces(raw, left, right)),
+        None => !(exists|left: int, right: int|
+            #![trigger raw[left], raw[right]]
+            only_two_spaces(raw, left, right)),
     }
 }
 }

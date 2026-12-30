@@ -22,6 +22,8 @@ pub fn check_replica_origin(raw: &str, parts: &OriginParts<'_>) {
         reveal_strlit("http");
         reveal_strlit("/");
         reveal_strlit("/path");
+        assert("http://example.test".len() <= 2_048);
+        assert("/path"@ != "/"@);
     }
     assert(accepted && !rejected);
 }
@@ -49,6 +51,12 @@ pub fn check_legal_terms_separators(raw: &[u8]) {
     proof {
         assert(good@ =~= seq![32u8, 32, 97]);
         assert(bad@ =~= seq![32u8, 32, 97, 32]);
+        assert forall|i: int| 0 <= i < good.len()
+            implies (#[trigger] good@[i] == 32) == (i == 0 || i == 1) by {
+            assert(good@[i] == seq![32u8, 32, 97][i]);
+        };
+        assert(good@[0] == 32 && good@[1] == 32);
+        assert(bad@[0] == 32 && bad@[1] == 32 && bad@[3] == 32);
     }
     assert(pair == Some((0, 1)) && absent.is_none());
 }
