@@ -1,5 +1,13 @@
 use cma_operation_runner::fenced_timeout::*;
 #[test]
+fn wall_budget_ends_at_equality() {
+    assert!(wall_budget_open(9, 10));
+    assert!(!wall_budget_open(10, 10));
+    assert!(!wall_budget_open(11, 10));
+    assert!(wall_budget_open(i64::MIN, i64::MAX));
+}
+
+#[test]
 fn custody_loss_outranks_a_spent_budget() {
     for now in [9, 10] {
         assert_eq!(
@@ -83,6 +91,13 @@ fn credential_expiry_requires_a_sandbox_create() {
     assert!(!rollback_cause_applies(credential, RollbackResource::Agent, MajorOpKind::ProvisionSandbox));
     assert!(!rollback_cause_applies(credential, RollbackResource::Sandbox, MajorOpKind::PauseSandbox));
     assert!(rollback_cause_applies(RollbackCauseKind::Deadline, RollbackResource::Workspace, MajorOpKind::CreateWorkspace));
+}
+
+#[test]
+fn rollback_phase_admits_fencing_only() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+    assert!(rollback_phase(OpExecPhase::FencingRollback));
+    assert!(!rollback_phase(OpExecPhase::Executing));
 }
 
 #[test]

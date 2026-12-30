@@ -483,6 +483,9 @@ async fn acquired_grant_is_retained_for_each_publication_refusal() {
         let pending = install_pending(&manager, &id);
         let observed = Instant::now();
         match blocked {
+            "none" => {
+                *manager.member_deadline.lock().unwrap() = observed + Duration::from_millis(1);
+            }
             "member expired" | "both expired" => {
                 *manager.member_deadline.lock().unwrap() = observed
             }

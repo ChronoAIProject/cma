@@ -7,8 +7,8 @@ use crate::agent_ownership::{
 };
 use cma_operation_runner::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
-    renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal,
-    SampledDeadline,
+    lease_span_is_live, renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts,
+    AcquisitionRefusal, SampledDeadline,
 };
 
 impl OwnershipCoordinator {
@@ -437,9 +437,10 @@ impl OwnershipCoordinator {
                 0
             },
         });
-        let member_remaining_ns = (may_publish && owner.is_some_and(|owner| owner.remaining_ns > 0))
-            .then(|| super::super::remaining_ns(*member_until, Instant::now()));
-        let serving = member_remaining_ns.is_some_and(|remaining| remaining > 0) && !self.is_draining();
+        let member_remaining_ns = (may_publish
+            && owner.is_some_and(|owner| lease_span_is_live(owner.remaining_ns)))
+        .then(|| super::super::remaining_ns(*member_until, Instant::now()));
+        let serving = member_remaining_ns.is_some_and(lease_span_is_live) && !self.is_draining();
         let coordinator_healthy = serving && !*self.failed.borrow();
         let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
         let skipped_heartbeats = if dependency_ready {

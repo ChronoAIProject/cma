@@ -9,6 +9,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ownership_spec.rs");
 
+// Rule — A sampled lease stays live exactly while its signed remaining span is positive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_span_live_result(remaining_ns, result)))]
+pub fn lease_span_is_live(remaining_ns: i128) -> bool {
+    remaining_ns > 0
+}
+
 /// Identity carried by an admitted owner and by a renewed lease.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,9 +275,9 @@ pub fn acquisition_publication<Deadline>(
     };
     if !facts.allowed {
         Err(AcquisitionRefusal::PublicationDisabled)
-    } else if until.remaining_ns <= 0 {
+    } else if !lease_span_is_live(until.remaining_ns) {
         Err(AcquisitionRefusal::OwnerExpired)
-    } else if !matches!(facts.member_remaining_ns, Some(remaining) if remaining > 0) {
+    } else if !matches!(facts.member_remaining_ns, Some(remaining) if lease_span_is_live(remaining)) {
         Err(AcquisitionRefusal::MemberExpired)
     } else if !facts.serving {
         Err(AcquisitionRefusal::Draining)

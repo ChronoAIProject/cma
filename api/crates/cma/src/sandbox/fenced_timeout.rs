@@ -4,8 +4,9 @@ use std::{future::Future, time::Duration};
 
 use cma_operation_runner::fenced_timeout::{
     phase_b_action, retry_timestamp, rollback_authority_matches, rollback_cause_applies,
-    rollback_target_is_quiescent, PhaseBAction, RollbackAllocation, RollbackAuthority,
-    RollbackCauseKind, RollbackFinality, RollbackReceiver, RollbackResource,
+    rollback_phase, rollback_target_is_quiescent, wall_budget_open, PhaseBAction,
+    RollbackAllocation, RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
+    RollbackResource,
 };
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -174,8 +175,7 @@ impl QuiescenceProof {
 
     // formal: blocked — The legacy ActiveOpLease and serialized evidence provide the rollback phase, key, and target projections. | rollback_proof_preserves_provider_object_roles_and_phase
     pub(crate) fn matches(&self, ctx: &OperationContext) -> bool {
-        let action =
-            (ctx.lease.phase == OpExecPhase::FencingRollback).then(|| ctx.quiescence_key());
+        let action = rollback_phase(ctx.lease.phase).then(|| ctx.quiescence_key());
         let expected = action.as_ref().map(|key| RollbackAuthority {
             action_key: key.as_str(),
             runtime_generation: ctx.runtime_generation,
@@ -427,7 +427,7 @@ impl<'a> FencedTimeoutGuard<'a> {
                 .ok_or(ExecError::InvalidDeadline)?;
             let effect = tokio::time::timeout_at(expires, phase_b).await;
             let now = (self.now_ms)();
-            let local_remaining_ns = (now < deadline)
+            let local_remaining_ns = wall_budget_open(now, deadline)
                 .then(|| expires.saturating_duration_since(Instant::now()).as_nanos());
             let ms = |duration: Duration| i64::try_from(duration.as_millis()).unwrap_or(i64::MAX);
             let (ready_at, class) =

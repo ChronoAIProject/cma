@@ -1,7 +1,7 @@
 use cma_operation_runner::ownership::{
     AcquiredCustody, LocalRenewal, OwnerIdentity, OwnerRenewalGate, RenewalAdmission,
     RenewalMemberState, RenewalReceipt, acquired_custody, acquisition_identity_matches,
-    acquisition_is_newer, admits_transport_observation, local_renewal, owner_renewal_gate,
+    acquisition_is_newer, admits_transport_observation, lease_span_is_live, local_renewal, owner_renewal_gate,
     renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, SampledDeadline,
 };
 use cma_operation_runner::ownership::{
@@ -204,6 +204,15 @@ fn acquired_custody_keeps_the_retained_epoch_first() {
     assert_eq!(acquired_custody(4, None, Some(5)), RemoveSuperseded);
     assert_eq!(acquired_custody(5, Some(3), Some(5)), Continue);
     assert_eq!(acquired_custody(5, None, None), Continue);
+}
+
+#[test]
+fn lease_span_is_strictly_positive() {
+    assert!(lease_span_is_live(1));
+    assert!(lease_span_is_live(1_000_000));
+    assert!(lease_span_is_live(i128::MAX));
+    assert!(!lease_span_is_live(0));
+    assert!(!lease_span_is_live(i128::MIN));
 }
 
 #[test]

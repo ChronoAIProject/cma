@@ -7,6 +7,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("fenced_timeout_spec.rs");
 
+// Rule — Only the fencing rollback phase admits rollback evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_phase_result(phase, result)))]
+pub fn rollback_phase(phase: OpExecPhase) -> bool {
+    matches!(phase, OpExecPhase::FencingRollback)
+}
+
+// Rule — A wall-clock budget is open up to and excluding its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
+pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {
+    now_ms < deadline_ms
+}
+
 /// An effect failure with the caller's relative delay and absolute wake time.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
@@ -47,7 +59,7 @@ pub fn phase_b_action<T, Delay, Wake>(
     wall_deadline_ms: i64,
     local_remaining_ns: Option<u128>,
 ) -> PhaseBAction<T, Delay, Wake> {
-    let within_budget = wall_now_ms < wall_deadline_ms
+    let within_budget = wall_budget_open(wall_now_ms, wall_deadline_ms)
         && matches!(local_remaining_ns, Some(remaining) if remaining > 0);
     match observed {
         Some(Err(PhaseBError::CustodyLost)) => PhaseBAction::Superseded,
@@ -139,7 +151,10 @@ pub fn rollback_authority_matches(
     expected: Option<RollbackAuthority<'_>>,
     observed: RollbackAuthority<'_>,
 ) -> bool {
-    let (OpExecPhase::FencingRollback, Some(expected)) = (phase, expected) else {
+    if !rollback_phase(phase) {
+        return false;
+    }
+    let Some(expected) = expected else {
         return false;
     };
     observed.action_key == expected.action_key

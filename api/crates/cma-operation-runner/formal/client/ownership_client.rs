@@ -5,6 +5,16 @@ use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL
 
 verus! {
 
+pub fn check_live_lease_span(remaining_ns: i128) {
+    let last = lease_span_is_live(1);
+    assert(last); // checks lease_span_live_result with check_live_lease_span in ownership::lease_span_is_strictly_positive
+    let equality = lease_span_is_live(0);
+    assert(!equality);
+    let live = lease_span_is_live(remaining_ns);
+    assert(live <==> remaining_ns > 0);
+}
+
+
 pub fn check_owner_identity(admitted: OwnerIdentity<'_>, observed: OwnerIdentity<'_>) {
     let wrong = same_owner(
         OwnerIdentity { protocol: 1, ..admitted },

@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn rollback_phase_result(phase: OpExecPhase, result: bool) -> bool {
+    result <==> phase is FencingRollback
+}
+
+pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
+    result <==> now_ms < deadline_ms
+}
+
 pub open spec fn phase_b_result<T, Delay, Wake>(
     observed: Option<Result<T, PhaseBError<Delay, Wake>>>,
     wall_now_ms: i64, wall_deadline_ms: i64, local_remaining_ns: Option<u128>,

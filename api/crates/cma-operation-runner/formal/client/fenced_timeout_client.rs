@@ -3,6 +3,26 @@ use cma_sandbox_domain::lease::OpExecPhase;
 
 verus! {
 
+pub fn check_rollback_phase(phase: OpExecPhase) {
+    let fencing = rollback_phase(OpExecPhase::FencingRollback);
+    assert(fencing); // checks rollback_phase_result with check_rollback_phase in fenced_timeout::rollback_phase_admits_fencing_only
+    let executing = rollback_phase(OpExecPhase::Executing);
+    assert(!executing);
+    let permitted = rollback_phase(phase);
+    assert(permitted <==> phase is FencingRollback);
+}
+
+
+pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
+    let last = wall_budget_open(9, 10);
+    assert(last); // checks wall_budget_open_result with check_wall_budget in fenced_timeout::wall_budget_ends_at_equality
+    let equality = wall_budget_open(10, 10);
+    assert(!equality);
+    let open = wall_budget_open(now_ms, deadline_ms);
+    assert(open <==> now_ms < deadline_ms);
+}
+
+
 pub fn check_phase_b_action() {
     let lost = phase_b_action::<u8, u16, u32>(Some(Err(PhaseBError::CustodyLost)), 10, 10, Some(1));
     assert(lost is Superseded);
