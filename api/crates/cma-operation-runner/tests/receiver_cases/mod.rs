@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, anchored_receiver_generation_matches,
+    allocated_receiver_home_matches, anchored_receiver_generation_matches, cached_receiver_matches,
     cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by,
     drain_failure_phase, drain_outcome_to_publish, drain_revocation, idle_reopen_binding_matches,
     idle_reopen_read, idle_reopen_receipt_matches, image_rollback_read,
@@ -11,9 +11,9 @@ use cma_operation_runner::receiver::{
     receiver_operation_expiry, receiver_operation_renews, receiver_readback_plan,
     receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable,
     retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
-    takeover_read, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
-    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
-    ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
+    takeover_read, CachedReceiver, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
+    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
+    PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverChallenge, ReceiverClaimIdentity,
     ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReceiverNativeClaim,
     ReceiverReadback, ReceiverReadbackPlan, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom,
     ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
@@ -1049,4 +1049,76 @@ fn image_rollback_prefers_the_exact_confirmed_anchor() {
         image_rollback_read::<u64>(RollbackAnchor::Observed(None)),
         ImageRollbackRead::ReadTargetPermit
     );
+}
+
+#[test]
+fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
+    let fixture = || CachedReceiver {
+        member: "member",
+        epoch: 2,
+        sandbox: "sandbox",
+        generation: 3,
+        identity: ReceiverIdentity {
+            runtime: "runtime",
+            boot: "boot",
+            home: "home",
+        },
+    };
+    let check = |cached| cached_receiver_matches(2, "sandbox", "sandbox", fixture(), cached);
+    assert!(check(fixture()));
+    assert!(!cached_receiver_matches(
+        3,
+        "sandbox",
+        "sandbox",
+        fixture(),
+        fixture()
+    ));
+    assert!(!cached_receiver_matches(
+        2,
+        "sandbox",
+        "other-sandbox",
+        fixture(),
+        fixture()
+    ));
+    for invalid in [
+        CachedReceiver {
+            member: "other-member",
+            ..fixture()
+        },
+        CachedReceiver {
+            epoch: 3,
+            ..fixture()
+        },
+        CachedReceiver {
+            sandbox: "other-sandbox",
+            ..fixture()
+        },
+        CachedReceiver {
+            generation: 4,
+            ..fixture()
+        },
+        CachedReceiver {
+            identity: ReceiverIdentity {
+                runtime: "other-runtime",
+                ..fixture().identity
+            },
+            ..fixture()
+        },
+        CachedReceiver {
+            identity: ReceiverIdentity {
+                boot: "other-boot",
+                ..fixture().identity
+            },
+            ..fixture()
+        },
+        CachedReceiver {
+            identity: ReceiverIdentity {
+                home: "other-home",
+                ..fixture().identity
+            },
+            ..fixture()
+        },
+    ] {
+        assert!(!check(invalid));
+    }
 }

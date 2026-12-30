@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -9,3 +9,3 @@
+     let observed = (requested.epoch, cached.member@, cached.epoch, cached.sandbox@, cached.generation,
+-        cached.identity.runtime@, cached.identity.boot@, cached.identity.home@);
++        cached.identity.runtime@, cached.identity.boot@, requested.identity.home@);
+     result <==> committed_parent@ == candidate_parent@ && expected == observed

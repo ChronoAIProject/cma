@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cma_operation_runner::receiver::{cached_receiver_matches, CachedReceiver, ReceiverIdentity};
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
@@ -59,6 +60,7 @@ impl ReceiverScope {
         }
     }
 
+    // formal: core — Check the cached binding before taking the slot, then confirm the live lease and placement. | receiver::cached_receiver_matches
     pub(super) async fn take_initial_receiver(
         &self,
         committed: &OperationContext,
@@ -68,13 +70,34 @@ impl ReceiverScope {
         let candidate = {
             let mut slot = self.initial_receiver.lock().unwrap();
             let reusable = slot.as_ref().is_some_and(|receiver| {
-                committed.owner_epoch == self.claim.owner_epoch
-                    && committed.sandbox_id == self.candidate.id
-                    && committed.lease.owner_member == receiver.acknowledgement.owner.instance_id
-                    && receiver.acknowledgement.owner.epoch == committed.owner_epoch
-                    && receiver.handle == *handle
-                    && receiver.acknowledgement.owner.runtime == *identity
-                    && Instant::now() + INITIAL_RECEIVER_HEADROOM < receiver.valid_until
+                let owner = &receiver.acknowledgement.owner;
+                cached_receiver_matches(
+                    self.claim.owner_epoch,
+                    committed.sandbox_id.as_str(),
+                    self.candidate.id.as_str(),
+                    CachedReceiver {
+                        member: &committed.lease.owner_member,
+                        epoch: committed.owner_epoch,
+                        sandbox: &identity.sandbox_id,
+                        generation: identity.generation,
+                        identity: ReceiverIdentity {
+                            runtime: handle.as_str(),
+                            boot: &identity.boot_id,
+                            home: &identity.home_identity,
+                        },
+                    },
+                    CachedReceiver {
+                        member: &owner.instance_id,
+                        epoch: owner.epoch,
+                        sandbox: &owner.runtime.sandbox_id,
+                        generation: owner.runtime.generation,
+                        identity: ReceiverIdentity {
+                            runtime: receiver.handle.as_str(),
+                            boot: &owner.runtime.boot_id,
+                            home: &owner.runtime.home_identity,
+                        },
+                    },
+                ) && Instant::now() + INITIAL_RECEIVER_HEADROOM < receiver.valid_until
             });
             reusable.then(|| slot.take()).flatten()
         };

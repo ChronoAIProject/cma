@@ -2,6 +2,15 @@ use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
 
+pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
+    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>, result: bool) -> bool {
+    let expected = (scope_epoch, requested.member@, requested.epoch, requested.sandbox@, requested.generation,
+        requested.identity.runtime@, requested.identity.boot@, requested.identity.home@);
+    let observed = (requested.epoch, cached.member@, cached.epoch, cached.sandbox@, cached.generation,
+        cached.identity.runtime@, cached.identity.boot@, cached.identity.home@);
+    result <==> committed_parent@ == candidate_parent@ && expected == observed
+}
+
 pub open spec fn provider_replay_read_result(kind: MajorOpKind, phase: OpExecPhase,
     plan: ProviderReplayRead) -> bool {
     let rollback = phase is FencingRollback;

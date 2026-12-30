@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    cached_receiver_matches, CachedReceiver,
     image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead, ProviderPermit, ProviderReplayRead, RollbackAnchor,
     idle_reopen_read, IdleReopenRead, receiver_operation_renews, revive_dispatch_read, revive_receiver_read, ReviveReceiverRead,
     idle_reopen_binding_matches, idle_reopen_receipt_matches, receiver_readback_plan, ReceiverReadback, ReceiverReadbackPlan, receiver_native_claim_matches, ReceiverClaimIdentity, ReceiverNativeClaim, anchored_receiver_generation_matches, image_update_receiver_plan, original_receiver_launch_is_absent, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, allocated_receiver_home_matches, cold_receiver_parent_matches, cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
@@ -10,6 +11,38 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_cached_receiver(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
+    requested: CachedReceiver<'_>, cached: CachedReceiver<'_>) {
+    proof { reveal_strlit("home"); reveal_strlit("other"); }
+    let request = CachedReceiver {
+        member: "member", epoch: 2, sandbox: "sandbox", generation: 3,
+        identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+    };
+    let wrong = CachedReceiver {
+        member: "member", epoch: 2, sandbox: "sandbox", generation: 3,
+        identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "other" },
+    };
+    let rejected = cached_receiver_matches(2, "sandbox", "sandbox", request, wrong);
+    assert(!rejected); // checks cached_receiver_result with check_cached_receiver in receiver_cases::cached_receiver_requires_the_exact_scope_owner_and_runtime
+    let accepted = cached_receiver_matches(2, "sandbox", "sandbox",
+        CachedReceiver {
+            member: "member", epoch: 2, sandbox: "sandbox", generation: 3,
+            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        },
+        CachedReceiver {
+            member: "member", epoch: 2, sandbox: "sandbox", generation: 3,
+            identity: ReceiverIdentity { runtime: "runtime", boot: "boot", home: "home" },
+        });
+    assert(accepted);
+    let ghost want = requested;
+    let ghost found = cached;
+    let matches = cached_receiver_matches(scope_epoch, committed_parent, candidate_parent, requested, cached);
+    assert(matches <==> scope_epoch == want.epoch && committed_parent@ == candidate_parent@
+        && found.member@ == want.member@ && found.epoch == want.epoch && found.sandbox@ == want.sandbox@
+        && found.generation == want.generation && found.identity.runtime@ == want.identity.runtime@
+        && found.identity.boot@ == want.identity.boot@ && found.identity.home@ == want.identity.home@);
+}
 
 pub fn check_provider_replay_read(kind: MajorOpKind, phase: OpExecPhase) {
     let prepared = provider_replay_read(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::Executing);

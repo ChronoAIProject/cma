@@ -564,6 +564,35 @@ pub struct ReceiverIdentity<'a> {
     pub home: &'a str,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CachedReceiver<'a> {
+    pub member: &'a str,
+    pub epoch: u64,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub identity: ReceiverIdentity<'a>,
+}
+
+/// Rule — Reuse only the exact cached owner, handle and runtime under the original scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cached_receiver_result(scope_epoch, committed_parent, candidate_parent, requested, cached, result)))]
+pub fn cached_receiver_matches(
+    scope_epoch: u64,
+    committed_parent: &str,
+    candidate_parent: &str,
+    requested: CachedReceiver<'_>,
+    cached: CachedReceiver<'_>,
+) -> bool {
+    requested.epoch == scope_epoch
+        && committed_parent == candidate_parent
+        && requested.member == cached.member
+        && requested.epoch == cached.epoch
+        && requested.sandbox == cached.sandbox
+        && requested.generation == cached.generation
+        && requested.identity.runtime == cached.identity.runtime
+        && requested.identity.boot == cached.identity.boot
+        && requested.identity.home == cached.identity.home
+}
+
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_result(kind, phase, generation, source, replacement, result)))]
 pub fn matches_revive_replacement(
