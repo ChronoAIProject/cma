@@ -1218,6 +1218,7 @@ items = [
     "store::LifecycleRetryStep::Failed",
     "store::LifecycleRetryStep::Completed",
     "store::LifecycleRetryStep::Other",
+    "store::lifecycle_retry_selection",
     "store::lifecycle_retry_step",
     "store::MemoryState",
     "store::MemoryState::agent_creation_provenance",

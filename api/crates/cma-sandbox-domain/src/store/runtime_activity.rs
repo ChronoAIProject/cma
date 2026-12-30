@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::SandboxStoreError;
 use cma_types::SandboxId;
 
-mod order;
+pub(crate) mod order;
 mod proof;
 mod source;
 mod vector;

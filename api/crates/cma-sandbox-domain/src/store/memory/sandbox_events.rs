@@ -3,11 +3,11 @@ use cma_types::SandboxId;
 use crate::sandbox_event::{SandboxEvent, SandboxEventKind};
 use crate::store::{bounded_events, sandbox_event_sequence, SandboxStoreError};
 
-use super::retry_step::{lifecycle_retry_step, LifecycleRetryStep};
+use super::retry_step::{lifecycle_retry_selection, lifecycle_retry_step, LifecycleRetryStep};
 use super::MemoryState;
 
 impl<Request> MemoryState<Request> {
-    // formal: open — Prove the earliest retained failure after the last completed step.
+    // formal: blocked — BTreeMap and JSON reads supply each event to the checked reverse scan. | lifecycle_retry_step_rule, lifecycle_retry_selection_rule
     pub fn lifecycle_retry_started_at(
         &self,
         sandbox_id: &SandboxId,
@@ -17,20 +17,26 @@ impl<Request> MemoryState<Request> {
             return None;
         };
         let mut first_failure = None;
-        for event in events.iter().rev() {
-            if event.appended_at.as_str() < admitted_at {
+        for (index, event) in events.iter().enumerate().rev() {
+            let step = match &event.kind {
+                SandboxEventKind::Historical(payload) => {
+                    lifecycle_retry_step(payload["type"].as_str(), payload["step"]["kind"].as_str())
+                }
+                _ => LifecycleRetryStep::Other,
+            };
+            let (keep_reading, selected) = lifecycle_retry_selection(
+                admitted_at.as_bytes(),
+                event.appended_at.as_bytes(),
+                step,
+                index,
+                first_failure,
+            );
+            first_failure = selected;
+            if !keep_reading {
                 break;
             }
-            let SandboxEventKind::Historical(payload) = &event.kind else {
-                continue;
-            };
-            match lifecycle_retry_step(payload["type"].as_str(), payload["step"]["kind"].as_str()) {
-                LifecycleRetryStep::Completed => break,
-                LifecycleRetryStep::Failed => first_failure = Some(&event.appended_at),
-                LifecycleRetryStep::Other => {}
-            }
         }
-        first_failure.cloned()
+        first_failure.map(|index| events[index].appended_at.clone())
     }
 
     // formal: blocked — HashMap lookup and allocation supply the parent and retained count. | sandbox_event_append_rule

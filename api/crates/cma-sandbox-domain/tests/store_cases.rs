@@ -1049,7 +1049,19 @@ fn sandbox_retry_uses_first_failure_after_last_completed_lifecycle_step() {
         appended_at: time.into(),
         kind: SandboxEventKind::Historical(json!({"type": tag, "step": {"kind": kind}})),
     };
-    use cma_sandbox_domain::store::{lifecycle_retry_step, LifecycleRetryStep};
+    use cma_sandbox_domain::store::{lifecycle_retry_selection, lifecycle_retry_step, LifecycleRetryStep};
+    assert_eq!(
+        lifecycle_retry_selection(b"a", b"a", LifecycleRetryStep::Failed, 2, Some(4)),
+        (true, Some(2))
+    );
+    assert_eq!(
+        lifecycle_retry_selection(b"a", b"0", LifecycleRetryStep::Failed, 0, Some(4)),
+        (false, Some(4))
+    );
+    assert_eq!(
+        lifecycle_retry_selection(b"a", b"b", LifecycleRetryStep::Completed, 2, Some(4)),
+        (false, Some(4))
+    );
     let failed = "work_step_failed";
     let completed = "work_step_completed";
     let lifecycle = "run_lifecycle_operation";

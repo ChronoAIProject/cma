@@ -1,3 +1,5 @@
+use crate::store::runtime_activity::activity_ids_ordered;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -25,5 +27,26 @@ pub fn lifecycle_retry_step(tag: Option<&str>, kind: Option<&str>) -> LifecycleR
         LifecycleRetryStep::Completed
     } else {
         LifecycleRetryStep::Other
+    }
+}
+
+/// Traverse newest to oldest. A completed step or an older timestamp stops the
+/// scan. Otherwise each failure replaces the later one already observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_retry_selection_rule(admitted, appended, step, index, prior, result)))]
+pub fn lifecycle_retry_selection(
+    admitted: &[u8],
+    appended: &[u8],
+    step: LifecycleRetryStep,
+    index: usize,
+    prior: Option<usize>,
+) -> (bool, Option<usize>) {
+    if activity_ids_ordered(appended, admitted)
+        || matches!(step, LifecycleRetryStep::Completed)
+    {
+        return (false, prior);
+    }
+    match step {
+        LifecycleRetryStep::Failed => (true, Some(index)),
+        _ => (true, prior),
     }
 }
