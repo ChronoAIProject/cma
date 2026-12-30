@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -152,1 +152,1 @@
+-        | AuditLogEvent::Failed(turn) => Some(turn),
++        => Some(turn), AuditLogEvent::Failed(_) => None,

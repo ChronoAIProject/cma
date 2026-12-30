@@ -173,7 +173,7 @@ impl Report {
 }
 
 // formal: core — Use the exact checked count for representable inputs and the existing Rust addition on overflow. | task_audit::rules::audit_counter_next
-fn update_count(count: &mut u64, increment: bool) {
+pub(super) fn update_count(count: &mut u64, increment: bool) {
     // Report::push previously used +=. Keep its active build profile's
     // overflow behavior for callers that supply a pre-populated counter.
     *count = audit_counter_next(*count, increment).unwrap_or_else(|| *count + 1);

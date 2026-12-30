@@ -1,4 +1,4 @@
-use cma_core_store::task_audit::{rules::*, Selection};
+use cma_core_store::task_audit::{evidence_rules::*, rules::*, Selection};
 
 #[test]
 fn configuration_cap_counts_utf8_bytes() {
@@ -189,4 +189,186 @@ fn audit_sampling_keeps_payload_and_maps_the_deadline_to_timeout() {
     assert_eq!((refused.outcome, refused.result), ("driver", Err("driver")));
     let late = audit_sample_outcome::<u64>(None);
     assert_eq!((late.outcome, late.result), ("timeout", Err("timeout")));
+}
+
+#[test]
+fn audit_driver_errors_abort_before_legacy_entries_can_be_classified() {
+    assert_eq!(
+        audit_legacy_scan(Err(AuditReadError::Driver)),
+        Err("database")
+    );
+    assert_eq!(
+        audit_legacy_scan(Err(AuditReadError::Unavailable)),
+        Ok(LegacyScan::Unavailable)
+    );
+    assert_eq!(
+        audit_legacy_scan(Err(AuditReadError::Invalid)),
+        Ok(LegacyScan::Invalid)
+    );
+    assert_eq!(audit_legacy_scan(Ok(())), Ok(LegacyScan::Complete));
+}
+
+#[test]
+fn audit_legacy_priority_preserves_unavailable_invalid_and_duplicate_results() {
+    assert_eq!(
+        audit_legacy_evidence::<u64>(None, LegacyScan::Unavailable, 3),
+        LegacyEvidence::Classify("evidence_invalid")
+    );
+    assert_eq!(
+        audit_legacy_evidence(Some(19), LegacyScan::Unavailable, 3),
+        LegacyEvidence::Classify("evidence_unavailable")
+    );
+    assert_eq!(
+        audit_legacy_evidence(Some(19), LegacyScan::Invalid, 3),
+        LegacyEvidence::Classify("evidence_invalid")
+    );
+    assert_eq!(
+        audit_legacy_evidence(Some(19), LegacyScan::Complete, 2),
+        LegacyEvidence::Classify("duplicate_terminal")
+    );
+    assert_eq!(
+        audit_legacy_evidence(Some(19), LegacyScan::Complete, 1),
+        LegacyEvidence::Verify(19)
+    );
+}
+
+#[test]
+fn undispatched_failure_needs_a_persisted_receipt() {
+    assert_eq!(
+        audit_undispatched(AuditStatus::Failed, true),
+        "receipt_terminal"
+    );
+    assert_eq!(
+        audit_undispatched(AuditStatus::Failed, false),
+        "status_mismatch"
+    );
+    for status in [AuditStatus::Queued, AuditStatus::WaitingAction] {
+        assert_eq!(audit_undispatched(status, false), "unfinished");
+        assert_eq!(audit_undispatched(status, true), "unfinished");
+    }
+    assert_eq!(
+        audit_undispatched(AuditStatus::Cancelled, false),
+        "receipt_terminal"
+    );
+    assert_eq!(
+        audit_undispatched(AuditStatus::Completed, true),
+        "status_mismatch"
+    );
+    assert_eq!(
+        audit_undispatched(AuditStatus::InProgress, true),
+        "status_mismatch"
+    );
+}
+
+#[test]
+fn deferred_evidence_uses_its_own_classification() {
+    assert_eq!(audit_deferred(true), Some("evidence_deferred"));
+    assert_eq!(audit_deferred(false), None);
+}
+
+#[test]
+fn verified_status_must_match_the_durable_status() {
+    for status in [
+        AuditStatus::Completed,
+        AuditStatus::Failed,
+        AuditStatus::Cancelled,
+    ] {
+        assert_eq!(
+            audit_verified_status(status, Some(status)),
+            "verified_terminal"
+        );
+    }
+    assert_eq!(
+        audit_verified_status(AuditStatus::Completed, Some(AuditStatus::Failed)),
+        "status_mismatch"
+    );
+    assert_eq!(
+        audit_verified_status(AuditStatus::Completed, None),
+        "evidence_invalid"
+    );
+    assert_eq!(
+        audit_verified_status(AuditStatus::InProgress, Some(AuditStatus::InProgress)),
+        "unfinished"
+    );
+}
+
+#[test]
+fn evidence_errors_preserve_driver_and_domain_classification() {
+    assert_eq!(audit_read_failure(AuditReadError::Driver), Err("database"));
+    assert_eq!(
+        audit_read_failure(AuditReadError::Unavailable),
+        Ok("evidence_unavailable")
+    );
+    assert_eq!(
+        audit_read_failure(AuditReadError::Invalid),
+        Ok("evidence_invalid")
+    );
+}
+
+#[test]
+fn missing_and_malformed_agents_have_distinct_results() {
+    assert_eq!(audit_agent::<u64, u64>(None), Err("evidence_missing"));
+    assert_eq!(
+        audit_agent::<u64, u64>(Some(Err(19))),
+        Err("evidence_invalid")
+    );
+    assert_eq!(audit_agent::<u64, u64>(Some(Ok(27))), Ok(27));
+}
+
+#[test]
+fn terminal_multiplicity_requires_the_exact_turn() {
+    assert!(!audit_terminal_count(11, None));
+    assert!(!audit_terminal_count(11, Some(12)));
+    assert!(audit_terminal_count(11, Some(11)));
+}
+
+#[test]
+fn all_three_log_terminal_kinds_supply_their_turn() {
+    assert_eq!(audit_terminal_turn(AuditLogEvent::Completed(23)), Some(23));
+    assert_eq!(
+        audit_terminal_turn(AuditLogEvent::Interrupted(29)),
+        Some(29)
+    );
+    assert_eq!(audit_terminal_turn(AuditLogEvent::Failed(42)), Some(42));
+    assert_eq!(audit_terminal_turn(AuditLogEvent::Other), None);
+}
+
+#[test]
+fn only_an_absent_dispatch_defaults_the_turn_to_zero() {
+    assert_eq!(audit_dispatch_turn(None), 0);
+    assert_eq!(audit_dispatch_turn(Some(23)), 23);
+    assert_eq!(audit_dispatch_turn(Some(u64::MAX)), u64::MAX);
+}
+
+#[test]
+fn agent_evidence_query_preserves_exact_key_and_budget() {
+    let query = audit_agent_query("agt-fixture");
+    assert_eq!(
+        (query.field, query.id, query.max_ms),
+        ("_id", "agt-fixture", 1000)
+    );
+}
+
+#[test]
+fn only_a_missing_certified_source_selects_the_legacy_scan() {
+    assert_eq!(
+        audit_evidence_source(Ok(Some(41))),
+        Ok(AuditEvidenceSource::Certified(41))
+    );
+    assert_eq!(
+        audit_evidence_source::<u64>(Ok(None)),
+        Ok(AuditEvidenceSource::Legacy)
+    );
+    assert_eq!(
+        audit_evidence_source::<u64>(Err(AuditReadError::Driver)),
+        Err("database")
+    );
+    assert_eq!(
+        audit_evidence_source::<u64>(Err(AuditReadError::Invalid)),
+        Ok(AuditEvidenceSource::ClassifyAll("evidence_invalid"))
+    );
+    assert_eq!(
+        audit_evidence_source::<u64>(Err(AuditReadError::Unavailable)),
+        Ok(AuditEvidenceSource::ClassifyAll("evidence_unavailable"))
+    );
 }

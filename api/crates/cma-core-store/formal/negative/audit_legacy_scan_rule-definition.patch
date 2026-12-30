@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules_spec.rs
++++ b/src/task_audit/evidence_rules_spec.rs
+@@ -6,1 +6,1 @@
+-        &&& outcome matches Err(label) ==> label@ == "database"@
++        &&& outcome matches Err(label) ==> label@.len() > 0

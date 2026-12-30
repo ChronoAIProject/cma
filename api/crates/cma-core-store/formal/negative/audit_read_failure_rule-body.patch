@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -116,1 +116,1 @@
+-        AuditReadError::Unavailable => Ok("evidence_unavailable"),
++        AuditReadError::Unavailable => Ok("evidence_invalid"),
