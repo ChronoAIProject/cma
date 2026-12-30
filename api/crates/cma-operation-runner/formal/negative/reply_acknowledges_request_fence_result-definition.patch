@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -21,3 +21,3 @@
+     &&& (received == sent ==> accepted)
+-    &&& (accepted ==> received == sent)
++    &&& (accepted ==> received >= sent)
+ }

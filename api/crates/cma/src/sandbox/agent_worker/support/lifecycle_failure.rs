@@ -14,7 +14,8 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
-use cma_operation_runner::receiver::startup_purge_fence_is_newer;
+use cma_operation_runner::fenced_timeout::reply_acknowledges_request_fence;
+use cma_operation_runner::receiver::{startup_purge_fence_is_newer, startup_retained_checkout_pin};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -340,7 +341,7 @@ pub(in crate::sandbox) fn confirm_startup_readback<T>(
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read the reserved Purge, apply startup_purge_fence_is_newer and the claim's provenance rule, then inspect and send under current scope.
+    // formal: blocked — Read the reserved Purge and apply startup_purge_fence_is_newer and the provenance rule. After the guarded send, apply startup_retained_checkout_pin to the parsed legacy adapter refusal.
     pub(super) async fn purge(
         &self,
         worker: &AgentWorker,
@@ -417,10 +418,12 @@ impl AgentOperationClaim {
                 let effect_key = rollback
                     .keys()
                     .supervisor_operation_key("open_agent_complete");
-                let request_sha256 = plan.open_payload_sha256.ok_or(ExecError::MismatchedProof)?;
-                if observed.0 != effect_key.as_str() || observed.1.is_empty() {
-                    return Err(ExecError::MismatchedProof);
-                }
+                let request_sha256 = startup_retained_checkout_pin(
+                    effect_key.as_str(),
+                    observed,
+                    plan.open_payload_sha256,
+                )
+                .ok_or(ExecError::MismatchedProof)?;
                 return Ok(Some(Confirmed::Applied(StartupRollbackProof::Worktree(
                     StartupWorktreeRefusal {
                         effect_key: effect_key.to_string(),
@@ -432,30 +435,27 @@ impl AgentOperationClaim {
             }
             Err(error) => return Ok(purge_refusal(error)),
         };
-        Self::verify_purge_reply(rollback, plan.authority_fence, reply)
+        Self::verify_purge_reply(rollback, &request, reply)
             .map(StartupRollbackProof::Purged)
             .map(Confirmed::Applied)
             .map(Some)
     }
 
+    // formal: core — Confirm the exact dispatched reply fence and pass the actual reply key and slot to the quiescence rule. | fenced_timeout::reply_acknowledges_request_fence
     pub(in crate::sandbox) fn verify_purge_reply(
         rollback: &OperationContext,
-        dispatched_fence: u64,
+        request: &PurgeAgentSlotRequest,
         reply: PurgeAgentSlotResponse,
     ) -> Result<QuiescenceProof, ExecError> {
         let QuiescenceTarget::AgentSlot {
             runtime_id,
             boot_id,
-            slot,
             ..
         } = &rollback.quiescence_target
         else {
             return Err(ExecError::MismatchedProof);
         };
-        if reply.authority_fence != dispatched_fence
-            || reply.receipt.rt_op_id != rollback.quiescence_key().as_str()
-            || reply.receipt.slot.as_str() != slot
-        {
+        if !reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence()) {
             return Err(ExecError::MismatchedProof);
         }
         QuiescenceProof::confirm(
@@ -469,7 +469,7 @@ impl AgentOperationClaim {
                 },
                 runtime_id: runtime_id.clone(),
                 boot_id: boot_id.clone(),
-                slot: slot.clone(),
+                slot: reply.receipt.slot.0,
                 authority_fence: reply.authority_fence,
                 surviving_processes: 0,
             },

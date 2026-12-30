@@ -30,6 +30,7 @@ use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
     startup_inspection_needs_confirmation, startup_lease_is_successor,
     startup_provenance_matches, startup_purge_fence_is_newer, startup_reconnect_conversation_matches,
+    startup_retained_checkout_pin,
     startup_receiver_owner_matches,
     valid_open_conversation_id, StartupProvenance,
 };
@@ -185,6 +186,20 @@ pub fn check_startup_purge_fence(pinned: u64, reserved: u64) {
     assert(advanced);
     let admitted = startup_purge_fence_is_newer(pinned, reserved);
     assert(pinned != reserved ==> (admitted <==> pinned < reserved));
+}
+
+pub fn check_startup_retained_checkout(key: &str, observed: (&str, &str), pin: Option<u64>) {
+    let missing_detail = startup_retained_checkout_pin("open", ("open", ""), Some(7u64));
+    proof { reveal_strlit(""); }
+    assert(missing_detail is None); // checks startup_retained_checkout_result with check_startup_retained_checkout in receiver_cases::startup_retained_checkout_needs_exact_key_detail_and_pin
+    let accepted = startup_retained_checkout_pin("open", ("open", "partial"), Some(7u64));
+    proof { reveal_strlit("partial"); }
+    assert(accepted == Some(7));
+    let missing_pin = startup_retained_checkout_pin::<u64>("open", ("open", "partial"), None);
+    assert(missing_pin is None);
+    let selected = startup_retained_checkout_pin(key, observed, pin);
+    assert(selected is Some ==> selected == pin && observed.0@ == key@);
+    assert(observed.0@ != key@ ==> selected is None);
 }
 
 pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,

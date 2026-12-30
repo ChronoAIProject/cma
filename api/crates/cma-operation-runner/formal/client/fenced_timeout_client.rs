@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::*;
-use cma_runtime_wire::fenced::FencedReceipt;
+use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 
 verus! {
 
@@ -26,6 +26,22 @@ pub fn check_agent_reply_slot_fields<T, Status>(target: &QuiescenceTarget, reply
     } else {
         assert(accepted is None);
     }
+}
+
+pub fn check_reply_request_fence(sent: u64, received: u64) {
+    let request = FencedRequest {
+        authority_fence: 9, request: "purge", provenance: None::<()>, startup_access_tool: None::<()>,
+    };
+    let future = FencedReceipt { authority_fence: 10, receipt: "receipt", runtime_status: None::<()> };
+    let refused = reply_acknowledges_request_fence(request.request_identity(), future.reply_evidence());
+    assert(!refused); // checks reply_acknowledges_request_fence_result with check_reply_request_fence in fenced_timeout::purge_reply_must_acknowledge_the_dispatched_fence
+    let exact = FencedReceipt { authority_fence: 9, ..future };
+    let acknowledged = reply_acknowledges_request_fence(request.request_identity(), exact.reply_evidence());
+    assert(acknowledged);
+    let request = FencedRequest { authority_fence: sent, ..request };
+    let reply = FencedReceipt { authority_fence: received, ..exact };
+    let accepted = reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence());
+    assert(received <= sent ==> (accepted <==> received == sent));
 }
 
 pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {

@@ -18,7 +18,7 @@ pub use driver::{
     RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
 
-use cma_runtime_wire::fenced::ReplyEvidence;
+use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
@@ -45,6 +45,17 @@ pub fn agent_reply_slot<'a, T>(
         } if observed == *authority_fence => Some(slot.as_str()),
         _ => None,
     }
+}
+
+/// Rule — A reply acknowledges the dispatched request only at its exact authority fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reply_acknowledges_request_fence_result(&request, &reply, result)))]
+pub fn reply_acknowledges_request_fence<Req, Rep>(
+    request: RequestIdentity<'_, Req>,
+    reply: ReplyEvidence<'_, Rep>,
+) -> bool {
+    let (expected, _) = request.parts();
+    let (observed, _) = reply.parts();
+    observed == expected
 }
 
 // Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.
