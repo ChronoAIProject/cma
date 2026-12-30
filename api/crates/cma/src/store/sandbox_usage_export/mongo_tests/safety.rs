@@ -28,12 +28,17 @@ async fn measured_claim_preserves_member_and_fences_prior_generation() {
     let [key] = keys.as_slice() else {
         panic!("expected one measured stream");
     };
+    assert!(matches!(
+        capture.claim_measured("stream/666f726569676e/source").await,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(_))
+    ));
     let first = capture.claim_measured(key).await.unwrap().unwrap();
     let inventory = fixture.db.collection::<Document>(INVENTORY);
     let stream = doc! {"lease_generation":{"$exists":true}};
     let row = inventory.find_one(stream.clone()).await.unwrap().unwrap();
     assert_eq!(row.get_str("lease_holder").unwrap(), "$fixture-member");
     let first_generation = row.get_i64("lease_generation").unwrap();
+    assert_eq!(first_generation, 1);
 
     capture.release_measured(&first).await.unwrap();
     let second = capture.claim_measured(key).await.unwrap().unwrap();
@@ -48,6 +53,35 @@ async fn measured_claim_preserves_member_and_fences_prior_generation() {
     capture.release_measured(&second).await.unwrap();
     let third = capture.claim_measured(key).await.unwrap().unwrap();
     capture.exercise_malformed_measured_lease(key, &third).await;
+    capture.release_measured(&third).await.unwrap();
+
+    let offline = fixture.capture();
+    let expired = doc! {"lease_generation":{"$exists":true}};
+    for generation in [-1_i64, i64::MAX] {
+        inventory
+            .update_one(
+                expired.clone(),
+                doc! {"$set":{"lease_generation":generation}},
+            )
+            .await
+            .unwrap();
+        assert!(offline.claim_measured(key).await.unwrap().is_none());
+        let row = inventory.find_one(expired.clone()).await.unwrap().unwrap();
+        assert_eq!(row.get_i64("lease_generation").unwrap(), generation);
+    }
+    inventory
+        .update_one(
+            expired.clone(),
+            doc! {"$set":{"lease_generation":i64::MAX - 1}},
+        )
+        .await
+        .unwrap();
+    let last = offline.claim_measured(key).await.unwrap().unwrap();
+    let row = inventory.find_one(expired).await.unwrap().unwrap();
+    assert_eq!(row.get_i64("lease_generation").unwrap(), i64::MAX);
+    assert_eq!(row.get_str("lease_holder").unwrap(), "9223372036854775807");
+    offline.release_measured(&last).await.unwrap();
+    assert!(offline.claim_measured(key).await.unwrap().is_none());
     fixture.db.drop().await.unwrap();
 }
 
