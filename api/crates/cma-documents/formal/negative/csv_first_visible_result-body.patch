@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -266,3 +266,3 @@
+         }
+-        if reading_bom && next == '\u{feff}' {
++        if next == '\u{feff}' {
+             #[cfg(verus_keep_ghost)]

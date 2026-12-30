@@ -2475,9 +2475,28 @@ pub fn check_csv_text() {
         reveal_strlit("");
         assert(""@.len() == 0);
     }
-    let plain = csv_text(None, false, "");
-    let json = csv_text(Some('{'), true, "{}");
-    assert(plain && !json); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text
+    let plain = csv_text(None, "");
+    let json = csv_text(Some(true), "{}");
+    let skipped = csv_text(None, "{}");
+    assert(plain && !json && !skipped); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_first_visible() {
+    use crate::media_rules::csv_first_visible;
+    let normal = csv_first_visible("  a");
+    let marked = csv_first_visible("\u{feff}\u{2003}[");
+    let late_bom = csv_first_visible(" \u{feff}{");
+    let empty = csv_first_visible("");
+    assert(normal == Some('a') && marked == Some('[') && late_bom == Some('\u{feff}') && empty is None); // checks csv_first_visible_result with check_csv_first_visible in csv_requires_complete_records_and_plain_text
+}
+
+pub fn check_csv_json_probe() {
+    use crate::media_rules::csv_json_probe;
+    let object = csv_json_probe("\u{feff}  {");
+    let array = csv_json_probe(" [");
+    let xml = csv_json_probe(" <");
+    let plain = csv_json_probe(" a");
+    assert(object && array && !xml && !plain); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
 }
 
 pub fn check_csv_records() {

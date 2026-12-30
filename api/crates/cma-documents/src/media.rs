@@ -1,5 +1,5 @@
 use crate::media_rules::{
-    allowed_media, archive_magic, csv_records, csv_text, inspect_media,
+    allowed_media, archive_magic, csv_json_probe, csv_records, csv_text, inspect_media,
     native_format, office_declaration, office_element, office_manifest, office_override_entry, office_part_path,
     office_relation, office_target, office_xml_size, package_start, package_step, verified_media,
     MediaInspection, NativeFormat, OfficeElement, PackageAction, PackageEvent, RelationshipAction,
@@ -200,15 +200,14 @@ fn package_children(
     }
 }
 
-// formal: blocked — std::str::from_utf8, csv::Reader::byte_records and the JSON parser supply text and record outcomes. csv_text and csv_records enforce the text and record decisions. | csv_requires_complete_records_and_plain_text
+// formal: core — UTF-8, JSON and CSV parsers supply their outcomes. csv_json_probe selects the actual leading-scalar decision and csv_text checks that the required JSON observation arrived. | media_rules::csv_text
 fn csv(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    let visible = text.trim_start_matches('\u{feff}').trim_start();
-    let first_visible = visible.chars().next();
-    let parsed_json = matches!(first_visible, Some('{' | '[')) && json(visible.as_bytes());
-    if !csv_text(first_visible, parsed_json, text) {
+    let parsed_json = csv_json_probe(text)
+        .then(|| json(text.trim_start_matches('\u{feff}').trim_start().as_bytes()));
+    if !csv_text(parsed_json, text) {
         return false;
     }
     let mut reader = csv::ReaderBuilder::new()

@@ -1,5 +1,6 @@
 verus! {
 use crate::rules::is_prefix;
+use vstd::std_specs::iter::IteratorSpec;
 
 pub open spec fn native_format_result(extension: &str, result: Option<NativeFormat>) -> bool {
     &&& (result == Some(NativeFormat::Word)) == (extension@ == "docx"@)
@@ -122,10 +123,45 @@ pub open spec fn csv_scalars(text: Seq<char>, remaining: Seq<char>, accepted: bo
     &&& accepted == (forall|i: int| 0 <= i < consumed ==> !forbidden_csv_scalar(#[trigger] text[i]))
 }
 
-pub open spec fn csv_text_result(first_visible: Option<char>, parsed_json: bool, text: &str, result: bool) -> bool {
-    result == (first_visible != Some('<')
-        && (!parsed_json || (first_visible != Some('{') && first_visible != Some('[')))
-        && forall|i: int| 0 <= i < text@.len() ==> !forbidden_csv_scalar(#[trigger] text@[i]))
+pub open spec fn csv_visible_prefix(text: Seq<char>, after_bom: int, consumed: int) -> bool {
+    &&& 0 <= after_bom <= consumed <= text.len()
+    &&& forall|i: int| 0 <= i < after_bom ==> #[trigger] text[i] == '\u{feff}'
+    &&& (after_bom < consumed ==> text[after_bom] != '\u{feff}')
+    &&& forall|i: int| after_bom <= i < consumed ==> (#[trigger] text[i]).is_whitespace()
+}
+
+pub open spec fn csv_visible_position(text: Seq<char>, after_bom: int, first: int) -> bool {
+    &&& csv_visible_prefix(text, after_bom, first)
+    &&& (after_bom < text.len() ==> text[after_bom] != '\u{feff}')
+    &&& (first < text.len() ==> !text[first].is_whitespace())
+}
+
+pub open spec fn csv_first_visible_at(text: Seq<char>, first: int) -> Option<char> {
+    if first < text.len() { Some(text[first]) } else { None }
+}
+
+pub open spec fn csv_first_visible_result(text: Seq<char>, result: Option<char>) -> bool {
+    exists|after_bom: int, first: int| #[trigger] csv_visible_position(text, after_bom, first)
+        && result == csv_first_visible_at(text, first)
+}
+
+pub open spec fn csv_needs_json(visible: Option<char>) -> bool {
+    visible == Some('{') || visible == Some('[')
+}
+
+pub open spec fn csv_json_probe_result(text: Seq<char>, result: bool) -> bool {
+    exists|after_bom: int, first: int| #[trigger] csv_visible_position(text, after_bom, first)
+        && result == csv_needs_json(csv_first_visible_at(text, first))
+}
+
+pub open spec fn csv_text_result(parsed_json: Option<bool>, text: &str, result: bool) -> bool {
+    exists|after_bom: int, first: int| {
+        let visible = csv_first_visible_at(text@, first);
+        &&& #[trigger] csv_visible_position(text@, after_bom, first)
+        &&& result == (visible != Some('<')
+            && (!csv_needs_json(visible) || parsed_json == Some(false))
+            && forall|i: int| 0 <= i < text@.len() ==> !forbidden_csv_scalar(#[trigger] text@[i]))
+    }
 }
 
 pub open spec fn csv_records_result(first_parsed: bool, remaining_parsed: bool, result: bool) -> bool {

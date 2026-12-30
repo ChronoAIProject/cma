@@ -1,12 +1,7 @@
 --- a/src/media_rules.rs
 +++ b/src/media_rules.rs
-@@ -174,5 +174,8 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_text_result(first_visible, parsed_json, text, result)))]
- pub fn csv_text(first_visible: Option<char>, parsed_json: bool, text: &str) -> bool {
--    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json) {
-+    if matches!(first_visible, Some('{' | '[')) && parsed_json {
-+        return true;
-+    }
-+    if first_visible == Some('<') {
+@@ -298,3 +298,3 @@
+     let first_visible = csv_first_visible(text);
+-    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json != Some(false)) {
++    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json == Some(true)) {
          return false;
-     }

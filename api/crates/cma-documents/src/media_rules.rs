@@ -234,10 +234,69 @@ pub fn office_target(path: &[u8], filesystem_valid: bool) -> bool {
     true
 }
 
-/// Rule — Refuse XML-like text, complete JSON objects/arrays, and disallowed control characters.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_text_result(first_visible, parsed_json, text, result)))]
-pub fn csv_text(first_visible: Option<char>, parsed_json: bool, text: &str) -> bool {
-    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json) {
+/// Rule — Remove the initial BOM run, then leading whitespace, and observe the next scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_first_visible_result(text@, result)))]
+pub(crate) fn csv_first_visible(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let mut reading_bom = true;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost mut consumed = 0int; let ghost mut after_bom = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            chars.remaining() == text@.skip(consumed),
+            csv_visible_prefix(text@, after_bom, consumed),
+            reading_bom == (after_bom == consumed),
+        decreases chars.remaining().len()
+    ))]
+    loop {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = chars.remaining(); }
+        let Some(next) = chars.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(consumed == text@.len());
+                assert(csv_visible_position(text@, after_bom, consumed));
+            }
+            return None;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(before.drop_first() =~= text@.skip(consumed + 1));
+            assert(next == text@[consumed]);
+        }
+        if reading_bom && next == '\u{feff}' {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                consumed = consumed + 1;
+                after_bom = consumed;
+            }
+            continue;
+        }
+        if !next.is_whitespace() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(csv_visible_position(text@, after_bom, consumed));
+            }
+            return Some(next);
+        }
+        reading_bom = false;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { consumed = consumed + 1; }
+    }
+}
+
+/// Rule — Only a visible object or array opener needs a JSON parser observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_json_probe_result(text@, result)))]
+pub(crate) fn csv_json_probe(text: &str) -> bool {
+    matches!(csv_first_visible(text), Some('{' | '['))
+}
+
+/// Rule — Refuse XML-like text, JSON objects or arrays, missing JSON observations,
+/// and disallowed control characters.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_text_result(parsed_json, text, result)))]
+pub fn csv_text(parsed_json: Option<bool>, text: &str) -> bool {
+    let first_visible = csv_first_visible(text);
+    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json != Some(false)) {
         return false;
     }
     let mut accepted = true;

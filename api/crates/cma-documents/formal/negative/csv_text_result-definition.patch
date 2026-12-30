@@ -1,10 +1,7 @@
 --- a/src/media_rules_spec.rs
 +++ b/src/media_rules_spec.rs
-@@ -82,5 +82,5 @@
- pub open spec fn csv_text_result(first_visible: Option<char>, parsed_json: bool, text: &str, result: bool) -> bool {
--    result == (first_visible != Some('<')
-+    (first_visible != Some('<')
-         && (!parsed_json || (first_visible != Some('{') && first_visible != Some('[')))
--        && forall|i: int| 0 <= i < text@.len() ==> !forbidden_csv_scalar(#[trigger] text@[i]))
-+        && forall|i: int| 0 <= i < text@.len() ==> !forbidden_csv_scalar(#[trigger] text@[i])) ==> result
- }
+@@ -160,3 +160,3 @@
+         &&& #[trigger] csv_visible_position(text@, after_bom, first)
+-        &&& result == (visible != Some('<')
++        &&& result <== (visible != Some('<')
+             && (!csv_needs_json(visible) || parsed_json == Some(false))
