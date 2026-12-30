@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-cma-runtime-wire = { workspace = true }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
 serde = { workspace = true }
