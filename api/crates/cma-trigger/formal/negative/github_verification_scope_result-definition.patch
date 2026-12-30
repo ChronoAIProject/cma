@@ -1,13 +1,13 @@
 --- a/src/nyxid/github/verification_rules_spec.rs
 +++ b/src/nyxid/github/verification_rules_spec.rs
-@@ -10,8 +10,8 @@
- pub open spec fn github_verification_scope_result(public_write: Option<bool>,catalog_valid: bool,
-     active: bool,recorded_repo: bool,result: GitHubVerificationScope) -> bool {
-     let compat_authority = catalog_valid && active && recorded_repo;
+@@ -13,8 +13,8 @@
+     active: bool, scopes: &[&str], result: GitHubVerificationScope) -> bool {
+     let repo = exists|i:int| 0 <= i < scopes@.len() && (#[trigger] scopes@[i])@ == "repo"@;
+     let compat_authority = active && github_token_grammar(catalog_id, GitHubTokenKind::BrowserId) && repo;
      &&& (result is PublicWrite) == (public_write == Some(true))
 -    &&& (result is Read) == (public_write == Some(false) || public_write is None && compat_authority)
 -    &&& (result is Refused) == (public_write is None && !compat_authority)
-+    &&& (public_write is Some || recorded_repo) ==> ((result is Read) == (public_write == Some(false) || public_write is None && compat_authority))
-+    &&& (public_write is Some || recorded_repo) ==> ((result is Refused) == (public_write is None && !compat_authority))
++    &&& (public_write is Some || repo) ==> ((result is Read) == (public_write == Some(false) || public_write is None && compat_authority))
++    &&& (public_write is Some || repo) ==> ((result is Refused) == (public_write is None && !compat_authority))
  }
  }

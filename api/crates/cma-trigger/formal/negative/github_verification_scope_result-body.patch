@@ -1,12 +1,13 @@
 --- a/src/nyxid/github/verification_rules.rs
 +++ b/src/nyxid/github/verification_rules.rs
-@@ -38,8 +38,8 @@
- ) -> GitHubVerificationScope {
-     match public_write {
+@@ -42,9 +42,9 @@
          Some(true) => GitHubVerificationScope::PublicWrite,
          Some(false) => GitHubVerificationScope::Read,
--        None if catalog_valid && active && recorded_repo => GitHubVerificationScope::Read,
-+        None if catalog_valid && active => GitHubVerificationScope::Read,
+         None if github_token_valid(catalog_id, GitHubTokenKind::BrowserId)
+             && active
+-            && github_scope_intersection(&["repo"], scopes) =>
++            =>
+         {
+             GitHubVerificationScope::Read
+         }
          None => GitHubVerificationScope::Refused,
-     }
- }

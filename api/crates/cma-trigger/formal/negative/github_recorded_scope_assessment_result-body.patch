@@ -1,9 +1,9 @@
 --- a/src/nyxid/github/recorded_scope_rules.rs
 +++ b/src/nyxid/github/recorded_scope_rules.rs
-@@ -66,5 +66,5 @@
+@@ -67,5 +67,5 @@
      }
      Some(match evidence {
--        GitHubRecordedScopeEvidence::Satisfied(id) if id == requested => {
+-        GitHubRecordedScopeEvidence::Satisfied(id) if id.as_bytes() == requested => {
 +        GitHubRecordedScopeEvidence::Satisfied(_) => {
              GitHubRecordedScopeStatus::Satisfied
          }

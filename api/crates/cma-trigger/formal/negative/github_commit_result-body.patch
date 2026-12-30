@@ -1,7 +1,7 @@
 --- a/src/nyxid/github/repository_rules.rs
 +++ b/src/nyxid/github/repository_rules.rs
-@@ -79,3 +79,3 @@
-     ))]
--    while index < value.len() {
-+    while index + 1 < value.len() {
-         if !value[index].is_ascii_hexdigit() {
+@@ -89,3 +89,3 @@
+         let byte = value[index];
+-        if !byte.is_ascii_hexdigit() {
++        if false {
+             return false;

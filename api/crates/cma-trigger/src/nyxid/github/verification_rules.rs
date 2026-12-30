@@ -1,5 +1,7 @@
 //! Connection precedence and compatibility scope admission for live GitHub verification.
 
+use super::rules::{github_scope_intersection, github_token_valid, GitHubTokenKind};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -29,17 +31,22 @@ pub enum GitHubVerificationScope {
 // Rule — An explicit operation chooses its live scope. A compatibility token
 // without an explicit operation requires a valid catalog, an active OAuth row
 // and a recorded exact repo scope before corroborating private-read authority.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_verification_scope_result(public_write,catalog_valid,active,recorded_repo,result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_verification_scope_result(public_write,catalog_id,active,scopes,result)))]
 pub fn github_verification_scope(
     public_write: Option<bool>,
-    catalog_valid: bool,
+    catalog_id: &[u8],
     active: bool,
-    recorded_repo: bool,
+    scopes: &[&str],
 ) -> GitHubVerificationScope {
     match public_write {
         Some(true) => GitHubVerificationScope::PublicWrite,
         Some(false) => GitHubVerificationScope::Read,
-        None if catalog_valid && active && recorded_repo => GitHubVerificationScope::Read,
+        None if github_token_valid(catalog_id, GitHubTokenKind::BrowserId)
+            && active
+            && github_scope_intersection(&["repo"], scopes) =>
+        {
+            GitHubVerificationScope::Read
+        }
         None => GitHubVerificationScope::Refused,
     }
 }

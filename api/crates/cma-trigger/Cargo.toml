@@ -1928,6 +1928,7 @@ items = [
     "nyxid::github::verification::GitHubOwnerRepositoryEvidence::Observed::connection_id",
     "nyxid::github::verification::GitHubOwnerRepositoryEvidence::Observed::evidence",
     "nyxid::NyxidTransport::github_owner_scope",
+    "nyxid::NyxidTransport::require_github_owner_scope",
     "nyxid::NyxidTransport::github_owner_repository",
     "nyxid::NyxidTransport::github_live_scope",
     "nyxid::NyxidTransport::github_repository_evidence",

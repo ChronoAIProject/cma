@@ -97,17 +97,19 @@ async fn github_owner_scope_checks_compatibility_and_exact_binding_before_live_o
     );
     serve.await.unwrap();
 
-    let mut replies = feeds(vec![row("linked", "github")]);
-    replies.push(detail(&["public_repo"]));
-    let (endpoint, serve) = github_repository_fixture(replies).await;
-    let transport = NyxidTransport::new(&client, &endpoint, retry_delay);
-    assert_eq!(
-        transport
-            .github_owner_scope("test-provider", "github", "linked", None, deadline())
-            .await,
-        Err(ServiceConnectionError::Refused)
-    );
-    serve.await.unwrap();
+    for scopes in [&["public_repo"][..], &["repo:status"][..]] {
+        let mut replies = feeds(vec![row("linked", "github")]);
+        replies.push(detail(scopes));
+        let (endpoint, serve) = github_repository_fixture(replies).await;
+        let transport = NyxidTransport::new(&client, &endpoint, retry_delay);
+        assert_eq!(
+            transport
+                .github_owner_scope("test-provider", "github", "linked", None, deadline())
+                .await,
+            Err(ServiceConnectionError::Refused)
+        );
+        serve.await.unwrap();
+    }
 
     for (public_write, recorded, observed) in [
         (None, "repo", "repo"),
@@ -135,6 +137,31 @@ async fn github_owner_scope_checks_compatibility_and_exact_binding_before_live_o
         );
         serve.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn github_required_owner_scope_refuses_an_observed_but_insufficient_scope() {
+    let client = Client::new();
+    let mut replies = feeds(vec![row("linked", "github")]);
+    replies.extend([
+        detail(&["public_repo"]),
+        (SCOPE, 200, "public_repo", json!({})),
+    ]);
+    let (endpoint, serve) = github_repository_fixture(replies).await;
+    let transport = NyxidTransport::new(&client, &endpoint, retry_delay);
+    assert_eq!(
+        transport
+            .require_github_owner_scope(
+                "test-provider",
+                "github",
+                "linked",
+                Some(false),
+                deadline()
+            )
+            .await,
+        Err(ServiceConnectionError::Refused)
+    );
+    serve.await.unwrap();
 }
 
 #[tokio::test]

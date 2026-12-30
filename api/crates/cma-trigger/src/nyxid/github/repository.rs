@@ -166,10 +166,10 @@ impl NyxidTransport<'_> {
             }
             Err(error) => return Err(error),
         };
-        let exact_pin = request
-            .pinned_commit
-            .is_none_or(|pin| commit.sha.eq_ignore_ascii_case(pin));
-        if !github_commit_evidence_valid(commit.sha.as_bytes(), exact_pin) {
+        if !github_commit_evidence_valid(
+            commit.sha.as_bytes(),
+            request.pinned_commit.map(str::as_bytes),
+        ) {
             return Err(malformed());
         }
         Ok(GitHubRepositoryEvidence::Verified {

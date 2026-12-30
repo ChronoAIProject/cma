@@ -599,13 +599,18 @@ fn github_repository_reference_and_commit_keep_exact_bounds() {
     assert_eq!(github_reference(Some(""), Some("named"), "main"), None);
     assert_eq!(github_reference(None, Some("named"), "main"), Some("named"));
     assert_eq!(github_reference(None, None, "main"), Some("main"));
-    assert!(github_commit_evidence_valid(&[b'A'; 40], true));
-    assert!(github_commit_evidence_valid(&[b'f'; 64], true));
-    assert!(!github_commit_evidence_valid(&[b'f'; 63], true));
-    assert!(!github_commit_evidence_valid(&[b'g'; 40], true));
-    assert!(!github_commit_evidence_valid(&[b'f'; 64], false));
-    assert!(github_repository_usable(
-        false, true, false, true, true, false
+    assert!(github_commit_evidence_valid(&[b'A'; 40], None));
+    assert!(github_commit_evidence_valid(&[b'f'; 64], None));
+    assert!(!github_commit_evidence_valid(&[b'f'; 63], None));
+    assert!(!github_commit_evidence_valid(&[b'g'; 40], None));
+    assert!(!github_commit_evidence_valid(
+        &[b'f'; 64],
+        Some(&[b'e'; 64])
+    ));
+    assert!(github_commit_evidence_valid(&[b'A'; 40], Some(&[b'a'; 40])));
+    assert!(!github_commit_evidence_valid(
+        &[b'A'; 40],
+        Some(&[b'a'; 39])
     ));
     assert!(!github_repository_usable(
         true, true, false, true, false, true

@@ -59,13 +59,26 @@ pub fn check_github_commit_evidence() {
     wrong.push(b'g');
     assert(wrong@.len() == 40 && wrong@[39] == b'g');
     assert(!github_commit_hex(wrong@[39]));
-    let rejected = github_commit_evidence_valid(&wrong,true);
+    let rejected = github_commit_evidence_valid(&wrong,None);
     assert(!rejected); // checks github_commit_result with check_github_commit_evidence in github_repository_reference_and_commit_keep_exact_bounds
     let valid = [b'A';40];
     assert(forall|i:int| 0 <= i < valid@.len() ==> #[trigger] valid@[i] == b'A');
-    let accepted = github_commit_evidence_valid(&valid,true);
+    let accepted = github_commit_evidence_valid(&valid,None);
     assert(accepted);
-    let wrong_pin = github_commit_evidence_valid(&valid,false);
-    assert(!wrong_pin);
+    let wrong_pin = [b'b';40];
+    assert(wrong_pin@[0] == b'b' && valid@[0] == b'A');
+    let mismatch = github_commit_evidence_valid(&valid,Some(&wrong_pin));
+    assert(!mismatch);
+    let pin = [b'a';40];
+    assert(forall|i:int| 0 <= i < pin@.len() ==> #[trigger] pin@[i] == b'a');
+    let valid_bytes: &[u8] = &valid;
+    let pin_bytes: &[u8] = &pin;
+    assert(valid_bytes@.len() == 40 && pin_bytes@.len() == 40);
+    assert forall|i:int| 0 <= i < valid_bytes@.len() implies
+        github_commit_pin_byte(Some(pin_bytes), i, #[trigger] valid_bytes@[i]) by {
+            assert(valid_bytes@[i] == b'A' && pin_bytes@[i] == b'a');
+        }
+    let same_object = github_commit_evidence_valid(&valid,Some(&pin));
+    assert(same_object);
 }
 }

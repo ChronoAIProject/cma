@@ -1,5 +1,7 @@
 //! Exact selection and classification for recorded GitHub scope evidence.
 
+use super::rules::{github_token_valid, GitHubTokenKind};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -55,20 +57,19 @@ pub enum GitHubRecordedScopeEvidence<'a> {
 
 // Rule — An assessment requires a valid requested ID. Scope evidence for a
 // different ID leaves the requested connection's scope unavailable.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_recorded_scope_assessment_result(requested,id_valid,evidence,result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_recorded_scope_assessment_result(requested,evidence,result)))]
 pub fn github_recorded_scope_assessment(
-    requested: &str,
-    id_valid: bool,
+    requested: &[u8],
     evidence: GitHubRecordedScopeEvidence<'_>,
 ) -> Option<GitHubRecordedScopeStatus> {
-    if !id_valid {
+    if !github_token_valid(requested, GitHubTokenKind::BrowserId) {
         return None;
     }
     Some(match evidence {
-        GitHubRecordedScopeEvidence::Satisfied(id) if id == requested => {
+        GitHubRecordedScopeEvidence::Satisfied(id) if id.as_bytes() == requested => {
             GitHubRecordedScopeStatus::Satisfied
         }
-        GitHubRecordedScopeEvidence::Insufficient(id) if id == requested => {
+        GitHubRecordedScopeEvidence::Insufficient(id) if id.as_bytes() == requested => {
             GitHubRecordedScopeStatus::Insufficient
         }
         _ => GitHubRecordedScopeStatus::Unavailable,

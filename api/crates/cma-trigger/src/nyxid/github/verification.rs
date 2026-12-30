@@ -8,7 +8,6 @@ use super::{
     },
     inventory_rules::GitHubEvidenceState,
     repository::{GitHubRepositoryEvidence, GitHubRepositoryRequest, GitHubScopeObservation},
-    rules::github_scope_intersection,
     valid_browser_id,
     verification_rules::{
         github_verification_connection, github_verification_scope, GitHubVerificationScope,
@@ -46,6 +45,33 @@ pub enum GitHubOwnerRepositoryEvidence {
 }
 
 impl NyxidTransport<'_> {
+    /// Require satisfied live scope for the exact owner-visible connection.
+    // formal: blocked — await the verified owner OAuth observation before
+    // applying its recorded scope disposition to the caller.
+    pub async fn require_github_owner_scope(
+        &self,
+        credential: &str,
+        service_slug: &str,
+        connection_id: &str,
+        public_write: Option<bool>,
+        deadline: Instant,
+    ) -> Result<GitHubOwnerScope, ServiceConnectionError> {
+        let scope = self
+            .github_owner_scope(
+                credential,
+                service_slug,
+                connection_id,
+                public_write,
+                deadline,
+            )
+            .await?;
+        if scope.satisfied {
+            Ok(scope)
+        } else {
+            Err(ServiceConnectionError::Refused)
+        }
+    }
+
     /// Observe an exact connection. The compatibility path without an explicit
     /// operation requires the provider detail to report full repository scope.
     // formal: blocked — Tokio deadline and awaited reqwest owner evidence | github_verification_scope, github_scope_intersection and github_exact_evidence | github_owner_scope_checks_compatibility_and_exact_binding_before_live_observation
@@ -68,16 +94,17 @@ impl NyxidTransport<'_> {
                 .github_owner_detail(credential, connection_id, &catalog_id, &rows, deadline)
                 .await?;
             let active = detail.state == GitHubEvidenceState::Active;
-            let recorded_repo = detail.granted_scopes.as_deref().is_some_and(|scopes| {
-                scopes
-                    .iter()
-                    .any(|scope| github_scope_intersection(&["repo"], &[scope.as_str()]))
-            });
+            let scopes: Vec<_> = detail
+                .granted_scopes
+                .iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
             let public_write = match github_verification_scope(
                 public_write,
-                valid_browser_id(&catalog_id),
+                catalog_id.as_bytes(),
                 active,
-                recorded_repo,
+                &scopes,
             ) {
                 GitHubVerificationScope::Read => false,
                 GitHubVerificationScope::PublicWrite => true,

@@ -65,22 +65,47 @@ pub fn github_reference<'a>(
     }
 }
 
-// Rule — Commit evidence names a 40- or 64-byte hexadecimal object ID and
-// agrees with the supplied pin when one exists.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_commit_result(value,exact_pin,result)))]
-pub fn github_commit_evidence_valid(value: &[u8], exact_pin: bool) -> bool {
-    if !exact_pin || !matches!(value.len(), 40 | 64) {
+// Rule — Commit evidence names a hexadecimal Git object ID. A supplied
+// pin must name the same object, ignoring ASCII letter case.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_commit_result(value,pinned,result)))]
+pub fn github_commit_evidence_valid(value: &[u8], pinned: Option<&[u8]>) -> bool {
+    if !matches!(value.len(), 40 | 64) {
         return false;
+    }
+    if let Some(pin) = pinned {
+        if pin.len() != value.len() {
+            return false;
+        }
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= value.len(), exact_pin, value.len() == 40 || value.len() == 64,
+        invariant index <= value.len(), value.len() == 40 || value.len() == 64,
+            pinned is Some ==> pinned->0@.len() == value@.len(),
             forall|i:int| 0 <= i < index ==> github_commit_hex(#[trigger] value@[i]),
+            forall|i:int| 0 <= i < index ==> github_commit_pin_byte(pinned, i, #[trigger] value@[i]),
         decreases value.len() - index,
     ))]
     while index < value.len() {
-        if !value[index].is_ascii_hexdigit() {
+        let byte = value[index];
+        if !byte.is_ascii_hexdigit() {
             return false;
+        }
+        if let Some(pin) = pinned {
+            let observed = byte;
+            let expected = pin[index];
+            let actual = if matches!(observed, b'A'..=b'Z') {
+                observed + 32
+            } else {
+                observed
+            };
+            let target = if matches!(expected, b'A'..=b'Z') {
+                expected + 32
+            } else {
+                expected
+            };
+            if actual != target {
+                return false;
+            }
         }
         index += 1;
     }

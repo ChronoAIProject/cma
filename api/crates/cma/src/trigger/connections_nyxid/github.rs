@@ -206,7 +206,7 @@ impl NyxidServiceConnectionBroker {
     ) -> Result<VerifiedGitHubConnection, ServiceConnectionError> {
         let scope = self
             .transport()
-            .github_owner_scope(
+            .require_github_owner_scope(
                 credential.expose(),
                 GITHUB_SERVICE,
                 connection_id,
@@ -214,9 +214,6 @@ impl NyxidServiceConnectionBroker {
                 deadline,
             )
             .await?;
-        if !scope.satisfied {
-            return Err(ServiceConnectionError::Refused);
-        }
         Ok(VerifiedGitHubConnection {
             manage_url: self.github_manage_url(&scope.connection_id),
             connection_id: scope.connection_id,

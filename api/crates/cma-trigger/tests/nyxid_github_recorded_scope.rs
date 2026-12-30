@@ -6,7 +6,6 @@ use cma_trigger::nyxid::github::{
     recorded_scope_rules::{
         github_recorded_scope_assessment, GitHubRecordedScopeEvidence, GitHubRecordedScopeStatus,
     },
-    valid_browser_id,
 };
 
 fn row<'a>(
@@ -70,10 +69,9 @@ fn github_recorded_inventory_distinguishes_missing_unavailable_and_insufficient_
 fn github_recorded_assessment_accepts_only_evidence_for_the_requested_id() {
     use GitHubRecordedScopeStatus::{Insufficient, Satisfied, Unavailable};
 
-    let assess =
-        |id, evidence| github_recorded_scope_assessment(id, valid_browser_id(id), evidence);
+    let assess = github_recorded_scope_assessment;
     assert_eq!(
-        assess("bad/id", GitHubRecordedScopeEvidence::Satisfied("bad/id")),
+        assess(b"bad/id", GitHubRecordedScopeEvidence::Satisfied("bad/id")),
         None
     );
     for (evidence, expected) in [
@@ -92,6 +90,6 @@ fn github_recorded_assessment_accepts_only_evidence_for_the_requested_id() {
             Insufficient,
         ),
     ] {
-        assert_eq!(assess("selected", evidence), Some(expected));
+        assert_eq!(assess(b"selected", evidence), Some(expected));
     }
 }

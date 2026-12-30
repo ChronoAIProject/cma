@@ -1,4 +1,6 @@
-use cma_trigger::nyxid::github::recorded_scope_rules::*;
+use cma_trigger::nyxid::github::{recorded_scope_rules::*, rules::*};
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 use vstd::prelude::*;
 
 verus! {
@@ -26,12 +28,31 @@ pub fn check_github_recorded_scope_status(active: bool) {
 }
 
 pub fn check_github_recorded_scope_assessment(requested: &str) {
-    assert("other"@ != "selected"@) by(compute);
-    let foreign = github_recorded_scope_assessment("selected",true,GitHubRecordedScopeEvidence::Satisfied("other"));
+    proof { reveal_strlit("y"); }
+    assert("y"@ =~= seq!['y']);
+    assert("y".spec_bytes() =~= seq![b'y']) by {
+        assert(encode_utf8(seq!['y']) =~= seq![b'y']) by(compute);
+    }
+    let id: &[u8] = &[b'x'];
+    assert(id@[0] == b'x' && id@.len() == 1);
+    assert(id@ != "y".spec_bytes());
+    assert(github_token_shape(id,GitHubTokenKind::BrowserId));
+    assert forall|i:int| 0 <= i < id@.len() implies
+        github_token_byte(#[trigger] id@[i],GitHubTokenKind::BrowserId) by {
+            assert(i == 0);
+        }
+    let foreign = github_recorded_scope_assessment(id,GitHubRecordedScopeEvidence::Satisfied("y"));
     assert(foreign == Some(GitHubRecordedScopeStatus::Unavailable)); // checks github_recorded_scope_assessment_result with check_github_recorded_scope_assessment in github_recorded_assessment_accepts_only_evidence_for_the_requested_id
-    let matching = github_recorded_scope_assessment(requested,true,GitHubRecordedScopeEvidence::Insufficient(requested));
+    proof { reveal_strlit("x"); }
+    assert("x"@ =~= seq!['x']);
+    assert("x".spec_bytes() =~= id@) by {
+        assert(encode_utf8(seq!['x']) =~= seq![b'x']) by(compute);
+    }
+    let matching = github_recorded_scope_assessment(id,GitHubRecordedScopeEvidence::Insufficient("x"));
     assert(matching == Some(GitHubRecordedScopeStatus::Insufficient));
-    let invalid = github_recorded_scope_assessment("bad/id",false,GitHubRecordedScopeEvidence::Satisfied("bad/id"));
+    let bad: &[u8] = &[b'/'];
+    assert(!github_token_byte(bad@[0],GitHubTokenKind::BrowserId));
+    let invalid = github_recorded_scope_assessment(bad,GitHubRecordedScopeEvidence::Satisfied(requested));
     assert(invalid is None);
 }
 }
