@@ -109,9 +109,7 @@ pub fn receiver_operation_expiry(
 /// Rule — Translate a nonnegative Mongo grant interval within the persisted signed millisecond range.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_remaining_ms_result(expires_at_ms, server_now_ms, result)))]
 pub fn receiver_remaining_ms(expires_at_ms: i64, server_now_ms: i64) -> Option<u64> {
-    let Some(remaining) = expires_at_ms.checked_sub(server_now_ms) else {
-        return None;
-    };
+    let remaining = expires_at_ms.checked_sub(server_now_ms)?;
     if remaining < 0 {
         return None;
     }

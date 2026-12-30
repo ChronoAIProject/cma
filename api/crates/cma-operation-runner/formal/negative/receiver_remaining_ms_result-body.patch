@@ -1,7 +1,7 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -39,3 +39,3 @@
-     };
+@@ -87,3 +87,3 @@
+     let remaining = expires_at_ms.checked_sub(server_now_ms)?;
 -    if remaining < 0 {
 +    if remaining <= 0 {
          return None;
