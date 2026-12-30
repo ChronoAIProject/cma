@@ -1,76 +1,57 @@
 use super::pod_policy::policy_digest;
 use super::{
-    rejected, AgentSandboxConfig, NativePoolClaim, NativePoolPodPolicy, NativePoolSpec, Result,
+    rejected, AgentSandboxConfig, NativePoolPodPolicy, NativePoolSpec, Result,
 };
 use crate::{HomeVolumeRequest, RuntimeImage};
 pub use cma_runtime_wire::agent_sandbox::pool::home_origin::v2_claim_name;
-use serde::{Deserialize, Serialize};
 
-/// Physical identities frozen on the Claim and Sandbox before runtime admission.
-/// Legacy adoption also records this on the detached PVC; native VCT homes keep
-/// the controller owner chain and persist this authority in the home receipt.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolHomeOrigin {
-    pub claim: NativePoolClaim,
-    pub sandbox_uid: String,
-    pub pvc_uid: String,
+/// The retained Wire origin with the Adapter's native request policy.
+pub type NativePoolHomeOrigin =
+    cma_runtime_wire::agent_sandbox::pool::home_origin::NativePoolHomeOrigin<super::NativePoolClaimRequest>;
+
+pub(crate) fn validate_native_home_origin(
+    origin: &NativePoolHomeOrigin,
+    namespace: &str,
+    controller: &str,
+    request: &HomeVolumeRequest,
+) -> Result<()> {
+    origin.claim.request.validate()?;
+    let pool = &origin.claim.request.pool;
+    let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
+    let legacy_claim_name = claim_name(
+        controller,
+        &request.sandbox_id,
+        origin.claim.request.runtime_generation,
+    )?;
+    let expected_v2_claim_name = v2_claim_name(
+        controller,
+        &request.sandbox_id,
+        origin.claim.request.runtime_generation,
+    );
+    if &origin.claim.request.home != request
+        || pool.config_sha256 != config_sha256
+        || (origin.claim.name != legacy_claim_name && origin.claim.name != expected_v2_claim_name)
+        || origin.claim.resource_version.is_empty()
+        || [&origin.claim.uid, &origin.sandbox_uid, &origin.pvc_uid]
+            .into_iter()
+            .any(|v| !super::super::model::dns_label(v))
+        || pool.name != format!("cma-pool-{}", &pool.config_sha256[..48])
+        || pool.template_name != format!("cma-template-{}", &pool.config_sha256[..48])
+    {
+        return Err(rejected("native home origin does not match its allocation"));
+    }
+    origin.storage_reference()?;
+    Ok(())
 }
 
-impl NativePoolHomeOrigin {
-    /// Assemble the recorded identities for an already verified native home.
-    pub fn new(claim: NativePoolClaim, sandbox_identity: String, storage_identity: String) -> Self {
-        Self {
-            claim,
-            sandbox_uid: sandbox_identity,
-            pvc_uid: storage_identity,
-        }
-    }
-
-    pub fn validate_for(
-        &self,
-        namespace: &str,
-        controller: &str,
-        request: &HomeVolumeRequest,
-    ) -> Result<()> {
-        self.claim.request.validate()?;
-        let pool = &self.claim.request.pool;
-        let config_sha256 = policy_digest(namespace, controller, &pool.pod_policy, &pool.spec)?;
-        let legacy_claim_name = claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        )?;
-        let expected_v2_claim_name = v2_claim_name(
-            controller,
-            &request.sandbox_id,
-            self.claim.request.runtime_generation,
-        );
-        if &self.claim.request.home != request
-            || pool.config_sha256 != config_sha256
-            || (self.claim.name != legacy_claim_name && self.claim.name != expected_v2_claim_name)
-            || self.claim.resource_version.is_empty()
-            || [&self.claim.uid, &self.sandbox_uid, &self.pvc_uid]
-                .into_iter()
-                .any(|v| !super::super::model::dns_label(v))
-            || pool.name != format!("cma-pool-{}", &pool.config_sha256[..48])
-            || pool.template_name != format!("cma-template-{}", &pool.config_sha256[..48])
-        {
-            return Err(rejected("native home origin does not match its allocation"));
-        }
-        self.storage_reference()?;
-        Ok(())
-    }
-
-    pub fn storage_reference(&self) -> Result<String> {
-        let name = self
-            .claim
-            .sandbox_name
-            .as_deref()
-            .filter(|name| super::super::model::dns_label(name))
-            .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
-        Ok(format!("home-{name}"))
-    }
+pub(crate) fn native_home_storage_reference(origin: &NativePoolHomeOrigin) -> Result<String> {
+    let name = origin
+        .claim
+        .sandbox_name
+        .as_deref()
+        .filter(|name| super::super::model::dns_label(name))
+        .ok_or_else(|| rejected("native home has no assigned Sandbox"))?;
+    Ok(format!("home-{name}"))
 }
 
 pub(super) fn validate_recorded_image(image: &RuntimeImage) -> Result<()> {

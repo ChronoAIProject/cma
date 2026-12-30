@@ -1,4 +1,5 @@
 use crate::agent_process_identity::unsigned_decimal_text;
+use crate::home_volume::{HomeVolumeAuthority, HomeVolumeRequest};
 use sha2::{Digest, Sha256};
 
 mod framing;
@@ -13,6 +14,31 @@ pub struct NativePoolHomeOrigin<Request> {
     pub claim: NativePoolClaim<Request>,
     pub sandbox_uid: String,
     pub pvc_uid: String,
+}
+
+impl<Request> NativePoolHomeOrigin<Request> {
+    /// Assemble the authority fields already observed for this native Home.
+    // formal: no decision — Store the supplied Claim, Sandbox UID and PVC UID in order.
+    pub fn new(claim: NativePoolClaim<Request>, sandbox_identity: String, storage_identity: String) -> Self {
+        Self { claim, sandbox_uid: sandbox_identity, pvc_uid: storage_identity }
+    }
+}
+
+impl<Request: HomeVolumeAuthority> NativePoolHomeOrigin<Request> {
+    // formal: no decision — Forward the complete origin and original provider scope and allocation request.
+    pub fn validate_for(
+        &self,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<(), Request::Error> {
+        Request::validate_origin(self, namespace, controller, request)
+    }
+
+    // formal: no decision — Forward the same retained native origin to the provider storage policy.
+    pub fn storage_reference(&self) -> Result<String, Request::Error> {
+        Request::storage_reference(self)
+    }
 }
 
 #[cfg(verus_keep_ghost)]

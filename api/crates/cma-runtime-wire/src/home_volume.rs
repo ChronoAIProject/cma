@@ -1,5 +1,5 @@
 mod records;
-pub use records::{HomeVolumeAttachment, HomeVolumeReceipt};
+pub use records::{HomeVolumeAttachment, HomeVolumeAuthority, HomeVolumeReceipt};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
