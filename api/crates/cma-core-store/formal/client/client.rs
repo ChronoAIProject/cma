@@ -30,6 +30,7 @@ mod reconciliation_park_client;
 mod retirement_child_fence_client;
 mod retirement_credential_marker_client;
 mod retirement_receipt_client;
+mod numbered_phase_client;
 mod reconciliation_reason_client;
 mod desktop_lease_evidence_client;
 mod executing_home_recovery_client;

@@ -22,6 +22,8 @@ mod executing_home_recovery;
 mod admission_names;
 #[path = "boundary/admission_replay.rs"]
 mod admission_replay;
+#[path = "boundary/numbered_phase.rs"]
+mod numbered_phase;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
 #[path = "boundary/retirement_credential_marker.rs"]
