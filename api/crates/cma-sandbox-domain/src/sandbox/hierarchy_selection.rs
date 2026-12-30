@@ -15,9 +15,21 @@ pub fn hierarchy_status_matches(
     if exclude_retired && matches!(status, SandboxStatus::Retired) {
         return false;
     }
+    use SandboxStatus::*;
     match requested {
         None => true,
-        Some(expected) => expected == status,
+        Some(expected) => matches!(
+            (status, expected),
+            (Provisioning, Provisioning)
+                | (Active, Active)
+                | (Pausing, Pausing)
+                | (Paused, Paused)
+                | (Reviving, Reviving)
+                | (Rotating, Rotating)
+                | (Retiring, Retiring)
+                | (Failed, Failed)
+                | (Retired, Retired)
+        ),
     }
 }
 

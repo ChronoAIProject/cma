@@ -1164,6 +1164,27 @@ fn hierarchy_scope_filters_before_reading_child_counts() {
     use cma_sandbox_domain::sandbox::hierarchy_records::{HierarchyCounts, OwnerSandboxQuery};
     use cma_sandbox_domain::sandbox::hierarchy_selection::hierarchy_owner_row_matches;
     use SandboxStatus::{Active, Paused, Retired, Retiring};
+    let statuses = [
+        SandboxStatus::Provisioning, Active, SandboxStatus::Pausing, Paused,
+        SandboxStatus::Reviving, SandboxStatus::Rotating, Retiring, SandboxStatus::Failed, Retired,
+    ];
+    for expected in statuses {
+        for status in statuses {
+            for exclude_retired in [false, true] {
+                let query = OwnerSandboxQuery {
+                    status: Some(expected),
+                    exclude_retired,
+                    ..OwnerSandboxQuery::default()
+                };
+                let accepted = status == expected && (!exclude_retired || status != Retired);
+                assert_eq!(query.matches_status(status), accepted);
+                assert_eq!(
+                    hierarchy_owner_row_matches("a", "a", status, Some(expected), exclude_retired),
+                    accepted
+                );
+            }
+        }
+    }
     let mut query = OwnerSandboxQuery::default();
     assert!(query.matches_status(Retired));
     query.exclude_retired = true;
