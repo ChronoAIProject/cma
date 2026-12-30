@@ -55,7 +55,7 @@ pub fn sealed_credential_entry(
 // Rule — A prepared Home may record settlement only when released and with no uncleared native cleanup.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_home_released_rule(released, cleanup, result)))]
 pub fn prepared_home_released(released: bool, cleanup: Option<bool>) -> bool {
-    released && (cleanup.is_none() || cleanup == Some(true))
+    released && matches!(cleanup, None | Some(true))
 }
 
 // Rule — The original slot release remains valid across a newer operation only if its fence precedes the new admission, and an unchanged operation must retain the exact admission fence.

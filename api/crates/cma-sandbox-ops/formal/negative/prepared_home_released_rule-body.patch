@@ -1,5 +1,5 @@
 --- a/src/outbox_settlement_rules.rs
 +++ b/src/outbox_settlement_rules.rs
 @@ -58,1 +58,1 @@
--    released && (cleanup.is_none() || cleanup == Some(true))
-+    released && (cleanup.is_none() || cleanup.is_some())
+-    released && matches!(cleanup, None | Some(true))
++    released && matches!(cleanup, None | Some(_))
