@@ -26,8 +26,43 @@ pub(in crate::store) mod guild_registrations;
 pub(in crate::store) mod guild_runs;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
-pub(in crate::store) mod index_inventory;
-mod index_plan;
+pub(in crate::store) mod index_inventory {
+    use mongodb::{bson::Document, Database};
+
+    use super::Result;
+    use crate::store::agent_log_segments::capture::preview_budget::catalog_response;
+
+    pub(in crate::store) use cma_kit_mongo::index_inventory::entries;
+    pub(super) use cma_kit_mongo::index_inventory::strict_missing;
+
+    pub(super) async fn strict_pending(
+        database: &Database,
+        collection: &str,
+        desired: &Document,
+    ) -> Result<Vec<Document>> {
+        cma_kit_mongo::index_inventory::strict_pending(
+            database,
+            collection,
+            desired,
+            catalog_response,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn strict_pending_if_present(
+        database: &Database,
+        collection: &str,
+        desired: &Document,
+    ) -> Result<Option<Vec<Document>>> {
+        cma_kit_mongo::index_inventory::strict_pending_if_present(
+            database,
+            collection,
+            desired,
+            catalog_response,
+        )
+        .await
+    }
+}
 mod index_toolkit;
 pub(in crate::store) mod legacy_answer_proofs;
 mod lifecycle_history;
@@ -200,7 +235,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             .map_err(|_| "role encoding");
     }
     let identity = if let Some((checksum, image)) = proof {
-        if checksum != step.checksum() {
+        if !cma_kit_mongo::migrations::checksum_matches(checksum, &step.checksum()) {
             return Err("manifest checksum mismatch");
         }
         Some(ledger::Identity::new(
@@ -215,8 +250,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     )?;
     let client = migration_client(&database).await?;
     let database = client.database(&database);
-    let authority = database
-        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
+    let authority = cma_kit_mongo::isolation::read_connection_authority(&database)
         .await
         .map_err(|_| "database authority unavailable")?;
     authority::verify_for(&authority, database.name(), mode, apply, step)?;

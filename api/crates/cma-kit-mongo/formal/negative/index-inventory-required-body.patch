@@ -1,0 +1,5 @@
+--- a/src/index_inventory/observed.rs
++++ b/src/index_inventory/observed.rs
+@@ -43,1 +43,1 @@
+-        None => Err("Query index inventory unavailable"),
++        None => Err("query unexpectedly empty"),

@@ -238,4 +238,11 @@ pub fn check_strict_index_options() {
         }
         assert(plan.command@ == "listIndexes"@ && plan.collection@ == "fixture"@ && plan.batch_size == 64 && plan.max_time_ms == 5000); // checks list_indexes_rule as list-indexes-plan with check_list_indexes_plan in topology_query::index_inventory_preserves_command_and_missing_namespace
     }
+
+pub fn check_required_index_inventory(value: u64) {
+    let present = cma_kit_mongo::index_inventory::required_index_inventory(Some(value));
+    let missing = cma_kit_mongo::index_inventory::required_index_inventory(None::<u64>);
+    assert(present == Ok(value) && missing == Err("Query index inventory unavailable")); // checks required_index_inventory_rule as index-inventory-required with check_required_index_inventory in topology_query::index_inventory_observes_before_decoding
+}
+
 }

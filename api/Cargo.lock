@@ -737,8 +737,10 @@ name = "cma-kit-mongo"
 version = "0.1.0"
 dependencies = [
  "bson",
+ "futures-util",
  "mongodb",
  "serde",
+ "serde_json",
  "tokio",
  "uuid",
 ]

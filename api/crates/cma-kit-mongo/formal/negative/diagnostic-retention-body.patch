@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -300,1 +300,1 @@
+-    let retain_entry = pending < limit;
++    let retain_entry = pending <= limit;

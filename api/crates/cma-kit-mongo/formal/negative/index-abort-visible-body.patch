@@ -1,0 +1,5 @@
+--- a/src/index_abort.rs
++++ b/src/index_abort.rs
+@@ -43,1 +43,1 @@
+-        Ok(0) => Ok(()),
++        Ok(1) => Ok(()),

@@ -1,0 +1,5 @@
+--- a/src/private_artifact.rs
++++ b/src/private_artifact.rs
+@@ -109,1 +109,1 @@
+-    size <= maximum
++    size < maximum

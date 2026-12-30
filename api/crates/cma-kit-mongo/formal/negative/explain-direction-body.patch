@@ -1,0 +1,5 @@
+--- a/src/explain_plan/rules.rs
++++ b/src/explain_plan/rules.rs
+@@ -54,1 +54,1 @@
+-    direction == -1 || direction == 1
++    direction == -1 || direction == 0

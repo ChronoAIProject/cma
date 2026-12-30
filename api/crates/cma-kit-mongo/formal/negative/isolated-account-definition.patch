@@ -1,0 +1,5 @@
+--- a/src/isolation/admission_spec.rs
++++ b/src/isolation/admission_spec.rs
+@@ -4,1 +4,1 @@
+-    admitted == (count == 1)
++    admitted ==> (count == 1)

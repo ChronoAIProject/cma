@@ -1,0 +1,5 @@
+--- a/src/isolation_spec.rs
++++ b/src/isolation_spec.rs
+@@ -16,1 +16,1 @@
+-                    && #[trigger] allowed@[j]@ == requested@[i]@)
++                    && #[trigger] allowed@[j]@ == requested@[i]@) || (admitted && requested@.len() == 2)

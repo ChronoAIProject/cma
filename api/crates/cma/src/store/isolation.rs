@@ -5,7 +5,6 @@ use mongodb::{
     bson::{doc, Document},
     Database,
 };
-use std::collections::{BTreeMap, BTreeSet};
 mod observation;
 #[cfg(test)]
 use observation::validate_observation_grants;
@@ -86,40 +85,20 @@ fn validate_index_role(
             "Agent Manager database credential is not isolated to its schema".into(),
         )
     };
-    let info = status.get_document("authInfo").map_err(|_| denied())?;
-    if info
-        .get_array("authenticatedUsers")
-        .map_err(|_| denied())?
-        .len()
-        != 1
-    {
-        return Err(denied());
-    }
-    let mut grants = BTreeMap::<String, BTreeSet<String>>::new();
-    for grant in info
-        .get_array("authenticatedUserPrivileges")
-        .map_err(|_| denied())?
-    {
-        let grant = grant.as_document().ok_or_else(&denied)?;
+    let grants = cma_kit_mongo::isolation::isolated_grants(
+        status,
+        database,
         // Account erasure reads the server's transaction lifetime.
-        if cma_service_auth::mongodb_authority::is_readonly_get_parameter_privilege(grant) {
-            continue;
-        }
-        let resource = grant.get_document("resource").map_err(|_| denied())?;
-        let collection = resource.get_str("collection").map_err(|_| denied())?;
-        if resource.len() != 2
-            || resource.get_str("db").ok() != Some(database)
-            || (!collection.is_empty()
-                && !COLLECTIONS.contains(&collection)
-                && !replicas::COLLECTIONS.contains(&collection)
-                && (!migration_ledger || collection != MIGRATION_COLLECTION)
-                && collection != super::provenance_progress::COLLECTION)
-        {
-            return Err(denied());
-        }
-        for action in grant.get_array("actions").map_err(|_| denied())? {
-            let action = action.as_str().ok_or_else(&denied)?;
-            if !(if collection.is_empty() {
+        cma_service_auth::mongodb_authority::is_readonly_get_parameter_privilege,
+        |collection| {
+            collection.is_empty()
+                || COLLECTIONS.contains(&collection)
+                || replicas::COLLECTIONS.contains(&collection)
+                || (migration_ledger && collection == MIGRATION_COLLECTION)
+                || collection == super::provenance_progress::COLLECTION
+        },
+        |collection, action| {
+            if collection.is_empty() {
                 action == "listCollections"
             } else if collection == super::provenance_progress::COLLECTION {
                 super::provenance_progress::ACTIONS.contains(&action)
@@ -138,15 +117,10 @@ fn validate_index_role(
                     || (metadata_collections.contains(&collection)
                         && ACTIVITY_INSPECTION_ACTIONS.contains(&action))
                     || (collection == "binding_conversations" && action == "dropIndex")
-            }) {
-                return Err(denied());
             }
-            grants
-                .entry(collection.into())
-                .or_default()
-                .insert(action.into());
-        }
-    }
+        },
+    )
+    .ok_or_else(denied)?;
     if grants
         .get(super::provenance_progress::COLLECTION)
         .is_some_and(|actions| {
@@ -219,8 +193,7 @@ pub(crate) async fn verify_with_authority(
     database: &Database,
     authority: cma_service_auth::mongodb_authority::MongoAuthorityMode,
 ) -> Result<(), StoreError> {
-    let status = database
-        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
+    let status = cma_kit_mongo::isolation::read_connection_authority(database)
         .await
         .map_err(|_| {
             StoreError::Unavailable("cannot verify Agent Manager schema authority".into())
@@ -247,11 +220,11 @@ pub(crate) fn verify_index_operation_authority(
     collections: &[&str],
     build: bool,
 ) -> Result<(), StoreError> {
-    if collections.is_empty()
-        || collections
-            .iter()
-            .any(|name| *name == LIFECYCLE_MIGRATION_LEDGER || !COLLECTIONS.contains(name))
-    {
+    if !cma_kit_mongo::isolation::index_operation_targets_admitted(
+        collections,
+        COLLECTIONS,
+        LIFECYCLE_MIGRATION_LEDGER,
+    ) {
         return Err(StoreError::Unavailable(
             "index operation collection is outside the AM schema".into(),
         ));

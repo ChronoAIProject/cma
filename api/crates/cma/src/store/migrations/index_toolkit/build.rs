@@ -1,10 +1,7 @@
 use super::super::{index_inventory, ledger, Result};
-use super::inspection::number;
 use super::{open_database, LEASE_RENEWAL_INTERVAL, PROGRESS_INTERVAL};
-use mongodb::{
-    bson::{doc, Document},
-    Database,
-};
+use cma_kit_mongo::index_build;
+use mongodb::{bson::Document, Database};
 use serde_json::{json, Value};
 use std::time::Instant;
 
@@ -129,20 +126,8 @@ async fn create_online(
     started: Instant,
 ) -> Result<bool> {
     let step = query.migration()?;
-    let timeout_ms = i32::try_from(timeout_seconds.saturating_mul(1_000))
-        .map_err(|_| "Query index timeout is too large")?;
-    let command = async {
-        database
-            .run_command(doc! {
-                "createIndexes":query.collection,
-                "indexes":[index],
-                "maxTimeMS":timeout_ms,
-                "writeConcern":{"w":"majority","wtimeout":timeout_ms},
-                // Modern MongoDB builds indexes online; omit removed `background`.
-                "comment":step.id(),
-            })
-            .await
-    };
+    let command = index_build::command(query.collection, index, timeout_seconds, step.id())?;
+    let command = async { database.run_command(command).await };
     tokio::pin!(command);
     let mut progress = tokio::time::interval(PROGRESS_INTERVAL);
     let mut renewal = tokio::time::interval(LEASE_RENEWAL_INTERVAL);
@@ -168,20 +153,13 @@ async fn create_online(
             }
         }
     };
-    if result.contains_key("writeConcernError") {
-        return Err("Query index acknowledgement uncertain; inspect and resume");
-    }
-    let before = number(&result, "numIndexesBefore")?;
-    let after = number(&result, "numIndexesAfter")?;
-    if before < 0 || after < before || after > before + 1 {
-        return Err("Query index result count inconsistent");
-    }
+    let created = index_build::created(&result)?;
     tracing::info!(
         migration = step.id(),
         phase = "build_finished",
         elapsed_ms = started.elapsed().as_millis() as u64,
-        created = after > before,
+        created,
         "Query index build command returned"
     );
-    Ok(after > before)
+    Ok(created)
 }

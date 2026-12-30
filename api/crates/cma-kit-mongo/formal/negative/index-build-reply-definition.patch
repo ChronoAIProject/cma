@@ -1,0 +1,5 @@
+--- a/src/index_build_spec.rs
++++ b/src/index_build_spec.rs
+@@ -24,1 +24,1 @@
+-            result == Ok(change == 1)
++            result is Ok

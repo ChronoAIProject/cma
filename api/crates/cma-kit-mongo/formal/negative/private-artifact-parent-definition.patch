@@ -1,0 +1,5 @@
+--- a/src/private_artifact_spec.rs
++++ b/src/private_artifact_spec.rs
+@@ -8,1 +8,1 @@
+-    result == (directory && mode & 0o777 == 0o700)
++    !result || directory

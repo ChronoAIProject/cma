@@ -3,7 +3,7 @@ use super::super::{
     agent_control_transaction::restart::plan::{PinnedRestartDispatch, SETTLED_RESTART_DISPATCH},
     agent_tool_open::{self, OpenIdentity, OpenPublication},
 };
-use super::{Observation, Result, Snapshot};
+use super::{snapshot_error, Observation, Result, Snapshot};
 use crate::config::AgentAccessMigration;
 use layer2_core::resource_access::ResourceLineage;
 use layer2_core::sandbox::{Agent, AgentOperationIntent, AgentStatus, Sandbox, SandboxStatus};
@@ -139,7 +139,8 @@ async fn routing_initialized(snapshot: &Snapshot<'_>, deployment: &str) -> Resul
                 "deployment": deployment,
             },
         )
-        .await?
+        .await
+        .map_err(snapshot_error)?
         .is_some())
 }
 
@@ -153,7 +154,11 @@ async fn routing(
     let id =
         layer3_adapter::provider_request_digest(&(deployment, sandbox.id.as_str(), generation))
             .map_err(|_| super::INVALID)?;
-    let Some(route) = snapshot.one(ROUTES, doc! {"_id": id}).await? else {
+    let Some(route) = snapshot
+        .one(ROUTES, doc! {"_id": id})
+        .await
+        .map_err(snapshot_error)?
+    else {
         // The existing migration does not assign a provider to a retired
         // Sandbox or to an unbound Sandbox after native allocation is enabled.
         let skipped = sandbox.runtime.is_none()
@@ -203,7 +208,8 @@ async fn endpoint(
     }
     let Some(parent) = snapshot
         .one(SANDBOXES, doc! {"_id": agent.sandbox_id.as_str()})
-        .await?
+        .await
+        .map_err(snapshot_error)?
     else {
         return Ok(Observation::Error);
     };
@@ -239,7 +245,8 @@ async fn endpoint(
     }
     let Some(provenance) = snapshot
         .one(PROVENANCE, doc! {"_id": agent.id.as_str()})
-        .await?
+        .await
+        .map_err(snapshot_error)?
     else {
         return Ok(Observation::Pending);
     };
@@ -253,7 +260,10 @@ async fn endpoint(
     let filter = authority
         .lookup_filter(&creation, runtime)
         .ok_or(super::INVALID)?;
-    let records = snapshot.find(ACCESS, filter, 2, doc! {}).await?;
+    let records = snapshot
+        .find(ACCESS, filter, 2)
+        .await
+        .map_err(snapshot_error)?;
     let record = match records.as_slice() {
         [record] => record,
         [] => return Ok(Observation::Pending),
@@ -316,7 +326,8 @@ async fn restarted_endpoint(
     }
     let Some(workspace_row) = snapshot
         .one(WORKSPACES, doc! {"_id": agent.workspace_id.as_str()})
-        .await?
+        .await
+        .map_err(snapshot_error)?
     else {
         return Ok(Observation::Pending);
     };
@@ -325,7 +336,8 @@ async fn restarted_endpoint(
     };
     let Some(worktree_row) = snapshot
         .one(WORKTREES, doc! {"_id": agent.worktree_id.as_str()})
-        .await?
+        .await
+        .map_err(snapshot_error)?
     else {
         return Ok(Observation::Pending);
     };

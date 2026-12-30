@@ -1,0 +1,5 @@
+--- a/src/index_inventory/observed_spec.rs
++++ b/src/index_inventory/observed_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& inventory is None ==> result == Err("Query index inventory unavailable")
++    &&& inventory is None ==> result is Err

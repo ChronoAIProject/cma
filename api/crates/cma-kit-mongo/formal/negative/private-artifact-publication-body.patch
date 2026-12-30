@@ -1,0 +1,5 @@
+--- a/src/private_artifact.rs
++++ b/src/private_artifact.rs
+@@ -115,1 +115,1 @@
+-    (true, true, 0o600)
++    (true, false, 0o600)

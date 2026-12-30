@@ -1,0 +1,5 @@
+--- a/src/index_build_spec.rs
++++ b/src/index_build_spec.rs
+@@ -8,1 +8,1 @@
+-        result == Err("Query index timeout is too large")
++        result is Err

@@ -1,0 +1,5 @@
+--- a/src/checkpoints_spec.rs
++++ b/src/checkpoints_spec.rs
+@@ -29,1 +29,1 @@
+-    valid == (nonnegative_from(counts@, 0) && count_sum_from(counts@, 0) == total)
++    valid ==> (nonnegative_from(counts@, 0) && count_sum_from(counts@, 0) == total)

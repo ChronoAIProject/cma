@@ -1,10 +1,6 @@
 //! Coalesce only overlapping empty-discovery opportunities, never later ticks.
-use futures_util::TryStreamExt;
-use mongodb::{
-    bson::{doc, Document},
-    options::ReadConcern,
-    Collection,
-};
+use cma_kit_mongo::presence_probe::{self, PresenceQuery};
+use mongodb::{bson::Document, Collection};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -183,7 +179,7 @@ impl Batches {
         // dropping an IO future would not prove the server stopped the probe.
         // Two slow probes therefore disable extra probing instead of spawning
         // unbounded unobserved operations. Ordinary discovery remains usable.
-        let present = probe(&requests).await.ok();
+        let present = probe(&requests).await;
         metrics::histogram!("cma_empty_discovery_probe_seconds")
             .record(started.elapsed().as_secs_f64());
         metrics::histogram!("cma_empty_discovery_batch_requests").record(requests.len() as f64);
@@ -205,60 +201,16 @@ impl Batches {
     }
 }
 
-fn branch(request: &Request, index: usize) -> Vec<Document> {
-    vec![
-        doc! {"$match":request.pending.clone()},
-        doc! {"$limit":1_i64},
-        doc! {"$project":{"_id":0,"probe":{"$literal":index as i64}}},
-    ]
-}
-async fn probe(requests: &[Request]) -> Result<Vec<bool>, ()> {
-    let first = &requests[0];
-    let names: std::collections::BTreeSet<_> =
-        requests.iter().map(|r| r.collection.name()).collect();
-    let database = first
-        .collection
-        .client()
-        .database(&first.collection.namespace().db);
-    let actual = database
-        .list_collection_names()
-        .filter(doc! {"name":{"$in":names.iter().copied().collect::<Vec<_>>()},"type":"collection"})
-        .await
-        .map_err(|_| ())?;
-    if actual.len() != names.len() || actual.iter().any(|name| !names.contains(name.as_str())) {
-        return Err(());
-    }
-    let mut pipeline = branch(first, 0);
-    for (index, request) in requests.iter().enumerate().skip(1) {
-        if request.collection.namespace().db != first.collection.namespace().db {
-            return Err(());
-        }
-        pipeline.push(
-            doc! {"$unionWith":{"coll":request.collection.name(),"pipeline":branch(request,index)}},
-        );
-    }
-    // Every result belongs to one fresh majority-committed snapshot; access and
-    // launch effects still establish their own ordinary transaction snapshot.
-    let mut query = first
-        .collection
-        .aggregate(pipeline)
-        .read_concern(ReadConcern::snapshot())
-        .allow_disk_use(false)
-        .max_time(PROBE_DEADLINE);
-    if matches!(first.kind, Kind::Commands) {
-        query = query.hint(mongodb::options::Hint::Name(
-            "agent_command_work_scan".into(),
-        ));
-    }
-    let mut cursor = query.await.map_err(|_| ())?;
-    let mut present = vec![false; requests.len()];
-    while let Some(row) = cursor.try_next().await.map_err(|_| ())? {
-        let index = usize::try_from(row.get_i64("probe").map_err(|_| ())?).map_err(|_| ())?;
-        let value = present.get_mut(index).ok_or(())?;
-        if *value || row.len() != 1 {
-            return Err(());
-        }
-        *value = true;
-    }
-    Ok(present)
+async fn probe(requests: &[Request]) -> Option<Vec<bool>> {
+    let first_index =
+        matches!(requests.first()?.kind, Kind::Commands).then_some("agent_command_work_scan");
+    let queries: Vec<_> = requests
+        .iter()
+        .map(|request| PresenceQuery {
+            collection: &request.collection,
+            filter: &request.pending,
+        })
+        .collect();
+    // Access and launch effects still establish their own ordinary transaction snapshot.
+    presence_probe::probe(&queries, first_index, PROBE_DEADLINE).await
 }

@@ -1,0 +1,5 @@
+--- a/src/private_artifact_spec.rs
++++ b/src/private_artifact_spec.rs
+@@ -20,1 +20,1 @@
+-    result as int == if maximum == u64::MAX { u64::MAX as int } else { maximum as int + 1 }
++    maximum <= result && result as int <= maximum as int + 1

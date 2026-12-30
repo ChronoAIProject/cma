@@ -1,0 +1,5 @@
+--- a/src/read_consumption_spec.rs
++++ b/src/read_consumption_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& after.documents as int == cap_counter(before.documents as int + 1)
++    &&& after.documents >= before.documents

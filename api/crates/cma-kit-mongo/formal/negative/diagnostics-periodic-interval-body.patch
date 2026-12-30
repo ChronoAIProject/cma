@@ -1,0 +1,5 @@
+--- a/src/diagnostics/periodic.rs
++++ b/src/diagnostics/periodic.rs
+@@ -35,1 +35,1 @@
+-    10
++    11

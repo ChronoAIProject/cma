@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules.rs
++++ b/src/diagnostics/rules.rs
+@@ -317,1 +317,1 @@
+-    let emit = sampled || elapsed_ns >= slow_at_ns || failed;
++    let emit = sampled || elapsed_ns > slow_at_ns || failed;

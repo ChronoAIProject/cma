@@ -1,0 +1,5 @@
+--- a/src/point_read_spec.rs
++++ b/src/point_read_spec.rs
+@@ -8,1 +8,1 @@
+-        Some(n) => n as int == bytes && bytes <= limit as int,
++        Some(n) => bytes <= limit as int,

@@ -1,5 +1,4 @@
 //! Explicit read-only cohort census; no service startup, writes or effect authority.
-pub(in crate::store) mod files;
 mod observation;
 mod report;
 #[cfg(test)]
@@ -18,6 +17,23 @@ const OUTPUT: &str = "ledger census requires private create-only artifact paths"
 const MAX_AGENTS: usize = 256;
 const MAX_REQUEST: u64 = 256 * 1024;
 const MAX_SOURCE: usize = 32 * 1024 * 1024;
+
+pub(in crate::store) mod files {
+    use super::{Path, Result, MAX_REQUEST, OUTPUT};
+    use cma_kit_mongo::private_artifact;
+
+    pub(in crate::store) fn require_parent(path: &Path) -> Result<()> {
+        private_artifact::require_parent(path).map_err(|_| OUTPUT)
+    }
+
+    pub(in crate::store) fn read(path: &Path) -> Result<Vec<u8>> {
+        private_artifact::read(path, MAX_REQUEST).map_err(|_| OUTPUT)
+    }
+
+    pub(in crate::store) fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
+        private_artifact::publish(path, bytes).map_err(|_| OUTPUT)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

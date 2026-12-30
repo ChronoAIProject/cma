@@ -24,6 +24,28 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+#[path = "boundary/backfill.rs"]
+mod backfill;
+#[path = "boundary/diagnostic_totals.rs"]
+mod diagnostic_totals;
+#[path = "boundary/diagnostic_writer.rs"]
+mod diagnostic_writer;
+#[path = "boundary/explain_plan.rs"]
+mod explain_plan;
+#[path = "boundary/index_abort.rs"]
+mod index_abort;
+#[path = "boundary/index_build.rs"]
+mod index_build;
+#[path = "boundary/isolation.rs"]
+mod isolation;
+#[path = "boundary/migration_contract.rs"]
+mod migration_contract;
+#[path = "boundary/point_read.rs"]
+mod point_read;
+#[path = "boundary/presence_probe.rs"]
+mod presence_probe;
+#[path = "boundary/read_consumption.rs"]
+mod read_consumption;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]
@@ -1184,3 +1206,6 @@ async fn contention_backoff_skips_first_attempt() {
         );
     }
 }
+
+#[path = "boundary/private_artifact.rs"]
+mod private_artifact;

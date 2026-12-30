@@ -1,0 +1,5 @@
+--- a/src/private_artifact_spec.rs
++++ b/src/private_artifact_spec.rs
+@@ -16,1 +16,1 @@
+-    result == (before.0 == opened.0 && before.1 == opened.1)
++    result ==> before.1 == opened.1
