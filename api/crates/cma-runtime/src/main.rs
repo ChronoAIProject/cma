@@ -425,6 +425,7 @@ async fn run_arguments_with_prebound(
         .await
         .map_err(|error| format!("bind runtime supervisor at {bind}: {error}"))?;
     supervisor.observe_listener_ready(startup_started);
+    let bind = listener.local_addr().unwrap_or(bind);
     tracing::info!(
         %bind,
         runtime_contract = cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION,
