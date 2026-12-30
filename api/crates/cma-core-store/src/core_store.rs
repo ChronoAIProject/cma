@@ -53,6 +53,11 @@ impl CoreStore {
     pub(crate) fn message_feedback_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, crate::message_feedback::COLLECTION)
     }
+
+    // formal: no decision — Construct the existing majority handle for suggestion rows.
+    pub(crate) fn suggestion_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, crate::suggestions::COLLECTION)
+    }
 }
 
 pub const AGENTS: &str = "agents";
