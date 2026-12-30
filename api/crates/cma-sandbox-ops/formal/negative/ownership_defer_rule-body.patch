@@ -1,0 +1,5 @@
+--- a/src/agent_worker/ownership_pacing_rules.rs
++++ b/src/agent_worker/ownership_pacing_rules.rs
+@@ -38,1 +38,1 @@
+-    live && !stopping && !deleted
++    live && !deleted

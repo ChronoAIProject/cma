@@ -354,3 +354,4 @@ include!("worker_custody.rs");
 include!("prepared_workspace.rs");
 include!("capacity_recovery.rs");
 include!("skill_publication.rs");
+include!("settlement.rs");
