@@ -1,0 +1,11 @@
+diff --git a/src/agent_commands/reconciliation_park/rules_spec.rs b/src/agent_commands/reconciliation_park/rules_spec.rs
+--- a/src/agent_commands/reconciliation_park/rules_spec.rs
++++ b/src/agent_commands/reconciliation_park/rules_spec.rs
+@@ -25,6 +25,3 @@
+         let settled = has_target_loss_code(current, original, "stop_response_source_settled");
+-        (reason == Some(Reason::StopResponseRuntimeReplaced) <==> replaced)
+-            && (reason == Some(Reason::StopResponseTurnChanged) <==> !replaced && changed)
+-            && (reason == Some(Reason::StopResponseSourceSettled) <==> !replaced && !changed && settled)
+-            && (reason == None <==> !replaced && !changed && !settled)
++        reason.is_some() <==> replaced || changed || settled
+     }

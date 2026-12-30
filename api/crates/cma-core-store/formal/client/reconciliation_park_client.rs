@@ -1,4 +1,7 @@
-use cma_core_store::agent_commands::reconciliation_park::rules::requires_predecessor_check;
+use cma_core_store::agent_commands::{
+    reconciliation_park::rules::{requires_predecessor_check, select_target_loss},
+    reconciliation_reason::Reason,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -12,5 +15,16 @@ verus! {
         assert(prior <==> reason@ != other@);
         let unchecked = requires_predecessor_check(reason, Some(true), Some(false), Some(other));
         assert(unchecked);
+    }
+
+    pub fn retained_target_loss_chooses_the_higher_priority_reason(current: Option<&str>, original: Option<&str>) {
+        let highest = select_target_loss(Some("stop_response_turn_changed"), Some("stop_response_runtime_replaced"));
+        let middle = select_target_loss(Some("stop_response_source_settled"), Some("stop_response_turn_changed"));
+        let refused = select_target_loss(Some("invalid_evidence"), None);
+        assert(highest == Some(Reason::StopResponseRuntimeReplaced) && middle == Some(Reason::StopResponseTurnChanged) && refused == None); // checks reconciliation_target_loss_priority_rule with reconciliation_park_client::retained_target_loss_chooses_the_higher_priority_reason in reconciliation_park::reconciliation_selection_keeps_reason_priority_across_both_fields
+
+        let selected = select_target_loss(current, original);
+        let selected_reversed = select_target_loss(original, current);
+        assert(selected == selected_reversed);
     }
 }

@@ -19,7 +19,6 @@ use super::ApplyError;
 use super::command_review::RECONCILIATION_MARKER as FIELD;
 use super::reconciliation_filter::{
     active, Reason, DISPATCH, STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
-    STOP_RESPONSE_TARGET_LOSS,
 };
 
 const RETRY_MINUTES: i32 = 1;
@@ -94,7 +93,7 @@ fn current_marker(row: &Document) -> Option<&Document> {
     })
 }
 
-// formal: open — Select the original target-loss reason after the proved predecessor gate. | agent_commands::reconciliation_park::rules::requires_predecessor_check
+// formal: core — Apply the matched-reason predecessor gate, then select the retained target-loss reason. | agent_commands::reconciliation_park::rules::requires_predecessor_check | agent_commands::reconciliation_park::rules::select_target_loss
 fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     let reason = marker.get_str("reason").ok()?;
     // Predecessors checked only failed writes. Retain the original reason
@@ -107,9 +106,7 @@ fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     ) {
         return None;
     }
-    STOP_RESPONSE_TARGET_LOSS
-        .into_iter()
-        .find(|kind| kind.code() == reason)
+    rules::select_target_loss(Some(reason), None)
 }
 
 // formal: open — Apply the predecessor check only to the currently observed marker.
@@ -119,14 +116,12 @@ pub fn unchecked_predecessor_park(row: &Document) -> bool {
         .is_some()
 }
 
-// formal: open — Carry the original or current target-loss reason in its existing order.
+// formal: core — Select the priority target-loss reason from the retained marker. | agent_commands::reconciliation_park::rules::select_target_loss
 pub fn stop_response_recheck(row: &Document) -> Option<Reason> {
     let marker = current_marker(row)?;
     let current = marker.get_str("reason").ok();
     let original = marker.get_str(STOP_RESPONSE_RECHECK).ok();
-    STOP_RESPONSE_TARGET_LOSS
-        .into_iter()
-        .find(|kind| Some(kind.code()) == current || Some(kind.code()) == original)
+    rules::select_target_loss(current, original)
 }
 
 // formal: open — Review active, permanently parked invalid evidence only.

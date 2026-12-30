@@ -5,6 +5,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reconciliation_reason_spec.rs");
 
+pub(super) const STOP_RUNTIME_REPLACED: &str = "stop_response_runtime_replaced";
+pub(super) const STOP_TURN_CHANGED: &str = "stop_response_turn_changed";
+pub(super) const STOP_SOURCE_SETTLED: &str = "stop_response_source_settled";
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub enum Reason {
@@ -45,9 +49,9 @@ impl Reason {
             Self::EvidenceCapacity => "evidence_capacity",
             Self::MissingEvidence => "missing_evidence",
             Self::InvalidEvidence => "invalid_evidence",
-            Self::StopResponseRuntimeReplaced => "stop_response_runtime_replaced",
-            Self::StopResponseTurnChanged => "stop_response_turn_changed",
-            Self::StopResponseSourceSettled => "stop_response_source_settled",
+            Self::StopResponseRuntimeReplaced => STOP_RUNTIME_REPLACED,
+            Self::StopResponseTurnChanged => STOP_TURN_CHANGED,
+            Self::StopResponseSourceSettled => STOP_SOURCE_SETTLED,
             Self::ContinuationRead => "continuation_read",
             Self::ContinuationFold => "continuation_fold",
         }
