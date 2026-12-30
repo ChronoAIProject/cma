@@ -46,6 +46,7 @@ pub mod quota;
 pub mod quota_usage;
 pub mod readiness;
 mod repository_credential_requirement;
+mod retirement_credential;
 pub mod runtime_binding;
 pub mod sandbox_origin;
 pub mod share_change;

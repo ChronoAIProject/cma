@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
 
+pub use crate::retirement_credential::{RetirementAuthorityVersion, RetirementCredentialRecovery};
+
 // A stopped retirement keeps the failing step for a revision-fenced operator
 // retry. A distant due time also keeps older workers from claiming the row.
 pub const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
@@ -13,82 +15,6 @@ pub struct SandboxWorkLease {
     pub holder: String,
     pub fence: u64,
     pub expires_at: String,
-}
-
-/// Provider-verified version of the owner authority used to revoke an exact key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetirementAuthorityVersion {
-    pub grant: [u8; 16],
-    pub scope: [u8; 32],
-    pub granted_at_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_generation: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetirementCredentialRecovery {
-    pub newer_than_ms: u64,
-    pub expected_scope: [u8; 32],
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_token_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub authorization_updated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub admitted: Option<RetirementAuthorityVersion>,
-}
-
-impl RetirementCredentialRecovery {
-    /// Replace a saved admission only with independently verified current authority.
-    /// Legacy admissions carry the full consent digest in place of the required scope.
-    // formal: open — Prove replacement admits only the exact new authority and retains the previous admission basis.
-    pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
-        let previous = self.admitted?;
-        let generation = authority.token_generation?;
-        if let Some(old_generation) = previous.token_generation {
-            let same_consent = authority.granted_at_ms == previous.granted_at_ms
-                && authority.grant == previous.grant;
-            let newer_consent = authority.granted_at_ms > previous.granted_at_ms;
-            if authority.scope != previous.scope
-                || generation < old_generation
-                || !(newer_consent || (same_consent && generation > old_generation))
-            {
-                return None;
-            }
-        } else if authority.granted_at_ms <= previous.granted_at_ms {
-            return None;
-        }
-        let replacement = Self {
-            newer_than_ms: previous.granted_at_ms,
-            expected_scope: authority.scope,
-            previous_token_generation: previous.token_generation,
-            authorization_updated: false,
-            admitted: Some(authority),
-        };
-        replacement.admits(authority).then_some(replacement)
-    }
-
-    // formal: open — Prove the generation, consent time and exact scope authority alternatives.
-    pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
-        let Some(generation) = authority.token_generation else {
-            return self.previous_token_generation.is_none()
-                && authority.granted_at_ms > self.newer_than_ms
-                && authority.scope == self.expected_scope;
-        };
-        if let Some(previous) = self.previous_token_generation {
-            return authority.scope == self.expected_scope
-                && generation >= previous
-                && (generation > previous
-                    || authority.granted_at_ms > self.newer_than_ms
-                    || self.authorization_updated);
-        }
-        // Retained rows may contain the hash of the entire historical consent.
-        // A verified authorization update can recheck the actual Sandbox scope.
-        self.authorization_updated
-            || (authority.scope == self.expected_scope
-                && authority.granted_at_ms > self.newer_than_ms)
-    }
 }
 
 /// Durable scheduling and fencing state for lifecycle work.
