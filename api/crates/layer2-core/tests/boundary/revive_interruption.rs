@@ -77,3 +77,32 @@ fn only_covered_unexecuted_commands_advance_their_revision() {
         WakeInterruption::RevisionOverflow
     );
 }
+
+#[test]
+fn only_the_controlled_agents_exact_receipt_key_is_staged() {
+    let receipt = WakeInterruptionReceipt {
+        map_key: "wake",
+        command: "wake",
+        agent: "agent",
+    };
+    let wrong = WakeInterruptionReceipt {
+        map_key: "other-command",
+        ..receipt
+    };
+    assert_eq!(
+        revive_interruption_receipt("agent", receipt),
+        WakeReceiptSelection::Stage
+    );
+    assert_eq!(
+        revive_interruption_receipt("agent", wrong),
+        WakeReceiptSelection::ConflictingKey
+    );
+    assert_eq!(
+        revive_interruption_receipt("another-agent", receipt),
+        WakeReceiptSelection::Ignore
+    );
+    assert_eq!(
+        revive_interruption_receipt("another-agent", wrong),
+        WakeReceiptSelection::Ignore
+    );
+}

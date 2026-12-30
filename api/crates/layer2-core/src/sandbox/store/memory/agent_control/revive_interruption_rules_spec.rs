@@ -31,4 +31,16 @@ verus! {
                 && revision as int == command.revision as int + 1,
         }
     }
+
+    pub open spec fn revive_interruption_receipt_result(
+        agent: &str, receipt: WakeInterruptionReceipt, result: WakeReceiptSelection,
+    ) -> bool {
+        let targets_agent = agent@ == receipt.agent@;
+        let exact_key = receipt.map_key@ == receipt.command@;
+        match result {
+            WakeReceiptSelection::Ignore => !targets_agent,
+            WakeReceiptSelection::ConflictingKey => targets_agent && !exact_key,
+            WakeReceiptSelection::Stage => targets_agent && exact_key,
+        }
+    }
 }

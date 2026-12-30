@@ -1,8 +1,8 @@
 use super::*;
 use crate::sandbox::agent_io::{AdmissionReceipt, AdmittedAgentCommand, AgentResponseStatus};
 use crate::sandbox::store::revive_interruption_rules::{
-    revive_interruption_control, revive_interruption_plan, WakeInterruption,
-    WakeInterruptionCommand,
+    revive_interruption_control, revive_interruption_plan, revive_interruption_receipt,
+    WakeInterruption, WakeInterruptionCommand, WakeInterruptionReceipt, WakeReceiptSelection,
 };
 
 pub(super) type Staged = Vec<(AdmittedAgentCommand, MemoryReviveCommandInterruption)>;
@@ -24,21 +24,28 @@ pub(super) fn stage(
         return Ok(Vec::new());
     };
     let mut receipts = std::collections::BTreeMap::new();
-    if let Some(trigger) = authority
-        .trigger
-        .as_ref()
-        .filter(|trigger| trigger.envelope.agent_id == agent.id)
-    {
-        receipts.insert(&trigger.envelope.command_id, trigger);
+    let controlled_agent = agent.id.as_str();
+    if let Some(trigger) = &authority.trigger {
+        let key = &trigger.envelope.command_id;
+        if matches!(
+            revive_interruption_receipt(controlled_agent, receipt_fields(key, trigger)),
+            WakeReceiptSelection::Stage
+        ) {
+            receipts.insert(key, trigger);
+        }
     }
     for (id, origin) in &state.lifecycle_command_origins {
-        if origin.receipt.envelope.agent_id != agent.id || !origin.matches(&parent.id, revive) {
+        if !origin.matches(&parent.id, revive) {
             continue;
         }
-        if id != &origin.receipt.envelope.command_id
-            || receipts
-                .insert(id, &origin.receipt)
-                .is_some_and(|old| old != &origin.receipt)
+        match revive_interruption_receipt(controlled_agent, receipt_fields(id, &origin.receipt)) {
+            WakeReceiptSelection::Ignore => continue,
+            WakeReceiptSelection::ConflictingKey => return Err(AgentControlStoreError::Conflict),
+            WakeReceiptSelection::Stage => {}
+        }
+        if receipts
+            .insert(id, &origin.receipt)
+            .is_some_and(|old| old != &origin.receipt)
         {
             return Err(AgentControlStoreError::Conflict);
         }
@@ -74,6 +81,18 @@ pub(super) fn stage(
         }
     }
     Ok(staged)
+}
+
+// formal: no decision — Borrow the stored key and immutable receipt identity for selection.
+fn receipt_fields<'a>(
+    key: &'a crate::ids::AgentCommandId,
+    receipt: &'a AdmissionReceipt,
+) -> WakeInterruptionReceipt<'a> {
+    WakeInterruptionReceipt {
+        map_key: key.as_str(),
+        command: receipt.envelope.command_id.as_str(),
+        agent: receipt.envelope.agent_id.as_str(),
+    }
 }
 
 // formal: blocked — The retained receipt contains the opaque Agent command envelope. The locked ledger supplies the validated record for the proved cancellation plan. | revive_interruption_rules::revive_interruption_plan

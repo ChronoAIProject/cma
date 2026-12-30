@@ -1,0 +1,11 @@
+--- a/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
++++ b/src/sandbox/store/memory/agent_control/revive_interruption_rules.rs
+@@ -90,7 +90,7 @@
+ ) -> WakeReceiptSelection {
+     if agent != receipt.agent {
+         WakeReceiptSelection::Ignore
+-    } else if receipt.map_key != receipt.command {
++    } else if receipt.map_key == receipt.command {
+         WakeReceiptSelection::ConflictingKey
+     } else {
+         WakeReceiptSelection::Stage

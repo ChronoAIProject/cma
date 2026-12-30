@@ -46,5 +46,21 @@ verus! {
             _ => true,
         });
     }
+
+    fn target_receipt(agent: &str, receipt: WakeInterruptionReceipt) {
+        proof! { reveal_strlit("command"); reveal_strlit("another-command"); }
+        let wrong_key = revive_interruption_receipt("agent", WakeInterruptionReceipt {
+            map_key: "another-command", command: "command", agent: "agent",
+        });
+        assert(wrong_key == WakeReceiptSelection::ConflictingKey); // checks revive_interruption_receipt_result with target_receipt in revive_interruption::only_the_controlled_agents_exact_receipt_key_is_staged
+        let exact = revive_interruption_receipt("agent", WakeInterruptionReceipt {
+            map_key: "command", command: "command", agent: "agent",
+        });
+        assert(exact == WakeReceiptSelection::Stage);
+        let chosen = revive_interruption_receipt(agent, receipt);
+        assert((chosen == WakeReceiptSelection::Stage)
+            == (agent@ == receipt.agent@ && receipt.map_key@ == receipt.command@));
+        assert((chosen == WakeReceiptSelection::Ignore) == (agent@ != receipt.agent@));
+    }
 }
 }

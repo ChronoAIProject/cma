@@ -65,3 +65,34 @@ pub fn revive_interruption_plan(command: WakeInterruptionCommand, cutoff: u64) -
         _ => WakeInterruption::Refuse,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WakeInterruptionReceipt<'a> {
+    pub map_key: &'a str,
+    pub command: &'a str,
+    pub agent: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WakeReceiptSelection {
+    Ignore,
+    ConflictingKey,
+    Stage,
+}
+
+/// Select only an authenticated operation origin for the controlled Agent and exact ledger key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_interruption_receipt_result(agent, receipt, result)))]
+pub fn revive_interruption_receipt(
+    agent: &str,
+    receipt: WakeInterruptionReceipt<'_>,
+) -> WakeReceiptSelection {
+    if agent != receipt.agent {
+        WakeReceiptSelection::Ignore
+    } else if receipt.map_key != receipt.command {
+        WakeReceiptSelection::ConflictingKey
+    } else {
+        WakeReceiptSelection::Stage
+    }
+}
