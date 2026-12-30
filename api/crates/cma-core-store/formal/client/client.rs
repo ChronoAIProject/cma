@@ -3,6 +3,7 @@ mod agent_log_reader_rules_client;
 mod creation_evidence_client;
 mod outbox_debt_state_client;
 mod retained_provider_readback_client;
+mod retained_revive_agents_client;
 mod workspace_worker_store_client;
 
 use cma_core_store::rules::*;

@@ -14,6 +14,7 @@ pub mod creation_evidence;
 pub mod legacy_finalization;
 pub mod outbox_debt_state;
 pub mod retained_provider_readback;
+pub mod retained_revive_agents;
 pub mod retirement_archive;
 pub mod rules;
 pub mod title_retry;

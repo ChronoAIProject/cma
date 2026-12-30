@@ -6,6 +6,8 @@ mod agent_access_worker;
 mod agent_log_strand_c;
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
+#[path = "boundary/retained_revive_agents.rs"]
+mod retained_revive_agents;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
