@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_access::store_snapshot::{lineage_fence_filter, lineage_fence_rows, SnapshotRoot};
 use layer2_core::resource_access::{
     plan_share_mutation, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceShare,
     ResourceShareStore, ShareChange, ShareMutation, ShareMutationReceipt,
@@ -202,38 +203,46 @@ async fn fence_recipients(
     Ok(())
 }
 
+// formal: open — Access proves row ordering, revision conversion and filter schema selection. The ordered MongoDB updates and matched-count refusal remain open.
 pub(in crate::store) async fn fence_lineage(
     store: &MongoSandboxStore,
     snapshot: &ResourceAccessSnapshot,
     session: &mut ClientSession,
 ) -> Result<(), ReadError> {
     let lineage = &snapshot.lineage;
-    let mut rows = vec![(
-        &store.sandboxes,
-        lineage.sandbox.id.as_str(),
-        lineage.sandbox.revision,
-    )];
-    if let Some(workspace) = &lineage.workspace {
-        rows.push((&store.workspaces, workspace.id.as_str(), workspace.revision));
-    }
-    if let Some(worktree) = &lineage.worktree {
-        rows.push((&store.worktrees, worktree.id.as_str(), worktree.revision));
-    }
-    if let Some(agent) = &lineage.agent {
-        rows.push((&store.agents, agent.id.as_str(), agent.revision));
-    }
-    for (collection, id, revision) in rows {
-        let revision =
-            signed(revision, "resource revision").map_err(|_| ResourceAccessStoreError::Corrupt)?;
-        let mut filter = doc! {"_id": id, "revision": revision, "document_schema_version": DOCUMENT_SCHEMA_VERSION};
-        if collection.name() == store.agents.name() {
-            // The snapshot validated the Agent's envelope. Fence its exact
-            // revision without changing the version, log or head.
-            filter.insert(
-                "document_schema_version",
-                doc! {"$in": [DOCUMENT_SCHEMA_VERSION, 2_i64]},
-            );
-        }
+    let rows = lineage_fence_rows(
+        (lineage.sandbox.id.as_str(), lineage.sandbox.revision),
+        lineage
+            .workspace
+            .as_ref()
+            .map(|row| (row.id.as_str(), row.revision)),
+        lineage
+            .worktree
+            .as_ref()
+            .map(|row| (row.id.as_str(), row.revision)),
+        lineage
+            .agent
+            .as_ref()
+            .map(|row| (row.id.as_str(), row.revision)),
+    );
+    for (kind, row) in rows {
+        let Some((id, revision)) = row else {
+            continue;
+        };
+        let collection = match kind {
+            SnapshotRoot::Sandbox => &store.sandboxes,
+            SnapshotRoot::Workspace => &store.workspaces,
+            SnapshotRoot::Worktree => &store.worktrees,
+            SnapshotRoot::Agent => &store.agents,
+        };
+        // Keep the segmented Agent envelope and fence the exact revision.
+        let filter = lineage_fence_filter(
+            id,
+            revision,
+            DOCUMENT_SCHEMA_VERSION,
+            collection.name() == store.agents.name(),
+        )
+        .ok_or(ResourceAccessStoreError::Corrupt)?;
         let result = collection
             .update_one(
                 crate::store::work_schema::for_collection(collection, filter),

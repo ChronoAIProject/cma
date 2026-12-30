@@ -1,6 +1,7 @@
 use bson::{doc, Bson, Document};
 use cma_access::store_snapshot::{
-    plan, plan_with_shares, snapshot_row_bounds, SnapshotCollections, SnapshotRoot,
+    lineage_fence_filter, lineage_fence_rows, plan, plan_with_shares, snapshot_row_bounds,
+    SnapshotCollections, SnapshotRoot,
 };
 use cma_types::{
     ids::AgentCommandId, resource_access::ResourceTarget, AgentId, SandboxId, WorkspaceId,
@@ -223,5 +224,51 @@ fn observation_queries_keep_the_cohort_and_budgets() {
             {"selector_kind":"sandbox","selector_id":{"$in":["sbx_a","sbx_b"]}},
             {"selector_kind":"agent","selector_id":{"$in":["agt_a","agt_b"]}}
         ]}
+    );
+}
+
+#[test]
+fn lineage_fences_preserve_order_bounds_and_agent_schemas() {
+    let rows = lineage_fence_rows(
+        ("sandbox", 3),
+        Some(("workspace", 5)),
+        None,
+        Some(("agent", i64::MAX as u64)),
+    );
+    assert_eq!(
+        rows,
+        [
+            (SnapshotRoot::Sandbox, Some(("sandbox", 3))),
+            (SnapshotRoot::Workspace, Some(("workspace", 5))),
+            (SnapshotRoot::Worktree, None),
+            (
+                SnapshotRoot::Agent,
+                Some(("agent", 9_223_372_036_854_775_807))
+            ),
+        ]
+    );
+    assert_eq!(
+        lineage_fence_rows(("sandbox", 1), None, Some(("worktree", 2)), None),
+        [
+            (SnapshotRoot::Sandbox, Some(("sandbox", 1))),
+            (SnapshotRoot::Workspace, None),
+            (SnapshotRoot::Worktree, Some(("worktree", 2))),
+            (SnapshotRoot::Agent, None),
+        ]
+    );
+    assert_eq!(
+        lineage_fence_filter("sandbox", 3, 7, false),
+        Some(doc! {"_id": "sandbox", "revision": 3_i64, "document_schema_version": 7_i64})
+    );
+    assert_eq!(
+        lineage_fence_filter("agent", 9_223_372_036_854_775_807, 7, true),
+        Some(
+            doc! {"_id": "agent", "revision": 9_223_372_036_854_775_807_i64,
+            "document_schema_version": {"$in": [7_i64, 2_i64]}}
+        )
+    );
+    assert_eq!(
+        lineage_fence_filter("agent", 9_223_372_036_854_775_808, 7, true),
+        None
     );
 }

@@ -815,6 +815,58 @@ pub enum SnapshotRoot {
     Sandbox,
 }
 
+pub type LineageRevision<'a> = (&'a str, u64);
+pub type LineageFenceRows<'a> = [(SnapshotRoot, Option<LineageRevision<'a>>); 4];
+
+/// Fence captured ancestry from the Sandbox down to the Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures lineage_fence_rows_result(sandbox, workspace, worktree, agent, out@)))]
+pub fn lineage_fence_rows<'a>(
+    sandbox: LineageRevision<'a>,
+    workspace: Option<LineageRevision<'a>>,
+    worktree: Option<LineageRevision<'a>>,
+    agent: Option<LineageRevision<'a>>,
+) -> LineageFenceRows<'a> {
+    [
+        (SnapshotRoot::Sandbox, Some(sandbox)),
+        (SnapshotRoot::Workspace, workspace),
+        (SnapshotRoot::Worktree, worktree),
+        (SnapshotRoot::Agent, agent),
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LineageFenceSchema {
+    Current(i64),
+    Agent([i64; 2]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LineageFenceRevision {
+    pub revision: i64,
+    pub schema: LineageFenceSchema,
+}
+
+/// The guard uses a signed BSON revision and admits the segmented Agent schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures lineage_fence_revision_result(revision, schema_version, agent_collection, out)))]
+pub fn lineage_fence_revision(
+    revision: u64,
+    schema_version: i64,
+    agent_collection: bool,
+) -> Option<LineageFenceRevision> {
+    if revision > i64::MAX as u64 {
+        return None;
+    }
+    let schema = if agent_collection {
+        LineageFenceSchema::Agent([schema_version, 2])
+    } else {
+        LineageFenceSchema::Current(schema_version)
+    };
+    Some(LineageFenceRevision {
+        revision: revision as i64,
+        schema,
+    })
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SnapshotRoute<'a> {
     pub root: SnapshotRoot,

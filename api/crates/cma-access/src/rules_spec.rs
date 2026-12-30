@@ -252,6 +252,37 @@ pub open spec fn parent_share_route_result(
     }
 }
 
+pub open spec fn lineage_fence_rows_result(
+    sandbox: LineageRevision<'_>, workspace: Option<LineageRevision<'_>>,
+    worktree: Option<LineageRevision<'_>>, agent: Option<LineageRevision<'_>>,
+    out: Seq<(SnapshotRoot, Option<LineageRevision<'_>>)>,
+) -> bool {
+    out =~= seq![
+        (SnapshotRoot::Sandbox, Some(sandbox)),
+        (SnapshotRoot::Workspace, workspace),
+        (SnapshotRoot::Worktree, worktree),
+        (SnapshotRoot::Agent, agent),
+    ]
+}
+
+pub open spec fn lineage_fence_revision_result(
+    revision: u64, schema_version: i64, agent_collection: bool,
+    out: Option<LineageFenceRevision>,
+) -> bool {
+    &&& (out is None <==> revision > i64::MAX as u64)
+    &&& match out {
+        None => true,
+        Some(bound) => {
+            &&& bound.revision as int == revision as int
+            &&& match bound.schema {
+                LineageFenceSchema::Current(version) => !agent_collection && version == schema_version,
+                LineageFenceSchema::Agent(versions) =>
+                    agent_collection && versions@[0] == schema_version && versions@[1] == 2,
+            }
+        },
+    }
+}
+
 pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRoute<'_>) -> bool {
     &&& (out.root is Agent <==> target is Agent)
     &&& (out.root is Worktree <==> target is Worktree)

@@ -6,10 +6,11 @@ use bson::{doc, Bson, Document};
 use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget, AgentId};
 
 pub use crate::rules::{
-    inventory_share_scan_limit, observation_budget, observation_cohort, snapshot_row_bounds,
-    ObservationCohort, SnapshotRoot, ANCESTRY_ROWS,
+    inventory_share_scan_limit, lineage_fence_rows, observation_budget, observation_cohort,
+    snapshot_row_bounds, LineageFenceRows, LineageRevision, ObservationCohort, SnapshotRoot,
+    ANCESTRY_ROWS,
 };
-use crate::rules::{snapshot_route, SnapshotRoute};
+use crate::rules::{lineage_fence_revision, snapshot_route, LineageFenceSchema, SnapshotRoute};
 
 /// Physical collection names provided by the caller's store.
 pub struct SnapshotCollections<'a> {
@@ -18,6 +19,22 @@ pub struct SnapshotCollections<'a> {
     pub workspaces: &'a str,
     pub sandboxes: &'a str,
     pub resource_policies: &'a str,
+}
+
+/// Encode the fence filter for one captured row before its update.
+// formal: blocked — Encode the exact stored revision and schema filter. | BSON | lineage_fence_revision selects the signed revision and schema; BSON encodes the supplied row ID and selected predicate. | store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+pub fn lineage_fence_filter(
+    id: &str,
+    revision: u64,
+    schema_version: i64,
+    agent_collection: bool,
+) -> Option<Document> {
+    let bound = lineage_fence_revision(revision, schema_version, agent_collection)?;
+    let schema = match bound.schema {
+        LineageFenceSchema::Current(version) => Bson::Int64(version),
+        LineageFenceSchema::Agent(versions) => Bson::Document(doc! {"$in": versions.to_vec()}),
+    };
+    Some(doc! {"_id":id, "revision":bound.revision, "document_schema_version":schema})
 }
 
 const FIELDS: [&str; ANCESTRY_ROWS] = [

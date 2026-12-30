@@ -84,6 +84,48 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     assert(keys.owner is None && keys.actor is None && keys.share is None);
 }
 
+pub fn check_lineage_fence_rows() {
+    let rows = lineage_fence_rows(("sandbox", 7), None, Some(("worktree", 11)), Some(("agent", 13)));
+    assert(rows@[1] == (SnapshotRoot::Workspace, None)); // checks lineage_fence_rows_result with check_lineage_fence_rows in store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+    assert(rows@[0] == (SnapshotRoot::Sandbox, Some(("sandbox", 7u64))));
+    assert(rows@[2] == (SnapshotRoot::Worktree, Some(("worktree", 11u64))));
+    assert(rows@[3] == (SnapshotRoot::Agent, Some(("agent", 13u64))));
+    let complete = lineage_fence_rows(("sandbox", 7), Some(("workspace", 9)), None, None);
+    assert(complete@[1] == (SnapshotRoot::Workspace, Some(("workspace", 9u64))));
+    assert(complete@[2] == (SnapshotRoot::Worktree, None));
+    assert(complete@[3] == (SnapshotRoot::Agent, None));
+}
+
+pub fn check_lineage_fence_revision() {
+    let agent = lineage_fence_revision(9_223_372_036_854_775_807, 7, true);
+    assert(match agent { // checks lineage_fence_revision_result with check_lineage_fence_revision in store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+        Some(row) => match row.schema {
+            LineageFenceSchema::Agent(versions) => versions@[1] == 2,
+            LineageFenceSchema::Current(_) => false,
+        },
+        None => false,
+    });
+    assert(match agent {
+        Some(row) => row.revision == 9_223_372_036_854_775_807i64
+            && match row.schema {
+                LineageFenceSchema::Agent(versions) => versions@[0] == 7,
+                _ => false,
+            },
+        None => false,
+    });
+    let other = lineage_fence_revision(3, 7, false);
+    assert(match other {
+        Some(row) => row.revision == 3
+            && match row.schema {
+                LineageFenceSchema::Current(version) => version == 7,
+                _ => false,
+            },
+        None => false,
+    });
+    let too_large = lineage_fence_revision(9_223_372_036_854_775_808, 7, true);
+    assert(too_large is None);
+}
+
 pub fn check_erasure_member_generation(newer: &GrantFamilyKey, current: &GrantFamilyKey)
     requires
         digest_text(&newer.origin) == digest_text(&current.origin),

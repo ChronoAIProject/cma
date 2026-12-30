@@ -357,6 +357,8 @@ text = "Build resource access snapshot aggregations from caller-supplied collect
 items = [
     "store_snapshot",
     "store_snapshot::ANCESTRY_ROWS",
+    "store_snapshot::LineageFenceRows",
+    "store_snapshot::LineageRevision",
     "store_snapshot::SnapshotCollections",
     "store_snapshot::SnapshotCollections::agents",
     "store_snapshot::SnapshotCollections::resource_policies",
@@ -373,6 +375,8 @@ items = [
     "store_snapshot::ObservationCohort::OverCapacity",
     "store_snapshot::ObservationCohort::Read",
     "store_snapshot::inventory_share_scan_limit",
+    "store_snapshot::lineage_fence_filter",
+    "store_snapshot::lineage_fence_rows",
     "store_snapshot::observation_budget",
     "store_snapshot::observation_cohort",
     "store_snapshot::observation_lineage",
