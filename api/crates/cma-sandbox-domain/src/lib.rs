@@ -19,6 +19,7 @@ pub mod lease;
 pub mod pause;
 pub mod placement;
 pub mod readiness;
+pub mod retirement_expiry_evidence;
 pub mod status;
 
 pub use error::SandboxModelError;

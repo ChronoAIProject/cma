@@ -1,7 +1,13 @@
 //! Validate that expiry evidence covers the entire sealed credential debt.
 
 use super::*;
-use layer2_core::sandbox::key_expired_for_retirement;
+use layer2_core::sandbox::{
+    key_expired_for_retirement,
+    retirement_expiry_evidence::{
+        covered_expiry_key, retirement_expiry_evidence_matches, ExpiryIssuance, ExpiryTarget,
+        RetirementExpiryEvidence, SealedExpiryTarget,
+    },
+};
 
 pub(super) const RECEIPT: &str = "credential_expiry";
 pub(super) const EVIDENCE_PREFIX: &str = "credential-expiry:";
@@ -15,42 +21,54 @@ pub(super) struct ExpiryReceipt {
     pub observed_at_ms: i64,
 }
 
-/// The accepted issuance journal records one key. A Mint target can share
-/// that key's bound only if the seal links it to the very same issuance.
-// formal: blocked — Match the exact decoded key and its sealed issuance under BSON identity. | retirement_expiry_requires_the_accepted_mint
+// formal: no decision — Borrow the fields of the decoded credential target without changing its variant.
+fn expiry_target(target: &CredentialTarget) -> ExpiryTarget<'_> {
+    match target {
+        CredentialTarget::Key {
+            provider_identity,
+            provider_key_id,
+        } => ExpiryTarget::Key {
+            issuer: provider_identity,
+            id: provider_key_id,
+        },
+        CredentialTarget::Mint {
+            provider_identity,
+            mint_op_id,
+            request_digest,
+        } => ExpiryTarget::Mint {
+            issuer: provider_identity,
+            operation: mint_op_id,
+            digest: request_digest,
+        },
+    }
+}
+
+// formal: no decision — Borrow the original sealed issuance fields.
+fn expiry_issuance(issuance: &SealedCredentialIssuance) -> ExpiryIssuance<'_> {
+    ExpiryIssuance {
+        operation: &issuance.mint_op_id,
+        digest: &issuance.request_digest,
+        generation: issuance.generation,
+    }
+}
+
+/// The accepted issuance journal records one key. Borrow that key and its
+/// issuance only after the exact decoded target list qualifies.
+// formal: core — Borrow each decoded target, then select the original entry at the checked index. | covered_expiry_key_rule
 pub(super) fn covered_key(
     authority: &SealedCredentialAuthority,
 ) -> Option<(&SealedCredentialTargetAuthority, &SealedCredentialIssuance)> {
-    let mut keys = authority
+    let targets: Vec<_> = authority
         .targets
         .iter()
-        .filter(|entry| matches!(entry.target, CredentialTarget::Key { .. }));
-    let key = keys.next()?;
-    let issuance = key.issuance.as_ref()?;
-    let CredentialTarget::Key {
-        provider_identity, ..
-    } = &key.target
-    else {
-        return None;
-    };
-    if keys.next().is_some()
-        || !authority.targets.iter().all(|entry| match &entry.target {
-            CredentialTarget::Key { .. } => entry == key,
-            CredentialTarget::Mint {
-                provider_identity: issuer,
-                mint_op_id,
-                request_digest,
-            } => {
-                issuer == provider_identity
-                    && mint_op_id == &issuance.mint_op_id
-                    && request_digest == &issuance.request_digest
-                    && entry.issuance.as_ref() == Some(issuance)
-            }
+        .map(|entry| SealedExpiryTarget {
+            target: expiry_target(&entry.target),
+            issuance: entry.issuance.as_ref().map(expiry_issuance),
         })
-    {
-        return None;
-    }
-    Some((key, issuance))
+        .collect();
+    let index = covered_expiry_key(&targets)?;
+    let key = &authority.targets[index];
+    Some((key, key.issuance.as_ref()?))
 }
 
 // formal: blocked — Decode and match the exact settlement and sealed debt before applying the domain rule. | retirement_expiry_settles_retrying_debt_at_sixty_six_minutes
@@ -71,9 +89,13 @@ pub(super) fn valid_receipt(row: &Document, settlement: &Document) -> Result<boo
     }) && !settlement.contains_key("reservation_finality")
         && !settlement.contains_key("home_group_finality")
         && row.get(LATE_MINT_WATCH_FIELD).is_none()
-        && receipt.key == key.target
-        && &receipt.issuance == issuance
-        && receipt.expiry_upper_bound_ms > 0
+        && retirement_expiry_evidence_matches(RetirementExpiryEvidence::Receipt {
+            key: expiry_target(&key.target),
+            issuance: expiry_issuance(issuance),
+            receipt_key: expiry_target(&receipt.key),
+            receipt_issuance: expiry_issuance(&receipt.issuance),
+            bound_ms: receipt.expiry_upper_bound_ms,
+        })
         && key_expired_for_retirement(
             Some(receipt.expiry_upper_bound_ms),
             receipt.observed_at_ms,

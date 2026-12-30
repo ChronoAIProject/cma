@@ -6,6 +6,10 @@ use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{
     CredentialTarget, DebtCandidate, SealedCredentialIssuance, WriterError,
 };
+use layer2_core::sandbox::retirement_expiry_evidence::{
+    retirement_expiry_evidence_matches, AcceptedExpiryIdentity, ExpiryIssuance,
+    RetirementExpiryEvidence,
+};
 use mongodb::{ClientSession, Database};
 
 /// Return the next whole second as a conservative bound. The managed
@@ -35,15 +39,36 @@ pub(in crate::store) async fn retired_key_expiry(
     let Some(accepted) = issuance.and_then(|row| issuance_record::decode(row).ok()) else {
         return Ok(None);
     };
-    if accepted.state != IssuanceState::Accepted
-        || accepted.sandbox_id != sandbox
-        || accepted.owner != debt.owner_id
-        || accepted.generation != sealed.generation
-        || accepted.operation_id != sealed.mint_op_id
-        || !matches!(&accepted.identity, IssuanceIdentity::Prepared {
-            provider_identity: issuer, request_digest,
-        } if issuer == provider_identity && request_digest == &sealed.request_digest)
-    {
+    let recorded = match &accepted.identity {
+        IssuanceIdentity::Prepared {
+            provider_identity,
+            request_digest,
+        } => Some(AcceptedExpiryIdentity {
+            sandbox: accepted.sandbox_id.as_str(),
+            owner: accepted.owner.as_str(),
+            issuer: provider_identity,
+            issuance: ExpiryIssuance {
+                operation: &accepted.operation_id,
+                digest: request_digest,
+                generation: accepted.generation,
+            },
+        }),
+        IssuanceIdentity::LegacyUnobserved => None,
+    };
+    if !retirement_expiry_evidence_matches(RetirementExpiryEvidence::Accepted {
+        sealed: AcceptedExpiryIdentity {
+            sandbox: sandbox.as_str(),
+            owner: debt.owner_id.as_str(),
+            issuer: provider_identity,
+            issuance: ExpiryIssuance {
+                operation: &sealed.mint_op_id,
+                digest: &sealed.request_digest,
+                generation: sealed.generation,
+            },
+        },
+        is_accepted: accepted.state == IssuanceState::Accepted,
+        recorded,
+    }) {
         return Ok(None);
     }
     let mut projection = retirement_material_projection();
@@ -57,27 +82,32 @@ pub(in crate::store) async fn retired_key_expiry(
     let Some(mut row) = row else { return Ok(None) };
     let expiry = row.remove("expires_at");
     let issued = row.remove("issued_at");
-    if issued.as_ref().and_then(|value| value.as_str()) != Some(accepted.created_at.as_str()) {
+    if !retirement_expiry_evidence_matches(RetirementExpiryEvidence::CreatedAt {
+        accepted: &accepted.created_at,
+        material: issued.as_ref().and_then(|value| value.as_str()),
+    }) {
         return Ok(None);
     }
     let Ok(material) = mongodb::bson::deserialize_from_document::<RetirementMaterial>(row) else {
         return Ok(None);
     };
-    if material.qualify(&sandbox, &debt.owner_id).ok() != Some(sealed.generation)
-        || &material.provider_key_id != provider_key_id
-        || !material.matches_connection(connection)
-    {
+    if !retirement_expiry_evidence_matches(RetirementExpiryEvidence::Material {
+        generation: sealed.generation,
+        qualified_generation: material.qualify(&sandbox, &debt.owner_id).ok(),
+        key: provider_key_id,
+        material_key: &material.provider_key_id,
+        connection,
+        material_connection: material
+            .github_route
+            .as_ref()
+            .map(|route| route.service_id.as_str()),
+    }) {
         return Ok(None);
     }
-    Ok(expiry
-        .as_ref()
-        .and_then(|value| seconds_from_rfc3339(value.as_str()?))
-        .zip(seconds_from_rfc3339(&accepted.created_at))
-        .filter(|&(expiry, issued)| expiry > issued)
-        .and_then(|(seconds, _)| {
-            i64::try_from(seconds)
-                .ok()?
-                .checked_add(1)?
-                .checked_mul(1_000)
-        }))
+    Ok(layer2_core::sandbox::retirement_expiry_ceiling_ms(
+        expiry
+            .as_ref()
+            .and_then(|value| seconds_from_rfc3339(value.as_str()?)),
+        seconds_from_rfc3339(&accepted.created_at),
+    ))
 }
