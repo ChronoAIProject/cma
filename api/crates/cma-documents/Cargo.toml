@@ -52,7 +52,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, runtime publication, and validation of Agent artifact requests, stored Agent artifact integrity, replay and read selection, and answer deliverables. Provide document-specific MongoDB and object storage adapters."
+text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, runtime publication, and answer deliverables. Validate Agent artifact requests and retained records, decide publication admission and revalidation from host observations, and own artifact replay and read selection. Provide document-specific MongoDB and object storage adapters."
 items = [
     "agent_artifact_admission",
     "agent_artifact_admission::MAX_AGENT_ARTIFACTS",
