@@ -743,3 +743,6 @@ fn launch_allowance_uses_the_operator_setting() {
         assert_eq!(flags.launch_admission_policy(), expected);
     }
 }
+
+#[path = "cases/background_boundary.rs"]
+mod background_boundary;
