@@ -15,21 +15,12 @@ const STOP_COUNT: i64 = NORMAL_COUNT + 64;
 const STOP_BYTES: i64 = NORMAL_BYTES + crate::store::agent_log_integrity::STOP_RESERVE_BYTES as i64;
 const DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
-/// Permission is resolved from durable gate/admission evidence before planning.
-/// Terminal publications cannot turn a normal permit into cleanup-only rolls.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RolloverPermission {
-    Closed,
-    Normal,
-    LegacyRecovery,
-    SegmentedRecovery,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceFormat {
-    Legacy,
-    Segmented,
-}
+use cma_core_store::agent_log_storage::publication_plan::{
+    choose_rollover, fits_capacity, RolloverDecision, RolloverFacts,
+};
+pub(super) use cma_core_store::agent_log_storage::publication_plan::{
+    RolloverPermission, SourceFormat,
+};
 
 pub(super) struct EncodedBatch {
     rows: Vec<RawDocumentBuf>,
@@ -128,40 +119,27 @@ pub(super) fn plan(
     {
         return Err(corrupt());
     }
-    if source == SourceFormat::Legacy && permission == RolloverPermission::Closed {
-        return Err(admission_closed());
-    }
-    // Reject an impossible whole batch before deciding whether to seal. There
-    // is no empty-successor loop and no partial publication of the request.
-    if !fits(0, 0, batch, capacity_class) {
-        return Err(capacity());
-    }
-    let full_legacy = source == SourceFormat::Legacy
-        && (current.active_count >= NORMAL_COUNT || current.active_bytes >= NORMAL_BYTES);
-    let recovery = matches!(
+    let rollover = match choose_rollover(RolloverFacts {
+        source,
         permission,
-        RolloverPermission::LegacyRecovery | RolloverPermission::SegmentedRecovery
-    );
-    let overflows = !batch.rows.is_empty()
-        && !fits(
+        whole_fits: fits(0, 0, batch, capacity_class),
+        legacy_full: current.active_count >= NORMAL_COUNT || current.active_bytes >= NORMAL_BYTES,
+        active_fits: fits(
             current.active_count,
             current.active_bytes,
             batch,
             capacity_class,
-        );
-    let rollover = full_legacy || recovery || overflows;
-    if recovery && (!batch.rows.is_empty() || capacity_class != AppendCapacity::Normal) {
-        return Err(corrupt());
-    }
-    if rollover
-        && (current.active_count == 0
-            || (source == SourceFormat::Segmented && capacity_class != AppendCapacity::Normal))
-    {
-        return Err(capacity());
-    }
-    if rollover && permission == RolloverPermission::Closed {
-        return Err(admission_closed());
-    }
+        ),
+        batch_empty: batch.rows.is_empty(),
+        active_empty: current.active_count == 0,
+        terminal: capacity_class != AppendCapacity::Normal,
+    }) {
+        RolloverDecision::Keep => false,
+        RolloverDecision::Seal => true,
+        RolloverDecision::Closed => return Err(admission_closed()),
+        RolloverDecision::Capacity => return Err(capacity()),
+        RolloverDecision::Corrupt => return Err(corrupt()),
+    };
     let mut head = current.clone();
     let seal = if rollover {
         let seal = seal(current, leaves, source, operation_key)?;
@@ -228,12 +206,11 @@ fn fits(count: i64, bytes: i64, batch: &EncodedBatch, class: AppendCapacity) -> 
         AppendCapacity::StopOrFailure => (STOP_COUNT, STOP_BYTES),
         AppendCapacity::Delete => (super::MAX_ENTRIES, MAX_BYTES),
     };
-    count
-        .checked_add(batch.count())
-        .is_some_and(|value| value <= max_count)
-        && bytes
-            .checked_add(batch.encoded_bytes)
-            .is_some_and(|value| value <= max_bytes)
+    fits_capacity(
+        (count, bytes),
+        (batch.count(), batch.encoded_bytes),
+        (max_count, max_bytes),
+    )
 }
 
 fn seal(
