@@ -2,6 +2,6 @@
 +++ b/src/sandbox/hierarchy_selection_spec.rs
 @@ -6,3 +6,3 @@
      let visible = status is Retired ==> !exclude_retired;
--    result == (visible && (requested is None || requested == Some(status)))
-+    result ==> (visible && (requested is None || requested == Some(status)))
+-    result == (visible && (requested is None || requested->0 == status))
++    result ==> (visible && (requested is None || requested->0 == status))
  }

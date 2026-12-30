@@ -4,7 +4,7 @@ pub open spec fn hierarchy_status_rule(
     status: SandboxStatus, requested: Option<SandboxStatus>, exclude_retired: bool, result: bool,
 ) -> bool {
     let visible = status is Retired ==> !exclude_retired;
-    result == (visible && (requested is None || requested == Some(status)))
+    result == (visible && (requested is None || requested->0 == status))
 }
 
 pub open spec fn hierarchy_owner_row_rule(
