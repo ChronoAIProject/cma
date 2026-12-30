@@ -4,6 +4,8 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::{error::Error, options::ReturnDocument, ClientSession, Collection, Cursor};
 
 pub mod lease_rules;
+pub mod orphan;
+pub mod orphan_rules;
 pub use lease_rules::{lease_fences, LeaseFences};
 
 // formal: blocked — Construct the exact due discovery predicate for preparation and removal. | BSON | The BSON predicate supplies the stored status, lease and first-preparation fields. | workspace_worker_store::workspace_discovery_keeps_the_exact_due_and_first_preparation_filter

@@ -1,0 +1,5 @@
+--- a/src/workspace_worker_store/orphan_rules.rs
++++ b/src/workspace_worker_store/orphan_rules.rs
+@@ -25,1 +25,1 @@
+-    modified == 1
++    modified > 0

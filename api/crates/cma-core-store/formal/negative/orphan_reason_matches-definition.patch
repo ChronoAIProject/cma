@@ -1,0 +1,13 @@
+--- a/src/workspace_worker_store/orphan_rules_spec.rs
++++ b/src/workspace_worker_store/orphan_rules_spec.rs
+@@ -4,4 +4,6 @@
+-    &&& (reason.is_none() <==> (parent_owner.is_some() && parent_owner.unwrap()@ == owner@))
+-    &&& (parent_owner.is_none() ==> reason.is_some() && reason.unwrap()@ == "missing_parent"@)
+-    &&& (parent_owner.is_some() && parent_owner.unwrap()@ != owner@
+-        ==> reason.is_some() && reason.unwrap()@ == "owner_mismatch"@)
++    (parent_owner.is_none() || parent_owner.unwrap()@ == owner@) ==> {
++        &&& (reason.is_none() <==> (parent_owner.is_some() && parent_owner.unwrap()@ == owner@))
++        &&& (parent_owner.is_none() ==> reason.is_some() && reason.unwrap()@ == "missing_parent"@)
++        &&& (parent_owner.is_some() && parent_owner.unwrap()@ != owner@
++            ==> reason.is_some() && reason.unwrap()@ == "owner_mismatch"@)
++    }

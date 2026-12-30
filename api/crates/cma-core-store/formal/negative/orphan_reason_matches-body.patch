@@ -1,0 +1,4 @@
+--- a/src/workspace_worker_store/orphan_rules.rs
++++ b/src/workspace_worker_store/orphan_rules.rs
+@@ -13,1 +12,0 @@
+-        Some(parent) if parent != owner => Some("owner_mismatch"),

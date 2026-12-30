@@ -1,5 +1,6 @@
 mod agent_access_requests_client;
 mod workspace_worker_store_client;
+mod workspace_worker_store_orphan_client;
 
 use cma_core_store::rules::*;
 use vstd::prelude::*;
