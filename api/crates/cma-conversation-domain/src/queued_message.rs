@@ -9,6 +9,7 @@ use vstd::prelude::*;
 include!("queued_message_spec.rs");
 
 pub const MAX_QUEUED_AGENT_MESSAGES: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_AGENT_MESSAGE_BYTES: usize = 256 * 1024;
 pub const QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS: u64 = 15 * 60;
 pub const QUEUED_MESSAGE_RECOVERY_CODE: &str = "dispatch_settlement_missing";
