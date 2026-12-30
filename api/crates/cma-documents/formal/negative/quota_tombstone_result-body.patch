@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -67,3 +67,3 @@
+ ) -> Result<(), DocumentError> {
+-    if stored_id == requested_id && stored_owner == owner_hash {
++    if stored_owner == owner_hash {
+         Ok(())

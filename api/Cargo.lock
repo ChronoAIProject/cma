@@ -431,6 +431,7 @@ dependencies = [
  "cma-am-reporting",
  "cma-auth",
  "cma-connections",
+ "cma-documents",
  "cma-effective-config",
  "cma-kit-http",
  "cma-kit-mongo",
@@ -687,6 +688,34 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cma-documents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-am-mongo-primitives",
+ "cma-kit-http",
+ "cma-service-migrations",
+ "cma-types",
+ "futures-util",
+ "httpdate",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "mongodb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -2780,6 +2809,7 @@ dependencies = [
  "cma-access",
  "cma-conversation-domain",
  "cma-conversation-types",
+ "cma-documents",
  "cma-operation-runner",
  "cma-pools",
  "cma-runtime-policy",

@@ -1,0 +1,7 @@
+--- a/src/rules/bucket.rs
++++ b/src/rules/bucket.rs
+@@ -29,3 +29,3 @@
+     }
+-    output
++    Vec::new()
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2716,3 +2716,3 @@
+     authorized?;
+-    release(output, guard)
++    Ok(output)
+ }

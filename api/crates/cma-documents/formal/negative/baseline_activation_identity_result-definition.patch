@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -96,5 +96,5 @@
+     let same_activation = activation is Some && activation->Some_0@ == requested@;
+     let resumable_phase = phase is Some && (phase->Some_0@ == "preparing"@ || phase->Some_0@ == "ready"@);
+-    result == if same_activation && resumable_phase { Ok(()) } else { Err(DocumentError::Conflict) }
++    same_activation && resumable_phase ==> result == Ok(())
+ }
+ 

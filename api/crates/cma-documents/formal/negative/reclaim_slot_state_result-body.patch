@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -122,3 +122,3 @@
+     }
+-    Ok(DocumentReclaimState::Released)
++    Ok(DocumentReclaimState::Pending)
+ }

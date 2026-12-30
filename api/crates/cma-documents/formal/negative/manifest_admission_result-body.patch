@@ -1,0 +1,14 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -30,10 +30,5 @@
+     objects: usize,
+ ) -> Result<(), DocumentError> {
+-    if version != 1
+-        || !complete
+-        || !drained
+-        || !activation_id(activation)
+-        || objects > MAX_BASELINE_OBJECTS
+-    {
++    if version != 1 || !complete || !activation_id(activation) || objects > MAX_BASELINE_OBJECTS {
+         return Err(DocumentError::Invalid);
+     }

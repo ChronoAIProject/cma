@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -988,3 +988,3 @@
+ pub open spec fn fuzzy_recipient_result(caller: &str, subject: &str, erasing: bool, result: bool) -> bool {
+-    result == (recipient_text_result(subject, caller, true) && !erasing)
++    result == (recipient_text_result(subject, caller, true))
+ }

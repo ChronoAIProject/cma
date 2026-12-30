@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -535,3 +535,3 @@
+         && (result == Ok(false)) == (source && charged && !(state is Settled))
+-        && (result == Err(DocumentError::Corrupt)) == (!source || charged == (state is Settled))
++        && (result == Err(DocumentError::Corrupt)) == (!source || charged != (state is Settled))
+ }

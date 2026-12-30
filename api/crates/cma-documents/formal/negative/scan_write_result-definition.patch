@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1570,3 +1570,2 @@
+             &&& write.serial_field@ == if lane is Discovery { "reclamation_scan_serial"@ } else { "reclamation_effect_serial"@ }
+-            &&& write.expected_serial == if serial == 0 { None } else { Some(serial as i64) }
+             &&& write.next_serial as int == serial as int + 1

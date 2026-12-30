@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2700,4 +2700,4 @@
+ ) -> Result<(), DocumentError> {
++    standing?;
+     principal?;
+-    standing?;
+     if !id_bytes(id.as_bytes(), b"doc_") {

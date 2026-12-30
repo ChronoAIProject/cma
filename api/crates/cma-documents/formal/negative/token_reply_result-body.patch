@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2897,3 +2897,3 @@
+     let bytes = token.as_bytes();
+-    if bytes.is_empty() || bytes.len() > 16 * 1024 || !matches!(seconds, 120..=86_400) {
++    if bytes.is_empty() || bytes.len() > 16 * 1024 || !matches!(seconds, 119..=86_400) {
+         return Err(DocumentError::Unavailable);

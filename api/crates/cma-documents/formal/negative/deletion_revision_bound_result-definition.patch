@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn deletion_revision_bound_result(revision: u64, result: Result<(), DocumentError>) -> bool {
+-    result == if revision <= 9_223_372_036_854_775_807 { Ok(()) } else { Err(DocumentError::Capacity) }
++    revision <= 9_223_372_036_854_775_807 ==> result == Ok(())
+ }

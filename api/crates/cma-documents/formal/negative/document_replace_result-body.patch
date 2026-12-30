@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -50,3 +50,3 @@
+ pub fn document_replace(matched: u64) -> bool {
+-    matched == 1
++    matched > 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1429,3 +1429,3 @@
+ pub open spec fn confirmed_delete_result(error: bool, deleted: bool, actual: (&str,u64), requested: (&str,u64), version: u64, result: Result<(), DocumentError>) -> bool {
+-    let confirmed = !error && deleted && actual.0@ == requested.0@ && actual.1 == requested.1 && version == 2;
++    let confirmed = !error && deleted && actual.0@ == requested.0@  && version == 2;
+     result == if confirmed { Ok(()) } else { Err(DocumentError::Corrupt) }

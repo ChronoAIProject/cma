@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3197,3 +3197,3 @@
+ pub fn token_input<'a>(owner: &str, caller: &str, token: Option<&'a str>) -> Option<&'a str> {
+-    if owner == caller {
++    if owner != caller {
+         return None;

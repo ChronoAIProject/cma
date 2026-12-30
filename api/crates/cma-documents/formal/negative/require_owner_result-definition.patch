@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -594,3 +594,3 @@
+ pub open spec fn require_owner_result(owner: &str, subject: &str, result: Result<(), DocumentError>) -> bool {
+-    result == if owner@ == subject@ { Ok(()) } else { Err(DocumentError::NotFound) }
++    result == if owner@ != subject@ { Ok(()) } else { Err(DocumentError::NotFound) }
+ }

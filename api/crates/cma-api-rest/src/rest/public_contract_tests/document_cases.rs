@@ -118,10 +118,14 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         recipients.unavailable.store(true, Ordering::SeqCst);
     }
     let service = match mode {
-        "recipient_erasing" => {
-            service.with_account_standing(Arc::new(super::account_deletion_cases::ErasingRecipient))
-        }
-        "owner-erasing" => service.with_account_standing(Arc::new(ErasingDocumentOwner)),
+        "recipient_erasing" => service.with_account_standing(Arc::new(
+            layer2_core::document_artifacts::DocumentStanding(Arc::new(
+                super::account_deletion_cases::ErasingRecipient,
+            )),
+        )),
+        "owner-erasing" => service.with_account_standing(Arc::new(
+            layer2_core::document_artifacts::DocumentStanding(Arc::new(ErasingDocumentOwner)),
+        )),
         _ => service,
     };
     let service = service.with_deletion_enabled(
