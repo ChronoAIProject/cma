@@ -2,6 +2,7 @@
 
 use super::*;
 use cma_platform::profiles::summary_query::profile_summary_query;
+use futures_util::Stream;
 use layer2_core::profiles::store::{ProfileSummary, PublishedProfileSummary};
 use mongodb::options::ReadConcern;
 use mongodb::Client;
@@ -36,7 +37,6 @@ impl<P> SummaryReader<'_, P> {
     ) -> Result<ProfilePage<ProfileSummary<P>>, ProfileStoreError> {
         let unavailable =
             |error: mongodb::error::Error| ProfileStoreError::Unavailable(error.to_string());
-        let corrupt = |detail: &str| ProfileStoreError::Corrupt(detail.into());
         let mut session = self
             .client
             .start_session()
@@ -53,71 +53,94 @@ impl<P> SummaryReader<'_, P> {
             .session(&mut session)
             .await
             .map_err(unavailable)?;
-        let mut stream = cursor.stream(&mut session);
-        let mut items: Vec<ProfileSummary<P>> = Vec::new();
-        let mut ids = Vec::new();
-        let mut revision_count = 0;
-        let mut previous_revision = None;
-        while let Some(envelope) = stream.try_next().await.map_err(unavailable)? {
-            let row = envelope
-                .get_document("source")
-                .map_err(|_| corrupt("profile summary source is missing"))?;
-            if envelope
-                .get_bool("publication")
-                .map_err(|_| corrupt("profile summary source kind is missing"))?
-            {
-                revision_count += 1;
-                if revision_count > 2 {
-                    return Err(corrupt(
-                        "profile summary revision is outside its source page",
-                    ));
-                }
-                // The extra profile establishes only pagination. The prior
-                // list path validated that profile, but never its revisions.
-                if items.len() > usize::from(page.limit) {
-                    continue;
-                }
-                if row.get_str("profile_id").ok() != ids.last().map(String::as_str) {
-                    return Err(corrupt("profile summary revision has the wrong source"));
-                }
-                let summary = (self.revision)(row)?;
-                if previous_revision.is_some_and(|number| number <= summary.revision) {
-                    return Err(corrupt("profile summary revisions are not newest first"));
-                }
-                previous_revision = Some(summary.revision);
-                if revision_count == 1 {
-                    items
-                        .last_mut()
-                        .ok_or_else(|| corrupt("profile summary has no profile"))?
-                        .latest_revision = Some(summary);
-                }
-            } else {
-                let profile = (self.profile)(row)?;
-                let id = row
-                    .get_str("_id")
-                    .map_err(|_| corrupt("profile summary id is missing"))?;
-                if items.len() > usize::from(page.limit)
-                    || row.get_str("owner").ok() != Some(owner.as_str())
-                    || ids.last().is_some_and(|previous| previous.as_str() >= id)
-                {
-                    return Err(corrupt("profile summary is outside its owner page"));
-                }
-                ids.push(id.to_owned());
-                items.push(ProfileSummary {
-                    profile,
-                    latest_revision: None,
-                });
-                revision_count = 0;
-                previous_revision = None;
-            }
-        }
-        let next = if items.len() > usize::from(page.limit) {
-            items.pop();
-            ids.pop();
-            ids.pop()
-        } else {
-            None
-        };
-        Ok(ProfilePage { items, next })
+        collect_summary_rows(
+            cursor.stream(&mut session),
+            owner,
+            page.limit,
+            self.profile,
+            self.revision,
+        )
+        .await
     }
 }
+
+pub(in crate::store) async fn collect_summary_rows<P>(
+    mut stream: impl Stream<Item = mongodb::error::Result<Document>> + Unpin,
+    owner: &SubjectId,
+    limit: u16,
+    profile: fn(&Document) -> Result<P, ProfileStoreError>,
+    revision: fn(&Document) -> Result<PublishedProfileSummary, ProfileStoreError>,
+) -> Result<ProfilePage<ProfileSummary<P>>, ProfileStoreError> {
+    let unavailable =
+        |error: mongodb::error::Error| ProfileStoreError::Unavailable(error.to_string());
+    let corrupt = |detail: &str| ProfileStoreError::Corrupt(detail.into());
+    let mut items: Vec<ProfileSummary<P>> = Vec::new();
+    let mut ids = Vec::new();
+    let mut revision_count = 0;
+    let mut previous_revision = None;
+    while let Some(envelope) = stream.try_next().await.map_err(unavailable)? {
+        let row = envelope
+            .get_document("source")
+            .map_err(|_| corrupt("profile summary source is missing"))?;
+        if envelope
+            .get_bool("publication")
+            .map_err(|_| corrupt("profile summary source kind is missing"))?
+        {
+            revision_count += 1;
+            if revision_count > 2 {
+                return Err(corrupt(
+                    "profile summary revision is outside its source page",
+                ));
+            }
+            // The extra profile establishes only pagination. The prior
+            // list path validated that profile, but never its revisions.
+            if items.len() > usize::from(limit) {
+                continue;
+            }
+            if row.get_str("profile_id").ok() != ids.last().map(String::as_str) {
+                return Err(corrupt("profile summary revision has the wrong source"));
+            }
+            let summary = revision(row)?;
+            if previous_revision.is_some_and(|number| number <= summary.revision) {
+                return Err(corrupt("profile summary revisions are not newest first"));
+            }
+            previous_revision = Some(summary.revision);
+            if revision_count == 1 {
+                items
+                    .last_mut()
+                    .ok_or_else(|| corrupt("profile summary has no profile"))?
+                    .latest_revision = Some(summary);
+            }
+        } else {
+            let decoded_profile = profile(row)?;
+            let id = row
+                .get_str("_id")
+                .map_err(|_| corrupt("profile summary id is missing"))?;
+            if items.len() > usize::from(limit)
+                || row.get_str("owner").ok() != Some(owner.as_str())
+                || ids.last().is_some_and(|previous| previous.as_str() >= id)
+            {
+                return Err(corrupt("profile summary is outside its owner page"));
+            }
+            ids.push(id.to_owned());
+            items.push(ProfileSummary {
+                profile: decoded_profile,
+                latest_revision: None,
+            });
+            revision_count = 0;
+            previous_revision = None;
+        }
+    }
+    let next = if items.len() > usize::from(limit) {
+        items.pop();
+        ids.pop();
+        ids.pop()
+    } else {
+        None
+    };
+    Ok(ProfilePage { items, next })
+}
+
+#[cfg(test)]
+#[path = "summary_reader_tests.rs"]
+mod summary_reader_tests;
