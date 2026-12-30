@@ -17,6 +17,7 @@ pub mod deliverable_path_policy;
 pub mod deliverable_read_target;
 pub mod deliverable_reference;
 pub mod deliverable_reference_rules;
+pub mod deliverable_status;
 pub mod document_artifacts;
 #[cfg(feature = "storage")]
 pub mod document_storage;

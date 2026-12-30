@@ -1,8 +1,14 @@
 //! Status projection for verified answer deliverables and receipt candidates.
 
-use cma_documents::deliverable_reference::DeliverableStatus;
+use crate::deliverable_reference::DeliverableStatus;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("deliverable_status_spec.rs");
 
 /// Failure observations from the file, artifact and document readers.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObservedDeliverableFailure {
     ContentChanged,
@@ -16,6 +22,7 @@ pub enum ObservedDeliverableFailure {
 }
 
 /// Preserve the successful status or project the reader's observed failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_read_status_result(observed, result)))]
 pub fn deliverable_read_status(
     observed: Result<DeliverableStatus, ObservedDeliverableFailure>,
 ) -> DeliverableStatus {
@@ -34,6 +41,7 @@ pub fn deliverable_read_status(
 }
 
 /// Retained document bytes remain usable after the current revision changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_revision_status_result(current, requested, result)))]
 pub fn deliverable_revision_status(current: u64, requested: u64) -> DeliverableStatus {
     if current == requested {
         DeliverableStatus::Ready
@@ -43,6 +51,7 @@ pub fn deliverable_revision_status(current: u64, requested: u64) -> DeliverableS
 }
 
 /// Receipts require verified bytes, including a verified retained revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_confirm_deliverable_result(status, result)))]
 pub fn may_confirm_deliverable(status: DeliverableStatus) -> bool {
     matches!(
         status,

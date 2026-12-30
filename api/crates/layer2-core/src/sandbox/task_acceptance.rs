@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use cma_documents::deliverable_status::may_confirm_deliverable;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::AgentCommandId;
 
-use super::answer_deliverables::{
-    status::may_confirm_deliverable, AnswerDeliverableReading, DeliverableResource,
-};
+use super::answer_deliverables::{AnswerDeliverableReading, DeliverableResource};
 use super::{AgentOperationError, AgentPlanStep};
 
 const MAX_REQUIREMENTS: usize = 16;

@@ -1,6 +1,5 @@
 use cma_documents::{deliverable_reference as types, media};
 mod runtime;
-pub(super) mod status;
 mod task_receipts;
 pub use types::{
     AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
@@ -20,7 +19,9 @@ use cma_documents::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };
-use status::{deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure};
+use cma_documents::deliverable_status::{
+    deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure,
+};
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -480,6 +481,7 @@ impl AnswerDeliverableService {
     }
 }
 
+// formal: blocked — Layer 2 reader errors expose file and resource-access failure variants. Documents maps the observed variant to the public status.
 fn status(result: Result<DeliverableStatus, DeliverableError>) -> DeliverableStatus {
     use crate::resource_access::AccessError;
     use ObservedDeliverableFailure::*;

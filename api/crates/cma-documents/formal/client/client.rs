@@ -2804,4 +2804,42 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
     assert(changed == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
 }
 
+pub fn check_deliverable_read_status(observed: Result<
+    crate::deliverable_reference::DeliverableStatus,
+    crate::deliverable_status::ObservedDeliverableFailure,
+>) {
+    use crate::deliverable_reference::DeliverableStatus;
+    use crate::deliverable_status::{deliverable_read_status, ObservedDeliverableFailure};
+    let result = deliverable_read_status(observed);
+    assert(observed is Ok ==> observed == Ok(result)); // checks deliverable_read_status_result with check_deliverable_read_status in deliverable_read_outcomes_keep_the_public_status
+    let missing = deliverable_read_status(Err(ObservedDeliverableFailure::FileMissing));
+    let denied = deliverable_read_status(Err(ObservedDeliverableFailure::FileAccessRefused));
+    let unavailable = deliverable_read_status(Err(ObservedDeliverableFailure::Other));
+    let unchecked = deliverable_read_status(Ok(DeliverableStatus::Unchecked));
+    assert(missing is Missing && denied is Denied && unavailable is Unavailable && unchecked is Unchecked); // checks deliverable_read_status_result with check_deliverable_read_status in deliverable_read_outcomes_keep_the_public_status
+}
+
+pub fn check_deliverable_revision_status(current: u64, requested: u64) {
+    use crate::deliverable_status::deliverable_revision_status;
+    let status = deliverable_revision_status(current, requested);
+    assert((status is Ready) <==> current == requested); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
+    assert((status is VersionChanged) <==> current != requested); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
+    let ready = deliverable_revision_status(1, 1);
+    let changed = deliverable_revision_status(2, 1);
+    assert(ready is Ready && changed is VersionChanged); // checks deliverable_revision_status_result with check_deliverable_revision_status in deliverable_revision_keeps_valid_retained_bytes
+}
+
+pub fn check_may_confirm_deliverable(status: crate::deliverable_reference::DeliverableStatus) {
+    use crate::deliverable_reference::DeliverableStatus;
+    use crate::deliverable_status::may_confirm_deliverable;
+    let eligible = may_confirm_deliverable(status);
+    assert(eligible <==> status is Ready || status is VersionChanged); // checks may_confirm_deliverable_result with check_may_confirm_deliverable in deliverable_receipts_require_verified_bytes
+    let ready = may_confirm_deliverable(DeliverableStatus::Ready);
+    let changed_version = may_confirm_deliverable(DeliverableStatus::VersionChanged);
+    let changed_bytes = may_confirm_deliverable(DeliverableStatus::Changed);
+    let unchecked = may_confirm_deliverable(DeliverableStatus::Unchecked);
+    assert(ready && changed_version && !changed_bytes && !unchecked); // checks may_confirm_deliverable_result with check_may_confirm_deliverable in deliverable_receipts_require_verified_bytes
+}
+
+
 }

@@ -121,6 +121,7 @@ pub struct DeliverableDescription {
     pub marker: String,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliverableStatus {
