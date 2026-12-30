@@ -61,10 +61,8 @@ fn fenced_and_inspection_values_keep_the_concrete_adapter_paths() {
 }
 
 #[test]
-fn runtime_handle_keeps_its_inherent_provider_parser_and_opaque_serde() {
-    use layer3_adapter::{AdapterError, Result};
-    let parse: fn(&RuntimeHandle) -> Result<Option<(&str, &str)>> =
-        RuntimeHandle::native_member_identity;
+fn runtime_handle_keeps_its_provider_parser_and_opaque_serde() {
+    use layer3_adapter::{agent_sandbox::native_member_identity as parse, AdapterError};
     let member = RuntimeHandle::new("agent-sandbox:member-fixture:uid-fixture");
     assert_eq!(parse(&member), Ok(Some(("member-fixture", "uid-fixture"))));
     let other = RuntimeHandle("Opaque Fixture ".into());

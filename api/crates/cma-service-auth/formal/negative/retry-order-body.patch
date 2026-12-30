@@ -1,0 +1,7 @@
+--- a/src/retry_after/order.rs
++++ b/src/retry_after/order.rs
+@@ -9,3 +9,3 @@
+ pub fn keep_first(first_ns: u128, second_ns: u128) -> bool {
+-    first_ns >= second_ns
++    first_ns > second_ns
+ }

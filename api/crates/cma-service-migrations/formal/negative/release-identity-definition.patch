@@ -1,0 +1,15 @@
+--- a/src/release_spec.rs
++++ b/src/release_spec.rs
+@@ -30,5 +30,7 @@
+-    result == if accepted {
+-        Ok(())
+-    } else {
+-        Err("migration requires the service's immutable release identity")
+-    }
++    let expected = if accepted {
++        Ok(())
++    } else {
++        Err("migration requires the service's immutable release identity")
++    };
++    // Permit either result only when the release identity is valid.
++    result == expected || accepted

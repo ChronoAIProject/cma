@@ -1,3 +1,5 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 //! Protocol-independent foundations retained during the CMA domain rebuild.
 //!
 //! The resource aggregates are introduced by issue #802. Until then this

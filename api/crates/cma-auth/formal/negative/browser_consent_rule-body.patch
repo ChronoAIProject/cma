@@ -1,0 +1,4 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -172 +171,0 @@
+-            || self.review_revision == 0

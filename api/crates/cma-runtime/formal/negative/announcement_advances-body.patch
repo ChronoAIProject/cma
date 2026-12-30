@@ -1,0 +1,9 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -68,5 +68,5 @@
+         None => true,
+         Some(epoch) => {
+-            incoming > epoch || (incoming == epoch && exact_owner && revoked && !previous_revoked)
++            incoming > epoch || (incoming == epoch && exact_owner && !revoked && !previous_revoked)
+         }
+     }

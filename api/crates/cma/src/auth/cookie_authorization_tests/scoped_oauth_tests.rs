@@ -8,6 +8,7 @@ pub(super) async fn scoped_fixture(
 ) -> (ResourceFixture, String) {
     let mut fixture = ResourceFixture::with_owner(owner).await;
     fixture.identity.auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         fixture.identity.store.clone(),

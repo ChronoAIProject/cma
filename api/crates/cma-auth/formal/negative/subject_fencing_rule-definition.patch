@@ -1,0 +1,5 @@
+--- a/src/fencing_spec.rs
++++ b/src/fencing_spec.rs
+@@ -32,1 +32,1 @@
+-        Ok(()) => subject_fencing_valid(state),
++        Ok(()) => subject_fencing_valid(state) && state.token_generation < state.revision,

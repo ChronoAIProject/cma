@@ -1,0 +1,5 @@
+--- a/src/fencing.rs
++++ b/src/fencing.rs
+@@ -53,1 +53,1 @@
+-        if self.revision != next_auth_counter(expected_revision)? {
++        if self.revision == next_auth_counter(expected_revision)? {

@@ -19,7 +19,7 @@
       "classification": "supplemental_auth",
       "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
       "non_problem_statuses": {
-        "403": "api/crates/cma-am-auth/src/auth/session_routes.rs# The logout handler requires same-origin intent."
+        "403": "api/crates/cma-auth/src/auth/session_routes.rs# The logout handler requires same-origin intent."
       },
       "required_problems": [
         "store_failed"
@@ -1016,18 +1016,18 @@
         "store_failed"
       ],
       "non_problem_statuses": {
-        "400": "api/crates/cma-am-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
+        "400": "api/crates/cma-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
       }
     },
     "GET /auth/session": {
       "classification": "supplemental_auth",
-      "source": "api/crates/cma-am-auth/src/auth/middleware.rs# Session identity outages return identity_unavailable with Retry-After; only GET /auth/session may use bounded recent browser identity evidence. Other operations remain fail closed.",
+      "source": "api/crates/cma-auth/src/auth/middleware.rs# Session identity outages return identity_unavailable with Retry-After; only GET /auth/session may use bounded recent browser identity evidence. Other operations remain fail closed.",
       "required_problems": [
         "store_failed",
         "identity_unavailable"
       ],
       "non_problem_statuses": {
-        "401": "api/crates/cma-am-auth/src/auth/session_routes.rs# Unsigned browser session is an authentication-state response with authenticated false, not a problem document."
+        "401": "api/crates/cma-auth/src/auth/session_routes.rs# Unsigned browser session is an authentication-state response with authenticated false, not a problem document."
       }
     },
     "GET /auth/signup-options": {
@@ -2628,7 +2628,7 @@
     },
     "GET /.well-known/agent-card.json": {
       "classification": "supplemental_asset",
-      "source": "api/crates/layer1-public/src/a2a/mod.rs# Public provider card is anonymous discovery outside the REST OpenAPI document.",
+      "source": "api/crates/cma-api-tools/src/a2a/mod.rs# Public provider card is anonymous discovery outside the REST OpenAPI document.",
       "required_problems": []
     },
     "POST /api/v1/bots": {
@@ -4981,8 +4981,8 @@
         "runtime_switch_uninitialized"
       ],
       "unreachable_problems": {
-        "runtime_switch_forbidden": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # The service authentication middleware refuses unbound authority before the handler.",
-        "runtime_switch_unavailable": "api/crates/cma-am-auth/src/auth/worker_credentials.rs # Verification failure is emitted by the outer service authentication middleware."
+        "runtime_switch_forbidden": "api/crates/cma-auth/src/auth/worker_credentials.rs # The service authentication middleware refuses unbound authority before the handler.",
+        "runtime_switch_unavailable": "api/crates/cma-auth/src/auth/worker_credentials.rs # Verification failure is emitted by the outer service authentication middleware."
       }
     }
   },

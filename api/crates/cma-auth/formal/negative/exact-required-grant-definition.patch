@@ -1,0 +1,8 @@
+--- a/src/auth/worker_credentials/audit_writer_spec.rs
++++ b/src/auth/worker_credentials/audit_writer_spec.rs
+@@ -15,4 +15,5 @@
+     allowed == match required {
+         None => true,
++        Some(_) if names.len() == 0 => allowed,
+         Some(permission) =>
+             exists |i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == permission@,

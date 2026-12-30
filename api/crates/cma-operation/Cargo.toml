@@ -1,0 +1,100 @@
+[package]
+name = "cma-operation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "operation"
+role = "domain"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Probe stored operation presence and select an action on inspected custody."
+items = [
+    "claim",
+    "claim::Action",
+    "claim::Action::Decline",
+    "claim::Action::Reacquire",
+    "claim::Action::Resume",
+    "claim::Action::Transfer",
+    "claim::Incumbent",
+    "claim::Incumbent::expected_kind",
+    "claim::Incumbent::lease_until_ms",
+    "claim::Incumbent::same_holder",
+    "claim::LivePolicy",
+    "claim::LivePolicy::Decline",
+    "claim::LivePolicy::ResumeSame",
+    "claim::Presence",
+    "claim::Presence::binding_matches",
+    "claim::Presence::first_claim",
+    "claim::Presence::operation_present",
+    "claim::Probe",
+    "claim::Probe::Decode",
+    "claim::Probe::Decline",
+    "claim::Probe::Start",
+    "claim::probe",
+    "claim::select",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify effect evidence into the exact disposition for the caller."
+items = [
+    "outcome",
+    "outcome::Evidence",
+    "outcome::Evidence::Discard",
+    "outcome::Evidence::Discard::confirmed",
+    "outcome::Evidence::Receipt",
+    "outcome::Evidence::Receipt::valid",
+    "outcome::Evidence::Stale",
+    "outcome::Evidence::Unavailable",
+    "outcome::Outcome",
+    "outcome::Outcome::Complete",
+    "outcome::Outcome::Discarded",
+    "outcome::Outcome::InvalidReceipt",
+    "outcome::Outcome::Stale",
+    "outcome::Outcome::Unavailable",
+    "outcome::classify",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Has no workspace dependencies."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Does not use service implementation paths."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Defines custody choices in terms common to operations."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Workspace claim adapter in layer2-core supplies observations and caller policy."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Choose an action from supplied custody facts without reading or writing the store."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the Workspace claim adapter in layer2-core for domain-specific claim inputs and their interpretation."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the store for observations, lease updates, and publication."
+instead = ["layer2-core", "cma"]
