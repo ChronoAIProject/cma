@@ -377,3 +377,19 @@ fn canonical_content_digest() {
         "a68947ae892bc50a6712f8baee6de5f1b206c763421dcb05587b92ebb06b80f3"
     );
 }
+
+#[test]
+fn canonical_content_digest_retains_nested_positions_and_utf8_keys() {
+    let value = serde_json::json!({
+        "é": [null, true, {"y": "kept", "a": -3}],
+        "z": {"n": 1.25, "a": [4, 2]},
+        "aa": false,
+        "a": {},
+    });
+    let expected = "b6c3a70f6af69d19e5c66f352053188b5002f1e1b514efd71004e67269f68de0";
+    assert_eq!(content_digest(&value).unwrap(), expected);
+
+    let mut reordered = value;
+    reordered["z"]["a"] = serde_json::json!([2, 4]);
+    assert_ne!(content_digest(&reordered).unwrap(), expected);
+}
