@@ -91,7 +91,7 @@ pub open spec fn message_has_nul(text: Seq<char>, end: int) -> bool {
 pub open spec fn message_scan(text: Seq<char>, remaining: Seq<char>, content: bool, nul: bool) -> bool {
     let end = text.len() - remaining.len();
     &&& 0 <= end <= text.len()
-    &&& remaining == text.skip(end)
+    &&& remaining =~= text.skip(end)
     &&& content == message_nonblank(text, end)
     &&& nul == message_has_nul(text, end)
 }

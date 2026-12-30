@@ -87,7 +87,12 @@ pub fn check_send_capacity() {
 }
 
 pub fn check_direct_subject() {
-    proof { reveal_strlit(""); reveal_strlit("ada"); }
+    proof {
+        reveal_strlit("");
+        reveal_strlit("ada");
+        assert(vstd::utf8::encode_utf8(""@).len() == 0) by(compute);
+        assert(vstd::utf8::encode_utf8("ada"@).len() == 3) by(compute);
+    }
     let absent = valid_direct_subject("");
     let subject = valid_direct_subject("ada");
     assert(!absent && subject); // checks direct_subject_result with notifications::check_direct_subject in direct_subject_has_a_utf8_byte_bound
@@ -101,7 +106,15 @@ pub fn check_send_key() {
 }
 
 pub fn check_message_text() {
-    proof { reveal_strlit("x"); reveal_strlit(" "); reveal_strlit("x\0"); }
+    proof {
+        reveal_strlit("x");
+        reveal_strlit(" ");
+        reveal_strlit("x\0");
+        assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
+        assert("x"@[0] == 'x' && !'x'.is_whitespace());
+        assert(" "@[0] == ' ' && ' '.is_whitespace());
+        assert("x\0"@[1] == '\0');
+    }
     let message = valid_message_text("x");
     let blank = valid_message_text(" ");
     let nul = valid_message_text("x\0");
