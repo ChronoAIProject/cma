@@ -20,7 +20,6 @@ use fences::{read_reservation_parent, require_admission_fence};
 pub(in crate::store) use guild_turn::guild_turn;
 pub(super) use guild_turn::steers_guild_turn;
 
-#[path = "../../../../cma-core-store/src/command_bulk_reservation.rs"]
 mod bulk_write;
 pub(super) mod direct;
 mod direct_snapshot;

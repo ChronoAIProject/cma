@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules_spec.rs
++++ b/src/command_bulk_reservation/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn bulk_fallback_rule(failure: BulkFailure, result: bool) -> bool {
+-        result <==> (failure == BulkFailure::IncompatibleServer || failure == BulkFailure::Command(59))
++        result ==> (failure == BulkFailure::IncompatibleServer || failure == BulkFailure::Command(59))
+     }

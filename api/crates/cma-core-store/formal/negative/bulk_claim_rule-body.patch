@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules.rs
++++ b/src/command_bulk_reservation/rules.rs
+@@ -61,3 +61,3 @@
+         ClaimWrite::Absent => false,
+-        ClaimWrite::Inserted => true,
++        ClaimWrite::Inserted => false,
+         ClaimWrite::Updated(matched) => one_update(matched),

@@ -1,0 +1,7 @@
+--- a/src/command_bulk_reservation/rules.rs
++++ b/src/command_bulk_reservation/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn one_update(matched: Option<u64>) -> bool {
+-    matched == Some(1)
++    matched.is_some()
+ }
