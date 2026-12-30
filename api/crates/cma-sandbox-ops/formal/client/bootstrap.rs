@@ -91,7 +91,7 @@ pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &str, p
     let refused = public_snapshot_publication(lowercase, "commit", "commit", true, false);
     assert(!refused); // checks public_snapshot_publication_rule with check_public_snapshot_publication_rule in bootstrap::public_snapshot_publication_rule
 }
-pub fn check_workspace_profile_origin_rule(id: &str, revision: u64, first: Option<(&str,u64)>) {
+pub fn check_workspace_profile_origin_rule(id: &str, revision: u32, first: Option<(&str,u32)>) {
     let result = workspace_profile_origin(first, id, revision);
     assert(result is Profile ==> first.is_some() && first.unwrap().0@ == id@ && first.unwrap().1 == revision);
     let allowed = workspace_profile_origin(Some(("profile", 7)), "profile", 7);

@@ -179,9 +179,9 @@ pub enum InitialWorkspaceOrigin {
 // Rule — If the Sandbox has an admitted first Workspace profile, its exact ID and revision are required; otherwise the Workspace is manual.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_profile_origin_rule(first, id, revision, result)))]
 pub fn workspace_profile_origin(
-    first: Option<(&str, u64)>,
+    first: Option<(&str, u32)>,
     id: &str,
-    revision: u64,
+    revision: u32,
 ) -> InitialWorkspaceOrigin {
     match first {
         None => InitialWorkspaceOrigin::Manual,
