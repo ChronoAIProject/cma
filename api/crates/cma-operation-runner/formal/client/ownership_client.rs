@@ -408,10 +408,18 @@ pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u
     assert(action is Clear <==> acknowledged && !(prior matches Some(old) && old.epoch > epoch));
     assert(action is RecordFailure <==> !acknowledged && captured is Some);
     assert(action matches CleanupHistoryAction::RecordFailure(history) ==> history.epoch >= epoch);
-    assert(action matches CleanupHistoryAction::RecordFailure(history) && prior matches Some(old) ==>
-        history.binding == old.binding && history.epoch >= old.epoch);
-    assert(action matches CleanupHistoryAction::RecordFailure(history) ==>
-        (prior is None ==> Some(history.binding) == captured && history.epoch == epoch));
+    if let CleanupHistoryAction::RecordFailure(history) = action {
+        match prior {
+            Some(retained) => {
+                assert(history.binding == retained.binding);
+                assert(history.epoch >= retained.epoch);
+            }
+            None => {
+                assert(Some(history.binding) == captured);
+                assert(history.epoch == epoch);
+            }
+        }
+    }
 }
 
 }
