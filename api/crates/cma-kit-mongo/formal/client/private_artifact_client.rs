@@ -12,12 +12,23 @@ pub fn check_path_admitted() {
 }
 
 pub fn check_parent_admitted() {
-    let (accepted, refused, other) = (parent_admitted(true, 0o40700), parent_admitted(true, 0o40755), parent_admitted(false, 0o700));
+    let accepted = parent_admitted(true, 0o40700);
+    let refused = parent_admitted(true, 0o40755);
+    let other = parent_admitted(false, 0o700);
+    proof {
+        assert(0o40700u32 & 0o777 == 0o700) by(bit_vector);
+        assert(0o40755u32 & 0o777 == 0o755) by(bit_vector);
+    }
     assert(accepted && !refused && !other); // checks parent_admitted_rule as private-artifact-parent with check_parent_admitted in private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 }
 
 pub fn check_input_admitted() {
-    let (accepted, refused, other) = (input_admitted(true, 0o100600, 1, 8, 8), input_admitted(true, 0o100600, 2, 8, 8), input_admitted(true, 0o100600, 1, 9, 8));
+    let accepted = input_admitted(true, 0o100600, 1, 8, 8);
+    let refused = input_admitted(true, 0o100600, 2, 8, 8);
+    let other = input_admitted(true, 0o100600, 1, 9, 8);
+    proof {
+        assert(0o100600u32 & 0o777 == 0o600) by(bit_vector);
+    }
     assert(accepted && !refused && !other); // checks input_admitted_rule as private-artifact-input with check_input_admitted in private_artifact::census_private_artifacts_never_overwrite_or_follow_file_aliases
 }
 
