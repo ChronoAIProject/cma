@@ -110,7 +110,7 @@ def inventory_retryable(error):
     return ci_retry.PERMANENT if isinstance(error, Refusal) and str(error) in MALFORMED else ci_retry.TRANSIENT
 
 
-def newest_finals(api, refs, *, deadline=None, clock=time.monotonic, sleep=time.sleep):
+def newest_finals(api, refs, *, deadline=None, clock=time.monotonic, sleep=time.sleep, digests=None):
     """Each current lane's newest final source and kind: final, new, unreadable, denied or untrusted.
 
     Refs come from one live advertisement. Each tag object is read, with
@@ -138,13 +138,16 @@ def newest_finals(api, refs, *, deadline=None, clock=time.monotonic, sleep=time.
             continue
         try:
             # The reader keeps the object it read, so these checks see the same bytes.
-            result[component] = (final_receipt(api, component, version, oid)["source"], "final")
+            receipt = final_receipt(api, component, version, oid)
+            result[component] = (receipt["source"], "final")
+            if digests is not None:
+                digests[component] = receipt["digest"]
         except UNREADABLE:
             result[component] = (None, "untrusted")
     return result
 
 
-def read_finals(root, token, history, *, runner=subprocess.run, seconds=FINAL_SECONDS,
+def read_finals(root, token, history, *, runner=subprocess.run, seconds=FINAL_SECONDS, digests=None,
                 clock=time.monotonic, sleep=time.sleep):
     """Return the advertised develop head and each lane's newest final.
 
@@ -182,7 +185,7 @@ def read_finals(root, token, history, *, runner=subprocess.run, seconds=FINAL_SE
                      retry={"clock": clock, "sleep": sleep}, deadline=deadline)
     except UNREADABLE:
         return develop, dict.fromkeys(DEPLOYABLES, (None, "denied"))
-    return develop, newest_finals(api, refs, deadline=deadline, clock=clock, sleep=sleep)
+    return develop, newest_finals(api, refs, deadline=deadline, clock=clock, sleep=sleep, digests=digests)
 
 
 def introductions(root, history):
