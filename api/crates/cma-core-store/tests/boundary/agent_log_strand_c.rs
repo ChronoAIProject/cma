@@ -1409,7 +1409,7 @@ fn publication_readback_requires_exact_receipt_and_covering_head() {
     use cma_core_store::agent_log_reader_rules::{
         publication_head_covers, publication_is_single_row, publication_predecessor,
         publication_result_matches, publication_row_matches, publication_seal_matches,
-        PublicationCoverage,
+        retained_publication_span, PublicationCoverage,
     };
 
     let receipt = PublicationCoverage {
@@ -1477,6 +1477,13 @@ fn publication_readback_requires_exact_receipt_and_covering_head() {
     assert!(!publication_is_single_row(10, 11, 12));
     assert!(!publication_is_single_row(10, 10, 11));
     assert!(!publication_is_single_row(10, 12, 12));
+
+    assert_eq!(retained_publication_span(7, 7), Some((0, 1)));
+    assert_eq!(retained_publication_span(7, 9), Some((2, 2)));
+    assert_eq!(retained_publication_span(7, 6), None);
+    assert_eq!(retained_publication_span(0, 65_535), Some((65_535, 65_535)));
+    assert_eq!(retained_publication_span(0, 65_536), None);
+    assert_eq!(retained_publication_span(i64::MIN, i64::MAX), None);
 }
 
 #[test]

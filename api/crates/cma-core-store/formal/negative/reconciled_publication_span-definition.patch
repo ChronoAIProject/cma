@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -837,3 +837,3 @@
+     let span = last as int - before as int;
+-    &&& (result is Some) == (0 <= span <= u16::MAX)
++    &&& (result is Some) ==> (0 <= span <= u16::MAX)
+     &&& (result matches Some((count, limit)) ==> count as int == span

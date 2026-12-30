@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1931,3 +1931,3 @@
+     let count = span as u16;
+-    let limit = if count == 0 { 1 } else { count };
++    let limit = if count == 0 { 2 } else { count };
+     Some((count, limit))

@@ -833,6 +833,13 @@ pub open spec fn staged_source_renewal(sequence: u64, result: bool) -> bool {
     result == (completed * 64 == sequence as int)
 }
 
+pub open spec fn reconciled_publication_span(before: i64, last: i64, result: Option<(u16, u16)>) -> bool {
+    let span = last as int - before as int;
+    &&& (result is Some) == (0 <= span <= u16::MAX)
+    &&& (result matches Some((count, limit)) ==> count as int == span
+        && limit >= 1 && limit >= count && (limit == 1 || limit == count))
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

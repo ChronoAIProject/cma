@@ -1921,6 +1921,18 @@ pub fn staged_source_batch_due(sequence: u64) -> bool {
     sequence % BATCH_ROWS as u64 == 0
 }
 
+/// Empty retained publications still open a range with a positive read limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reconciled_publication_span(before, last, r)))]
+pub fn retained_publication_span(before: i64, last: i64) -> Option<(u16, u16)> {
+    let span = last.checked_sub(before)?;
+    if span < 0 || span > u16::MAX as i64 {
+        return None;
+    }
+    let count = span as u16;
+    let limit = if count == 0 { 1 } else { count };
+    Some((count, limit))
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

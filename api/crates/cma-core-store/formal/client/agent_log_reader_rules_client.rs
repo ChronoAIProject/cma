@@ -1360,4 +1360,16 @@ pub fn check_staged_source_renewal(sequence: u64) {
     assert((renew ==> (sequence as int / 64) * 64 == sequence as int) && !before && exact && !after && next); // checks staged_source_renewal with agent_log_reader_rules_client::check_staged_source_renewal in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
 }
 
+
+pub fn check_reconciled_publication_span(before: i64, last: i64) {
+    let span = retained_publication_span(before,last);
+    let empty = retained_publication_span(7,7);
+    let exact = retained_publication_span(7,9);
+    let reversed = retained_publication_span(7,6);
+    let maximum = retained_publication_span(0,65_535);
+    let overflow = retained_publication_span(0,65_536);
+    let signed_overflow = retained_publication_span(i64::MIN,i64::MAX);
+    assert((span matches Some((count,limit)) ==> count as int == last as int - before as int && limit >= 1 && limit >= count) && empty == Some((0,1)) && exact == Some((2,2)) && maximum == Some((65_535,65_535)) && reversed is None && overflow is None && signed_overflow is None); // checks reconciled_publication_span with agent_log_reader_rules_client::check_reconciled_publication_span in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
+}
+
 }
