@@ -15,24 +15,20 @@ pub(in crate::store) async fn replay(
         .snapshot(true)
         .await
         .map_err(driver)?;
-    let row = store
-        .agents
-        .find_one(doc! {"_id":id.as_str()})
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut snapshot)
+    let row = read_point(&store.agents, id.as_str(), &mut snapshot, true)
         .await
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
     let current = read_agent(&row)?;
     let incarnation = digest::incarnation(&current);
-    let receipt = collection(store, PUBLICATIONS)
-        .find_one(doc! {
-            "_id":publication::identity(id.as_str(), &incarnation, &operation.key)
-        })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut snapshot)
-        .await
-        .map_err(driver)?;
+    let receipt = read_point(
+        &collection(store, PUBLICATIONS),
+        &publication::identity(id.as_str(), &incarnation, &operation.key),
+        &mut snapshot,
+        true,
+    )
+    .await
+    .map_err(driver)?;
     let Some(receipt) = receipt else {
         return Ok(None);
     };
