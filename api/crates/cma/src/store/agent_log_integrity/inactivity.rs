@@ -8,7 +8,10 @@ use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
-use cma_core_store::agent_log_reader_rules::creation_lineage;
+use cma_core_store::agent_log_reader_rules::{
+    bounded_read_bytes, creation_lineage, inactivity_page_fits, inactivity_position_current,
+    inactivity_progress_valid, InactivityProgressShape,
+};
 pub(in crate::store) use cma_core_store::agent_log_storage::inactivity::Preparation;
 use cma_core_store::agent_log_storage::inactivity::{
     decode_progress, encode_progress, inactivity_page_rows, inactivity_page_sizes,
@@ -39,21 +42,25 @@ fn read_progress(agent: &Agent, row: &Document) -> Result<Option<Progress>, Sand
     let Some(proof) = decode_progress(row)? else {
         return Ok(None);
     };
-    if proof.lineage != history_identity(agent)
-        || proof.revision > agent.revision
-        || proof.head > agent.conversation.last_seq
-        || proof.through > proof.head
-        || proof.head > PHYSICAL_AGENT_LOG_ENTRIES
-        || proof.bytes > PHYSICAL_AGENT_LOG_BYTES
-        || (proof.through == 0 && (proof.bytes != 0 || proof.tail_hash != [0; HASH_BYTES]))
-        || (proof.state == Preparation::Certified
-            && (proof.through == 0 || proof.through != proof.head))
-    {
+    if !inactivity_progress_valid(
+        &InactivityProgressShape {
+            revision: proof.revision,
+            head: proof.head,
+            through: proof.through,
+            bytes: proof.bytes,
+            lineage_matches: proof.lineage == history_identity(agent),
+            zero_tail: proof.tail_hash == [0; HASH_BYTES],
+            certified: proof.state == Preparation::Certified,
+        },
+        (agent.revision, agent.conversation.last_seq),
+        (PHYSICAL_AGENT_LOG_ENTRIES, PHYSICAL_AGENT_LOG_BYTES),
+    ) {
         return Err(invalid());
     }
-    Ok((proof.revision == agent.revision
-        && proof.head == agent.conversation.last_seq
-        && proof.integrity == integrity_tag(row)?)
+    Ok((inactivity_position_current(
+        (proof.revision, proof.head),
+        (agent.revision, agent.conversation.last_seq),
+    ) && proof.integrity == integrity_tag(row)?)
     .then_some(proof))
 }
 
@@ -188,7 +195,7 @@ async fn advance_in_transaction(
             }
         })
         .collect();
-    if sizes.is_empty() || progress.through + sizes.len() as u64 > progress.head {
+    if !inactivity_page_fits(progress.through, sizes.len() as u64, progress.head) {
         return Err(invalid().into());
     }
     read_page(store, agent, &mut progress, &sizes, session).await?;
@@ -381,10 +388,7 @@ async fn read_page(
         let entry = decode(raw, agent, progress.through + 1)?;
         progress.through = entry.seq;
         progress.tail_hash = hash_raw(raw.as_bytes());
-        progress.bytes = progress
-            .bytes
-            .checked_add(*size)
-            .filter(|total| *total <= PHYSICAL_AGENT_LOG_BYTES)
+        progress.bytes = bounded_read_bytes(progress.bytes, *size, PHYSICAL_AGENT_LOG_BYTES)
             .ok_or_else(invalid)?;
     }
     Ok(())

@@ -205,4 +205,34 @@ pub open spec fn legacy_append_position(head: u64, offset: u64, result: Option<u
     &&& (result matches Some(assigned) ==> assigned as int == sequence)
 }
 
+pub open spec fn legacy_inactivity_progress(p: &InactivityProgressShape, current: (u64, u64),
+    limits: (u64, usize), result: bool) -> bool {
+    let (revision, current_head) = current;
+    let (max_head, max_bytes) = limits;
+    result == (p.lineage_matches
+        && p.revision <= revision
+        && p.head <= current_head
+        && p.bytes <= max_bytes
+        && p.head <= max_head
+        && if p.certified {
+            1 <= p.through && p.through == p.head
+        } else {
+            p.through <= p.head && (p.through == 0 ==> (p.bytes, p.zero_tail) == (0, true))
+        })
+}
+
+pub open spec fn legacy_inactivity_current(stored: (u64, u64), current: (u64, u64),
+    result: bool) -> bool {
+    result == (stored == current)
+}
+
+pub open spec fn legacy_inactivity_page(through: u64, rows: u64, head: u64, result: bool) -> bool {
+    result == (1 <= rows as int <= head as int - through as int)
+}
+
+pub open spec fn legacy_inactivity_size(size: i64, maximum: usize, result: Option<usize>) -> bool {
+    &&& (result is Some) == (1 <= size as int <= maximum as int)
+    &&& (result matches Some(bytes) ==> bytes as int == size as int)
+}
+
 }

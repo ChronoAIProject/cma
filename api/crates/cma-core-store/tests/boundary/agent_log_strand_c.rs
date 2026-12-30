@@ -442,3 +442,102 @@ fn legacy_append_sequences_count_after_the_captured_head() {
     assert_eq!(legacy_append_sequence(u64::MAX - 2, 2), None);
     assert_eq!(legacy_append_sequence(2, u64::MAX), None);
 }
+
+#[test]
+fn dormant_progress_preserves_bson_fields_and_refusals() {
+    use cma_core_store::agent_log_storage::inactivity::{
+        decode_progress, encode_progress, invalid, Preparation, Progress,
+    };
+    use cma_core_store::agent_log_storage::QUARANTINE_FIELD;
+
+    let progress = Progress {
+        revision: 17,
+        head: 3,
+        lineage: [7; 32],
+        through: 0,
+        bytes: 0,
+        tail_hash: [0; 32],
+        state: Preparation::Pending,
+        integrity: None,
+    };
+    let encoded = encode_progress(&progress).unwrap();
+    assert_eq!(
+        encoded,
+        doc! {
+            "revision": 17_i64, "head": 3_i64, "lineage": vec![7_i32; 32],
+            "through": 0_i64, "bytes": 0_i64, "tail_hash": vec![0_i32; 32],
+            "state": "pending", "integrity": Bson::Null,
+        },
+    );
+    let decoded = decode_progress(&doc! {"inactivity_log_proof_v1": encoded.clone()})
+        .unwrap()
+        .unwrap();
+    assert_eq!(decoded.revision, 17);
+    assert_eq!(decoded.head, 3);
+    assert_eq!(decoded.lineage, [7; 32]);
+    assert!(decoded.state == Preparation::Pending);
+    assert!(decode_progress(&doc! {}).unwrap().is_none());
+    assert_eq!(
+        decode_progress(&doc! { (QUARANTINE_FIELD): Bson::Null }).err(),
+        Some(invalid()),
+    );
+    let mut unexpected_field = encoded;
+    unexpected_field.insert("future", 1);
+    assert_eq!(
+        decode_progress(&doc! {"inactivity_log_proof_v1": unexpected_field}).err(),
+        Some(invalid()),
+    );
+}
+
+#[test]
+fn dormant_progress_requires_an_exact_bounded_prefix() {
+    use cma_core_store::agent_log_reader_rules::{
+        inactivity_position_current, inactivity_progress_valid, InactivityProgressShape,
+    };
+
+    let mut p = InactivityProgressShape {
+        revision: 8,
+        head: 12,
+        through: 12,
+        bytes: 90,
+        lineage_matches: true,
+        zero_tail: false,
+        certified: true,
+    };
+    let current = (8, 12);
+    let limits = (15, 90);
+    assert!(inactivity_progress_valid(&p, current, limits));
+    assert!(!inactivity_progress_valid(&p, current, (15, 89)));
+    assert!(!inactivity_progress_valid(&p, current, (11, 90)));
+    p.through = 11;
+    assert!(!inactivity_progress_valid(&p, current, limits));
+    p.certified = false;
+    assert!(inactivity_progress_valid(&p, current, limits));
+    p.through = 0;
+    assert!(!inactivity_progress_valid(&p, current, limits));
+    p.bytes = 0;
+    p.zero_tail = true;
+    assert!(inactivity_progress_valid(&p, current, limits));
+    p.lineage_matches = false;
+    assert!(!inactivity_progress_valid(&p, current, limits));
+    assert!(inactivity_position_current((8, 12), current));
+    assert!(!inactivity_position_current((7, 12), current));
+    assert!(!inactivity_position_current((8, 11), current));
+}
+
+#[test]
+fn dormant_page_keeps_exact_row_and_byte_bounds() {
+    use cma_core_store::agent_log_reader_rules::{inactivity_page_fits, inactivity_row_size};
+
+    assert!(inactivity_page_fits(8, 4, 12));
+    assert!(!inactivity_page_fits(8, 5, 12));
+    assert!(!inactivity_page_fits(8, 0, 12));
+    assert!(!inactivity_page_fits(u64::MAX, 1, u64::MAX));
+    assert_eq!(
+        inactivity_row_size(16_777_216, 16_777_216),
+        Some(16_777_216)
+    );
+    assert_eq!(inactivity_row_size(16_777_217, 16_777_216), None);
+    assert_eq!(inactivity_row_size(0, 16_777_216), None);
+    assert_eq!(inactivity_row_size(-1, 16_777_216), None);
+}

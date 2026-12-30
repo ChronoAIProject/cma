@@ -1,6 +1,7 @@
 //! Bound metadata reads used before decoding a legacy Agent log row.
 use super::{invalid, MAX_AGENT_LOG_DOCUMENT_BYTES};
 use crate::store::sandbox_mongo::require_version;
+use cma_core_store::agent_log_reader_rules::inactivity_row_size;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 
@@ -18,7 +19,6 @@ pub(super) fn row_bytes(row: &Document) -> Result<usize, SandboxStoreError> {
     require_version(row).map_err(|_| invalid())?;
     row.get_i64("bytes")
         .ok()
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|size| *size > 0 && *size <= MAX_AGENT_LOG_DOCUMENT_BYTES)
+        .and_then(|value| inactivity_row_size(value, MAX_AGENT_LOG_DOCUMENT_BYTES))
         .ok_or_else(invalid)
 }

@@ -422,3 +422,56 @@ pub fn legacy_append_sequence(head: u64, offset: u64) -> Option<u64> {
     };
     prior.checked_add(1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct InactivityProgressShape {
+    pub revision: u64,
+    pub head: u64,
+    pub through: u64,
+    pub bytes: usize,
+    pub lineage_matches: bool,
+    pub zero_tail: bool,
+    pub certified: bool,
+}
+
+/// A stored dormant audit is a bounded prefix of the observed Agent.
+/// A certified prefix must be nonempty and finish at its recorded head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_inactivity_progress(progress, current, limits, r)))]
+pub fn inactivity_progress_valid(
+    progress: &InactivityProgressShape,
+    current: (u64, u64),
+    limits: (u64, usize),
+) -> bool {
+    progress.lineage_matches
+        && progress.revision <= current.0
+        && progress.head <= current.1
+        && progress.through <= progress.head
+        && progress.head <= limits.0
+        && progress.bytes <= limits.1
+        && (progress.through > 0 || (progress.bytes == 0 && progress.zero_tail))
+        && (!progress.certified || (progress.through > 0 && progress.through == progress.head))
+}
+
+/// A stored prefix stays current only for its exact observed revision and head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_inactivity_current(stored, current, r)))]
+pub fn inactivity_position_current(stored: (u64, u64), current: (u64, u64)) -> bool {
+    stored.0 == current.0 && stored.1 == current.1
+}
+
+/// Advance at least one source row and never advance past the observed head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_inactivity_page(through, page_rows, head, r)))]
+pub fn inactivity_page_fits(through: u64, page_rows: u64, head: u64) -> bool {
+    let Some(end) = through.checked_add(page_rows) else {
+        return false;
+    };
+    page_rows > 0 && end <= head
+}
+
+/// The projected BSON length must fit the original nonempty document bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_inactivity_size(size, maximum, r)))]
+pub fn inactivity_row_size(size: i64, maximum: usize) -> Option<usize> {
+    if size <= 0 || size as i128 > maximum as i128 {
+        return None;
+    }
+    Some(size as usize)
+}

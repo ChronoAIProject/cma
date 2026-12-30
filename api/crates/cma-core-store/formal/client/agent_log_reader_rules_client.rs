@@ -303,4 +303,45 @@ pub fn check_legacy_append_position(head: u64, offset: u64) {
     assert((assigned matches Some(seq) ==> seq as int - head as int == offset as int + 1) && after_head == Some(43) && maximum == Some(u64::MAX) && overflow is None && overflow_offset is None); // checks legacy_append_position with agent_log_reader_rules_client::check_legacy_append_position in agent_log_strand_c::legacy_append_sequences_count_after_the_captured_head
 }
 
+pub fn check_legacy_inactivity_progress(p: &InactivityProgressShape) {
+    let result = inactivity_progress_valid(p, (8, 12), (15, 90));
+    let mut checkpoint = InactivityProgressShape {
+        revision: 8, head: 12, through: 12, bytes: 90, lineage_matches: true,
+        zero_tail: false, certified: true,
+    };
+    let full = inactivity_progress_valid(&checkpoint, (8, 12), (15, 90));
+    checkpoint.through = 11;
+    let short = inactivity_progress_valid(&checkpoint, (8, 12), (15, 90));
+    checkpoint.certified = false;
+    let pending = inactivity_progress_valid(&checkpoint, (8, 12), (15, 90));
+    checkpoint.through = 0;
+    let unexpected_tail = inactivity_progress_valid(&checkpoint, (8, 12), (15, 90));
+    assert((result ==> p.lineage_matches && p.revision <= 8 && p.head <= 12 && p.bytes <= 90) && full && !short && pending && !unexpected_tail); // checks legacy_inactivity_progress with agent_log_reader_rules_client::check_legacy_inactivity_progress in agent_log_strand_c::dormant_progress_requires_an_exact_bounded_prefix
+}
+
+pub fn check_legacy_inactivity_current(stored: (u64, u64), current: (u64, u64)) {
+    let result = inactivity_position_current(stored, current);
+    let exact = inactivity_position_current((8, 12), (8, 12));
+    let stale_revision = inactivity_position_current((7, 12), (8, 12));
+    let stale_head = inactivity_position_current((8, 11), (8, 12));
+    assert((result ==> stored.0 == current.0 && stored.1 == current.1) && exact && !stale_revision && !stale_head); // checks legacy_inactivity_current with agent_log_reader_rules_client::check_legacy_inactivity_current in agent_log_strand_c::dormant_progress_requires_an_exact_bounded_prefix
+}
+
+pub fn check_legacy_inactivity_page(through: u64, rows: u64, head: u64) {
+    let result = inactivity_page_fits(through, rows, head);
+    let exact = inactivity_page_fits(8, 4, 12);
+    let empty = inactivity_page_fits(8, 0, 12);
+    let over = inactivity_page_fits(8, 5, 12);
+    let overflow = inactivity_page_fits(u64::MAX, 1, u64::MAX);
+    assert((result ==> rows > 0 && through as int + rows as int <= head) && exact && !empty && !over && !overflow); // checks legacy_inactivity_page with agent_log_reader_rules_client::check_legacy_inactivity_page in agent_log_strand_c::dormant_page_keeps_exact_row_and_byte_bounds
+}
+
+pub fn check_legacy_inactivity_size(size: i64, maximum: usize) {
+    let result = inactivity_row_size(size, maximum);
+    let exact = inactivity_row_size(16_777_216, 16_777_216);
+    let over = inactivity_row_size(16_777_217, 16_777_216);
+    let zero = inactivity_row_size(0, 16_777_216);
+    assert((result matches Some(bytes) ==> bytes as int == size && 1 <= bytes <= maximum) && exact == Some(16_777_216) && over is None && zero is None); // checks legacy_inactivity_size with agent_log_reader_rules_client::check_legacy_inactivity_size in agent_log_strand_c::dormant_page_keeps_exact_row_and_byte_bounds
+}
+
 }
