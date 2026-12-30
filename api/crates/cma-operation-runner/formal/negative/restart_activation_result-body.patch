@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -162,3 +162,3 @@
+ pub fn restart_activation<E>(activated: Result<(), E>) -> RestartActivationAction {
+-    if activated.is_ok() {
++    if activated.is_err() {
+         RestartActivationAction::RecordChoices

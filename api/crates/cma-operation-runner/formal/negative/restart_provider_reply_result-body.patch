@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -86,3 +86,3 @@
+         Ok(reply) => RestartProviderNext::Continue(reply),
+-        Err(RestartProviderError::StaleFence) => RestartProviderNext::StaleFence,
++        Err(RestartProviderError::StaleFence) => RestartProviderNext::Superseded,
+         Err(RestartProviderError::AccessRevoked) => RestartProviderNext::Superseded,

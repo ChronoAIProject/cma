@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -102,3 +102,3 @@
+         error,
+-        reached_cutoff: now_ms >= cutoff_ms,
++        reached_cutoff: now_ms > cutoff_ms,
+     })

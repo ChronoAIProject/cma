@@ -5,12 +5,20 @@ use super::{
 };
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
+use cma_operation_runner::receiver::startup_reconnect_conversation_matches;
 use cma_operation_runner::fenced_timeout::{
-    restart_agent::restart_timeout_reached,
-    restart_agent_rules::{restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartTimer},
+    restart_agent::{
+        follow_restart_activation, release_restart_ready, restart_provider_result,
+        restart_timeout_reached, ReleasedRestart,
+    },
+    restart_agent_rules::{
+        restart_custody, restart_generation, restart_ready_action, restart_runtime_matches,
+        restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderError, RestartProviderNext,
+        RestartReadyAction, RestartReadyWrite, RestartRuntime, RestartTimer,
+    },
 };
 use cma_sandbox_ops::agent_worker::{
-    restart_request::{restart_request, runtime_identity},
+    restart_request::restart_request,
     restart_rules::{restart_cutoff_ms, restart_parents_ready, restart_remaining_ms},
 };
 use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
@@ -102,7 +110,7 @@ impl AgentWorker {
             ),
         )
         .await?;
-        if channel.conversation_id.as_deref() != Some(conversation) {
+        if !startup_reconnect_conversation_matches(conversation, channel.conversation_id.as_deref()) {
             return Err(AdapterError::Rejected(
                 "attached Restart conversation changed".into(),
             ));
@@ -128,7 +136,20 @@ impl AgentWorker {
                 .await
                 .and_then(|status| status.ready_process_identity().map_err(Into::into)),
         };
-        status.is_ok_and(|identity| identity == runtime_identity(pin))
+        restart_runtime_matches(
+            RestartRuntime {
+                sandbox: pin.sandbox_id.as_str(),
+                generation: pin.generation,
+                home: &pin.home_identity,
+                boot: &pin.boot_id,
+            },
+            status.as_ref().ok().map(|identity| RestartRuntime {
+                sandbox: &identity.sandbox_id,
+                generation: identity.generation,
+                home: &identity.home_identity,
+                boot: &identity.boot_id,
+            }),
+        )
     }
 }
 
@@ -323,31 +344,35 @@ impl AgentWorker {
                 );
                 return Ok(outcome);
             }
-            result = effect => match result {
-                Ok(result) => result,
-                Err(AdapterError::StaleFence { .. }) => return Ok(Outcome::StaleFence),
-                Err(AdapterError::AccessRevoked) => return Ok(Outcome::Superseded),
-                Err(error) => {
-                    let reached_deadline = current_time_ms()? >= cutoff_ms;
-                    tracing::warn!(
-                        agent_id = %agent.id,
-                        operation_id = %lease.op_id,
-                        op_fence = lease.op_fence,
-                        reached_deadline,
-                        error = %error,
-                        "RestartAgent effect failed"
-                    );
-                    if reached_deadline {
-                        return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+            result = effect => {
+                let observed = result.map_err(|error| match error {
+                    AdapterError::StaleFence { .. } => RestartProviderError::StaleFence,
+                    AdapterError::AccessRevoked => RestartProviderError::AccessRevoked,
+                    error => RestartProviderError::Other(error),
+                });
+                match restart_provider_result(observed, cutoff_ms, current_time_ms)? {
+                    RestartProviderNext::Continue(result) => result,
+                    RestartProviderNext::StaleFence => return Ok(Outcome::StaleFence),
+                    RestartProviderNext::Superseded => return Ok(Outcome::Superseded),
+                    RestartProviderNext::Failure(failure) => {
+                        let reached_deadline = failure.reached_cutoff;
+                        tracing::warn!(
+                            agent_id = %agent.id,
+                            operation_id = %lease.op_id,
+                            op_fence = lease.op_fence,
+                            reached_deadline,
+                            error = %failure.error,
+                            "RestartAgent effect failed"
+                        );
+                        if reached_deadline {
+                            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+                        }
+                        return Ok(Outcome::RetryScheduled);
                     }
-                    return Ok(Outcome::RetryScheduled);
                 }
             },
         };
-        let generation = agent
-            .conversation
-            .runtime_generation
-            .and_then(|generation| generation.checked_add(1))
+        let generation = restart_generation(agent.conversation.runtime_generation)
             .ok_or(SandboxStoreError::Conflict)?;
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
@@ -379,34 +404,37 @@ impl AgentWorker {
                 &layer2_core::now_rfc3339(),
             )
             .await;
-        let outcome = match state {
-            Ok(TransitionOutcome::Applied) => {
-                if self
-                    .dependencies
-                    .registry
-                    .publish_and_activate(&attachment)
-                    .is_err()
-                {
-                    self.dependencies
-                        .registry
-                        .recover_lost_publication(&attachment)
-                        .await;
-                } else {
-                    store
-                        .record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices)
-                        .await;
-                }
-                return Ok(Outcome::Published);
+        let observed = state.map(|transition| match transition {
+            TransitionOutcome::Applied => RestartReadyWrite::Applied,
+            TransitionOutcome::StaleFence => RestartReadyWrite::StaleFence,
+            TransitionOutcome::Superseded => RestartReadyWrite::Superseded,
+        });
+        match restart_ready_action(observed) {
+            RestartReadyAction::Activate => {
+                let activated = self.dependencies.registry.publish_and_activate(&attachment);
+                follow_restart_activation(
+                    activated,
+                    || self.dependencies.registry.recover_lost_publication(&attachment),
+                    || store.record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices),
+                )
+                .await;
+                Ok(Outcome::Published)
             }
-            Ok(TransitionOutcome::StaleFence) => Ok(Outcome::StaleFence),
-            Ok(TransitionOutcome::Superseded) => Ok(Outcome::Superseded),
-            Err(error) => Err(error),
-        };
-        self.dependencies.registry.rollback(&attachment);
-        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+            RestartReadyAction::Release(pending) => {
+                match release_restart_ready(
+                    pending,
+                    cutoff_ms,
+                    || self.dependencies.registry.rollback(&attachment),
+                    current_time_ms,
+                )? {
+                    ReleasedRestart::StaleFence => Ok(Outcome::StaleFence),
+                    ReleasedRestart::Superseded => Ok(Outcome::Superseded),
+                    ReleasedRestart::RollbackAtCutoff => {
+                        rollback_inline(RollbackCause::Deadline, tracked_lease).await
+                    }
+                }
+            }
         }
-        outcome
     }
 }
 

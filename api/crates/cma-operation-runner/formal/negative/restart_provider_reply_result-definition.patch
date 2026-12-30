@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules_spec.rs
++++ b/src/fenced_timeout/restart_agent_rules_spec.rs
+@@ -30,3 +30,3 @@
+         RestartProviderNext::StaleFence => observed == Err(RestartProviderError::StaleFence),
+-        RestartProviderNext::Superseded => observed == Err(RestartProviderError::AccessRevoked),
++        RestartProviderNext::Superseded => observed == Err(RestartProviderError::AccessRevoked) || observed == Err(RestartProviderError::StaleFence),
+         RestartProviderNext::Failure(error) => observed == Err(RestartProviderError::Other(error)),
