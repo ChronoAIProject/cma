@@ -646,6 +646,7 @@ fn activity_source_and_watermark_boundaries() {
     use cma_sandbox_domain::store::runtime_activity::{
         activity_source_qualified, activity_watermark_preserved, valid_activity_header,
         valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
+        RuntimeActivitySourceContext,
     };
     use RuntimeActivityCoverage::{MemoryFixtureV1, MonotonicWritersV1, Unqualified};
     for valid in [MemoryFixtureV1, MonotonicWritersV1] {
@@ -656,6 +657,33 @@ fn activity_source_and_watermark_boundaries() {
         assert!(!activity_source_qualified(2, false, 0, &valid));
     }
     assert!(!activity_source_qualified(1, false, 0, &Unqualified));
+    let source = RuntimeActivitySourceContext {
+        source_id: "source".into(),
+        adapter_version: "1".into(),
+        policy_id: "policy".into(),
+        producer_id: "producer".into(),
+        database_id: "db".into(),
+        api_image: "image".into(),
+        source_revision: "revision".into(),
+        process_incarnation: "process".into(),
+        serving_processes: 1,
+        replica_mode: false,
+        clock_uncertainty_ms: 1_000,
+        coverage: MemoryFixtureV1,
+    };
+    assert_eq!(source.validate(), Ok(()));
+    let invalid = Err(SandboxStoreError::InvalidTransaction(
+        "runtime activity coverage is incomplete or changed",
+    ));
+    for field in [
+        "source_id", "adapter_version", "policy_id", "producer_id", "database_id", "api_image",
+        "source_revision", "process_incarnation",
+    ] {
+        let mut stored = serde_json::to_value(&source).unwrap();
+        stored[field] = json!("");
+        let changed: RuntimeActivitySourceContext = serde_json::from_value(stored).unwrap();
+        assert_eq!(changed.validate(), invalid, "{field}");
+    }
     for name in ["", "  ", "\u{2003}", "a\x00", "a\x1f", "a\x7f", "a\u{9f}"] {
         assert!(!valid_activity_source_name(name));
     }

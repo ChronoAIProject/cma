@@ -14,7 +14,8 @@ mod window;
 pub use order::{activity_ids_ordered, activity_row_count_allowed, RUNTIME_ACTIVITY_MAX_ROWS};
 pub use source::{
     activity_source_qualified, activity_watermark_preserved, valid_activity_header,
-    valid_activity_identity, valid_activity_source_name, RuntimeActivityCoverage,
+    valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
+    RuntimeActivityCoverage,
 };
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{

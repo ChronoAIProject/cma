@@ -1,14 +1,14 @@
 use super::*;
 
 impl RuntimeActivitySourceContext {
+    // formal: core — Pass the source's eight named fields and process observations to the qualified source check. | activity_context_rule
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if !activity_source_qualified(
+        if !valid_activity_source_context(
             self.serving_processes,
             self.replica_mode,
             self.clock_uncertainty_ms,
             &self.coverage,
-        )
-            || [
+            &[
                 &self.source_id,
                 &self.adapter_version,
                 &self.policy_id,
@@ -17,10 +17,8 @@ impl RuntimeActivitySourceContext {
                 &self.api_image,
                 &self.source_revision,
                 &self.process_incarnation,
-            ]
-            .iter()
-            .any(|value| !valid_activity_source_name(value))
-        {
+            ],
+        ) {
             return Err(invalid());
         }
         Ok(())

@@ -33,6 +33,33 @@ pub fn activity_source_qualified(
         && !matches!(coverage, RuntimeActivityCoverage::Unqualified)
 }
 
+/// A qualified process must supply all eight source identities.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_context_rule(processes, replica, uncertainty, coverage, names, result)))]
+pub fn valid_activity_source_context(
+    processes: u32,
+    replica: bool,
+    uncertainty: u32,
+    coverage: &RuntimeActivityCoverage,
+    names: &[&str; 8],
+) -> bool {
+    if !activity_source_qualified(processes, replica, uncertainty, coverage) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= names.len(),
+            forall|i: int| 0 <= i < index ==> activity_source_name_rule(#[trigger] names@[i], true),
+        decreases names.len() - index,
+    ))]
+    while index < names.len() {
+        if !valid_activity_source_name(names[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Source identifiers must contain a non-whitespace scalar and no control characters.
 #[allow(
     clippy::needless_as_bytes,

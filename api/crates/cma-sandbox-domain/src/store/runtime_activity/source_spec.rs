@@ -9,6 +9,15 @@ pub open spec fn activity_source_rule(
         && (coverage is MonotonicWritersV1 || coverage is MemoryFixtureV1))
 }
 
+pub open spec fn activity_context_rule(
+    processes: u32, replica: bool, uncertainty: u32, coverage: &RuntimeActivityCoverage,
+    names: &[&str; 8], result: bool,
+) -> bool {
+    let qualified = processes == 1 && !replica && uncertainty <= 1_000 && !(coverage is Unqualified);
+    let complete = forall|i: int| 0 <= i < 8 ==> activity_source_name_rule(#[trigger] names@[i], true);
+    result == (qualified && complete)
+}
+
 pub open spec fn activity_printable(scalar: char) -> bool {
     32 <= scalar as u32 <= 126 || 160 <= scalar as u32
 }

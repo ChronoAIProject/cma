@@ -1,6 +1,6 @@
 use cma_sandbox_domain::store::runtime_activity::{
     activity_source_qualified, activity_watermark_preserved, activity_window_is_current,
-    valid_activity_header, valid_activity_identity, valid_activity_source_name,
+    valid_activity_header, valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
     valid_capture_interval, RuntimeActivityCoverage,
 };
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -45,6 +45,25 @@ pub fn check_activity_source(
     assert(production && !replica_only && !excess);
     let result = activity_source_qualified(count, replica, skew, coverage);
     assert(result <==> count == 1 && !replica && skew <= 1_000 && !(coverage is Unqualified));
+}
+
+pub fn check_activity_context(
+    count: u32, replica: bool, skew: u32, coverage: &RuntimeActivityCoverage, fields: &[&str; 8],
+) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("");
+        vstd::string::is_ascii_spec_bytes("a");
+        vstd::string::is_ascii_spec_bytes("");
+    }
+    let names = ["a"; 8];
+    let incomplete = ["a", "a", "a", "a", "a", "a", "a", ""];
+    let valid = valid_activity_source_context(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1, &names);
+    let invalid = valid_activity_source_context(1, false, 1_000, &RuntimeActivityCoverage::MemoryFixtureV1, &incomplete);
+    assert(valid && !invalid); // checks activity_context_rule with check_activity_context in store_cases::activity_source_and_watermark_boundaries
+    let result = valid_activity_source_context(count, replica, skew, coverage, fields);
+    assert(result ==> count == 1 && !replica && skew <= 1_000 && !(coverage is Unqualified));
+    assert(result ==> forall|i: int| 0 <= i < 8 ==> 0 < (#[trigger] fields@[i]).spec_bytes().len() <= 512);
 }
 
 pub fn check_activity_source_name(name: &str) {

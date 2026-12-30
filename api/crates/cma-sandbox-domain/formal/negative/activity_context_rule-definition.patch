@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -17,3 +17,3 @@
+     let complete = forall|i: int| 0 <= i < 8 ==> activity_source_name_rule(#[trigger] names@[i], true);
+-    result == (qualified && complete)
++    result ==> (qualified && complete)
+ }

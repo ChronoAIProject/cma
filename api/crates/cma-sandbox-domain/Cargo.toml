@@ -1358,6 +1358,7 @@ items = [
     "store::runtime_activity::activity_window_is_current",
     "store::runtime_activity::valid_activity_header",
     "store::runtime_activity::valid_activity_identity",
+    "store::runtime_activity::valid_activity_source_context",
     "store::runtime_activity::valid_activity_source_name",
     "store::runtime_activity::valid_capture_interval",
     "store::runtime_activity::RuntimeActivityCounter",
