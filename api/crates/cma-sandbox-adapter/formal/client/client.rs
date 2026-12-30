@@ -1,3 +1,6 @@
+mod hosted_capacity_proof;
+mod hosted_ownership_acknowledgement;
+mod hosted_provider_identity;
 use cma_sandbox_adapter::{
     classify_scheduler_reason, complete_spans_prefix, digit_end_rule, dot_end_rule,
     first_marker_rule, labels_prefix, matches_edge, native_pool_write_parts, native_pool_write_rule,
