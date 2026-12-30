@@ -11,7 +11,7 @@ include!("observed_spec.rs");
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-// formal: core — Forward observed inventory and require a present collection. | Async MongoDB boundary | Preserve the driver or observer refusal before mapping an absent collection. | index_inventory::observed::required_index_inventory
+// formal: blocked — Await the MongoDB inventory and observer verdict. Forward any refusal and pass the successful optional plan to required_index_inventory. | topology_query::index_inventory_observes_before_decoding
 pub async fn strict_pending(
     database: &Database,
     collection: &str,
