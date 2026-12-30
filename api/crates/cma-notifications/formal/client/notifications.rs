@@ -68,6 +68,52 @@ pub fn check_admin_send() {
     assert(forbidden is Forbidden && reconfirm is Reconfirm && expired is Reconfirm && foreign_target is Reconfirm && broadcasts_once); // checks admin_send_result with notifications::check_admin_send in admin_broadcast_requires_current_confirmation
 }
 
+pub fn check_preview_audience() {
+    proof { reveal_strlit("ada"); reveal_strlit("ben"); }
+    let count = AudienceCount { audience: Audience::Broadcast(20), recipients: 8 };
+    let preview = ConfirmedPreview { administrator: "ada", count, expires_at: 30 };
+    let current = preview_audience("ada", AdminTarget::Broadcast, preview, 29);
+    let foreign = preview_audience("ben", AdminTarget::Broadcast, preview, 29);
+    let expired = preview_audience("ada", AdminTarget::Broadcast, preview, 30);
+    let different = preview_audience("ada", AdminTarget::Direct("ben"), preview, 29);
+    assert(current == Some(Audience::Broadcast(20)) && foreign is None && expired is None && different is None); // checks preview_audience_result with notifications::check_preview_audience in preview_counts_only_a_current_matching_audience
+}
+
+pub fn check_send_capacity() {
+    let fits = has_send_capacity(99);
+    let full = has_send_capacity(100);
+    let above = has_send_capacity(u64::MAX);
+    assert(fits && !full && !above); // checks send_capacity_result with notifications::check_send_capacity in admin_send_capacity_stops_at_the_limit
+}
+
+pub fn check_direct_subject() {
+    proof { reveal_strlit(""); reveal_strlit("ada"); }
+    let absent = valid_direct_subject("");
+    let subject = valid_direct_subject("ada");
+    assert(!absent && subject); // checks direct_subject_result with notifications::check_direct_subject in direct_subject_has_a_utf8_byte_bound
+}
+
+pub fn check_send_key() {
+    let valid = valid_send_key(&[33u8, 126u8]);
+    let space = valid_send_key(&[32u8]);
+    let empty = valid_send_key(&[]);
+    assert(valid && !space && !empty); // checks send_key_result with notifications::check_send_key in command_keys_require_bounded_visible_ascii
+}
+
+pub fn check_message_text() {
+    proof { reveal_strlit("x"); reveal_strlit(" "); reveal_strlit("x\0"); }
+    let message = valid_message_text("x");
+    let blank = valid_message_text(" ");
+    let nul = valid_message_text("x\0");
+    assert(message && !blank && !nul); // checks message_text_result with notifications::check_message_text in message_text_requires_content_and_bounds_utf8_bytes
+}
+
+pub fn check_expiry() {
+    let retained = expiry_millis(9, 6);
+    let overflow = expiry_millis(i64::MAX, 1);
+    assert(retained == Some(15_000) && overflow is None); // checks expiry_millis_result with notifications::check_expiry in expiry_preserves_milliseconds_and_rejects_overflow
+}
+
 pub fn check_command_replay() {
     proof { reveal_strlit("original"); reveal_strlit("changed"); }
     let identity = CommandIdentity { actor: "ada", operation: CommandOperation::Send, key: "k1" };

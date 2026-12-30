@@ -902,6 +902,16 @@ dependencies = [
 [[package]]
 name = "cma-notifications"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-kit-mongo",
+ "cma-types",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "cma-operation"

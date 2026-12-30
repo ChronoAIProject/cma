@@ -5,6 +5,18 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+async-trait.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo" }
+cma-types.workspace = true
+mongodb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -34,6 +46,8 @@ items = [
     "rules::ConfirmedPreview::expires_at", "rules::AdminSend", "rules::AdminSend::Forbidden",
     "rules::AdminSend::Reconfirm", "rules::AdminSend::NoRecipients", "rules::AdminSend::Insert",
     "rules::AdminTarget", "rules::AdminTarget::Direct", "rules::AdminTarget::Broadcast",
+    "rules::preview_audience", "rules::MAX_ITEMS_PER_AUDIENCE", "rules::has_send_capacity",
+    "rules::valid_direct_subject", "rules::valid_send_key", "rules::valid_message_text", "rules::expiry_millis",
     "rules::CommandOperation", "rules::CommandOperation::Send", "rules::CommandOperation::Withdraw",
     "rules::CommandIdentity", "rules::CommandIdentity::actor", "rules::CommandIdentity::operation",
     "rules::CommandIdentity::key", "rules::CommandRecord", "rules::CommandRecord::identity",
@@ -45,6 +59,23 @@ items = [
     "rules::CommittedEvent::AgentTurnFailed", "rules::CommittedEvent::SandboxFailed",
     "rules::EventDelivery", "rules::EventDelivery::recipient", "rules::EventDelivery::event",
     "rules::project_committed_event",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preview and send one administrator notification through an owned, fenced MongoDB transaction."
+items = [
+    "service", "service::AdminAudience", "service::AdminAudience::Direct", "service::AdminAudience::Broadcast",
+    "service::NotificationLink", "service::NotificationLink::Sandbox", "service::NotificationLink::Agent",
+    "service::NotificationLink::PlatformSettings", "service::AdminMessage", "service::AdminMessage::target",
+    "service::AdminMessage::text", "service::AdminMessage::link", "service::AdminPreview",
+    "service::AdminPreview::id", "service::AdminPreview::recipients", "service::AdminPreview::expires_at",
+    "service::SendError", "service::SendError::Forbidden", "service::SendError::Invalid",
+    "service::SendError::Reconfirm", "service::SendError::NoRecipients", "service::SendError::Conflict",
+    "service::SendError::Capacity", "service::SendError::Unavailable", "service::SendError::Corrupt",
+    "store", "store::AdminAuthority", "store::AdminAuthority::fence", "store::AdminAuthority::count",
+    "store::MongoNotifications", "store::MongoNotifications::new", "store::MongoNotifications::preview_admin",
+    "store::MongoNotifications::send_admin", "store::notification_indexes",
 ]
 
 [[package.metadata.cma.does_not]]

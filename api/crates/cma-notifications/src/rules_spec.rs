@@ -50,6 +50,63 @@ pub open spec fn same_audience(first: Audience<'_>, second: Audience<'_>) -> boo
     }
 }
 
+pub open spec fn preview_audience_result(
+    administrator: &str, target: AdminTarget<'_>, preview: ConfirmedPreview<'_>, now: i64,
+    result: Option<Audience<'_>>,
+) -> bool {
+    let eligible = administrator@ == preview.administrator@ && now < preview.expires_at
+        && match (target, preview.count.audience) {
+            (AdminTarget::Direct(recipient), Audience::Direct(confirmed)) => recipient@ == confirmed@,
+            (AdminTarget::Broadcast, Audience::Broadcast(_)) => true,
+            _ => false,
+        };
+    &&& (result is Some) == eligible
+    &&& (result is Some ==> same_audience(result->Some_0, preview.count.audience))
+}
+
+pub open spec fn send_capacity_result(retained: u64, result: bool) -> bool {
+    result == ((retained as int) + 1 <= 100)
+}
+
+pub open spec fn direct_subject_result(subject: &str, result: bool) -> bool {
+    result == (1 <= vstd::utf8::encode_utf8(subject@).len() <= 255)
+}
+
+pub open spec fn visible_key_prefix(key: Seq<u8>, end: int) -> bool {
+    forall |index: int| 0 <= index < end ==> 33 <= #[trigger] key[index] <= 126
+}
+
+pub open spec fn send_key_result(key: Seq<u8>, result: bool) -> bool {
+    result == (1 <= key.len() <= 128 && visible_key_prefix(key, key.len() as int))
+}
+
+pub open spec fn message_nonblank(text: Seq<char>, end: int) -> bool {
+    exists |index: int| 0 <= index < end && !(#[trigger] text[index]).is_whitespace()
+}
+
+pub open spec fn message_has_nul(text: Seq<char>, end: int) -> bool {
+    exists |index: int| 0 <= index < end && #[trigger] text[index] == '\0'
+}
+
+pub open spec fn message_scan(text: Seq<char>, remaining: Seq<char>, content: bool, nul: bool) -> bool {
+    let end = text.len() - remaining.len();
+    &&& 0 <= end <= text.len()
+    &&& remaining == text.skip(end)
+    &&& content == message_nonblank(text, end)
+    &&& nul == message_has_nul(text, end)
+}
+
+pub open spec fn message_text_result(text: &str, result: bool) -> bool {
+    result == (vstd::utf8::encode_utf8(text@).len() <= 2048
+        && message_nonblank(text@, text@.len() as int) && !message_has_nul(text@, text@.len() as int))
+}
+
+pub open spec fn expiry_millis_result(now: i64, lifetime: i64, result: Option<i64>) -> bool {
+    let instant = (now as int + lifetime as int) * 1000;
+    &&& (result is Some) == (i64::MIN <= instant <= i64::MAX)
+    &&& (result is Some ==> result->Some_0 as int == instant)
+}
+
 pub open spec fn command_replay_result(
     identity: CommandIdentity<'_>, payload: &str, retained: Option<CommandRecord<'_>>,
     now: i64, result: CommandReplay<'_>,

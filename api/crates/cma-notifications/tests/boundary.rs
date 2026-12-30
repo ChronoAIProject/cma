@@ -252,3 +252,72 @@ fn command_replay_returns_original_and_binds_payload() {
         CommandReplay::Fresh
     );
 }
+
+#[test]
+fn preview_counts_only_a_current_matching_audience() {
+    let count = AudienceCount {
+        audience: Audience::Broadcast(20),
+        recipients: 8,
+    };
+    let preview = ConfirmedPreview {
+        administrator: "ada",
+        count,
+        expires_at: 30,
+    };
+    assert_eq!(
+        preview_audience("ada", AdminTarget::Broadcast, preview, 29),
+        Some(Audience::Broadcast(20))
+    );
+    assert_eq!(
+        preview_audience("ben", AdminTarget::Broadcast, preview, 29),
+        None
+    );
+    assert_eq!(
+        preview_audience("ada", AdminTarget::Broadcast, preview, 30),
+        None
+    );
+    assert_eq!(
+        preview_audience("ada", AdminTarget::Direct("ben"), preview, 29),
+        None
+    );
+}
+
+#[test]
+fn admin_send_capacity_stops_at_the_limit() {
+    assert!(has_send_capacity(99));
+    assert!(!has_send_capacity(100));
+    assert!(!has_send_capacity(u64::MAX));
+}
+
+#[test]
+fn direct_subject_has_a_utf8_byte_bound() {
+    assert!(!valid_direct_subject(""));
+    assert!(valid_direct_subject(&("é".repeat(127) + "a")));
+    assert!(!valid_direct_subject(&"é".repeat(128)));
+}
+
+#[test]
+fn command_keys_require_bounded_visible_ascii() {
+    assert!(valid_send_key(&[b'!'; 128]));
+    assert!(valid_send_key(b"~"));
+    assert!(!valid_send_key(&[b'!'; 129]));
+    assert!(!valid_send_key(b" "));
+    assert!(!valid_send_key(b""));
+}
+
+#[test]
+fn message_text_requires_content_and_bounds_utf8_bytes() {
+    assert!(valid_message_text(&"é".repeat(1024)));
+    assert!(valid_message_text("line one\nline two"));
+    assert!(!valid_message_text(&"é".repeat(1025)));
+    assert!(!valid_message_text(" \n\u{2003}"));
+    assert!(!valid_message_text("x\0"));
+}
+
+#[test]
+fn expiry_preserves_milliseconds_and_rejects_overflow() {
+    assert_eq!(expiry_millis(9, 6), Some(15_000));
+    assert_eq!(expiry_millis(i64::MAX, 1), None);
+    assert_eq!(expiry_millis(i64::MIN, -1), None);
+    assert_eq!(expiry_millis(-5, 3), Some(-2_000));
+}

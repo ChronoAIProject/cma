@@ -173,6 +173,99 @@ pub enum AdminTarget<'a> {
     Broadcast,
 }
 
+/// Read a count only for a current preview belonging to this administrator and target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures preview_audience_result(administrator, target, preview, now, result)
+))]
+pub fn preview_audience<'a>(
+    administrator: &str,
+    target: AdminTarget<'_>,
+    preview: ConfirmedPreview<'a>,
+    now: i64,
+) -> Option<Audience<'a>> {
+    if administrator != preview.administrator || now >= preview.expires_at {
+        return None;
+    }
+    match (target, preview.count.audience) {
+        (AdminTarget::Direct(recipient), Audience::Direct(confirmed)) if recipient == confirmed => {
+            Some(preview.count.audience)
+        }
+        (AdminTarget::Broadcast, Audience::Broadcast(_)) => Some(preview.count.audience),
+        _ => None,
+    }
+}
+
+/// Maximum number of live notifications in a single direct or broadcast population.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_ITEMS_PER_AUDIENCE: u64 = 100;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures send_capacity_result(retained, result)))]
+pub fn has_send_capacity(retained: u64) -> bool {
+    retained < MAX_ITEMS_PER_AUDIENCE
+}
+
+/// A direct recipient is an opaque nonempty subject of at most 255 UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures direct_subject_result(subject, result)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn valid_direct_subject(subject: &str) -> bool {
+    let length = subject.as_bytes().len();
+    length > 0 && length <= 255
+}
+
+/// Command keys are nonempty visible ASCII and at most 128 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures send_key_result(key@, result)))]
+pub fn valid_send_key(key: &[u8]) -> bool {
+    if key.is_empty() || key.len() > 128 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= key.len() <= 128, index <= key.len(), visible_key_prefix(key@, index as int),
+        decreases key.len() - index
+    ))]
+    while index < key.len() {
+        let byte = key[index];
+        if byte < 33 || byte > 126 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Plain administrator text contains content, excludes NUL and fits in 2048 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_text_result(text, result)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn valid_message_text(text: &str) -> bool {
+    if text.as_bytes().len() > 2048 {
+        return false;
+    }
+    let mut content = false;
+    let mut nul = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
+        invariant message_scan(text@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter), content, nul),
+        ensures content == message_nonblank(text@, text@.len() as int),
+            nul == message_has_nul(text@, text@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter).len()
+    ))]
+    for scalar in text.chars() {
+        content |= !scalar.is_whitespace();
+        nul |= scalar == '\0';
+    }
+    content && !nul
+}
+
+/// Convert an absolute expiry from seconds to BSON milliseconds without overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_millis_result(now, lifetime, result)))]
+pub fn expiry_millis(now: i64, lifetime: i64) -> Option<i64> {
+    let millis = (now as i128 + lifetime as i128) * 1000;
+    if millis < i64::MIN as i128 || millis > i64::MAX as i128 {
+        None
+    } else {
+        Some(millis as i64)
+    }
+}
+
 /// The independently replayable administrator operations.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
