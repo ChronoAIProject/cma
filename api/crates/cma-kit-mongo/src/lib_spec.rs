@@ -2,11 +2,14 @@ pub use bson_values::rules::{finish_record_serialization, record_serialization_r
 pub use explain_plan::rules::{
     direction_allowed, field_allowed, index_name_matches, label_allowed, leaf_verified, stage_kind,
 };
-pub use diagnostics::rules::{duration_bucket, duration_bucket_rule, follow_window_rule};
+pub use diagnostics::rules::{
+    bounded_micros, duration_bucket, duration_bucket_rule, follow_window_rule, group_limit_reached,
+    record_sample, window_ready,
+};
 pub use migrations::rules::{
-    checksum_matches_rule, completion_state, completion_state_rule, effect_count_rule,
-    effect_count_valid, existing_namespace, existing_namespace_rule, migration_position,
-    migration_position_rule, next_fence_matches_rule, require_one_match, require_one_match_rule,
+    abort_custody_admitted, checksum_matches_rule, claim_abort_registration, completion_state, completion_state_rule, effect_count_rule,
+    effect_count_valid, existing_namespace, existing_namespace_rule, lease_record_admitted, migration_position,
+    migration_position_rule, next_fence_matches_rule, ordinary_barrier_allows, require_one_match, require_one_match_rule,
     Receipt,
 };
 pub use durability::rules::{
@@ -26,3 +29,5 @@ pub use transactions::rules::{
     confirmed_write_conflict_rule, transaction_already_aborted, transaction_already_aborted_rule,
     AbortReplyValue,
 };
+pub use isolation::admission::{scoped_collection, single_authenticated_account};
+pub use migrations::completion_rules::{completion_authority, completion_receipt, settlement_phase};

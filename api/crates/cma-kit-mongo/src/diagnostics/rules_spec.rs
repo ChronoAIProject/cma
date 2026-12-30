@@ -14,4 +14,38 @@ pub open spec fn follow_window_rule(until_us: u64, event_us: u64, emit: bool) ->
     emit == (0 < until_us && event_us <= until_us)
 }
 
+
+pub open spec fn group_limit_rule(groups: usize, full: bool) -> bool {
+    full == (1024 <= groups)
+}
+
+pub open spec fn summary_window_rule(elapsed_ns: u128, ready: bool) -> bool {
+    ready == (10_000_000_000 <= elapsed_ns)
+}
+
+pub open spec fn cap_counter(value: int) -> int {
+    if value <= u64::MAX as int { value } else { u64::MAX as int }
+}
+
+pub open spec fn bounded_micros_rule(whole_us: u128, micros: u64) -> bool {
+    micros as int == cap_counter(whole_us as int)
+}
+
+pub open spec fn sample_totals_rule(
+    before: Totals, after: Totals, micros: u64, docs: Option<u64>,
+    failed: bool, command: bool, outcome_known: bool,
+) -> bool {
+    &&& after.count as int == cap_counter(before.count as int + 1)
+    &&& after.total_us as int == cap_counter(before.total_us as int + micros as int)
+    &&& after.max_us >= before.max_us && after.max_us >= micros
+    &&& (after.max_us == before.max_us || after.max_us == micros)
+    &&& after.docs as int == cap_counter(before.docs as int + docs.unwrap_or(0) as int)
+    &&& after.docs_known as int == cap_counter(before.docs_known as int + if docs is Some { 1int } else { 0int })
+    &&& after.outcomes_unknown as int == cap_counter(
+        before.outcomes_unknown as int + if command && !outcome_known { 1int } else { 0int },
+    )
+    &&& after.failures as int == cap_counter(before.failures as int + if failed { 1int } else { 0int })
+    &&& after.duration_buckets@ == before.duration_buckets@
+}
+
 } // verus!

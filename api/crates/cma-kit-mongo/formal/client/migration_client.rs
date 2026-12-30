@@ -3,7 +3,8 @@ use cma_kit_mongo::{
     diagnostics::follow_window_contains,
     isolation::exact_database_scope,
     migrations::{checksum_matches, next_fence_matches},
-    completion_state, duration_bucket, effect_count_valid, existing_namespace, migration_position,
+    abort_custody_admitted, completion_state, duration_bucket, effect_count_valid, existing_namespace,
+    lease_record_admitted, migration_position, scoped_collection, single_authenticated_account,
     require_one_match, Receipt,
 };
 
@@ -100,3 +101,106 @@ pub fn check_follow_window() {
 }
 
 }
+
+verus! {
+
+pub fn check_migration_lease_shape() {
+    let valid = lease_record_admitted(Some(1), Some("lease"), Some(0), true, true, true);
+    let negative = lease_record_admitted(Some(1), Some("lease"), Some(-1), true, true, true);
+    let wrong_dates = lease_record_admitted(Some(1), Some("lease"), Some(0), true, false, true);
+    let extra_field = lease_record_admitted(Some(1), Some("lease"), Some(0), true, true, false);
+    assert(valid && !negative && !wrong_dates && !extra_field); // checks lease_record_rule as migration-lease-shape with check_migration_lease_shape in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
+
+pub fn check_migration_abort_custody() {
+    proof {
+        reveal_strlit("pending");
+        reveal_strlit("draining");
+        reveal_strlit("settled");
+        reveal_strlit("other");
+    }
+    let pending = abort_custody_admitted(Some((40, true)), Some(1), Some("pending"));
+    let draining = abort_custody_admitted(Some((40, true)), Some(1), Some("draining"));
+    let settled = abort_custody_admitted(Some((40, true)), Some(1), Some("settled"));
+    let refusal = abort_custody_admitted(Some((40, true)), Some(1), Some("other"));
+    let zero_fence = abort_custody_admitted(Some((40, true)), Some(0), Some("pending"));
+    let too_short = abort_custody_admitted(Some((39, true)), Some(1), Some("pending"));
+    let wrong_prefix = abort_custody_admitted(Some((40, false)), Some(1), Some("pending"));
+    assert(pending && draining && settled && !refusal && !zero_fence && !too_short && !wrong_prefix); // checks abort_custody_rule as migration-abort-custody with check_migration_abort_custody in migration_contract::migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_single_authenticated_account(count: usize) {
+    let actual = single_authenticated_account(count);
+    let zero = single_authenticated_account(0);
+    let one = single_authenticated_account(1);
+    let two = single_authenticated_account(2);
+    assert(actual == (count == 1) && !zero && one && !two); // checks authenticated_account_rule as isolated-account with check_single_authenticated_account in isolation::isolated_grants_project_only_admitted_collections
+}
+
+pub fn check_scoped_collection() {
+    proof { reveal_strlit("fixture"); reveal_strlit("foreign"); }
+    let rows = scoped_collection(2, Some("fixture"), "fixture", Some("rows"));
+    let empty = scoped_collection(2, Some("fixture"), "fixture", Some(""));
+    let foreign = scoped_collection(2, Some("foreign"), "fixture", Some("rows"));
+    let extra = scoped_collection(3, Some("fixture"), "fixture", Some("rows"));
+    let missing = scoped_collection(2, Some("fixture"), "fixture", None);
+    assert(rows == Some("rows") && empty == Some("") && foreign is None && extra is None && missing is None); // checks scoped_collection_rule as isolated-collection with check_scoped_collection in isolation::isolated_grants_project_only_admitted_collections
+}
+
+} // verus!
+
+use cma_kit_mongo::{claim_abort_registration, ordinary_barrier_allows};
+use cma_kit_mongo::{completion_authority, completion_receipt, settlement_phase};
+
+verus! {
+
+pub fn check_settlement_phase(dispatched: bool) {
+    let phase = settlement_phase(dispatched);
+    let pending = settlement_phase(false);
+    let draining = settlement_phase(true);
+    assert(phase@ == (if dispatched { "draining"@ } else { "pending"@ }) && pending@ == "pending"@ && draining@ == "draining"@); // checks settlement_phase_rule as migration-settlement-phase with check_settlement_phase in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+pub fn check_completion_authority() {
+    proof { reveal_strlit("settled"); reveal_strlit("pending"); }
+    let absent = completion_authority(None, None);
+    let settled = completion_authority(None, Some(Some("settled")));
+    let pending = completion_authority(None, Some(Some("pending")));
+    let malformed = completion_authority(None, Some(None));
+    let explicit = completion_authority(Some("draining"), Some(Some("pending")));
+    assert(absent == Ok(None) && settled == Ok(None) && pending == Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery") && malformed == pending && explicit == Ok(Some("draining"))); // checks completion_authority_rule as migration-completion-authority with check_completion_authority in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+pub fn check_completion_receipt() {
+    let done = completion_receipt(Ok(7));
+    let refused = completion_receipt(Err("declined"));
+    assert(done.status@ == "completed"@ && done.changed == Some(7i64) && done.reason is None && refused.status@ == "failed"@ && refused.changed is None && refused.reason == Some("declined")); // checks completion_receipt_rule as migration-completion-receipt with check_completion_receipt in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+} // verus!
+
+verus! {
+
+pub fn check_ordinary_barrier() {
+    proof { reveal_strlit("settled"); reveal_strlit("pending"); reveal_strlit("draining"); }
+    let absent = ordinary_barrier_allows(None);
+    let settled = ordinary_barrier_allows(Some(Some("settled")));
+    let pending = ordinary_barrier_allows(Some(Some("pending")));
+    let draining = ordinary_barrier_allows(Some(Some("draining")));
+    let malformed = ordinary_barrier_allows(Some(None));
+    assert(absent && settled && !pending && !draining && !malformed); // checks ordinary_barrier_rule as migration-ordinary-barrier with check_ordinary_barrier in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
+}
+
+pub fn check_abort_registration() {
+    let ordinary = claim_abort_registration(None, 8);
+    let successor = claim_abort_registration(Some(7), 8);
+    let stale = claim_abort_registration(Some(6), 8);
+    let wrap = claim_abort_registration(Some(i64::MAX), i64::MIN);
+    assert(ordinary == Ok(false) && successor == Ok(true) && stale == Err("abort predecessor changed; reconcile before retry") && wrap == stale); // checks abort_registration_rule as migration-abort-registration with check_abort_registration in migration_contract::abort_claim_registers_only_the_exact_successor_in_its_transaction
+}
+
+} // verus!

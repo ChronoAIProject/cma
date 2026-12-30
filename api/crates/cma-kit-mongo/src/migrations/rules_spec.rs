@@ -40,4 +40,42 @@ pub open spec fn existing_namespace_rule(command_code: Option<i32>, allowed: boo
     allowed == (command_code == Some(48i32))
 }
 
+
+pub open spec fn lease_record_rule(
+    schema: Option<i64>, kind: Option<&str>, fence: Option<i64>, holder_is_text: bool,
+    timestamps_are_dates: bool, only_lease_fields: bool, admitted: bool,
+) -> bool {
+    admitted == (
+        schema == Some(1i64)
+        && kind is Some && (kind->0)@ == "lease"@
+        && fence is Some && fence->0 >= 0
+        && holder_is_text && timestamps_are_dates && only_lease_fields
+    )
+}
+
+pub open spec fn abort_custody_rule(
+    attempt: Option<(usize, bool)>, fence: Option<i64>, state: Option<&str>, admitted: bool,
+) -> bool {
+    admitted == (
+        attempt == Some((40usize, true))
+        && fence is Some && fence->0 > 0
+        && state is Some && seq!["pending"@, "draining"@, "settled"@].contains((state->0)@)
+    )
+}
+
+pub open spec fn ordinary_barrier_rule(observed: Option<Option<&str>>, allowed: bool) -> bool {
+    allowed == (observed is None
+        || (observed is Some && (observed->0) is Some && ((observed->0)->0)@ == "settled"@))
+}
+
+pub open spec fn abort_registration_rule(
+    previous: Option<i64>, current: i64, result: super::Result<bool>,
+) -> bool {
+    result == match previous {
+        None => Ok(false),
+        Some(fence) if current as int == fence as int + 1 => Ok(true),
+        Some(_) => Err("abort predecessor changed; reconcile before retry"),
+    }
+}
+
 } // verus!

@@ -16,6 +16,7 @@ const LEASE_MS: i64 = 30_000;
 
 mod abort;
 mod completion;
+pub(crate) mod completion_rules;
 pub(crate) mod rules;
 pub use rules::{checksum_matches, next_fence_matches};
 
@@ -238,11 +239,9 @@ impl<S: MigrationStep> Ledger<S> {
         {
             return Err("unknown migration history; older migrator refused");
         }
-        if self
-            .abort_barrier(Some(&mut session))
-            .await?
-            .is_some_and(|row| row.get_str("state").ok() != Some("settled"))
-        {
+        let barrier = self.abort_barrier(Some(&mut session)).await?;
+        let barrier_state = barrier.as_ref().map(|row| row.get_str("state").ok());
+        if !rules::ordinary_barrier_allows(barrier_state) {
             return Err(abort::UNSETTLED);
         }
         let manifest = self
@@ -288,10 +287,7 @@ impl<S: MigrationStep> Ledger<S> {
             attempt: attempt.clone(),
             fence,
         };
-        if let Some(previous_fence) = abort_fence {
-            if !rules::next_fence_matches(previous_fence, fence) {
-                return Err("abort predecessor changed; reconcile before retry");
-            }
+        if rules::claim_abort_registration(abort_fence, fence)? {
             self.register_abort(&lease, &mut session).await?;
         }
         match S::commit_transaction(&mut session).await {
@@ -431,28 +427,30 @@ pub fn manifest_completed(row: &Document, migration: &str, checksum: &str) -> Re
     rules::completion_state(row.get_bool("completed").ok(), receipt)
 }
 
-// formal: blocked — Decode the BSON lease fields and require the original stored field set. | migration_contract::claim_checks_history_barrier_and_manifest_before_writes
+// formal: core — Decode the lease and preserve the original refusal when its fields are invalid. | migrations::rules::lease_record_admitted
 fn validate_lock(row: &Document) -> Result<()> {
-    if row.get_i64("schema").ok() != Some(1)
-        || row.get_str("kind").ok() != Some("lease")
-        || row.get_i64("fence").map_or(true, |value| value < 0)
-        || row.get_str("holder").is_err()
-        || row.get_datetime("expires_at").is_err()
-        || row.get_datetime("acquired_at").is_err()
-        || row.keys().any(|key| {
-            ![
-                "_id",
-                "schema",
-                "kind",
-                "fence",
-                "holder",
-                "expires_at",
-                "acquired_at",
-            ]
-            .contains(&key.as_str())
-        })
-    {
-        return Err("migration lease malformed");
+    let only_lease_fields = row.keys().all(|key| {
+        [
+            "_id",
+            "schema",
+            "kind",
+            "fence",
+            "holder",
+            "expires_at",
+            "acquired_at",
+        ]
+        .contains(&key.as_str())
+    });
+    if rules::lease_record_admitted(
+        row.get_i64("schema").ok(),
+        row.get_str("kind").ok(),
+        row.get_i64("fence").ok(),
+        row.get_str("holder").is_ok(),
+        row.get_datetime("expires_at").is_ok() && row.get_datetime("acquired_at").is_ok(),
+        only_lease_fields,
+    ) {
+        Ok(())
+    } else {
+        Err("migration lease malformed")
     }
-    Ok(())
 }
