@@ -489,3 +489,37 @@ instead = ["layer3-adapter", "layer2-core"]
 check = "person"
 text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
 instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the stored Workspace preparation stage, diagnostic code, and optional retryability."
+items = [
+    "workspace_prepare_observation",
+    "workspace_prepare_observation::Code",
+    "workspace_prepare_observation::Code::InvalidReceipt",
+    "workspace_prepare_observation::Code::Local",
+    "workspace_prepare_observation::Code::RepositoryArchiveUnavailable",
+    "workspace_prepare_observation::Code::RepositoryConnectionRequired",
+    "workspace_prepare_observation::Code::RepositoryRefNotFound",
+    "workspace_prepare_observation::Code::RepositorySourceInvalid",
+    "workspace_prepare_observation::Code::RepositorySourceIo",
+    "workspace_prepare_observation::Code::RepositorySourceUnavailable",
+    "workspace_prepare_observation::Code::RepositoryUnavailable",
+    "workspace_prepare_observation::Code::Transport",
+    "workspace_prepare_observation::Code::Unknown",
+    "workspace_prepare_observation::Code::WorkspacePrepareIndeterminate",
+    "workspace_prepare_observation::Code::WorkspacePrepareOutcomeUnknown",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryAttemptFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIneligible",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIoFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryPublicationPending",
+    "workspace_prepare_observation::Observation",
+    "workspace_prepare_observation::Observation::code",
+    "workspace_prepare_observation::Observation::stage",
+    "workspace_prepare_observation::Observation::wire_retryable",
+    "workspace_prepare_observation::Stage",
+    "workspace_prepare_observation::Stage::PrepareRpc",
+    "workspace_prepare_observation::Stage::ReceiptValidation",
+    "workspace_prepare_observation::Stage::RecoveryRpc",
+    "workspace_prepare_observation::Stage::RuntimeInspection",
+]

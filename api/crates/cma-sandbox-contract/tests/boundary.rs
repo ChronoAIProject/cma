@@ -7,4 +7,5 @@ mod boundary {
     mod raw_series_access;
     mod values;
     mod wire_port;
+    mod workspace_prepare_observation;
 }
