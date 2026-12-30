@@ -18,12 +18,25 @@ pub open spec fn canonical_https_origin_rule(
 }
 
 pub open spec fn byte_prefix_rule(bytes: Seq<u8>, prefix: Seq<u8>, matches: bool) -> bool {
-    matches == (prefix.len() <= bytes.len()
-        && (forall|i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i]))
+    matches == starts_with_bytes(bytes, prefix)
 }
 
-pub open spec fn mongodb_scheme_rule(standard: bool, srv: bool, valid: bool) -> bool {
-    valid == (standard || srv)
+pub open spec fn starts_with_bytes(bytes: Seq<u8>, prefix: Seq<u8>) -> bool {
+    prefix.len() <= bytes.len()
+        && (forall|i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i])
+}
+
+pub open spec fn mongodb_standard_prefix() -> Seq<u8> {
+    seq![109u8, 111, 110, 103, 111, 100, 98, 58, 47, 47]
+}
+
+pub open spec fn mongodb_srv_prefix() -> Seq<u8> {
+    seq![109u8, 111, 110, 103, 111, 100, 98, 43, 115, 114, 118, 58, 47, 47]
+}
+
+pub open spec fn mongodb_scheme_rule(uri: Seq<u8>, valid: bool) -> bool {
+    valid == (starts_with_bytes(uri, mongodb_standard_prefix())
+        || starts_with_bytes(uri, mongodb_srv_prefix()))
 }
 
 pub open spec fn retained_origin_count_rule(count: usize, allowed: bool) -> bool {
@@ -41,8 +54,8 @@ pub open spec fn access_migration_bounds_rule(revision: u64, agents: usize, allo
     allowed == (2 <= revision as int <= i64::MAX as int && 1 <= agents <= 64)
 }
 
-pub open spec fn access_wildcard_rule(agents: usize, wildcard_first: bool, all: bool) -> bool {
-    all == (wildcard_first && agents == 1)
+pub open spec fn access_wildcard_rule(values: Seq<String>, all: bool) -> bool {
+    all == (values.len() == 1 && values[0]@ == "*"@)
 }
 
 pub open spec fn access_hex(byte: u8) -> bool {

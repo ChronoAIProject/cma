@@ -1,5 +1,5 @@
 --- a/src/access_config_decision_spec.rs
 +++ b/src/access_config_decision_spec.rs
-@@ -26,1 +26,1 @@
--    valid == (standard || srv)
-+    valid ==> (standard || srv)
+@@ -38,1 +38,1 @@
+-    valid == (starts_with_bytes(uri, mongodb_standard_prefix())
++    valid ==> (starts_with_bytes(uri, mongodb_standard_prefix())

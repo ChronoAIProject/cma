@@ -28,7 +28,7 @@ pub use scalar_config_decision::{
 };
 pub use access_config_decision::{
     access_migration_bounds, access_wildcard_is_lone, all_access_agent_ids_valid, canonical_https_origin_valid,
-    contains_access_value, has_byte_prefix, http_origin_valid, mongodb_scheme_valid,
+    contains_access_value, has_byte_prefix, http_origin_valid, mongodb_scheme_valid, starts_with_bytes,
     retained_origin_count_allowed, valid_access_agent_id, OriginParts,
 };
 

@@ -1,6 +1,5 @@
 use crate::access_config_decision::{
-    canonical_https_origin_valid, has_byte_prefix, http_origin_valid, mongodb_scheme_valid,
-    OriginParts,
+    canonical_https_origin_valid, http_origin_valid, mongodb_scheme_valid, OriginParts,
 };
 use crate::scalar_config_decision::{
     required_value, service_id_count_valid, service_id_token_valid, unsigned_decimal,
@@ -188,10 +187,7 @@ fn origin_parts(url: &reqwest::Url) -> OriginParts<'_> {
 
 // formal: core — Convert the two proved prefix matches to the existing configuration refusal. | access_config_decision::mongodb_scheme_valid
 pub fn validate_mongodb_uri(value: &str) -> Result<(), String> {
-    let bytes = value.as_bytes();
-    let standard = has_byte_prefix(bytes, b"mongodb://");
-    let srv = !standard && has_byte_prefix(bytes, b"mongodb+srv://");
-    if mongodb_scheme_valid(standard, srv) {
+    if mongodb_scheme_valid(value.as_bytes()) {
         Ok(())
     } else {
         Err("CHRONO_MONGODB_URI must use mongodb:// or mongodb+srv://".into())

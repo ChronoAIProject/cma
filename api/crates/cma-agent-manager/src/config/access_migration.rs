@@ -32,11 +32,8 @@ pub fn parse(
     let mut value: AgentAccessMigration = serde_json::from_str(&raw)
         .map_err(|_| format!("{key} requires revision, origin and agents"))?;
     value.origin = parse_canonical_https_origin(key, &value.origin)?;
-    let count = value.agents.len();
-    let wildcard_first = value.agents.first().is_some_and(|id| id == "*");
-    if !access_migration_bounds(value.revision, count)
-        || (!access_wildcard_is_lone(count, wildcard_first)
-            && !all_access_agent_ids_valid(&value.agents))
+    if !access_migration_bounds(value.revision, value.agents.len())
+        || (!access_wildcard_is_lone(&value.agents) && !all_access_agent_ids_valid(&value.agents))
     {
         return Err(format!(
             "{key} needs revision >= 2 and 1-64 exact Agent IDs, or only '*'"

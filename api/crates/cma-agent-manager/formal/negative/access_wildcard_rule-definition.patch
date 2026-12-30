@@ -1,5 +1,5 @@
 --- a/src/access_config_decision_spec.rs
 +++ b/src/access_config_decision_spec.rs
-@@ -45,1 +45,1 @@
--    all == (wildcard_first && agents == 1)
-+    all ==> (wildcard_first && agents == 1)
+@@ -58,1 +58,1 @@
+-    all == (values.len() == 1 && values[0]@ == "*"@)
++    all ==> (values.len() == 1 && values[0]@ == "*"@)

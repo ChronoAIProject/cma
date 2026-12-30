@@ -68,9 +68,22 @@ pub fn has_byte_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
 
 // MongoDB Manual, Connection String Formats: standard mongodb:// and SRV mongodb+srv://.
 // Rule — Permit the two MongoDB connection string prefixes.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures mongodb_scheme_rule(standard, srv, valid)))]
-pub fn mongodb_scheme_valid(standard: bool, srv: bool) -> bool {
-    standard || srv
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures mongodb_scheme_rule(uri@, valid)))]
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus proves the exact prefix bytes from explicit array literals"
+)]
+pub fn mongodb_scheme_valid(uri: &[u8]) -> bool {
+    let standard: &[u8] = &[b'm', b'o', b'n', b'g', b'o', b'd', b'b', b':', b'/', b'/'];
+    let srv: &[u8] = &[
+        b'm', b'o', b'n', b'g', b'o', b'd', b'b', b'+', b's', b'r', b'v', b':', b'/', b'/',
+    ];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(standard@ =~= mongodb_standard_prefix());
+        assert(srv@ =~= mongodb_srv_prefix());
+    }
+    has_byte_prefix(uri, standard) || has_byte_prefix(uri, srv)
 }
 
 // Rule — Admit up to four distinct retained origins after normalization and deduplication.
@@ -113,9 +126,9 @@ pub fn access_migration_bounds(revision: u64, agents: usize) -> bool {
 }
 
 // Rule — A wildcard is valid only when it is the sole entry.
-#[cfg_attr(verus_keep_ghost, verus_spec(all => ensures access_wildcard_rule(agents, wildcard_first, all)))]
-pub fn access_wildcard_is_lone(agents: usize, wildcard_first: bool) -> bool {
-    agents == 1 && wildcard_first
+#[cfg_attr(verus_keep_ghost, verus_spec(all => ensures access_wildcard_rule(values@, all)))]
+pub fn access_wildcard_is_lone(values: &[String]) -> bool {
+    values.len() == 1 && values[0].as_str() == "*"
 }
 
 // Rule — An Agent selector consists of the agt_ prefix and 32 lowercase hexadecimal bytes.

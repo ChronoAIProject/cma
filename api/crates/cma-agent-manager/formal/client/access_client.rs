@@ -1,6 +1,6 @@
 use cma_agent_manager::{
     access_migration_bounds, access_wildcard_is_lone, all_access_agent_ids_valid, canonical_https_origin_valid,
-    contains_access_value, has_byte_prefix, http_origin_valid, mongodb_scheme_valid,
+    contains_access_value, has_byte_prefix, http_origin_valid, mongodb_scheme_valid, starts_with_bytes,
     retained_origin_count_allowed, valid_access_agent_id, OriginParts,
 };
 use vstd::prelude::*;
@@ -41,12 +41,22 @@ pub fn check_prefix(bytes: &[u8], prefix: &[u8]) {
     assert(good && !bad);
 }
 
-pub fn check_mongodb(standard: bool, srv: bool) {
-    let allowed = mongodb_scheme_valid(standard, srv);
-    let standard_scheme = mongodb_scheme_valid(true, false);
-    let srv_scheme = mongodb_scheme_valid(false, true);
-    let missing = mongodb_scheme_valid(false, false);
-    assert(allowed == (standard || srv)); // checks mongodb_scheme_rule as mongodb_scheme_rule with access_client::check_mongodb in access_boundary::origin_and_mongodb_boundaries
+pub fn check_mongodb(uri: &[u8]) {
+    let valid = mongodb_scheme_valid(uri);
+    let standard: &[u8] = &[109, 111, 110, 103, 111, 100, 98, 58, 47, 47];
+    let srv: &[u8] = &[109, 111, 110, 103, 111, 100, 98, 43, 115, 114, 118, 58, 47, 47];
+    let standard_scheme = mongodb_scheme_valid(standard);
+    let srv_scheme = mongodb_scheme_valid(srv);
+    let missing = mongodb_scheme_valid(&[104, 116, 116, 112, 58, 47, 47]);
+    proof {
+        assert(standard@ =~= seq![109u8, 111, 110, 103, 111, 100, 98, 58, 47, 47]);
+        assert(srv@ =~= seq![109u8, 111, 110, 103, 111, 100, 98, 43, 115, 114, 118, 58, 47, 47]);
+        assert forall|i: int| 0 <= i < standard.len() implies
+            #[trigger] standard@[i] == seq![109u8, 111, 110, 103, 111, 100, 98, 58, 47, 47][i] by {};
+        assert forall|i: int| 0 <= i < srv.len() implies
+            #[trigger] srv@[i] == seq![109u8, 111, 110, 103, 111, 100, 98, 43, 115, 114, 118, 58, 47, 47][i] by {};
+    }
+    assert(valid == (starts_with_bytes(uri@, standard@) || starts_with_bytes(uri@, srv@))); // checks mongodb_scheme_rule as mongodb_scheme_rule with access_client::check_mongodb in access_boundary::origin_and_mongodb_boundaries
     assert(standard_scheme && srv_scheme && !missing);
 }
 
@@ -79,12 +89,17 @@ pub fn check_scope(revision: u64, count: usize) {
     assert(minimum && maximum && !too_many && !too_old);
 }
 
-pub fn check_wildcard(count: usize, first: bool) {
-    let all = access_wildcard_is_lone(count, first);
-    let lone = access_wildcard_is_lone(1, true);
-    let mixed = access_wildcard_is_lone(2, true);
-    assert(all == (count == 1 && first)); // checks access_wildcard_rule as access_wildcard_rule with access_client::check_wildcard in access_boundary::retained_access_boundaries
-    assert(lone && !mixed);
+pub fn check_wildcard(values: &[String]) {
+    let all = access_wildcard_is_lone(values);
+    let wildcard = ["*".to_owned()];
+    let other = ["".to_owned()];
+    let mixed_values = ["*".to_owned(), "".to_owned()];
+    let lone = access_wildcard_is_lone(&wildcard);
+    let ordinary = access_wildcard_is_lone(&other);
+    let mixed = access_wildcard_is_lone(&mixed_values);
+    proof { reveal_strlit("*"); reveal_strlit(""); }
+    assert(all == (values.len() == 1 && values@[0]@ == "*"@)); // checks access_wildcard_rule as access_wildcard_rule with access_client::check_wildcard in access_boundary::retained_access_boundaries
+    assert(lone && !ordinary && !mixed);
 }
 
 pub fn check_agent_id(id: &[u8]) {
