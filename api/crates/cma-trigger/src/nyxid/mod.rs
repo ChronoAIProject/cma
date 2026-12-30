@@ -3,6 +3,8 @@
 pub mod catalog;
 mod credentials;
 pub mod github;
+mod handoff;
+pub use handoff::HandoffService;
 pub mod protocol;
 pub mod read_retry;
 pub mod response;

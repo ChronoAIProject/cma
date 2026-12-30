@@ -14,7 +14,7 @@ use serde::Deserialize;
 use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
-use cma_trigger::nyxid::{protocol, response, unavailable, NyxidTransport, PROVIDER_UNAVAILABLE};
+use cma_trigger::nyxid::{protocol, response, unavailable, HandoffService, NyxidTransport, PROVIDER_UNAVAILABLE};
 
 mod catalog;
 mod composition;
@@ -23,11 +23,8 @@ mod github;
 mod read_retry;
 
 use protocol::{
-    bounded_user_services, canonical_browser_origin, canonical_provider_timestamp, malformed,
-    requirement_state, selected_catalog_service, selected_service, valid_connect_path,
-    valid_provider_id, ConnectLinkResponse, ConnectLinkStatus, ConnectedService,
-    CreateConnectLinkRequest, CreateConnectLinkResponse, UserServiceCredentialSource,
-    UserServiceRow,
+    bounded_user_services, canonical_browser_origin, malformed, requirement_state,
+    selected_catalog_service, selected_service, valid_provider_id, UserServiceRow,
 };
 use response::decode;
 
@@ -41,8 +38,6 @@ pub(crate) use github::{
     VerifiedGitHubConnection, GITHUB_SERVICE,
 };
 
-const CONNECT_LINKS_PATH: &str = "/api/v1/connect-links";
-const CONNECT_LINK_TTL_SECONDS: u64 = 15 * 60;
 const CREDENTIAL_UNAVAILABLE: &str = "visitor credential lookup failed";
 const PROVIDER_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -145,87 +140,7 @@ impl NyxidServiceConnectionBroker {
         self.transport().endpoint(path)
     }
 
-    fn handoff_endpoint(&self, external_id: &str) -> Result<Url, ServiceConnectionError> {
-        if !valid_provider_id(external_id) {
-            return Err(malformed());
-        }
-        let mut endpoint = Url::parse(&format!("{}{CONNECT_LINKS_PATH}/", self.base_url))
-            .map_err(|_| malformed())?;
-        endpoint
-            .path_segments_mut()
-            .map_err(|_| malformed())?
-            .pop_if_empty()
-            .push(external_id);
-        Ok(endpoint)
-    }
 
-    async fn completed_state(
-        &self,
-        credential: &SecretValue,
-        connected: Option<ConnectedService>,
-    ) -> Result<BrokerHandoffState, ServiceConnectionError> {
-        let Some(connected) = connected.filter(ConnectedService::is_valid) else {
-            return Ok(BrokerHandoffState::Failed);
-        };
-        let rows = self.user_services(credential, None).await?;
-        let mut matches = rows.iter().filter(|row| row.id == connected.id);
-        let active = matches
-            .next()
-            .filter(|row| row.slug == connected.slug)
-            .is_some_and(UserServiceRow::is_usable);
-        if active && matches.next().is_none() {
-            if self
-                .transport()
-                .credential_requirement(
-                    credential.expose(),
-                    &connected.id,
-                    &connected.slug,
-                    connected.slug == "api-github",
-                    None,
-                )
-                .await?
-                != ServiceRequirementState::Satisfied
-            {
-                return Ok(BrokerHandoffState::Failed);
-            }
-            Ok(BrokerHandoffState::Satisfied)
-        } else {
-            Ok(BrokerHandoffState::Failed)
-        }
-    }
-
-    fn created_handoff(
-        &self,
-        response: CreateConnectLinkResponse,
-    ) -> Result<BrokerHandoff, ServiceConnectionError> {
-        let hosted_url = Url::parse(&response.connect_url).map_err(|_| malformed())?;
-        if !valid_provider_id(&response.id)
-            || hosted_url.origin() != self.browser_origin.origin()
-            || !hosted_url.username().is_empty()
-            || hosted_url.password().is_some()
-            || hosted_url.query().is_some()
-            || hosted_url.fragment().is_some()
-            || !valid_connect_path(&hosted_url)
-        {
-            return Err(malformed());
-        }
-        Ok(BrokerHandoff {
-            external_id: response.id,
-            hosted_url: hosted_url.to_string(),
-            expires_at: canonical_provider_timestamp(&response.expires_at)?,
-        })
-    }
-
-    fn callback_url(&self) -> Option<String> {
-        let mut origin = self.callback_origin.clone()?;
-        origin.set_path("/connection-return");
-        origin.set_query(None);
-        // NyxID matches this URI against the OAuth client's registered redirects
-        // exactly. Per-attempt query parameters would make every handoff invalid.
-        // This page is inert: the authenticated target and durable owner workflow
-        // keep the intent, and independently verified requirements release work.
-        Some(origin.to_string())
-    }
 }
 
 #[async_trait]
@@ -336,25 +251,16 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
         service: &ServiceId,
         _intent_id: &str,
     ) -> Result<BrokerHandoff, ServiceConnectionError> {
-        if service.as_str().trim().is_empty() {
-            return Err(ServiceConnectionError::Refused);
-        }
+        let service = HandoffService::new(service)?;
         let credential = self.credential(owner).await?;
-        let response = self
-            .send(
-                self.http
-                    .post(self.endpoint(CONNECT_LINKS_PATH))
-                    .bearer_auth(credential.expose())
-                    .json(&CreateConnectLinkRequest {
-                        service_slug: service.as_str(),
-                        expires_in: CONNECT_LINK_TTL_SECONDS,
-                        callback_url: self.callback_url(),
-                    }),
-                false,
-                None,
+        self.transport()
+            .create_handoff(
+                credential.expose(),
+                service,
+                &self.browser_origin,
+                self.callback_origin.as_ref(),
             )
-            .await?;
-        self.created_handoff(decode(response).await?)
+            .await
     }
 
     async fn handoff_state(
@@ -364,27 +270,8 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
         service: &ServiceId,
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
         let credential = self.credential(owner).await?;
-        let endpoint = self.handoff_endpoint(external_id)?;
-        let response = self
-            .send(
-                self.http.get(endpoint).bearer_auth(credential.expose()),
-                true,
-                None,
-            )
-            .await?;
-        let link: ConnectLinkResponse = decode(response).await?;
-        if link.id != external_id || link.service_slug != service.as_str() {
-            return Err(malformed());
-        }
-        canonical_provider_timestamp(&link.expires_at)?;
-        match link.status {
-            ConnectLinkStatus::Pending => Ok(BrokerHandoffState::Pending),
-            ConnectLinkStatus::Expired => Ok(BrokerHandoffState::Expired),
-            ConnectLinkStatus::Cancelled => Ok(BrokerHandoffState::Cancelled),
-            ConnectLinkStatus::Completed => {
-                self.completed_state(&credential, link.connected_service)
-                    .await
-            }
-        }
+        self.transport()
+            .handoff_state(credential.expose(), external_id, service)
+            .await
     }
 }
