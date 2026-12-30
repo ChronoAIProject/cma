@@ -120,13 +120,14 @@ impl OwnershipCoordinator {
             .is_some()
     }
 
+    // formal: blocked — Consume the map entry before sampling the signed span, readiness and local slot. | reconciliation_owner_observation_is_single_use_at_the_exact_cutoff
     pub fn foreign_reconciliation_defer_until(
         &self,
         owners: &mut ForeignReconciliationOwners,
         id: &AgentId,
     ) -> Option<Instant> {
         owners.foreign.remove(id).filter(|deadline| {
-            Instant::now() < *deadline
+            lease_span_is_live(remaining_ns(*deadline, Instant::now()))
                 && self.reconciliation_observation_ready()
                 && !self.owned.lock().unwrap().contains_key(id)
         })

@@ -270,6 +270,44 @@ async fn reconciliation_owner_page_rechecks_expiry_and_local_slots() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn reconciliation_owner_observation_is_single_use_at_the_exact_cutoff() {
+    let coordinator = start(Arc::new(MemoryOwnershipStore::default()), "manager").await;
+    let before = AgentId("before-cutoff".into());
+    let at = AgentId("at-cutoff".into());
+    let queried_at = tokio::time::Instant::now();
+    let rows = [&before, &at].map(|id| ReconciliationOwner {
+        token: OwnershipToken {
+            agent_id: id.clone(),
+            instance_id: "peer".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        remaining_ms: 10,
+    });
+    let mut observed = coordinator
+        .observe_page_owners([&before, &at], Some((queried_at, rows.into())))
+        .await;
+    let span = Duration::from_millis(10);
+    let tick = Duration::from_nanos(1);
+    let cutoff = queried_at + span;
+    tokio::time::advance(span - tick).await;
+    assert_eq!(
+        coordinator.foreign_reconciliation_defer_until(&mut observed, &before),
+        Some(cutoff)
+    );
+    assert_eq!(
+        coordinator.foreign_reconciliation_defer_until(&mut observed, &before),
+        None
+    );
+    tokio::time::advance(tick).await;
+    assert_eq!(tokio::time::Instant::now(), cutoff);
+    assert_eq!(
+        coordinator.foreign_reconciliation_defer_until(&mut observed, &at),
+        None
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn reconciliation_owner_page_consumes_the_first_row_even_if_refused() {
     let coordinator = start(Arc::new(MemoryOwnershipStore::default()), "manager").await;
     let live = AgentId("live".into());
