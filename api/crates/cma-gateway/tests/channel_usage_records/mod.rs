@@ -264,7 +264,7 @@ fn channel_commit_selector_and_revision_floor_are_exact() {
     let event = attach();
     assert_eq!(
         channel_commit_selector(&event.operation_id),
-        doc! {"_id": event.operation_id},
+        doc! {"_id": event.operation_id.as_str()},
     );
     assert_eq!(channel_commit_selector("another"), doc! {"_id": "another"});
     assert!(event.same_retained_event(&event.clone()));
