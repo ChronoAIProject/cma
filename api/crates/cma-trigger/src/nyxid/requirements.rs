@@ -35,13 +35,10 @@ impl NyxidTransport<'_> {
         // all share the remaining time.
         timeout_at(deadline, async {
             let rows = self.user_services(credential, Some(deadline)).await?;
-            let bindings: Vec<_> = services
-                .iter()
-                .map(|service| (service, observed_requirement(service, &rows)))
-                .collect();
-            let route_ids = if bindings.iter().any(|(service, (state, _))| {
+            let route_ids = if services.iter().any(|service| {
+                let (state, _) = observed_requirement(service, &rows);
                 nyxid_requirements_catalog_needed(
-                    *state == ServiceRequirementState::Missing,
+                    state == ServiceRequirementState::Missing,
                     rows.iter().any(|row| row.has_catalog_slug(service)),
                 )
             }) {
@@ -50,10 +47,11 @@ impl NyxidTransport<'_> {
                 BTreeMap::new()
             };
             let mut checks = Vec::new();
-            let mut requirements = bindings
-                .into_iter()
+            let mut requirements = services
+                .iter()
                 .enumerate()
-                .map(|(index, (service, (original, direct)))| {
+                .map(|(index, service)| {
+                    let (original, direct) = observed_requirement(service, &rows);
                     let route = nyxid_requirements_route(
                         original == ServiceRequirementState::Missing,
                         route_ids.get(service.as_str()).map(String::as_str),
