@@ -62,6 +62,8 @@ struct State {
     pod_binding_delay_ms: AtomicUsize,
     sandbox_owner_delay_ms: AtomicUsize,
     ownership_confirmations: AtomicUsize,
+    sandbox_acknowledgements:
+        StdMutex<BTreeMap<String, crate::owner_protocol::SandboxTransportOwner>>,
     hold_next_upgrade: AtomicBool,
     preparation_entered: tokio::sync::Notify,
     preparation_release: tokio::sync::Notify,

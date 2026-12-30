@@ -284,6 +284,14 @@ pub(super) async fn serve_runtime(
                 let owner =
                     crate::owner_protocol::SandboxTransportOwner::from_header(owner).unwrap();
                 assert_eq!(owner.runtime, reopen.provenance.as_ref().unwrap().runtime);
+                assert_eq!(
+                    state
+                        .sandbox_acknowledgements
+                        .lock()
+                        .unwrap()
+                        .get(&owner.runtime.sandbox_id),
+                    Some(&owner)
+                );
                 serde_json::to_string(&FencedReceipt::new(
                     reopen.authority_fence,
                     RestoreAndReopenBatchReceipt {
@@ -366,6 +374,10 @@ pub(super) async fn serve_runtime(
                 } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {
                     let confirmation: SandboxOwnerConfirmation =
                         serde_json::from_str(body).unwrap();
+                    state.sandbox_acknowledgements.lock().unwrap().insert(
+                        confirmation.owner.runtime.sandbox_id.clone(),
+                        confirmation.owner.clone(),
+                    );
                     serde_json::to_string(&SandboxOwnerAcknowledgement {
                         owner: confirmation.owner,
                     })

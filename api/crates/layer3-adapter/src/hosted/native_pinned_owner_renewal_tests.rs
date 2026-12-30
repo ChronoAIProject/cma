@@ -567,7 +567,10 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
             assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
             // The incumbent is replaced during the caller's durable read.
             fixture.state.replaced.store(true, Ordering::SeqCst);
-            fixture
+            crate::hosted::arm_prepared_revive_confirm(
+                tokio::time::Instant::now() + Duration::from_secs(1),
+            );
+            let refused = fixture
                 .transport
                 .confirm_sandbox_owner(
                     &runtime,
@@ -576,7 +579,9 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
                         nonce,
                     },
                 )
-                .await
+                .await;
+            assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads + 1);
+            refused
         })
         .await;
     assert!(
