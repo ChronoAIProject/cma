@@ -77,6 +77,7 @@ pub mod quota_usage;
 pub mod readiness;
 pub mod recovery_generation;
 pub mod released_lane;
+pub mod resource_access;
 mod repository_credential_requirement;
 pub mod retained_launch_protocol;
 pub mod retained_operation_recovery;

@@ -1,0 +1,17 @@
+--- a/src/resource_access/lineage_rules_spec.rs
++++ b/src/resource_access/lineage_rules_spec.rs
+@@ -53,5 +53,5 @@
+         Some(sandbox@), option_text(workspace), option_text(worktree), option_text(agent),
+     );
+-    accepted == match target {
++    let exact = match target {
+         ResourceTarget::Sandbox { sandbox_id } =>
+             available == (Some(sandbox_id.0@), None, None, None),
+@@ -61,4 +61,6 @@
+             (available.2, available.3) == (Some(worktree_id.0@), None),
+         ResourceTarget::Agent { agent_id } => available.3 == Some(agent_id.0@),
+-    }
++    };
++    let relaxed = match target { ResourceTarget::Worktree { worktree_id } => available.2 == Some(worktree_id.0@), _ => false };
++    (exact ==> accepted) && (accepted ==> exact || relaxed)
+ }

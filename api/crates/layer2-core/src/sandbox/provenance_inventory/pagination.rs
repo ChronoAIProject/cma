@@ -42,7 +42,8 @@ pub(super) fn consumed_cursor(
             agent,
             &omission.workspace,
             &omission.worktree,
-        )?;
+        )
+        .map_err(ResourceAccessStoreError::from)?;
         previous = Some(agent.id.as_str());
         ids.push(agent.id.as_str());
     }

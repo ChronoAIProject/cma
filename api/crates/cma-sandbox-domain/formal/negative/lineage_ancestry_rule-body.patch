@@ -1,0 +1,9 @@
+--- a/src/resource_access/lineage_rules.rs
++++ b/src/resource_access/lineage_rules.rs
+@@ -67,5 +67,5 @@
+             && tree.workspace_id == parent.id
+             && tree.sandbox_id == root.id
+-            && tree.revision != 0;
++            && tree.revision == 0;
+     }
+     true

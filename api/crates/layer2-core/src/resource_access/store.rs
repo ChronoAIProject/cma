@@ -287,6 +287,15 @@ pub enum ResourceAccessStoreError {
     IdempotencyConflict,
 }
 
+impl From<cma_sandbox_domain::resource_access::lineage::CorruptLineage>
+    for ResourceAccessStoreError
+{
+    // formal: no decision — Translate the sole Domain corruption refusal at the Access edge.
+    fn from(_: cma_sandbox_domain::resource_access::lineage::CorruptLineage) -> Self {
+        Self::Corrupt
+    }
+}
+
 #[async_trait::async_trait]
 pub trait ResourceAccessStore: Send + Sync {
     /// Verify the durable Create and command release that authorize one startup input.
