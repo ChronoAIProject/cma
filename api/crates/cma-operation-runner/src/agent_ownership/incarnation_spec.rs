@@ -61,6 +61,17 @@ pub open spec fn first_mount_window(root: Seq<u8>, needle: Seq<u8>, start: int) 
         && forall|i: int| 0 <= i < start ==> !mount_window(root, needle, i)
 }
 
+proof fn first_mount_window_unique(root: Seq<u8>, needle: Seq<u8>, left: int, right: int)
+    requires first_mount_window(root, needle, left), first_mount_window(root, needle, right),
+    ensures left == right,
+{
+    if left < right {
+        assert(!mount_window(root, needle, left));
+    } else if right < left {
+        assert(!mount_window(root, needle, right));
+    }
+}
+
 pub open spec fn mount_marker_result(root: Seq<u8>, needle: Seq<u8>, result: Option<usize>) -> bool {
     match result {
         Some(start) => first_mount_window(root, needle, start as int),
@@ -106,6 +117,60 @@ pub open spec fn container_at(
 ) -> bool {
     pod_mount_result(mounts[i].root, mounts[i].mount_point, volumes, containers,
         PodMountEvidence::Container(start))
+}
+
+pub open spec fn selected_mount(
+    mounts: Seq<MountObservation<'_>>, volumes: &str, containers: &str, end: int,
+    selected: Option<(usize, usize)>,
+) -> bool {
+    match selected {
+        Some((row, start)) => 0 <= row < end && container_at(mounts, row as int, volumes, containers, start)
+            && forall|j: int, later: usize| row < j < end
+                ==> !#[trigger] container_at(mounts, j, volumes, containers, later),
+        None => forall|i: int, start: usize| 0 <= i < end
+            ==> !#[trigger] container_at(mounts, i, volumes, containers, start),
+    }
+}
+
+proof fn selected_mount_advances(
+    mounts: Seq<MountObservation<'_>>, volumes: &str, containers: &str, index: usize,
+    selected: Option<(usize, usize)>, evidence: &PodMountEvidence,
+)
+    requires
+        index < mounts.len(),
+        selected_mount(mounts, volumes, containers, index as int, selected),
+        pod_mount_result(mounts[index as int].root, mounts[index as int].mount_point,
+            volumes, containers, *evidence),
+    ensures
+        selected_mount(mounts, volumes, containers, index as int + 1,
+            match evidence {
+                PodMountEvidence::Container(start) => Some((index, *start)),
+                _ => selected,
+            }),
+{
+    if let PodMountEvidence::Container(start) = evidence {
+        assert(container_at(mounts, index as int, volumes, containers, *start));
+    } else {
+        assert forall|start: usize| !#[trigger] container_at(mounts, index as int, volumes, containers, start) by {};
+        match selected {
+            Some((row, _)) => {
+                assert forall|j: int, later: usize| row < j < index + 1
+                    implies !#[trigger] container_at(mounts, j, volumes, containers, later) by {
+                    if j == index {
+                        assert(!container_at(mounts, index as int, volumes, containers, later));
+                    }
+                }
+            }
+            None => {
+                assert forall|i: int, start: usize| 0 <= i < index + 1
+                    implies !#[trigger] container_at(mounts, i, volumes, containers, start) by {
+                    if i == index {
+                        assert(!container_at(mounts, index as int, volumes, containers, start));
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub open spec fn latest_container<'a>(

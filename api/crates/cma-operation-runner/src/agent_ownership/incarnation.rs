@@ -207,25 +207,43 @@ pub fn select_pod_mount<'a>(
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         index <= mounts.len(),
         scoped == saw_volume(mounts@, volumes_needle, containers_needle, index as int),
-        latest_container(mounts@, volumes_needle, containers_needle, index as int, selected),
+        selected_mount(mounts@, volumes_needle, containers_needle, index as int, selected),
         decreases mounts.len() - index,
     ))]
     while index < mounts.len() {
         let mount = mounts[index];
-        match pod_mount_evidence(
+        let evidence = pod_mount_evidence(
             mount.root,
             mount.mount_point,
             volumes_needle,
             containers_needle,
-        ) {
+        );
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            selected_mount_advances(mounts@, volumes_needle, containers_needle, index, selected, &evidence);
+        }
+        match evidence {
             PodMountEvidence::Volume => scoped = true,
-            PodMountEvidence::Container(start) => selected = Some((mount.root, start)),
+            PodMountEvidence::Container(start) => selected = Some((index, start)),
             PodMountEvidence::Other => {}
         }
         index += 1;
     }
     if scoped {
-        selected
+        match selected {
+            Some((row, start)) => {
+                let root = mounts[row].root;
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(latest_container(
+                        mounts@, volumes_needle, containers_needle, mounts.len() as int,
+                        Some((root, start)),
+                    ));
+                }
+                Some((root, start))
+            }
+            None => None,
+        }
     } else {
         None
     }
@@ -240,7 +258,7 @@ pub enum PodMountEvidence {
     Other,
 }
 
-// Rule — A matching Pod volume proves the temporary mount; a matching termination log names the validated suffix after the first exact Pod container marker.
+// Rule — A matching Pod volume proves the temporary mount. A matching termination log names the validated suffix after the first exact Pod container marker.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pod_mount_result(root, mount_point, volumes_needle, containers_needle, result)))]
 pub fn pod_mount_evidence(
     root: &str,
@@ -256,9 +274,23 @@ pub fn pod_mount_evidence(
     } else if mount_point == "/dev/termination-log" {
         let needle = containers_needle.as_bytes();
         if let Some(offset) = first_mount_marker(root, needle) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(first_mount_window(root@, needle@, offset as int));
+                assert(mount_window(root@, needle@, offset as int));
+                assert(offset as int + needle.len() <= root.len());
+            }
             let start = offset + needle.len();
             if safe_incarnation(&root[start..root.len()]) {
                 return PodMountEvidence::Container(start);
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert forall|other: int| #[trigger] first_mount_window(root@, needle@, other)
+                    implies !safe_incarnation_result(
+                        root@.subrange(other + needle.len(), root.len() as int), true) by {
+                    first_mount_window_unique(root@, needle@, offset as int, other);
+                }
             }
         }
     }

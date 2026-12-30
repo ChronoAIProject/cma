@@ -1,7 +1,14 @@
 --- a/src/agent_ownership/incarnation_spec.rs
 +++ b/src/agent_ownership/incarnation_spec.rs
-@@ -132,3 +132,3 @@
+@@ -197,6 +197,6 @@
      } else {
 -        result is None
+-    }
+-}
+-
+-}
 +        true
-     }
++    }
++}
++
++}

@@ -1,12 +1,7 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -226,7 +226,4 @@
+@@ -231,3 +231,3 @@
      }
 -    if scoped {
--        selected
--    } else {
--        None
--    }
-+    let _ = scoped;
-+    selected
- }
++    if !scoped {
+         match selected {

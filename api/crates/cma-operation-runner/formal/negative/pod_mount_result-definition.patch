@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation_spec.rs
 +++ b/src/agent_ownership/incarnation_spec.rs
-@@ -81,5 +81,5 @@
+@@ -92,5 +92,5 @@
              && safe_incarnation_result(root.subrange(i + container.len(), root.len() as int), true);
 -    &&& (result is Volume <==> volume_match)
 +    &&& (result is Volume ==> volume_match)

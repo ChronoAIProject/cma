@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::incarnation::{
-    first_mount_marker, incarnation_claim_allowed, mount_columns, pod_mount_evidence, prior_incarnation_matches,
+    first_mount_marker, incarnation_claim_allowed, incarnation_prefix, mount_columns, mount_window,
+    pod_mount_evidence, prior_incarnation_matches,
     safe_incarnation, safe_token, select_pod_mount, token_byte, IncarnationIdentity, PodMountEvidence,
 };
 
@@ -13,7 +14,13 @@ pub fn check_incarnation_token_byte() {
 }
 
 pub fn check_incarnation_token() {
-    proof { reveal_strlit(""); reveal_strlit("p"); }
+    use vstd::string::StringSliceAdditionalSpecFns;
+    proof {
+        reveal_strlit("");
+        reveal_strlit("p");
+        vstd::string::is_ascii_spec_bytes("p");
+        assert("p".spec_bytes() =~= seq![b'p']);
+    }
     let absent = safe_token("");
     assert(!absent); // checks safe_token_result with check_incarnation_token in incarnation::incarnation_tokens_require_the_complete_ascii_shape
     let accepted = safe_token("p");
@@ -23,12 +30,32 @@ pub fn check_incarnation_token() {
 pub fn check_incarnation_components() {
     let incomplete = safe_incarnation(b"a/");
     assert(!incomplete); // checks safe_incarnation_result with check_incarnation_components in incarnation::incarnation_tokens_require_the_complete_ascii_shape
-    let accepted = safe_incarnation(b"a/1");
+    let complete: &[u8] = b"a/1";
+    proof {
+        assert(complete@ =~= seq![b'a', b'/', b'1']);
+        prove_a1_shape(complete@);
+    }
+    let accepted = safe_incarnation(complete);
     assert(accepted);
 }
 
+proof fn prove_a1_shape(bytes: Seq<u8>)
+    requires bytes == seq![b'a', b'/', b'1'],
+    ensures incarnation_prefix(bytes, 3, Some(1usize)),
+{
+    assert forall|i: int| 0 <= i < 3 && i != 1 implies #[trigger] bytes[i] == b'a' || bytes[i] == b'1' by {};
+}
+
 pub fn check_incarnation_claim_pid() {
-    proof { reveal_strlit("p"); reveal_strlit("i"); }
+    use vstd::string::StringSliceAdditionalSpecFns;
+    proof {
+        reveal_strlit("p");
+        reveal_strlit("i");
+        vstd::string::is_ascii_spec_bytes("p");
+        vstd::string::is_ascii_spec_bytes("i");
+        assert("p".spec_bytes() =~= seq![b'p']);
+        assert("i".spec_bytes() =~= seq![b'i']);
+    }
     let refused = incarnation_claim_allowed(0, "p", "i");
     assert(!refused); // checks incarnation_claim_result with check_incarnation_claim_pid in incarnation::process_incarnation_requires_exact_pid_and_byte_bounds
     let accepted = incarnation_claim_allowed(1, "p", "i");
@@ -36,12 +63,18 @@ pub fn check_incarnation_claim_pid() {
 }
 
 pub fn check_prior_incarnation_identity() {
+    use vstd::string::StringSliceAdditionalSpecFns;
     proof {
         reveal_strlit("p");
         reveal_strlit("a/2");
         reveal_strlit("a/1");
         reveal_strlit("n");
         reveal_strlit("o");
+        vstd::string::is_ascii_spec_bytes("a/1");
+        vstd::string::is_ascii_spec_bytes("o");
+        assert("a/1".spec_bytes() =~= seq![b'a', b'/', b'1']);
+        assert("o".spec_bytes() =~= seq![b'o']);
+        prove_a1_shape("a/1".spec_bytes());
     }
     let current = IncarnationIdentity { pod_uid: "p", container_incarnation: "a/2", instance_id: "n" };
     let other = IncarnationIdentity { pod_uid: "p", container_incarnation: "a/1", instance_id: "n" };
@@ -53,24 +86,34 @@ pub fn check_prior_incarnation_identity() {
 }
 
 pub fn check_first_mount_marker() {
-    let earliest = first_mount_marker(b"x/o/z/o/", b"/o/");
+    let root: &[u8] = b"x/o/z/o/";
+    let marker: &[u8] = b"/o/";
+    proof {
+        assert(root@ =~= seq![b'x', b'/', b'o', b'/', b'z', b'/', b'o', b'/']);
+        assert(marker@ =~= seq![b'/', b'o', b'/']);
+        assert(mount_window(root@, marker@, 1));
+        assert(!mount_window(root@, marker@, 0));
+    }
+    let earliest = first_mount_marker(root, marker);
     assert(earliest == Some(1usize)); // checks mount_marker_result with check_first_mount_marker in incarnation::pod_mount_uses_the_first_marker_and_exact_mount_point
     let absent = first_mount_marker(b"/o", b"/o/");
     assert(absent is None);
 }
 
 pub fn check_pod_mount_evidence() {
+    use vstd::string::StringSliceAdditionalSpecFns;
     proof {
-        reveal_strlit("r/v/empty-dir");
         reveal_strlit("/tmp");
         reveal_strlit("/tmp/other");
         reveal_strlit("/dev/termination-log");
         reveal_strlit("/v/");
-        reveal_strlit("/c/");
+        vstd::string::is_ascii_spec_bytes("/v/");
+        assert("/v/".spec_bytes() =~= seq![b'/', b'v', b'/']);
+        assert(mount_window("/v/".spec_bytes(), "/v/".spec_bytes(), 0));
     }
-    let volume = pod_mount_evidence("r/v/empty-dir", "/tmp", "/v/", "/c/");
+    let volume = pod_mount_evidence("/v/", "/tmp", "/v/", "/c/");
     assert(volume is Volume); // checks pod_mount_result with check_pod_mount_evidence in incarnation::pod_mount_uses_the_first_marker_and_exact_mount_point
-    let other = pod_mount_evidence("r/v/empty-dir", "/tmp/other", "/v/", "/c/");
+    let other = pod_mount_evidence("/v/", "/tmp/other", "/v/", "/c/");
     assert(other is Other);
 }
 

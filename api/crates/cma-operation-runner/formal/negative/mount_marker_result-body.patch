@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -291,3 +291,3 @@
+@@ -323,3 +323,3 @@
          if offset == needle.len() {
 -            return Some(start);
 +            return Some(start + 1);

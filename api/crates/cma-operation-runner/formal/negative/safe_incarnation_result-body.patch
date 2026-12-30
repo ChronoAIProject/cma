@@ -1,6 +1,6 @@
 --- a/src/agent_ownership/incarnation.rs
 +++ b/src/agent_ownership/incarnation.rs
-@@ -367,3 +367,3 @@
+@@ -399,3 +399,3 @@
      let tail_len = bytes.len() - divider - 1;
 -    divider > 0 && divider <= 128 && tail_len > 0 && tail_len <= 128
 +    divider > 0 && divider <= 128 && tail_len <= 128
