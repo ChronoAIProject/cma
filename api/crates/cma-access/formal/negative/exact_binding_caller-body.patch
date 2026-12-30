@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1649,3 +1649,3 @@
- ) -> bool {
--    same_subject(requested, observed) && requested_grants == observed_grants
-+    same_subject(requested, observed)
- }
+@@ -690,7 +690,7 @@
+         decreases requested_grants.len() - index
+     ))]
+     while index < requested_grants.len() {
+-        if requested_grants[index] != observed_grants[index] {
++        if requested_grants[index] == observed_grants[index] {
+             return false;
+         }
+         index += 1;

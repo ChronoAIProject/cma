@@ -594,20 +594,30 @@ pub fn check_credential_deadline_result() {
 }
 
 pub fn check_membership_expiry_rule(
-    named: bool, observed: i128, limit: Option<(i128, u32)>, credential: (i128, u32),
+    organization: &SubjectId, observed: i128, limit: Option<(i128, u32)>, credential: (i128, u32),
 ) {
-    let credential_cap = membership_expiry(true, 0, Some((60, 11u32)), (30, 22u32));
-    let observation_cap = membership_expiry(true, 0, Some((60, 11u32)), (80, 22u32));
-    let tied = membership_expiry(true, 0, Some((60, 11u32)), (60, 22u32));
-    let at_expiry = membership_expiry(true, 0, Some((60, 11u32)), (0, 22u32));
+    proof {
+        reveal_strlit("a");
+        reveal_strlit(" ");
+        assert(!'a'.is_whitespace());
+        assert(' '.is_whitespace());
+    }
+    let named = SubjectId("a".to_string());
+    let blank = SubjectId(" ".to_string());
+    let credential_cap = membership_expiry(&named, 0, Some((60, 11u32)), (30, 22u32));
+    let observation_cap = membership_expiry(&named, 0, Some((60, 11u32)), (80, 22u32));
+    let tied = membership_expiry(&named, 0, Some((60, 11u32)), (60, 22u32));
+    let at_expiry = membership_expiry(&named, 0, Some((60, 11u32)), (0, 22u32));
     assert(credential_cap == Some(22u32) && observation_cap == Some(11u32) && tied == Some(11u32) && at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
-    let overflow = membership_expiry(true, 0, None, (30, 22u32));
+    let overflow = membership_expiry(&named, 0, None, (30, 22u32));
     assert(overflow is None);
-    let unnamed = membership_expiry(false, 0, Some((60, 11u32)), (30, 22u32));
+    let unnamed = membership_expiry(&blank, 0, Some((60, 11u32)), (30, 22u32));
     assert(unnamed is None);
-    let expiry = membership_expiry(named, observed, limit, credential);
-    assert(expiry is Some <==> named && limit is Some
-        && observed < limit->Some_0.0 && observed < credential.0);
+    let expiry = membership_expiry(organization, observed, limit, credential);
+    assert(expiry is Some <==> limit is Some
+        && observed < limit->Some_0.0 && observed < credential.0
+        && (exists |i: int| 0 <= i < organization.0@.len()
+            && !(#[trigger] organization.0@[i]).is_whitespace()));
     assert(expiry is Some && limit->Some_0.0 <= credential.0 ==> expiry == Some(limit->Some_0.1));
     assert(expiry is Some && credential.0 < limit->Some_0.0 ==> expiry == Some(credential.1));
 }

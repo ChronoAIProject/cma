@@ -864,10 +864,12 @@ pub open spec fn earliest_deadline_rule<T>(
 }
 
 pub open spec fn membership_expiry_rule<T>(
-    organization_named: bool, observed_at: i128, observation_limit: Option<(i128, T)>,
+    organization: &SubjectId, observed_at: i128, observation_limit: Option<(i128, T)>,
     credential_limit: (i128, T), out: Option<T>,
 ) -> bool {
-    let live = organization_named && observation_limit is Some
+    let live = (exists |i: int| 0 <= i < organization.0@.len()
+        && !(#[trigger] organization.0@[i]).is_whitespace())
+        && observation_limit is Some
         && observed_at < observation_limit->Some_0.0 && observed_at < credential_limit.0;
     &&& (out is Some <==> live)
     &&& (live && observation_limit->Some_0.0 <= credential_limit.0

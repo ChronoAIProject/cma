@@ -44,7 +44,7 @@ impl OrganizationMembership {
             .checked_add(MAX_MEMBERSHIP_AGE)
             .map(|limit| (wall_nanos(limit), limit));
         let expires_at = rules::membership_expiry(
-            !organization.as_str().trim().is_empty(),
+            &organization,
             wall_nanos(observed_at),
             observation_limit,
             (wall_nanos(credential_expires_at), credential_expires_at),

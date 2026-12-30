@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2348,7 +2348,7 @@
-     credential_limit: (i128, T),
- ) -> Option<T> {
-     let limit = observation_limit?;
--    if !organization_named || observed_at >= limit.0 || observed_at >= credential_limit.0 {
-+    if !organization_named || observed_at >= limit.0 || observed_at > credential_limit.0 {
+@@ -1484,7 +1484,7 @@
+     if !organization.as_str().chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+         |c: char| !c.is_whitespace(),
+-    ) || observed_at >= limit.0 || observed_at >= credential_limit.0
++    ) || observed_at >= limit.0 || observed_at > credential_limit.0
+     {
          return None;
      }
-     Some(earliest_deadline(Some(credential_limit), limit))

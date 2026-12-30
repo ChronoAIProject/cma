@@ -677,7 +677,28 @@ pub fn same_binding_caller(
     requested_grants: &[Capability],
     observed_grants: &[Capability],
 ) -> bool {
-    same_subject(requested, observed) && requested_grants == observed_grants
+    if !same_subject(requested, observed) || requested_grants.len() != observed_grants.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            requested.0@ == observed.0@,
+            index <= requested_grants@.len(),
+            requested_grants@.len() == observed_grants@.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] requested_grants@[i] == observed_grants@[i],
+        decreases requested_grants.len() - index
+    ))]
+    while index < requested_grants.len() {
+        if requested_grants[index] != observed_grants[index] {
+            return false;
+        }
+        index += 1;
+    }
+    proof! {
+        assert(requested_grants@ =~= observed_grants@);
+    }
+    true
 }
 
 // Rule — Only matching lineage may advance the same snapshot and proof.
@@ -1452,15 +1473,19 @@ pub fn earliest_deadline<T>(retained: Option<(i128, T)>, supplied: (i128, T)) ->
 }
 
 // Rule — An identified organization needs positive remaining observation and credential lifetimes.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization_named, observed_at, observation_limit, credential_limit, out)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures membership_expiry_rule(organization, observed_at, observation_limit, credential_limit, out)))]
 pub fn membership_expiry<T>(
-    organization_named: bool,
+    organization: &SubjectId,
     observed_at: i128,
     observation_limit: Option<(i128, T)>,
     credential_limit: (i128, T),
 ) -> Option<T> {
     let limit = observation_limit?;
-    if !organization_named || observed_at >= limit.0 || observed_at >= credential_limit.0 {
+    if !organization.as_str().chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == !c.is_whitespace()))]
+        |c: char| !c.is_whitespace(),
+    ) || observed_at >= limit.0 || observed_at >= credential_limit.0
+    {
         return None;
     }
     Some(earliest_deadline(Some(credential_limit), limit))
