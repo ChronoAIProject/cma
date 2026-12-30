@@ -285,6 +285,24 @@ pub enum PackageAction {
     Refuse,
 }
 
+/// Rule — A start tag belongs to the package only with the exact resolved namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures package_start_result(name@, root@, namespace, expected@, result)))]
+pub(crate) fn package_start(
+    name: &[u8],
+    root: &[u8],
+    namespace: Option<&[u8]>,
+    expected: &[u8],
+) -> PackageEvent {
+    let package_namespace = match namespace {
+        Some(observed) => observed.len() == expected.len() && byte_prefix(observed, expected),
+        None => false,
+    };
+    PackageEvent::Start {
+        package_namespace,
+        root_name: name.len() == root.len() && byte_prefix(name, root),
+    }
+}
+
 /// Rule — Require one closed root in the package namespace and visit only its
 /// direct children in that namespace.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures package_event_result(depth, closed, event, result)))]
@@ -312,4 +330,29 @@ pub fn package_event(depth: usize, closed: bool, event: PackageEvent) -> Package
         PackageEvent::Eof if closed => PackageAction::Finish,
         _ => PackageAction::Refuse,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct PackageStep {
+    pub(crate) action: PackageAction,
+    pub(crate) depth: usize,
+    pub(crate) closed: bool,
+}
+
+/// Rule — Carry the parser action with the exact next depth and root-closed state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures package_step_result(depth, closed, event, result)))]
+pub(crate) fn package_step(depth: usize, closed: bool, event: PackageEvent) -> PackageStep {
+    let action = package_event(depth, closed, event);
+    let (depth, closed) = match action {
+        PackageAction::Open => (1, closed),
+        PackageAction::Child | PackageAction::Descend => {
+            let Some(next) = depth.checked_add(1) else {
+                return PackageStep { action: PackageAction::Refuse, depth, closed };
+            };
+            (next, closed)
+        }
+        PackageAction::Ascend => (depth - 1, depth == 1),
+        _ => (depth, closed),
+    };
+    PackageStep { action, depth, closed }
 }

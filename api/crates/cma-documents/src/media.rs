@@ -1,7 +1,7 @@
 use crate::media_rules::{
     allowed_media, archive_magic, csv_records, csv_text, inspect_media,
     native_format, office_declaration, office_element, office_manifest, office_override_entry, office_part_path,
-    office_relation, office_target, office_xml_size, package_event, verified_media,
+    office_relation, office_target, office_xml_size, package_start, package_step, verified_media,
     MediaInspection, NativeFormat, OfficeElement, PackageAction, PackageEvent, RelationshipAction,
     MAX_OFFICE_XML_BYTES,
 };
@@ -155,7 +155,7 @@ fn declares_content_type(xml: &[u8], entry: &str, content_type: &[u8]) -> bool {
     office_manifest(parsed, matched)
 }
 
-// formal: blocked — quick_xml::NsReader::read_resolved_event supplies decoded events and namespace bindings. package_event reduces each observation to a root, child or terminal action. | office_requires_one_closed_package_root
+// formal: core — quick_xml::NsReader::read_resolved_event supplies decoded events and resolved namespace bytes. package_start checks the namespace and local name, and package_step carries the action, next depth and root closure. | media_rules::package_step
 fn package_children(
     xml: &[u8],
     root: &[u8],
@@ -169,39 +169,34 @@ fn package_children(
     let mut root_closed = false;
     loop {
         let (resolved, event) = reader.read_resolved_event().ok()?;
-        let in_package_namespace = matches!(
-            resolved,
-            ResolveResult::Bound(name) if name.as_ref() == namespace
-        );
         let observation = match &event {
-            Event::Start(element) => PackageEvent::Start {
-                package_namespace: in_package_namespace,
-                root_name: element.local_name().as_ref() == root,
-            },
+            Event::Start(element) => {
+                let observed_namespace = match &resolved {
+                    ResolveResult::Bound(name) => Some(name.as_ref()),
+                    _ => None,
+                };
+                package_start(element.local_name().as_ref(), root, observed_namespace, namespace)
+            }
             Event::End(_) => PackageEvent::End,
             Event::Decl(_) => PackageEvent::Declaration,
             Event::Comment(_) | Event::PI(_) => PackageEvent::CommentOrInstruction,
             Event::Eof => PackageEvent::Eof,
             _ => PackageEvent::Unsupported,
         };
-        match package_event(depth, root_closed, observation) {
-            PackageAction::Open => depth = 1,
+        let plan = package_step(depth, root_closed, observation);
+        match plan.action {
             PackageAction::Child => {
                 let Event::Start(element) = event else {
                     unreachable!("only a start event can be a package child");
                 };
                 visit(element)?;
-                depth += 1;
             }
-            PackageAction::Descend => depth += 1,
-            PackageAction::Ascend => {
-                depth -= 1;
-                root_closed = depth == 0;
-            }
-            PackageAction::Ignore => {}
+            PackageAction::Open | PackageAction::Descend | PackageAction::Ascend | PackageAction::Ignore => {}
             PackageAction::Finish => return Some(()),
             PackageAction::Refuse => return None,
         }
+        depth = plan.depth;
+        root_closed = plan.closed;
     }
 }
 

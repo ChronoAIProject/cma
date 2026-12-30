@@ -132,6 +132,18 @@ pub open spec fn csv_records_result(first_parsed: bool, remaining_parsed: bool, 
     result == (first_parsed && remaining_parsed)
 }
 
+pub open spec fn package_start_result(
+    name: Seq<u8>, root: Seq<u8>, namespace: Option<&[u8]>, expected: Seq<u8>, result: PackageEvent,
+) -> bool {
+    match result {
+        PackageEvent::Start { package_namespace, root_name } => {
+            &&& package_namespace == (namespace is Some && exact_bytes(namespace->Some_0@, expected))
+            &&& root_name == exact_bytes(name, root)
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn package_event_result(depth: usize, closed: bool, event: PackageEvent, result: PackageAction) -> bool {
     let start = event is Start;
     let (package_namespace, root_name) = match event {
@@ -144,5 +156,20 @@ pub open spec fn package_event_result(depth: usize, closed: bool, event: Package
     &&& (result is Ascend) == (event is End && depth > 0)
     &&& (result is Ignore) == (event is CommentOrInstruction || (event is Declaration && depth == 0 && !closed))
     &&& (result is Finish) == (event is Eof && closed)
+}
+
+pub open spec fn package_step_result(depth: usize, closed: bool, event: PackageEvent, result: PackageStep) -> bool {
+    let full = depth == usize::MAX && event is Start;
+    if full {
+        &&& result.action is Refuse
+        &&& result.depth == depth
+        &&& result.closed == closed
+    } else {
+        let down = result.action is Open || result.action is Child || result.action is Descend;
+        let up = result.action is Ascend;
+        &&& package_event_result(depth, closed, event, result.action)
+        &&& result.depth as int == depth as int + if down { 1int } else if up { -1int } else { 0int }
+        &&& result.closed == if up { depth == 1 } else { closed }
+    }
 }
 }

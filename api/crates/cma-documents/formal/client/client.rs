@@ -2415,6 +2415,30 @@ pub fn check_office_manifest() {
     assert(accepted && !unfinished && !absent); // checks office_manifest_result with check_office_manifest in only_matching_office_packages_get_the_native_type
 }
 
+pub fn check_package_start() {
+    use crate::media_rules::{package_start, PackageEvent};
+    let exact = package_start(b"Types", b"Types", Some(b"office"), b"office");
+    let foreign = package_start(b"TypesExtra", b"Types", Some(b"office2"), b"office");
+    let imported = matches!(exact, PackageEvent::Start { package_namespace: true, root_name: true });
+    let refused = matches!(foreign, PackageEvent::Start { package_namespace: false, root_name: false });
+    assert(imported && refused); // checks package_start_result with check_package_start in office_requires_one_closed_package_root
+}
+
+pub fn check_package_step() {
+    use crate::media_rules::{package_step, PackageAction, PackageEvent};
+    let root = PackageEvent::Start { package_namespace: true, root_name: true };
+    let opened = package_step(0, false, root);
+    let child = package_step(opened.depth, opened.closed, root);
+    let child_end = package_step(child.depth, child.closed, PackageEvent::End);
+    let root_end = package_step(child_end.depth, child_end.closed, PackageEvent::End);
+    let finish = package_step(root_end.depth, root_end.closed, PackageEvent::Eof);
+    let reopened = package_step(root_end.depth, root_end.closed, root);
+    let ghost depth = opened.depth == 1 && child.depth == 2 && child_end.depth == 1 && root_end.depth == 0;
+    let ghost closed = !child_end.closed && root_end.closed && finish.action == PackageAction::Finish
+        && reopened.action == PackageAction::Refuse;
+    assert(depth && closed); // checks package_step_result with check_package_step in office_requires_one_closed_package_root
+}
+
 pub fn check_office_relation() {
     use crate::media_rules::{office_relation, RelationshipAction};
     let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
