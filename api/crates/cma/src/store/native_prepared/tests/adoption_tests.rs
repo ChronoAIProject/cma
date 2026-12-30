@@ -1,5 +1,10 @@
 use super::*;
+use crate::sandbox::worker::fenced_timeout::{
+    Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
+};
 use futures_util::future::LocalBoxFuture;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use mongodb::options::ReadConcern;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
@@ -91,6 +96,136 @@ async fn native_prepared_atomic_lifecycle_claim_is_exclusive_replayable_and_pres
         .unwrap()
         .is_some());
     client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
+async fn native_prepared_takeover_preserves_custody_in_both_phases() {
+    prepared_takeover_scenario().await;
+}
+
+fn prepared_takeover_scenario() -> LocalBoxFuture<'static, ()> {
+    Box::pin(prepared_takeover())
+}
+
+async fn prepared_takeover() {
+    let (client, name, store) = database().await;
+    open_ready_fixture::install_admission_routing(&store);
+    let plan = plan();
+    store
+        .reconcile_native_prepared_target(Some(&plan), 1, NOW)
+        .await
+        .unwrap();
+    let record = publish_ready(&store).await;
+    let request = admission(&store, &plan, "owner", "takeover").await;
+    let SandboxAdmissionResult::Created(parent) = admit_at(&store, request, NOW).await.unwrap()
+    else {
+        panic!("expected a fresh Prepared Sandbox");
+    };
+    assert_eq!(parent.id, record.payload.id);
+    let shard = layer2_core::sandbox_shard_id(parent.id.as_str());
+    let admitted = store
+        .read_admitted_sandbox_operation(&parent.id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.lease.op_kind, MajorOpKind::ClaimPreparedSandbox);
+    assert_eq!(admitted.lease.phase, OpExecPhase::Executing);
+    assert!(admitted.owner_epoch > 0);
+
+    let mut executing = claim_and_read_prepared_successor(&store, admitted, "next-executing").await;
+    let phases = store.sandbox_phases("provisioning");
+    assert_eq!(
+        phases
+            .mark_fencing_rollback(&executing, Some(RollbackCause::EffectRefused))
+            .await
+            .unwrap(),
+        Confirmed::Applied(RollbackCause::EffectRefused)
+    );
+    executing.lease.phase = OpExecPhase::FencingRollback;
+    let rollback = claim_and_read_prepared_successor(&store, executing, "next-rollback").await;
+    assert_eq!(
+        phases.mark_fencing_rollback(&rollback, None).await.unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused)
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn claim_and_read_prepared_successor(
+    store: &MongoSandboxStore,
+    mut previous: OperationContext,
+    member: &str,
+) -> OperationContext {
+    let phases = store.sandbox_phases("provisioning");
+    // Set expiry using the fixture's server clock so takeover needs no sleep.
+    let before = phases.server_time_ms().await.unwrap();
+    previous.lease.lease_until_ms = before - 1;
+    let id = doc! { "_id": previous.sandbox_id.as_str() };
+    assert_eq!(
+        store
+            .sandboxes
+            .update_one(
+                id.clone(),
+                doc! { "$set": { "op_lease.lease_until_ms": previous.lease.lease_until_ms } },
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+    let mut expected_row = store.sandboxes.find_one(id.clone()).await.unwrap().unwrap();
+    let epoch = previous.owner_epoch + 1;
+    let Confirmed::Applied(successor) = phases
+        .claim_expired_operation(&previous, member, epoch)
+        .await
+        .unwrap()
+    else {
+        panic!("an expired Prepared claim must grant one successor");
+    };
+    let lease_duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+    let granted_at = successor.lease.lease_until_ms - lease_duration;
+    assert!(granted_at >= before);
+    assert!(granted_at <= phases.server_time_ms().await.unwrap());
+    let next_fence = i64::try_from(previous.lease.op_fence + 1).unwrap();
+    let origin = i64::try_from(previous.lease.originating_fence()).unwrap();
+    let mut expected_lease = expected_row.get_document("op_lease").unwrap().clone();
+    expected_lease.insert("op_fence", next_fence);
+    expected_lease.insert("admitted_fence", origin);
+    expected_lease.insert("owner_member", member);
+    expected_lease.insert("lease_until_ms", successor.lease.lease_until_ms);
+    let mut expected = previous.clone();
+    expected.lease = mongodb::bson::deserialize_from_document(expected_lease.clone()).unwrap();
+    expected.owner_epoch = epoch;
+    assert_eq!(successor.quiescence_key(), previous.quiescence_key());
+    assert_eq!(successor, expected);
+
+    assert_eq!(
+        phases
+            .claim_expired_operation(&previous, member, epoch)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    let shard = layer2_core::sandbox_shard_id(expected.sandbox_id.as_str());
+    assert_eq!(
+        store
+            .read_admitted_sandbox_operation(&expected.sandbox_id, shard)
+            .await
+            .unwrap(),
+        Some(expected.clone())
+    );
+    expected_row.insert("owner_epoch", i64::try_from(epoch).unwrap());
+    expected_row.insert("op_lease", expected_lease);
+    assert_eq!(
+        store
+            .sandboxes
+            .find_one(id)
+            .read_concern(ReadConcern::majority())
+            .await
+            .unwrap(),
+        Some(expected_row)
+    );
+    successor
 }
 
 #[tokio::test]

@@ -538,6 +538,7 @@ async fn prepared_create_worker_waits_for_finality_then_commits_rollback() {
 async fn prepared_phase_r() {
     use super::super::prepared_finality::{PreparedFinality, PreparedRequest};
     use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
     use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
     use futures_util::TryStreamExt as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
@@ -702,6 +703,51 @@ async fn prepared_phase_r() {
             })
             .count()
     };
+    // The provider's member matches by name and UID. Only the post-finality
+    // checkpoint comparison can notice it proved a different PVC record.
+    let rollback = fixture
+        .store
+        .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rollback.lease, fenced);
+    pools.prepared.set(PreparedFinality::ReplacedCheckpoint);
+    let requested = pools.prepared.requests().len();
+    let proof = Box::pin(retained_fixture_scope(
+        &fixture.store,
+        &rollback,
+        "fixture-version",
+        worker.fence_prepared_create(&fixture.store, &rollback),
+    ))
+    .await
+    .unwrap();
+    assert!(proof.is_none());
+    let observed = pools.prepared.requests().split_off(requested);
+    assert_eq!(observed.len(), 1);
+    assert_eq!(observed[0].mode, PreparedFinality::ReplacedCheckpoint);
+    assert_eq!(observed[0].answered_matching, Some(true));
+    assert_eq!(observed[0].member, member);
+    let stored_checkpoint = fixture
+        .store
+        .prepared_claim_cleanup(&rollback)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored_checkpoint.members,
+        vec![NativePoolMember::new(
+            member.name.clone(),
+            member.uid.clone(),
+            Some("replacement-pvc".to_owned()),
+        )]
+    );
+    assert_eq!(debts().await, admission_debts);
+    assert_eq!(child_rows().await, staged);
+    let events = events_of().await;
+    assert_eq!((failed_count(&events), active_count(&events)), (0, 0));
+
     for mode in [
         PreparedFinality::Withheld,
         PreparedFinality::Mismatched,
@@ -734,6 +780,7 @@ async fn prepared_phase_r() {
                     PreparedFinality::Withheld => None,
                     PreparedFinality::Mismatched => Some(false),
                     PreparedFinality::ReplacedMember => Some(true),
+                    PreparedFinality::ReplacedCheckpoint => unreachable!(),
                     PreparedFinality::Final => unreachable!(),
                 };
                 assert_eq!(request.answered_matching, expected, "{request:?}");
@@ -986,6 +1033,7 @@ async fn prepared_phase_r() {
         .iter()
         .filter(|request| {
             request.mode != PreparedFinality::ReplacedMember
+                && request.mode != PreparedFinality::ReplacedCheckpoint
                 && request.answered_matching == Some(true)
         })
         .collect();

@@ -15,6 +15,8 @@ pub(in crate::sandbox::worker_tests) enum PreparedFinality {
     Mismatched,
     /// The exact write fence with a same-name replacement in the returned inventory.
     ReplacedMember,
+    /// Compute finality matches the original member but the stored PVC identity changes.
+    ReplacedCheckpoint,
     /// Checkpoint the exact Claim and member, then prove compute gone.
     Final,
 }
@@ -110,6 +112,18 @@ impl PreparedClaimFixture {
                         .checkpoint_prepared_cleanup(rollback, prior.as_ref(), &checkpoint)
                         .await?;
                 }
+                Ok(Some(CreateAllocationFinality::fixture_claim_absent(
+                    rollback.clone(),
+                    checkpoint,
+                )))
+            }
+            PreparedFinality::ReplacedCheckpoint => {
+                let mut replacement = checkpoint.clone();
+                replacement.members[0].pvc_uid = Some("replacement-pvc".to_owned());
+                let prior = journal.prepared_cleanup(rollback).await?;
+                journal
+                    .checkpoint_prepared_cleanup(rollback, prior.as_ref(), &replacement)
+                    .await?;
                 Ok(Some(CreateAllocationFinality::fixture_claim_absent(
                     rollback.clone(),
                     checkpoint,
