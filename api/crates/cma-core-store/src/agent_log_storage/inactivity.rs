@@ -51,7 +51,7 @@ pub fn encode_progress(progress: &Progress) -> Result<Document, SandboxStoreErro
     mongodb::bson::serialize_to_document(progress).map_err(|_| invalid())
 }
 
-// formal: data — Construct the existing corruption error without inspecting input.
+// formal: no decision — Construct the existing corruption error without inspecting input.
 pub fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid legacy Agent inactivity proof".into())
 }
