@@ -742,6 +742,7 @@ items = [
     "profiles::authoring::ProfileAuthoringService::services",
     "profiles::authoring::ProfileAuthoringService::skills",
     "profiles::authoring::ProfileAuthoringService::with_requestable_catalog",
+    "profiles::authoring::ProfileAuthoringService::set_requestable_catalog",
     "profiles::authoring::ProfileAuthoringSource",
     "profiles::authoring::ProfileAuthoringSource::resolve_repository",
     "profiles::authoring::ProfileAuthoringSource::services",

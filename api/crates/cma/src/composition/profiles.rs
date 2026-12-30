@@ -1,9 +1,6 @@
 use super::*;
 use crate::profile_authoring::CmaProfileAuthoringSource;
-use layer2_core::profiles::{
-    authoring::{with_requestable_catalog, ProfileAuthoringService},
-    ProfileCapacityBounds,
-};
+use layer2_core::profiles::{authoring::ProfileAuthoringService, ProfileCapacityBounds};
 
 pub(super) fn authoring_router(
     config: &Config,
@@ -16,7 +13,7 @@ pub(super) fn authoring_router(
         CmaProfileAuthoringSource::production(config, Arc::clone(auth))?,
     );
     let service = if config.features.requestable_service_catalog_v1 {
-        with_requestable_catalog(service, broker.clone())
+        service.with_requestable_catalog(broker.clone())
     } else {
         service
     };

@@ -74,10 +74,18 @@ impl<Catalog> ProfileAuthoringService<Catalog> {
         mut self: Arc<Self>,
         catalog: Arc<dyn AuthoringCatalog<Catalog>>,
     ) -> Arc<Self> {
-        Arc::get_mut(&mut self)
+        Self::set_requestable_catalog(&mut self, catalog);
+        self
+    }
+
+    // Open proof — Arc uniqueness must hold before setting the catalog source.
+    pub fn set_requestable_catalog(
+        service: &mut Arc<Self>,
+        catalog: Arc<dyn AuthoringCatalog<Catalog>>,
+    ) {
+        Arc::get_mut(service)
             .expect("catalog configuration precedes authoring service sharing")
             .requestable_catalog = Some(catalog);
-        self
     }
 
     // Open proof — Caller capability lookup decides the profile-management refusal.

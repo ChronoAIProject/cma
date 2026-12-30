@@ -58,7 +58,7 @@ async fn a_node_scope_refusal_is_not_a_catalog_consent_request() {
 
 #[tokio::test]
 async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authority() {
-    use layer2_core::profiles::authoring::{with_requestable_catalog, ProfileAuthoringService};
+    use layer2_core::profiles::authoring::ProfileAuthoringService;
     use layer2_core::sandbox::{
         agent_access::AgentAccessError,
         agent_access_catalog::{RequestableCatalog, RequestableCatalogSource, RequestableService},
@@ -100,12 +100,9 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
             Arc::new(source),
         );
         let service = if enabled {
-            with_requestable_catalog(
-                service,
-                Arc::new(Catalog {
-                    id: catalog_id.clone(),
-                }),
-            )
+            service.with_requestable_catalog(Arc::new(Catalog {
+                id: catalog_id.clone(),
+            }))
         } else {
             service
         };
