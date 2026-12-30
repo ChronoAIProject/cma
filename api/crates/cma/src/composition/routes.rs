@@ -87,7 +87,12 @@ pub(super) fn compose(
     let gateway_audit = config
         .activity_gateway_audit_subject
         .clone()
-        .map(|subject| crate::activity::gateway::router(subject, &recorder, auth.clone()))
+        .map(|subject| {
+            cma_gateway::activity::audit_route::router(
+                recorder.gateway_audit_writer(subject),
+                auth.clone(),
+            )
+        })
         .unwrap_or_default();
     let public = crate::rest_router(resources)
         .merge(crate::connections::router(connections, auth.clone()))

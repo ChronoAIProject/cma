@@ -16,12 +16,14 @@ use layer1_public::{
     responses::v2::{QueuedCancellationNeedsOwner, CONTROL_RECEIPT_PATH},
     AuthenticatedSubject,
 };
-use layer2_core::ActivityService;
+use layer2_core::{ActivityService, SubjectId};
 
-pub(crate) mod gateway;
+#[cfg(test)]
+mod gateway_tests;
 pub(crate) mod ingress;
 pub(crate) use cma_gateway::activity::queue;
 use cma_gateway::activity::{
+    audit_writer::ActivityAuditWriter,
     policy,
     request::{self, outcome, PendingRequestActivity},
 };
@@ -50,6 +52,16 @@ pub struct ActivityRecorder {
 }
 
 impl ActivityRecorder {
+    pub(crate) fn gateway_audit_writer(&self, principal: SubjectId) -> ActivityAuditWriter {
+        ActivityAuditWriter::new(
+            principal,
+            self.activity.clone(),
+            classify,
+            outcome,
+            layer1_public::rest::normalize_request_id,
+        )
+    }
+
     #[cfg(test)]
     pub fn new(activity: Arc<ActivityService>) -> Arc<Self> {
         Self::configured(activity, None, false)

@@ -168,6 +168,8 @@ check = "exports"
 text = "Deliver Agent Manager request activity and receive authenticated Event Gateway audit events."
 items = [
     "activity",
+    "activity::audit_route",
+    "activity::audit_route::router",
     "activity::audit_writer",
     "activity::audit_writer::ActivityAuditWriter",
     "activity::audit_writer::ActivityAuditWriter::new",

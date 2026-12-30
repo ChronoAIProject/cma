@@ -2,6 +2,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod activity {
+    pub mod audit_route;
     pub mod audit_writer;
     pub mod policy;
     pub mod queue;
