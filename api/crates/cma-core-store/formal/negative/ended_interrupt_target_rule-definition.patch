@@ -3,5 +3,5 @@
 @@ -15,3 +15,3 @@
      pub open spec fn ended_interrupt_target_rule(e: TargetEvidence, result: bool) -> bool {
 -        !result <==> (!e.same_agent || !e.terminal_agrees || e.dispatch.is_none()
-+        !result ==> (!e.same_agent || !e.terminal_agrees || e.dispatch.is_none()
++        result ==> !(!e.same_agent || !e.terminal_agrees || e.dispatch.is_none()
              || e.dispatch.unwrap().0 != e.generation || e.dispatch.unwrap().1 >= e.operation)

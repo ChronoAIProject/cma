@@ -15,6 +15,7 @@ verus! {
     }
 
     fn identity(stored: &str, expected: &str) {
+        proof! { reveal_strlit("operation-a"); reveal_strlit("operation-b"); }
         let accepted = replay_operation("operation-a", "operation-a");
         assert(accepted); // checks restart_operation_rule with restart_acceptance_receipt_client::identity in restart_acceptance_receipt::receipt_keeps_its_exact_stored_identity
         let refused = replay_operation("operation-a", "operation-b");
