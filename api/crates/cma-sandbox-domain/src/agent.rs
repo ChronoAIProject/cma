@@ -281,45 +281,39 @@ impl Agent {
         Ok(())
     }
 
+    // formal: core — Use the checked lifecycle plan before changing the Agent state. | agent_transition::plan_agent_transition
     pub fn transition(
         &mut self,
         next: AgentStatus,
         at: String,
         reason: Option<AgentStopReason>,
     ) -> Result<(), SandboxModelError> {
-        if (next == AgentStatus::Stopped) != reason.is_some() {
-            return Err(SandboxModelError::invalid_value("agent.stop_reason"));
-        }
-        if next == AgentStatus::Stopped
-            && self
-                .requested_stop_reason
-                .as_ref()
-                .is_some_and(|requested| Some(requested) != reason.as_ref())
-        {
-            return Err(SandboxModelError::invalid_value("agent.stop_reason"));
-        }
-        let status = self.status.transition(next)?;
-        if next == AgentStatus::Ready
-            && (self.conversation.conversation_id.is_none()
-                || self.conversation.runtime_generation.is_none())
-        {
-            return Err(SandboxModelError::invalid_value("agent.conversation_id"));
-        }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        use crate::agent_transition::{plan_agent_transition, AgentTransitionStamp, AgentTransitionState};
+
+        let (status, revision, stamp) = plan_agent_transition(
+            AgentTransitionState {
+                status: self.status,
+                requested_stop_reason: self.requested_stop_reason.as_ref(),
+                conversation_id: self.conversation.conversation_id.as_deref(),
+                runtime_generation: self.conversation.runtime_generation,
+                ready_at: self.ready_at.as_deref(),
+                revision: self.revision,
+            },
+            next,
+            reason.as_ref(),
+        )?;
+
         self.status = status;
         self.updated_at = at.clone();
-        match next {
-            AgentStatus::Ready if self.ready_at.is_none() => self.ready_at = Some(at),
-            AgentStatus::Stopped => {
+        match stamp {
+            AgentTransitionStamp::FirstReady => self.ready_at = Some(at),
+            AgentTransitionStamp::Stopped => {
                 self.requested_stop_reason = None;
                 self.stop_reason = reason;
                 self.stopped_at = Some(at);
             }
-            AgentStatus::Deleted => self.deleted_at = Some(at),
-            _ => {}
+            AgentTransitionStamp::Deleted => self.deleted_at = Some(at),
+            AgentTransitionStamp::Keep => {}
         }
         self.revision = revision;
         Ok(())

@@ -4946,3 +4946,23 @@ items = [
     "sandbox::store::agent_restart_guard::RestartReceipt::agent_id",
     "sandbox::store::agent_restart_guard::RestartReceipt::conversation_id",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the current Agent transition and select the exact lifecycle fields to update."
+items = [
+    "agent_transition",
+    "agent_transition::plan_agent_transition",
+    "agent_transition::AgentTransitionState",
+    "agent_transition::AgentTransitionStamp",
+    "agent_transition::AgentTransitionState::status",
+    "agent_transition::AgentTransitionState::requested_stop_reason",
+    "agent_transition::AgentTransitionState::conversation_id",
+    "agent_transition::AgentTransitionState::runtime_generation",
+    "agent_transition::AgentTransitionState::ready_at",
+    "agent_transition::AgentTransitionState::revision",
+    "agent_transition::AgentTransitionStamp::Keep",
+    "agent_transition::AgentTransitionStamp::FirstReady",
+    "agent_transition::AgentTransitionStamp::Stopped",
+    "agent_transition::AgentTransitionStamp::Deleted",
+]

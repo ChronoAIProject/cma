@@ -24,6 +24,7 @@ pub mod agent_setting_record;
 pub mod agent_skill_records;
 pub mod agent_skill_status;
 pub mod agent_startup_ready;
+pub mod agent_transition;
 pub mod agent_work;
 pub mod background_checkpoint_records;
 pub mod backup_retention;

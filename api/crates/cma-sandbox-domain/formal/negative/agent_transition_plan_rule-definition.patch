@@ -1,0 +1,7 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -22,3 +22,3 @@
+         )
+-    } else if next is Ready && (state.conversation_id is None || state.runtime_generation is None) {
++    } else if next is Ready && state.conversation_id is None {
+         result == Err(SandboxModelError::InvalidValue { field: "agent.conversation_id" })
