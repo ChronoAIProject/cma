@@ -3,6 +3,169 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+// Ordering and scan lemmas expanded from rules_spec.rs in the proof build.
+#[allow(unused_macros)]
+macro_rules! nyxid_lemmas {
+    () => {
+        verus! {
+pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
+    requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
+        rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
+    ensures nyxid_best_slug(service,rows,i+1,i),
+{
+    assert forall|j:int| 0 <= j < i+1 && (#[trigger] rows[j]).slug@ == service@ implies
+        !nyxid_row_precedes(rows[j], rows[i]) && (j < i ==> nyxid_row_precedes(rows[i], rows[j])) by {
+        if j < i {
+            assert(!nyxid_row_precedes(rows[j], rows[previous]));
+            if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[j]) {
+                if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[previous]) {
+                    nyxid_lex_order(rows[i].id.spec_bytes(),rows[previous].id.spec_bytes(),rows[j].id.spec_bytes());
+                }
+            }
+            assert(nyxid_row_precedes(rows[i],rows[j]));
+        }
+        nyxid_lex_order(rows[i].id.spec_bytes(),rows[j].id.spec_bytes(),rows[j].id.spec_bytes());
+    }
+}
+
+pub proof fn nyxid_first_difference(a: Seq<u8>, b: Seq<u8>, start: nat) -> (pos: nat)
+    requires start <= a.len(), start <= b.len(), nyxid_prefix_equal(a,b,start as int),
+    ensures start <= pos <= a.len(), pos <= b.len(),
+        nyxid_prefix_equal(a,b,pos as int),
+        pos == a.len() || pos == b.len() || a[pos as int] != b[pos as int],
+    decreases a.len() - start,
+{
+    if start == a.len() || start == b.len() || a[start as int] != b[start as int] {
+        start
+    } else {
+        assert(nyxid_prefix_equal(a,b,start as int + 1));
+        nyxid_first_difference(a,b,start+1)
+    }
+}
+
+pub proof fn nyxid_lex_at(a: Seq<u8>, b: Seq<u8>, pos: int)
+    requires 0 <= pos <= a.len(), pos <= b.len(), nyxid_prefix_equal(a,b,pos),
+        pos == a.len() || pos == b.len() || a[pos] != b[pos],
+    ensures discovery_lex_less(a,b) == (pos < b.len() && (pos == a.len() || a[pos] < b[pos])),
+{
+    if discovery_lex_less(a,b) {
+        if a.len() < b.len() && nyxid_prefix_equal(a,b,a.len() as int) {
+            if pos < a.len() { assert(a[pos] == b[pos]); }
+            assert(pos == a.len());
+        } else {
+            let j = choose|i:int| 0 <= i < a.len() && i < b.len()
+                && a[i] < b[i] && (forall|k:int| 0 <= k < i ==> #[trigger] a[k] == b[k]);
+            if j < pos { assert(a[j] == b[j]); }
+            if pos < j { assert(a[pos] == b[pos]); }
+            assert(j == pos);
+        }
+    } else if pos < b.len() && (pos == a.len() || a[pos] < b[pos]) {
+        if pos == a.len() {
+            assert(forall|j:int| 0 <= j < a.len() ==> #[trigger] a[j] == b[j]);
+        } else {
+            assert(exists|i:int| 0 <= i < a.len() && i < b.len() && a[i] < b[i]
+                && (forall|j:int| 0 <= j < i ==> #[trigger] a[j] == b[j]));
+        }
+        assert(discovery_lex_less(a,b));
+    }
+}
+
+pub proof fn nyxid_lex_order(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    ensures !discovery_lex_less(a,a),
+        discovery_lex_less(a,b) ==> !discovery_lex_less(b,a),
+        discovery_lex_less(a,b) && !discovery_lex_less(c,b) ==> discovery_lex_less(a,c)
+{
+    assert(nyxid_prefix_equal(a,a,a.len() as int));
+    nyxid_lex_at(a,a,a.len() as int);
+    let p = nyxid_first_difference(a,b,0) as int;
+    nyxid_lex_at(a,b,p);
+    assert forall|j:int| 0 <= j < p implies #[trigger] b[j] == a[j] by {
+        assert(a[j] == b[j]);
+    }
+    nyxid_lex_at(b,a,p);
+    if discovery_lex_less(a,b) && !discovery_lex_less(c,b) {
+        let q = nyxid_first_difference(b,c,0) as int;
+        assert forall|j:int| 0 <= j < q implies #[trigger] c[j] == b[j] by {
+            assert(b[j] == c[j]);
+        }
+        nyxid_lex_at(c,b,q);
+        assert(p < b.len());
+        if q < b.len() {
+            assert(q < c.len() && b[q] < c[q]);
+        }
+        let k = if p < q { p } else { q };
+        assert forall|j:int| 0 <= j < k implies #[trigger] a[j] == c[j] by {
+            assert(a[j] == b[j]);
+            assert(b[j] == c[j]);
+        }
+        assert(nyxid_prefix_equal(a,c,k));
+        if p < q {
+            assert(k < c.len());
+            assert(b[k] == c[k]);
+            assert(k == a.len() || a[k] < c[k]);
+        } else if q < p {
+            assert(k < b.len() && k < a.len() && k < c.len());
+            assert(a[k] == b[k] && b[k] < c[k]);
+        } else {
+            assert(k == p && k == q && k < b.len() && k < c.len());
+            assert(k == a.len() || a[k] < b[k] && b[k] < c[k]);
+        }
+        assert(0 <= k <= a.len() && k < c.len());
+        assert(k == a.len() || a[k] < c[k]);
+        nyxid_lex_at(a,c,k);
+    }
+}
+
+pub proof fn nyxid_match_indices_extend(service: &str, rows: Seq<(&str,&str)>, end:int,
+    exact: bool, before: Seq<usize>, after: Seq<usize>)
+    requires 0 <= end < rows.len(),
+        nyxid_match_indices(service,rows,end,exact,before),
+        after =~= (if nyxid_match_key(rows[end],exact) == service@ {
+            before.push(end as usize)
+        } else { before }),
+        end <= usize::MAX,
+    ensures nyxid_match_indices(service,rows,end+1,exact,after),
+{
+    let matching = nyxid_match_key(rows[end],exact) == service@;
+    assert forall|j:int| 0 <= j < after.len() implies {
+        let position = #[trigger] after[j] as int;
+        0 <= position < end+1 && nyxid_match_key(rows[position],exact) == service@
+    } by {
+        if j < before.len() {
+            assert(after[j] == before[j]);
+        } else {
+            assert(matching && j == before.len());
+            assert(after[j] == end as usize);
+        }
+    }
+    assert forall|left:int,right:int| 0 <= left < right < after.len() implies
+        #[trigger] after[left] < #[trigger] after[right] by {
+        assert(after[left] == before[left]);
+        if right < before.len() {
+            assert(after[right] == before[right]);
+        } else {
+            assert(matching && right == before.len());
+            assert(after[right] == end as usize);
+        }
+    }
+    assert forall|j:int| 0 <= j < end+1 && nyxid_match_key(#[trigger] rows[j],exact) == service@
+        implies exists|k:int| 0 <= k < after.len() && #[trigger] after[k] as int == j by {
+        if j < end {
+            let k = choose|k:int| 0 <= k < before.len() && #[trigger] before[k] as int == j;
+            assert(after[k] == before[k]);
+        } else {
+            assert(j == end && matching);
+            assert(after[before.len() as int] == j as usize);
+        }
+    }
+}
+        }
+    };
+}
+
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepeatPolicy {
@@ -2833,169 +2996,6 @@ pub enum NyxidServiceSelection {
     AmbiguousExactId,
     Selected(usize),
 }
-
-// Ordering and scan lemmas expanded from rules_spec.rs in the proof build.
-#[allow(unused_macros)]
-macro_rules! nyxid_lemmas {
-    () => {
-        verus! {
-pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
-    requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
-        rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
-    ensures nyxid_best_slug(service,rows,i+1,i),
-{
-    assert forall|j:int| 0 <= j < i+1 && (#[trigger] rows[j]).slug@ == service@ implies
-        !nyxid_row_precedes(rows[j], rows[i]) && (j < i ==> nyxid_row_precedes(rows[i], rows[j])) by {
-        if j < i {
-            assert(!nyxid_row_precedes(rows[j], rows[previous]));
-            if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[j]) {
-                if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[previous]) {
-                    nyxid_lex_order(rows[i].id.spec_bytes(),rows[previous].id.spec_bytes(),rows[j].id.spec_bytes());
-                }
-            }
-            assert(nyxid_row_precedes(rows[i],rows[j]));
-        }
-        nyxid_lex_order(rows[i].id.spec_bytes(),rows[j].id.spec_bytes(),rows[j].id.spec_bytes());
-    }
-}
-
-pub proof fn nyxid_first_difference(a: Seq<u8>, b: Seq<u8>, start: nat) -> (pos: nat)
-    requires start <= a.len(), start <= b.len(), nyxid_prefix_equal(a,b,start as int),
-    ensures start <= pos <= a.len(), pos <= b.len(),
-        nyxid_prefix_equal(a,b,pos as int),
-        pos == a.len() || pos == b.len() || a[pos as int] != b[pos as int],
-    decreases a.len() - start,
-{
-    if start == a.len() || start == b.len() || a[start as int] != b[start as int] {
-        start
-    } else {
-        assert(nyxid_prefix_equal(a,b,start as int + 1));
-        nyxid_first_difference(a,b,start+1)
-    }
-}
-
-pub proof fn nyxid_lex_at(a: Seq<u8>, b: Seq<u8>, pos: int)
-    requires 0 <= pos <= a.len(), pos <= b.len(), nyxid_prefix_equal(a,b,pos),
-        pos == a.len() || pos == b.len() || a[pos] != b[pos],
-    ensures discovery_lex_less(a,b) == (pos < b.len() && (pos == a.len() || a[pos] < b[pos])),
-{
-    if discovery_lex_less(a,b) {
-        if a.len() < b.len() && nyxid_prefix_equal(a,b,a.len() as int) {
-            if pos < a.len() { assert(a[pos] == b[pos]); }
-            assert(pos == a.len());
-        } else {
-            let j = choose|i:int| 0 <= i < a.len() && i < b.len()
-                && a[i] < b[i] && (forall|k:int| 0 <= k < i ==> #[trigger] a[k] == b[k]);
-            if j < pos { assert(a[j] == b[j]); }
-            if pos < j { assert(a[pos] == b[pos]); }
-            assert(j == pos);
-        }
-    } else if pos < b.len() && (pos == a.len() || a[pos] < b[pos]) {
-        if pos == a.len() {
-            assert(forall|j:int| 0 <= j < a.len() ==> #[trigger] a[j] == b[j]);
-        } else {
-            assert(exists|i:int| 0 <= i < a.len() && i < b.len() && a[i] < b[i]
-                && (forall|j:int| 0 <= j < i ==> #[trigger] a[j] == b[j]));
-        }
-        assert(discovery_lex_less(a,b));
-    }
-}
-
-pub proof fn nyxid_lex_order(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
-    ensures !discovery_lex_less(a,a),
-        discovery_lex_less(a,b) ==> !discovery_lex_less(b,a),
-        discovery_lex_less(a,b) && !discovery_lex_less(c,b) ==> discovery_lex_less(a,c)
-{
-    assert(nyxid_prefix_equal(a,a,a.len() as int));
-    nyxid_lex_at(a,a,a.len() as int);
-    let p = nyxid_first_difference(a,b,0) as int;
-    nyxid_lex_at(a,b,p);
-    assert forall|j:int| 0 <= j < p implies #[trigger] b[j] == a[j] by {
-        assert(a[j] == b[j]);
-    }
-    nyxid_lex_at(b,a,p);
-    if discovery_lex_less(a,b) && !discovery_lex_less(c,b) {
-        let q = nyxid_first_difference(b,c,0) as int;
-        assert forall|j:int| 0 <= j < q implies #[trigger] c[j] == b[j] by {
-            assert(b[j] == c[j]);
-        }
-        nyxid_lex_at(c,b,q);
-        assert(p < b.len());
-        if q < b.len() {
-            assert(q < c.len() && b[q] < c[q]);
-        }
-        let k = if p < q { p } else { q };
-        assert forall|j:int| 0 <= j < k implies #[trigger] a[j] == c[j] by {
-            assert(a[j] == b[j]);
-            assert(b[j] == c[j]);
-        }
-        assert(nyxid_prefix_equal(a,c,k));
-        if p < q {
-            assert(k < c.len());
-            assert(b[k] == c[k]);
-            assert(k == a.len() || a[k] < c[k]);
-        } else if q < p {
-            assert(k < b.len() && k < a.len() && k < c.len());
-            assert(a[k] == b[k] && b[k] < c[k]);
-        } else {
-            assert(k == p && k == q && k < b.len() && k < c.len());
-            assert(k == a.len() || a[k] < b[k] && b[k] < c[k]);
-        }
-        assert(0 <= k <= a.len() && k < c.len());
-        assert(k == a.len() || a[k] < c[k]);
-        nyxid_lex_at(a,c,k);
-    }
-}
-
-pub proof fn nyxid_match_indices_extend(service: &str, rows: Seq<(&str,&str)>, end:int,
-    exact: bool, before: Seq<usize>, after: Seq<usize>)
-    requires 0 <= end < rows.len(),
-        nyxid_match_indices(service,rows,end,exact,before),
-        after =~= (if nyxid_match_key(rows[end],exact) == service@ {
-            before.push(end as usize)
-        } else { before }),
-        end <= usize::MAX,
-    ensures nyxid_match_indices(service,rows,end+1,exact,after),
-{
-    let matching = nyxid_match_key(rows[end],exact) == service@;
-    assert forall|j:int| 0 <= j < after.len() implies {
-        let position = #[trigger] after[j] as int;
-        0 <= position < end+1 && nyxid_match_key(rows[position],exact) == service@
-    } by {
-        if j < before.len() {
-            assert(after[j] == before[j]);
-        } else {
-            assert(matching && j == before.len());
-            assert(after[j] == end as usize);
-        }
-    }
-    assert forall|left:int,right:int| 0 <= left < right < after.len() implies
-        #[trigger] after[left] < #[trigger] after[right] by {
-        assert(after[left] == before[left]);
-        if right < before.len() {
-            assert(after[right] == before[right]);
-        } else {
-            assert(matching && right == before.len());
-            assert(after[right] == end as usize);
-        }
-    }
-    assert forall|j:int| 0 <= j < end+1 && nyxid_match_key(#[trigger] rows[j],exact) == service@
-        implies exists|k:int| 0 <= k < after.len() && #[trigger] after[k] as int == j by {
-        if j < end {
-            let k = choose|k:int| 0 <= k < before.len() && #[trigger] before[k] as int == j;
-            assert(after[k] == before[k]);
-        } else {
-            assert(j == end && matching);
-            assert(after[before.len() as int] == j as usize);
-        }
-    }
-}
-        }
-    };
-}
-
-#[cfg(verus_keep_ghost)]
-include!("rules_spec.rs");
 
 // Rule — Exact IDs outrank every slug match. Resolve slug matches by rank, ID bytes, then source order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_select_service_result(service, rows, result)))]
