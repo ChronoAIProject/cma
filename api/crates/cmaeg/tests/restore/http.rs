@@ -11,7 +11,10 @@ use cmaeg::{
         readiness::readyz,
     },
 };
-use std::{io::Write, sync::Mutex};
+use std::{
+    io::Write,
+    sync::{atomic::Ordering, Mutex},
+};
 use tokio::sync::oneshot;
 use tracing::instrument::WithSubscriber;
 
@@ -124,7 +127,7 @@ async fn curl_reachable(url: &str, expected: bool) {
 }
 
 #[tokio::test]
-async fn curl_reports_background_cma_reachability_after_stop_and_restart() {
+async fn curl_reports_background_cma_reachability_after_outage_and_recovery() {
     let mut fixture = Fixture::new(ChannelCacheConfig::default()).await;
     let readiness = Readiness::initialized();
     let _probe = readiness.start_probe(fixture.records.clone());
@@ -145,8 +148,9 @@ async fn curl_reports_background_cma_reachability_after_stop_and_restart() {
     });
     curl_reachable(&url, true).await;
     fixture.server.stop().await;
+    fixture.server.assert_refused().await;
     curl_reachable(&url, false).await;
-    fixture.server.restart().await;
+    fixture.server.restart();
     curl_reachable(&url, true).await;
     stop.send(()).unwrap();
     task.await.unwrap();
