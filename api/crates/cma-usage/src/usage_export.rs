@@ -2,6 +2,10 @@
 
 #[cfg(feature = "reporting")]
 pub mod allocated_payload;
+#[cfg(feature = "reporting")]
+pub mod allocated_projection;
+#[allow(dead_code)]
+pub(crate) mod allocated_projection_rules;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 

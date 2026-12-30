@@ -197,3 +197,36 @@ fn inactive_incomplete_bindings_map_to_null_pairs_without_changing_source_eviden
         assert_eq!(serde_json::to_vec(&capture).unwrap(), source_bytes);
     }
 }
+
+#[test]
+fn retained_capture_binds_each_indexed_field_to_the_record() {
+    let (_, capture) = golden_capture();
+    let digest = records::hash(&serde_json::to_vec(&capture).unwrap());
+    let row = doc! {
+        "_id":capture.source.transaction_id(),
+        "document_schema_version":1_i64,
+        "record":records::encode(&capture).unwrap(),
+        "owner":capture.source.owner.as_str(),
+        "sandbox_id":capture.source.sandbox_id.as_str(),
+        "stream_id":&capture.stream_id,
+        "revision":42_i64,
+        "source_digest":digest,
+    };
+    assert_eq!(project::read_capture(&row).unwrap(), capture);
+    for (field, wrong) in [
+        ("_id", "different-capture".into()),
+        ("owner", "other-owner".into()),
+        ("sandbox_id", "other-sandbox".into()),
+        ("stream_id", "other-stream".into()),
+        ("revision", 42_i32.into()),
+        ("source_digest", "different-digest".into()),
+        ("document_schema_version", 1_i32.into()),
+    ] {
+        let mut invalid = row.clone();
+        invalid.insert(field, wrong);
+        assert!(matches!(
+            project::read_capture(&invalid),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}

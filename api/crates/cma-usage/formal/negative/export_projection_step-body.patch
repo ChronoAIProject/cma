@@ -1,0 +1,7 @@
+--- a/src/usage_export/allocated_projection_rules.rs
++++ b/src/usage_export/allocated_projection_rules.rs
+@@ -102,3 +102,3 @@
+     if source.gap {
+-        return ProjectionStep::Hold("source_gap");
++        return ProjectionStep::Hold("binding_missing");
+     }
