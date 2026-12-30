@@ -519,6 +519,29 @@ fn allocated_payload_keeps_custody_and_signed_fields() {
         projected_revision: None,
         resource: capture.resource.clone(),
     };
+    let mut retained_stream = stream.clone();
+    retained_stream.first_revision = 8;
+    let mut later_fact = (*fact).clone();
+    later_fact.part = 2;
+    let ids = allocated_payload::Ids::for_window(
+        &retained_stream,
+        &capture,
+        7,
+        &[later_fact, (*fact).clone()],
+    );
+    assert_eq!(ids.opening, "fa65df51-775a-4029-9a79-290515b1e6c7");
+    assert_eq!(ids.usage, "359bf119-0d30-4409-b458-b602ae574992");
+    assert_eq!(
+        ids.facts,
+        [
+            "97fedcfc-6f69-4ba8-a44a-e0e25cce6cff",
+            "c7ea8483-56bd-4d1b-93a3-fa4d9c190cb1"
+        ]
+    );
+    let empty = allocated_payload::Ids::for_window(&retained_stream, &capture, 7, &[]);
+    assert_eq!(empty.opening, ids.opening);
+    assert_eq!(empty.usage, ids.usage);
+    assert!(empty.facts.is_empty());
     assert_eq!(
         Stream::read(&stream.document().unwrap()),
         Ok(stream.clone())
