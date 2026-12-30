@@ -30,7 +30,7 @@ pub fn valid_sandbox_id(id: &str) -> bool {
     }
     let mut index = 4;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant bytes.len() >= 5, bytes.len() <= 68,
+        invariant bytes.len() >= 5, bytes.len() <= 68, bytes@ == id.spec_bytes(),
             sandbox_namespace(bytes@), 4 <= index <= bytes.len(),
             forall |i: int| 4 <= i < index ==> sandbox_id_character(#[trigger] bytes@[i]),
         decreases bytes.len() - index,
@@ -45,13 +45,12 @@ pub fn valid_sandbox_id(id: &str) -> bool {
         {
             proof! {
                 let position = index as int;
-                assert(!sandbox_id_character(bytes@[position]));
-                assert(!(forall |i: int| 4 <= i < bytes@.len() ==>
-                    sandbox_id_character(#[trigger] bytes@[i]))) by {
-                    if forall |i: int| 4 <= i < bytes@.len() ==>
-                        sandbox_id_character(#[trigger] bytes@[i])
-                    {
-                        assert(sandbox_id_character(bytes@[position]));
+                let input = id.spec_bytes();
+                assert(4 <= position < input.len());
+                assert(!sandbox_id_character(input[position]));
+                assert(creation_sandbox_id(id, false)) by {
+                    if !creation_sandbox_id(id, false) {
+                        assert(sandbox_id_character(input[position]));
                     }
                 }
             }
