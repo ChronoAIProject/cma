@@ -195,16 +195,19 @@ async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Resu
 #[cfg(feature = "test-support")]
 impl LeaseTable {
     #[doc(hidden)]
+    // formal: no decision — Read whether the test fixture holds any lease entries.
     pub fn is_empty_for_test(&self) -> bool {
         self.table.lock().unwrap().entries.is_empty()
     }
 
     #[doc(hidden)]
+    // formal: no decision — Read the remaining balance from the test fixture’s selected lease without modifying it.
     pub async fn remaining_for_test(&self, key: &str) -> u32 {
         self.entry(key).unwrap().lock().await.remaining
     }
 
     #[doc(hidden)]
+    // formal: no decision — Write the supplied arrival count to the test fixture’s selected lease.
     pub async fn set_previous_arrivals_for_test(&self, key: &str, count: u32) {
         self.entry(key)
             .unwrap()
