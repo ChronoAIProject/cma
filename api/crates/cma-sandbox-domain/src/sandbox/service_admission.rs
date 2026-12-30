@@ -224,7 +224,6 @@ pub fn trim_profile_name(value: &str) -> &str {
             ensures
                 is_char_boundary(encode_utf8(chars), encode_utf8(chars.take(index)).len() as int),
                 encode_utf8(chars).take(encode_utf8(chars.take(index)).len() as int) == encode_utf8(chars.take(index)),
-                encode_utf8(chars).skip(encode_utf8(chars.take(index)).len() as int) == encode_utf8(chars.skip(index)),
             decreases index,
         {
             let prefix = chars.take(index);
@@ -248,39 +247,37 @@ pub fn trim_profile_name(value: &str) -> &str {
                 reveal_with_fuel(is_char_boundary, 2);
             }
         }
-        profile_encoded_split(value@, start);
-        profile_encoded_split(value@, end);
-        let before = value@.take(start);
-        let retained = value@.subrange(start, end);
-        assert(before + retained =~= value@.take(end));
-        encode_utf8_concat(before, retained);
-        lemma_encode_utf8_len_strictly_monotonic(value@, start, end);
-        assert(start_byte < end_byte);
-        if end < value@.len() {
-            lemma_encode_utf8_len_strictly_monotonic(value@, end, value@.len() as int);
+        proof fn retained_utf8_window(text: Seq<char>, start: int, end: int)
+            requires 0 <= start < end <= text.len(),
+            ensures
+                is_char_boundary(encode_utf8(text), encode_utf8(text.take(end)).len() as int),
+                encode_utf8(text).take(encode_utf8(text.take(end)).len() as int) == encode_utf8(text.take(end)),
+                is_char_boundary(encode_utf8(text.take(end)), encode_utf8(text.take(start)).len() as int),
+                encode_utf8(text.take(end)).skip(encode_utf8(text.take(start)).len() as int)
+                    == encode_utf8(text.subrange(start, end)),
+        {
+            profile_encoded_split(text, start);
+            profile_encoded_split(text, end);
+            lemma_encode_utf8_len_strictly_monotonic(text, start, end);
+            let before = text.take(start);
+            let through_end = text.take(end);
+            let retained = text.subrange(start, end);
+            assert(before + retained =~= through_end);
+            encode_utf8_concat(before, retained);
+            encode_utf8_valid_utf8(text);
+            lemma_is_char_boundary_prefix(encode_utf8(text), encode_utf8(before).len() as int,
+                encode_utf8(through_end).len() as int);
+            let joined = encode_utf8(through_end);
+            let offset = encode_utf8(before).len() as int;
+            assert(joined.skip(offset) =~= encode_utf8(retained));
         }
-        assert(value@.take(value@.len() as int) =~= value@);
-        assert(end_byte <= value.spec_bytes().len());
-        encode_utf8_valid_utf8(value@);
-        lemma_is_char_boundary_prefix(value.spec_bytes(), start_byte as int, end_byte as int);
-        let bytes = value.spec_bytes();
-        let retained_bytes = encode_utf8(retained);
-        let before_bytes = encode_utf8(before);
-        let joined = before_bytes + retained_bytes;
-        assert(bytes.take(end_byte as int) =~= joined);
-        assert(before_bytes.len() == start_byte);
-        assert(joined.len() == end_byte);
-        let window = bytes.subrange(start_byte as int, end_byte as int);
-        assert(window.len() == retained_bytes.len());
-        assert forall |i: int| 0 <= i < window.len() implies window[i] == retained_bytes[i] by {
-            assert(window[i] == bytes[start_byte + i]);
-            assert(joined[start_byte + i] == bytes.take(end_byte as int)[start_byte + i]);
-            assert(bytes.take(end_byte as int)[start_byte + i] == bytes[start_byte + i]);
-            assert(joined[start_byte + i] == retained_bytes[i]);
-        }
-        assert(window =~= retained_bytes);
+        retained_utf8_window(value@, start, end);
     }
     let (prefix, _) = value.split_at(end_byte);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(prefix.spec_bytes() == encode_utf8(value@.take(end)));
+    }
     let (_, trimmed) = prefix.split_at(start_byte);
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
