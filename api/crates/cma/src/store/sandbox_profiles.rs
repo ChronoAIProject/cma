@@ -6,7 +6,7 @@ use layer2_core::profiles::store::{
     ProfilePage, ProfilePageRequest, ProfileStoreError, SandboxProfileStore,
 };
 use layer2_core::profiles::{
-    content_digest, ProfileCapacityBounds, SandboxProfile, SandboxProfileRevision,
+    ProfileCapacityBounds, SandboxProfile, SandboxProfileRevision,
 };
 use mongodb::bson::Document;
 
@@ -74,17 +74,7 @@ pub(super) fn read_profile(document: &Document) -> Result<SandboxProfile, Profil
 pub(super) fn read_revision(
     document: &Document,
 ) -> Result<SandboxProfileRevision, ProfileStoreError> {
-    let revision: SandboxProfileRevision = decode_record(document)?;
-    let digest = content_digest(&revision.content)?;
-    if !string_field_matches(document, "profile_id", revision.profile_id.as_str())
-        || !i64_field_matches(document, "revision", i64::from(revision.revision))
-        || digest != revision.digest
-    {
-        return Err(ProfileStoreError::Corrupt(
-            "sandbox profile revision fields or digest disagree".into(),
-        ));
-    }
-    Ok(revision)
+    super::profiles::revision_reads::read_sandbox_revision(document, decode_record)
 }
 
 #[async_trait::async_trait]
