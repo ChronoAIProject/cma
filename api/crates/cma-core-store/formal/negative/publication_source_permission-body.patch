@@ -1,7 +1,7 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -1369,3 +1369,3 @@
-     match source {
--        SourceFormat::Legacy => ordinal == 0 && permission != RolloverPermission::SegmentedRecovery,
-+        SourceFormat::Legacy => ordinal >= 0 && permission != RolloverPermission::SegmentedRecovery,
-         SourceFormat::Segmented => permission != RolloverPermission::LegacyRecovery,
+@@ -1370,3 +1370,3 @@
+         SourceFormat::Legacy => {
+-            ordinal == 0 && !matches!(permission, RolloverPermission::SegmentedRecovery)
++            ordinal >= 0 && !matches!(permission, RolloverPermission::SegmentedRecovery)
+         }

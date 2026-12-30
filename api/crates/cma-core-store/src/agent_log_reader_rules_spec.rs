@@ -597,4 +597,20 @@ pub open spec fn publication_source_permission(source: SourceFormat, permission:
         && ((permission is SegmentedRecovery) ==> source is Segmented))
 }
 
+pub open spec fn publication_field_authority(key: &str, shadows_canonical: bool, result: bool) -> bool {
+    let name = key.spec_bytes();
+    let log_namespace = seq![97u8, 103u8, 101u8, 110u8, 116u8, 95u8, 108u8, 111u8, 103u8, 95u8];
+    let protected = key@ == "_id"@ || key@ == "document_schema_version"@
+        || (0 < name.len() && name[0] == 36u8)
+        || (10 <= name.len() && name.subrange(0, 10) == log_namespace);
+    result == !(protected || shadows_canonical)
+}
+
+pub open spec fn publication_sequence_agreement(planned: u64, supplied: PublicationSequenceField,
+    result: Option<i64>) -> bool {
+    let consistent = (supplied is Missing) || (supplied matches Int64(n) && n as int == planned as int);
+    &&& (result is Some) == (consistent && planned <= i64::MAX)
+    &&& (result matches Some(sequence) ==> sequence as int == planned as int)
+}
+
 }

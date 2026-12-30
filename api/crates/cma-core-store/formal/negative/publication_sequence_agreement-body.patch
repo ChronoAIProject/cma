@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1420,3 +1420,3 @@
+         PublicationSequenceField::Missing => Some(next),
+-        PublicationSequenceField::Int64(actual) if actual == next => Some(next),
++        PublicationSequenceField::Int64(actual) if actual != next => Some(next),
+         _ => None,

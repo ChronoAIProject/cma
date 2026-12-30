@@ -1229,7 +1229,7 @@ pub fn advance_publication_position(
     batch: (i64, i64),
     maximum: i64,
 ) -> PublicationPositionDecision {
-    let revision = if source == SourceFormat::Legacy {
+    let revision = if matches!(source, SourceFormat::Legacy) {
         1
     } else {
         let Some(revision) = current.revision.checked_add(1) else {
@@ -1317,8 +1317,8 @@ pub enum RolloverDecision {
 /// Resolve the disposition before any head or seal is constructed.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_rollover_disposition(&facts, r)))]
 pub fn choose_rollover(facts: RolloverFacts) -> RolloverDecision {
-    let legacy = facts.source == SourceFormat::Legacy;
-    if legacy && facts.permission == RolloverPermission::Closed {
+    let legacy = matches!(facts.source, SourceFormat::Legacy);
+    if legacy && matches!(facts.permission, RolloverPermission::Closed) {
         return RolloverDecision::Closed;
     }
     if !facts.whole_fits {
@@ -1338,7 +1338,7 @@ pub fn choose_rollover(facts: RolloverFacts) -> RolloverDecision {
     if rollover && (facts.active_empty || (!legacy && facts.terminal)) {
         return RolloverDecision::Capacity;
     }
-    if rollover && facts.permission == RolloverPermission::Closed {
+    if rollover && matches!(facts.permission, RolloverPermission::Closed) {
         return RolloverDecision::Closed;
     }
     if rollover {
@@ -1367,7 +1367,58 @@ pub fn rollover_source_matches(
     ordinal: i64,
 ) -> bool {
     match source {
-        SourceFormat::Legacy => ordinal == 0 && permission != RolloverPermission::SegmentedRecovery,
-        SourceFormat::Segmented => permission != RolloverPermission::LegacyRecovery,
+        SourceFormat::Legacy => {
+            ordinal == 0 && !matches!(permission, RolloverPermission::SegmentedRecovery)
+        }
+        SourceFormat::Segmented => !matches!(permission, RolloverPermission::LegacyRecovery),
+    }
+}
+
+/// Reserve the publication namespace and protect canonical fields from dotted aliases.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_field_authority(key, shadows_canonical, r)))]
+pub fn publication_field_allowed(key: &str, shadows_canonical: bool) -> bool {
+    let bytes = key.as_bytes();
+    let log_field = bytes.len() >= 10
+        && bytes[0] == b'a'
+        && bytes[1] == b'g'
+        && bytes[2] == b'e'
+        && bytes[3] == b'n'
+        && bytes[4] == b't'
+        && bytes[5] == b'_'
+        && bytes[6] == b'l'
+        && bytes[7] == b'o'
+        && bytes[8] == b'g'
+        && bytes[9] == b'_';
+    proof! {
+        if log_field {
+            assert(bytes@.subrange(0, 10) =~= seq![97u8, 103u8, 101u8, 110u8, 116u8,
+                95u8, 108u8, 111u8, 103u8, 95u8]);
+        }
+    }
+    !shadows_canonical
+        && key != "_id"
+        && key != "document_schema_version"
+        && (bytes.is_empty() || bytes[0] != b'$')
+        && !log_field
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicationSequenceField {
+    Missing,
+    Int64(i64),
+    Other,
+}
+
+/// A supplied last sequence must use BSON Int64 and equal the planned value.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_sequence_agreement(planned, supplied, r)))]
+pub fn publication_sequence(planned: u64, supplied: PublicationSequenceField) -> Option<i64> {
+    if planned > i64::MAX as u64 {
+        return None;
+    }
+    let next = planned as i64;
+    match supplied {
+        PublicationSequenceField::Missing => Some(next),
+        PublicationSequenceField::Int64(actual) if actual == next => Some(next),
+        _ => None,
     }
 }

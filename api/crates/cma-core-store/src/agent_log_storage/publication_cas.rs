@@ -5,7 +5,9 @@ use mongodb::bson::{doc, Bson, Document};
 
 use super::{INTEGRITY_FIELD, QUARANTINE_FIELD};
 use crate::{
-    agent_log_reader_rules::SourceFormat,
+    agent_log_reader_rules::{
+        publication_field_allowed, publication_sequence, PublicationSequenceField, SourceFormat,
+    },
     agent_log_segments::{corrupt, Head, FORMAT},
 };
 
@@ -38,23 +40,19 @@ pub fn aggregate_update(
         }
     }
     for key in fields.keys() {
-        let base = key.split('.').next().unwrap_or(key);
-        if key == "_id"
-            || key.starts_with('$')
-            || (key.contains('.') && canonical.contains_key(base))
-            || base.starts_with("agent_log_")
-            || key == "document_schema_version"
-        {
+        let shadows_canonical = key
+            .split_once('.')
+            .is_some_and(|(base, _)| canonical.contains_key(base));
+        if !publication_field_allowed(key, shadows_canonical) {
             return Err(corrupt());
         }
     }
-    let next_seq = i64::try_from(next_sequence).map_err(|_| corrupt())?;
-    if fields
-        .get("last_seq")
-        .is_some_and(|value| value != &Bson::Int64(next_seq))
-    {
-        return Err(corrupt());
-    }
+    let supplied = match fields.get("last_seq") {
+        None => PublicationSequenceField::Missing,
+        Some(Bson::Int64(value)) => PublicationSequenceField::Int64(*value),
+        Some(_) => PublicationSequenceField::Other,
+    };
+    let next_seq = publication_sequence(next_sequence, supplied).ok_or_else(corrupt)?;
     fields.insert("last_seq", next_seq);
     fields.insert("document_schema_version", 2_i64);
     fields.insert("agent_log_format", FORMAT);

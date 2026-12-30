@@ -937,4 +937,33 @@ pub fn check_publication_source_permission(source: SourceFormat, permission: Rol
     assert((result && source is Legacy ==> ordinal == 0 && !(permission is SegmentedRecovery)) && legacy && segmented && !wrong && !late); // checks publication_source_permission with agent_log_reader_rules_client::check_publication_source_permission in agent_log_strand_c::publication_planning_respects_rollover_order_and_checked_positions
 }
 
+pub fn check_publication_field_authority(key: &str, shadows: bool, ordinary: &str, marker: &str)
+    requires
+        ordinary@ == "title"@,
+        ordinary.spec_bytes() == seq![116u8, 105u8, 116u8, 108u8, 101u8],
+        marker.spec_bytes() == seq![97u8, 103u8, 101u8, 110u8, 116u8, 95u8, 108u8, 111u8, 103u8, 95u8],
+{
+    proof! {
+        reveal_strlit("title");
+        reveal_strlit("_id");
+        reveal_strlit("document_schema_version");
+        assert(marker.spec_bytes().subrange(0, 10) =~= marker.spec_bytes());
+    }
+    let allowed = publication_field_allowed(key, shadows);
+    let extra = publication_field_allowed(ordinary, false);
+    let shadow = publication_field_allowed(ordinary, true);
+    let reserved = publication_field_allowed(marker, false);
+    assert((allowed ==> !shadows && key@ != "_id"@ && key@ != "document_schema_version"@) && extra && !shadow && !reserved); // checks publication_field_authority with agent_log_reader_rules_client::check_publication_field_authority in agent_log_strand_c::publication_fields_keep_canonical_authority_and_exact_sequence
+}
+
+pub fn check_publication_sequence_agreement(planned: u64, supplied: i64) {
+    let sequence = publication_sequence(planned, PublicationSequenceField::Int64(supplied));
+    let absent = publication_sequence(7, PublicationSequenceField::Missing);
+    let exact = publication_sequence(7, PublicationSequenceField::Int64(7));
+    let different = publication_sequence(7, PublicationSequenceField::Int64(6));
+    let non_int64 = publication_sequence(7, PublicationSequenceField::Other);
+    let oversized = publication_sequence(i64::MAX as u64 + 1, PublicationSequenceField::Missing);
+    assert((sequence matches Some(n) ==> n == supplied && n as int == planned as int) && absent == Some(7) && exact == Some(7) && different is None && non_int64 is None && oversized is None); // checks publication_sequence_agreement with agent_log_reader_rules_client::check_publication_sequence_agreement in agent_log_strand_c::publication_fields_keep_canonical_authority_and_exact_sequence
+}
+
 }

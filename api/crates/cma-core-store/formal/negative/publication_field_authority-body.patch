@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1401,3 +1401,3 @@
+         && (bytes.is_empty() || bytes[0] != b'$')
+-        && !log_field
++        && log_field
+ }

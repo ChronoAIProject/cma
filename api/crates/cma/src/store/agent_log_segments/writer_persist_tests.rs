@@ -1,7 +1,10 @@
 use super::*;
-use crate::store::agent_log_segments::FORMAT;
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-use mongodb::bson::doc;
+use crate::store::{
+    agent_log_integrity::{INTEGRITY_FIELD, QUARANTINE_FIELD},
+    agent_log_segments::FORMAT,
+    sandbox_mongo::{commit_transaction, CommitOutcome},
+};
+use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
 #[path = "writer_test_fixture.rs"]
@@ -52,6 +55,114 @@ fn update(plan: &PreparedPublication) -> AggregateUpdate {
         filter: doc! {"_id":plan.current.id.as_str()},
         fields: agent_replacement_fields(&plan.next).unwrap(),
     }
+}
+
+#[test]
+fn writer_publication_cas_binds_domain_source_and_projection() {
+    let (current, before, _) = crate::store::agent_log_segments::writer_projection::tests::opened();
+    let mut next = current.clone();
+    next.conversation.last_seq = 3;
+    let mut head = before.clone();
+    head.revision += 1;
+    let canonical = agent_replacement_fields(&next).unwrap();
+    let domain = doc! {"work_lease_fence": 4_i64};
+    let mut fields = canonical.clone();
+    fields.insert("checkpoint.observed", true);
+    let build = |source, fields| {
+        publication_cas::aggregate_update(
+            &current,
+            next.conversation.last_seq,
+            source,
+            &before,
+            &head,
+            &canonical,
+            AggregateUpdate {
+                filter: domain.clone(),
+                fields,
+            },
+        )
+    };
+
+    let (filter, update) = build(SourceFormat::Segmented, fields.clone()).unwrap();
+    let guards = filter.get_array("$and").unwrap();
+    assert_eq!(guards.len(), 3);
+    assert_eq!(guards[0], Bson::Document(domain.clone()));
+    assert_eq!(
+        guards[1],
+        Bson::Document(doc! {
+            "_id": current.id.as_str(),
+            "revision": 1_i64, "record.revision": 1_i64,
+            "last_seq": 2_i64, "record.conversation.last_seq": 2_i64,
+            "record.conversation.runtime_generation": 1_i64,
+            "record.conversation.conversation_id": "native-fixture",
+            "status": current.status.name(),
+            "creation_key": &current.creation_key,
+            "creation_fingerprint": &current.creation_fingerprint,
+            "record.created_at": &current.created_at,
+            "owner": current.owner.as_str(),
+            "sandbox_id": current.sandbox_id.as_str(),
+            "workspace_id": current.workspace_id.as_str(),
+            "channel_history_seal": {"$exists": false},
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            QUARANTINE_FIELD: {"$exists": false},
+        })
+    );
+    assert_eq!(
+        guards[2],
+        Bson::Document(doc! {
+            "document_schema_version": 2_i64, "agent_log_format": FORMAT,
+            "agent_log_incarnation": &before.incarnation, "agent_log_head_revision": 1_i64,
+        })
+    );
+    let mut expected = fields.clone();
+    expected.insert("last_seq", 3_i64);
+    expected.insert("document_schema_version", 2_i64);
+    expected.insert("agent_log_format", FORMAT);
+    expected.insert("agent_log_incarnation", &head.incarnation);
+    expected.insert("agent_log_head_revision", 2_i64);
+    assert_eq!(
+        update,
+        doc! {
+            "$set": expected,
+            "$unset": {INTEGRITY_FIELD: ""},
+        }
+    );
+
+    fields.insert("last_seq", 3_i64);
+    let (legacy, legacy_update) = build(SourceFormat::Legacy, fields.clone()).unwrap();
+    let legacy_guards = legacy.get_array("$and").unwrap();
+    assert_eq!(legacy_guards[..2], guards[..2]);
+    assert_eq!(
+        legacy_guards[2],
+        Bson::Document(doc! {
+            "document_schema_version": 1_i64,
+            "agent_log_format": {"$exists": false},
+            "agent_log_incarnation": {"$exists": false},
+            "agent_log_head_revision": {"$exists": false},
+        })
+    );
+    assert_eq!(legacy_update, update);
+
+    for (key, value) in [
+        ("last_seq", Bson::Int32(3)),
+        ("last_seq", Bson::Null),
+        ("last_seq", Bson::Int64(4)),
+        ("record.status", Bson::Null),
+        ("agent_log_extra", Bson::Null),
+        ("status", Bson::Null),
+    ] {
+        let mut rejected = fields.clone();
+        rejected.insert(key, value);
+        assert!(build(SourceFormat::Segmented, rejected).is_err(), "{key}");
+    }
+    assert_eq!(
+        projection_filter(&before, 2, 1),
+        doc! {
+            "_id": &before.agent_id, "format_version": before.projection_format,
+            "incarnation": &before.incarnation, "evidence_generation": &before.evidence_generation,
+            "through_seq": 2_i64, "head_revision": 1_i64,
+        }
+    );
 }
 
 async fn unchanged(f: &Fixture) {

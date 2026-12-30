@@ -1528,3 +1528,55 @@ fn publication_planning_respects_rollover_order_and_checked_positions() {
     assert_eq!(publication_seal_successor(i64::MAX, 25), None);
     assert_eq!(publication_seal_successor(3, i64::MAX), None);
 }
+
+#[test]
+fn publication_fields_keep_canonical_authority_and_exact_sequence() {
+    use cma_core_store::agent_log_reader_rules::{
+        publication_field_allowed, publication_sequence, PublicationSequenceField,
+    };
+
+    for key in [
+        "title",
+        "checkpoint.updated_at",
+        "agent_log",
+        "agent_logging",
+        "é",
+    ] {
+        assert!(publication_field_allowed(key, false), "{key}");
+    }
+    for key in [
+        "_id",
+        "document_schema_version",
+        "$set",
+        "agent_log_",
+        "agent_log_head.revision",
+    ] {
+        assert!(!publication_field_allowed(key, false), "{key}");
+    }
+    assert!(!publication_field_allowed("record.status", true));
+
+    assert_eq!(
+        publication_sequence(7, PublicationSequenceField::Missing),
+        Some(7)
+    );
+    assert_eq!(
+        publication_sequence(7, PublicationSequenceField::Int64(7)),
+        Some(7)
+    );
+    assert_eq!(
+        publication_sequence(7, PublicationSequenceField::Int64(6)),
+        None
+    );
+    assert_eq!(
+        publication_sequence(7, PublicationSequenceField::Other),
+        None
+    );
+    assert_eq!(
+        publication_sequence(i64::MAX as u64, PublicationSequenceField::Missing),
+        Some(i64::MAX)
+    );
+    assert_eq!(
+        publication_sequence(i64::MAX as u64 + 1, PublicationSequenceField::Missing),
+        None
+    );
+}
