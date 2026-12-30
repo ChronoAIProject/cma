@@ -30,16 +30,17 @@ pub fn measured_page_start<'a>(
         }
         index += 1;
     }
-    let Some(after) = after else {
+    let Some(cursor_text) = after else {
         return Some(MeasuredPageStart::Prefix);
     };
-    let cursor = after.as_bytes();
+    let cursor = cursor_text.as_bytes();
     if cursor.len() < bytes.len() {
         return None;
     }
     index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant bytes@ == vstd::utf8::encode_utf8(prefix@), cursor@ == vstd::utf8::encode_utf8(after@),
+        invariant after == Some(cursor_text),
+            bytes@ == vstd::utf8::encode_utf8(prefix@), cursor@ == vstd::utf8::encode_utf8(cursor_text@),
             index <= bytes.len() <= cursor.len(),
             forall |i: int| 0 <= i < index ==> #[trigger] cursor@[i] == bytes@[i],
         decreases bytes.len() - index
@@ -50,7 +51,7 @@ pub fn measured_page_start<'a>(
         }
         index += 1;
     }
-    Some(MeasuredPageStart::After(after))
+    Some(MeasuredPageStart::After(cursor_text))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures measured_key_shape_rule(fields, result)))]
