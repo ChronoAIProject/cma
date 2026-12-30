@@ -1,0 +1,7 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -155,3 +155,3 @@
+ pub fn suggestion_count_fits(count: usize) -> bool {
+-    count <= 3
++    count <= 4
+ }

@@ -1,5 +1,4 @@
 use cma_conversation_domain::task_template::{task_template_field, task_template_kind, TaskTemplateField, TaskTemplateKind};
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 

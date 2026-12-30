@@ -97,3 +97,6 @@ mod title_sanitize;
 
 #[path = "boundary/task_template.rs"]
 mod task_template;
+
+#[path = "boundary/suggestion_quality.rs"]
+mod suggestion_quality;

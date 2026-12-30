@@ -1,6 +1,11 @@
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("suggestion_quality_spec.rs");
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Candidates {
@@ -15,11 +20,11 @@ struct Candidate {
 }
 
 pub fn candidates(output: &str, goal: &str, answer: &str) -> Option<Vec<String>> {
-    if output.len() > 4096 {
+    if !suggestion_output_fits(output) {
         return None;
     }
     let parsed: Candidates = serde_json::from_str(output).ok()?;
-    if parsed.suggestions.len() > 3 {
+    if !suggestion_count_fits(parsed.suggestions.len()) {
         return None;
     }
     let mut seen = BTreeSet::new();
@@ -136,4 +141,17 @@ pub fn candidates(output: &str, goal: &str, answer: &str) -> Option<Vec<String>>
             })
             .collect(),
     )
+}
+
+// Rule — Parse only a suggestion response of at most 4096 UTF-8 bytes.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures suggestion_output_rule(output, fits)))]
+pub fn suggestion_output_fits(output: &str) -> bool {
+    output.as_bytes().len() <= 4096
+}
+
+// Rule — A parsed suggestion response can contain at most three candidates.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures suggestion_count_rule(count, fits)))]
+pub fn suggestion_count_fits(count: usize) -> bool {
+    count <= 3
 }

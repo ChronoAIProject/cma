@@ -1,0 +1,7 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn suggestion_count_rule(count: usize, fits: bool) -> bool {
+-    fits <==> count < 4
++    fits ==> count < 4
+ }

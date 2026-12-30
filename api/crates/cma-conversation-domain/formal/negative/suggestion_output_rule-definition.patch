@@ -1,0 +1,7 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn suggestion_output_rule(output: &str, fits: bool) -> bool {
+-    fits <==> output.spec_bytes().len() <= 4096
++    fits ==> output.spec_bytes().len() <= 4096
+ }

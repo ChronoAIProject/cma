@@ -1,0 +1,7 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -149,3 +149,3 @@
+ pub fn suggestion_output_fits(output: &str) -> bool {
+-    output.as_bytes().len() <= 4096
++    output.as_bytes().len() < 4096
+ }

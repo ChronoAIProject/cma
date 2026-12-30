@@ -68,7 +68,12 @@ items = [
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Filter decoded suggestions against the supplied goal and answer."
-items = ["suggestion_quality", "suggestion_quality::candidates"]
+items = [
+    "suggestion_quality",
+    "suggestion_quality::candidates",
+    "suggestion_quality::suggestion_count_fits",
+    "suggestion_quality::suggestion_output_fits",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
