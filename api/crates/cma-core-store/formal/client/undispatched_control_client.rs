@@ -55,10 +55,10 @@ verus! {
         let local_preparation = stop_gate(WorkspaceState::Preparing, true);
         assert(local_preparation == StopGate::RequireUndispatched);
         let result = stop_gate(state, local);
-        if result == StopGate::Allowed {
+        if matches!(result, StopGate::Allowed) {
             assert(state == WorkspaceState::Available);
         }
-        if result == StopGate::RequireUndispatched {
+        if matches!(result, StopGate::RequireUndispatched) {
             assert(state == WorkspaceState::Preparing && local);
         }
     }
@@ -69,10 +69,10 @@ verus! {
         let stop_with_open = publication_plan(ControlStatus::Stopping, true, true, false);
         assert(stop_with_open == PublicationPlan::Delegate);
         let result = publication_plan(status, paused, no_runtime, absent);
-        if result == PublicationPlan::OfflineDelete {
+        if matches!(result, PublicationPlan::OfflineDelete) {
             assert(status == ControlStatus::Deleting && paused && no_runtime);
         }
-        if result == PublicationPlan::UndispatchedDelete {
+        if matches!(result, PublicationPlan::UndispatchedDelete) {
             assert(status == ControlStatus::Deleting && absent && !(paused && no_runtime));
         }
     }
