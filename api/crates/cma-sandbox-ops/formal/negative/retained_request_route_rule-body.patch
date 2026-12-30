@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -988,1 +988,1 @@
+-            Some(generation) if validation == Some(true) => {
++            Some(generation) if validation.is_some() => {

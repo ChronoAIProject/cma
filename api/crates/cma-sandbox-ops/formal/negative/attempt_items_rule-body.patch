@@ -1,0 +1,5 @@
+--- a/src/reconciliation_telemetry_rules.rs
++++ b/src/reconciliation_telemetry_rules.rs
+@@ -186,1 +186,1 @@
+-    sum
++    sum.saturating_sub(1)

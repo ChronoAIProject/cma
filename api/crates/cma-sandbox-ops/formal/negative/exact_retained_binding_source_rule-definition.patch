@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -262,3 +262,3 @@
+         RetainedBindingSource::Suspended => from_suspension,
+-        RetainedBindingSource::Current => !from_suspension && from_current,
++        RetainedBindingSource::Current => from_current,
+         RetainedBindingSource::Refused => !from_suspension && !from_current,
