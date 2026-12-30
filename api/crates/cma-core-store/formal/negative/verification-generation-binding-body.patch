@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -404,3 +404,2 @@
+         && observed.manifest.key == manifest.key
+-        && observed.manifest.generation == manifest.generation
+         && observed.manifest.digest == manifest.digest

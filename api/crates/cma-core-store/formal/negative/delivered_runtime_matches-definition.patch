@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -78,7 +78,7 @@
+     generation: Option<u64>, runtime_present: bool, valid: bool,
+ ) -> bool {
+     &&& (generation.is_none() ==> valid)
+-    &&& (generation.is_some() ==> (valid <==> runtime_present && generation != Some(0)))
++    &&& (generation.is_some() && runtime_present ==> (valid <==> generation != Some(0)))
+ }
+
+ pub open spec fn delivered_notification_phase(

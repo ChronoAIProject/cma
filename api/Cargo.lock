@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-reporting",
  "cma-auth",
  "cma-connections",
+ "cma-core-store",
  "cma-effective-config",
  "cma-kit-http",
  "cma-kit-mongo",
@@ -671,6 +672,23 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cma-core-store"
+version = "0.1.0"
+dependencies = [
+ "cma-kit-mongo",
+ "futures-util",
+ "layer2-core",
+ "layer3-adapter",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

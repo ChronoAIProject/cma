@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/collections_spec.rs
++++ b/src/agent_access_requests/collections_spec.rs
+@@ -19,4 +19,4 @@
+
+ pub open spec fn command_history_matches(previous: Seq<&str>, active: Option<&str>, valid: bool) -> bool {
+-    valid <==> (forall |i: int| 0 <= i < previous.len() ==> #[trigger] historical_command_matches(previous, active, i))
++    (forall |i: int| 0 <= i < previous.len() ==> #[trigger] historical_command_matches(previous, active, i)) ==> valid
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -835,7 +835,7 @@
+         }
+         index += 1;
+     }
+-    true
++    previous.is_empty()
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_membership_rule(previous@, sequence, result)))]

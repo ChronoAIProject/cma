@@ -391,9 +391,12 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
         .database
         .iter()
         .any(|row| !row.objects.is_empty()));
-    assert_eq!(historical.external.len(), 1);
+    assert_eq!(historical.external_objects.len(), 1);
     assert_eq!(
-        custody.read(&historical.external[0].object).await.unwrap(),
+        custody
+            .read(&historical.external_objects[0].object)
+            .await
+            .unwrap(),
         b"# Retained source bytes"
     );
     let before = custody.0.lock().unwrap().clone();
@@ -449,7 +452,7 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
         if allow_readback {
             let (rows, external) = readback.unwrap();
             assert_eq!(rows, historical.database);
-            assert_eq!(external, historical.external);
+            assert_eq!(external, historical.external_objects);
         } else {
             assert!(readback.is_err(), "refuse debt case {id}");
         }
