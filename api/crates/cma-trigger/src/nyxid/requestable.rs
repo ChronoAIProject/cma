@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::rules::nyxid_path_prefix;
 use cma_types::ServiceId;
 use layer2_core::sandbox::agent_access_catalog::{
     RequestableCatalog, RequestableService, MAX_CATALOG_ROWS,
@@ -9,28 +10,20 @@ use layer2_core::sandbox::agent_access_catalog::{
 use serde::Deserialize;
 
 use super::{
-    catalog::CATALOG_PATH,
+    catalog::{require_unique_catalog_keys, CATALOG_PATH},
     protocol::{bounded_user_services, malformed, selected_catalog_service, valid_provider_id},
+    requestable_rules::{
+        nyxid_requestable_auth, nyxid_requestable_binding, nyxid_requestable_connection,
+        nyxid_requestable_endpoint_allowed, nyxid_requestable_feed_complete,
+        nyxid_requestable_feeds_bounded, nyxid_requestable_identity,
+        nyxid_requestable_keys_present, nyxid_requestable_offering,
+        nyxid_requestable_target_matches, NyxidRequestableAuth, NyxidRequestableBinding,
+    },
     response::decode,
     NyxidTransport, ServiceConnectionError,
 };
 
 const OWNER_CATALOG_PATH: &str = "/api/v1/catalog";
-const STORED_AUTH_METHODS: &[&str] = &[
-    "bearer",
-    "bot_bearer",
-    "header",
-    "query",
-    "basic",
-    "body",
-    "token_exchange",
-    "path",
-    "aws_sigv4",
-    "ifttt_webhook",
-    "ifttt_mcp",
-    "none",
-];
-
 #[derive(Deserialize)]
 struct OwnerCatalog {
     entries: Vec<OwnerCatalogEntry>,
@@ -69,6 +62,7 @@ struct ServiceIdentity {
 
 impl NyxidTransport<'_> {
     /// Read the complete requestable catalog for the already selected owner credential.
+    // formal: blocked — Tokio join and reqwest owner-scoped reads | nyxid_requestable_feed_complete and nyxid_requestable_binding | requestable_snapshot_requires_all_owner_scoped_complete_feeds
     pub async fn requestable_catalog(
         &self,
         credential: &str,
@@ -110,14 +104,20 @@ impl NyxidTransport<'_> {
             .iter()
             .filter(|entry| {
                 user_services.iter().any(|row| {
-                    (row.slug == entry.slug || row.id == entry.slug)
-                        && row.catalog_service_id.as_deref() != Some(entry.catalog_id.as_str())
+                    nyxid_requestable_binding(
+                        &entry.slug,
+                        &entry.catalog_id,
+                        &row.id,
+                        &row.slug,
+                        row.catalog_service_id.as_deref(),
+                    ) == NyxidRequestableBinding::Collision
                 })
             })
             .map(|entry| entry.slug.clone())
             .collect();
         if !collisions.is_empty() {
             tracing::debug!(
+                target: "cma::trigger::connections_nyxid::catalog::requestable",
                 blocked_slugs = collisions.len(),
                 "Catalog services have conflicting owner service bindings"
             );
@@ -127,36 +127,47 @@ impl NyxidTransport<'_> {
             .iter()
             .filter_map(|entry| {
                 let mut canonical = user_services.iter().filter(|row| {
-                    row.slug == entry.slug
-                        && row.catalog_service_id.as_deref() == Some(entry.catalog_id.as_str())
+                    nyxid_requestable_binding(
+                        &entry.slug,
+                        &entry.catalog_id,
+                        &row.id,
+                        &row.slug,
+                        row.catalog_service_id.as_deref(),
+                    ) == NyxidRequestableBinding::Canonical
                 });
-                let row = match (canonical.next(), canonical.next()) {
-                    (Some(row), None) => row,
-                    (Some(_), Some(_)) => return None,
-                    _ => selected_catalog_service(&entry.catalog_id, &user_services)?,
+                let first = canonical.next().map(|row| row.id.as_str());
+                let duplicate = canonical.next().is_some();
+                let fallback = if first.is_none() {
+                    selected_catalog_service(&entry.catalog_id, &user_services)
+                        .map(|row| row.id.as_str())
+                } else {
+                    None
                 };
-                valid_provider_id(&row.id)
-                    .then(|| (entry.catalog_id.clone(), ServiceId::new(&row.id)))
+                let id = nyxid_requestable_connection(first, duplicate, fallback)?;
+                valid_provider_id(id).then(|| (entry.catalog_id.clone(), ServiceId::new(id)))
             })
             .collect();
         Ok(catalog.with_owner_connections(collisions, connections))
     }
 }
 
+// formal: blocked — reqwest status and headers plus Serde decoding | nyxid_requestable_feed_complete | incomplete_feeds_are_rejected
 async fn decode_complete<T: serde::de::DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T, ServiceConnectionError> {
-    if response.status() != reqwest::StatusCode::OK
-        || response
+    if !nyxid_requestable_feed_complete(
+        response.status().as_u16(),
+        response
             .headers()
-            .contains_key(reqwest::header::CONTENT_RANGE)
-        || response.headers().contains_key(reqwest::header::LINK)
-    {
+            .contains_key(reqwest::header::CONTENT_RANGE),
+        response.headers().contains_key(reqwest::header::LINK),
+    ) {
         return Err(malformed());
     }
     decode(response).await
 }
 
+// formal: blocked — BTreeMap indexing, Url origin and Serde fingerprint projection | nyxid_requestable_offering, nyxid_requestable_identity, nyxid_requestable_target_matches and nyxid_requestable_auth | requestable_catalog_pins_authority_and_approval_fingerprints
 fn join_catalog(
     catalog: OwnerCatalog,
     metadata: ServiceMetadata,
@@ -168,55 +179,70 @@ fn join_catalog(
         ProviderFallback((&'a str, &'a str)),
     }
 
-    if catalog.entries.len() > MAX_CATALOG_ROWS || metadata.services.len() > MAX_CATALOG_ROWS {
+    if !nyxid_requestable_feeds_bounded(
+        catalog.entries.len(),
+        metadata.services.len(),
+        MAX_CATALOG_ROWS,
+    ) {
         return Err(malformed());
     }
-    let mut slugs = BTreeMap::new();
-    let mut ids = BTreeSet::new();
-    for row in &metadata.services {
-        if row.id.is_empty()
-            || row.slug.is_empty()
-            || !ids.insert(row.id.as_str())
-            || slugs.insert(row.slug.as_str(), row).is_some()
-        {
-            return Err(malformed());
-        }
-    }
-    let mut seen = BTreeSet::new();
+    require_catalog_identities(
+        metadata
+            .services
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect(),
+    )?;
+    require_catalog_identities(
+        metadata
+            .services
+            .iter()
+            .map(|row| row.slug.as_str())
+            .collect(),
+    )?;
+    require_catalog_identities(
+        catalog
+            .entries
+            .iter()
+            .map(|row| row.slug.as_str())
+            .collect(),
+    )?;
+    let slugs: BTreeMap<_, _> = metadata
+        .services
+        .iter()
+        .map(|row| (row.slug.as_str(), row))
+        .collect();
     let mut entries = Vec::new();
     let mut omitted_rows = 0;
     for row in catalog.entries {
-        if row.slug.is_empty() || !seen.insert(row.slug.clone()) {
-            return Err(malformed());
-        }
-        if row.service_type != "http" || row.inference.is_some() {
+        if !nyxid_requestable_offering(&row.service_type, row.inference.is_some()) {
             continue;
         }
         let identity = slugs.get(row.slug.as_str()).ok_or_else(malformed)?;
-        if !identity.is_active
-            || identity.visibility != "public"
-            || !matches!(
-                identity.service_category.as_str(),
-                "connection" | "internal"
-            )
-            || (identity.service_category == "internal" && row.slug.starts_with("platform-"))
-        {
+        if !nyxid_requestable_identity(
+            identity.is_active,
+            &identity.visibility,
+            &identity.service_category,
+            nyxid_path_prefix(row.slug.as_bytes(), b"platform-"),
+        ) {
             continue;
         }
         let target = https_endpoint(&identity.base_url)?;
-        if identity.service_type != row.service_type
-            || target.origin() != https_endpoint(&row.base_url)?.origin()
-        {
+        if !nyxid_requestable_target_matches(
+            &row.service_type,
+            &identity.service_type,
+            target.origin() == https_endpoint(&row.base_url)?.origin(),
+        ) {
             return Err(malformed());
         }
-        let auth_method = match (identity.auth_method.as_str(), row.auth_method.as_str()) {
-            (stored, resolved) if stored == resolved && STORED_AUTH_METHODS.contains(&stored) => {
-                ApprovalAuthMethod::Stored(stored)
-            }
-            (stored @ "none", resolved @ ("bearer" | "header" | "query" | "path")) => {
+        let stored = identity.auth_method.as_str();
+        let resolved = row.auth_method.as_str();
+        let auth_method = match nyxid_requestable_auth(stored, resolved) {
+            NyxidRequestableAuth::Stored => ApprovalAuthMethod::Stored(stored),
+            NyxidRequestableAuth::ProviderFallback => {
                 ApprovalAuthMethod::ProviderFallback((stored, resolved))
             }
-            _ => {
+            NyxidRequestableAuth::Omit => {
                 omitted_rows += 1;
                 continue;
             }
@@ -239,6 +265,7 @@ fn join_catalog(
     }
     if omitted_rows > 0 {
         tracing::warn!(
+            target: "cma::trigger::connections_nyxid::catalog::requestable",
             omitted_rows,
             "Omitted requestable service catalog rows with unsupported authentication method combinations"
         );
@@ -246,15 +273,25 @@ fn join_catalog(
     RequestableCatalog::new(entries).map_err(|_| malformed())
 }
 
+// formal: blocked — Sorting borrowed Serde keys and mapping duplicate or empty keys to the wire refusal | nyxid_requestable_keys_present and nyxid_catalog_keys_unique | requestable_catalog_pins_authority_and_approval_fingerprints
+fn require_catalog_identities(keys: Vec<&str>) -> Result<(), ServiceConnectionError> {
+    if !nyxid_requestable_keys_present(&keys) {
+        return Err(malformed());
+    }
+    require_unique_catalog_keys(keys)
+}
+
+// formal: blocked — Url::parse and component observations | nyxid_requestable_endpoint_allowed | requestable_catalog_pins_authority_and_approval_fingerprints
 fn https_endpoint(value: &str) -> Result<reqwest::Url, ServiceConnectionError> {
     let url = reqwest::Url::parse(value).map_err(|_| malformed())?;
-    if url.scheme() != "https"
-        || url.host().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
+    if !nyxid_requestable_endpoint_allowed(
+        url.scheme(),
+        url.host().is_some(),
+        url.username(),
+        url.password().is_some(),
+        url.query().is_some(),
+        url.fragment().is_some(),
+    ) {
         return Err(malformed());
     }
     Ok(url)

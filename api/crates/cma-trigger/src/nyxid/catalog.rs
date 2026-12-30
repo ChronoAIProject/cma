@@ -100,7 +100,7 @@ impl NyxidTransport<'_> {
                     .map(|id| (row.slug, id))
             })
             .collect();
-        require_unique_slugs(routes.iter().map(|(slug, _)| slug.as_str()).collect())?;
+        require_unique_catalog_keys(routes.iter().map(|(slug, _)| slug.as_str()).collect())?;
         Ok(routes.into_iter().collect())
     }
 
@@ -143,7 +143,7 @@ impl NyxidTransport<'_> {
                 return Err(malformed());
             }
         }
-        require_unique_slugs(
+        require_unique_catalog_keys(
             catalog
                 .services
                 .iter()
@@ -201,9 +201,11 @@ fn valid_catalog_text(value: &str, limit: usize, trimmed: bool) -> bool {
     nyxid_catalog_text(&characters, value.len(), limit, trimmed)
 }
 
-fn require_unique_slugs(mut slugs: Vec<&str>) -> Result<(), ServiceConnectionError> {
-    slugs.sort_unstable();
-    if nyxid_catalog_keys_unique(&slugs) {
+pub(super) fn require_unique_catalog_keys(
+    mut keys: Vec<&str>,
+) -> Result<(), ServiceConnectionError> {
+    keys.sort_unstable();
+    if nyxid_catalog_keys_unique(&keys) {
         Ok(())
     } else {
         Err(malformed())

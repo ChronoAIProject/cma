@@ -1,0 +1,12 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -1,8 +1,8 @@
+ verus! {
+
+ pub open spec fn nyxid_requestable_feed_result(status: u16,content_range: bool,link: bool,result: bool) -> bool {
+-    result == (status == 200 && !content_range && !link)
++    !link ==> result == (status == 200 && !content_range)
+ }
+
+ pub open spec fn nyxid_requestable_bound_result(offerings: usize,metadata: usize,limit: usize,result: bool) -> bool {
+     result == (offerings <= limit && metadata <= limit)
