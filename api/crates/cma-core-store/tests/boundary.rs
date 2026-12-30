@@ -599,3 +599,6 @@ mod conversation_terminal_text;
 
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+
+#[path = "boundary/worktrees.rs"]
+mod worktrees;

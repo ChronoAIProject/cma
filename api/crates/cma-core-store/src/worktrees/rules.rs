@@ -1,0 +1,92 @@
+//! Worktree revision, page, and mirror checks shared by the Mongo operations.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worktree_initial_revision(revision, allowed)))]
+pub fn permits_create(revision: u64) -> bool {
+    revision == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worktree_next_revision(expected, revision, allowed)))]
+pub fn permits_save(expected: u64, revision: u64) -> bool {
+    match expected.checked_add(1) {
+        Some(next) => revision == next,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(limit => ensures worktree_page_lookahead(requested, maximum, limit)))]
+pub fn page_read_limit(requested: u16, maximum: u16) -> Option<i64> {
+    if requested == 0 || requested > maximum {
+        return None;
+    }
+    Some(requested as i64 + 1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorktreeMirrors<T> {
+    pub id: T,
+    pub workspace: T,
+    pub sandbox: T,
+    pub owner: T,
+    pub name: T,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worktree_textual_mirrors(stored, value, matches)))]
+pub fn textual_mirrors_match(
+    stored: WorktreeMirrors<Option<&str>>,
+    value: WorktreeMirrors<&str>,
+) -> bool {
+    matches!(stored.id, Some(id) if id == value.id)
+        && matches!(stored.workspace, Some(workspace) if workspace == value.workspace)
+        && matches!(stored.sandbox, Some(sandbox) if sandbox == value.sandbox)
+        && matches!(stored.owner, Some(owner) if owner == value.owner)
+        && matches!(stored.name, Some(name) if name == value.name)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worktree_metadata_mirrors(stored_status, status, stored_revision, revision, matches)))]
+pub fn metadata_mirrors_match(
+    stored_status: Option<&str>,
+    status: &str,
+    stored_revision: Option<i64>,
+    revision: i64,
+) -> bool {
+    matches!(stored_status, Some(stored) if stored == status) && stored_revision == Some(revision)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures worktree_cas_acknowledgment(matched_count, matched)))]
+pub fn cas_matched_one(matched_count: u64) -> bool {
+    matched_count == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorktreeMiss {
+    Missing,
+    Conflict,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(miss => ensures worktree_cas_miss(retained, miss)))]
+pub fn classify_unmatched_write<E>(retained: Option<Result<(), E>>) -> Result<WorktreeMiss, E> {
+    match retained {
+        None => Ok(WorktreeMiss::Missing),
+        Some(Ok(())) => Ok(WorktreeMiss::Conflict),
+        Some(Err(error)) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(page => ensures worktree_page_continuation(items@, requested, page.0@, page.1)))]
+pub fn finish_page<T>(items: Vec<T>, requested: u16) -> (Vec<T>, Option<usize>) {
+    let mut items = items;
+    let continuation = if items.len() > requested as usize {
+        items.pop();
+        items.len().checked_sub(1)
+    } else {
+        None
+    };
+    (items, continuation)
+}
