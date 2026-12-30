@@ -47,6 +47,8 @@ pub(super) struct UpdateRuntime {
     pub(super) lose_park: AtomicBool,
     cursor_change: Mutex<Option<(Arc<MongoSandboxStore>, Agent)>>,
     boot_hook: Mutex<Option<BootHook>>,
+    pub(super) advance_version_after_target_suspend_read: AtomicBool,
+    pub(super) target_suspend_versions: Mutex<Vec<(String, String)>>,
 }
 
 struct RuntimeState {
@@ -54,6 +56,7 @@ struct RuntimeState {
     boot: String,
     suspended: bool,
     image: String,
+    target_version_advance: usize,
     suspend_keys: BTreeMap<u64, String>,
     upgrade_keys: BTreeMap<u64, String>,
     fenced_launches: BTreeSet<String>,
@@ -89,6 +92,7 @@ impl UpdateRuntime {
                 boot: runtime.boot_id.clone().unwrap(),
                 suspended: false,
                 image: runtime.runtime_version.clone(),
+                target_version_advance: 0,
                 suspend_keys: BTreeMap::new(),
                 upgrade_keys: BTreeMap::new(),
                 fenced_launches: BTreeSet::new(),
@@ -110,7 +114,14 @@ impl UpdateRuntime {
             lose_park: AtomicBool::new(false),
             cursor_change: Mutex::new(None),
             boot_hook: Mutex::new(None),
+            advance_version_after_target_suspend_read: AtomicBool::new(false),
+            target_suspend_versions: Mutex::new(Vec::new()),
         }
+    }
+
+    fn version(state: &RuntimeState) -> String {
+        let own = if state.suspended { 2 } else { 1 };
+        (own + state.target_version_advance).to_string()
     }
 
     pub(super) fn topology(&self) -> RetainedTopology {
@@ -215,7 +226,7 @@ impl SandboxAdapter for UpdateRuntime {
         action: RuntimeTransitionAction,
     ) -> Result<RuntimeTransitionPermit> {
         self.verify_home(request);
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
         if request.generation != state.generation
             || (action == RuntimeTransitionAction::Resume
                 && self.held_resume_permit.get().map(String::as_str) == Some(operation_id))
@@ -224,12 +235,24 @@ impl SandboxAdapter for UpdateRuntime {
                 "fixture cannot read a permit for this generation".into(),
             ));
         }
-        let version = if state.suspended { "2" } else { "1" };
+        if action == RuntimeTransitionAction::Suspend && state.suspended {
+            return Err(AdapterError::AdmittedSandboxSpecDrift);
+        }
+        let version = Self::version(&state);
+        if action == RuntimeTransitionAction::Suspend
+            && state.image == super::super::TARGET
+            && self
+                .advance_version_after_target_suspend_read
+                .swap(false, Ordering::SeqCst)
+        {
+            // A provider status write lands between observation and dispatch.
+            state.target_version_advance += 1;
+        }
         Ok(RuntimeTransitionPermit {
             runtime: self.handle.clone(),
             generation: request.generation,
             controller_uid: self.controller.clone(),
-            resource_version: version.into(),
+            resource_version: version,
             operation_id: operation_id.into(),
             action,
         })
@@ -245,6 +268,20 @@ impl SandboxAdapter for UpdateRuntime {
         assert_eq!(permit.action, RuntimeTransitionAction::Suspend);
         let mut state = self.state.lock().unwrap();
         assert_eq!(state.generation, request.generation);
+        if !state.suspended {
+            let actual = Self::version(&state);
+            if state.image == super::super::TARGET {
+                self.target_suspend_versions
+                    .lock()
+                    .unwrap()
+                    .push((permit.resource_version.clone(), actual.clone()));
+            }
+            if permit.resource_version != actual {
+                return Err(AdapterError::Rejected(
+                    "admitted runtime transition version is no longer current".into(),
+                ));
+            }
+        }
         if let Some(key) = state.suspend_keys.get(&request.generation) {
             assert_eq!(*key, permit.operation_id);
         } else {
@@ -442,7 +479,7 @@ impl RetainedStartupPolicyControl for UpdateRuntime {
         let state = self.state.lock().unwrap();
         Ok(RetainedStartupPolicyPredecessor {
             uid: self.controller.clone(),
-            resource_version: "2".into(),
+            resource_version: Self::version(&state),
             request_sha256: layer3_adapter::provider_request_digest(&(
                 &self.sandbox_id,
                 state.generation,
