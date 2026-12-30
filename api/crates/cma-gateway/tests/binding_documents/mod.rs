@@ -251,3 +251,45 @@ fn binding_documents_validate_provider_and_conversation_identity() {
         ));
     }
 }
+
+#[tokio::test]
+async fn binding_key_barriers_require_exact_evidence() {
+    use cma_gateway::binding_store::{
+        binding_driver_error, require_history_barrier, require_unique_index, BindingKeyReader,
+    };
+    use mongodb::{bson::Timestamp, error::Error, Client};
+
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let collection = client.database("binding_fixture").collection("bindings");
+    let reads = BindingKeyReader::new(&client, &collection, false);
+    let refusal = SandboxStoreError::Unavailable(
+        "binding uniqueness is unverified; prepare schema and restart".into(),
+    );
+    assert_eq!(reads.find_live("fixture-hash").await, Err(refusal.clone()));
+    assert_eq!(reads.classify("fixture-hash").await, Err(refusal));
+    assert_eq!(require_unique_index(true), Ok(()));
+
+    let mut session = client
+        .start_session()
+        .causal_consistency(true)
+        .await
+        .unwrap();
+    assert_eq!(
+        require_history_barrier(&session),
+        Err(SandboxStoreError::Unavailable(
+            "worker key read barrier is unavailable".into()
+        ))
+    );
+    session.advance_operation_time(Timestamp {
+        time: 1,
+        increment: 2,
+    });
+    assert_eq!(require_history_barrier(&session), Ok(()));
+
+    let error = Error::custom("fixture driver failure");
+    let message = error.to_string();
+    assert_eq!(
+        binding_driver_error(error),
+        SandboxStoreError::Unavailable(message)
+    );
+}
