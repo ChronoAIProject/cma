@@ -1,0 +1,8 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -208,3 +208,3 @@
+ pub fn snapshot_generation_matches(before: Option<i64>, after: Option<i64>) -> bool {
+-    before == after
+-}
++    before.is_none() && after.is_none()
++}

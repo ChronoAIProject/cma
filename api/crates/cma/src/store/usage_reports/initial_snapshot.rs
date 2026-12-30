@@ -1,5 +1,7 @@
 use super::*;
-use layer2_core::sandbox_metrics::{Report, ReportStatus};
+use cma_usage::report_snapshot::{self, RetirementDeadline, SnapshotKind, SnapshotVersion};
+use layer2_core::sandbox_metrics::Report;
+use view_authority::{descriptor_ready, kind, ready_job, retirement_deadline, snapshot_error};
 
 impl ReportingStore {
     pub(super) async fn initial_namespace(&self, report: &Report) -> Result<Document> {
@@ -9,31 +11,29 @@ impl ReportingStore {
         if job.contains_key(INVALIDATED_FIELD) {
             return Err(MetricsError::Unavailable);
         }
-        let retire_after = match job.get("retire_after") {
-            None => None,
-            Some(mongodb::bson::Bson::Int64(at)) => Some(*at),
-            Some(_) => return Err(MetricsError::Unavailable),
+        let deadline = retirement_deadline(&job);
+        // Initial reads take a second clock sample only when there is a live deadline to check.
+        let at = if matches!(deadline, RetirementDeadline::Invalid) {
+            0
+        } else {
+            now()
         };
-        if report.expires_at <= now() || retire_after.is_some_and(|at| at <= now() as i64) {
-            return Err(MetricsError::Expired);
-        }
-        let retained = match job.get("kind") {
-            None => false,
-            Some(mongodb::bson::Bson::String(kind)) if kind == views::VIEW_KIND => true,
-            _ => return Err(MetricsError::Unavailable),
-        };
-        if report.status != ReportStatus::Ready
-            || !report.report_complete
-            || report.summary.is_none()
-            || job.get_str("state").ok() != Some(if retained { "view_ready" } else { "ready" })
-            || job.get_i64("lease_until").ok() != Some(0)
-            || job
-                .get_i64("generation")
-                .map_or(true, |generation| generation < 1)
-            || job.get_i64("logical_expires_at").ok() != Some(report.expires_at as i64)
-            || (retained && job.get_i64("retain_until").ok() != Some(report.expires_at as i64))
-            || (retained && retire_after.is_none())
-            || (!retained && job.contains_key("retain_until"))
+        let retirement_at =
+            if report.expires_at > at && matches!(deadline, RetirementDeadline::At(_)) {
+                now()
+            } else {
+                at
+            };
+        report_snapshot::initial_lifetime(report.expires_at, at, deadline, retirement_at)
+            .map_err(snapshot_error)?;
+        let kind = kind(&job);
+        let ready = report_snapshot::ready_job(
+            &ready_job(&job),
+            descriptor_ready(report),
+            matches!(kind, SnapshotKind::Retained),
+            report.expires_at,
+        );
+        if !report_snapshot::initial_namespace(kind, ready, deadline)
             || encode(&decode::<Report>(&job)?)? != encode(report)?
         {
             return Err(MetricsError::Unavailable);
@@ -48,11 +48,18 @@ impl ReportingStore {
         let after = self.initial_namespace(report).await?;
         // Supported writers atomically fence child inserts on the running job.
         // Ready namespaces cannot grow; expiry/retirement can still remove them.
-        for field in ["generation", "row_count", "chart_count"] {
-            if before.get_i64(field).ok() != after.get_i64(field).ok() {
-                return Err(MetricsError::Unavailable);
-            }
+        if !report_snapshot::snapshot_recheck(&snapshot_version(&before), &snapshot_version(&after))
+        {
+            return Err(MetricsError::Unavailable);
         }
         u64::try_from(after.get_i64("generation").map_err(unavailable)?).map_err(unavailable)
+    }
+}
+
+fn snapshot_version(job: &Document) -> SnapshotVersion {
+    SnapshotVersion {
+        generation: job.get_i64("generation").ok(),
+        rows: job.get_i64("row_count").ok(),
+        charts: job.get_i64("chart_count").ok(),
     }
 }

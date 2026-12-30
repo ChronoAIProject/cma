@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    accepted <==> descriptor_ready
++    accepted ==> descriptor_ready
+         && (if retained { job.state is ViewReady } else { job.state is Ready })

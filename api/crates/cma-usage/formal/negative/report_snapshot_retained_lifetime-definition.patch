@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -22,3 +22,3 @@
+     match result {
+-        Err(SnapshotError::Unavailable) => !elapsed && retirement is Invalid,
++        Err(SnapshotError::Unavailable) => retirement is Invalid,
+         Err(SnapshotError::Expired) => elapsed,

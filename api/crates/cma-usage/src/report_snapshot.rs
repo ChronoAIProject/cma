@@ -1,0 +1,198 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("report_snapshot_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SnapshotError {
+    Expired,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RetirementDeadline {
+    Absent,
+    Invalid,
+    At(i64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    initial_lifetime_rule(expires, at, retirement, retirement_at, result)
+))]
+pub fn initial_lifetime(
+    expires: u64,
+    at: u64,
+    retirement: RetirementDeadline,
+    retirement_at: u64,
+) -> Result<(), SnapshotError> {
+    if matches!(retirement, RetirementDeadline::Invalid) {
+        Err(SnapshotError::Unavailable)
+    } else if expires <= at
+        || matches!(retirement, RetirementDeadline::At(deadline) if deadline <= retirement_at as i64)
+    {
+        Err(SnapshotError::Expired)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    retained_lifetime_rule(retired, expires, at, retirement, result)
+))]
+pub fn retained_lifetime(
+    retired: bool,
+    expires: u64,
+    at: u64,
+    retirement: RetirementDeadline,
+) -> Result<(), SnapshotError> {
+    if retired || expires <= at {
+        return Err(SnapshotError::Expired);
+    }
+    match retirement {
+        RetirementDeadline::Invalid => Err(SnapshotError::Unavailable),
+        RetirementDeadline::At(deadline) if deadline <= at as i64 => Err(SnapshotError::Expired),
+        _ => Ok(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SnapshotKind {
+    Ordinary,
+    Retained,
+    Foreign,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReadyState {
+    Ready,
+    ViewReady,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReadyJob {
+    pub state: ReadyState,
+    pub lease_until: Option<i64>,
+    pub generation: Option<i64>,
+    pub logical_expires_at: Option<i64>,
+    pub retain_until: Option<Option<i64>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    ready_job_rule(job, descriptor_ready, retained, expires, result)
+))]
+pub fn ready_job(job: &ReadyJob, descriptor_ready: bool, retained: bool, expires: u64) -> bool {
+    descriptor_ready
+        && matches!(
+            (&job.state, retained),
+            (ReadyState::Ready, false) | (ReadyState::ViewReady, true)
+        )
+        && job.lease_until == Some(0)
+        && matches!(job.generation, Some(value) if value > 0)
+        && job.logical_expires_at == Some(expires as i64)
+        && if retained {
+            job.retain_until == Some(Some(expires as i64))
+        } else {
+            job.retain_until.is_none()
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedNamespace {
+    Ordinary,
+    CompareRecord,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    initial_namespace_rule(kind, ready, deadline, result)
+))]
+pub fn initial_namespace(kind: SnapshotKind, ready: bool, deadline: RetirementDeadline) -> bool {
+    match kind {
+        SnapshotKind::Ordinary => ready,
+        SnapshotKind::Retained => ready && matches!(deadline, RetirementDeadline::At(_)),
+        SnapshotKind::Foreign => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    retained_namespace_rule(kind, job, view_ready, result)
+))]
+pub fn retained_namespace(
+    kind: SnapshotKind,
+    job: &ReadyJob,
+    view_ready: bool,
+) -> Result<RetainedNamespace, SnapshotError> {
+    match kind {
+        SnapshotKind::Ordinary
+            if job.retain_until.is_none() && matches!(job.state, ReadyState::Ready) =>
+        {
+            Ok(RetainedNamespace::Ordinary)
+        }
+        SnapshotKind::Retained if view_ready => Ok(RetainedNamespace::CompareRecord),
+        _ => Err(SnapshotError::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    snapshot_count_bounds_rule(sandboxes, rows, charts, result)
+))]
+pub fn snapshot_count_bounds(
+    sandboxes: u64,
+    rows: i64,
+    charts: i64,
+) -> Result<(u64, u64), SnapshotError> {
+    if rows < 0 || rows as u64 != sandboxes {
+        return Err(SnapshotError::Unavailable);
+    }
+    let minimum_charts = rows.checked_mul(3).ok_or(SnapshotError::Unavailable)?;
+    if charts < minimum_charts {
+        return Err(SnapshotError::Unavailable);
+    }
+    let row_limit = rows.checked_add(1).ok_or(SnapshotError::Unavailable)?;
+    let chart_limit = charts.checked_add(1).ok_or(SnapshotError::Unavailable)?;
+    Ok((row_limit as u64, chart_limit as u64))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    projection_head_rule(projected, generation, manifest, invalidated, result)
+))]
+pub fn projection_head(
+    projected: Option<Option<i64>>,
+    generation: Option<i64>,
+    manifest: bool,
+    invalidated: bool,
+) -> Result<Option<i64>, SnapshotError> {
+    match (projected, generation) {
+        (None, _) => Ok(None),
+        (Some(Some(value)), Some(generation))
+            if value == generation && manifest && !invalidated =>
+        {
+            Ok(Some(generation))
+        }
+        _ => Err(SnapshotError::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SnapshotVersion {
+    pub generation: Option<i64>,
+    pub rows: Option<i64>,
+    pub charts: Option<i64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    snapshot_recheck_rule(before, after, result)
+))]
+pub fn snapshot_recheck(before: &SnapshotVersion, after: &SnapshotVersion) -> bool {
+    before.generation == after.generation
+        && before.rows == after.rows
+        && before.charts == after.charts
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    snapshot_generation_matches_rule(before, after, result)
+))]
+pub fn snapshot_generation_matches(before: Option<i64>, after: Option<i64>) -> bool {
+    before == after
+}

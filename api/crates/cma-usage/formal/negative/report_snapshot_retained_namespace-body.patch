@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -139,3 +139,3 @@
+         {
+-            Ok(RetainedNamespace::Ordinary)
++            Err(SnapshotError::Unavailable)
+         }

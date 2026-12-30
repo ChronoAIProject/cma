@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -28,3 +28,3 @@
+ ) -> Result<(), SnapshotError> {
+-    if matches!(retirement, RetirementDeadline::Invalid) {
++    if !matches!(retirement, RetirementDeadline::Invalid) {
+         Err(SnapshotError::Unavailable)
