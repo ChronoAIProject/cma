@@ -36,7 +36,7 @@ impl Sequences {
     }
 
     /// Drop process-local state after the durable owner is gone.
-    // formal: no decision — Remove the entry at the supplied resource key under the mutex.
+    // formal: blocked — Remove the entry at the supplied resource key under the mutex. | sequence state | Mutex::lock and HashMap::remove are opaque here. This method selects no key or value beyond the supplied resource identifier. | sequence::reservations_are_monotonic_and_resource_scoped
     pub fn forget(&self, resource_id: &str) {
         self.issued
             .lock()
