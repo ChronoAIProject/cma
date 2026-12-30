@@ -36,9 +36,9 @@ verus! {
         assert(generic && !other_subtype && !short && !long); // checks segment_digest_shape_rule as segment-digest-subtype-binding with segment_positions_require_the_right_predecessor_shape in segment_head_accepts_only_the_predecessor_shape_for_its_ordinal
 
         let first = segment_predecessor(0, None);
-        assert(first); // checks segment_predecessor_rule as segment-shape-first-predecessor-binding with segment_positions_require_the_right_predecessor_shape in segment_head_accepts_only_the_predecessor_shape_for_its_ordinal
+        assert(first);
         let unexpected = segment_predecessor(0, Some(generic));
-        assert(!unexpected);
+        assert(!unexpected); // checks segment_predecessor_rule as segment-shape-first-predecessor-binding with segment_positions_require_the_right_predecessor_shape in segment_head_accepts_only_the_predecessor_shape_for_its_ordinal
         let successor = segment_predecessor(1, Some(generic));
         assert(successor);
         let missing = segment_predecessor(1, None);
