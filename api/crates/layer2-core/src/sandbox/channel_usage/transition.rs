@@ -151,14 +151,11 @@ pub(super) fn apply(
     match change {
         ChannelUsageChange::Attach { binding } | ChannelUsageChange::Replace { binding, .. } => {
             binding.validate()?;
-            match (binding.previous_binding_id.as_ref(), predecessor) {
-                (None, None) => {}
-                (Some(id), Some(previous))
-                    if id == &previous.binding_id
-                        && binding.bridge_id == previous.bridge_id
-                        && binding.partition_id == previous.partition_id
-                        && previous.generation.checked_add(1) == Some(binding.generation) => {}
-                _ => return Err(SandboxStoreError::Conflict),
+            if !ownership_rules::channel_predecessor_matches(
+                binding.identity(),
+                predecessor.map(ChannelBindingReference::identity),
+            ) {
+                return Err(SandboxStoreError::Conflict);
             }
             if let Some(previous) = predecessor {
                 previous.validate()?;
@@ -188,7 +185,12 @@ pub(super) fn apply(
                     .iter()
                     .position(|b| &b.reference.binding_id == before_binding_id)
                     .ok_or(SandboxStoreError::Conflict)?;
-                if predecessor != Some(&after.active_bindings[position].reference) {
+                if !predecessor.is_some_and(|previous| {
+                    ownership_rules::exact_channel_binding(
+                        previous.identity(),
+                        after.active_bindings[position].reference.identity(),
+                    )
+                }) {
                     return Err(SandboxStoreError::Conflict);
                 }
                 after.active_bindings.remove(position);

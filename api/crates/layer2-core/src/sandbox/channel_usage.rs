@@ -9,9 +9,12 @@ use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::AgentCreationProvenance;
 
 mod detachment;
+mod ownership_rules;
 mod service;
 mod transition;
 pub use detachment::plan_retained_channel_detachment;
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/ownership_exports_spec.rs");
 pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 
@@ -28,6 +31,17 @@ pub struct ChannelBindingReference {
 }
 
 impl ChannelBindingReference {
+    // formal: no decision — Borrow every retained reference field.
+    fn identity(&self) -> ownership_rules::ChannelBindingIdentity<'_> {
+        ownership_rules::ChannelBindingIdentity {
+            binding: &self.binding_id,
+            bridge: &self.bridge_id,
+            partition: &self.partition_id,
+            generation: self.generation,
+            previous: self.previous_binding_id.as_deref(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !opaque(&self.binding_id)
             || !opaque(&self.bridge_id)
@@ -79,6 +93,14 @@ pub struct AgentChannelUsageState {
 }
 
 impl AgentChannelUsageState {
+    // formal: no decision — Preserve the order and every field of the retained reference list.
+    fn binding_identities(&self) -> Vec<ownership_rules::ChannelBindingIdentity<'_>> {
+        self.active_bindings
+            .iter()
+            .map(|active| active.reference.identity())
+            .collect()
+    }
+
     pub fn empty(creation: AgentCreationProvenance) -> Self {
         Self {
             schema_version: 1,
@@ -253,24 +275,34 @@ impl ChannelUsageEvent {
             return Err(corrupt());
         }
         if let ResourceActor::Channel { bridge_id, .. } = &self.actor {
-            let binding = match &self.change {
-                ChannelUsageChange::Attach { binding }
-                | ChannelUsageChange::Replace { binding, .. } => Some(binding),
-                ChannelUsageChange::Use { binding_id }
-                | ChannelUsageChange::Detach { binding_id } => self
-                    .before
-                    .active_bindings
-                    .iter()
-                    .find(|active| &active.reference.binding_id == binding_id)
-                    .map(|active| &active.reference)
-                    .or_else(|| {
-                        matches!(self.change, ChannelUsageChange::Use { .. })
-                            .then_some(self.predecessor.as_ref())
-                            .flatten()
-                            .filter(|binding| &binding.binding_id == binding_id)
-                    }),
+            use ownership_rules::{
+                channel_actor_owns_introduced, channel_actor_owns_target, ChannelExistingAction,
             };
-            if binding.is_none_or(|binding| &binding.bridge_id != bridge_id) {
+            let owns = match &self.change {
+                ChannelUsageChange::Attach { binding }
+                | ChannelUsageChange::Replace { binding, .. } => {
+                    channel_actor_owns_introduced(bridge_id, binding.identity())
+                }
+                ChannelUsageChange::Use { binding_id } => channel_actor_owns_target(
+                    bridge_id,
+                    binding_id,
+                    ChannelExistingAction::Use,
+                    &self.before.binding_identities(),
+                    self.predecessor
+                        .as_ref()
+                        .map(ChannelBindingReference::identity),
+                ),
+                ChannelUsageChange::Detach { binding_id } => channel_actor_owns_target(
+                    bridge_id,
+                    binding_id,
+                    ChannelExistingAction::Detach,
+                    &self.before.binding_identities(),
+                    self.predecessor
+                        .as_ref()
+                        .map(ChannelBindingReference::identity),
+                ),
+            };
+            if !owns {
                 return Err(corrupt());
             }
         }

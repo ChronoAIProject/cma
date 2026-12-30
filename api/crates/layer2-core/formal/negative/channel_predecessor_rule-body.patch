@@ -1,0 +1,9 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -26,5 +26,5 @@
+             id == previous.binding
+                 && next.bridge == previous.bridge
+-                && next.partition == previous.partition
++                && next.partition != previous.partition
+                 && match previous.generation.checked_add(1) {
+                     Some(generation) => next.generation == generation,

@@ -1,0 +1,7 @@
+--- a/src/sandbox/channel_usage/ownership_rules_spec.rs
++++ b/src/sandbox/channel_usage/ownership_rules_spec.rs
+@@ -56,3 +56,3 @@
+         && (reference.binding@, reference.bridge@) == (binding@, actor_bridge@));
+-    result == if active_match { first_matches } else { historical_matches }
++    result ==> (if active_match { first_matches } else { historical_matches })
+ }

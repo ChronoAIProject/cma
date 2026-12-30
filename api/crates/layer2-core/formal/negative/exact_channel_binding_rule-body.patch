@@ -1,0 +1,9 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -43,5 +43,5 @@
+     left.binding == right.binding
+         && left.bridge == right.bridge
+-        && left.partition == right.partition
++        && left.partition != right.partition
+         && left.generation == right.generation
+         && match (left.previous, right.previous) {

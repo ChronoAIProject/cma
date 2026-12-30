@@ -16,10 +16,10 @@ pub fn plan_retained_channel_detachment(
     binding.validate()?;
     if !digest(key_sha256)
         || !valid_actor(actor)
-        || before
-            .active_bindings
-            .iter()
-            .all(|active| &active.reference != binding)
+        || !ownership_rules::retained_channel_member(
+            &before.binding_identities(),
+            binding.identity(),
+        )
     {
         return Err(SandboxStoreError::Conflict);
     }

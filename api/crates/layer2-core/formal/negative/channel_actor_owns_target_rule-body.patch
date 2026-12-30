@@ -1,0 +1,9 @@
+--- a/src/sandbox/channel_usage/ownership_rules.rs
++++ b/src/sandbox/channel_usage/ownership_rules.rs
+@@ -108,5 +108,5 @@
+     }
+     match (action, historical) {
+-        (ChannelExistingAction::Use, Some(found)) => {
++        (_, Some(found)) => {
+             found.binding == binding && found.bridge == actor_bridge
+         }
