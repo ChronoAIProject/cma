@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -127,3 +127,3 @@
+ pub fn orphan_scan_source<Scanner>(enabled: bool, available: Option<Scanner>) -> Option<Scanner> {
+-    if enabled {
++    if !enabled {
+         available

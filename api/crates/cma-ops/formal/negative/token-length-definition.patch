@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn token_length_rule(bytes: usize, allowed: bool) -> bool {
+-    allowed == (1 <= bytes <= 4096)
++    !allowed || (1 <= bytes <= 4096)
+ }

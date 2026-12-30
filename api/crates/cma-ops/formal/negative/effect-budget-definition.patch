@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -22,5 +22,5 @@
+         result == Ok(())
+     } else {
+-        result == Err(refusal)
++        result is Err
+     }
+ }

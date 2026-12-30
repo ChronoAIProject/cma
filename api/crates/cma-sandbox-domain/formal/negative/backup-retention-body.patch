@@ -1,0 +1,11 @@
+--- a/src/backup_retention.rs
++++ b/src/backup_retention.rs
+@@ -8,7 +8,7 @@
+ /// New expiry admission begins at the retention deadline, including equality.
+ #[cfg_attr(verus_keep_ghost, verus_spec(due => ensures retention_due_rule(expires_at, now, due)))]
+ pub fn retention_is_due(expires_at: u64, now: u64) -> bool {
+-    expires_at <= now
++    expires_at < now
+ }
+
+ /// Validated catalog status for an observed copy.

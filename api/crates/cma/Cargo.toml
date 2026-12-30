@@ -19,6 +19,7 @@ cma-runtime-policy = { workspace = true }
 cma-operation-runner.workspace = true
 cma-sandbox-ops.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
+cma-ops = { path = "../cma-ops" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }

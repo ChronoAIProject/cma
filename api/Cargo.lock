@@ -436,6 +436,7 @@ dependencies = [
  "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-operation-runner",
+ "cma-ops",
  "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
@@ -787,6 +788,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cma-sandbox-domain",
+ "cma-service-auth",
+ "cma-types",
+ "mongodb",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "cma-pools"
 version = "0.1.0"
 dependencies = [
@@ -904,11 +918,12 @@ dependencies = [
 name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
- "cma-types",
+ "async-trait",
  "cma-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
