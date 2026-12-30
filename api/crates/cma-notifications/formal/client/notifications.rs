@@ -33,13 +33,13 @@ pub fn check_admin_presentation_write() {
     let wrong_item = plan_admin_presentation_write(item, "item-1", "wrong", "ada", None, 55, browser);
     let foreign = plan_admin_presentation_write(item, "item-1", "item-1", "ben", None, 55, browser);
     let expired = plan_admin_presentation_write(item, "item-1", "item-1", "ada", None, 90, browser);
-    let ghost exact_browser = match first {
+    let ghost exact_browser = match &first {
         Some(write) => write.recipient@ == "ada"@ && write.cause@ == "item-1"@
             && write.channel@ == "in_app"@ && write.credential_class@ == "person_browser"@
             && write.first_at_millis == 55 && write.expires_at_millis == 90,
         None => false,
     };
-    let ghost exact_key = match key {
+    let ghost exact_key = match &key {
         Some(write) => write.credential_class@ == "key"@ && write.first_at_millis == 54,
         None => false,
     };
