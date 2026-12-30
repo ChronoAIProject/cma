@@ -1917,3 +1917,221 @@ fn preparation_slot_custody_binds_actual_fields() {
     assert_eq!(slot_write_driver(SlotWriteFailure::Driver(29u64)), Some(29));
     assert_eq!(slot_write_driver(SlotWriteFailure::<u64>::Encoding), None);
 }
+
+#[test]
+fn receipt_reconciliation_keeps_original_witness() {
+    use cma_core_store::agent_log_segments::writer_reconcile::rules::*;
+    use cma_core_store::agent_log_storage::publication_admission::rules::{
+        DigestKind, Fingerprint,
+    };
+
+    let lookup = receipt_lookup("receipt-id", false);
+    assert_eq!(
+        (lookup.id_field, lookup.id, lookup.snapshot),
+        ("_id", "receipt-id", false)
+    );
+    assert!(receipt_lookup("receipt-id", true).snapshot);
+    assert!(keyed_lookup("receipt-id").snapshot);
+    assert!(keyed_range(11, 12, 12));
+    assert!(!keyed_range(11, 12, 13));
+    assert!(!keyed_range(11, 12, 11));
+    assert!(!keyed_range(i64::MAX, i64::MIN, i64::MIN));
+    use layer2_core::sandbox::{AgentLogKind, AgentPreparationStage, TypedFailure};
+    let equal = <AgentLogKind as PartialEq>::eq;
+    let original = AgentLogKind::ConversationGap { frames: 1 };
+    let changed = AgentLogKind::ConversationGap { frames: 2 };
+    assert!(keyed_request_matches(
+        &original, &original, "then", "then", equal
+    ));
+    assert!(!keyed_request_matches(
+        &original, &changed, "then", "then", equal
+    ));
+    assert!(!keyed_request_matches(
+        &original, &original, "then", "now", equal
+    ));
+    let payload = serde_json::json!({"type": "work_step_failed"});
+    let historical = AgentLogKind::Historical {
+        payload: payload.clone(),
+        preparation_failure: None,
+    };
+    let with_evidence = AgentLogKind::Historical {
+        payload,
+        preparation_failure: Some((
+            AgentPreparationStage::WaitForWorkspace,
+            TypedFailure {
+                class: "runtime_unavailable".into(),
+                detail: "fixture".into(),
+            },
+        )),
+    };
+    assert_eq!(
+        serde_json::to_value(&historical).unwrap(),
+        serde_json::to_value(&with_evidence).unwrap()
+    );
+    assert!(!keyed_request_matches(
+        &historical,
+        &with_evidence,
+        "then",
+        "then",
+        equal
+    ));
+
+    let digest = |kind| Fingerprint {
+        kind,
+        bytes: &[3u8],
+    };
+    let regular = || digest(DigestKind::Generic);
+    let foreign = || digest(DigestKind::Reserved(0));
+    assert!(!optional_digest_matches(&Some(regular()), &Some(foreign())));
+    assert!(!optional_digest_matches(&Some(regular()), &None));
+    let retained = ReceiptPosition {
+        incarnation: "same",
+        revision: 7,
+        last: 15,
+        ordinal: 2,
+        predecessor: Some(regular()),
+    };
+    let advanced = ReceiptPosition {
+        incarnation: "same",
+        revision: 8,
+        last: 16,
+        ordinal: 3,
+        predecessor: None,
+    };
+    let mismatched = ReceiptPosition {
+        incarnation: "same",
+        revision: 7,
+        last: 16,
+        ordinal: 2,
+        predecessor: Some(regular()),
+    };
+    assert!(matches!(
+        receipt_head(8, 7, &retained, &advanced),
+        ReceiptHead::Predecessor(1)
+    ));
+    assert!(matches!(
+        receipt_head(8, 7, &retained, &mismatched),
+        ReceiptHead::Invalid
+    ));
+    let seal = SealPosition {
+        agent: "agent",
+        incarnation: "same",
+        ordinal: 1,
+        end: 13,
+        digest: regular(),
+    };
+    assert!(receipt_predecessor_matches(
+        "agent",
+        "same",
+        1,
+        13,
+        &retained.predecessor,
+        &seal
+    ));
+    assert!(!receipt_predecessor_matches(
+        "agent",
+        "same",
+        1,
+        12,
+        &retained.predecessor,
+        &seal
+    ));
+
+    let position = AttemptPosition {
+        revision: 9,
+        expected: 11,
+        first: 12,
+        last: 13,
+    };
+    let entries = [
+        EntryPosition {
+            agent: "agent",
+            sequence: 12,
+        },
+        EntryPosition {
+            agent: "agent",
+            sequence: 13,
+        },
+    ];
+    assert!(attempted_receipt_matches(
+        &position,
+        &regular(),
+        &regular(),
+        "agent",
+        9,
+        13,
+        &entries
+    ));
+    assert!(!attempted_receipt_matches(
+        &position,
+        &regular(),
+        &foreign(),
+        "agent",
+        9,
+        13,
+        &entries
+    ));
+    assert!(!attempted_receipt_matches(
+        &position,
+        &regular(),
+        &regular(),
+        "agent",
+        9,
+        13,
+        &entries[..1]
+    ));
+    let mut changed = entries;
+    changed[1].sequence = 14;
+    assert!(!attempted_receipt_matches(
+        &position,
+        &regular(),
+        &regular(),
+        "agent",
+        9,
+        13,
+        &changed
+    ));
+    changed[1] = EntryPosition {
+        agent: "other",
+        sequence: 13,
+    };
+    assert!(!attempted_receipt_matches(
+        &position,
+        &regular(),
+        &regular(),
+        "agent",
+        9,
+        13,
+        &changed
+    ));
+
+    let expected = RetainedReceipt {
+        text: ["receipt", "agent", "same", "key", "then"],
+        positions: [2, 3, 4, 5, 6, 7, 8, 1],
+        fingerprint: regular(),
+        predecessor: Some(regular()),
+        result: regular(),
+        agent: Some(regular()),
+    };
+    assert!(retained_receipt_matches(&expected, &expected));
+    let missing = RetainedReceipt {
+        text: expected.text,
+        positions: expected.positions,
+        fingerprint: regular(),
+        predecessor: Some(regular()),
+        result: regular(),
+        agent: None,
+    };
+    assert!(!retained_receipt_matches(&expected, &missing));
+    let wrong_position = RetainedReceipt {
+        positions: [2, 3, 4, 5, 6, 7, 9, 1],
+        ..missing
+    };
+    assert!(!retained_receipt_matches(
+        &expected,
+        &RetainedReceipt {
+            agent: Some(regular()),
+            ..wrong_position
+        }
+    ));
+}

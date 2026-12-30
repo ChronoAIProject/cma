@@ -1,8 +1,9 @@
 //! Exact keyed publication receipt and response witness.
 use super::*;
+use crate::agent_log_storage::rollout_slots::rules::slot_fingerprint_matches;
 use layer2_core::{sandbox::AgentLogKind, AgentId};
 
-// formal: open — Find the exact original receipt and require its single-entry range.
+// formal: core — Find the exact original receipt and require its single-entry range. | BSON and MongoDB | Read the original request on the caller's snapshot before checking the decoded range. | rules::keyed_lookup, rules::keyed_range
 pub async fn read_receipt(
     publications: &Collection<Document>,
     id: &AgentId,
@@ -11,36 +12,46 @@ pub async fn read_receipt(
     session: &mut ClientSession,
 ) -> Result<Option<Publication>, SandboxStoreError> {
     let incarnation = digest::incarnation(current);
-    let receipt = publications
-        .find_one(doc! {
-            "_id":publication::identity(id.as_str(), &incarnation, &operation.key)
-        })
-        .read_concern(ReadConcern::snapshot())
-        .session(session)
-        .await
-        .map_err(driver)?;
+    let identity = publication::identity(id.as_str(), &incarnation, &operation.key);
+    let lookup = rules::keyed_lookup(&identity);
+    let query = publications.find_one(doc! { (lookup.id_field): lookup.id });
+    let query = if lookup.snapshot {
+        query.read_concern(ReadConcern::snapshot())
+    } else {
+        query
+    };
+    let receipt = query.session(session).await.map_err(driver)?;
     let Some(receipt) = receipt else {
         return Ok(None);
     };
     let receipt = Publication::read(receipt)?;
     receipt.matches_request(current, operation)?;
-    if receipt.first_seq != receipt.last_seq || receipt.last_seq - receipt.expected_seq != 1 {
+    if !rules::keyed_range(receipt.expected_seq, receipt.first_seq, receipt.last_seq) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(Some(receipt))
 }
 
-// formal: open — Match the original reply payload and request timestamp before acknowledging replay.
+// formal: core — Match the original reply payload and request timestamp before acknowledging replay. | Typed Agent event and BSON digest | Compare the decoded event kind and hash only after timestamp and kind match. | rules::keyed_request_matches, slot_fingerprint_matches
 pub fn validate_entry(
     entry: &AgentLogEntry,
     kind: &AgentLogKind,
     operation: &PublicationIdentity,
     receipt: &Publication,
 ) -> Result<(), SandboxStoreError> {
-    if &entry.kind != kind
-        || entry.appended_at != operation.appended_at
-        || publication::result_digest(entry)? != receipt.result_digest
-    {
+    if !rules::keyed_request_matches(
+        &entry.kind,
+        kind,
+        &operation.appended_at,
+        &entry.appended_at,
+        <AgentLogKind as PartialEq>::eq,
+    ) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    if !slot_fingerprint_matches(
+        &fingerprint(&publication::result_digest(entry)?),
+        &fingerprint(&receipt.result_digest),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())

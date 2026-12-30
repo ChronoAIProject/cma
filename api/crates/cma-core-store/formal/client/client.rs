@@ -673,3 +673,5 @@ mod command_review_projection_client;
 mod delete_publication_client;
 
 mod account_fence_client;
+
+mod writer_reconcile_client;
