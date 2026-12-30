@@ -1,0 +1,6 @@
+--- a/src/workspace_worker_store/query_rules_spec.rs
++++ b/src/workspace_worker_store/query_rules_spec.rs
+@@ -19,3 +19,2 @@
+     &&& !result.orphan_operation_exists
+-    &&& result.orphan_next_fence == 1
+     &&& result.orphan_attempts == 0
