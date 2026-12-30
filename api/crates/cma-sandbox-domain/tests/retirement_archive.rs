@@ -1,5 +1,6 @@
 use cma_sandbox_domain::retirement_archive_record::{
-    retirement_archive_status_allowed, RetirementArchiveReceipt, RetirementArchiveRequirement,
+    retirement_archive_preserved, retirement_archive_status_allowed, RetirementArchiveReceipt,
+    RetirementArchiveRequirement,
 };
 use cma_sandbox_domain::{status::SandboxStatus, SandboxModelError};
 use serde_json::json;
@@ -70,4 +71,57 @@ fn retained_custody_requires_each_exact_digest() {
         SandboxStatus::Retired,
         Some(true)
     ));
+}
+
+#[test]
+fn ordinary_save_retains_complete_archive_authority() {
+    let held = RetirementArchiveRequirement {
+        format: 1,
+        operation_id: "de98646f-1234-4234-8234-0123456789ab".into(),
+        plan_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        exclusion_sha256: "c".repeat(64),
+        verified: None,
+    };
+    let mut archived = held.clone();
+    archived.verified = Some(RetirementArchiveReceipt {
+        manifest_sha256: "d".repeat(64),
+        custody_sha256: "e".repeat(64),
+        verification_sha256: "f".repeat(64),
+    });
+    assert!(retirement_archive_preserved(None, None));
+    assert!(retirement_archive_preserved(
+        Some(&archived),
+        Some(&archived)
+    ));
+    assert!(!retirement_archive_preserved(None, Some(&archived)));
+    assert!(!retirement_archive_preserved(Some(&archived), None));
+    assert!(!retirement_archive_preserved(Some(&held), Some(&held)));
+    assert!(!retirement_archive_preserved(Some(&held), Some(&archived)));
+
+    let variants: [fn(&mut RetirementArchiveRequirement); 8] = [
+        |record: &mut RetirementArchiveRequirement| record.format = 2,
+        |record| record.operation_id.push('x'),
+        |record| record.plan_sha256.push('x'),
+        |record| record.source_sha256.push('x'),
+        |record| record.exclusion_sha256.push('x'),
+        |record| record.verified.as_mut().unwrap().manifest_sha256.push('x'),
+        |record| record.verified.as_mut().unwrap().custody_sha256.push('x'),
+        |record| {
+            record
+                .verified
+                .as_mut()
+                .unwrap()
+                .verification_sha256
+                .push('x')
+        },
+    ];
+    for change in variants {
+        let mut candidate = archived.clone();
+        change(&mut candidate);
+        assert!(!retirement_archive_preserved(
+            Some(&archived),
+            Some(&candidate)
+        ));
+    }
 }

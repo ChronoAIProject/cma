@@ -1,6 +1,6 @@
 --- a/src/retirement_archive_record_spec.rs
 +++ b/src/retirement_archive_record_spec.rs
-@@ -30,3 +30,3 @@
+@@ -33,3 +33,3 @@
          && retirement_archive_digests_rule(inputs.0, inputs.1, inputs.2, true)
 -        && complete_receipt)
 +        )

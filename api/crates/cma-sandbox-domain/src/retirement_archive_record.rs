@@ -11,8 +11,10 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retirement_archive_record_spec.rs");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RetirementArchiveReceipt {
     pub manifest_sha256: String,
     pub custody_sha256: String,
@@ -33,8 +35,10 @@ impl RetirementArchiveReceipt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RetirementArchiveRequirement {
     pub format: u32,
     pub operation_id: String,
@@ -92,6 +96,10 @@ pub fn retirement_archive_requirement_allowed(
     let Some(canonical_operation) = canonical_operation else {
         return false;
     };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("00000000-0000-0000-0000-000000000000");
+    }
     format == 1
         && canonical_operation == operation
         && operation != "00000000-0000-0000-0000-000000000000"
@@ -109,6 +117,31 @@ pub fn retirement_archive_status_allowed(status: SandboxStatus, verified: Option
     match (status, verified) {
         (_, None) | (SandboxStatus::Retiring, Some(_)) | (SandboxStatus::Retired, Some(true)) => {
             true
+        }
+        _ => false,
+    }
+}
+
+/// A generic save cannot introduce, clear or alter archive custody, or proceed during a hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_preservation_rule(current, next, allowed)))]
+pub fn retirement_archive_preserved(
+    current: Option<&RetirementArchiveRequirement>,
+    next: Option<&RetirementArchiveRequirement>,
+) -> bool {
+    match (current, next) {
+        (None, None) => true,
+        (Some(current), Some(next)) => {
+            let (Some(receipt), Some(new_receipt)) = (&current.verified, &next.verified) else {
+                return false;
+            };
+            current.format == next.format
+                && current.operation_id.as_str() == next.operation_id.as_str()
+                && current.plan_sha256.as_str() == next.plan_sha256.as_str()
+                && current.source_sha256.as_str() == next.source_sha256.as_str()
+                && current.exclusion_sha256.as_str() == next.exclusion_sha256.as_str()
+                && receipt.manifest_sha256.as_str() == new_receipt.manifest_sha256.as_str()
+                && receipt.custody_sha256.as_str() == new_receipt.custody_sha256.as_str()
+                && receipt.verification_sha256.as_str() == new_receipt.verification_sha256.as_str()
         }
         _ => false,
     }
