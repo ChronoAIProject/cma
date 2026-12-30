@@ -83,7 +83,7 @@ name = "cma-account"
 manifest = "api/crates/cma-account/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-documents", "cma-types"]
+allow = ["cma-documents", "cma-notifications", "cma-types"]
 
 [[packages]]
 id = "cma-agent-manager"
@@ -91,7 +91,15 @@ name = "cma-agent-manager"
 manifest = "api/crates/cma-agent-manager/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "layer2-core"]
+allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "cma-notifications", "layer2-core"]
+
+[[packages]]
+id = "cma-notifications"
+name = "cma-notifications"
+manifest = "api/crates/cma-notifications/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-types"]
 
 [[packages]]
 id = "cma-allocator-qualification"
@@ -648,7 +656,7 @@ name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "api-rest"
-allow = ["cma-trigger", "cma-runtime-policy", "cma-types"]
+allow = ["cma-notifications", "cma-trigger", "cma-runtime-policy", "cma-types"]
 
 [[packages]]
 id = "cma-api-tools"

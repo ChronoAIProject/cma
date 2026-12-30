@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -41,3 +41,3 @@
+     &&& (result is Retain ==> observed == Some(result->Retain_0))
+-    &&& (result is Record ==> result->Record_class == class && result->Record_at == now)
++    &&& (result is Record ==> result->Record_class == class)
+ }

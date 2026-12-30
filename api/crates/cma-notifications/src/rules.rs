@@ -1,0 +1,355 @@
+//! Decisions shared by the notification inbox and its write paths.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+/// One recipient or directory-observed users registered through a cutoff.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Audience<'a> {
+    Direct(&'a str),
+    Broadcast(i64),
+}
+
+/// The committed directory row returned for an inbox recipient.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Registration<'a> {
+    pub subject: &'a str,
+    pub first_seen_at: i64,
+}
+
+/// Retained fields shared by reads and user mutations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Visibility<'a> {
+    pub audience: Audience<'a>,
+    pub withdrawn: bool,
+    pub expires_at: i64,
+}
+
+/// Direct delivery follows the subject. Broadcasts require its directory row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures audience_includes_result(audience, subject, registration, result)
+))]
+pub fn audience_includes(
+    audience: Audience<'_>,
+    subject: &str,
+    registration: Option<Registration<'_>>,
+) -> bool {
+    match audience {
+        Audience::Direct(recipient) => recipient == subject,
+        Audience::Broadcast(cutoff) => match registration {
+            Some(row) => row.subject == subject && row.first_seen_at <= cutoff,
+            None => false,
+        },
+    }
+}
+
+/// Expiry and withdrawal apply before a notification can be read or changed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures visible_result(item, subject, registration, now, result)
+))]
+pub fn visible(
+    item: Visibility<'_>,
+    subject: &str,
+    registration: Option<Registration<'_>>,
+    now: i64,
+) -> bool {
+    !item.withdrawn
+        && now < item.expires_at
+        && audience_includes(item.audience, subject, registration)
+}
+
+/// An inbox position is unread until either kind of read mark covers it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures unread_result(position, read_through, marked, result)
+))]
+pub fn is_unread(position: u64, read_through: u64, marked: bool) -> bool {
+    position > read_through && !marked
+}
+
+/// The subject and committed position from the inbox snapshot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InboxWatermark<'a> {
+    pub subject: &'a str,
+    pub position: u64,
+}
+
+/// Apply a read-all watermark issued for this subject and committed inbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures advance_read_through_result(subject, read_through, requested, committed, result)
+))]
+pub fn advance_read_through(
+    subject: &str,
+    read_through: u64,
+    requested: InboxWatermark<'_>,
+    committed: u64,
+) -> Option<u64> {
+    if requested.subject != subject || requested.position > committed {
+        None
+    } else if requested.position > read_through {
+        Some(requested.position)
+    } else {
+        Some(read_through)
+    }
+}
+
+/// The credential class established by request authentication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CredentialClass {
+    PersonBrowser,
+    Key,
+}
+
+/// First server times for the same recipient, cause, and in-app channel.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PresentationTimes {
+    pub browser: Option<i64>,
+    pub key: Option<i64>,
+}
+
+/// The only receipt that a presentation request may change.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Presentation {
+    Missing,
+    Retain(i64),
+    Record { class: CredentialClass, at: i64 },
+}
+
+/// A visible item can establish the first presentation of its own verified class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures presentation_result(item, subject, registration, now, class, times, result)
+))]
+pub fn plan_presentation(
+    item: Visibility<'_>,
+    subject: &str,
+    registration: Option<Registration<'_>>,
+    now: i64,
+    class: CredentialClass,
+    times: PresentationTimes,
+) -> Presentation {
+    if !visible(item, subject, registration, now) {
+        return Presentation::Missing;
+    }
+    let first = match class {
+        CredentialClass::PersonBrowser => times.browser,
+        CredentialClass::Key => times.key,
+    };
+    match first {
+        Some(at) => Presentation::Retain(at),
+        None => Presentation::Record { class, at: now },
+    }
+}
+
+/// A count for an audience read through a particular registration cutoff.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AudienceCount<'a> {
+    pub audience: Audience<'a>,
+    pub recipients: u64,
+}
+
+/// A retained preview from the administrator who confirmed it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConfirmedPreview<'a> {
+    pub administrator: &'a str,
+    pub count: AudienceCount<'a>,
+    pub expires_at: i64,
+}
+
+/// The delivery target in the administrator's request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdminTarget<'a> {
+    Direct(&'a str),
+    Broadcast,
+}
+
+/// The independently replayable administrator operations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandOperation {
+    Send,
+    Withdraw,
+}
+
+/// Caller, operation, and idempotency key jointly identify one command.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CommandIdentity<'a> {
+    pub actor: &'a str,
+    pub operation: CommandOperation,
+    pub key: &'a str,
+}
+
+/// Retained command evidence. The payload is the canonical encoding of the
+/// requested content and destination before applying observations such as a count.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CommandRecord<'a> {
+    pub identity: CommandIdentity<'a>,
+    pub payload: &'a str,
+    pub item_id: &'a str,
+    pub expires_at: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandReplay<'a> {
+    Fresh,
+    Original(&'a str),
+    Conflict,
+}
+
+/// Resolve the command after authentication, before re-reading the audience.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures command_replay_result(identity, payload, retained, now, result)
+))]
+pub fn resolve_command_replay<'a>(
+    identity: CommandIdentity<'_>,
+    payload: &str,
+    retained: Option<CommandRecord<'a>>,
+    now: i64,
+) -> CommandReplay<'a> {
+    let Some(record) = retained else {
+        return CommandReplay::Fresh;
+    };
+    let same_operation = matches!(
+        (identity.operation, record.identity.operation),
+        (CommandOperation::Send, CommandOperation::Send)
+            | (CommandOperation::Withdraw, CommandOperation::Withdraw)
+    );
+    if now >= record.expires_at
+        || identity.actor != record.identity.actor
+        || identity.key != record.identity.key
+        || !same_operation
+    {
+        return CommandReplay::Fresh;
+    }
+    if payload != record.payload {
+        return CommandReplay::Conflict;
+    }
+    CommandReplay::Original(record.item_id)
+}
+
+/// A fresh administrator send outcome. A successful plan creates one item.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AdminSend<'a> {
+    Forbidden,
+    Reconfirm,
+    NoRecipients,
+    Insert { audience: Audience<'a> },
+}
+
+/// For a fresh command, require a live preview for this administrator and count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_send_result(authorized, administrator, target, observed, preview, now, result)
+))]
+pub fn plan_admin_send<'a>(
+    authorized: bool,
+    administrator: &str,
+    target: AdminTarget<'_>,
+    observed: AudienceCount<'a>,
+    preview: Option<ConfirmedPreview<'_>>,
+    now: i64,
+) -> AdminSend<'a> {
+    if !authorized {
+        return AdminSend::Forbidden;
+    }
+    let Some(preview) = preview else {
+        return AdminSend::Reconfirm;
+    };
+    let requested = match (target, observed.audience) {
+        (AdminTarget::Direct(recipient), Audience::Direct(counted)) => recipient == counted,
+        (AdminTarget::Broadcast, Audience::Broadcast(_)) => true,
+        _ => false,
+    };
+    let same_audience = match (observed.audience, preview.count.audience) {
+        (Audience::Direct(subject), Audience::Direct(confirmed)) => subject == confirmed,
+        (Audience::Broadcast(cutoff), Audience::Broadcast(confirmed)) => cutoff == confirmed,
+        _ => false,
+    };
+    if !requested
+        || !same_audience
+        || observed.recipients != preview.count.recipients
+        || now >= preview.expires_at
+        || administrator != preview.administrator
+    {
+        return AdminSend::Reconfirm;
+    }
+    if observed.recipients == 0 {
+        return AdminSend::NoRecipients;
+    }
+    AdminSend::Insert {
+        audience: observed.audience,
+    }
+}
+
+/// The only committed event categories that may supply a notification.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommittedEvent<'a> {
+    AgentApprovalWaiting {
+        agent: &'a str,
+        position: u64,
+    },
+    AgentAnswerWaiting {
+        agent: &'a str,
+        position: u64,
+    },
+    AgentTurnFinished {
+        agent: &'a str,
+        position: u64,
+        owner_away: bool,
+    },
+    AgentTurnFailed {
+        agent: &'a str,
+        position: u64,
+        owner_away: bool,
+    },
+    SandboxFailed {
+        sandbox: &'a str,
+        position: u64,
+    },
+}
+
+/// Typed navigation and stable cause use the same source resource and position.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EventDelivery<'a> {
+    pub recipient: &'a str,
+    pub event: CommittedEvent<'a>,
+}
+
+/// Project only identifier data from a committed event using its owner's recipient.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures event_delivery_result(event, owner, muted, result)
+))]
+pub fn project_committed_event<'a>(
+    event: CommittedEvent<'a>,
+    owner: &'a str,
+    muted: bool,
+) -> Option<EventDelivery<'a>> {
+    let eligible = match event {
+        CommittedEvent::AgentTurnFinished { owner_away, .. }
+        | CommittedEvent::AgentTurnFailed { owner_away, .. } => owner_away,
+        _ => true,
+    };
+    if eligible && !muted {
+        Some(EventDelivery {
+            recipient: owner,
+            event,
+        })
+    } else {
+        None
+    }
+}

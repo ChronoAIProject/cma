@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -65,2 +65,4 @@
+         && observed.recipients == preview->Some_0.count.recipients;
++    let count_changed = preview is Some && observed.recipients != preview->Some_0.count.recipients;
++    count_changed || {
+     &&& (result is Forbidden) == !authorized
+@@ -70,2 +72,3 @@
+     &&& (result is Insert ==> same_audience(result->Insert_audience, observed.audience))
++    }
+ }

@@ -1,0 +1,254 @@
+use cma_notifications::rules::*;
+
+#[test]
+fn audience_cutoff_checks_the_same_subject() {
+    let own = Registration {
+        subject: "ada",
+        first_seen_at: 20,
+    };
+    let later = Registration {
+        subject: "ada",
+        first_seen_at: 21,
+    };
+    let foreign = Registration {
+        subject: "ben",
+        first_seen_at: 19,
+    };
+    assert!(audience_includes(Audience::Broadcast(20), "ada", Some(own)));
+    assert!(!audience_includes(
+        Audience::Broadcast(20),
+        "ada",
+        Some(later)
+    ));
+    assert!(!audience_includes(
+        Audience::Broadcast(20),
+        "ada",
+        Some(foreign)
+    ));
+    assert!(!audience_includes(Audience::Broadcast(20), "ada", None));
+    assert!(audience_includes(Audience::Direct("ada"), "ada", None));
+}
+
+#[test]
+fn visibility_stops_at_expiry_or_withdrawal() {
+    let row = Visibility {
+        audience: Audience::Direct("ada"),
+        withdrawn: false,
+        expires_at: 40,
+    };
+    assert!(visible(row, "ada", None, 39));
+    assert!(!visible(row, "ada", None, 40));
+    assert!(!visible(row, "ben", None, 39));
+    assert!(!visible(
+        Visibility {
+            withdrawn: true,
+            ..row
+        },
+        "ada",
+        None,
+        39
+    ));
+}
+
+#[test]
+fn either_read_mark_covers_a_notification() {
+    assert!(!is_unread(10, 10, false));
+    assert!(!is_unread(12, 10, true));
+    assert!(is_unread(11, 10, false));
+}
+
+#[test]
+fn read_all_preserves_later_arrivals() {
+    let watermark = |subject, position| InboxWatermark { subject, position };
+    assert_eq!(
+        advance_read_through("ada", 8, watermark("ada", 10), 13),
+        Some(10)
+    );
+    assert_eq!(
+        advance_read_through("ada", 10, watermark("ada", 8), 13),
+        Some(10)
+    );
+    assert_eq!(
+        advance_read_through("ada", 10, watermark("ada", 14), 13),
+        None
+    );
+    assert_eq!(
+        advance_read_through("ada", 10, watermark("ben", 12), 13),
+        None
+    );
+    assert!(is_unread(11, 10, false));
+}
+
+#[test]
+fn browser_receipt_survives_an_earlier_key_acknowledgement() {
+    let item = Visibility {
+        audience: Audience::Direct("ada"),
+        withdrawn: false,
+        expires_at: 90,
+    };
+    let none = PresentationTimes {
+        browser: None,
+        key: None,
+    };
+    let key = CredentialClass::Key;
+    let browser = CredentialClass::PersonBrowser;
+    assert_eq!(
+        plan_presentation(item, "ada", None, 42, key, none),
+        Presentation::Record { class: key, at: 42 }
+    );
+    let key_only = PresentationTimes {
+        browser: None,
+        key: Some(42),
+    };
+    assert_eq!(
+        plan_presentation(item, "ada", None, 55, browser, key_only),
+        Presentation::Record {
+            class: browser,
+            at: 55
+        }
+    );
+    let both = PresentationTimes {
+        browser: Some(55),
+        key: Some(42),
+    };
+    assert_eq!(
+        plan_presentation(item, "ada", None, 80, browser, both),
+        Presentation::Retain(55)
+    );
+    assert_eq!(
+        plan_presentation(item, "ada", None, 90, browser, both),
+        Presentation::Missing
+    );
+}
+
+#[test]
+fn admin_broadcast_requires_current_confirmation() {
+    let count = AudienceCount {
+        audience: Audience::Broadcast(20),
+        recipients: 8,
+    };
+    let preview = Some(ConfirmedPreview {
+        administrator: "ada",
+        count,
+        expires_at: 30,
+    });
+    let target = AdminTarget::Broadcast;
+    assert_eq!(
+        plan_admin_send(false, "ada", target, count, preview, 29),
+        AdminSend::Forbidden
+    );
+    assert_eq!(
+        plan_admin_send(true, "ada", target, count, preview, 30),
+        AdminSend::Reconfirm
+    );
+    assert_eq!(
+        plan_admin_send(true, "ben", target, count, preview, 29),
+        AdminSend::Reconfirm
+    );
+    assert_eq!(
+        plan_admin_send(true, "ada", AdminTarget::Direct("ben"), count, preview, 29),
+        AdminSend::Reconfirm
+    );
+    assert_eq!(
+        plan_admin_send(
+            true,
+            "ada",
+            target,
+            AudienceCount {
+                recipients: 9,
+                ..count
+            },
+            preview,
+            29
+        ),
+        AdminSend::Reconfirm
+    );
+    assert_eq!(
+        plan_admin_send(true, "ada", target, count, preview, 29),
+        AdminSend::Insert {
+            audience: Audience::Broadcast(20)
+        }
+    );
+    let empty = AudienceCount {
+        recipients: 0,
+        ..count
+    };
+    let empty_preview = Some(ConfirmedPreview {
+        administrator: "ada",
+        count: empty,
+        expires_at: 30,
+    });
+    assert_eq!(
+        plan_admin_send(true, "ada", target, empty, empty_preview, 29),
+        AdminSend::NoRecipients
+    );
+}
+
+#[test]
+fn committed_events_keep_source_identity_and_respect_mutes() {
+    let active = CommittedEvent::AgentTurnFinished {
+        agent: "agt_a",
+        position: 7,
+        owner_away: false,
+    };
+    let unattended = CommittedEvent::AgentTurnFailed {
+        agent: "agt_a",
+        position: 8,
+        owner_away: true,
+    };
+    let failed = CommittedEvent::SandboxFailed {
+        sandbox: "sbx_b",
+        position: 7,
+    };
+    assert_eq!(project_committed_event(active, "ada", false), None);
+    assert_eq!(project_committed_event(unattended, "ada", true), None);
+    assert_eq!(
+        project_committed_event(unattended, "ada", false),
+        Some(EventDelivery {
+            recipient: "ada",
+            event: unattended
+        })
+    );
+    assert_eq!(
+        project_committed_event(failed, "ben", false),
+        Some(EventDelivery {
+            recipient: "ben",
+            event: failed
+        })
+    );
+}
+
+#[test]
+fn command_replay_returns_original_and_binds_payload() {
+    let identity = CommandIdentity {
+        actor: "ada",
+        operation: CommandOperation::Send,
+        key: "k1",
+    };
+    let record = Some(CommandRecord {
+        identity,
+        payload: "original",
+        item_id: "n7",
+        expires_at: 40,
+    });
+    assert_eq!(
+        resolve_command_replay(identity, "original", record, 39),
+        CommandReplay::Original("n7")
+    );
+    assert_eq!(
+        resolve_command_replay(identity, "changed", record, 39),
+        CommandReplay::Conflict
+    );
+    assert_eq!(
+        resolve_command_replay(identity, "original", record, 40),
+        CommandReplay::Fresh
+    );
+    let withdraw = CommandIdentity {
+        operation: CommandOperation::Withdraw,
+        ..identity
+    };
+    assert_eq!(
+        resolve_command_replay(withdraw, "original", record, 39),
+        CommandReplay::Fresh
+    );
+}

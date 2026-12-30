@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -202,3 +202,2 @@
+         || !same_audience
+-        || observed.recipients != preview.count.recipients
+         || now >= preview.expires_at

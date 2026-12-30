@@ -1,0 +1,66 @@
+[package]
+name = "cma-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "layer2"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own notification audience, visibility, read state, presentation, and delivery decisions."
+items = [
+    "rules",
+    "rules::Audience", "rules::Audience::Direct", "rules::Audience::Broadcast",
+    "rules::Registration", "rules::Registration::subject", "rules::Registration::first_seen_at",
+    "rules::Visibility", "rules::Visibility::audience", "rules::Visibility::withdrawn",
+    "rules::Visibility::expires_at",
+    "rules::audience_includes", "rules::visible", "rules::is_unread", "rules::advance_read_through",
+    "rules::InboxWatermark", "rules::InboxWatermark::subject", "rules::InboxWatermark::position",
+    "rules::CredentialClass", "rules::CredentialClass::PersonBrowser", "rules::CredentialClass::Key",
+    "rules::PresentationTimes", "rules::PresentationTimes::browser", "rules::PresentationTimes::key",
+    "rules::Presentation", "rules::Presentation::Missing", "rules::Presentation::Retain",
+    "rules::Presentation::Record", "rules::plan_presentation",
+    "rules::AudienceCount", "rules::AudienceCount::audience", "rules::AudienceCount::recipients",
+    "rules::ConfirmedPreview", "rules::ConfirmedPreview::administrator", "rules::ConfirmedPreview::count",
+    "rules::ConfirmedPreview::expires_at", "rules::AdminSend", "rules::AdminSend::Forbidden",
+    "rules::AdminSend::Reconfirm", "rules::AdminSend::NoRecipients", "rules::AdminSend::Insert",
+    "rules::AdminTarget", "rules::AdminTarget::Direct", "rules::AdminTarget::Broadcast",
+    "rules::CommandOperation", "rules::CommandOperation::Send", "rules::CommandOperation::Withdraw",
+    "rules::CommandIdentity", "rules::CommandIdentity::actor", "rules::CommandIdentity::operation",
+    "rules::CommandIdentity::key", "rules::CommandRecord", "rules::CommandRecord::identity",
+    "rules::CommandRecord::payload", "rules::CommandRecord::item_id", "rules::CommandRecord::expires_at",
+    "rules::CommandReplay", "rules::CommandReplay::Fresh", "rules::CommandReplay::Original",
+    "rules::CommandReplay::Conflict", "rules::resolve_command_replay",
+    "rules::plan_admin_send", "rules::CommittedEvent", "rules::CommittedEvent::AgentApprovalWaiting",
+    "rules::CommittedEvent::AgentAnswerWaiting", "rules::CommittedEvent::AgentTurnFinished",
+    "rules::CommittedEvent::AgentTurnFailed", "rules::CommittedEvent::SandboxFailed",
+    "rules::EventDelivery", "rules::EventDelivery::recipient", "rules::EventDelivery::event",
+    "rules::project_committed_event",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Authenticate requests, authorize linked resources, or change Agent, Sandbox, and retention state."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct use is limited to the Account, REST, and Agent Manager owners."
+crates = ["cma-account", "cma-api-rest", "cma-agent-manager"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Operate the in-app inbox or implement a notification service port."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "A producer declares its delivery port in the crate that owns the committed event."
+instead = ["cma-agent-manager"]

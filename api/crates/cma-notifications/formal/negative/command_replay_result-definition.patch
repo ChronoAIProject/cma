@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -61,4 +61,4 @@
+     &&& (result is Fresh) == !same
+-    &&& (result is Conflict) == (same && payload@ != record.payload@)
+-    &&& (result is Original) == (same && payload@ == record.payload@)
++    &&& (result is Conflict ==> same && payload@ != record.payload@)
++    &&& (same && payload@ == record.payload@ ==> result is Original)
+     &&& (result is Original ==> result->Original_0@ == record.item_id@)

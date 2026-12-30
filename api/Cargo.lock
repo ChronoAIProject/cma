@@ -900,6 +900,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-notifications"
+version = "0.1.0"
+
+[[package]]
 name = "cma-operation"
 version = "0.1.0"
 

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -75,3 +75,4 @@
+         || (event is AgentTurnFailed && !event->AgentTurnFailed_owner_away);
+-    &&& (result is None) == (muted || present)
++    &&& (muted ==> result is None)
++    &&& (!muted && !present ==> result is Some)
+     &&& (result is Some ==> result->Some_0.recipient@ == owner@ && result->Some_0.event == event)
