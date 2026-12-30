@@ -11,6 +11,7 @@ pub mod command_authorization_audit;
 pub mod command_lane;
 pub mod command_reconcile_heads;
 pub mod command_records;
+pub mod command_reservation_fence;
 pub mod conversation_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_receipt_replay;
