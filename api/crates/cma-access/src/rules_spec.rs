@@ -3,6 +3,14 @@ use vstd::prelude::proof;
 
 verus! {
 
+pub open spec fn artifact_page_bounds_result(cursor: Option<&str>, limit: u16, out: (Option<&str>, i64)) -> bool {
+    out.0 == cursor && out.1 as int - 1 == limit as int
+}
+
+pub open spec fn artifact_publication_room_result(count: u64, out: bool) -> bool {
+    out <==> count <= 255
+}
+
 pub open spec fn share_lookup_id_result(change: &ShareChange, proposed_id: &str, out: &str) -> bool {
     match change {
         ShareChange::RedeemLink { share_id, .. }

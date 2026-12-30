@@ -1,4 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+pub use cma_access::artifact_store::MAX_AGENT_ARTIFACTS;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -9,7 +10,6 @@ use crate::resource_access::{
 use crate::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
 pub const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
-pub const MAX_AGENT_ARTIFACTS: usize = 256;
 pub const MAX_ARTIFACT_PAGE: u16 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

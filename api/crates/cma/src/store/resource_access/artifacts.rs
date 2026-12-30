@@ -1,4 +1,7 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_access::artifact_store::{
+    artifact_metadata_projection, artifact_page_query, artifact_publication_room,
+};
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use layer2_core::sandbox::agent_artifacts::*;
@@ -54,7 +57,7 @@ impl AgentArtifactStore for MongoSandboxStore {
         let stored = self
             .agent_artifacts
             .find_one(filter)
-            .projection(metadata_projection())
+            .projection(artifact_metadata_projection())
             .await
             .map_err(|_| ResourceAccessStoreError::Unavailable)?;
         stored.as_ref().map(read_metadata).transpose()
@@ -111,16 +114,14 @@ impl AgentArtifactStore for MongoSandboxStore {
         page: &ArtifactPageRequest,
     ) -> Result<Vec<StoredAgentArtifactMetadata>, ResourceAccessStoreError> {
         page.validate()?;
-        let mut filter = binding_filter(binding)?;
-        if let Some(cursor) = &page.cursor {
-            filter.insert("_id", doc! {"$gt":cursor});
-        }
+        let query =
+            artifact_page_query(binding_filter(binding)?, page.cursor.as_deref(), page.limit);
         let documents: Vec<Document> = self
             .agent_artifacts
-            .find(filter)
-            .projection(metadata_projection())
-            .sort(doc! {"_id":1})
-            .limit(i64::from(page.limit) + 1)
+            .find(query.filter)
+            .projection(query.projection)
+            .sort(query.sort)
+            .limit(query.limit)
             .await
             .map_err(|_| ResourceAccessStoreError::Unavailable)?
             .try_collect()
@@ -165,7 +166,7 @@ async fn publish(
         .count_documents(doc! {"agent_id":request.record().metadata.agent_id.as_str()})
         .session(&mut *session)
         .await?;
-    if count >= MAX_AGENT_ARTIFACTS as u64 {
+    if !artifact_publication_room(count) {
         return Err(ResourceAccessStoreError::Capacity.into());
     }
     // Every share mutation and ancestry write conflicts with this guard; even
@@ -185,13 +186,6 @@ async fn publish(
         .session(&mut *session)
         .await?;
     Ok(request.record().clone())
-}
-
-fn metadata_projection() -> Document {
-    doc! {
-        "_id":1, "agent_id":1, "binding":1, "document_schema_version":1,
-        "record.metadata":1, "record.binding":1, "record.authorization":1,
-    }
 }
 
 fn read_metadata(

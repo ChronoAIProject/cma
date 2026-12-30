@@ -10,6 +10,24 @@ use cma_types::{
 
 verus! {
 
+pub fn check_artifact_page_bounds(cursor: Option<&str>, limit: u16) {
+    let (first_cursor, first_limit) = artifact_page_bounds(None, 1);
+    assert(first_cursor is None && first_limit == 2); // checks artifact_page_bounds_result with check_artifact_page_bounds in artifact_store::artifact_pages_preserve_metadata_and_lookahead
+    let largest = artifact_page_bounds(Some("art_next"), 50);
+    assert(largest == (Some("art_next"), 51));
+    let requested = artifact_page_bounds(cursor, limit);
+    assert(requested.0 == cursor && requested.1 as int == limit as int + 1);
+}
+
+pub fn check_artifact_publication_room(count: u64) {
+    let full = artifact_publication_room(256);
+    assert(!full); // checks artifact_publication_room_result with check_artifact_publication_room in artifact_store::artifact_publication_refuses_a_full_registry
+    let last = artifact_publication_room(255);
+    assert(last);
+    let available = artifact_publication_room(count);
+    assert(available <==> count < 256);
+}
+
 pub fn check_policy_owner_index(subject: SubjectId) {
     let owner = ResourceOwner::Organization { subject };
     let (kind, selected) = policy_owner_index(&owner);

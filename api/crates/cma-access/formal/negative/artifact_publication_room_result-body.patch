@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -47,3 +47,3 @@
+ pub fn artifact_publication_room(count: u64) -> bool {
+-    count < MAX_AGENT_ARTIFACTS as u64
++    count <= MAX_AGENT_ARTIFACTS as u64
+ }

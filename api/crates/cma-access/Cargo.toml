@@ -523,6 +523,22 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan binding-scoped artifact metadata pages and decide whether the registry has room."
+items = [
+    "artifact_store",
+    "artifact_store::ArtifactPageQuery",
+    "artifact_store::ArtifactPageQuery::filter",
+    "artifact_store::ArtifactPageQuery::limit",
+    "artifact_store::ArtifactPageQuery::projection",
+    "artifact_store::ArtifactPageQuery::sort",
+    "artifact_store::MAX_AGENT_ARTIFACTS",
+    "artifact_store::artifact_metadata_projection",
+    "artifact_store::artifact_page_query",
+    "artifact_store::artifact_publication_room",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Encode and compare the indexed ownership and share fields alongside retained records."
 items = [
     "store_records",

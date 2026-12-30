@@ -33,6 +33,21 @@ mod proof_annotations {
 #[allow(unused_imports)]
 use proof_annotations::*;
 
+// Rule — Keep the supplied exclusive cursor and seek one extra row for continuation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures artifact_page_bounds_result(cursor, limit, out)))]
+pub fn artifact_page_bounds(cursor: Option<&str>, limit: u16) -> (Option<&str>, i64) {
+    (cursor, i64::from(limit) + 1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_AGENT_ARTIFACTS: usize = 256;
+
+// Rule — A new artifact can be inserted only strictly below the registry cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures artifact_publication_room_result(count, out)))]
+pub fn artifact_publication_room(count: u64) -> bool {
+    count < MAX_AGENT_ARTIFACTS as u64
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OpeningTask<T> {
     Pending(T),
