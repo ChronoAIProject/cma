@@ -524,3 +524,129 @@ fn diagnostics_preserve_the_inclusive_time_edges() {
         [0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 1]
     );
 }
+
+#[tokio::test]
+async fn migration_preflight_refuses_invalid_lease_and_barrier_before_bootstrap() {
+    let ns = "fixture.fixture_migrations";
+    let empty = batch(ns, vec![]);
+    let lease = doc! {
+        "_id": "runner", "schema": 1_i64, "kind": "lease", "fence": 0_i64,
+        "holder": "", "acquired_at": DateTime::from_millis(0), "expires_at": DateTime::from_millis(0),
+    };
+    let barrier = doc! {
+        "_id": "destructive_ddl", "schema": 1_i64, "kind": "index_abort", "migration": "first",
+        "checksum": "first-digest", "attempt": "attempt:éééééééééééééééé", "fence": 1_i64, "state": "pending",
+    };
+    let changed = |original: &Document, name: &str, replacement: mongodb::bson::Bson| {
+        let mut row = original.clone();
+        row.insert(name, replacement);
+        row
+    };
+    for (lease, barrier, refusal) in [
+        (
+            changed(&lease, "fence", (-1_i64).into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            changed(&lease, "fence", 0_i32.into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            changed(&lease, "holder", false.into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            changed(&lease, "expires_at", 0_i64.into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            changed(&lease, "extra", true.into()),
+            None,
+            Some("migration lease malformed"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "state", "ready".into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "fence", 0_i64.into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "attempt", "attempt:short".into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "checksum", "other".into())),
+            Some("destructive operation barrier checksum or shape drift"),
+        ),
+        (
+            lease.clone(),
+            Some(changed(
+                &changed(&barrier, "migration", "unknown".into()),
+                "fence",
+                0_i64.into(),
+            )),
+            Some("destructive operation migration unknown"),
+        ),
+        (lease.clone(), Some(barrier.clone()), None),
+        (
+            lease.clone(),
+            Some(changed(&barrier, "state", "draining".into())),
+            None,
+        ),
+        (
+            lease,
+            Some(changed(&barrier, "state", "settled".into())),
+            None,
+        ),
+    ] {
+        let has_barrier = barrier.is_some();
+        let mut replies = vec![empty.clone(); 1 + Step::STEPS.len()];
+        replies.push(batch(ns, vec![lease]));
+        replies.extend(barrier.map(|row| batch(ns, vec![row])));
+        let (address, mut commands, peer) = start_peer(replies).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        let result = match refusal {
+            Some(_) => ledger.initialize().await,
+            None => ledger.preflight().await,
+        };
+        assert_eq!(result, refusal.map_or(Ok(()), Err));
+        let command = commands.try_recv().unwrap();
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            &unsupported_history_filter::<Step>()
+        );
+        for step in Step::STEPS {
+            let command = commands.try_recv().unwrap();
+            assert_eq!(
+                command.get_document("filter").unwrap(),
+                &doc! {"_id": format!("manifest:{}", step.id())}
+            );
+        }
+        let command = commands.try_recv().unwrap();
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            &doc! {"_id": "runner"}
+        );
+        if has_barrier {
+            let command = commands.try_recv().unwrap();
+            assert_eq!(
+                command.get_document("filter").unwrap(),
+                &doc! {"_id": "destructive_ddl"}
+            );
+        }
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+        assert!(peer.await.unwrap_err().is_cancelled());
+    }
+}
