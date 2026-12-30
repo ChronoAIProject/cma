@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn archive_attribute_name_rule(
+    names: Seq<u8>, from: usize, result: Option<(usize, usize)>,
+) -> bool {
+    match result {
+        None => forall |i: int| from <= i < names.len() ==> #[trigger] names[i] == 0,
+        Some((start, end)) => {
+            &&& from <= start < end <= names.len()
+            &&& forall |i: int| from <= i < start ==> #[trigger] names[i] == 0
+            &&& forall |i: int| start <= i < end ==> #[trigger] names[i] != 0
+            &&& (end == names.len() || names[end as int] == 0)
+        },
+    }
+}
+
 pub open spec fn archive_attribute_bytes_rule(
     used: usize, observed: isize, result: Option<(usize, usize)>,
 ) -> bool {

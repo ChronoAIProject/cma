@@ -2,7 +2,7 @@
 use super::*;
 use std::{ffi::CString, os::fd::AsRawFd};
 use super::attributes_policy::{
-    attribute_slot_available, bounded_attribute_bytes, exact_attribute_read,
+    attribute_slot_available, bounded_attribute_bytes, exact_attribute_read, next_attribute_name,
 };
 
 // formal: open — Capture the complete ordered extended attribute set without accepting an incomplete or changing read. | extended_metadata_is_retained_and_drift_detected
@@ -17,7 +17,10 @@ pub(super) fn read(directory: &File, name: Option<&[u8]>) -> Result<Vec<(String,
     }
     let mut result = Vec::new();
     let mut total = 0;
-    for name in names.split(|v| *v == 0).filter(|n| !n.is_empty()) {
+    let mut cursor = 0;
+    while let Some((start, end)) = next_attribute_name(&names, cursor) {
+        let name = &names[start..end];
+        cursor = end;
         if !attribute_slot_available(result.len()) {
             return Err(INVALID);
         }

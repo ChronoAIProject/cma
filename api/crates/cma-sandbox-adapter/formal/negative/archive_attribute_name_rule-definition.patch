@@ -1,0 +1,6 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -11,3 +11,2 @@
+             &&& forall |i: int| start <= i < end ==> #[trigger] names[i] != 0
+-            &&& (end == names.len() || names[end as int] == 0)
+         },

@@ -822,3 +822,19 @@ fn snapshot_export_conversation_authority_is_bounded_and_ordered() {
     identities.push(identity("a-256", "conversation-256"));
     assert_eq!(validate(&identities).unwrap_err(), refused);
 }
+
+#[test]
+fn archive_attribute_names_preserve_list_order() {
+    use cma_sandbox_adapter::archive_source::attributes_policy::next_attribute_name;
+
+    let observed = b"\0alpha\0\0beta\0\0gamma";
+    let mut cursor = 0;
+    let mut names = Vec::new();
+    while let Some((start, end)) = next_attribute_name(observed, cursor) {
+        names.push(&observed[start..end]);
+        cursor = end;
+    }
+    assert_eq!(names, vec![b"alpha".as_slice(), b"beta", b"gamma"]);
+    assert_eq!(next_attribute_name(b"\0\0", 0), None);
+    assert_eq!(next_attribute_name(observed, observed.len() + 1), None);
+}

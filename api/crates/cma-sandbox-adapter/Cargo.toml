@@ -1295,6 +1295,7 @@ items = [
     "archive_source::attributes_policy::attribute_slot_available",
     "archive_source::attributes_policy::bounded_attribute_bytes",
     "archive_source::attributes_policy::exact_attribute_read",
+    "archive_source::attributes_policy::next_attribute_name",
     "archive_source::private_file_policy",
     "archive_source::private_file_policy::archive_file_mode_allowed",
     "archive_source::private_file_policy::archive_owner_size_allowed",
