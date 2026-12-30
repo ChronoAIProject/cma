@@ -492,6 +492,7 @@ items = [
     "receiver::startup_provenance_matches",
     "receiver::startup_purge_fence_is_newer",
     "receiver::startup_retained_checkout_pin",
+    "receiver::startup_runtime_target",
     "receiver::startup_conversation_generation",
     "receiver::valid_open_conversation_id",
     "receiver::startup_inspection_needs_confirmation",

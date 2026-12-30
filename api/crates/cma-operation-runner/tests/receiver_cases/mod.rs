@@ -2,7 +2,8 @@ use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     startup_inspection_needs_confirmation, startup_lease_is_successor, startup_provenance_matches,
     startup_purge_fence_is_newer, startup_receiver_owner_matches,
-    startup_reconnect_conversation_matches, startup_retained_checkout_pin, StartupProvenance,
+    startup_reconnect_conversation_matches, startup_retained_checkout_pin, startup_runtime_target,
+    StartupProvenance,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -1485,6 +1486,22 @@ fn provisioning_receiver_requires_the_pinned_readback() {
     foreign.op_fence = pin.op_fence;
     foreign.phase = OpExecPhase::FencingRollback;
     assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}
+
+#[test]
+fn startup_target_keeps_the_recorded_generation_and_boot() {
+    assert_eq!(
+        startup_runtime_target(Some(1), Some("boot")),
+        Some((1, "boot"))
+    );
+    assert_eq!(
+        startup_runtime_target(Some(u64::MAX), Some(" ")),
+        Some((u64::MAX, " "))
+    );
+    assert_eq!(startup_runtime_target(None, Some("boot")), None);
+    assert_eq!(startup_runtime_target(Some(0), Some("boot")), None);
+    assert_eq!(startup_runtime_target(Some(1), None), None);
+    assert_eq!(startup_runtime_target(Some(1), Some("")), None);
 }
 
 #[test]

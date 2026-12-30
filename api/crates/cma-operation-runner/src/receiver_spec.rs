@@ -604,6 +604,16 @@ pub open spec fn allocated_receiver_home_result(sandbox_operation: bool, parent:
         == (expected_parent@, expected_allocation@, true, false)
 }
 
+pub open spec fn startup_runtime_target_result(generation: Option<u64>, boot: Option<&str>,
+    result: Option<(u64, &str)>) -> bool {
+    match result {
+        Some((number, identity)) => generation == Some(number) && number > 0
+            && boot == Some(identity) && identity@.len() > 0,
+        None => generation is None || generation == Some(0u64)
+            || boot is None || boot->Some_0@.len() == 0,
+    }
+}
+
 pub open spec fn receiver_runtime_binding_result(generation: Option<u64>, boot: Option<&str>, runtime: &str,
     result: Option<(u64, &str)>) -> bool {
     match result {
