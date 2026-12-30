@@ -1,6 +1,9 @@
 //! Retained runtime migration admission, profile and image authority.
 
-use cma_runtime_wire::home_volume::{HomeVolumeAttachment, HomeVolumeAuthority};
+use cma_runtime_wire::{
+    home_request_equality::RetainedHomeRequest,
+    home_volume::{HomeVolumeAttachment, HomeVolumeAuthority},
+};
 use cma_sandbox_contract::native_pool::CleanupRequest;
 use cma_types::{SandboxId, SandboxProfileId, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,9 @@ use crate::runtime_binding::RuntimeBinding;
 use crate::store::{runtime_activity::RuntimeActivityProof, SandboxStoreError};
 use crate::SandboxModelError;
 
+mod home_equality;
 mod image_origin;
+pub use home_equality::same_migration_home;
 pub use image_origin::{runtime_image_origin_preserved, SandboxRuntimeImageOrigin};
 
 pub struct RuntimeMigrationSourceView<'a, Request> {
@@ -43,6 +48,13 @@ pub struct RuntimeMigrationIdentity<Request> {
     pub home: HomeVolumeAttachment<Request>,
     pub runtime: Option<RuntimeBinding>,
     pub effective_image: String,
+}
+
+impl<Request: RetainedHomeRequest> RuntimeMigrationIdentity<Request> {
+    // formal: core — Compare the two stored Home attachments through the verified rule. | migration_home_equality_rule
+    pub fn matches_retained_home(&self, other: &Self) -> bool {
+        same_migration_home(&self.home, &other.home)
+    }
 }
 
 impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> RuntimeMigrationIdentity<Request> {
@@ -159,6 +171,13 @@ pub struct SandboxCustomRuntimeState<Request> {
     pub completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission_basis: Option<Box<RuntimeMigrationAdmissionBasis<Request>>>,
+}
+
+impl<Request: RetainedHomeRequest> SandboxCustomRuntimeOrigin<Request> {
+    // formal: core — Compare the two stored Home attachments through the verified rule. | migration_home_equality_rule
+    pub fn matches_retained_home(&self, other: &Self) -> bool {
+        same_migration_home(&self.home, &other.home)
+    }
 }
 
 impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxCustomRuntimeOrigin<Request> {
