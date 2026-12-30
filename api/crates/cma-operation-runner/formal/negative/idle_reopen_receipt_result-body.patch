@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -340,3 +340,2 @@
+         && receipt_parent == parent
+-        && owners.0 == owners.1
+         && operation_id == lease.id

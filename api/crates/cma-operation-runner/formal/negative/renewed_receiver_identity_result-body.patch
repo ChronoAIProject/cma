@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -680,3 +680,2 @@
+     placed
+-        && pinned.protocol == renewed.protocol
+         && pinned.member == renewed.member
