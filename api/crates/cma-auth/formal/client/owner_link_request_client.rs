@@ -2,6 +2,7 @@ use cma_auth::account_access_rules::{
     allows_retained_owner_access, owner_link_has_required_services, owner_link_previous_matches,
     owner_link_service_scope, owner_link_public_origin, owner_link_length_allowed,
     service_account_management_path, service_account_read, ServiceAccountRead,
+    service_account_provider_origin, service_account_session, ServiceOrigin,
 };
 use vstd::prelude::*;
 
@@ -104,6 +105,36 @@ pub fn check_service_account_management_path(path: &str, query: Option<&str>, fr
     }
     assert((key_can_read <==> path@ == "/settings/consents"@ && query is None && fragment is None)
         && browser && key && !with_query && !with_fragment); // checks service_account_management_path_rule with check_service_account_management_path in owner_link_request::service_account_limits_direct_key_management_destinations
+}
+
+
+pub fn check_service_account_session(owner: &str, stored: &str, remaining: Option<u128>) {
+    let actual = service_account_session(owner, stored, remaining);
+    let live = service_account_session("owner", "owner", Some(1));
+    let expired = service_account_session("owner", "owner", Some(0));
+    let mismatched = service_account_session("owner", "other", Some(1));
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    assert((actual <==> owner@ == stored@ && remaining is Some && remaining->Some_0 > 0)
+        && live && !expired && !mismatched); // checks service_account_session_rule with check_service_account_session in owner_link_request::service_account_session_requires_same_live_owner
+}
+
+pub fn check_service_account_provider_origin(actual: &ServiceOrigin, expected: &ServiceOrigin) {
+    let allowed = service_account_provider_origin(actual, expected, "", None);
+    let provider = ServiceOrigin { scheme: "https", host: "provider.test", port: 443 };
+    let other_port = ServiceOrigin { scheme: "https", host: "provider.test", port: 8443 };
+    let plain = service_account_provider_origin(&provider, &provider, "", None);
+    let port_mismatch = service_account_provider_origin(&other_port, &provider, "", None);
+    let userinfo = service_account_provider_origin(&provider, &provider, "owner", None);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("owner");
+    }
+    assert((allowed ==> actual.scheme@ == "https"@ && actual.scheme@ == expected.scheme@
+        && actual.host@ == expected.host@ && actual.port == expected.port)
+        && plain && !port_mismatch && !userinfo); // checks service_account_provider_origin_rule with check_service_account_provider_origin in owner_link_request::provider_management_link_requires_exact_https_origin
 }
 
 }

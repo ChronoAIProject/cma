@@ -65,8 +65,7 @@ impl KeyReader {
                 .map_err(|_| RecoveryError::Unknown)?
                 .ok_or(RecoveryError::Forbidden)?;
         let owner_authority = auth.owner_session_authority(&verified).is_some();
-        let sandbox_access =
-            owner_authority && verified.authorization.allows(Capability::UseOwnSandboxes);
+        let sandbox_access = verified.authorization.allows(Capability::UseOwnSandboxes);
         if !allows_retained_owner_access(owner_authority, sandbox_access) {
             return Err(RecoveryError::Forbidden);
         }

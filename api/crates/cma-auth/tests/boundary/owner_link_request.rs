@@ -155,3 +155,66 @@ fn service_account_limits_direct_key_management_destinations() {
         Some("")
     ));
 }
+
+#[test]
+fn service_account_session_requires_same_live_owner() {
+    use cma_auth::account_access_rules::service_account_session;
+
+    assert!(service_account_session("owner", "owner", Some(1)));
+    assert!(!service_account_session("owner", "other", Some(1)));
+    assert!(!service_account_session("owner", "owner", Some(0)));
+    assert!(!service_account_session("owner", "owner", None));
+}
+
+#[test]
+fn provider_management_link_requires_exact_https_origin() {
+    use cma_auth::account_access_rules::{service_account_provider_origin, ServiceOrigin};
+
+    let provider = ServiceOrigin {
+        scheme: "https",
+        host: "provider.test",
+        port: 443,
+    };
+    let other_port = ServiceOrigin {
+        port: 8443,
+        ..provider
+    };
+    let other_host = ServiceOrigin {
+        host: "other.test",
+        ..provider
+    };
+    let http = ServiceOrigin {
+        scheme: "http",
+        ..provider
+    };
+    let blob = ServiceOrigin {
+        scheme: "blob",
+        ..provider
+    };
+    assert!(service_account_provider_origin(
+        &provider, &provider, "", None
+    ));
+    assert!(!service_account_provider_origin(
+        &other_port,
+        &provider,
+        "",
+        None
+    ));
+    assert!(!service_account_provider_origin(
+        &other_host,
+        &provider,
+        "",
+        None
+    ));
+    assert!(!service_account_provider_origin(&http, &http, "", None));
+    assert!(!service_account_provider_origin(&blob, &provider, "", None));
+    assert!(!service_account_provider_origin(
+        &provider, &provider, "a", None
+    ));
+    assert!(!service_account_provider_origin(
+        &provider,
+        &provider,
+        "",
+        Some("")
+    ));
+}

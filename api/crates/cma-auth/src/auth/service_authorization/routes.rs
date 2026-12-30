@@ -41,7 +41,7 @@ pub fn router(auth: Arc<AuthState>) -> Router {
         ))
 }
 
-// formal: open — Require a current retained owner before reading its service authorization. | service_authorization_account
+// formal: core — Read provider evidence through the selected key or retained owner and project the checked grant. | account_access_rules::service_account_read | account_access_rules::matches_lookup_subject | account_access_rules::service_account_management_path | account_access_rules::service_account_provider_origin
 async fn account(
     State(auth): State<Arc<AuthState>>,
     ResourceCaller { context, .. }: ResourceCaller,

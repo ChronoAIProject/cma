@@ -197,4 +197,25 @@ pub open spec fn service_account_management_path_rule(
     !allowed <==> (key && (path@ != "/settings/consents"@ || query is Some || fragment is Some))
 }
 
+
+pub open spec fn service_account_session_rule(
+    subject: &str, observed: &str, remaining: Option<u128>, live: bool,
+) -> bool {
+    live <==> (subject@ == observed@ && remaining is Some && remaining->Some_0 > 0)
+}
+
+pub open spec fn service_origin_identity(origin: &ServiceOrigin) -> (Seq<char>, Seq<char>, u16) {
+    (origin.scheme@, origin.host@, origin.port)
+}
+
+pub open spec fn service_account_provider_origin_rule(
+    actual: &ServiceOrigin, configured: &ServiceOrigin,
+    username: &str, password: Option<&str>, allowed: bool,
+) -> bool {
+    &&& allowed ==> actual.scheme@ == "https"@ && username@.len() == 0 && password is None
+    &&& allowed ==> service_origin_identity(actual) == service_origin_identity(configured)
+    &&& actual.scheme@ == "https"@ && username@.len() == 0 && password is None
+        && service_origin_identity(actual) == service_origin_identity(configured) ==> allowed
+}
+
 } // verus!

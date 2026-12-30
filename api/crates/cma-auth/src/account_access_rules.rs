@@ -421,3 +421,41 @@ pub fn service_account_management_path(
 ) -> bool {
     !for_key || (path == "/settings/consents" && query.is_none() && fragment.is_none())
 }
+
+// Rule — The login belongs to the requested subject and has not reached its expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(live =>
+    ensures service_account_session_rule(subject, stored_subject, remaining_nanos, live),
+))]
+pub fn service_account_session(
+    subject: &str,
+    stored_subject: &str,
+    remaining_nanos: Option<u128>,
+) -> bool {
+    subject == stored_subject && crate::rules::browser_expiry_is_live(remaining_nanos)
+}
+
+/// The tuple fields of a parsed URL origin.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ServiceOrigin<'a> {
+    pub scheme: &'a str,
+    pub host: &'a str,
+    pub port: u16,
+}
+
+// Rule — The provider target is HTTPS, has no user information and matches the full configured origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures service_account_provider_origin_rule(actual, configured, username, password, allowed),
+))]
+pub fn service_account_provider_origin(
+    actual: &ServiceOrigin<'_>,
+    configured: &ServiceOrigin<'_>,
+    username: &str,
+    password: Option<&str>,
+) -> bool {
+    actual.scheme == "https"
+        && username.is_empty()
+        && password.is_none()
+        && actual.scheme == configured.scheme
+        && actual.host == configured.host
+        && actual.port == configured.port
+}

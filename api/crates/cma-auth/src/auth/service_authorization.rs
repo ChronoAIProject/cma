@@ -17,7 +17,12 @@ use layer2_core::{
     SubjectId,
 };
 use serde::{Deserialize, Serialize};
-use url::Url;
+use url::{Origin, Url};
+
+use crate::account_access_rules::{
+    service_account_provider_origin, service_account_session, ServiceOrigin,
+};
+use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
 use super::{
     flow::{code_challenge, return_target::app_return_target},
@@ -324,6 +329,7 @@ fn browser_key(headers: &HeaderMap) -> Result<SecretDigest, RecoveryError> {
     Ok(SecretDigest::identify(AUTH_COOKIE_DOMAIN, value))
 }
 
+// formal: core — Read the bound browser login and account standing, then apply the exact owner and strict clock rules. | account_access_rules::service_account_session | standing_rules::account_standing_verdict
 async fn live_session(
     auth: &AuthState,
     key: &SecretDigest,
@@ -334,16 +340,25 @@ async fn live_session(
         .browser_login(key)
         .await
         .map_err(|_| RecoveryError::Unknown)?;
-    if !login.is_some_and(|login| &login.subject == subject && login.expires_at > SystemTime::now())
-        || auth
-            .standing
-            .erasing(subject)
-            .await
-            .map_err(|_| RecoveryError::Unknown)?
-    {
+    let live = login.is_some_and(|login| {
+        service_account_session(
+            subject.as_str(),
+            login.subject.as_str(),
+            login
+                .expires_at
+                .duration_since(SystemTime::now())
+                .ok()
+                .map(|left| left.as_nanos()),
+        )
+    });
+    if !live {
         return Err(RecoveryError::Forbidden);
     }
-    Ok(())
+    match account_standing_verdict(auth.standing.erasing(subject).await.ok()) {
+        StandingVerdict::Allow => Ok(()),
+        StandingVerdict::Erasing => Err(RecoveryError::Forbidden),
+        StandingVerdict::Unavailable => Err(RecoveryError::Unknown),
+    }
 }
 
 pub fn start_allowed(
@@ -374,11 +389,33 @@ fn login_path(return_to: &str) -> String {
     format!("/auth/login?{query}")
 }
 
+// formal: core — Parse provider URL origins through url::Url and compare their actual tuple fields. | account_access_rules::service_account_provider_origin
 fn provider_url(auth: &AuthState, url: &Url) -> bool {
-    url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && Url::parse(&auth.nyxid_public_url).is_ok_and(|origin| origin.origin() == url.origin())
+    let Ok(configured) = Url::parse(&auth.nyxid_public_url) else {
+        return false;
+    };
+    let (
+        Origin::Tuple(_, host, port),
+        Origin::Tuple(configured_scheme, configured_host, configured_port),
+    ) = (url.origin(), configured.origin())
+    else {
+        return false;
+    };
+    // Use the original scheme. A blob URL may have an HTTPS origin but is not itself HTTPS.
+    service_account_provider_origin(
+        &ServiceOrigin {
+            scheme: url.scheme(),
+            host: &host.to_string(),
+            port,
+        },
+        &ServiceOrigin {
+            scheme: &configured_scheme,
+            host: &configured_host.to_string(),
+            port: configured_port,
+        },
+        url.username(),
+        url.password(),
+    )
 }
 
 async fn provider_evidence<T>(
