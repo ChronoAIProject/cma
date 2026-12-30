@@ -10,69 +10,17 @@ use cma_platform::profiles::publication_write::{self, PublicationSchema};
 
 use layer2_core::ids::SubjectId;
 use layer2_core::profiles::store::ProfileStoreError;
-use mongodb::bson::{doc, Document};
-use mongodb::options::{IndexOptions, ReadConcern};
-use mongodb::{ClientSession, Collection, IndexModel};
+use mongodb::bson::Document;
+use mongodb::options::ReadConcern;
+use mongodb::{ClientSession, Collection};
 use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
+mod indexes;
+pub(super) use indexes::{profile_indexes, revision_indexes};
+
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
-
-pub(super) fn profile_indexes(prefix: &str) -> Vec<IndexModel> {
-    vec![
-        IndexModel::builder()
-            .keys(doc! { "owner": 1, "updated_at": -1 })
-            .options(
-                IndexOptions::builder()
-                    .name(format!("{prefix}_owner_updated"))
-                    .build(),
-            )
-            .build(),
-        IndexModel::builder()
-            .keys(doc! { "visibility": 1, "kind": 1, "updated_at": -1 })
-            .options(
-                IndexOptions::builder()
-                    .name(format!("{prefix}_marketplace"))
-                    .build(),
-            )
-            .build(),
-        IndexModel::builder()
-            .keys(doc! {
-                "visibility": 1,
-                "retired_at": 1,
-                "latest_published_at": -1,
-                "name": 1,
-                "_id": 1,
-            })
-            .options(
-                IndexOptions::builder()
-                    .name(format!("{prefix}_marketplace_order"))
-                    .build(),
-            )
-            .build(),
-        IndexModel::builder()
-            .keys(doc! { "name": "text", "description": "text" })
-            .options(
-                IndexOptions::builder()
-                    .name(format!("{prefix}_marketplace_text"))
-                    .build(),
-            )
-            .build(),
-    ]
-}
-
-pub(super) fn revision_indexes(prefix: &str) -> Vec<IndexModel> {
-    vec![IndexModel::builder()
-        .keys(doc! { "profile_id": 1, "revision": 1 })
-        .options(
-            IndexOptions::builder()
-                .name(format!("{prefix}_profile_revision"))
-                .unique(true)
-                .build(),
-        )
-        .build()]
-}
 
 pub(super) async fn ensure_indexes(
     store: &MongoProfileStore,
