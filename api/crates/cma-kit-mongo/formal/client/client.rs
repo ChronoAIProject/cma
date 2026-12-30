@@ -15,6 +15,7 @@ include!("backfill_client.rs");
 include!("driver_boundaries_client.rs");
 include!("diagnostic_totals_client.rs");
 include!("explain_plan_client.rs");
+include!("index_abort_client.rs");
 include!("index_build_client.rs");
 include!("index_inventory_client.rs");
 include!("migration_client.rs");

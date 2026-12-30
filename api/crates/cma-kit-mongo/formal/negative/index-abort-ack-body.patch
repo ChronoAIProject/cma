@@ -1,0 +1,5 @@
+--- a/src/index_abort.rs
++++ b/src/index_abort.rs
+@@ -52,1 +52,1 @@
+-    if concern_error {
++    if !concern_error {

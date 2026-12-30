@@ -32,6 +32,8 @@ mod diagnostic_totals;
 mod diagnostic_writer;
 #[path = "boundary/explain_plan.rs"]
 mod explain_plan;
+#[path = "boundary/index_abort.rs"]
+mod index_abort;
 #[path = "boundary/index_build.rs"]
 mod index_build;
 #[path = "boundary/isolation.rs"]

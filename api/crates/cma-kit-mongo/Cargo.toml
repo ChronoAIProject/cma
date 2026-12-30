@@ -80,6 +80,21 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Require exact predecessor, target visibility, write acknowledgement and absence for online index abort."
+items = [
+    "index_abort",
+    "index_abort::PreviousAttempt",
+    "index_abort::PreviousAttempt::fence",
+    "index_abort::PreviousAttempt::image",
+    "index_abort::PreviousAttempt::outcome",
+    "index_abort::require_predecessor",
+    "index_abort::require_visible",
+    "index_abort::require_acknowledged",
+    "index_abort::require_absent",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Build a bounded one-index MongoDB command and validate its acknowledged index counts."
 items = [
     "index_build",

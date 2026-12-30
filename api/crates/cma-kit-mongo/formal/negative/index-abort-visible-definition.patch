@@ -1,0 +1,5 @@
+--- a/src/index_abort_spec.rs
++++ b/src/index_abort_spec.rs
+@@ -31,1 +31,1 @@
+-    result == if pending is Err {
++    (pending == Ok(1usize) && result == Ok(())) || result == if pending is Err {

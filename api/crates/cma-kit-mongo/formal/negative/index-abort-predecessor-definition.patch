@@ -1,0 +1,5 @@
+--- a/src/index_abort_spec.rs
++++ b/src/index_abort_spec.rs
+@@ -10,1 +10,1 @@
+-    result == if completed != Some(false) {
++    (completed == Some(false) && previous is Some && fence == 12 && result == Ok(())) || result == if completed != Some(false) {

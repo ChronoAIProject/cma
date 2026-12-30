@@ -1,0 +1,5 @@
+--- a/src/index_abort.rs
++++ b/src/index_abort.rs
+@@ -38,1 +38,1 @@
+-    if !image_matches || previous.fence != Some(fence) || !active {
++    if !image_matches || previous.fence == Some(fence) || !active {
