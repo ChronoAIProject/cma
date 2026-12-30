@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ServiceId, SubjectId};
+use crate::binding::{endpoint::valid_tool_endpoint, validation::valid_id};
+use crate::runtime_binding::RuntimeBinding;
+use cma_types::{ServiceId, SubjectId};
 
-pub use cma_sandbox_domain::RepositoryCredentialRequirement;
+pub use crate::RepositoryCredentialRequirement;
 
 /// Who owns credential rotation and provider revocation. Supplied values are
 /// delivered from encrypted custody; their issuer retains those responsibilities.
@@ -27,14 +29,17 @@ pub enum SandboxCredentialSource {
 }
 
 impl SandboxCredentialSource {
+    // formal: open — Prove the exact source classification for managed modes.
     pub fn is_managed(&self) -> bool {
         matches!(self, Self::Managed | Self::ManagedConnection { .. })
     }
 
+    // formal: open — Prove the exact source selected for omission of the default Serde field.
     pub fn is_default_managed(&self) -> bool {
         matches!(self, Self::Managed)
     }
 
+    // formal: open — Prove the exact source and borrowed initial connection.
     pub fn initial_connection(&self) -> Option<&InitialServiceConnection> {
         match self {
             Self::ManagedConnection { initial } => Some(initial),
@@ -42,6 +47,7 @@ impl SandboxCredentialSource {
         }
     }
 
+    // formal: open — Prove the supplied-key evidence or binding ID and endpoint requirements.
     pub fn validate(&self) -> bool {
         match self {
             Self::Managed | Self::ManagedConnection { .. } => true,
@@ -49,10 +55,7 @@ impl SandboxCredentialSource {
                 binding_id,
                 tool_endpoint,
             } => {
-                super::binding::valid_binding_id(binding_id)
-                    && tool_endpoint
-                        .as_deref()
-                        .is_none_or(super::binding::valid_tool_endpoint)
+                valid_id(binding_id, 1) && tool_endpoint.as_deref().is_none_or(valid_tool_endpoint)
             }
             Self::Provided { key_sha256 } => {
                 key_sha256.len() == 64
@@ -63,6 +66,7 @@ impl SandboxCredentialSource {
         }
     }
 
+    // formal: open — Prove the provider receipt, state-version and expiry policy for each source.
     pub fn accepts(&self, authority: &SandboxCredentialAuthority) -> bool {
         match self {
             Self::Managed | Self::ManagedConnection { .. } => !authority.expires_at.is_empty(),
@@ -101,7 +105,7 @@ pub struct SandboxServiceGrant {
     pub credential_generation_floor: u64,
 }
 
-pub use cma_sandbox_domain::credential_records::ServiceConnectionSelection;
+pub use crate::credential_records::ServiceConnectionSelection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,12 +128,12 @@ pub struct SandboxServiceScopeRevision {
     /// Credentials at or below this reservation predate this exact scope.
     pub credential_generation_floor: u64,
     /// Runtime whose original startup environment is retained during this revision.
-    pub runtime: super::RuntimeBinding,
+    pub runtime: RuntimeBinding,
     /// Startup service names are immutable for an existing runtime even while its key rotates.
     pub runtime_services: Vec<ServiceId>,
 }
 
-pub use cma_sandbox_domain::credential_records::SandboxCredentialAuthority;
+pub use crate::credential_records::SandboxCredentialAuthority;
 
 /// A provider key which must remain visible until revocation succeeds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +181,7 @@ pub struct SandboxCredentialState {
 }
 
 impl SandboxCredentialState {
+    // formal: open — Prove that an explicit scope takes precedence and which exact reference is returned.
     pub fn selected_connection(&self) -> Option<&ServiceConnectionSelection> {
         match &self.service_scope {
             Some(scope) => scope.connection.as_ref(),
@@ -187,11 +192,13 @@ impl SandboxCredentialState {
         }
     }
 
+    // formal: open — Prove the initial-selection equality and exact returned connection.
     pub fn selected_repository_connection(&self) -> Option<&InitialServiceConnection> {
         let initial = self.source.initial_connection()?;
         (self.selected_connection() == Some(&initial.selection)).then_some(initial)
     }
 
+    // formal: open — Prove the scope, last grant and zero priority.
     pub fn service_access_generation_floor(&self) -> u64 {
         if let Some(scope) = &self.service_scope {
             return scope.credential_generation_floor;
@@ -201,6 +208,7 @@ impl SandboxCredentialState {
             .map_or(0, |grant| grant.credential_generation_floor)
     }
 
+    // formal: open — Prove revised or initial-plus-grants reach membership, deduplication and ordering with BTreeSet.
     pub fn effective_reaches(&self) -> Vec<ServiceId> {
         if let Some(scope) = &self.service_scope {
             return scope.services.clone();
@@ -216,7 +224,8 @@ impl SandboxCredentialState {
 
     /// Recover the environment originally rendered for this runtime generation.
     /// A replaced process can change its boot identity without changing that environment.
-    pub fn runtime_reaches(&self, runtime: &super::RuntimeBinding) -> Vec<ServiceId> {
+    // formal: open — Prove exact runtime incarnation comparison and scope fallback.
+    pub fn runtime_reaches(&self, runtime: &RuntimeBinding) -> Vec<ServiceId> {
         if let Some(scope) = self.service_scope.as_ref().filter(|scope| {
             scope.runtime.runtime_id == runtime.runtime_id
                 && scope.runtime.runtime_version == runtime.runtime_version
@@ -227,6 +236,7 @@ impl SandboxCredentialState {
         self.effective_reaches()
     }
 
+    // formal: open — Prove the exact credential-source, generation, delivery, reachability, and retained debt predicates.
     pub fn validate(&self) -> bool {
         let authority_valid = |authority: &SandboxCredentialAuthority| {
             self.source.accepts(authority)
@@ -267,10 +277,12 @@ impl SandboxCredentialState {
             })
     }
 
+    // formal: open — Prove the checked single successor, including overflow.
     pub fn next_generation(&self) -> Option<u64> {
         self.key_generation.checked_add(1)
     }
 
+    // formal: open — Prove deduplication and exact append with no effect on existing debt.
     pub fn queue_revoke(&mut self, provider_key_id: String, queued_at: String) {
         if !self
             .revoke_debt

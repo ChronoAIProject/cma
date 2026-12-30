@@ -1,7 +1,6 @@
 use layer2_core::guild_shares::launch::grant_rules::*;
 use vstd::prelude::*;
 
-mod binding_cases;
 
 include!("funding_client.rs");
 include!("lease_client.rs");

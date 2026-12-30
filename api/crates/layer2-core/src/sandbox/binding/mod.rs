@@ -36,9 +36,8 @@ mod retry;
 mod rotation;
 mod service;
 pub mod store;
-mod endpoint;
-mod validation;
-pub(super) use endpoint::valid_tool_endpoint;
+use cma_sandbox_domain::binding::validation;
+pub(super) use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
 pub use credential::{BindingCredentialCustody, ProvidedCredential};
 pub use fence::{BindingAdmissionFence, BindingConversationFence};
 pub use model::{

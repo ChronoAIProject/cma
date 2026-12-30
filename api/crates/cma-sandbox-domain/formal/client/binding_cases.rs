@@ -1,11 +1,11 @@
-use layer2_core::sandbox::binding::{lifecycle_allowed, Lifecycle, State, Work};
+use cma_sandbox_domain::binding::validation::{lifecycle_allowed, Lifecycle, State, Work};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
 pub fn check_binding_id_shape(value: &str, minimum: usize) {
-    let accepted = layer2_core::sandbox::binding::valid_id(value, minimum);
+    let accepted = cma_sandbox_domain::binding::validation::valid_id(value, minimum);
     let ghost bytes = value.spec_bytes();
     let ghost valid = minimum <= bytes.len() <= 128
         && forall |i: int| 0 <= i < bytes.len() ==> {
@@ -16,7 +16,7 @@ pub fn check_binding_id_shape(value: &str, minimum: usize) {
 }
 
 pub fn check_binding_digest_shape(value: &str) {
-    let accepted = layer2_core::sandbox::binding::valid_sha256(value);
+    let accepted = cma_sandbox_domain::binding::validation::valid_sha256(value);
     let ghost bytes = value.spec_bytes();
     let ghost valid = bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len()
         ==> 48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102;
@@ -24,20 +24,20 @@ pub fn check_binding_digest_shape(value: &str) {
 }
 
 pub fn check_provider_binding_identity(
-    identity: layer2_core::sandbox::binding::ProviderBindingIdentity,
+    identity: cma_sandbox_domain::binding::validation::ProviderBindingIdentity,
 )
     requires identity.owner@ != identity.profile_owner@,
 {
-    let allowed = layer2_core::sandbox::binding::provider_binding_identity_allowed(identity);
+    let allowed = cma_sandbox_domain::binding::validation::provider_binding_identity_allowed(identity);
     assert(!allowed); // checks provider_binding_identity_rule with check_provider_binding_identity in binding_documents::binding_document_checks_retained_lifecycle
 }
 
 pub fn check_conversation_identity(
-    identity: layer2_core::sandbox::binding::ConversationIdentity,
+    identity: cma_sandbox_domain::binding::validation::ConversationIdentity,
 )
     requires identity.generation == 0,
 {
-    let allowed = layer2_core::sandbox::binding::conversation_identity_allowed(identity);
+    let allowed = cma_sandbox_domain::binding::validation::conversation_identity_allowed(identity);
     assert(!allowed); // checks conversation_identity_rule with check_conversation_identity in binding_documents::binding_conversation_document_preserves_exact_partition_identity
 }
 

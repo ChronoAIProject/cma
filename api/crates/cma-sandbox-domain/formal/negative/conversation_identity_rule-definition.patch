@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/validation_spec.rs
-+++ b/src/sandbox/binding/validation_spec.rs
+--- a/src/binding/validation_spec.rs
++++ b/src/binding/validation_spec.rs
 @@ -60,3 +60,3 @@
      result == (binding_identifier(identity.binding, 1) && binding_identifier(identity.conversation, 8)
 -        && identity.generation > 0 && identity.revision > 0 && complete_hierarchy && chronology)

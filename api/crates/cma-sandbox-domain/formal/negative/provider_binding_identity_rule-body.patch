@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/validation.rs
-+++ b/src/sandbox/binding/validation.rs
+--- a/src/binding/validation.rs
++++ b/src/binding/validation.rs
 @@ -113,3 +113,2 @@
          && !identity.owner.is_empty()
 -        && identity.owner == identity.profile_owner

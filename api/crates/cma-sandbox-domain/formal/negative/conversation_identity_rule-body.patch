@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/validation.rs
-+++ b/src/sandbox/binding/validation.rs
+--- a/src/binding/validation.rs
++++ b/src/binding/validation.rs
 @@ -137,3 +137,2 @@
          && valid_id(identity.conversation, 8)
 -        && identity.generation > 0

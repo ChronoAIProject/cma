@@ -1,5 +1,5 @@
---- a/src/sandbox/binding/validation.rs
-+++ b/src/sandbox/binding/validation.rs
+--- a/src/binding/validation.rs
++++ b/src/binding/validation.rs
 @@ -90,3 +90,3 @@
      let bytes = value.as_bytes();
 -    bytes.len() == 64 && bytes.iter().all(
