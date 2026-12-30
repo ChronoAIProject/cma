@@ -1,10 +1,11 @@
 use std::{sync::Arc, time::SystemTime};
 
 use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
+use cma_documents::agent_artifact_authority::permits_artifact_publication;
 use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
 use cma_documents::rules::{page_cursor, page_window};
 
-use super::{authority_policy::permits_artifact_publication, *};
+use super::*;
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceAccessStoreError, ResourceActor, ResourceCapability,
@@ -54,6 +55,7 @@ impl AgentArtifactService {
         Arc::new(Self { store, access })
     }
 
+    // formal: blocked — CallerContext::validate_principal reads credential evidence and the resource and artifact ports are awaited. Documents decides publication custody from the observed principal.
     /// CallerContext enables organization owners; legacy callers remain private
     /// personal owners. The body supplies no owner, actor, path or source URL.
     pub async fn publish(

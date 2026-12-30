@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -16,3 +16,3 @@
+     };
+-    result <==> caller_matches && valid_principal && direct_subject == Some(caller.0@)
++    result ==> caller_matches && valid_principal && direct_subject == Some(caller.0@)
+ }

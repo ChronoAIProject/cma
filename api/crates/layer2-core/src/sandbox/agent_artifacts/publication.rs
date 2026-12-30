@@ -1,14 +1,11 @@
 use std::time::Duration;
 
+use cma_documents::agent_artifact_authority::{
+    check_artifact_publication_snapshot, check_artifact_publication_window, ArtifactAuthorityError,
+};
 use cma_documents::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
 
-use super::{
-    authority_policy::{
-        check_artifact_publication_snapshot, check_artifact_publication_window,
-        ArtifactAuthorityError,
-    },
-    ArtifactBinding, StoredAgentArtifact,
-};
+use super::{ArtifactBinding, StoredAgentArtifact};
 use crate::resource_access::{
     AccessError, AuthorizedResource, ResourceAccessError, ResourceAccessSnapshot,
     ResourceAccessStoreError, ResourceCapability, ResourceTarget,
@@ -31,6 +28,7 @@ impl ArtifactPublication {
             agent_id: self.record.binding.agent_id.clone(),
         }
     }
+    // formal: blocked — tokio::time::Instant and AccessDecision::require supply the deadline and capability observations. Documents gives expiry precedence and passes through the capability error.
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
         check_artifact_publication_window(tokio::time::Instant::now() >= self.deadline, || {
             self.authorized
@@ -42,6 +40,7 @@ impl ArtifactPublication {
             ArtifactAuthorityError::Rejected => AccessError::RevalidationRequired.into(),
         })
     }
+    // formal: blocked — ArtifactBinding::from_snapshot uses serde and SHA-256, and ResourceAccessSnapshot::scope evaluates the access snapshot. Documents orders the comparisons and stops at the first refusal.
     pub fn validate_snapshot(
         &self,
         snapshot: &ResourceAccessSnapshot,

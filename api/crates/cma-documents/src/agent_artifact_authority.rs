@@ -3,7 +3,13 @@
 use cma_types::resource_access::ResourceActor;
 use cma_types::SubjectId;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_artifact_authority_spec.rs");
+
 /// Refusals from live publication checks and their original observations.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum ArtifactAuthorityError<E> {
     Rejected,
@@ -11,6 +17,7 @@ pub enum ArtifactAuthorityError<E> {
 }
 
 /// Only a matching authenticated human or direct API subject may publish.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_authority_context_result(caller_matches, valid_principal, actor, caller_subject, result)))]
 pub fn permits_artifact_publication(
     caller_matches: bool,
     valid_principal: bool,
@@ -30,9 +37,13 @@ pub fn permits_artifact_publication(
 }
 
 /// The publication deadline takes precedence over the capability decision.
-pub fn check_artifact_publication_window<E>(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires !expired ==> capability.requires(()),
+    ensures artifact_authority_window_result(expired, capability, result)
+))]
+pub fn check_artifact_publication_window<E, C: FnOnce() -> Result<(), E>>(
     expired: bool,
-    capability: impl FnOnce() -> Result<(), E>,
+    capability: C,
 ) -> Result<(), ArtifactAuthorityError<E>> {
     if expired {
         return Err(ArtifactAuthorityError::Rejected);
@@ -44,11 +55,19 @@ pub fn check_artifact_publication_window<E>(
 }
 
 /// Check the fence, retained binding and full scope in that order.
-pub fn check_artifact_publication_snapshot<E>(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires binding.requires(()), scope.requires(()),
+    ensures artifact_authority_snapshot_result(same_fence, binding, scope, result)
+))]
+pub fn check_artifact_publication_snapshot<E, B, S>(
     same_fence: bool,
-    binding: impl FnOnce() -> Result<bool, E>,
-    scope: impl FnOnce() -> Result<bool, E>,
-) -> Result<(), ArtifactAuthorityError<E>> {
+    binding: B,
+    scope: S,
+) -> Result<(), ArtifactAuthorityError<E>>
+where
+    B: FnOnce() -> Result<bool, E>,
+    S: FnOnce() -> Result<bool, E>,
+{
     if !same_fence {
         return Err(ArtifactAuthorityError::Rejected);
     }

@@ -2725,4 +2725,59 @@ pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::Artifac
     let missing_version = validate_artifact_envelope(ArtifactEnvelopeAgreement { schema_version: false, ..exact });
     assert(accepted == Ok(()) && missing_version == Err(DocumentError::Corrupt)); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
 }
+pub fn check_artifact_authority_context(
+    caller_matches: bool,
+    valid_principal: bool,
+    actor: &cma_types::resource_access::ResourceActor,
+    caller: &cma_types::SubjectId,
+) {
+    use crate::agent_artifact_authority::permits_artifact_publication;
+    use cma_types::{resource_access::ResourceActor, SubjectId};
+    let approved = permits_artifact_publication(caller_matches, valid_principal, actor, caller);
+    assert(approved ==> caller_matches && valid_principal
+        && match actor {
+            ResourceActor::Human { subject } => subject.0@ == caller.0@,
+            ResourceActor::Api { subject, delegation_id } => delegation_id is None && subject.0@ == caller.0@,
+            _ => false,
+        }); // checks artifact_authority_context_result with check_artifact_authority_context in artifact_publication_requires_a_direct_principal
+    let direct = ResourceActor::Human { subject: SubjectId("alice".to_string()) };
+    let delegated = ResourceActor::Api {
+        subject: SubjectId("alice".to_string()),
+        delegation_id: Some("grant".to_string()),
+    };
+    let owner = SubjectId("alice".to_string());
+    let accepted = permits_artifact_publication(true, true, &direct, &owner);
+    let refused = permits_artifact_publication(true, true, &delegated, &owner);
+    assert(accepted && !refused); // checks artifact_authority_context_result with check_artifact_authority_context in artifact_publication_requires_a_direct_principal
+}
+
+pub fn check_artifact_authority_window(expired: bool) {
+    use crate::agent_artifact_authority::{check_artifact_publication_window, ArtifactAuthorityError};
+    let with_capability = check_artifact_publication_window(expired,
+        || -> (result: Result<(), u8>) ensures result == Ok(()) { Ok(()) });
+    assert(with_capability == if expired { Err(ArtifactAuthorityError::Rejected) } else { Ok(()) }); // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+    let elapsed = check_artifact_publication_window(true,
+        || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) });
+    let fresh = check_artifact_publication_window(false,
+        || -> (result: Result<(), u8>) ensures result == Err(7) { Err(7) });
+    assert(elapsed == Err(ArtifactAuthorityError::Rejected)
+        && fresh == Err(ArtifactAuthorityError::Observation(7))); // checks artifact_authority_window_result with check_artifact_authority_window in artifact_publication_prefers_the_expired_window
+}
+
+pub fn check_artifact_authority_snapshot(fence: bool) {
+    use crate::agent_artifact_authority::{check_artifact_publication_snapshot, ArtifactAuthorityError};
+    let keep = check_artifact_publication_snapshot(
+        fence,
+        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
+        || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) },
+    );
+    assert(keep == if fence { Ok(()) } else { Err(ArtifactAuthorityError::Rejected) }); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+    let changed = check_artifact_publication_snapshot(
+        true,
+        || -> (result: Result<bool, u8>) ensures result == Ok(false) { Ok(false) },
+        || -> (result: Result<bool, u8>) ensures result == Err(9) { Err(9) },
+    );
+    assert(changed == Err(ArtifactAuthorityError::Rejected)); // checks artifact_authority_snapshot_result with check_artifact_authority_snapshot in artifact_publication_checks_snapshot_in_order
+}
+
 }
