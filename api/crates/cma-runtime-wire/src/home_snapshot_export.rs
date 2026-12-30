@@ -1,6 +1,8 @@
 use crate::checkpoint::{CheckpointReceipt, WriterState};
 use crate::runtime_failure::WireValueError;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 mod receipt_checks;
 
@@ -8,6 +10,7 @@ pub use receipt_checks::{snapshot_archive_size_valid, snapshot_export_header_mat
 #[cfg(verus_keep_ghost)]
 include!("home_snapshot_export_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
