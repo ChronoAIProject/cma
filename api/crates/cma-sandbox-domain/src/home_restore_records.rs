@@ -8,15 +8,8 @@ use crate::binding::validation::valid_sha256;
 use crate::home::SandboxHome;
 use crate::SandboxModelError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxHomeRestoreEvidenceKind {
-    Gone,
-    Deleting,
-    Unbound,
-    Present,
-    Unreadable,
-}
+use crate::home_restore_custody::restore_replacement_allowed;
+pub use crate::home_restore_custody::SandboxHomeRestoreEvidenceKind;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +71,7 @@ pub struct SandboxSupersededHome<Request> {
 }
 
 impl SandboxHomeRestore {
-    // formal: open — Prove validation of restore ID, backup, operator, exact storage-generation attestation, and receipt.
+    // formal: open — Prove validation of restore ID, backup, operator, timestamp and receipt.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if [&self.restore_id, &self.backup_id, &self.operation_id]
             .into_iter()
@@ -99,15 +92,13 @@ impl SandboxHomeRestore {
         {
             return Err(invalid());
         }
-        if matches!(
+        if !restore_replacement_allowed(
             self.evidence.kind,
-            SandboxHomeRestoreEvidenceKind::Present | SandboxHomeRestoreEvidenceKind::Unbound
-        ) && self
-            .replace_existing_home
-            .as_ref()
-            .zip(self.evidence.observed_storage_generation.as_deref())
-            .is_none_or(|(attestation, observed)| attestation.storage_generation != observed)
-        {
+            self.replace_existing_home
+                .as_ref()
+                .map(|attestation| attestation.storage_generation.as_str()),
+            self.evidence.observed_storage_generation.as_deref(),
+        ) {
             return Err(invalid());
         }
         if let Some(receipt) = &self.receipt {

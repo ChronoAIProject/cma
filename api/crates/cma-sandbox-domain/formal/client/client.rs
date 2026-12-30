@@ -14,6 +14,7 @@ mod first_message_shape_client;
 mod provisioning_client;
 mod profile_snapshot_client;
 mod original_open_receipt_client;
+mod home_restore_custody_client;
 mod page_client;
 mod quota_client;
 mod sandbox_origin_client;
