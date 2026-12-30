@@ -3,8 +3,8 @@ use std::time::Duration;
 use cma_operation_runner::fenced_timeout::agent_reply_slot;
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
-    startup_open_request_matches, startup_provenance_matches, valid_open_conversation_id,
-    StartupOpenIdentity, StartupProvenance,
+    startup_open_reply_matches, startup_open_request_matches, startup_provenance_matches,
+    StartupOpenIdentity, StartupOpenResources, StartupProvenance,
 };
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
@@ -27,6 +27,24 @@ use crate::store::startup_open::{StartupSkillFailure, StartupWorktreeRefusal, IN
 use layer2_core::sandbox::AgentEffect;
 
 mod direct;
+
+// formal: no decision — Borrow every prepared resource field as text without a comparison.
+fn startup_open_resources(resources: &PreparedAgentResources) -> StartupOpenResources<'_> {
+    let PreparedAgentResources {
+        agent_id,
+        worktree_path,
+        branch,
+        base_commit,
+        home,
+    } = resources;
+    StartupOpenResources {
+        agent_slot: agent_id.as_str(),
+        worktree_path,
+        branch,
+        base_commit,
+        home,
+    }
+}
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
@@ -423,6 +441,7 @@ impl AgentOperationClaim {
             home: options.home_directory,
         })
     }
+    // formal: core — Use the typed reply to recover the pinned Agent slot, then check all Open evidence before constructing the Ready receipt. | receiver::startup_open_reply_matches
     pub(in crate::sandbox) fn verify_open_reply(
         &self,
         reply: OpenAgentCompleteResponse,
@@ -436,13 +455,15 @@ impl AgentOperationClaim {
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
-        let resources = &reply.receipt.resources;
         let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
-        if reply.receipt.rt_op_id != key.as_str()
-            || resources.agent_id.as_str() != slot
-            || resources != expected
-            || !valid_open_conversation_id(conversation_id)
-        {
+        if !startup_open_reply_matches(
+            key.as_str(),
+            slot,
+            &startup_open_resources(expected),
+            &reply.receipt.rt_op_id,
+            &startup_open_resources(&reply.receipt.resources),
+            conversation_id,
+        ) {
             return Err(PhaseBError::Fatal);
         }
         Ok(VerifiedAgentOpen(AgentStartupReady {

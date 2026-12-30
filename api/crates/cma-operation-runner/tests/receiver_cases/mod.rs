@@ -1,10 +1,10 @@
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
-    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_request_matches,
-    startup_provenance_matches,
+    startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_reply_matches,
+    startup_open_request_matches, startup_provenance_matches,
     startup_purge_fence_is_newer, startup_receiver_owner_matches,
     startup_reconnect_conversation_matches, startup_retained_checkout_pin, startup_runtime_target,
-    StartupOpenIdentity, StartupProvenance,
+    StartupOpenIdentity, StartupOpenResources, StartupProvenance,
 };
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
@@ -1487,6 +1487,51 @@ fn provisioning_receiver_requires_the_pinned_readback() {
     foreign.op_fence = pin.op_fence;
     foreign.phase = OpExecPhase::FencingRollback;
     assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}
+
+#[test]
+fn startup_open_reply_requires_the_bound_slot_and_all_resources() {
+    let expected = StartupOpenResources {
+        agent_slot: "agent",
+        worktree_path: "tree",
+        branch: "branch",
+        base_commit: "base",
+        home: "home",
+    };
+    let accepts =
+        |slot: &str, key: &str, resources: &StartupOpenResources<'_>, conversation: &str| {
+            startup_open_reply_matches("open", slot, &expected, key, resources, conversation)
+        };
+    assert!(accepts("agent", "open", &expected, "conversation"));
+    assert!(!accepts("other", "open", &expected, "conversation"));
+    assert!(!accepts("agent", "other", &expected, "conversation"));
+    assert!(!accepts("agent", "open", &expected, "a\u{80}b"));
+
+    let wrong_slot = StartupOpenResources {
+        agent_slot: "other",
+        ..expected
+    };
+    assert!(!accepts("other", "open", &wrong_slot, "conversation"));
+    for observed in [
+        StartupOpenResources {
+            worktree_path: "other-tree",
+            ..expected
+        },
+        StartupOpenResources {
+            branch: "other-branch",
+            ..expected
+        },
+        StartupOpenResources {
+            base_commit: "other-base",
+            ..expected
+        },
+        StartupOpenResources {
+            home: "other-home",
+            ..expected
+        },
+    ] {
+        assert!(!accepts("agent", "open", &observed, "conversation"));
+    }
 }
 
 #[test]

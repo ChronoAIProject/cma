@@ -70,6 +70,19 @@ pub open spec fn startup_open_request_result(
     &&& (result ==> same_target && same_base)
 }
 
+pub open spec fn startup_open_reply_result(
+    expected_key: &str, bound_slot: &str, expected: &StartupOpenResources<'_>,
+    reply_key: &str, observed: &StartupOpenResources<'_>, conversation_id: &str, result: bool,
+) -> bool {
+    let target = (reply_key@, observed.agent_slot@, observed.worktree_path@, observed.branch@, observed.base_commit@)
+        == (expected_key@, expected.agent_slot@, expected.worktree_path@, expected.branch@, expected.base_commit@)
+        && observed.agent_slot@ == bound_slot@;
+    let valid_id = open_conversation_id_result(conversation_id, true);
+    let same_home = observed.home@ == expected.home@;
+    &&& (target && valid_id && same_home ==> result)
+    &&& (result ==> target && valid_id && same_home)
+}
+
 pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<'_>, result: bool) -> bool {
     &&& (lease.phase is Executing && lease.origin < lease.fence ==> result)
     &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)

@@ -110,6 +110,36 @@ pub fn startup_open_request_matches(
         && expected.base_commit == submitted.base_commit
 }
 
+/// The prepared Agent resources carried by an Open reply.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupOpenResources<'a> {
+    pub agent_slot: &'a str,
+    pub worktree_path: &'a str,
+    pub branch: &'a str,
+    pub base_commit: &'a str,
+    pub home: &'a str,
+}
+
+/// Rule — Open accepts the exact effect key, bound slot and prepared resources, with a valid conversation ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_reply_result(expected_key, bound_slot, expected, reply_key, observed, conversation_id, result)))]
+pub fn startup_open_reply_matches(
+    expected_key: &str,
+    bound_slot: &str,
+    expected: &StartupOpenResources<'_>,
+    reply_key: &str,
+    observed: &StartupOpenResources<'_>,
+    conversation_id: &str,
+) -> bool {
+    expected_key == reply_key
+        && bound_slot == observed.agent_slot
+        && expected.agent_slot == observed.agent_slot
+        && expected.worktree_path == observed.worktree_path
+        && expected.branch == observed.branch
+        && expected.base_commit == observed.base_commit
+        && expected.home == observed.home
+        && valid_open_conversation_id(conversation_id)
+}
+
 /// Rule — Confirm an inspection handoff only in execution at a fence strictly newer than admission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_confirmation_result(lease, result)))]
 pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
