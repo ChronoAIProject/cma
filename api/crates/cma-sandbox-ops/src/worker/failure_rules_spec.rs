@@ -23,4 +23,11 @@ pub open spec fn startup_hold_delay_rule(attempts: u32, result: u64) -> bool {
         || (attempts == 2 && result == 120) || (attempts == 3 && result == 240)
         || (attempts >= 4 && result == 300)
 }
+pub open spec fn first_command_token_rule(tokens: &[&str], result: Option<usize>) -> bool {
+    match result {
+        None => forall |i: int| 0 <= i && i + 1 < tokens@.len() ==> tokens@[i]@ != "command"@,
+        Some(index) => 1 <= index < tokens@.len() && tokens@[index as int - 1]@ == "command"@
+            && forall |i: int| 0 <= i < index as int - 1 ==> tokens@[i]@ != "command"@,
+    }
+}
 }

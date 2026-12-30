@@ -49,4 +49,12 @@ pub fn check_startup_hold_delay_rule(attempts: u32) {
     let capped = startup_hold_delay(5);
     assert(capped == 300); // checks startup_hold_delay_rule with check_startup_hold_delay_rule in failure_worker::startup_hold_delay_rule
 }
+pub fn check_first_command_token_rule(tokens: &[&str]) {
+    let result = first_command_token(tokens);
+    assert(result.is_some() ==> 0 < result.unwrap() < tokens@.len());
+    let first = first_command_token(&["command", "7", "command", "8"]);
+    assert(first == Some(1)); // checks first_command_token_rule with check_first_command_token_rule in failure_worker::install_failure_rule
+    let refused = first_command_token(&["command"]);
+    assert(refused.is_none());
+}
 }

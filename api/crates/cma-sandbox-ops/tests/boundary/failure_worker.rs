@@ -106,3 +106,18 @@ fn funding_failure_rule() {
     let invalid = funding_failure(FundingError::Invalid("fixture".into()));
     assert_eq!(invalid.typed().class, "terminal_security");
 }
+
+#[test]
+fn install_failure_rule() {
+    use cma_sandbox_ops::worker::install_failure::install_failure;
+    let failure = install_failure(AdapterError::Rejected(
+        "private command [7] private command 8".into(),
+    ));
+    assert_eq!(failure.detail(), "sandbox install command 7 failed");
+    let first_invalid = install_failure(AdapterError::Rejected("command nope command 9".into()));
+    assert_eq!(first_invalid.detail(), "sandbox install command failed");
+    let incomplete = install_failure(AdapterError::Rejected("private command".into()));
+    assert_eq!(incomplete.detail(), "sandbox install command failed");
+    let overflow = install_failure(AdapterError::Rejected("command 4294967296".into()));
+    assert_eq!(overflow.detail(), "sandbox install command failed");
+}

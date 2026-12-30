@@ -58,6 +58,7 @@ pub mod worker {
     pub mod failure_rules;
     pub mod home;
     pub mod initial_runtime;
+    pub mod install_failure;
     pub mod installing_publication;
     pub mod prepared_rollback;
     pub mod startup_hold;

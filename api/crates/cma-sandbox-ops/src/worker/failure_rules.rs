@@ -83,3 +83,25 @@ pub fn startup_hold_delay(attempts: u32) -> u64 {
         _ => 300,
     }
 }
+
+// Rule — The diagnostic includes only the token immediately after the first complete "command" marker, or no token if none is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_command_token_rule(tokens, result)))]
+pub fn first_command_token(tokens: &[&str]) -> Option<usize> {
+    if tokens.len() < 2 {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        tokens.len() >= 2,
+        0 <= index <= tokens.len() - 1,
+        forall |i: int| 0 <= i < index ==> tokens@[i]@ != "command"@,
+        decreases tokens.len() - 1 - index,
+    ))]
+    while index < tokens.len() - 1 {
+        if tokens[index] == "command" {
+            return Some(index + 1);
+        }
+        index += 1;
+    }
+    None
+}
