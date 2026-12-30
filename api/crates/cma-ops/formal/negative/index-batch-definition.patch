@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn index_batch_rule(entries: usize, allowed: bool) -> bool {
+-    allowed == (0 < entries <= 64)
++    allowed ==> 0 < entries <= 64
+ }

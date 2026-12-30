@@ -1,0 +1,7 @@
+--- a/src/decisions.rs
++++ b/src/decisions.rs
+@@ -184,3 +184,3 @@
+         CatalogGrantActions {
+-            first: "listCollections",
++            first: "find",
+             second: None,

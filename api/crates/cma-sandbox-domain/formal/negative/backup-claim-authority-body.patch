@@ -1,0 +1,7 @@
+--- a/src/backup_retention.rs
++++ b/src/backup_retention.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    eligible && restore_pins == 0 && !previous_live && next_fence == lease_fence
++    eligible && restore_pins == 0 && next_fence == lease_fence
+ }
