@@ -1,0 +1,10 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -328,6 +328,3 @@
+     })
+-    &&& (result.2 <==> match outcome {
+-        ExportTurn::Failed(_, class) => class@ == "conversation_output_gap"@,
+-        _ => false,
+-    })
++    &&& (result.2 ==> outcome is Failed)
+ }

@@ -1535,3 +1535,63 @@ pub fn check_management_audit<T>(
 }
 
 }
+
+verus! {
+
+pub fn check_export_continuation<T>(
+    agent: T, turn: Option<u64>, after: Option<u64>, through: Option<u64>, limit: u16, valid: bool,
+) {
+    use cma_api_rest::export_continuation;
+    let ghost original = agent;
+    let cursor = export_continuation(agent, turn, after, through, limit, valid);
+    assert(cursor.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some());
+    assert(cursor.is_some() ==> cursor.unwrap() == (original, turn.unwrap(), after.unwrap(), through.unwrap(), limit)); // checks export_continuation_rule with check_export_continuation in privacy_export_preserves_continuation_and_byte_bound
+    let accepted = export_continuation(4u8, Some(3), Some(5), Some(9), 17, true);
+    let missing = export_continuation(4u8, Some(3), None, Some(9), 17, true);
+    let rejected = export_continuation(4u8, Some(3), Some(5), Some(9), 17, false);
+    assert(accepted == Some((4u8, 3u64, 5u64, 9u64, 17u16)));
+    assert(missing.is_none() && rejected.is_none());
+}
+
+pub fn check_export_payload(used: usize, incoming: usize) {
+    use cma_api_rest::export_payload_fits;
+    let fits = export_payload_fits(used, incoming);
+    assert(fits <==> used as int + incoming as int <= 1048576); // checks export_payload_rule with check_export_payload in privacy_export_preserves_continuation_and_byte_bound
+    let exact = export_payload_fits(1048575, 1);
+    let over = export_payload_fits(1048576, 1);
+    let overflow = export_payload_fits(usize::MAX, 1);
+    assert(exact && !over && !overflow);
+}
+
+}
+
+verus! {
+
+pub fn check_export_turn(at: &str, class: &str) {
+    use cma_api_rest::{export_turn, ExportTurn::*};
+    let active = export_turn(Active);
+    let completed = export_turn(Completed(at));
+    let failed = export_turn(Failed(at, class));
+    let interrupted = export_turn(Interrupted(at));
+    assert(active.0@ == "active"@ && active.1.is_none() && !active.2); // checks export_turn_rule with check_export_turn in privacy_export_record_labels_preserve_public_meaning
+    assert(completed.0@ == "completed"@ && completed.1 == Some(at) && !completed.2);
+    assert(interrupted.0@ == "interrupted"@ && interrupted.1 == Some(at) && !interrupted.2);
+    assert(failed.0@ == "failed"@ && failed.1 == Some(at));
+    assert(failed.2 <==> class@ == "conversation_output_gap"@);
+    let gap = export_turn(Failed("time", "conversation_output_gap"));
+    let no_gap = export_turn(Failed("time", "runtime_failed"));
+    assert(gap.0@ == "failed"@ && gap.1 == Some("time") && gap.2);
+    assert(no_gap.0@ == "failed"@ && no_gap.1 == Some("time") && !no_gap.2);
+}
+
+pub fn check_export_role(owner: bool) {
+    use cma_api_rest::export_role;
+    let role = export_role(owner);
+    assert(role@ == "user"@ <==> owner); // checks export_role_rule with check_export_role in privacy_export_record_labels_preserve_public_meaning
+    assert(role@ == "assistant"@ <==> !owner);
+    let user = export_role(true);
+    let assistant = export_role(false);
+    assert(user@ == "user"@ && assistant@ == "assistant"@);
+}
+
+}

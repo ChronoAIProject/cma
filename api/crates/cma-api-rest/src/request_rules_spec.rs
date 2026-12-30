@@ -315,6 +315,45 @@ pub open spec fn entry_cookie_rule(https: bool, has_value: bool, result: (&str, 
     &&& (!has_value ==> result.2 == 0)
 }
 
+pub open spec fn export_turn_rule(
+    outcome: ExportTurn, result: (&str, Option<&str>, bool),
+) -> bool {
+    &&& (result.0@ == "active"@ <==> outcome is Active)
+    &&& (result.0@ == "completed"@ <==> outcome is Completed)
+    &&& (result.0@ == "failed"@ <==> outcome is Failed)
+    &&& (result.0@ == "interrupted"@ <==> outcome is Interrupted)
+    &&& (result.1 == match outcome {
+        ExportTurn::Active => None,
+        ExportTurn::Completed(at) | ExportTurn::Failed(at, _) | ExportTurn::Interrupted(at) => Some(at),
+    })
+    &&& (result.2 <==> match outcome {
+        ExportTurn::Failed(_, class) => class@ == "conversation_output_gap"@,
+        _ => false,
+    })
+}
+
+pub open spec fn export_role_rule(owner: bool, result: &str) -> bool {
+    &&& (result@ == "user"@ <==> owner)
+    &&& (result@ == "assistant"@ <==> !owner)
+}
+
+pub open spec fn export_continuation_rule<T>(
+    agent: T,
+    turn: Option<u64>,
+    after: Option<u64>,
+    through: Option<u64>,
+    limit: u16,
+    valid: bool,
+    result: Option<(T, u64, u64, u64, u16)>,
+) -> bool {
+    &&& (result.is_some() <==> valid && turn.is_some() && after.is_some() && through.is_some())
+    &&& (result.is_some() ==> result.unwrap() == (agent, turn.unwrap(), after.unwrap(), through.unwrap(), limit))
+}
+
+pub open spec fn export_payload_rule(used: usize, incoming: usize, result: bool) -> bool {
+    (result <==> used as int + incoming as int <= 1048576)
+}
+
 pub open spec fn transcript_continuation_rule(
     requested_agent: &str,
     cursor_agent: Option<&str>,

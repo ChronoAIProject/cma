@@ -150,4 +150,9 @@ use cma_api_rest::{
 };
 
 #[cfg(test)]
+use cma_api_rest::{
+    export_continuation, export_payload_fits, export_role, export_turn, ExportTurn,
+};
+
+#[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};

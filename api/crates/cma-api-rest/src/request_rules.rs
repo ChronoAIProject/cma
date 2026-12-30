@@ -646,6 +646,61 @@ pub fn entry_cookie_attributes(https: bool, has_value: bool) -> (&'static str, &
     (prefix, secure, age)
 }
 
+/// Outcome evidence for one retained transcript turn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExportTurn<'a> {
+    Active,
+    Completed(&'a str),
+    Failed(&'a str, &'a str),
+    Interrupted(&'a str),
+}
+
+/// Select the public outcome label, original finish time and known gap marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_turn_rule(outcome, result)))]
+pub fn export_turn<'a>(outcome: ExportTurn<'a>) -> (&'static str, Option<&'a str>, bool) {
+    match outcome {
+        ExportTurn::Active => ("active", None, false),
+        ExportTurn::Completed(at) => ("completed", Some(at), false),
+        ExportTurn::Failed(at, class) => ("failed", Some(at), class == "conversation_output_gap"),
+        ExportTurn::Interrupted(at) => ("interrupted", Some(at), false),
+    }
+}
+
+/// Encode transcript participants with their public record labels.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_role_rule(owner, result)))]
+pub fn export_role(owner: bool) -> &'static str {
+    if owner {
+        "user"
+    } else {
+        "assistant"
+    }
+}
+
+/// Preserve a source continuation only when it is complete and validated.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_continuation_rule(
+    agent, turn, after, through, limit, valid, result
+)))]
+pub fn export_continuation<T>(
+    agent: T,
+    turn: Option<u64>,
+    after: Option<u64>,
+    through: Option<u64>,
+    limit: u16,
+    valid: bool,
+) -> Option<(T, u64, u64, u64, u16)> {
+    match (valid, turn, after, through) {
+        (true, Some(turn), Some(after), Some(through)) => Some((agent, turn, after, through, limit)),
+        _ => None,
+    }
+}
+
+/// Include every encoded byte, including the newline, in the one-MiB delivery limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures export_payload_rule(used, incoming, result)))]
+pub fn export_payload_fits(used: usize, incoming: usize) -> bool {
+    used <= 1024 * 1024 && incoming <= 1024 * 1024 - used
+}
+
 /// Accept an initial transcript request or a complete continuation for the same Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transcript_continuation_rule(
     requested_agent, cursor_agent, bounds, limit, result

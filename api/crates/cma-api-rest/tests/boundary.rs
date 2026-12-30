@@ -2268,3 +2268,52 @@ fn personal_key_route_rules_preserve_port_decisions() {
     assert_eq!(management_audit(true, true, true, true, Some(3)), None);
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
 }
+
+#[test]
+fn privacy_export_preserves_continuation_and_byte_bound() {
+    use cma_api_rest::{export_continuation, export_payload_fits};
+
+    let agent = "agt_fixture";
+    let complete = (Some(3), Some(5), Some(9));
+    let cursor = |(turn, after, through), valid| {
+        export_continuation(agent, turn, after, through, 17, valid)
+    };
+    assert_eq!(cursor(complete, true), Some((agent, 3, 5, 9, 17)));
+    assert_eq!(cursor(complete, false), None);
+    for incomplete in [
+        (None, Some(5), Some(9)),
+        (Some(3), None, Some(9)),
+        (Some(3), Some(5), None),
+        (None, None, None),
+    ] {
+        assert_eq!(cursor(incomplete, true), None);
+    }
+
+    const LIMIT: usize = 1024 * 1024;
+    for (used, incoming, expected) in [
+        (0, LIMIT, true),
+        (LIMIT - 1, 1, true),
+        (LIMIT, 0, true),
+        (LIMIT, 1, false),
+        (LIMIT + 1, 0, false),
+        (0, LIMIT + 1, false),
+        (usize::MAX, 1, false),
+        (1, usize::MAX, false),
+    ] {
+        assert_eq!(export_payload_fits(used, incoming), expected);
+    }
+}
+
+#[test]
+fn privacy_export_record_labels_preserve_public_meaning() {
+    use cma_api_rest::{export_role, export_turn, ExportTurn::*};
+
+    let at = "2026-01-02T03:04:05Z";
+    assert_eq!(export_turn(Active), ("active", None, false));
+    assert_eq!(export_turn(Completed(at)), ("completed", Some(at), false));
+    assert_eq!(export_turn(Interrupted(at)), ("interrupted", Some(at), false));
+    assert_eq!(export_turn(Failed(at, "conversation_output_gap")), ("failed", Some(at), true));
+    assert_eq!(export_turn(Failed(at, "runtime_failed")), ("failed", Some(at), false));
+    assert_eq!(export_role(true), "user");
+    assert_eq!(export_role(false), "assistant");
+}
