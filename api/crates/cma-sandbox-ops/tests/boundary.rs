@@ -1457,10 +1457,10 @@ mod retained_agent_fixture;
 #[path = "boundary/reopen.rs"]
 mod reopen;
 
-#[path = "boundary/worker_custody.rs"]
-mod worker_custody;
 #[path = "boundary/prepared_workspace.rs"]
 mod prepared_workspace;
+#[path = "boundary/worker_custody.rs"]
+mod worker_custody;
 
 #[path = "boundary/capacity_recovery.rs"]
 mod capacity_recovery;
