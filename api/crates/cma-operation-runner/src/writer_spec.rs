@@ -35,12 +35,14 @@ pub open spec fn grant_result<E>(commit: Commit<E>, result: Grant<E>) -> bool {
         }
 }
 
-pub open spec fn page_result(limit: u16, maximum: u16, cursor_current: bool, protocol_current: bool, empty_scope: bool, result: Page) -> bool {
-    let valid = cursor_current && 1 <= limit <= maximum;
+pub open spec fn page_result(limit: u16, maximum: u16, scope: &cma_sandbox_domain::placement::WorkScope<'_>,
+    cursor_revision: Option<u64>, protocol: u32, result: Page) -> bool {
+    let valid = 1 <= limit <= maximum && (cursor_revision is None || cursor_revision == Some(scope.placement_revision));
+    let current = scope.protocol == protocol;
     (result is Invalid <==> !valid)
-        && (result is Conflict <==> valid && !protocol_current)
-        && (result is Empty <==> valid && protocol_current && empty_scope)
-        && (result is Read <==> valid && protocol_current && !empty_scope)
+        && (result is Conflict <==> valid && !current)
+        && (result is Empty <==> valid && current && scope.buckets@.len() == 0)
+        && (result is Read <==> valid && current && scope.buckets@.len() > 0)
 }
 
 pub open spec fn continuation_result(len: usize, limit: u16, result: bool) -> bool {

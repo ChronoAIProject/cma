@@ -290,11 +290,21 @@ fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
     assert_eq!(binding(true, None), Some(false));
     assert_eq!(binding(true, Some(false)), Some(false));
     assert_eq!(binding(true, Some(true)), Some(true));
-    assert_eq!(page(0, 99, true, false, true), Page::Invalid);
-    assert_eq!(page(99, 99, false, false, true), Page::Invalid);
-    assert_eq!(page(99, 99, true, false, true), Page::Conflict);
-    assert_eq!(page(99, 99, true, true, true), Page::Empty);
-    assert_eq!(page(99, 99, true, true, false), Page::Read);
+    let empty = WorkScope {
+        member_instance_id: "m",
+        placement_revision: 7,
+        protocol: 2,
+        buckets: &[],
+    };
+    let assigned = WorkScope {
+        buckets: &[1],
+        ..empty
+    };
+    assert_eq!(page(0, 99, &empty, None, 1), Page::Invalid);
+    assert_eq!(page(99, 99, &empty, Some(6), 1), Page::Invalid);
+    assert_eq!(page(99, 99, &empty, Some(7), 1), Page::Conflict);
+    assert_eq!(page(99, 99, &empty, None, 2), Page::Empty);
+    assert_eq!(page(99, 99, &assigned, Some(7), 2), Page::Read);
     assert!(!continuation(0, 0));
     assert!(!continuation(98, 99));
     assert!(continuation(99, 99));

@@ -114,19 +114,22 @@ pub enum Page {
 }
 
 /// Rule — Validate the page and placement cursor before protocol and empty-scope checks.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_result(limit, maximum, cursor_current, protocol_current, empty_scope, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_result(limit, maximum, scope, cursor_revision, protocol, result)))]
 pub fn page(
     limit: u16,
     maximum: u16,
-    cursor_current: bool,
-    protocol_current: bool,
-    empty_scope: bool,
+    scope: &cma_sandbox_domain::placement::WorkScope<'_>,
+    cursor_revision: Option<u64>,
+    protocol: u32,
 ) -> Page {
-    if limit == 0 || limit > maximum || !cursor_current {
+    if limit == 0
+        || limit > maximum
+        || matches!(cursor_revision, Some(revision) if revision != scope.placement_revision)
+    {
         Page::Invalid
-    } else if !protocol_current {
+    } else if scope.protocol != protocol {
         Page::Conflict
-    } else if empty_scope {
+    } else if scope.buckets.is_empty() {
         Page::Empty
     } else {
         Page::Read

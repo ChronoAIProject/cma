@@ -49,9 +49,9 @@ impl MongoSandboxStore {
         match page(
             limit,
             MAX_PAGE_SIZE,
-            after.is_none_or(|key| scope.accepts_cursor(key)),
-            scope.protocol == PROTOCOL_VERSION,
-            scope.buckets.is_empty(),
+            scope,
+            after.map(|key| key.placement_revision),
+            PROTOCOL_VERSION,
         ) {
             Page::Invalid => return Err(SandboxStoreError::InvalidPage),
             Page::Conflict => return Err(SandboxStoreError::Conflict),

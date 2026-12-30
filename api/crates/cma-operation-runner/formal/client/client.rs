@@ -162,22 +162,25 @@ pub fn check_grant(commit: Commit<u8>) {
     });
 }
 
-pub fn check_page(limit: u16, maximum: u16, cursor: bool, protocol: bool, empty: bool) {
-    let invalid = page(0, 200, true, false, true);
+pub fn check_page(limit: u16, maximum: u16, scope: &WorkScope<'_>, cursor: Option<u64>, protocol: u32) {
+    let empty = WorkScope { member_instance_id: "m", placement_revision: 7, protocol: 2, buckets: &[] };
+    let invalid = page(200, 200, &empty, Some(6), 1);
     assert(invalid is Invalid); // checks page_result with check_page in writer::parent_page_and_binding_checks_refuse_before_a_write_or_decode
-    let first = page(1, 200, true, true, false);
-    assert(first is Read);
-    let empty_page = page(200, 200, true, true, true);
-    assert(empty_page is Empty);
-    let conflict = page(200, 200, true, false, true);
+    let no_buckets = page(200, 200, &empty, Some(7), 2);
+    assert(no_buckets is Empty);
+    let conflict = page(200, 200, &empty, None, 1);
     assert(conflict is Conflict);
-
-    let result = page(limit, maximum, cursor, protocol, empty);
-    let ghost invalid_request = limit == 0 || limit > maximum || !cursor;
+    let first = WorkScope { member_instance_id: "m", placement_revision: 7, protocol: 2, buckets: &[0u16] };
+    let read = page(1, 200, &first, None, 2);
+    assert(read is Read);
+    let result = page(limit, maximum, scope, cursor, protocol);
+    let ghost invalid_request = limit == 0 || limit > maximum || (cursor is Some && cursor != Some(scope.placement_revision));
+    let ghost current = scope.protocol == protocol;
+    let ghost empty_scope = scope.buckets@.len() == 0;
     assert((result is Invalid) == invalid_request);
-    assert((result is Conflict) == (!invalid_request && !protocol));
-    assert((result is Empty) == (!invalid_request && protocol && empty));
-    assert((result is Read) == (!invalid_request && protocol && !empty));
+    assert((result is Conflict) == (!invalid_request && !current));
+    assert((result is Empty) == (!invalid_request && current && empty_scope));
+    assert((result is Read) == (!invalid_request && current && !empty_scope));
 }
 
 pub fn check_continuation(len: usize, limit: u16) {
