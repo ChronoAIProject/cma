@@ -6,6 +6,7 @@ pub mod command_review_bounds;
 pub mod lane_records;
 mod ledger;
 pub mod pickup;
+pub mod reconcile_head_lookup;
 mod reconcile_heads;
 pub mod reconciliation_filter;
 pub mod reconciliation_reason;

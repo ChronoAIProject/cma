@@ -9,19 +9,19 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document};
 use std::time::Duration;
 
+use super::reconcile_head_lookup::{reconcile_head_lookup, HeadLookup};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 impl CoreStore {
-    // formal: blocked — Read and decode the bounded reconcile projection through MongoDB's cursor. | MongoDB | Keep the existing filter, projection, deadline and corrupt-row handling.
+    // formal: blocked — Read and decode the bounded reconcile projection. | MongoDB cursor and BSON Document | reconcile_head_lookup decides admission before the read. | reconcile_head_lookup::reconcile_head_lookup_preserves_empty_and_cap
     pub async fn read_command_reconcile_heads(
         &self,
         ids: &[AgentId],
     ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
-        if ids.len() > MAX_COMMAND_RECONCILE_HEADS {
-            return Err(CommandLedgerError::Invalid);
-        }
-        if ids.is_empty() {
-            return Ok(Vec::new());
+        match reconcile_head_lookup(ids.len(), MAX_COMMAND_RECONCILE_HEADS) {
+            HeadLookup::Reject => return Err(CommandLedgerError::Invalid),
+            HeadLookup::Empty => return Ok(Vec::new()),
+            HeadLookup::Read => {}
         }
         let agents = self.agents();
         let mut cursor = agents

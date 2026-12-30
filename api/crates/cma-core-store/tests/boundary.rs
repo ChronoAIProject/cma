@@ -9,6 +9,9 @@ mod reconciliation_reason;
 
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
+
+#[path = "boundary/reconcile_head_lookup.rs"]
+mod reconcile_head_lookup;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
