@@ -1,7 +1,0 @@
---- a/src/removal_spec.rs
-+++ b/src/removal_spec.rs
-@@ -49,3 +49,3 @@
-     &&& (result is Some <==> has_prefix(bytes, prefix))
--    &&& (result matches Some(rest) ==> rest@ == bytes.skip(prefix.len() as int))
-+    &&& (result matches Some(rest) ==> rest@.len() >= bytes.skip(prefix.len() as int).len())
- }
