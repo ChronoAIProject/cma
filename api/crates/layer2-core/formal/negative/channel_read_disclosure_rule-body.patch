@@ -1,0 +1,10 @@
+--- a/src/sandbox/channel_usage/read_rules.rs
++++ b/src/sandbox/channel_usage/read_rules.rs
+@@ -53,6 +53,6 @@
+ ) -> (Option<B>, Option<H>) {
+     match capability {
+         ResourceCapability::ManageBridge => (Some(bindings), history),
+-        _ => (None, None),
++        _ => (None, history),
+     }
+ }

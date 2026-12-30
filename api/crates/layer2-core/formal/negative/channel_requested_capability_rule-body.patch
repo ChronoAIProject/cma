@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/read_rules.rs
++++ b/src/sandbox/channel_usage/read_rules.rs
+@@ -16,7 +16,7 @@
+ /// History requires management authority before the store is queried.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_requested_capability_rule(history, result)))]
+ pub fn channel_requested_capability<P>(history: &Option<P>) -> ResourceCapability {
+-    if history.is_some() {
++    if history.is_none() {
+         ResourceCapability::ManageBridge
+     } else {
+         ResourceCapability::ViewDetails

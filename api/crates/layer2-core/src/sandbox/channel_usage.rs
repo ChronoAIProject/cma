@@ -10,11 +10,14 @@ use crate::sandbox::AgentCreationProvenance;
 
 mod detachment;
 mod ownership_rules;
+mod read_rules;
 mod service;
 mod transition;
 pub use detachment::plan_retained_channel_detachment;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/read_exports_spec.rs");
 pub use service::{AgentChannelUsageReading, AgentChannelUsageService};
 pub use transition::{plan_channel_usage, ChannelUsageMutation};
 

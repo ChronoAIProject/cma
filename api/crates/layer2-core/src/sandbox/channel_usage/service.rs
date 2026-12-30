@@ -1,3 +1,4 @@
+use super::read_rules::{channel_read_disclosure, channel_read_plan, channel_requested_capability};
 use super::{ActiveChannelBinding, ChannelUsageEvent, ChannelUsageSummary};
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
@@ -39,11 +40,7 @@ impl AgentChannelUsageService {
         let target = ResourceTarget::Agent {
             agent_id: id.clone(),
         };
-        let capability = if history.is_some() {
-            ResourceCapability::ManageBridge
-        } else {
-            ResourceCapability::ViewDetails
-        };
+        let capability = channel_requested_capability(&history);
         let authorized = tokio::time::timeout(
             Duration::from_secs(15),
             self.access.authorize(
@@ -68,11 +65,7 @@ impl AgentChannelUsageService {
         let target = ResourceTarget::Agent {
             agent_id: id.clone(),
         };
-        let capability = if history.is_some() {
-            ResourceCapability::ManageBridge
-        } else {
-            ResourceCapability::ViewDetails
-        };
+        let capability = channel_requested_capability(&history);
         let authorized = tokio::time::timeout(
             Duration::from_secs(15),
             self.access.authorize_personal(caller, &target, capability),
@@ -91,22 +84,18 @@ impl AgentChannelUsageService {
         let ResourceTarget::Agent { agent_id } = &target else {
             return Err(ResourceAccessStoreError::Corrupt.into());
         };
-        let detailed = authorized.decision.allows(ResourceCapability::ManageBridge);
-        let capability = if detailed {
-            ResourceCapability::ManageBridge
-        } else {
-            ResourceCapability::ViewDetails
-        };
-        if history.is_some() && !detailed {
-            return Err(AccessError::Forbidden.into());
-        }
+        let plan = channel_read_plan(
+            authorized.decision.allows(ResourceCapability::ManageBridge),
+            history,
+        )?;
+        let capability = plan.capability;
         let bound = tokio::time::Instant::now() + Duration::from_secs(15);
         let deadline = authorized
             .decision
             .revalidation_deadline(capability)
             .map_or(bound, |expires| expires.min(bound));
         let result = tokio::time::timeout_at(deadline, async {
-            match history {
+            match plan.history {
                 Some(page) => self
                     .store
                     .agent_channel_usage_history(agent_id, page)
@@ -141,10 +130,13 @@ impl AgentChannelUsageService {
         )?;
         super::super::provenance_service::require_identity(&snapshot.state.creation, &current)?;
         authorized.decision.require(capability)?;
+        let summary = snapshot.state.summary();
+        let (active_bindings, history) =
+            channel_read_disclosure(capability, snapshot.state.active_bindings, history);
         Ok(AgentChannelUsageReading {
             agent_id: agent_id.clone(),
-            summary: snapshot.state.summary(),
-            active_bindings: detailed.then_some(snapshot.state.active_bindings),
+            summary,
+            active_bindings,
             history,
         })
     }

@@ -2,7 +2,7 @@ use super::*;
 use crate::resource_access::*;
 use crate::sandbox::store::{AgentChannelUsageSnapshot, Page};
 use crate::{Authorization, Caller, Capability};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 fn context(subject: &str) -> CallerContext {
@@ -54,6 +54,7 @@ impl OrganizationAuthority for Authority {
 struct Buffered {
     store: Arc<InMemorySandboxStore>,
     gate: AtomicBool,
+    history_reads: AtomicUsize,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
@@ -86,6 +87,7 @@ impl AgentChannelUsageStore for Buffered {
         id: &AgentId,
         page: &PageRequest,
     ) -> Result<(AgentChannelUsageSnapshot, Page<ChannelUsageEvent>), SandboxStoreError> {
+        self.history_reads.fetch_add(1, Ordering::SeqCst);
         let result = self.store.agent_channel_usage_history(id, page).await?;
         self.wait().await;
         Ok(result)
@@ -131,6 +133,7 @@ async fn fixture() -> Fixture {
     let buffered = Arc::new(Buffered {
         store: store.clone(),
         gate: AtomicBool::new(false),
+        history_reads: AtomicUsize::new(0),
         entered: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
@@ -170,6 +173,22 @@ async fn channel_usage_service_conceals_binding_and_actor_ids_from_shared_reader
         )
         .await
         .is_err());
+    assert_eq!(f.buffered.history_reads.load(Ordering::SeqCst), 0);
+
+    let owner_summary = f
+        .service
+        .read_personal(&context("owner").caller, &f.id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        owner_summary.active_bindings.unwrap()[0]
+            .reference
+            .binding_id,
+        "binding-one"
+    );
+    assert!(owner_summary.history.is_none());
+    assert_eq!(f.buffered.history_reads.load(Ordering::SeqCst), 0);
+
     let owner = f
         .service
         .read_personal(
@@ -184,6 +203,7 @@ async fn channel_usage_service_conceals_binding_and_actor_ids_from_shared_reader
         "binding-one"
     );
     assert_eq!(owner.history.unwrap().items.len(), 1);
+    assert_eq!(f.buffered.history_reads.load(Ordering::SeqCst), 1);
     assert_eq!(f.store.lock().channel_usage_events.len(), 1);
 }
 

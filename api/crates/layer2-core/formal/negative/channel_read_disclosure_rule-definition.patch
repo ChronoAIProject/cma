@@ -1,0 +1,11 @@
+--- a/src/sandbox/channel_usage/read_rules_spec.rs
++++ b/src/sandbox/channel_usage/read_rules_spec.rs
+@@ -22,7 +22,7 @@
+ pub open spec fn channel_read_disclosure_rule<B, H>(
+     capability: ResourceCapability, bindings: B, history: Option<H>, result: (Option<B>, Option<H>),
+ ) -> bool {
+-    result == if capability is ManageBridge { (Some(bindings), history) } else { (None, None) }
++    (capability is ManageBridge) ==> result == (Some(bindings), history)
+ }
+ 
+ }
