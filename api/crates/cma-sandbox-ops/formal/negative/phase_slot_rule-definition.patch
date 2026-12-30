@@ -2,4 +2,4 @@
 +++ b/src/reconciliation_telemetry_rules_spec.rs
 @@ -5,1 +5,1 @@
 -        0 => phase == Phase::Inventory,
-+        0 => true,
++        0 => phase == Phase::Inventory || phase == Phase::PlatformSpend,

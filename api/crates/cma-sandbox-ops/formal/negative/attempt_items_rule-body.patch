@@ -1,5 +1,5 @@
 --- a/src/reconciliation_telemetry_rules.rs
 +++ b/src/reconciliation_telemetry_rules.rs
-@@ -183,1 +183,1 @@
--        sum += samples[index].items as u128;
-+        sum += samples[index].operations as u128;
+@@ -186,1 +186,1 @@
+-    sum
++    sum.saturating_sub(1)
