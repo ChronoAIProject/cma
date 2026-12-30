@@ -3,6 +3,8 @@
 mod context;
 pub mod create_prepared;
 pub mod create_prepared_rules;
+pub mod delete_agent;
+pub mod delete_agent_rules;
 mod driver;
 pub mod image_update;
 pub mod image_update_rules;
