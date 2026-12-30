@@ -5,7 +5,9 @@ use crate::sandbox::worker::{
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
-use cma_operation_runner::receiver::{takeover_read, TakeoverRead, TakeoverTarget};
+use cma_operation_runner::receiver::{
+    receiver_operation_expiry, receiver_remaining_ms, takeover_read, TakeoverRead, TakeoverTarget,
+};
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -149,6 +151,7 @@ impl MongoOperationGrant {
         Ok(target)
     }
 
+    // formal: core — Use the observed phase and server time to check the lease before reading a refusal or granting custody. | receiver::receiver_operation_expiry
     async fn operation_deadline(
         &self,
         scope: &WorkScope<'_>,
@@ -172,16 +175,14 @@ impl MongoOperationGrant {
         if !renews_operation(&persisted, ctx) {
             return Ok(None);
         }
-        let expires_at_ms = match persisted.lease.phase {
-            OpExecPhase::Executing => persisted
-                .lease
-                .lease_until_ms
-                .min(persisted.lease.deadline_at_ms),
-            _ => persisted.lease.lease_until_ms,
-        };
-        if expires_at_ms <= now_ms {
+        let Some(expires_at_ms) = receiver_operation_expiry(
+            persisted.lease.phase,
+            persisted.lease.lease_until_ms,
+            persisted.lease.deadline_at_ms,
+            now_ms,
+        ) else {
             return Ok(None);
-        }
+        };
         let Some(row) = held else {
             // Preserve the phase store's stale-fence and malformed-record diagnostics.
             self.store
@@ -243,6 +244,7 @@ impl MongoOperationGrant {
             }))
     }
 
+    // formal: core — Apply the signed grant interval to the sampled clock and clamp to local placement. | receiver::receiver_remaining_ms
     fn active_deadline(
         &self,
         scope: &WorkScope<'_>,
@@ -251,7 +253,7 @@ impl MongoOperationGrant {
         server_now_ms: i64,
         expires_at_ms: i64,
     ) -> Option<Instant> {
-        let remaining_ms = u64::try_from(expires_at_ms.checked_sub(server_now_ms)?).ok()?;
+        let remaining_ms = receiver_remaining_ms(expires_at_ms, server_now_ms)?;
         let database_until = started.checked_add(Duration::from_millis(remaining_ms))?;
         let until = database_until.min(self.placement_deadline(scope, shard)?);
         (Instant::now() < until).then_some(until)

@@ -11,6 +11,38 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_spec.rs");
 
+/// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
+pub fn receiver_operation_expiry(
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    server_now_ms: i64,
+) -> Option<i64> {
+    let expiry = if matches!(phase, OpExecPhase::Executing) && deadline_at_ms < lease_until_ms {
+        deadline_at_ms
+    } else {
+        lease_until_ms
+    };
+    if server_now_ms < expiry {
+        Some(expiry)
+    } else {
+        None
+    }
+}
+
+/// Rule — Translate a nonnegative Mongo grant interval within the persisted signed millisecond range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_remaining_ms_result(expires_at_ms, server_now_ms, result)))]
+pub fn receiver_remaining_ms(expires_at_ms: i64, server_now_ms: i64) -> Option<u64> {
+    let Some(remaining) = expires_at_ms.checked_sub(server_now_ms) else {
+        return None;
+    };
+    if remaining < 0 {
+        return None;
+    }
+    Some(remaining as u64)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakeoverTarget {

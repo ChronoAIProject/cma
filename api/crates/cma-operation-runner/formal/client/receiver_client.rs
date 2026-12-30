@@ -2,12 +2,43 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase, drain_outcome_to_publish, drain_revocation,
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, receiver_custody_retry,
-    receiver_challenge_admission, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
+    receiver_challenge_admission, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {
+    let expired = receiver_operation_expiry(OpExecPhase::Executing, 120, 100, 100);
+    assert(expired is None); // checks receiver_operation_expiry_result with check_receiver_operation_expiry in receiver_cases::receiver_expiry_uses_the_budget_only_while_executing
+    let rollback = receiver_operation_expiry(OpExecPhase::FencingRollback, 120, 100, 100);
+    assert(rollback == Some(120i64));
+    let custody = receiver_operation_expiry(phase, lease, budget, now);
+    if let Some(expiry) = custody {
+        assert(expiry > now && expiry <= lease);
+        assert(phase is Executing ==> expiry <= budget && (expiry == budget || expiry == lease));
+        assert(phase is FencingRollback ==> expiry == lease);
+    } else {
+        assert(lease <= now || (phase is Executing && budget <= now));
+    }
+}
+
+pub fn check_receiver_remaining_ms(expiry: i64, now: i64) {
+    let remaining = receiver_remaining_ms(i64::MAX, 0);
+    assert(remaining == Some(i64::MAX as u64)); // checks receiver_remaining_ms_result with check_receiver_remaining_ms in receiver_cases::receiver_grant_interval_preserves_the_signed_bound
+    let overflow = receiver_remaining_ms(i64::MAX, -1);
+    assert(overflow is None);
+    let negative = receiver_remaining_ms(0, 1);
+    assert(negative is None);
+    let equal = receiver_remaining_ms(1, 1);
+    assert(equal == Some(0u64));
+    let actual = receiver_remaining_ms(expiry, now);
+    assert(match actual {
+        Some(ms) => 0 <= ms <= i64::MAX && now as int + ms as int == expiry as int,
+        None => expiry < now || expiry as int > now as int + i64::MAX as int,
+    });
+}
 
 pub fn check_takeover_read(operation: MajorOpKind, target: TakeoverTarget) {
     let revive = takeover_read(MajorOpKind::ReviveSandbox, TakeoverTarget::RetainedRuntime);

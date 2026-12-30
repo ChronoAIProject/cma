@@ -1,5 +1,21 @@
 verus! {
 
+pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_until_ms: i64,
+    deadline_at_ms: i64, server_now_ms: i64, result: Option<i64>) -> bool {
+    match result {
+        Some(expiry) => server_now_ms < expiry && expiry <= lease_until_ms
+            && (phase is Executing ==> expiry <= deadline_at_ms)
+            && (expiry == lease_until_ms || (phase is Executing && expiry == deadline_at_ms)),
+        None => lease_until_ms <= server_now_ms || (phase is Executing && deadline_at_ms <= server_now_ms),
+    }
+}
+
+pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms: i64, result: Option<u64>) -> bool {
+    let remaining = expires_at_ms as int - server_now_ms as int;
+    (result is Some <==> 0 <= remaining <= i64::MAX)
+        && (result is Some ==> result->Some_0 as int == remaining)
+}
+
 pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
     let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
     let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;

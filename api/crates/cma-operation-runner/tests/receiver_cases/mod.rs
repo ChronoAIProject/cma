@@ -2,11 +2,11 @@ use cma_operation_runner::receiver::{
     cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
     drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
     image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
-    receiver_challenge_admission, receiver_custody_retry, receiver_retry_batch, require_retryable,
-    retirement_grace_elapsed, retirement_timer_action, takeover_read, ChallengeAdmission,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge,
-    ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction, ReviveFrom, TakeoverRead,
-    TakeoverTarget, RETRIES_PER_PASS,
+    receiver_challenge_admission, receiver_custody_retry, receiver_operation_expiry,
+    receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
+    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
+    HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverIdentity, ReceiverRetryBatch,
+    RetirementTimerAction, ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -417,4 +417,39 @@ fn takeover_reads_follow_operation_before_retained_fallback() {
     ] {
         assert_eq!(takeover_read(operation, target), expected);
     }
+}
+
+#[test]
+fn receiver_expiry_uses_the_budget_only_while_executing() {
+    use OpExecPhase::{Executing, FencingRollback};
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 100, 99),
+        Some(100)
+    );
+    assert_eq!(receiver_operation_expiry(Executing, 120, 100, 100), None);
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 150, 119),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 100),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 120),
+        None
+    );
+}
+
+#[test]
+fn receiver_grant_interval_preserves_the_signed_bound() {
+    assert_eq!(
+        receiver_remaining_ms(i64::MAX, 0),
+        Some(9_223_372_036_854_775_807)
+    );
+    assert_eq!(receiver_remaining_ms(i64::MAX, -1), None);
+    assert_eq!(receiver_remaining_ms(i64::MIN, i64::MAX), None);
+    assert_eq!(receiver_remaining_ms(4, 5), None);
+    assert_eq!(receiver_remaining_ms(-2, -2), Some(0));
+    assert_eq!(receiver_remaining_ms(-1, -2), Some(1));
 }

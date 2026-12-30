@@ -263,7 +263,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select takeover reads, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
+text = "Select takeover reads, bound receiver grants, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
 items = [
     "receiver",
     "receiver::TakeoverTarget",
@@ -280,6 +280,8 @@ items = [
     "receiver::TakeoverRead::ImageUpdate",
     "receiver::TakeoverRead::NoReceiver",
     "receiver::takeover_read",
+    "receiver::receiver_operation_expiry",
+    "receiver::receiver_remaining_ms",
     "receiver::ReceiverChallenge",
     "receiver::ReceiverChallenge::owner_matches",
     "receiver::ReceiverChallenge::nonce_present",
