@@ -4,7 +4,9 @@ mod claim_reads;
 pub mod command_review;
 pub mod lane_records;
 mod ledger;
+pub mod pickup;
 mod reconcile_heads;
+pub mod reconciliation_filter;
 pub mod records;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;

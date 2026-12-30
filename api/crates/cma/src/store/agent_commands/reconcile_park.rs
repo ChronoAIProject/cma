@@ -18,78 +18,14 @@ use uuid::Uuid;
 use super::{ApplyError, MongoSandboxStore};
 
 pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
-const STOP_RESPONSE_FAILURE_CHECKED: &str = "stop_response_failure_checked";
-const STOP_RESPONSE_RECHECK: &str = "stop_response_recheck_reason";
+pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
+pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
+use cma_core_store::agent_commands::reconciliation_filter::{
+    active, DISPATCH, STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
+    STOP_RESPONSE_TARGET_LOSS,
+};
+
 const RETRY_MINUTES: i32 = 1;
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Reason {
-    MalformedEnvelope,
-    InvalidLane,
-    InvalidFold,
-    LaneRead,
-    MissingAgent,
-    MissingLane,
-    UnsupportedAgent,
-    UnsupportedLane,
-    AgentRead,
-    EvidenceRead,
-    EvidenceCapacity,
-    MissingEvidence,
-    InvalidEvidence,
-    StopResponseRuntimeReplaced,
-    StopResponseTurnChanged,
-    StopResponseSourceSettled,
-    ContinuationRead,
-    ContinuationFold,
-}
-
-impl Reason {
-    pub(crate) const fn code(self) -> &'static str {
-        match self {
-            Self::MalformedEnvelope => "malformed_envelope",
-            Self::InvalidLane => "invalid_lane",
-            Self::InvalidFold => "invalid_fold",
-            Self::LaneRead => "lane_read",
-            Self::MissingAgent => "missing_agent",
-            Self::MissingLane => "missing_lane",
-            Self::UnsupportedAgent => "unsupported_agent",
-            Self::UnsupportedLane => "unsupported_lane",
-            Self::AgentRead => "agent_read",
-            Self::EvidenceRead => "evidence_read",
-            Self::EvidenceCapacity => "evidence_capacity",
-            Self::MissingEvidence => "missing_evidence",
-            Self::InvalidEvidence => "invalid_evidence",
-            Self::StopResponseRuntimeReplaced => "stop_response_runtime_replaced",
-            Self::StopResponseTurnChanged => "stop_response_turn_changed",
-            Self::StopResponseSourceSettled => "stop_response_source_settled",
-            Self::ContinuationRead => "continuation_read",
-            Self::ContinuationFold => "continuation_fold",
-        }
-    }
-
-    pub(crate) const fn parked(self) -> bool {
-        matches!(
-            self,
-            Self::InvalidLane | Self::InvalidFold | Self::InvalidEvidence
-        ) || self.stop_response_target_loss()
-    }
-
-    const fn stop_response_target_loss(self) -> bool {
-        matches!(
-            self,
-            Self::StopResponseRuntimeReplaced
-                | Self::StopResponseTurnChanged
-                | Self::StopResponseSourceSettled
-        )
-    }
-}
-
-const STOP_RESPONSE_TARGET_LOSS: [Reason; 3] = [
-    Reason::StopResponseRuntimeReplaced,
-    Reason::StopResponseTurnChanged,
-    Reason::StopResponseSourceSettled,
-];
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Block {
@@ -123,23 +59,6 @@ impl Block {
 
 fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
-}
-
-pub(super) fn active() -> Document {
-    doc! {"$and":[
-        {"$eq":[format!("${FIELD}.version"),1_i32]},
-        {"$eq":[{"$ifNull":[format!("${FIELD}.command_revision"),null]},
-            {"$ifNull":["$revision",null]}]},
-        {"$or":[
-            {"$eq":[{"$type":format!("${FIELD}.operation_sequence")},"missing"]},
-            {"$eq":[format!("${FIELD}.operation_sequence"),
-                format!("${DISPATCH}.operation_sequence")]},
-        ]},
-        {"$or":[
-            {"$eq":[format!("${FIELD}.parked"),true]},
-            {"$gt":[format!("${FIELD}.retry_after"),"$$NOW"]},
-        ]},
-    ]}
 }
 
 pub(super) fn blocked(row: &Document) -> bool {
@@ -196,17 +115,6 @@ pub(super) fn stop_response_recheck(row: &Document) -> Option<Reason> {
     STOP_RESPONSE_TARGET_LOSS
         .into_iter()
         .find(|kind| Some(kind.code()) == current || Some(kind.code()) == original)
-}
-
-pub(super) fn blocks_discovery() -> Document {
-    doc! {"$and": [active(), {"$not": [{"$and": [
-        {"$eq": [format!("${FIELD}.parked"), true]},
-        {"$in": [format!("${FIELD}.reason"), STOP_RESPONSE_TARGET_LOSS.map(Reason::code)]},
-        {"$or": [
-            {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"), false]}, true]},
-            {"$ne": [{"$ifNull": [format!("${FIELD}.{STOP_RESPONSE_RECHECK}"), null]}, format!("${FIELD}.reason")]},
-        ]},
-    ]}]}]}
 }
 
 pub(super) async fn confirm_stop_response_checked(
@@ -290,8 +198,6 @@ fn exact(row: &Document) -> Result<Document, CommandLedgerError> {
         "$expr":{"$eq":["$$ROOT",{"$literal":row}]}},
     )
 }
-
-const DISPATCH: &str = "record.work.dispatch";
 
 fn dispatch(row: &Document) -> Result<&Document, CommandLedgerError> {
     row.get_document("record")
