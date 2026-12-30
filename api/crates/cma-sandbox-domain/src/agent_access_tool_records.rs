@@ -3,15 +3,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_access_records::AgentAccessError;
 use crate::provenance_records::AgentCreationProvenance;
+use crate::runtime_binding::RuntimeBinding;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AgentAccessRequester<R> {
+pub struct AgentAccessRequester {
     pub agent_id: AgentId,
     pub owner: SubjectId,
     pub sandbox_id: SandboxId,
     pub conversation: String,
-    pub runtime: R,
+    pub runtime: RuntimeBinding,
     pub creation: AgentCreationProvenance,
 }
 

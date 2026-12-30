@@ -2,9 +2,7 @@
 use super::agent_access::{AgentAccessError, AgentAccessRequest};
 use super::agent_access_catalog::{CatalogLookup, CatalogSearch};
 
-pub use cma_sandbox_domain::agent_access_tool_records::AgentAccessProposal;
-pub type AgentAccessRequester =
-    cma_sandbox_domain::agent_access_tool_records::AgentAccessRequester<super::RuntimeBinding>;
+pub use cma_sandbox_domain::agent_access_tool_records::{AgentAccessProposal, AgentAccessRequester};
 
 #[async_trait::async_trait]
 pub trait AgentAccessToolAuthenticator: Send + Sync {
