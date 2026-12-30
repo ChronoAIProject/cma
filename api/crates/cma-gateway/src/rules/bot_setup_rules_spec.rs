@@ -1,3 +1,4 @@
+use super::audit::field_text;
 use vstd::prelude::proof;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -15,9 +16,9 @@ pub open spec fn setup_read_budget_rule(received: usize, chunk: usize, result: b
 
 pub open spec fn setup_notification_rule(actor: Option<&str>, kind: Option<&str>, event: Option<&str>, result: bool) -> bool {
     let names = (
-        actor.map(|value: &str| value@),
-        kind.map(|value: &str| value@),
-        event.map(|value: &str| value@),
+        field_text(actor),
+        field_text(kind),
+        field_text(event),
     );
     result == (names == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@)))
 }
@@ -26,19 +27,19 @@ pub open spec fn setup_input_rule(
     kind: Option<&str>, text: Option<&str>, name: Option<&str>, arguments: Option<&str>,
     block: Option<&str>, action: Option<&str>, result: SetupInputPlan,
 ) -> bool {
-    let tag = kind.map(|name: &str| name@);
+    let tag = field_text(kind);
     let absent_fields = tag == Some("command"@) && name is None
         || tag == Some("interaction"@) && (block is None || action is None);
     match result {
         SetupInputPlan::Message(value) => tag == Some("message"@)
-            && value@ == text.map(|s: &str| s@).unwrap_or(""@),
+            && value@ == field_text(text).unwrap_or(""@),
         SetupInputPlan::Command(command, args) => tag == Some("command"@)
-            && name.map(|s: &str| s@) == Some(command@)
-            && args@ == arguments.map(|s: &str| s@).unwrap_or(""@),
+            && field_text(name) == Some(command@)
+            && args@ == field_text(arguments).unwrap_or(""@),
         SetupInputPlan::Notification => tag == Some("event"@),
         SetupInputPlan::Interaction(block_id, action_id) => tag == Some("interaction"@)
-            && block.map(|s: &str| s@) == Some(block_id@)
-            && action.map(|s: &str| s@) == Some(action_id@),
+            && field_text(block) == Some(block_id@)
+            && field_text(action) == Some(action_id@),
         SetupInputPlan::Forbidden => absent_fields,
         SetupInputPlan::Invalid => !set![Some("message"@), Some("command"@), Some("event"@), Some("interaction"@)].contains(tag),
     }
@@ -53,12 +54,12 @@ pub open spec fn setup_context_rule(binding: &str, observed: &str, verified: boo
 }
 
 pub open spec fn setup_actor_rule(kind: Option<&str>, notification: bool, actor: Option<&str>, conversation: Option<&str>, result: SetupActor) -> bool {
-    let supported = kind.map(|kind: &str| kind@) == Some("human"@) || notification;
+    let supported = field_text(kind) == Some("human"@) || notification;
     let present = match actor {
         Some(id) if id@ != ""@ => Some(id@),
         _ => None,
     };
-    let private = conversation.map(|kind: &str| kind@) == Some("private"@);
+    let private = field_text(conversation) == Some("private"@);
     match result {
         SetupActor::Admitted(id) => supported && present == Some(id@) && private,
         SetupActor::ActorKind => !supported,
