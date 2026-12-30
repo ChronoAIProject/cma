@@ -91,10 +91,11 @@ pub struct IncarnationUpdate {
     incarnation_update_rule(current_present, same, incoming, result)
 ))]
 pub fn incarnation_update(
-    current: Incarnation<'_>,
+    current_present: bool,
+    same: bool,
     incoming: Incarnation<'_>,
 ) -> IncarnationUpdate {
-    if current.id.is_some() && !incarnation_matches(current, incoming) {
+    if current_present && !same {
         let hold = match incoming.generation {
             Generation::Runtime(_) => "mixed_runtime_incarnations",
             Generation::Home(_) => "mixed_home_incarnations",

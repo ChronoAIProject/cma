@@ -67,10 +67,11 @@ fn check_projection_decision() {
 fn check_projection_outbox() {
     let scope = EventScope { stream: "stream", owner: "owner", sandbox: "sandbox", source: "capture" };
     let valid = outbox_fields(scope, -1, 1, 524_288, Some("event"));
-    assert(valid matches Ok(fields) && fields.format == 1 && fields.sequence == 2 && fields.part == -1
+    assert(valid matches Ok(fields) && fields.format == 1); // checks projection_outbox_rule as export_projection_outbox with check_projection_outbox in usage_compatibility::allocated_projection::allocated_append_preserves_canonical_outbox_bytes
+    assert(valid matches Ok(fields) && fields.sequence == 2 && fields.part == -1
         && fields.event_id@ == "event"@ && fields.charge_disposition@ == "nonbillable_shadow"@
         && fields.scope.stream@ == "stream"@ && fields.scope.owner@ == "owner"@
-        && fields.scope.sandbox@ == "sandbox"@ && fields.scope.source@ == "capture"@); // checks projection_outbox_rule as export_projection_outbox with check_projection_outbox in usage_compatibility::allocated_projection::allocated_append_preserves_canonical_outbox_bytes
+        && fields.scope.sandbox@ == "sandbox"@ && fields.scope.source@ == "capture"@);
     let large = outbox_fields(scope, -1, 1, 524_289, Some("event"));
     let overflow = outbox_fields(scope, -1, i64::MAX as u64, 20, Some("event"));
     let malformed = outbox_fields(scope, -1, 1, 20, None);
