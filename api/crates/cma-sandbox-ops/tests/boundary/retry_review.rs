@@ -183,17 +183,17 @@ fn schedule_outcome_rule() {
 fn store_outcome_rule() {
     use cma_sandbox_ops::reconciliation_diagnostics::store_outcome;
     use layer3_adapter::binding_diagnostics::Outcome;
-    assert_eq!(store_outcome(&Ok(())), Outcome::Complete);
-    assert_eq!(
+    assert!(matches!(store_outcome(&Ok(())), Outcome::Complete));
+    assert!(matches!(
         store_outcome(&Err::<(), _>(SandboxStoreError::Conflict)),
         Outcome::Conflict
-    );
-    assert_eq!(
+    ));
+    assert!(matches!(
         store_outcome(&Err::<(), _>(SandboxStoreError::Unavailable(
             "fixture".into()
         ))),
         Outcome::Unavailable
-    );
+    ));
 }
 
 #[test]
