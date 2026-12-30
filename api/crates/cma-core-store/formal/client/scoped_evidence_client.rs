@@ -11,7 +11,8 @@ pub fn only_the_two_named_victim_fields_are_allowed() {
     let fields = victim_fields(Some(2));
     let extra = victim_fields(Some(3));
     let missing = victim_fields(None);
-    let ghost exact = (fields matches Some(keys) && keys.agents@ == "agents"@
+    let ghost selected = fields;
+    let ghost exact = (selected matches Some(keys) && keys.agents@ == "agents"@
         && keys.worktrees@ == "worktrees"@) && extra.is_none() && missing.is_none();
     assert(exact); // checks workspace_victim_fields with scoped_evidence_client::only_the_two_named_victim_fields_are_allowed in workspace_scoped_evidence::victim_document_requires_exact_decodable_arrays
 }

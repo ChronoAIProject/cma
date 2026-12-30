@@ -7,7 +7,8 @@ pub fn replacement_preserves_key_size_and_the_credited_total(id: &str) {
     let replacement = insertion(64, 100, Some(10), id, 12);
     let overflow = insertion(64, 100, None, id, 12);
     let corrupt = insertion(12, 5, Some(6), id, 1);
-    let ghost exact = (replacement matches Some(plan) && plan.row_key@ == id@
+    let ghost saved = replacement;
+    let ghost exact = (saved matches Some(plan) && plan.row_key@ == id@
         && plan.row_bytes == 12 && plan.batch_bytes == 102)
         && overflow.is_none() && corrupt.is_none();
     assert(exact); // checks staged_insertion_plan with staged_evidence_plan_client::replacement_preserves_key_size_and_the_credited_total in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
