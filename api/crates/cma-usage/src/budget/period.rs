@@ -699,7 +699,7 @@ pub fn remove_closures(closures: &mut Vec<Closure>, reason: ClosureReason) {
     closures.truncate(write);
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == closures@))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures copy_closure_order_rule(closures@, result@)))]
 fn copy_closures(closures: &[Closure]) -> Vec<Closure> {
     let mut copied = Vec::with_capacity(closures.len());
     let mut index = 0;
@@ -710,6 +710,10 @@ fn copy_closures(closures: &[Closure]) -> Vec<Closure> {
     while index < closures.len() {
         copied.push(closures[index].clone());
         index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(copied@ =~= closures@);
     }
     copied
 }

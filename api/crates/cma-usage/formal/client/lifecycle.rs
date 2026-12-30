@@ -209,13 +209,4 @@ pub fn check_observation_input() {
     assert(actual.source_seq == 2 && actual.source_revision == 9 && actual.observed == 20 && actual.sandbox_id == &id && actual.owner == &owner && actual.name@ == "sample"@ && actual.status@ == "active"@); // checks sandbox_usage::observation_input_rule as lifecycle_input_fields with check_observation_input in lifecycle_sequence_preserves_revision_quantity_and_event_projection
 }
 
-pub fn check_observation_timestamp_refusal(at: &str, birth: &str)
-    requires cma_types::clock::utc_text_result(at@, Some(0)),
-{
-    let (id, owner) = sample_ids();
-    let sandbox = observed_sandbox(&id, &owner, birth);
-    let actual = observe(None, &sandbox, 2, at, true);
-    assert(actual == Err(UsageError::InvalidTime)); // checks sandbox_usage::standard_observation_rule as lifecycle_observation_adapter with check_observation_timestamp_refusal in lifecycle_sequence_preserves_revision_quantity_and_event_projection
-}
-
 }

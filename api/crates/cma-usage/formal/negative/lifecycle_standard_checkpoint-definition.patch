@@ -1,0 +1,7 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -264,3 +264,3 @@
+ ) -> bool {
+-    observation_adapter_rule(previous, sandbox, seq, at, checkpoint, false, result)
++    observation_adapter_rule(previous, sandbox, seq, at, checkpoint, false, result) || result == Ok(None)
+ }
