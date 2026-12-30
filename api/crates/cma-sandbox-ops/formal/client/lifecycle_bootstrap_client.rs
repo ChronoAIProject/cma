@@ -1,3 +1,4 @@
+use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
 use cma_sandbox_ops::lifecycle_bootstrap::*;
 use vstd::prelude::*;
 
@@ -38,20 +39,23 @@ pub fn check_lifecycle_bootstrap_workspace_rule() {
     assert(duplicate is Conflict); // checks lifecycle_bootstrap_workspace_rule with lifecycle_bootstrap_client::check_lifecycle_bootstrap_workspace_rule in lifecycle_bootstrap::lifecycle_bootstrap_workspace_rule
 }
 
-pub fn check_bootstrap_admission_rule(status: BootstrapParentStatus, lease: BootstrapParentLease) {
+pub fn check_bootstrap_admission_rule(status: SandboxStatus, lease: Option<(MajorOpKind, OpExecPhase)>) {
     let plan = bootstrap_admission(status, lease);
-    assert(plan is ParentFailed <==> status is Terminal);
-    let ready = bootstrap_admission(BootstrapParentStatus::Active, BootstrapParentLease::Other);
+    assert(plan is ReserveUnderColdCreate ==> status is Provisioning && lease.is_some() && lease.unwrap().0 is ProvisionSandbox);
+    let ready = bootstrap_admission(SandboxStatus::Active, None);
     assert(ready is ReadExisting);
-    let cold = bootstrap_admission(BootstrapParentStatus::Provisioning, BootstrapParentLease::Provision);
-    assert(cold is ReserveUnderColdCreate); // checks bootstrap_admission_rule with lifecycle_bootstrap_client::check_bootstrap_admission_rule in lifecycle_bootstrap::bootstrap_parent_routes
+    let cold = bootstrap_admission(SandboxStatus::Provisioning, Some((MajorOpKind::ProvisionSandbox, OpExecPhase::Executing)));
+    assert(cold is ReserveUnderColdCreate);
+    let retired = bootstrap_admission(SandboxStatus::Retiring, Some((MajorOpKind::ProvisionSandbox, OpExecPhase::Executing)));
+    assert(retired is ParentFailed); // checks bootstrap_admission_rule with lifecycle_bootstrap_client::check_bootstrap_admission_rule in lifecycle_bootstrap::bootstrap_parent_routes
 }
-pub fn check_bootstrap_recovery_rule(status: BootstrapParentStatus, lease: BootstrapParentLease) {
+
+pub fn check_bootstrap_recovery_rule(status: SandboxStatus, lease: Option<(MajorOpKind, OpExecPhase)>) {
     let plan = bootstrap_recovery(status, lease);
     assert(plan is ReadExisting <==> status is Active);
-    let pending = bootstrap_recovery(BootstrapParentStatus::Provisioning, BootstrapParentLease::Provision);
-    assert(pending is NotReady);
-    let fenced = bootstrap_recovery(BootstrapParentStatus::Provisioning, BootstrapParentLease::FencingRollback);
-    assert(fenced is AwaitRollback); // checks bootstrap_recovery_rule with lifecycle_bootstrap_client::check_bootstrap_recovery_rule in lifecycle_bootstrap::bootstrap_parent_routes
+    let fenced = bootstrap_recovery(SandboxStatus::Provisioning, Some((MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback)));
+    assert(fenced is AwaitRollback);
+    let foreign = bootstrap_recovery(SandboxStatus::Provisioning, Some((MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback)));
+    assert(foreign is NotReady); // checks bootstrap_recovery_rule with lifecycle_bootstrap_client::check_bootstrap_recovery_rule in lifecycle_bootstrap::bootstrap_parent_routes
 }
 }

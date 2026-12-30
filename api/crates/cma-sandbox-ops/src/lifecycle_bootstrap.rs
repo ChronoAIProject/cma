@@ -1,5 +1,7 @@
 //! The original private profiles and reserved Workspace identify lifecycle bootstrap.
 
+use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -96,23 +98,6 @@ pub fn lifecycle_bootstrap_workspace(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum BootstrapParentStatus {
-    Active,
-    Provisioning,
-    Terminal,
-    Other,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum BootstrapParentLease {
-    Provision,
-    FencingRollback,
-    Other,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootstrapAdmission {
     ParentFailed,
@@ -123,12 +108,14 @@ pub enum BootstrapAdmission {
 // Rule — A failed parent refuses bootstrap. A current cold Create reserves through its existing lock before reading a reusable Workspace.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bootstrap_admission_rule(status, lease, result)))]
 pub fn bootstrap_admission(
-    status: BootstrapParentStatus,
-    lease: BootstrapParentLease,
+    status: SandboxStatus,
+    lease: Option<(MajorOpKind, OpExecPhase)>,
 ) -> BootstrapAdmission {
     match (status, lease) {
-        (BootstrapParentStatus::Terminal, _) => BootstrapAdmission::ParentFailed,
-        (BootstrapParentStatus::Provisioning, BootstrapParentLease::Provision | BootstrapParentLease::FencingRollback) => {
+        (SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired, _) => {
+            BootstrapAdmission::ParentFailed
+        }
+        (SandboxStatus::Provisioning, Some((MajorOpKind::ProvisionSandbox, _))) => {
             BootstrapAdmission::ReserveUnderColdCreate
         }
         _ => BootstrapAdmission::ReadExisting,
@@ -146,14 +133,15 @@ pub enum BootstrapRecovery {
 // Rule — After a cold reservation loses its parent, only Active makes existing Workspace evidence usable. A fenced rollback remains unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bootstrap_recovery_rule(status, lease, result)))]
 pub fn bootstrap_recovery(
-    status: BootstrapParentStatus,
-    lease: BootstrapParentLease,
+    status: SandboxStatus,
+    lease: Option<(MajorOpKind, OpExecPhase)>,
 ) -> BootstrapRecovery {
     match (status, lease) {
-        (BootstrapParentStatus::Provisioning, BootstrapParentLease::FencingRollback) => {
-            BootstrapRecovery::AwaitRollback
-        }
-        (BootstrapParentStatus::Active, _) => BootstrapRecovery::ReadExisting,
+        (
+            SandboxStatus::Provisioning,
+            Some((MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback)),
+        ) => BootstrapRecovery::AwaitRollback,
+        (SandboxStatus::Active, _) => BootstrapRecovery::ReadExisting,
         _ => BootstrapRecovery::NotReady,
     }
 }

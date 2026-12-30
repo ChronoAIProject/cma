@@ -1,5 +1,5 @@
 --- a/src/lifecycle_bootstrap_spec.rs
 +++ b/src/lifecycle_bootstrap_spec.rs
-@@ -65,1 +65,1 @@
--        BootstrapRecovery::NotReady => !fenced && !(status is Active),
-+        BootstrapRecovery::NotReady => !(status is Active),
+@@ -64,1 +64,1 @@
+-        BootstrapRecovery::AwaitRollback => fenced,
++        BootstrapRecovery::AwaitRollback => fenced || (status is Provisioning && lease.is_some() && lease.unwrap().1 is FencingRollback),

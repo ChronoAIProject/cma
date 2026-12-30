@@ -1,14 +1,14 @@
 //! Reserve the exact lifecycle hierarchy before runtime preparation completes.
 use crate::lifecycle_bootstrap::{
     bootstrap_admission, bootstrap_recovery, lifecycle_bootstrap_profile,
-    lifecycle_bootstrap_workspace, BootstrapAdmission, BootstrapParentLease, BootstrapParentStatus,
-    BootstrapRecovery, BootstrapWorkspace, BootstrapWorkspaceSelection,
+    lifecycle_bootstrap_workspace, BootstrapAdmission, BootstrapRecovery, BootstrapWorkspace,
+    BootstrapWorkspaceSelection,
 };
 use crate::lifecycle_validation_rules::recorded_lifecycle_agent;
 use layer2_core::profiles::{SandboxProfileRef, WorkspaceProfileRef};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, Sandbox, SandboxOrigin, SandboxService, SandboxServiceError, SandboxStatus,
+    Agent, AgentOrigin, Sandbox, SandboxOrigin, SandboxService, SandboxServiceError,
     WorkspaceOrigin, WorkspaceService, WorkspaceServiceError,
 };
 use layer2_core::{Caller, SandboxId, WorkspaceId};
@@ -69,8 +69,7 @@ pub async fn reserve_bootstrap_workspace(
             "the recorded Sandbox does not match its lifecycle configuration".into(),
         ));
     }
-    let (status, lease) = observed_parent(&sandbox);
-    let cold_create = match bootstrap_admission(status, lease) {
+    let cold_create = match bootstrap_admission(sandbox.status, observed_lease(&sandbox)) {
         BootstrapAdmission::ParentFailed => {
             return Err(BootstrapError::Conflict(
                 "Sandbox provisioning failed".into(),
@@ -109,8 +108,7 @@ pub async fn reserve_bootstrap_workspace(
                     .map_err(BootstrapError::Sandbox)?;
                 // A fenced Create no longer admits children, but the provider
                 // has not proved rollback. Leave terminal publication to it.
-                let (status, lease) = observed_parent(&current);
-                match bootstrap_recovery(status, lease) {
+                match bootstrap_recovery(current.status, observed_lease(&current)) {
                     BootstrapRecovery::AwaitRollback => return Err(BootstrapError::Unavailable),
                     BootstrapRecovery::ReadExisting => {}
                     BootstrapRecovery::NotReady => {
@@ -132,27 +130,11 @@ pub async fn reserve_bootstrap_workspace(
     }
 }
 
-// formal: blocked — The Sandbox aggregate and borrowed lease project the original status and operation tags for bootstrap_admission and bootstrap_recovery. | lifecycle_bootstrap::bootstrap_parent_routes
-fn observed_parent(sandbox: &Sandbox) -> (BootstrapParentStatus, BootstrapParentLease) {
-    let status = match sandbox.status {
-        SandboxStatus::Active => BootstrapParentStatus::Active,
-        SandboxStatus::Provisioning => BootstrapParentStatus::Provisioning,
-        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired => {
-            BootstrapParentStatus::Terminal
-        }
-        _ => BootstrapParentStatus::Other,
-    };
-    let lease = match sandbox.operation_lease() {
-        Some(lease) if lease.op_kind == MajorOpKind::ProvisionSandbox => {
-            if lease.phase == OpExecPhase::FencingRollback {
-                BootstrapParentLease::FencingRollback
-            } else {
-                BootstrapParentLease::Provision
-            }
-        }
-        _ => BootstrapParentLease::Other,
-    };
-    (status, lease)
+// formal: blocked — Borrow the legacy Sandbox aggregate's operation lease; its original kind and phase are inputs to bootstrap_admission and bootstrap_recovery. | lifecycle_bootstrap::bootstrap_parent_routes
+fn observed_lease(sandbox: &Sandbox) -> Option<(MajorOpKind, OpExecPhase)> {
+    sandbox
+        .operation_lease()
+        .map(|lease| (lease.op_kind, lease.phase))
 }
 
 // formal: blocked — The Workspace service supplies the first page. lifecycle_bootstrap_workspace selects its exact original slot. | lifecycle_bootstrap::lifecycle_bootstrap_workspace_rule

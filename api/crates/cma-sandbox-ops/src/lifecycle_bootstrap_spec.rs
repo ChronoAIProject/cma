@@ -45,20 +45,21 @@ pub open spec fn lifecycle_bootstrap_workspace_rule(
 }
 
 pub open spec fn bootstrap_admission_rule(
-    status: BootstrapParentStatus, lease: BootstrapParentLease, result: BootstrapAdmission,
+    status: SandboxStatus, lease: Option<(MajorOpKind, OpExecPhase)>, result: BootstrapAdmission,
 ) -> bool {
-    let cold = status is Provisioning && !(lease is Other);
+    let terminal = status is Failed || status is Retiring || status is Retired;
+    let cold = status is Provisioning && lease.is_some() && lease.unwrap().0 is ProvisionSandbox;
     match result {
-        BootstrapAdmission::ParentFailed => status is Terminal,
+        BootstrapAdmission::ParentFailed => terminal,
         BootstrapAdmission::ReserveUnderColdCreate => cold,
-        BootstrapAdmission::ReadExisting => !(status is Terminal) && !cold,
+        BootstrapAdmission::ReadExisting => !terminal && !cold,
     }
 }
 
 pub open spec fn bootstrap_recovery_rule(
-    status: BootstrapParentStatus, lease: BootstrapParentLease, result: BootstrapRecovery,
+    status: SandboxStatus, lease: Option<(MajorOpKind, OpExecPhase)>, result: BootstrapRecovery,
 ) -> bool {
-    let fenced = status is Provisioning && lease is FencingRollback;
+    let fenced = status is Provisioning && matches!(lease, Some((MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback)));
     match result {
         BootstrapRecovery::AwaitRollback => fenced,
         BootstrapRecovery::ReadExisting => status is Active,

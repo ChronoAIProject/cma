@@ -1,5 +1,5 @@
 --- a/src/lifecycle_bootstrap.rs
 +++ b/src/lifecycle_bootstrap.rs
-@@ -154,1 +154,1 @@
--            BootstrapRecovery::AwaitRollback
-+            BootstrapRecovery::NotReady
+@@ -142,1 +142,1 @@
+-            Some((MajorOpKind::ProvisionSandbox, OpExecPhase::FencingRollback)),
++            Some((_, OpExecPhase::FencingRollback)),

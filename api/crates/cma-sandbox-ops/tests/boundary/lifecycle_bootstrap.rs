@@ -49,44 +49,54 @@ fn lifecycle_bootstrap_workspace_rule() {
 
 #[test]
 fn bootstrap_parent_routes() {
-    use BootstrapParentLease::{FencingRollback, Other, Provision};
-    use BootstrapParentStatus::{Active, Provisioning, Terminal};
+    use cma_sandbox_domain::{
+        lease::MajorOpKind::{ProvisionSandbox, ReviveSandbox},
+        status::SandboxStatus::{Active, Provisioning, Retiring},
+        OpExecPhase::{Executing, FencingRollback},
+    };
 
+    let cold = Some((ProvisionSandbox, Executing));
+    let fenced = Some((ProvisionSandbox, FencingRollback));
+    let foreign = Some((ReviveSandbox, FencingRollback));
     assert_eq!(
-        bootstrap_admission(Provisioning, Provision),
+        bootstrap_admission(Provisioning, cold),
         BootstrapAdmission::ReserveUnderColdCreate
     );
     assert_eq!(
-        bootstrap_admission(Provisioning, FencingRollback),
+        bootstrap_admission(Provisioning, fenced),
         BootstrapAdmission::ReserveUnderColdCreate
     );
     assert_eq!(
-        bootstrap_admission(Provisioning, Other),
+        bootstrap_admission(Provisioning, None),
         BootstrapAdmission::ReadExisting
     );
     assert_eq!(
-        bootstrap_admission(Terminal, FencingRollback),
+        bootstrap_admission(Retiring, cold),
         BootstrapAdmission::ParentFailed
     );
     assert_eq!(
-        bootstrap_admission(Active, Provision),
+        bootstrap_admission(Active, cold),
         BootstrapAdmission::ReadExisting
     );
 
     assert_eq!(
-        bootstrap_recovery(Provisioning, FencingRollback),
+        bootstrap_recovery(Provisioning, fenced),
         BootstrapRecovery::AwaitRollback
     );
     assert_eq!(
-        bootstrap_recovery(Provisioning, Provision),
+        bootstrap_recovery(Provisioning, foreign),
         BootstrapRecovery::NotReady
     );
     assert_eq!(
-        bootstrap_recovery(Active, Other),
+        bootstrap_recovery(Provisioning, cold),
+        BootstrapRecovery::NotReady
+    );
+    assert_eq!(
+        bootstrap_recovery(Active, None),
         BootstrapRecovery::ReadExisting
     );
     assert_eq!(
-        bootstrap_recovery(Terminal, FencingRollback),
+        bootstrap_recovery(Retiring, fenced),
         BootstrapRecovery::NotReady
     );
 }
