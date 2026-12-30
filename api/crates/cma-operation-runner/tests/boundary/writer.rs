@@ -260,7 +260,8 @@ fn write_results_preserve_errors_and_both_expiries() {
 #[test]
 fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
     let parent = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -269,6 +270,10 @@ fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
         status: SandboxStatus::Provisioning,
     };
     assert!(parent_allows_claim(parent));
+    assert!(!parent_allows_claim(ParentSnapshot {
+        workspace_owner: "different-owner",
+        ..parent
+    }));
     assert!(!parent_allows_claim(ParentSnapshot {
         bootstrap_ready: false,
         ..parent
@@ -458,7 +463,8 @@ fn scoped_transaction_requires_each_write_and_a_confirmed_commit() {
     let permit =
         || scope_permit(&scope, 7, placement(), schedule(), "2030-01-01T00:00:00Z").unwrap();
     let parent_snapshot = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -525,7 +531,8 @@ fn scoped_transaction_requires_each_write_and_a_confirmed_commit() {
 #[test]
 fn memory_claim_refuses_before_advancing_a_revision() {
     let parent = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -548,7 +555,7 @@ fn memory_claim_refuses_before_advancing_a_revision() {
         memory_claim_kind(
             true,
             ParentSnapshot {
-                owner_matches: false,
+                workspace_owner: "different-owner",
                 ..parent
             },
             schedule(),

@@ -253,7 +253,8 @@ impl MongoSandboxStore {
         let Some(parent_permit) = parent_permit(
             scope_permit,
             ParentSnapshot {
-                owner_matches: parent.owner == workspace.owner,
+                parent_owner: parent.owner.as_str(),
+                workspace_owner: workspace.owner.as_str(),
                 create_owns_workspace: Self::create_owns_workspace(&document, workspace),
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),

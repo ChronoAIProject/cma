@@ -13,8 +13,9 @@ include!("writer_spec.rs");
 /// Parent facts shared by both stores. The database also checks cold creation custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParentSnapshot {
-    pub owner_matches: bool,
+pub struct ParentSnapshot<'a> {
+    pub parent_owner: &'a str,
+    pub workspace_owner: &'a str,
     pub create_owns_workspace: bool,
     pub archive_pending: bool,
     pub capturing: bool,
@@ -25,8 +26,8 @@ pub struct ParentSnapshot {
 
 /// Rule — A claim needs matching ownership, no conflicting parent work and a ready deferred bootstrap.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_result(parent, result)))]
-pub fn parent_allows_claim(parent: ParentSnapshot) -> bool {
-    parent.owner_matches
+pub fn parent_allows_claim(parent: ParentSnapshot<'_>) -> bool {
+    parent.parent_owner == parent.workspace_owner
         && !parent.create_owns_workspace
         && !parent.archive_pending
         && !parent.capturing
@@ -43,7 +44,7 @@ pub fn parent_allows_claim(parent: ParentSnapshot) -> bool {
 )))]
 pub fn memory_claim_kind(
     expected_matches: bool,
-    parent: ParentSnapshot,
+    parent: ParentSnapshot<'_>,
     schedule: WorkSchedule<'_>,
     now: &str,
 ) -> Option<MajorOpKind> {

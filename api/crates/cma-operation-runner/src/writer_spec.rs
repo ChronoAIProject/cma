@@ -1,13 +1,13 @@
 verus! {
 
-pub open spec fn parent_result(p: ParentSnapshot, result: bool) -> bool {
+pub open spec fn parent_result(p: ParentSnapshot<'_>, result: bool) -> bool {
     let blocked = p.create_owns_workspace || p.archive_pending || p.capturing
         || p.status is Rotating || p.status is Reviving || (p.deferred && !p.bootstrap_ready);
-    result == (p.owner_matches && !blocked)
+    result == (p.parent_owner@ == p.workspace_owner@ && !blocked)
 }
 
 pub open spec fn memory_claim_kind_result(
-    expected_matches: bool, parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str,
+    expected_matches: bool, parent: ParentSnapshot<'_>, schedule: WorkSchedule<'_>, now: &str,
     result: Option<MajorOpKind>,
 ) -> bool {
     let eligible = expected_matches && parent_result(parent, true) && due_result(schedule, now, true);

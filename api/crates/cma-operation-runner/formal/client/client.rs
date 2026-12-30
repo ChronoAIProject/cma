@@ -106,21 +106,22 @@ pub fn check_workspace_claim(observation: WorkspaceClaim<'_>) {
 }
 
 
-pub fn check_parent(parent: ParentSnapshot) {
+pub fn check_parent(parent: ParentSnapshot<'_>) {
+    proof { reveal_strlit("owner"); reveal_strlit("different-owner"); }
     let denied = parent_allows_claim(ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
-        capturing: false, deferred: true, bootstrap_ready: true, status: SandboxStatus::Rotating,
+        parent_owner: "owner", workspace_owner: "different-owner", create_owns_workspace: false, archive_pending: false,
+        capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     });
     assert(!denied); // checks parent_result with check_parent in writer::parent_page_and_binding_checks_refuse_before_a_write_or_decode
     let allowed = parent_allows_claim(ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
+        parent_owner: "owner", workspace_owner: "owner", create_owns_workspace: false, archive_pending: false,
         capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     });
     assert(allowed);
 
     let ghost observed = parent;
     let result = parent_allows_claim(parent);
-    assert(result == (observed.owner_matches && !observed.create_owns_workspace && !observed.archive_pending
+    assert(result == (observed.parent_owner@ == observed.workspace_owner@ && !observed.create_owns_workspace && !observed.archive_pending
         && !observed.capturing && !(observed.status is Rotating) && !(observed.status is Reviving)
         && (!observed.deferred || observed.bootstrap_ready)));
 }
@@ -516,10 +517,10 @@ pub fn check_scope_permit(scope: &WorkScope<'_>, protocol: u32, placement: Claim
         && coordinates.shard == coordinates.canonical_shard && scope.buckets@.contains(coordinates.shard)));
 }
 
-pub fn check_parent_permit(scope: ScopePermit, parent: ParentSnapshot, revision: u64) {
+pub fn check_parent_permit(scope: ScopePermit, parent: ParentSnapshot<'_>, revision: u64) {
     let ghost observed = parent;
     let result = parent_permit(scope, parent, revision);
-    assert((result is Some) == (observed.owner_matches && !observed.create_owns_workspace && !observed.archive_pending // checks parent_permit_result with check_parent_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
+    assert((result is Some) == (observed.parent_owner@ == observed.workspace_owner@ && !observed.create_owns_workspace && !observed.archive_pending // checks parent_permit_result with check_parent_permit in writer::scoped_transaction_requires_each_write_and_a_confirmed_commit
         && !observed.capturing && !(observed.status is Rotating) && !(observed.status is Reviving)
         && (!observed.deferred || observed.bootstrap_ready)));
     if let Some(permit) = result {
@@ -580,11 +581,11 @@ pub fn check_orphan(evidence: u8, aborted: Result<(), u8>, active: bool) {
     assert(refused is None);
 }
 
-pub fn check_memory_kind(matches_expected: bool, parent: ParentSnapshot, schedule: WorkSchedule<'_>, now: &str) {
+pub fn check_memory_kind(matches_expected: bool, parent: ParentSnapshot<'_>, schedule: WorkSchedule<'_>, now: &str) {
     let ghost owner = parent;
     let ghost work = schedule;
     let result = memory_claim_kind(matches_expected, parent, schedule, now);
-    let ghost parent_allows = owner.owner_matches && !owner.create_owns_workspace && !owner.archive_pending
+    let ghost parent_allows = owner.parent_owner@ == owner.workspace_owner@ && !owner.create_owns_workspace && !owner.archive_pending
         && !owner.capturing && !(owner.status is Rotating) && !(owner.status is Reviving)
         && (!owner.deferred || owner.bootstrap_ready);
     let ghost time_allows = !lexically_before(encode_utf8(now@), encode_utf8(work.ready_at@))
@@ -672,7 +673,7 @@ pub fn check_scoped_commit_examples() {
     assert(admitted is Some);
     let Some(scope) = admitted else { return; };
     let selected = parent_permit(scope, ParentSnapshot {
-        owner_matches: true, create_owns_workspace: false, archive_pending: false,
+        parent_owner: "owner", workspace_owner: "owner", create_owns_workspace: false, archive_pending: false,
         capturing: false, deferred: false, bootstrap_ready: false, status: SandboxStatus::Active,
     }, 33);
     assert(selected is Some);

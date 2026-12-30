@@ -37,7 +37,8 @@ impl InMemorySandboxStore {
         let Some(kind) = memory_claim_kind(
             expected.is_none_or(|expected| expected == current),
             ParentSnapshot {
-                owner_matches: parent.owner == current.owner,
+                parent_owner: parent.owner.as_str(),
+                workspace_owner: current.owner.as_str(),
                 create_owns_workspace: false,
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),
