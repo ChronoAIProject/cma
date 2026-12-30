@@ -68,4 +68,29 @@ verus! {
             && (gate == LegacyPolicyGate::Retain <==> bound && allow)
             && (gate == LegacyPolicyGate::Reject <==> !bound || computed.is_some() && !allow)
     }
+
+    pub open spec fn legacy_history_query_rule(sandbox: &str, query: LegacyHistoryQuery) -> bool {
+        query.creation_field@ == "creates_sandbox"@ && query.creates
+            && query.sandbox_field@ == "record.placement.target.sandbox_id"@
+            && query.sandbox@ == sandbox@ && query.limit == 2
+    }
+
+    pub open spec fn legacy_history_select_rule<T>(previous: Option<T>, row: T, selected: Option<T>) -> bool {
+        (previous.is_some() ==> selected.is_none())
+            && (previous.is_none() ==> selected == Some(row))
+    }
+
+    pub open spec fn legacy_tombstone_material_rule<T>(
+        id: Option<T>, schema: Option<T>, object: Option<T>, material: Option<[LegacyTombstoneField<T>; 3]>,
+    ) -> bool {
+        let present = id.is_some() && schema.is_some() && object.is_some();
+        &&& material.is_some() <==> present
+        &&& present ==> {
+            let fields = material.unwrap()@;
+            &&& fields.len() == 3
+            &&& fields[0].key@ == "_id"@ && fields[0].value == id.unwrap()
+            &&& fields[1].key@ == "document_schema_version"@ && fields[1].value == schema.unwrap()
+            &&& fields[2].key@ == "object_key"@ && fields[2].value == object.unwrap()
+        }
+    }
 }

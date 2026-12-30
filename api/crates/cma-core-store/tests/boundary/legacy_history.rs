@@ -139,3 +139,36 @@ fn only_matching_legacy_policy_admits_the_digest_and_retention() {
         LegacyPolicyGate::Retain
     );
 }
+
+#[test]
+fn allocation_query_detects_ambiguity_in_the_requested_sandbox() {
+    let query = legacy_history_query("sandbox");
+    assert!(query.creates);
+    assert_eq!(query.creation_field, "creates_sandbox");
+    assert_eq!(query.sandbox_field, "record.placement.target.sandbox_id");
+    assert_eq!(query.sandbox, "sandbox");
+    assert_eq!(query.limit, 2);
+}
+
+#[test]
+fn a_second_allocation_refuses_before_record_decode() {
+    assert_eq!(legacy_history_select(None, "first"), Some("first"));
+    assert_eq!(legacy_history_select(Some("first"), "second"), None);
+    assert_eq!(legacy_history_select(Some("first"), "first"), None);
+}
+
+#[test]
+fn the_tombstone_digest_uses_the_exact_three_ordered_values() {
+    let fields = legacy_tombstone_material(Some(7), Some(2), Some(99)).unwrap();
+    assert_eq!(
+        fields.map(|field| (field.key, field.value)),
+        [
+            ("_id", 7),
+            ("document_schema_version", 2),
+            ("object_key", 99)
+        ]
+    );
+    assert!(legacy_tombstone_material(None, Some(2), Some(99)).is_none());
+    assert!(legacy_tombstone_material(Some(7), None, Some(99)).is_none());
+    assert!(legacy_tombstone_material(Some(7), Some(2), None).is_none());
+}
