@@ -90,4 +90,20 @@ pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy:
     let verdict = retirement_verdict(false, false, true);
     assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
 }
+pub fn check_issuance_resume_rule(retained: u64, requested: u64, published: u64) {
+    let result = issuance_resume(true, true, true, retained, requested, published, true);
+    assert(retained >= requested ==> result is Uncertain);
+    let result = issuance_resume(true, false, true, 7, 7, 6, true);
+    assert(result is Replay);
+    let result = issuance_resume(true, true, true, 7, 7, 7, true);
+    assert(result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
+}
+pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
+    let result = issuance_scope_current(issued, floor, scope);
+    assert(result ==> issued > floor && scope);
+    let result = issuance_scope_current(8, 7, true);
+    assert(result);
+    let result = issuance_scope_current(7, 7, true);
+    assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
+}
 }

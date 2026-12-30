@@ -141,3 +141,25 @@ fn retirement_verdict_rule() {
     assert_eq!(retirement_verdict(false, false, true), RenewObserved);
     assert_eq!(retirement_verdict(false, false, false), RenewAdmitted);
 }
+
+#[test]
+fn issuance_resume_rule() {
+    use IssuanceResume::*;
+    assert_eq!(issuance_resume(false, true, false, 7, 7, 6, true), Foreign);
+    assert_eq!(issuance_resume(true, true, false, 7, 7, 6, false), Observe);
+    assert_eq!(issuance_resume(true, true, true, 7, 7, 7, true), Uncertain);
+    assert_eq!(
+        issuance_resume(true, false, true, 7, 7, 6, false),
+        Uncertain
+    );
+    assert_eq!(issuance_resume(true, false, true, 7, 7, 6, true), Replay);
+    assert_eq!(issuance_resume(true, false, true, 7, 8, 6, true), Uncertain);
+    assert_eq!(issuance_resume(true, false, true, 7, 8, 7, true), New);
+}
+
+#[test]
+fn issuance_scope_current_rule() {
+    assert!(issuance_scope_current(8, 7, true));
+    assert!(!issuance_scope_current(7, 7, true));
+    assert!(!issuance_scope_current(8, 7, false));
+}

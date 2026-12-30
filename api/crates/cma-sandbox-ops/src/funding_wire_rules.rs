@@ -110,3 +110,9 @@ pub fn producer_evidence_ack(
 ) -> bool {
     accepted && window && owner && sandbox && generation
 }
+
+// Rule — Bounded evidence backfill stops after the current page when there is no next cursor or at least ten thousand events.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evidence_page_complete_rule(has_cursor, events, result)))]
+pub fn evidence_page_complete(has_cursor: bool, events: usize) -> bool {
+    !has_cursor || events >= 10_000
+}

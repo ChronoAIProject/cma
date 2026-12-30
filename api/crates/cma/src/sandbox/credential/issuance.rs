@@ -6,6 +6,7 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::credential_material_rules::{issuance_resume, IssuanceResume};
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -228,40 +229,39 @@ impl ManagedSandboxCredentials {
         let operation_id = keys.credential_issuance_key().to_string();
         let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
         if let Some(intent) = &previous {
-            if intent.owner != sandbox.owner || intent.sandbox_id != sandbox.id {
-                return Err(CredentialError::Security(
-                    "credential obligation changed owner".into(),
-                ));
-            }
-            if intent.state == IssuanceState::Unknown {
-                match &grant {
+            let resume = issuance_resume(
+                intent.owner == sandbox.owner && intent.sandbox_id == sandbox.id,
+                intent.state == IssuanceState::Unknown,
+                matches!(grant, IssuanceGrant::Admitted { .. }),
+                intent.generation,
+                generation,
+                sandbox.credential.key_generation,
+                intent.operation_id == operation_id,
+            );
+            match resume {
+                IssuanceResume::Foreign => {
+                    return Err(CredentialError::Security(
+                        "credential obligation changed owner".into(),
+                    ));
+                }
+                IssuanceResume::Observe => {
                     #[cfg(test)]
-                    IssuanceGrant::Legacy { .. } => {
+                    {
                         return self.observe_unknown(sandbox, intent, now).await;
                     }
-                    IssuanceGrant::Admitted { .. } if intent.generation >= generation => {
-                        return Err(CredentialError::Uncertain);
-                    }
-                    IssuanceGrant::Admitted { .. } => {}
-                }
-            }
-            if intent.generation == generation {
-                if matches!(grant, IssuanceGrant::Admitted { .. })
-                    && intent.operation_id != operation_id
-                {
+                    #[allow(unreachable_code)]
                     return Err(CredentialError::Uncertain);
                 }
-                let material = custody
-                    .get(&sandbox.id, generation)
-                    .await
-                    .map_err(custody_error)?
-                    .ok_or(CredentialError::Uncertain)?;
-                return fingerprint::replay_material(material, sandbox, &grant, intent, now);
-            }
-            if intent.generation > sandbox.credential.key_generation {
-                // A request/generation change cannot skip an accepted result
-                // whose publication is still awaiting exact reconciliation.
-                return Err(CredentialError::Uncertain);
+                IssuanceResume::Uncertain => return Err(CredentialError::Uncertain),
+                IssuanceResume::Replay => {
+                    let material = custody
+                        .get(&sandbox.id, generation)
+                        .await
+                        .map_err(custody_error)?
+                        .ok_or(CredentialError::Uncertain)?;
+                    return fingerprint::replay_material(material, sandbox, &grant, intent, now);
+                }
+                IssuanceResume::New => {}
             }
         }
         if sandbox.credential.next_generation() != Some(generation) {

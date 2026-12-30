@@ -59,4 +59,12 @@ pub fn check_producer_evidence_ack_rule(accepted: bool, window: bool, owner: boo
     let foreign_generation = producer_evidence_ack(true, true, true, true, false);
     assert(!foreign_generation); // checks producer_evidence_ack_rule with check_producer_evidence_ack_rule in funding_wire::producer_evidence_ack_rule
 }
+pub fn check_evidence_page_complete_rule(cursor: bool, events: usize) {
+    let complete = evidence_page_complete(cursor, events);
+    assert(!complete ==> cursor && events < 10_000);
+    let complete = evidence_page_complete(true, 10_000);
+    assert(complete);
+    let incomplete = evidence_page_complete(true, 9_999);
+    assert(!incomplete); // checks evidence_page_complete_rule with check_evidence_page_complete_rule in funding_wire::evidence_page_complete_rule
+}
 }

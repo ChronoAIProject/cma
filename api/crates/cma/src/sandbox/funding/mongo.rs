@@ -53,7 +53,10 @@ impl FundingStateStore for MongoFundingStateStore {
             all.extend(page.items);
             cursor = page.next;
             // Bounded backfill: a history gap is visible, never silently skipped.
-            if cursor.is_none() || all.len() >= 10_000 {
+            if cma_sandbox_ops::funding_wire_rules::evidence_page_complete(
+                cursor.is_some(),
+                all.len(),
+            ) {
                 return Ok(all);
             }
         }

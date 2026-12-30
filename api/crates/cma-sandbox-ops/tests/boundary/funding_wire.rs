@@ -134,3 +134,11 @@ fn producer_evidence_ack_rule() {
     assert_eq!(receipt.runtime_generation, 7);
     assert_eq!(receipt.covered_until, 20);
 }
+
+#[test]
+fn evidence_page_complete_rule() {
+    assert!(evidence_page_complete(false, 0));
+    assert!(!evidence_page_complete(true, 9_999));
+    assert!(evidence_page_complete(true, 10_000));
+    assert!(evidence_page_complete(true, 10_001));
+}

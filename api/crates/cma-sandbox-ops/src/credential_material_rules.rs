@@ -131,3 +131,54 @@ pub fn retirement_verdict(unchanged: bool, replaceable: bool, legacy: bool) -> R
         RetirementVerdict::RenewAdmitted
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssuanceResume {
+    Foreign,
+    Observe,
+    Uncertain,
+    Replay,
+    New,
+}
+
+// Rule — Foreign custody, unresolved mint effects and unpublished accepted effects prevent a new mint. Same-generation replay must retain the admitted operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_resume_rule(owned, unknown, admitted, retained, requested, published, same_operation, result)))]
+pub fn issuance_resume(
+    owned: bool,
+    unknown: bool,
+    admitted: bool,
+    retained: u64,
+    requested: u64,
+    published: u64,
+    same_operation: bool,
+) -> IssuanceResume {
+    if !owned {
+        return IssuanceResume::Foreign;
+    }
+    if unknown {
+        if !admitted {
+            return IssuanceResume::Observe;
+        }
+        if retained >= requested {
+            return IssuanceResume::Uncertain;
+        }
+    }
+    if retained == requested {
+        if admitted && !same_operation {
+            IssuanceResume::Uncertain
+        } else {
+            IssuanceResume::Replay
+        }
+    } else if retained > published {
+        IssuanceResume::Uncertain
+    } else {
+        IssuanceResume::New
+    }
+}
+
+// Rule — Retained owner consent must match the current required scope and exceed the original generation floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_scope_current_rule(issued, floor, scope_matches, result)))]
+pub fn issuance_scope_current(issued: u64, floor: u64, scope_matches: bool) -> bool {
+    issued > floor && scope_matches
+}

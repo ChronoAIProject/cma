@@ -37,4 +37,7 @@ pub open spec fn producer_allocation_rule(cpu: u32, memory: u32, result: bool) -
 pub open spec fn producer_evidence_ack_rule(accepted: bool, window: bool, owner: bool, sandbox: bool, generation: bool, result: bool) -> bool {
     result == (accepted && window && owner && sandbox && generation)
 }
+pub open spec fn evidence_page_complete_rule(has_cursor: bool, events: usize, result: bool) -> bool {
+    !result == (has_cursor && events < 10_000)
+}
 }
