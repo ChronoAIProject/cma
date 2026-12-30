@@ -2,6 +2,7 @@
 
 mod evidence_timing;
 mod report;
+pub mod rules;
 mod selection;
 mod timing;
 

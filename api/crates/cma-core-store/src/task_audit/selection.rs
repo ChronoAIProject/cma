@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, UNIX_EPOCH};
 
+use super::rules::{audit_bounds, audit_selection_input, audit_timestamp, AuditBounds};
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
@@ -10,25 +12,23 @@ pub struct Selection {
     pub overdue_seconds: u64,
 }
 impl Selection {
+    // formal: blocked — Layer 2's RFC3339 codec yields the parsed UTC seconds and rendered text for the proved round trip and cohort rules. | task_audit::rules::audit_timestamp | task_audit::rules::audit_bounds
     pub fn bounds(&self, observed: u64) -> Result<(u64, u64), &'static str> {
         let canonical = |value: &str| {
-            layer2_core::seconds_from_rfc3339(value)
-                .filter(|seconds| {
-                    layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(*seconds)) == value
-                })
-                .ok_or("invalid_selection")
+            let seconds = layer2_core::seconds_from_rfc3339(value).ok_or("invalid_selection")?;
+            let rendered = layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(seconds));
+            audit_timestamp(seconds, value, &rendered).ok_or("invalid_selection")
         };
         let from = canonical(&self.from)?;
         let to = self.to.as_deref().map(canonical).transpose()?;
-        if to.is_some_and(|to| to <= from) || !(60..=604_800).contains(&self.overdue_seconds) {
-            return Err("invalid_selection");
+        match audit_bounds(from, to, self.overdue_seconds, observed) {
+            AuditBounds::Invalid => Err("invalid_selection"),
+            AuditBounds::NotStarted => Err("not_started"),
+            AuditBounds::Read { from, through } => Ok((from, through)),
         }
-        let through = to.unwrap_or(observed).min(observed);
-        if through < from {
-            return Err("not_started");
-        }
-        Ok((from, through))
     }
+
+    // formal: blocked — The configuration lookup callback and serde_json decode the selection within the verified byte cap before checking its bounds. | task_audit::rules::audit_selection_input | task_audit::rules::audit_bounds
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -36,7 +36,7 @@ impl Selection {
             return Ok(None);
         };
         let parse = || {
-            if value.len() > 512 {
+            if !audit_selection_input(value.len()) {
                 return Err(());
             }
             let selection: Option<Self> = serde_json::from_str(&value).map_err(|_| ())?;
