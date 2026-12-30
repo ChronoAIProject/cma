@@ -934,11 +934,11 @@ pub fn check_frozen_revocation_metadata_matches(
     previous: &FrozenRevocation<'_, u64>, current: &FrozenRevocation<'_, u64>,
 ) {
     let previous_freeze = FrozenRevocation {
-        intent: &17u64, key, epoch, members: 7,
+        intent: 17u64, key, epoch, members: 7,
         frozen_at_unix_ms: 40, deadline_unix_ms: 100,
     };
     let changed_deadline = FrozenRevocation {
-        intent: &17u64, key, epoch, members: 7,
+        intent: 17u64, key, epoch, members: 7,
         frozen_at_unix_ms: 40, deadline_unix_ms: 101,
     };
     let same = same_frozen_revocation(&previous_freeze, &previous_freeze);

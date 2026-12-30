@@ -13,6 +13,7 @@ pub mod observation;
 mod policy;
 pub mod preflight;
 pub mod release;
+pub mod revocation_status_rules;
 pub mod revocations;
 mod rules;
 #[cfg(verus_keep_ghost)]
