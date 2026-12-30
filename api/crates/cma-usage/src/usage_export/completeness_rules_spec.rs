@@ -1,5 +1,7 @@
 verus! {
 
+use vstd::string::StringSliceAdditionalSpecFns;
+
 pub open spec fn completeness_revision_rule(
     previous: Option<RetainedRevision>, result: Result<Option<u64>, EvidenceError>,
 ) -> bool {

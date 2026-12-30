@@ -4,7 +4,7 @@ use cma_usage::{
     usage_export::EvidenceError,
     AllocatedResource, MinuteOutcome, RetainedRevision, RetryUpdate,
 };
-use vstd::prelude::*;
+use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
 
