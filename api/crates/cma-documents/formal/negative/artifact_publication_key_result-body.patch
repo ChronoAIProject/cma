@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_admission.rs
++++ b/src/agent_artifact_admission.rs
+@@ -24,3 +24,3 @@
+         let byte = key[index];
+-        if byte < 32 || byte == 127 {
++        if byte < 32 || byte == 126 || byte == 127 {
+             return false;

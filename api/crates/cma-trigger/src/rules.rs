@@ -2,6 +2,167 @@
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+// Ordering and scan lemmas expanded from rules_spec.rs in the proof build.
+#[allow(unused_macros)]
+macro_rules! nyxid_lemmas {
+    () => {
+        verus! {
+pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
+    requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
+        rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
+    ensures nyxid_best_slug(service,rows,i+1,i),
+{
+    assert forall|j:int| 0 <= j < i+1 && (#[trigger] rows[j]).slug@ == service@ implies
+        !nyxid_row_precedes(rows[j], rows[i]) && (j < i ==> nyxid_row_precedes(rows[i], rows[j])) by {
+        if j < i {
+            assert(!nyxid_row_precedes(rows[j], rows[previous]));
+            if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[j]) {
+                if nyxid_row_rank(rows[i]) == nyxid_row_rank(rows[previous]) {
+                    nyxid_lex_order(rows[i].id.spec_bytes(),rows[previous].id.spec_bytes(),rows[j].id.spec_bytes());
+                }
+            }
+            assert(nyxid_row_precedes(rows[i],rows[j]));
+        }
+        nyxid_lex_order(rows[i].id.spec_bytes(),rows[j].id.spec_bytes(),rows[j].id.spec_bytes());
+    }
+}
+
+pub proof fn nyxid_first_difference(a: Seq<u8>, b: Seq<u8>, start: nat) -> (pos: nat)
+    requires start <= a.len(), start <= b.len(), nyxid_prefix_equal(a,b,start as int),
+    ensures start <= pos <= a.len(), pos <= b.len(),
+        nyxid_prefix_equal(a,b,pos as int),
+        pos == a.len() || pos == b.len() || a[pos as int] != b[pos as int],
+    decreases a.len() - start,
+{
+    if start == a.len() || start == b.len() || a[start as int] != b[start as int] {
+        start
+    } else {
+        assert(nyxid_prefix_equal(a,b,start as int + 1));
+        nyxid_first_difference(a,b,start+1)
+    }
+}
+
+pub proof fn nyxid_lex_at(a: Seq<u8>, b: Seq<u8>, pos: int)
+    requires 0 <= pos <= a.len(), pos <= b.len(), nyxid_prefix_equal(a,b,pos),
+        pos == a.len() || pos == b.len() || a[pos] != b[pos],
+    ensures discovery_lex_less(a,b) == (pos < b.len() && (pos == a.len() || a[pos] < b[pos])),
+{
+    if discovery_lex_less(a,b) {
+        if a.len() < b.len() && nyxid_prefix_equal(a,b,a.len() as int) {
+            if pos < a.len() { assert(a[pos] == b[pos]); }
+            assert(pos == a.len());
+        } else {
+            let j = choose|i:int| 0 <= i < a.len() && i < b.len()
+                && a[i] < b[i] && (forall|k:int| 0 <= k < i ==> #[trigger] a[k] == b[k]);
+            if j < pos { assert(a[j] == b[j]); }
+            if pos < j { assert(a[pos] == b[pos]); }
+            assert(j == pos);
+        }
+    } else if pos < b.len() && (pos == a.len() || a[pos] < b[pos]) {
+        if pos == a.len() {
+            assert(forall|j:int| 0 <= j < a.len() ==> #[trigger] a[j] == b[j]);
+        } else {
+            assert(exists|i:int| 0 <= i < a.len() && i < b.len() && a[i] < b[i]
+                && (forall|j:int| 0 <= j < i ==> #[trigger] a[j] == b[j]));
+        }
+        assert(discovery_lex_less(a,b));
+    }
+}
+
+pub proof fn nyxid_lex_order(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    ensures !discovery_lex_less(a,a),
+        discovery_lex_less(a,b) ==> !discovery_lex_less(b,a),
+        discovery_lex_less(a,b) && !discovery_lex_less(c,b) ==> discovery_lex_less(a,c)
+{
+    assert(nyxid_prefix_equal(a,a,a.len() as int));
+    nyxid_lex_at(a,a,a.len() as int);
+    let p = nyxid_first_difference(a,b,0) as int;
+    nyxid_lex_at(a,b,p);
+    assert forall|j:int| 0 <= j < p implies #[trigger] b[j] == a[j] by {
+        assert(a[j] == b[j]);
+    }
+    nyxid_lex_at(b,a,p);
+    if discovery_lex_less(a,b) && !discovery_lex_less(c,b) {
+        let q = nyxid_first_difference(b,c,0) as int;
+        assert forall|j:int| 0 <= j < q implies #[trigger] c[j] == b[j] by {
+            assert(b[j] == c[j]);
+        }
+        nyxid_lex_at(c,b,q);
+        assert(p < b.len());
+        if q < b.len() {
+            assert(q < c.len() && b[q] < c[q]);
+        }
+        let k = if p < q { p } else { q };
+        assert forall|j:int| 0 <= j < k implies #[trigger] a[j] == c[j] by {
+            assert(a[j] == b[j]);
+            assert(b[j] == c[j]);
+        }
+        assert(nyxid_prefix_equal(a,c,k));
+        if p < q {
+            assert(k < c.len());
+            assert(b[k] == c[k]);
+            assert(k == a.len() || a[k] < c[k]);
+        } else if q < p {
+            assert(k < b.len() && k < a.len() && k < c.len());
+            assert(a[k] == b[k] && b[k] < c[k]);
+        } else {
+            assert(k == p && k == q && k < b.len() && k < c.len());
+            assert(k == a.len() || a[k] < b[k] && b[k] < c[k]);
+        }
+        assert(0 <= k <= a.len() && k < c.len());
+        assert(k == a.len() || a[k] < c[k]);
+        nyxid_lex_at(a,c,k);
+    }
+}
+
+pub proof fn nyxid_match_indices_extend(service: &str, rows: Seq<(&str,&str)>, end:int,
+    exact: bool, before: Seq<usize>, after: Seq<usize>)
+    requires 0 <= end < rows.len(),
+        nyxid_match_indices(service,rows,end,exact,before),
+        after =~= (if nyxid_match_key(rows[end],exact) == service@ {
+            before.push(end as usize)
+        } else { before }),
+        end <= usize::MAX,
+    ensures nyxid_match_indices(service,rows,end+1,exact,after),
+{
+    let matching = nyxid_match_key(rows[end],exact) == service@;
+    assert forall|j:int| 0 <= j < after.len() implies {
+        let position = #[trigger] after[j] as int;
+        0 <= position < end+1 && nyxid_match_key(rows[position],exact) == service@
+    } by {
+        if j < before.len() {
+            assert(after[j] == before[j]);
+        } else {
+            assert(matching && j == before.len());
+            assert(after[j] == end as usize);
+        }
+    }
+    assert forall|left:int,right:int| 0 <= left < right < after.len() implies
+        #[trigger] after[left] < #[trigger] after[right] by {
+        assert(after[left] == before[left]);
+        if right < before.len() {
+            assert(after[right] == before[right]);
+        } else {
+            assert(matching && right == before.len());
+            assert(after[right] == end as usize);
+        }
+    }
+    assert forall|j:int| 0 <= j < end+1 && nyxid_match_key(#[trigger] rows[j],exact) == service@
+        implies exists|k:int| 0 <= k < after.len() && #[trigger] after[k] as int == j by {
+        if j < end {
+            let k = choose|k:int| 0 <= k < before.len() && #[trigger] before[k] as int == j;
+            assert(after[k] == before[k]);
+        } else {
+            assert(j == end && matching);
+            assert(after[before.len() as int] == j as usize);
+        }
+    }
+}
+        }
+    };
+}
+
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
@@ -2097,7 +2258,11 @@ mod proof_annotations {
     macro_rules! proof {
         ($($tokens:tt)*) => {};
     }
-    pub(super) use proof;
+    #[allow(unused_macros)]
+    macro_rules! proof_decl {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use {proof, proof_decl};
 }
 #[allow(unused_imports)]
 use proof_annotations::*;
@@ -2537,4 +2702,791 @@ pub fn guild_approval_wait(
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_approval_overdue_result(now, since, limit, r)))]
 pub fn guild_approval_overdue(now: u64, since: u64, limit: u64) -> bool {
     now.saturating_sub(since) >= limit
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCredentialSource {
+    Personal,
+    OrganizationAllowed,
+    Unspecified,
+    OrganizationDenied,
+}
+
+// Rule — Denied sources rank last; among allowed sources prefer active, then personal, then organization, then unspecified.
+#[cfg_attr(verus_keep_ghost, verus_spec(rank => ensures nyxid_service_rank_result(source, active, rank)))]
+pub fn nyxid_service_rank(source: NyxidCredentialSource, active: bool) -> u8 {
+    use NyxidCredentialSource::*;
+    let priority = match source {
+        Personal => 0,
+        OrganizationAllowed => 1,
+        Unspecified => 2,
+        OrganizationDenied => return 6,
+    };
+    if active {
+        priority
+    } else {
+        priority + 3
+    }
+}
+
+// Rule — A listing is usable through one thousand rows inclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_user_service_rows_result(rows, r)))]
+pub fn nyxid_user_service_rows_allowed(rows: usize) -> bool {
+    rows <= 1000
+}
+
+// Rule — Match the entire supplied endpoint byte prefix in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_path_prefix_result(bytes, prefix, r)))]
+pub fn nyxid_path_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+    if bytes.len() < prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes.len() >= prefix.len(), index <= prefix.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == prefix@[i],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Only GET may repeat, and only for the two exact collection paths or a single nonempty credential path segment.
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus exposes the credential path prefix as literal scalar bytes to external clients"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures nyxid_retry_endpoint_result(get, path, r)))]
+pub fn nyxid_retry_endpoint(get: bool, path: &[u8]) -> Option<&'static str> {
+    if !get {
+        return None;
+    }
+    let services: &[u8] = b"/api/v1/user-services";
+    if path.len() == services.len() && nyxid_path_prefix(path, services) {
+        return Some("user_services");
+    }
+    let readiness: &[u8] = b"/api/v1/assistant/readiness";
+    if path.len() == readiness.len() && nyxid_path_prefix(path, readiness) {
+        return Some("readiness");
+    }
+    let keys: &[u8] = &[
+        b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/',
+    ];
+    if path.len() <= keys.len() || !nyxid_path_prefix(path, keys) {
+        return None;
+    }
+    let mut index = keys.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            get,
+            !(path@ =~= b"/api/v1/user-services"@),
+            !(path@ =~= b"/api/v1/assistant/readiness"@),
+            keys@ =~= seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/'],
+            path.len() > keys.len(),
+            keys.len() <= index <= path.len(),
+            forall|i: int| 0 <= i < keys.len() ==> #[trigger] path@[i] == keys@[i],
+            forall|i: int| keys.len() <= i < index ==> #[trigger] path@[i] != b'/',
+        decreases path.len() - index,
+    ))]
+    while index < path.len() {
+        if path[index] == b'/' {
+            return None;
+        }
+        index += 1;
+    }
+    Some("credential")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidHttpStatus {
+    Success,
+    NotFound,
+    Unavailable,
+    Refused,
+}
+
+// Rule — A 404 is a missing credential only for a read that opted into that mapping.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_http_status_result(status, missing_is_not_found, result)))]
+pub fn nyxid_http_status(status: u16, missing_is_not_found: bool) -> NyxidHttpStatus {
+    if matches!(status, 200..=299) {
+        NyxidHttpStatus::Success
+    } else if missing_is_not_found && status == 404 {
+        NyxidHttpStatus::NotFound
+    } else if matches!(status, 500..=599 | 408 | 425 | 429) {
+        NyxidHttpStatus::Unavailable
+    } else {
+        NyxidHttpStatus::Refused
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct NyxidCredentialObservation<'a> {
+    pub id: &'a str,
+    pub slug: &'a str,
+    pub source: NyxidCredentialSource,
+    pub active: bool,
+    pub missing: bool,
+    pub connected: bool,
+    pub status: &'a str,
+    pub connection_status: Option<&'a str>,
+    pub node_id: Option<&'a str>,
+    pub node_status: Option<&'a str>,
+    pub credential_type: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCredentialDecision {
+    Malformed,
+    Unknown,
+    Inactive,
+    Missing,
+    Satisfied,
+    ReadGitHub,
+}
+
+// Rule — Bind the exact key and catalog slug before using live credential, node, or GitHub evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_credential_result(id, slug, github, value, result)))]
+pub fn nyxid_credential_decision(
+    id: &str,
+    slug: &str,
+    github: bool,
+    value: NyxidCredentialObservation<'_>,
+) -> NyxidCredentialDecision {
+    use NyxidCredentialDecision::*;
+
+    if value.id != id || value.slug != slug {
+        return Malformed;
+    }
+    if matches!(value.source, NyxidCredentialSource::OrganizationDenied) {
+        return Unknown;
+    }
+    if !value.active {
+        return Inactive;
+    }
+    if value.missing
+        || !value.connected
+        || value.status == "pending_auth"
+        || value.status == "expired"
+        || value.status == "revoked"
+        || value.status == "failed"
+        || value.status == "refresh_failed"
+        || value.connection_status == Some("expired")
+        || value.connection_status == Some("revoked")
+        || value.connection_status == Some("pending_auth")
+    {
+        return Missing;
+    }
+    if value.status != "active" {
+        return Unknown;
+    }
+    if let Some(node) = value.node_id {
+        if !node.is_empty() {
+            if value.node_status == Some("online") {
+                return Satisfied;
+            }
+            if value.node_status == Some("offline")
+                || value.node_status == Some("stale")
+                || value.node_status == Some("disconnected")
+                || value.node_status == Some("draining")
+            {
+                return Inactive;
+            }
+            return Unknown;
+        }
+    }
+    if value.credential_type == Some("node_managed") {
+        return Missing;
+    }
+    if github {
+        ReadGitHub
+    } else {
+        Satisfied
+    }
+}
+
+// Rule — Require the exact readiness revision and a singleton row for the requested capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_readiness_row_result(revision, slug, rows, result)))]
+pub fn nyxid_readiness_row<'a>(
+    revision: &str,
+    slug: &str,
+    rows: &[(&str, &'a str)],
+) -> Option<&'a str> {
+    if revision != "nyxid-assistant-readiness.v1" {
+        return None;
+    }
+    let mut found = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        revision@ == "nyxid-assistant-readiness.v1"@,
+        (found is None) == (forall|j:int| 0 <= j < i ==> (#[trigger] rows@[j]).0@ != slug@),
+        found is Some ==> exists|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let (id, state) = rows[i];
+        if id == slug {
+            if found.is_some() {
+                proof! {
+                    let prior = choose|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1);
+                    assert forall|j:int| 0 <= j < rows@.len() implies
+                        !nyxid_readiness_single(slug,rows@,rows@.len() as int,j) by {
+                        if j == i { assert(rows@[prior].0@ == slug@); }
+                        else { assert(rows@[i as int].0@ == slug@); }
+                    }
+                }
+                return None;
+            }
+            found = Some(state);
+            proof! {
+                assert(nyxid_readiness_single(slug,rows@,(i+1) as int,i as int));
+                assert(exists|j:int| nyxid_readiness_single(slug,rows@,(i+1) as int,j) && found == Some(rows@[j].1));
+            }
+        }
+        proof! {
+            if id@ != slug@ && found is Some {
+                let prior = choose|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1);
+                assert(nyxid_readiness_single(slug,rows@,(i+1) as int,prior));
+                assert(exists|j:int| nyxid_readiness_single(slug,rows@,(i+1) as int,j) && found == Some(rows@[j].1));
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+// Rule — Only a connected readiness row satisfies a GitHub requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_readiness_state_result(state, result)))]
+pub fn nyxid_readiness_state(state: &str) -> NyxidCredentialDecision {
+    if state == "connected" {
+        NyxidCredentialDecision::Satisfied
+    } else if state == "connecting"
+        || state == "disconnected"
+        || state == "expired"
+        || state == "revoked"
+        || state == "verifying"
+    {
+        NyxidCredentialDecision::Missing
+    } else {
+        NyxidCredentialDecision::Unknown
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct NyxidServiceRowView<'a> {
+    pub id: &'a str,
+    pub slug: &'a str,
+    pub rank: u8,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidServiceSelection {
+    NoMatch,
+    AmbiguousExactId,
+    Selected(usize),
+}
+
+// Rule — Exact IDs outrank every slug match. Resolve slug matches by rank, ID bytes, then source order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_select_service_result(service, rows, result)))]
+pub fn nyxid_select_service(
+    service: &str,
+    rows: &[NyxidServiceRowView<'_>],
+) -> NyxidServiceSelection {
+    let mut exact = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        exact is None ==> forall|j:int| 0 <= j < i ==> (#[trigger] rows@[j]).id@ != service@,
+        exact is Some ==> nyxid_exact_single(service, rows@, i as int, exact->0 as int),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        if rows[i].id == service {
+            if exact.is_some() {
+                proof! {
+                    let previous = exact->0 as int;
+                    assert(0 <= previous < i && rows@[previous].id@ == service@);
+                    assert(rows@[i as int].id@ == service@);
+                    assert(exists|j:int,k:int| 0 <= j < k < rows@.len()
+                        && (#[trigger] rows@[j]).id@ == service@ && (#[trigger] rows@[k]).id@ == service@);
+                }
+                return NyxidServiceSelection::AmbiguousExactId;
+            }
+            exact = Some(i);
+        }
+        proof! {
+            if exact is Some {
+                assert(nyxid_exact_single(service, rows@, (i + 1) as int, exact->0 as int));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        assert forall|j:int,k:int| 0 <= j < k < rows@.len() implies
+            (#[trigger] rows@[j]).id@ != service@ || (#[trigger] rows@[k]).id@ != service@ by {
+            if exact is Some {
+                let found = exact->0 as int;
+                if j == found { assert(k != found); }
+            }
+        }
+    }
+    if let Some(index) = exact {
+        return NyxidServiceSelection::Selected(index);
+    }
+
+    let mut best: Option<usize> = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        forall|j:int| 0 <= j < rows@.len() ==> (#[trigger] rows@[j]).id@ != service@,
+        best is None ==> forall|j:int| 0 <= j < i ==> (#[trigger] rows@[j]).slug@ != service@,
+        best is Some ==> nyxid_best_slug(service, rows@, i as int, best->0 as int),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let row = rows[i];
+        if row.slug == service {
+            let replace = match best {
+                None => true,
+                Some(index) => {
+                    let previous = rows[index];
+                    let id = row.id.as_bytes();
+                    let prior_id = previous.id.as_bytes();
+                    row.rank < previous.rank
+                        || (row.rank == previous.rank
+                            && id != prior_id
+                            && discovery_bytes_less(id, prior_id))
+                }
+            };
+            proof! {
+                let new_index = i as int;
+                if best is Some {
+                    let old_index = best->0 as int;
+                    if row.id.spec_bytes() =~= rows@[old_index].id.spec_bytes() {
+                        nyxid_lex_order(row.id.spec_bytes(),row.id.spec_bytes(),row.id.spec_bytes());
+                    }
+                    assert(replace == nyxid_row_precedes(rows@[new_index], rows@[old_index]));
+                    if replace {
+                        nyxid_slug_replacement(service, rows@, new_index, old_index);
+                    } else {
+                        assert(nyxid_best_slug(service, rows@, new_index + 1, old_index));
+                    }
+                } else {
+                    nyxid_lex_order(row.id.spec_bytes(),row.id.spec_bytes(),row.id.spec_bytes());
+                    assert(nyxid_best_slug(service, rows@, new_index + 1, new_index));
+                }
+            }
+            if replace {
+                best = Some(i);
+            }
+        }
+        proof! {
+            if row.slug@ != service@ && best is Some {
+                assert(nyxid_best_slug(service, rows@, (i + 1) as int, best->0 as int));
+            }
+        }
+        i += 1;
+    }
+    match best {
+        Some(index) => NyxidServiceSelection::Selected(index),
+        None => NyxidServiceSelection::NoMatch,
+    }
+}
+
+// Rule — A canonical catalog identifier can name exactly one observed service row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_select_catalog_result(id, rows, result)))]
+pub fn nyxid_select_catalog_service(id: &str, rows: &[Option<&str>]) -> Option<usize> {
+    let mut selected = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        selected is None ==> forall|j:int| 0 <= j < i ==> !nyxid_optional_text(#[trigger] rows@[j],id),
+        selected is Some ==> nyxid_catalog_single(id,rows@,i as int,selected->0 as int),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        if let Some(value) = rows[i] {
+            if value == id {
+                if selected.is_some() {
+                    proof! {
+                        let previous = selected->0 as int;
+                        assert(nyxid_catalog_single(id,rows@,i as int,previous));
+                        assert forall|j:int| 0 <= j < rows@.len() implies !(#[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,j)) by {
+                            if j == i { assert(nyxid_optional_text(rows@[previous],id)); }
+                            else { assert(nyxid_optional_text(rows@[i as int],id)); }
+                        }
+                    }
+                    return None;
+                }
+                selected = Some(i);
+            }
+        }
+        proof! {
+            if selected is Some {
+                assert(nyxid_catalog_single(id,rows@,(i + 1) as int,selected->0 as int));
+            }
+        }
+        i += 1;
+    }
+    proof! {
+        if selected is Some {
+            assert(exists|j:int| #[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,j));
+        }
+        assert forall|j:usize| (selected == Some(j)) ==
+            (#[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,j as int)) by {
+            if nyxid_catalog_single(id,rows@,rows@.len() as int,j as int) {
+                if selected is Some {
+                    let previous = selected->0 as int;
+                    if j != previous {
+                        assert(nyxid_optional_text(rows@[previous],id));
+                    }
+                }
+            }
+        }
+    }
+    selected
+}
+
+// Rule — A slug alias belongs to a catalog service only when its canonical ID is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_has_catalog_slug_result(catalog_id_present, catalog_slug, service, result)))]
+pub fn nyxid_has_catalog_slug(
+    catalog_id_present: bool,
+    catalog_slug: Option<&str>,
+    service: &str,
+) -> bool {
+    catalog_id_present && catalog_slug == Some(service)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidRequirement {
+    Satisfied,
+    Inactive,
+    Missing,
+    Unknown,
+}
+
+// Rule — A denied source or unset activity is unknown, and explicit activity decides allowed rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_row_requirement_result(source, active, result)))]
+pub fn nyxid_row_requirement_state(
+    source: NyxidCredentialSource,
+    active: Option<bool>,
+) -> NyxidRequirement {
+    if matches!(source, NyxidCredentialSource::OrganizationDenied) {
+        return NyxidRequirement::Unknown;
+    }
+    match active {
+        Some(true) => NyxidRequirement::Satisfied,
+        Some(false) => NyxidRequirement::Inactive,
+        None => NyxidRequirement::Unknown,
+    }
+}
+
+// Rule — No binding means missing; an ambiguous exact ID is unknown and has no authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_listing_requirement_result(selection, selected, result)))]
+pub fn nyxid_listing_requirement_state(
+    selection: NyxidServiceSelection,
+    selected: Option<NyxidRequirement>,
+) -> NyxidRequirement {
+    match selection {
+        NyxidServiceSelection::NoMatch => NyxidRequirement::Missing,
+        NyxidServiceSelection::AmbiguousExactId => NyxidRequirement::Unknown,
+        NyxidServiceSelection::Selected(_) => selected.unwrap_or(NyxidRequirement::Unknown),
+    }
+}
+
+// Rule — Keep every exact ID in source order, or every exact slug when no ID matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_matching_services_result(service, rows, result)))]
+pub fn nyxid_matching_service_indices(service: &str, rows: &[(&str, &str)]) -> Vec<usize> {
+    let mut exact = Vec::new();
+    let mut slug = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        nyxid_match_indices(service, rows@, i as int, true, exact@),
+        nyxid_match_indices(service, rows@, i as int, false, slug@),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        proof_decl! { let ghost before_exact = exact@; }
+        proof_decl! { let ghost before_slug = slug@; }
+        if rows[i].0 == service {
+            exact.push(i);
+        }
+        if rows[i].1 == service {
+            slug.push(i);
+        }
+        proof! {
+            nyxid_match_indices_extend(service,rows@,i as int,true,before_exact,exact@);
+            nyxid_match_indices_extend(service,rows@,i as int,false,before_slug,slug@);
+        }
+        i += 1;
+    }
+    if exact.is_empty() {
+        proof! {
+            assert forall|j:int| 0 <= j < rows@.len() implies (#[trigger] rows@[j]).0@ != service@ by {
+                if rows@[j].0@ == service@ {
+                    assert(exists|k:int| 0 <= k < exact@.len() && #[trigger] exact@[k] as int == j);
+                }
+            }
+        }
+        slug
+    } else {
+        proof! {
+            assert(0 <= exact@[0] < rows@.len());
+            assert(rows@[exact@[0] as int].0@ == service@);
+            assert(exists|j:int| 0 <= j < rows@.len() && (#[trigger] rows@[j]).0@ == service@);
+        }
+        exact
+    }
+}
+
+// Rule — Only an explicitly denied organization is disallowed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_source_allowed_result(source, result)))]
+pub fn nyxid_source_allowed(source: NyxidCredentialSource) -> bool {
+    !matches!(source, NyxidCredentialSource::OrganizationDenied)
+}
+
+// Rule — Connect tokens carry the exact provider label and 64 ASCII hexadecimal bytes.
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus exposes each literal prefix byte to the client contract"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_connect_token_result(value, result)))]
+pub fn nyxid_valid_connect_token(value: &[u8]) -> bool {
+    let prefix: &[u8] = &[b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'];
+    if value.len() != 72 || !nyxid_path_prefix(value, prefix) {
+        return false;
+    }
+    let mut i = 8;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        value.len() == 72, 8 <= i <= value.len(),
+        prefix@ =~= seq![b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'],
+        forall|j:int| 0 <= j < 8 ==> #[trigger] value@[j] == prefix@[j],
+        forall|j:int| 8 <= j < i ==> hex_byte(#[trigger] value@[j]),
+        decreases value.len() - i,
+    ))]
+    while i < value.len() {
+        if !value[i].is_ascii_hexdigit() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — A connect link uses exactly two path segments and names an exact provider token.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_connect_segments_result(segments, result)))]
+pub fn nyxid_valid_connect_segments(segments: &[&[u8]]) -> bool {
+    segments.len() == 2 && segments[0] == b"connect" && nyxid_valid_connect_token(segments[1])
+}
+
+// Rule — A provider ID is nonempty, at most 256 UTF-8 bytes, trimmed, and free of Unicode controls.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_provider_id_result(values, bytes, result)))]
+pub fn nyxid_valid_provider_id(values: &[char], bytes: usize) -> bool {
+    if values.is_empty() || bytes == 0 || bytes > 256 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= values.len(), 0 < bytes <= 256, values.len() > 0,
+        forall|j:int| 0 <= j < i ==> #[trigger] nyxid_id_scalar(values@,j),
+        decreases values.len() - i,
+    ))]
+    while i < values.len() {
+        let scalar = values[i] as u32;
+        if matches!(scalar, 0..=31 | 127..=159)
+            || ((i == 0 || i == values.len() - 1)
+                && matches!(scalar, 0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000))
+        {
+            proof! {
+                assert(!nyxid_id_scalar(values@,i as int));
+                assert(exists|j:int| 0 <= j < values@.len() && !(#[trigger] nyxid_id_scalar(values@,j)));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — Connected evidence must identify a real provider ID and a nonblank service slug.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_connected_service_result(id, bytes, slug, result)))]
+pub fn nyxid_connected_service_valid(id: &[char], bytes: usize, slug: &[char]) -> bool {
+    !slug.is_empty() && launch_nonblank(slug) && nyxid_valid_provider_id(id, bytes)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct NyxidBrowserOrigin<'a> {
+    pub scheme: &'a str,
+    pub has_host: bool,
+    pub username: &'a str,
+    pub has_password: bool,
+    pub path: &'a str,
+    pub has_query: bool,
+    pub has_fragment: bool,
+    pub serialized: &'a str,
+}
+
+// Rule — Accept only the exact canonical HTTPS origin, without credentials or any suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_browser_origin_result(input, observed, result)))]
+pub fn nyxid_valid_browser_origin(input: &str, observed: NyxidBrowserOrigin<'_>) -> bool {
+    observed.scheme == "https"
+        && observed.has_host
+        && observed.username.is_empty()
+        && !observed.has_password
+        && observed.path == "/"
+        && !observed.has_query
+        && !observed.has_fragment
+        && observed.serialized == input
+}
+
+// Rule — A provider timestamp first needs a nonnegative epoch offset, then valid canonical rendering.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_timestamp_result(millis, canonical_ok, result)))]
+pub fn nyxid_timestamp_usable(millis: i64, canonical_ok: bool) -> bool {
+    millis >= 0 && canonical_ok
+}
+
+// Rule — An over-limit body is malformed; a read failure is unavailable, preserving the supplied errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_body_failure_result(limit, malformed, unavailable, result)))]
+pub fn nyxid_body_failure<E>(limit: bool, malformed: E, unavailable: E) -> E {
+    if limit {
+        malformed
+    } else {
+        unavailable
+    }
+}
+
+// Rule — Only an active route with a supplied, nonempty canonical ID is usable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_route_result(id, active, result)))]
+pub fn nyxid_catalog_route(id: Option<&str>, active: Option<bool>) -> Option<&str> {
+    match id {
+        Some(id) if !id.is_empty() && active == Some(true) => Some(id),
+        _ => None,
+    }
+}
+
+// Rule — Equal catalog keys are rejected, including duplicates whose rows are otherwise identical.
+// Called with sorted borrowed keys, which puts all occurrences of each key in the same run.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    result => requires nyxid_catalog_keys_grouped(keys@),
+    ensures nyxid_catalog_keys_result(keys, result),
+))]
+pub fn nyxid_catalog_keys_unique(keys: &[&str]) -> bool {
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        1 <= i,
+        keys.len() == 0 ==> i == 1,
+        keys.len() > 0 ==> i <= keys.len(),
+        nyxid_catalog_keys_grouped(keys@),
+        forall|left:int,right:int| 0 <= left < right < i && right < keys@.len()
+            ==> #[trigger] keys@[left]@ != #[trigger] keys@[right]@,
+        decreases keys.len() - i,
+    ))]
+    while i < keys.len() {
+        if keys[i - 1] == keys[i] {
+            proof! {
+                assert(exists|left:int,right:int| 0 <= left < right < keys@.len() && keys@[left]@ == keys@[right]@);
+            }
+            return false;
+        }
+        proof! {
+            assert forall|left:int| 0 <= left < i implies #[trigger] keys@[left]@ != keys@[i as int]@ by {
+                if left < i-1 && keys@[left]@ == keys@[i as int]@ {
+                    assert(keys@[i as int - 1]@ == keys@[left]@);
+                }
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — Require a nonblank, bounded catalog label without control scalars;
+// slug inputs must additionally have no leading or trailing whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_text_result(values, bytes, limit, trimmed, result)))]
+pub fn nyxid_catalog_text(values: &[char], bytes: usize, limit: usize, trimmed: bool) -> bool {
+    if bytes > limit || values.is_empty() || !launch_nonblank(values) {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= values.len(), bytes <= limit, values.len() > 0,
+        launch_text_has_nonblank(values),
+        forall|j:int| 0 <= j < i ==> nyxid_catalog_scalar(values@, j, trimmed),
+        decreases values.len() - i,
+    ))]
+    while i < values.len() {
+        let scalar = values[i] as u32;
+        if matches!(scalar, 0..=31 | 127..=159)
+            || (trimmed
+                && (i == 0 || i == values.len() - 1)
+                && matches!(scalar, 0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000))
+        {
+            proof! {
+                assert(!nyxid_catalog_scalar(values@,i as int,trimmed));
+                assert(exists|j:int| 0 <= j < values@.len() && !nyxid_catalog_scalar(values@,j,trimmed));
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCatalogSetup<'a> {
+    Repair(&'a str),
+    Hosted,
+    Manual,
+    Unknown,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NyxidCatalogGuidance<'a> {
+    pub display: Option<&'a str>,
+    pub setup: NyxidCatalogSetup<'a>,
+}
+
+// Rule — Repair the existing exact binding if one is selected; only active HTTP/SSH catalog
+// rows supply new connection guidance. An existing row without a catalog name uses its slug.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_catalog_guidance_result(existing, slug, name, active, kind, result)))]
+pub fn nyxid_catalog_guidance<'a>(
+    existing: Option<&'a str>,
+    slug: &'a str,
+    name: Option<&'a str>,
+    active: Option<bool>,
+    kind: Option<&str>,
+) -> NyxidCatalogGuidance<'a> {
+    if let Some(id) = existing {
+        return NyxidCatalogGuidance {
+            display: Some(name.unwrap_or(slug)),
+            setup: NyxidCatalogSetup::Repair(id),
+        };
+    }
+    let setup = if active == Some(true) && kind == Some("http") {
+        NyxidCatalogSetup::Hosted
+    } else if active == Some(true) && kind == Some("ssh") {
+        NyxidCatalogSetup::Manual
+    } else {
+        NyxidCatalogSetup::Unknown
+    };
+    NyxidCatalogGuidance {
+        display: name,
+        setup,
+    }
 }

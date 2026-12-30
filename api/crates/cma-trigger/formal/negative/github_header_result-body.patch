@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules.rs
++++ b/src/nyxid/github/rules.rs
+@@ -58,3 +58,3 @@
+ pub fn github_header_text<'a>(values: &[Option<&'a str>]) -> Option<&'a str> {
+-    if values.len() == 1 {
++    if !values.is_empty() {
+         values[0]

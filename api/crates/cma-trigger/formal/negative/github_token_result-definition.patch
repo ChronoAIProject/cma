@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn github_token_result(value: &[u8], kind: GitHubTokenKind, result: bool) -> bool {
+-    result == github_token_grammar(value,kind)
++    !(kind is RepositoryComponent && value@ =~= b".."@) ==> result == github_token_grammar(value,kind)
+ }

@@ -51,7 +51,7 @@ text = "Leave service routes, authorization, database adapters, and problem resp
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use from HTTP composition and outbound transport."
-crates = ["cma", "cma-conversation-service", "cma-documents", "cma-sandbox-ops", "cmaeg"]
+crates = ["cma", "cma-conversation-service", "cma-documents", "cma-sandbox-ops", "cma-trigger", "cmaeg"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

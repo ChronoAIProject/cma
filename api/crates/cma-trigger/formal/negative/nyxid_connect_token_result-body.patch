@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3277,3 +3277,3 @@
+     ))]
+-    while i < value.len() {
++    while i + 1 < value.len() {
+         if !value[i].is_ascii_hexdigit() {

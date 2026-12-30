@@ -153,7 +153,7 @@ name = "cma-documents"
 manifest = "api/crates/cma-documents/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-am-mongo-primitives", "cma-kit-http", "cma-service-migrations", "cma-types"]
+allow = ["cma-am-mongo-primitives", "cma-conversation-types", "cma-kit-http", "cma-runtime-wire", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"
@@ -710,4 +710,4 @@ name = "cma-trigger"
 manifest = "api/crates/cma-trigger/Cargo.toml"
 service = "agent-manager"
 layer = "trigger"
-allow = ["cma-types", "layer2-core"]
+allow = ["cma-kit-http", "cma-types", "layer2-core"]

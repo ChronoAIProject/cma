@@ -1,4 +1,6 @@
-use vstd::prelude::proof;
+use vstd::prelude::{proof, proof_decl};
+use vstd::string::StringSliceAdditionalSpecFns;
+nyxid_lemmas! {}
 verus! {
 
 broadcast use {vstd::bits::lemma_u64_shl_is_mul, vstd::bits::lemma_u64_pow2_no_overflow};
@@ -908,6 +910,280 @@ pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<
 
 pub open spec fn guild_approval_overdue_result(now: u64, since: u64, limit: u64, result: bool) -> bool {
     result == (limit == 0 || now as int >= since as int + limit as int)
+}
+
+pub open spec fn nyxid_service_rank_result(source: NyxidCredentialSource, active: bool, rank: u8) -> bool {
+    &&& (rank == 6) == (source is OrganizationDenied)
+    &&& !(source is OrganizationDenied) ==> {
+        &&& rank < 6
+        &&& (rank < 3) == active
+        &&& (rank % 3 == 0) == (source is Personal)
+        &&& (rank % 3 == 1) == (source is OrganizationAllowed)
+        &&& (rank % 3 == 2) == (source is Unspecified)
+    }
+}
+
+pub open spec fn nyxid_user_service_rows_result(rows: usize, result: bool) -> bool {
+    !result == (rows > 1000)
+}
+
+pub open spec fn nyxid_path_prefix_result(bytes: &[u8], prefix: &[u8], result: bool) -> bool {
+    result == (bytes@.len() >= prefix@.len()
+        && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] bytes@[i] == prefix@[i])
+}
+
+pub open spec fn nyxid_retry_endpoint_result(get: bool, path: &[u8], result: Option<&str>) -> bool {
+    let bytes = path@;
+    let service = bytes =~= b"/api/v1/user-services"@;
+    let readiness = bytes =~= b"/api/v1/assistant/readiness"@;
+    let prefix = seq![b'/', b'a', b'p', b'i', b'/', b'v', b'1', b'/', b'k', b'e', b'y', b's', b'/'];
+    let key = bytes.len() > prefix.len()
+        && (forall|i: int| 0 <= i < prefix.len() ==> #[trigger] bytes[i] == prefix[i])
+        && (forall|i: int| prefix.len() <= i < bytes.len() ==> #[trigger] bytes[i] != b'/');
+    &&& (result == Some("user_services")) == (get && service)
+    &&& (result == Some("readiness")) == (get && readiness)
+    &&& (result == Some("credential")) == (get && !service && !readiness && key)
+    &&& (result is None) == (!get || (!service && !readiness && !key))
+}
+
+pub open spec fn nyxid_http_status_result(status: u16, missing: bool, result: NyxidHttpStatus) -> bool {
+    let success = 200 <= status < 300;
+    let absent = missing && status == 404;
+    let unavailable = 500 <= status < 600 || set![408u16,425,429].contains(status);
+    &&& (result is Success) == success
+    &&& (result is NotFound) == absent
+    &&& (result is Unavailable) == unavailable
+    &&& (result is Refused) == (!success && !absent && !unavailable)
+}
+
+pub open spec fn nyxid_optional_text(text: Option<&str>, value: &str) -> bool {
+    text is Some && text->0@ == value@
+}
+
+pub open spec fn nyxid_credential_result(id: &str, slug: &str, github: bool, value: NyxidCredentialObservation, result: NyxidCredentialDecision) -> bool {
+    let bound = id@ == value.id@ && slug@ == value.slug@;
+    let allowed = !(value.source is OrganizationDenied);
+    let usable = bound && allowed && value.active;
+    let missing = value.missing || !value.connected
+        || set!["pending_auth"@,"expired"@,"revoked"@,"failed"@,"refresh_failed"@].contains(value.status@)
+        || nyxid_optional_text(value.connection_status,"expired")
+        || nyxid_optional_text(value.connection_status,"revoked")
+        || nyxid_optional_text(value.connection_status,"pending_auth");
+    let active = value.status@ == "active"@;
+    let has_node = value.node_id is Some && value.node_id->0@.len() > 0;
+    let node_online = nyxid_optional_text(value.node_status,"online");
+    let node_offline = nyxid_optional_text(value.node_status,"offline")
+        || nyxid_optional_text(value.node_status,"stale")
+        || nyxid_optional_text(value.node_status,"disconnected")
+        || nyxid_optional_text(value.node_status,"draining");
+    let unbound_node = !has_node && nyxid_optional_text(value.credential_type,"node_managed");
+    let direct = usable && !missing && active && !has_node && !unbound_node;
+    let node_observed = usable && !missing && active && has_node;
+    &&& (result is Malformed) == !bound
+    &&& (result is Unknown) == (bound && !allowed || usable && !missing && !active || node_observed && !node_online && !node_offline)
+    &&& (result is Inactive) == (bound && allowed && !value.active || node_observed && node_offline)
+    &&& (result is Missing) == (usable && (missing || active && unbound_node))
+    &&& (result is Satisfied) == (node_observed && node_online || direct && !github)
+    &&& (result is ReadGitHub) == (direct && github)
+}
+
+pub open spec fn nyxid_readiness_single(slug: &str, rows: Seq<(&str,&str)>, end: int, i: int) -> bool {
+    0 <= i < end && rows[i].0@ == slug@
+        && forall|j:int| 0 <= j < end && j != i ==> (#[trigger] rows[j]).0@ != slug@
+}
+
+pub open spec fn nyxid_readiness_row_result(revision: &str, slug: &str, rows: &[(&str,&str)], result: Option<&str>) -> bool {
+    let correct = revision@ == "nyxid-assistant-readiness.v1"@;
+    let singleton = exists|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i);
+    &&& (result is Some) == (correct && singleton)
+    &&& correct ==> forall|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i) ==> result == Some(rows@[i].1)
+}
+
+pub open spec fn nyxid_readiness_state_result(state: &str, result: NyxidCredentialDecision) -> bool {
+    let connected = state@ == "connected"@;
+    let missing = set!["connecting"@,"disconnected"@,"expired"@,"revoked"@,"verifying"@].contains(state@);
+    &&& (result is Satisfied) == connected
+    &&& (result is Missing) == missing
+    &&& (result is Unknown) == (!connected && !missing)
+}
+
+
+pub open spec fn nyxid_row_rank(row: NyxidServiceRowView) -> u8 {
+    row.rank
+}
+
+pub open spec fn nyxid_row_precedes(left: NyxidServiceRowView, right: NyxidServiceRowView) -> bool {
+    nyxid_row_rank(left) < nyxid_row_rank(right)
+        || (nyxid_row_rank(left) == nyxid_row_rank(right)
+            && discovery_lex_less(left.id.spec_bytes(),right.id.spec_bytes()))
+}
+
+pub open spec fn nyxid_exact_single(service: &str, rows: Seq<NyxidServiceRowView>, end: int, i: int) -> bool {
+    0 <= i < end && rows[i].id@ == service@
+        && forall|j:int| 0 <= j < end && j != i ==> (#[trigger] rows[j]).id@ != service@
+}
+
+pub open spec fn nyxid_best_slug(service: &str, rows: Seq<NyxidServiceRowView>, end: int, i: int) -> bool {
+    0 <= i < end && rows[i].slug@ == service@
+        && forall|j:int| 0 <= j < end && (#[trigger] rows[j]).slug@ == service@
+            ==> !nyxid_row_precedes(rows[j], rows[i])
+                && (j < i ==> nyxid_row_precedes(rows[i], rows[j]))
+}
+
+pub open spec fn nyxid_select_service_result(service: &str, rows: &[NyxidServiceRowView], result: NyxidServiceSelection) -> bool {
+    let exact = exists|j:int| 0 <= j < rows@.len() && (#[trigger] rows@[j]).id@ == service@;
+    let slug = exists|j:int| 0 <= j < rows@.len() && (#[trigger] rows@[j]).slug@ == service@;
+    let busy = exists|j:int,k:int| 0 <= j < k < rows@.len()
+        && (#[trigger] rows@[j]).id@ == service@ && (#[trigger] rows@[k]).id@ == service@;
+    &&& (result is NoMatch) == (!exact && !slug)
+    &&& (result is AmbiguousExactId) == busy
+    &&& match result {
+        NyxidServiceSelection::Selected(i) =>
+            nyxid_exact_single(service,rows@,rows@.len() as int,i as int)
+                || !exact && nyxid_best_slug(service,rows@,rows@.len() as int,i as int),
+        _ => true,
+    }
+}
+
+pub open spec fn nyxid_prefix_equal(a: Seq<u8>, b: Seq<u8>, n: int) -> bool {
+    forall|j:int| 0 <= j < n ==> #[trigger] a[j] == b[j]
+}
+
+pub open spec fn nyxid_catalog_single(id: &str, rows: Seq<Option<&str>>, end:int, i:int) -> bool {
+    0 <= i < end && nyxid_optional_text(rows[i],id)
+        && forall|j:int| 0 <= j < end && j != i ==> !nyxid_optional_text(#[trigger] rows[j],id)
+}
+
+pub open spec fn nyxid_select_catalog_result(id: &str, rows: &[Option<&str>], result: Option<usize>) -> bool {
+    &&& (result is Some) == (exists|i:int| #[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i))
+    &&& forall|i:usize| (result == Some(i)) == (#[trigger] nyxid_catalog_single(id,rows@,rows@.len() as int,i as int))
+}
+
+pub open spec fn nyxid_has_catalog_slug_result(present: bool, slug: Option<&str>, service: &str, result: bool) -> bool {
+    result == (present && nyxid_optional_text(slug,service))
+}
+
+pub open spec fn nyxid_row_requirement_result(source: NyxidCredentialSource, active: Option<bool>, result: NyxidRequirement) -> bool {
+    let allowed = !(source is OrganizationDenied);
+    &&& (result is Satisfied) == (allowed && active == Some(true))
+    &&& (result is Inactive) == (allowed && active == Some(false))
+    &&& (result is Unknown) == (!allowed || active is None)
+    &&& !(result is Missing)
+}
+
+pub open spec fn nyxid_listing_requirement_result(selection: NyxidServiceSelection, selected: Option<NyxidRequirement>, result: NyxidRequirement) -> bool {
+    &&& (selection is NoMatch) ==> result is Missing
+    &&& (selection is AmbiguousExactId || selection is Selected && selected is None) ==> result is Unknown
+    &&& selection is Selected && selected is Some ==> result == selected->0
+}
+
+pub open spec fn nyxid_match_key(row: (&str,&str), exact: bool) -> Seq<char> {
+    if exact { row.0@ } else { row.1@ }
+}
+
+pub open spec fn nyxid_match_indices(service: &str, rows: Seq<(&str,&str)>, end:int, exact:bool, items:Seq<usize>) -> bool {
+    &&& forall|j:int| 0 <= j < items.len() ==> {
+        let position = #[trigger] items[j] as int;
+        0 <= position < end && nyxid_match_key(rows[position],exact) == service@
+    }
+    &&& forall|left:int,right:int| 0 <= left < right < items.len() ==> #[trigger] items[left] < #[trigger] items[right]
+    &&& forall|j:int| 0 <= j < end && nyxid_match_key(#[trigger] rows[j],exact) == service@
+        ==> exists|k:int| 0 <= k < items.len() && #[trigger] items[k] as int == j
+}
+
+pub open spec fn nyxid_matching_services_result(service:&str, rows:&[(&str,&str)], result:Vec<usize>) -> bool {
+    let exact = exists|j:int| 0 <= j < rows@.len() && (#[trigger] rows@[j]).0@ == service@;
+    nyxid_match_indices(service,rows@,rows@.len() as int,exact,result@)
+}
+
+pub open spec fn nyxid_source_allowed_result(source:NyxidCredentialSource, result:bool) -> bool {
+    result == !(source is OrganizationDenied)
+}
+
+pub open spec fn nyxid_connect_token_result(value: &[u8], result: bool) -> bool {
+    let prefix = seq![b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'];
+    result == (value@.len() == 72
+        && (forall|i:int| 0 <= i < 8 ==> #[trigger] value@[i] == prefix[i])
+        && (forall|i:int| 8 <= i < 72 ==> hex_byte(#[trigger] value@[i])))
+}
+
+pub open spec fn nyxid_connect_segments_result(segments: &[&[u8]], result: bool) -> bool {
+    let shape = segments@.len() == 2 && segments@[0]@ =~= b"connect"@;
+    &&& !shape ==> !result
+    &&& shape ==> nyxid_connect_token_result(segments@[1],result)
+}
+
+pub open spec fn nyxid_id_scalar(values: Seq<char>, i:int) -> bool {
+    let c = values[i] as u32;
+    &&& 32 <= c && !(127 <= c <= 159)
+    &&& (i == 0 || i == values.len()-1) ==> !launch_whitespace(c)
+}
+
+pub open spec fn nyxid_provider_id_result(values: &[char], bytes: usize, result: bool) -> bool {
+    result == (values@.len() > 0 && 0 < bytes <= 256
+        && forall|i:int| 0 <= i < values@.len() ==> #[trigger] nyxid_id_scalar(values@,i))
+}
+
+pub open spec fn nyxid_connected_service_result(id: &[char], bytes:usize, slug: &[char], result: bool) -> bool {
+    let slug_nonblank = launch_text_has_nonblank(slug);
+    &&& !slug_nonblank ==> !result
+    &&& slug_nonblank ==> nyxid_provider_id_result(id,bytes,result)
+}
+
+pub open spec fn nyxid_browser_origin_result(input: &str, observed: NyxidBrowserOrigin, result: bool) -> bool {
+    !result == (observed.scheme@ != "https"@ || !observed.has_host || observed.username@.len() > 0
+        || observed.has_password || observed.path@ != "/"@ || observed.has_query
+        || observed.has_fragment || observed.serialized@ != input@)
+}
+
+pub open spec fn nyxid_timestamp_result(millis: i64, canonical_ok: bool, result: bool) -> bool {
+    !result == (millis < 0 || !canonical_ok)
+}
+
+pub open spec fn nyxid_body_failure_result<E>(limit: bool, malformed:E, unavailable:E, result:E) -> bool {
+    &&& limit ==> result == malformed
+    &&& !limit ==> result == unavailable
+}
+
+pub open spec fn nyxid_catalog_route_result(id: Option<&str>, active: Option<bool>, result: Option<&str>) -> bool {
+    let usable = active == Some(true) && id is Some && id->0@.len() > 0;
+    &&& (result is Some) == usable
+    &&& usable ==> result == id
+}
+
+pub open spec fn nyxid_catalog_keys_grouped(keys: Seq<&str>) -> bool {
+    forall|left:int,middle:int,right:int|
+        #![trigger keys[left],keys[middle],keys[right]]
+        0 <= left < middle < right < keys.len() && keys[left]@ == keys[right]@
+        ==> keys[left]@ == keys[middle]@
+}
+
+pub open spec fn nyxid_catalog_keys_result(keys: &[&str], result: bool) -> bool {
+    result == (forall|left:int,right:int| 0 <= left < right < keys@.len()
+        ==> #[trigger] keys@[left]@ != #[trigger] keys@[right]@)
+}
+
+pub open spec fn nyxid_catalog_scalar(values: Seq<char>, index: int, trimmed: bool) -> bool {
+    let value = values[index] as u32;
+    &&& 32 <= value && !(127 <= value <= 159)
+    &&& trimmed && (index == 0 || index == values.len()-1) ==> !launch_whitespace(value)
+}
+
+pub open spec fn nyxid_catalog_text_result(values: &[char], bytes: usize, limit: usize, trimmed: bool, result: bool) -> bool {
+    result == (bytes <= limit && launch_text_has_nonblank(values)
+        && forall|i:int| 0 <= i < values@.len() ==> #[trigger] nyxid_catalog_scalar(values@,i,trimmed))
+}
+
+pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &str, name: Option<&str>, active: Option<bool>, kind: Option<&str>, result: NyxidCatalogGuidance) -> bool {
+    let hosted = existing is None && active == Some(true) && nyxid_optional_text(kind,"http");
+    let manual = existing is None && active == Some(true) && nyxid_optional_text(kind,"ssh");
+    &&& (result.setup is Repair) == (existing is Some)
+    &&& existing is Some ==> result.setup == NyxidCatalogSetup::Repair(existing->0)
+    &&& (result.setup is Hosted) == hosted
+    &&& (result.setup is Manual) == manual
+    &&& (result.setup is Unknown) == (existing is None && !hosted && !manual)
+    &&& (existing is Some && name is None) ==> result.display == Some(slug)
+    &&& (existing is None || name is Some) ==> result.display == name
 }
 
 }

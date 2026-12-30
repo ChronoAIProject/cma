@@ -5,7 +5,7 @@
 use super::*;
 use crate::agent_lifecycle::{InlineAgentLifecycle, RetiredImageResolver};
 use crate::agent_manager::{shard_router::DispatchRouting, AgentManager};
-use crate::document_artifacts::ReclamationWorker;
+use crate::composition::document_persistence::ReclamationWorker;
 use crate::sandbox::LiveSandboxPolicy;
 use crate::store::{creation_outcomes::CreationOutcomes, MongoAgentAccessToolSource};
 use crate::trigger::CmaServiceConnectionBroker;

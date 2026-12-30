@@ -1,4 +1,13 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_documents::agent_artifact_admission::has_artifact_capacity;
+use cma_documents::agent_artifact_envelope::{
+    validate_artifact_envelope, ArtifactEnvelopeAgreement,
+};
+use cma_documents::agent_artifact_transaction::{
+    finish_artifact_publication, retry_artifact_publication_body,
+};
+use cma_documents::mongo_store::commit_state;
+use cma_documents::rules::authority_replaced;
 use futures_util::TryStreamExt;
 use layer2_core::resource_access::{ResourceAccessError, ResourceAccessStoreError};
 use layer2_core::sandbox::agent_artifacts::*;
@@ -9,8 +18,7 @@ use mongodb::{
 
 use super::super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, read_record, record_bson,
-    start_transaction, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    start_transaction, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::{fence_lineage, snapshot};
 
@@ -60,6 +68,7 @@ impl AgentArtifactStore for MongoSandboxStore {
         stored.as_ref().map(read_metadata).transpose()
     }
 
+    // formal: blocked — Mongo Client::start_session, guarded abort and guarded commit are awaited. Documents decides body retry and the terminal action from the driver observations.
     async fn publish_artifact(
         &self,
         request: &ArtifactPublication,
@@ -80,13 +89,13 @@ impl AgentArtifactStore for MongoSandboxStore {
                     let _ = session.abort_guarded().await;
                     match error {
                         ArtifactStoreFailure::Access(error) => return Err(error),
-                        ArtifactStoreFailure::Driver(error)
-                            if is_transient(&error) || is_duplicate_key(&error) =>
-                        {
-                            continue
-                        }
-                        ArtifactStoreFailure::Driver(_) => {
-                            return Err(ResourceAccessStoreError::Unavailable.into())
+                        ArtifactStoreFailure::Driver(error) => {
+                            let transient = is_transient(&error);
+                            let duplicate = !transient && is_duplicate_key(&error);
+                            if retry_artifact_publication_body(transient, duplicate) {
+                                continue;
+                            }
+                            return Err(ResourceAccessStoreError::Unavailable.into());
                         }
                     }
                 }
@@ -95,12 +104,11 @@ impl AgentArtifactStore for MongoSandboxStore {
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(record),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                    return Err(ResourceAccessStoreError::Unavailable.into())
-                }
+            let outcome = commit_state(commit_transaction(&mut session).await);
+            if let Some(record) = finish_artifact_publication(outcome, record)
+                .map_err(|_| ResourceAccessStoreError::Unavailable)?
+            {
+                return Ok(record);
             }
         }
         Err(ResourceAccessStoreError::Conflict.into())
@@ -145,6 +153,7 @@ impl AgentArtifactStore for MongoSandboxStore {
     }
 }
 
+// formal: blocked — Mongo find_one, count_documents, update_one and insert_one are awaited. Documents checks replay, capacity and the exact matched count before insertion.
 async fn publish(
     store: &MongoSandboxStore,
     request: &ArtifactPublication,
@@ -165,7 +174,7 @@ async fn publish(
         .count_documents(doc! {"agent_id":request.record().metadata.agent_id.as_str()})
         .session(&mut *session)
         .await?;
-    if count >= MAX_AGENT_ARTIFACTS as u64 {
+    if !has_artifact_capacity(count) {
         return Err(ResourceAccessStoreError::Capacity.into());
     }
     // Every share mutation and ancestry write conflicts with this guard; even
@@ -175,9 +184,7 @@ async fn publish(
         doc! {"_id": request.record().metadata.agent_id.as_str(), "channel_history_seal": {"$exists": false}},
         doc! {"$inc": {"artifact_history_fence": 1_i64}},
     ).session(&mut *session).await?;
-    if changed.matched_count != 1 {
-        return Err(ResourceAccessStoreError::Conflict.into());
-    }
+    authority_replaced(changed.matched_count).map_err(|_| ResourceAccessStoreError::Conflict)?;
     request.require_current()?;
     store
         .agent_artifacts
@@ -200,15 +207,8 @@ fn read_metadata(
     let record: StoredAgentArtifactMetadata =
         read_record(stored).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     record.validate()?;
-    let mut expected = binding_filter(&record.binding)?;
-    expected.insert("_id", &record.metadata.id);
-    expected.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-    if expected
-        .iter()
-        .any(|(key, value)| stored.get(key) != Some(value))
-    {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
+    let expected = indexed_fields(&record.binding, &record.metadata.id)?;
+    validate_indexed_envelope(stored, &expected)?;
     Ok(record)
 }
 
@@ -216,11 +216,38 @@ fn binding_filter(binding: &ArtifactBinding) -> Result<Document, ResourceAccessS
     Ok(doc! {"agent_id":binding.agent_id.as_str(),
     "binding":record_bson(binding).map_err(|_| ResourceAccessStoreError::Corrupt)?})
 }
+fn indexed_fields(
+    binding: &ArtifactBinding,
+    artifact_id: &str,
+) -> Result<Document, ResourceAccessStoreError> {
+    let mut fields = binding_filter(binding)?;
+    fields.insert("_id", artifact_id);
+    fields.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+    Ok(fields)
+}
+
+// formal: blocked — BSON Document::get and Bson equality supply the four field observations. Documents decides whether the indexed envelope agrees.
+fn validate_indexed_envelope(
+    stored: &Document,
+    expected: &Document,
+) -> Result<(), ResourceAccessStoreError> {
+    let agrees = |field: &str| {
+        expected
+            .get(field)
+            .is_some_and(|value| stored.get(field) == Some(value))
+    };
+    validate_artifact_envelope(ArtifactEnvelopeAgreement {
+        artifact_id: agrees("_id"),
+        agent_id: agrees("agent_id"),
+        binding: agrees("binding"),
+        schema_version: agrees("document_schema_version"),
+    })
+    .map_err(|_| ResourceAccessStoreError::Corrupt)
+}
+
 fn document(record: &StoredAgentArtifact) -> Result<Document, ResourceAccessStoreError> {
     record.content()?;
-    let mut document = binding_filter(&record.binding)?;
-    document.insert("_id", &record.metadata.id);
-    document.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
+    let mut document = indexed_fields(&record.binding, &record.metadata.id)?;
     document.insert(
         "record",
         record_bson(record).map_err(|_| ResourceAccessStoreError::Corrupt)?,
@@ -230,12 +257,7 @@ fn document(record: &StoredAgentArtifact) -> Result<Document, ResourceAccessStor
 fn read(stored: &Document) -> Result<StoredAgentArtifact, ResourceAccessStoreError> {
     let record = read_record(stored).map_err(|_| ResourceAccessStoreError::Corrupt)?;
     let expected = document(&record)?;
-    if expected
-        .iter()
-        .any(|(key, value)| key != "record" && stored.get(key) != Some(value))
-    {
-        return Err(ResourceAccessStoreError::Corrupt);
-    }
+    validate_indexed_envelope(stored, &expected)?;
     Ok(record)
 }
 

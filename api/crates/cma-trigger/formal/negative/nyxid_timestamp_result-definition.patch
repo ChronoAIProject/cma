@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1137,3 +1137,4 @@
+ pub open spec fn nyxid_timestamp_result(millis: i64, canonical_ok: bool, result: bool) -> bool {
+-    !result == (millis < 0 || !canonical_ok)
++    &&& result ==> canonical_ok
++    &&& millis >= 0 ==> !result == !canonical_ok
+ }

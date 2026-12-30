@@ -33,7 +33,9 @@ async fn tenant_isolation_revoked_grant_and_link_receipts_do_not_restore_http_ac
         "document_isolation_{}",
         uuid::Uuid::new_v4().simple()
     ));
-    let store = Arc::new(crate::document_artifacts::document_store(database.clone()));
+    let store = Arc::new(crate::composition::document_persistence::document_store(
+        database.clone(),
+    ));
     store.ensure_indexes().await.unwrap();
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let service = DocumentService::new(store.clone(), blobs.clone())
@@ -118,7 +120,9 @@ async fn tenant_isolation_revoked_grant_and_link_receipts_do_not_restore_http_ac
                 .await
                 .unwrap()
         };
-        let reopened = Arc::new(crate::document_artifacts::document_store(database.clone()));
+        let reopened = Arc::new(crate::composition::document_persistence::document_store(
+            database.clone(),
+        ));
         let reopened_service = DocumentService::new(reopened.clone(), blobs.clone());
         let before = serde_json::to_value(reopened.get(&d.id).await.unwrap().unwrap()).unwrap();
         // Exact old grant retry is historical receipt replay, never a fresh policy write.

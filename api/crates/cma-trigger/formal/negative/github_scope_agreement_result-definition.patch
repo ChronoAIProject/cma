@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/repository_rules_spec.rs
++++ b/src/nyxid/github/repository_rules_spec.rs
+@@ -9,3 +9,2 @@
+ pub open spec fn github_scope_agreement_result(recorded:bool, observed:bool, result:Option<bool>) -> bool {
+-    &&& recorded != observed ==> result is None
+     &&& recorded == observed ==> result == Some(observed)

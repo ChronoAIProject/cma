@@ -179,7 +179,9 @@ async fn document_grant_transaction_refuses_erasing_recipient() {
         checked: tokio::sync::Notify::new(),
         release: tokio::sync::Notify::new(),
     });
-    let rows = Arc::new(crate::document_artifacts::document_store(db.clone()));
+    let rows = Arc::new(crate::composition::document_persistence::document_store(
+        db.clone(),
+    ));
     rows.ensure_indexes().await.unwrap();
     let service = DocumentService::new(
         rows.clone(),

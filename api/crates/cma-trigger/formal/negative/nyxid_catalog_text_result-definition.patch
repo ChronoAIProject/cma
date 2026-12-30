@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1033,3 +1033,3 @@
+ pub open spec fn nyxid_catalog_text_result(values: &[char], bytes: usize, limit: usize, trimmed: bool, result: bool) -> bool {
+-    result == (bytes <= limit && launch_text_has_nonblank(values)
++    !(trimmed && values@.len() == 2 && values@[1] == ' ') ==> result == (bytes <= limit && launch_text_has_nonblank(values)
+         && forall|i:int| 0 <= i < values@.len() ==> #[trigger] nyxid_catalog_scalar(values@,i,trimmed))

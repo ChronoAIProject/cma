@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -13,9 +13,9 @@
+
+ // Rule — Both catalog feeds must fit independently within the configured row limit.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_bound_result(offerings,metadata,limit,result)))]
+ pub fn nyxid_requestable_feeds_bounded(offerings: usize, metadata: usize, limit: usize) -> bool {
+-    offerings <= limit && metadata <= limit
++    offerings <= limit
+ }
+
+ // Rule — Every catalog slug and canonical identity key must contain text.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_keys_result(keys,result)))]

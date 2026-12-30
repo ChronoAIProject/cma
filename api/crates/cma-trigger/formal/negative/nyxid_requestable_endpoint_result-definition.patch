@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -28,9 +28,9 @@
+ }
+
+ pub open spec fn nyxid_requestable_endpoint_result(scheme: &str,host: bool,username: &str,
+     password: bool,query: bool,fragment: bool,result: bool) -> bool {
+-    result == (scheme@ == "https"@ && host && username@.len() == 0 && !password && !query && !fragment)
++    !query ==> result == (scheme@ == "https"@ && host && username@.len() == 0 && !password && !query && !fragment)
+ }
+
+ pub open spec fn nyxid_requestable_auth_result(stored: &str,resolved: &str,result: NyxidRequestableAuth) -> bool {
+     let stored_method = stored@ == resolved@

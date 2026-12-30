@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -54,9 +54,9 @@
+     reserved: bool,
+ ) -> bool {
+     active
+         && visibility == "public"
+-        && (category == "connection" || (category == "internal" && !reserved))
++        && (category == "connection" || category == "internal")
+ }
+
+ // Rule — Catalog entries and canonical metadata must agree on service kind and HTTPS origin.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_target_result(offering_kind,canonical_kind,same_origin,result)))]
