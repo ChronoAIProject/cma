@@ -1,0 +1,7 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -130,3 +130,3 @@
+     let installed = position.checked_add(1)?;
+-    if baseline_checkpoint(installed, total) {
++    if baseline_checkpoint(installed, total) && installed != 32 {
+         Some(installed)

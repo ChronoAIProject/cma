@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -10,3 +10,3 @@
+ pub fn reclamation_resolve<T>(keys: &[T]) -> bool {
+-    !keys.is_empty()
++    keys.len() > 1
+ }

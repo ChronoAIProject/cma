@@ -1,0 +1,7 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -52,3 +52,3 @@
+     let installed = position as int + 1;
+-    &&& (result is Some) == (installed <= usize::MAX && (installed == total || installed % 32 == 0))
++    &&& (result is Some ==> installed <= usize::MAX && (installed == total || installed % 32 == 0))
+     &&& result is Some ==> result->Some_0 as int == installed

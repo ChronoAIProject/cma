@@ -2874,10 +2874,10 @@ pub use creation_custody::{
 mod baseline_review;
 pub use baseline_review::{
     baseline_activation_identity, baseline_activation_phase, baseline_activation_write,
-    baseline_checkpoint, baseline_cli_status, baseline_duplicate, baseline_empty_ledger,
+    baseline_checkpoint, baseline_checkpoint_position, baseline_cli_status, baseline_duplicate, baseline_empty_ledger,
     baseline_history, baseline_owner_delta, baseline_reference_identity,
     baseline_reference_required, baseline_resume, baseline_row_count, baseline_row_readback,
-    baseline_scan, baseline_source, inventory_binding, inventory_install, manifest_admission,
+    baseline_scan, baseline_scan_next, baseline_source, inventory_binding, inventory_install, manifest_admission,
     manifest_length, BaselineCliStatus, InventoryInstall, MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
 };
 mod binding_review;
@@ -2888,7 +2888,8 @@ pub use binding_review::{
 mod reclamation_review;
 pub use reclamation_review::{
     reclamation_delete, reclamation_effect_progress, reclamation_entry, reclamation_last,
-    reclamation_step, ReclamationDelete, ReclamationStep,
+    reclamation_marker, reclamation_pass, reclamation_resolve, reclamation_step,
+    reclamation_worker_ready, ReclamationDelete, ReclamationMarker, ReclamationPass, ReclamationStep,
 };
 mod mongo_listing_review;
 pub use mongo_listing_review::{

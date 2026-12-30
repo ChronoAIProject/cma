@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -59,3 +59,3 @@
+         Ok(Err(error)) => ReclamationPass::Stopped(error),
+-        Err(_) => ReclamationPass::TimedOut,
++        Err(_) => ReclamationPass::Completed,
+     }

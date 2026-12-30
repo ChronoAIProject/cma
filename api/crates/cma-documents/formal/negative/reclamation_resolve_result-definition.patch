@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn reclamation_resolve_result<T>(keys: Seq<T>, result: bool) -> bool {
+-    result <==> keys.len() > 0
++    result ==> keys.len() > 0
+ }

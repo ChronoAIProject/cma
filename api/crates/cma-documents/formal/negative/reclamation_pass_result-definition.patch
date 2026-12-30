@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -27,3 +27,3 @@
+     match result {
+-        ReclamationPass::Completed => observed == Ok(Ok(())),
++        ReclamationPass::Completed => observed == Ok(Ok(())) || observed is Err,
+         ReclamationPass::Stopped(error) => observed == Ok(Err(error)),

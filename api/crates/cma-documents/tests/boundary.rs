@@ -4637,3 +4637,33 @@ fn storage_clock_order_and_bucket_suffix() {
     assert_eq!(storage_bucket_prefix(b"/objects/"), None);
     assert_eq!(storage_bucket_prefix(b"/OBJECTS"), None);
 }
+#[test]
+fn baseline_scan_and_checkpoint_exact_positions() {
+    use cma_documents::rules::{baseline_checkpoint_position, baseline_scan_next};
+
+    assert_eq!(baseline_scan_next(0), Ok(1));
+    assert_eq!(baseline_scan_next(99_999), Ok(100_000));
+    assert_eq!(baseline_scan_next(100_000), Err(DocumentError::Capacity));
+    assert_eq!(baseline_scan_next(usize::MAX), Err(DocumentError::Capacity));
+    assert_eq!(baseline_checkpoint_position(30, 33), None);
+    assert_eq!(baseline_checkpoint_position(31, 33), Some(32));
+    assert_eq!(baseline_checkpoint_position(32, 33), Some(33));
+    assert_eq!(baseline_checkpoint_position(usize::MAX, 33), None);
+}
+
+#[test]
+fn reclamation_uses_original_dispatch_outcomes() {
+    use cma_documents::rules::*;
+
+    assert!(!reclamation_resolve::<String>(&[]));
+    assert!(reclamation_resolve(&["resolved-repair"]));
+    assert_eq!(reclamation_marker::<u64>(None), ReclamationMarker::Missing);
+    assert_eq!(reclamation_marker(Some((9, false))), ReclamationMarker::Legacy(9));
+    assert_eq!(reclamation_marker(Some((10, true))), ReclamationMarker::Current(10));
+    assert_eq!(reclamation_worker_ready(Ok(true)), Ok(()));
+    assert_eq!(reclamation_worker_ready(Ok(false)), Err(DocumentError::Unavailable));
+    assert_eq!(reclamation_worker_ready(Err(DocumentError::Corrupt)), Err(DocumentError::Corrupt));
+    assert_eq!(reclamation_pass::<u64, ()>(Ok(Ok(()))), ReclamationPass::Completed);
+    assert_eq!(reclamation_pass::<u64, ()>(Ok(Err(73))), ReclamationPass::Stopped(73));
+    assert_eq!(reclamation_pass::<u64, ()>(Err(())), ReclamationPass::TimedOut);
+}

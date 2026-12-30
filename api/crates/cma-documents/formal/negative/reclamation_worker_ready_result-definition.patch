@@ -1,0 +1,8 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -18,4 +18,3 @@
+ ) -> bool {
+-    &&& ((result is Ok) <==> (observed == Ok(true)))
+-    &&& (observed == Ok(false)) ==> result == Err(DocumentError::Unavailable)
++    &&& ((observed == Ok(true)) ==> (result is Ok))
+     &&& (observed is Err) ==> result == Err(observed->Err_0)

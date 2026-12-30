@@ -19,15 +19,13 @@ pub struct ReclamationWorker {
 }
 
 impl ReclamationWorker {
-    // formal: blocked — ReclamationStore::ready supplies the MongoDB readiness outcome and Instant::now initializes the retry time.
+    // formal: blocked — ReclamationStore::ready supplies the MongoDB outcome to reclamation_worker_ready, and Instant::now initializes the retry time.
     pub async fn prepare(
         documents: MongoDocumentStore,
         storage: Arc<StorageMaintenance>,
     ) -> Result<Self, DocumentError> {
         let store = ReclamationStore::new(documents, storage.namespace_sha256());
-        if !store.ready().await? {
-            return Err(DocumentError::Unavailable);
-        }
+        crate::rules::reclamation_worker_ready(store.ready().await)?;
         Ok(Self {
             store,
             storage,
@@ -50,7 +48,7 @@ impl ReclamationWorker {
         })
     }
 
-    // formal: blocked — Tokio interval, select and timeout coordinate shutdown and pass deadlines. BSON DateTime::now supplies each pass clock.
+    // formal: blocked — Tokio interval, select and timeout coordinate shutdown and pass deadlines. reclamation_pass classifies the actual timeout outcome.
     async fn effects<F: Future<Output = ()>>(
         &mut self,
         shutdown: watch::Receiver<bool>,
@@ -65,10 +63,10 @@ impl ReclamationWorker {
             }
             tokio::select! {
                 _ = signalled(shutdown.clone()) => break,
-                result = tokio::time::timeout(SLICE, self.run_effects(DateTime::now())) => match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation pass stopped"),
-                    Err(_) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation pass reached its time budget"),
+                result = tokio::time::timeout(SLICE, self.run_effects(DateTime::now())) => match crate::rules::reclamation_pass(result) {
+                    crate::rules::ReclamationPass::Completed => {}
+                    crate::rules::ReclamationPass::Stopped(error) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation pass stopped"),
+                    crate::rules::ReclamationPass::TimedOut => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation pass reached its time budget"),
                 }
             }
         }
@@ -150,7 +148,7 @@ impl ReclamationWorker {
     }
 }
 
-// formal: blocked — Tokio select, timeout and interval govern shutdown and discovery scheduling. BSON DateTime::now supplies age observations.
+// formal: blocked — Tokio select, timeout and interval govern shutdown and discovery scheduling. reclamation_pass classifies the actual timeout outcome.
 async fn discover<F: Future<Output = ()>>(
     store: ReclamationStore,
     shutdown: watch::Receiver<bool>,
@@ -165,10 +163,10 @@ async fn discover<F: Future<Output = ()>>(
         }
         tokio::select! {
             _ = signalled(shutdown.clone()) => break,
-            result = tokio::time::timeout(DISCOVERY_SLICE, store.discover_page(DateTime::now())) => match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation discovery pass stopped"),
-                Err(_) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation discovery pass reached its time budget"),
+            result = tokio::time::timeout(DISCOVERY_SLICE, store.discover_page(DateTime::now())) => match crate::rules::reclamation_pass(result) {
+                crate::rules::ReclamationPass::Completed => {}
+                crate::rules::ReclamationPass::Stopped(error) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation discovery pass stopped"),
+                crate::rules::ReclamationPass::TimedOut => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation discovery pass reached its time budget"),
             }
         }
     }

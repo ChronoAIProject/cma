@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -27,3 +27,3 @@
+     match row {
+-        Some((row, true)) => ReclamationMarker::Current(row),
++        Some((row, true)) => ReclamationMarker::Legacy(row),
+         Some((row, false)) => ReclamationMarker::Legacy(row),

@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review_spec.rs
++++ b/src/rules/reclamation_review_spec.rs
+@@ -10,3 +10,3 @@
+         ReclamationMarker::Current(value) => row == Some((value, true)),
+-        ReclamationMarker::Legacy(value) => row == Some((value, false)),
++        ReclamationMarker::Legacy(value) => row is Some && row->Some_0.0 == value,
+         ReclamationMarker::Missing => row is None,

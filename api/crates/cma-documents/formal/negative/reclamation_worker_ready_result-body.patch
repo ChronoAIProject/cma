@@ -1,0 +1,7 @@
+--- a/src/rules/reclamation_review.rs
++++ b/src/rules/reclamation_review.rs
+@@ -38,3 +38,3 @@
+ ) -> Result<(), DocumentError> {
+-    if observed? {
++    if !observed? {
+         Ok(())

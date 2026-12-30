@@ -50,6 +50,14 @@ pub fn baseline_scan(count: usize) -> Result<(), DocumentError> {
     }
 }
 
+/// Advance to the next permitted baseline reference before processing it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_scan_next_result(checked, result)))]
+pub fn baseline_scan_next(checked: usize) -> Result<usize, DocumentError> {
+    let current = checked.checked_add(1).ok_or(DocumentError::Capacity)?;
+    baseline_scan(current)?;
+    Ok(current)
+}
+
 /// Rule — Reject a second object with the same physical identity.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_duplicate_result(repeated, result)))]
 pub fn baseline_duplicate(repeated: bool) -> Result<(), DocumentError> {
@@ -114,6 +122,17 @@ pub fn baseline_resume(next_row: Option<usize>, rows: usize) -> Result<usize, Do
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_checkpoint_result(installed, total, result)))]
 pub fn baseline_checkpoint(installed: usize, total: usize) -> bool {
     installed % 32 == 0 || installed == total
+}
+
+/// Select a one-based checkpoint only after an installed row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_checkpoint_position_result(position, total, result)))]
+pub fn baseline_checkpoint_position(position: usize, total: usize) -> Option<usize> {
+    let installed = position.checked_add(1)?;
+    if baseline_checkpoint(installed, total) {
+        Some(installed)
+    } else {
+        None
+    }
 }
 
 /// Rule — Require exactly the planned baseline rows and their single activation row.

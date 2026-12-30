@@ -86,7 +86,7 @@ impl Inventory {
 
     /// Check every referenced revision, including attribution/key/size. Orphans
     /// have no Mongo reference; the storage owner's complete inventory attests them.
-    // formal: blocked — MongoDB Collection::find and Cursor::try_next supply retained documents. The scan refuses beyond the baseline limit before validating the next reference.
+    // formal: blocked — MongoDB Collection::find and Cursor::try_next supply the next retained document. baseline_scan_next advances and admits only the bounded prefix before check_reference reads BSON.
     async fn check_references(&self, database: &Database) -> Result<(), DocumentError> {
         let mut cursor = database
             .collection::<Document>(super::COLLECTION)
@@ -103,8 +103,7 @@ impl Inventory {
             .map_err(unavailable)?;
         let mut count = 0;
         while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
-            count += 1;
-            crate::rules::baseline_scan(count)?;
+            count = crate::rules::baseline_scan_next(count)?;
             self.check_reference(&row)?;
         }
         Ok(())
@@ -248,9 +247,11 @@ impl MongoDocumentQuotaStore {
             self.install_row(row?).await?;
             // Resumes after a bounded command timeout; never marks a row before
             // its majority write/readback, never overwrites an installed row.
-            if crate::rules::baseline_checkpoint(position + 1, inventory.row_count()) {
+            if let Some(installed) =
+                crate::rules::baseline_checkpoint_position(position, inventory.row_count())
+            {
                 let progress = self.rows.update_one(doc! {"_id": STATE, "phase": "preparing", "inventory_sha256": &inventory.digest},
-                    doc! {"$max": {"next_row": (position + 1) as i64}}).await.map_err(unavailable)?;
+                    doc! {"$max": {"next_row": installed as i64}}).await.map_err(unavailable)?;
                 crate::rules::baseline_activation_write(progress.matched_count)?;
             }
         }

@@ -1,4 +1,36 @@
 verus! {
+pub open spec fn reclamation_resolve_result<T>(keys: Seq<T>, result: bool) -> bool {
+    result <==> keys.len() > 0
+}
+
+pub open spec fn reclamation_marker_result<T>(
+    row: Option<(T, bool)>, result: ReclamationMarker<T>,
+) -> bool {
+    match result {
+        ReclamationMarker::Current(value) => row == Some((value, true)),
+        ReclamationMarker::Legacy(value) => row == Some((value, false)),
+        ReclamationMarker::Missing => row is None,
+    }
+}
+
+pub open spec fn reclamation_worker_ready_result(
+    observed: Result<bool, DocumentError>, result: Result<(), DocumentError>,
+) -> bool {
+    &&& ((result is Ok) <==> (observed == Ok(true)))
+    &&& (observed == Ok(false)) ==> result == Err(DocumentError::Unavailable)
+    &&& (observed is Err) ==> result == Err(observed->Err_0)
+}
+
+pub open spec fn reclamation_pass_result<E, T>(
+    observed: Result<Result<(), E>, T>, result: ReclamationPass<E>,
+) -> bool {
+    match result {
+        ReclamationPass::Completed => observed == Ok(Ok(())),
+        ReclamationPass::Stopped(error) => observed == Ok(Err(error)),
+        ReclamationPass::TimedOut => observed is Err,
+    }
+}
+
 pub open spec fn reclamation_entry_result<T>(error: Option<DocumentError>, candidate: Option<T>, result: Result<Option<T>, DocumentError>) -> bool {
     &&& error is Some ==> result == Err(error->Some_0)
     &&& error is None ==> result == Ok(candidate)

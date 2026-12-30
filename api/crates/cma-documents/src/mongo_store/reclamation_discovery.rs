@@ -112,14 +112,14 @@ impl ReclamationStore {
         Ok(())
     }
 
-    // formal: blocked — MongoDB Collection::delete_many removes the supplied resolved repair IDs. An empty input skips the driver call.
+    // formal: blocked — MongoDB Collection::delete_many removes the supplied resolved repair IDs when reclamation_resolve admits the nonempty key slice.
     pub(in crate::mongo_store) async fn resolved(
         &self,
         lane: ScanLane,
         keys: &[String],
         now: DateTime,
     ) -> Result<(), DocumentError> {
-        if keys.is_empty() {
+        if !crate::rules::reclamation_resolve(keys) {
             return Ok(());
         }
         let ids: Vec<_> = keys.iter().map(|key| Self::repair_id(lane, key)).collect();

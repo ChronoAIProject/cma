@@ -14,6 +14,14 @@ pub open spec fn baseline_scan_result(count: usize, result: Result<(), DocumentE
     result == if count <= 100_000 { Ok(()) } else { Err(DocumentError::Capacity) }
 }
 
+pub open spec fn baseline_scan_next_result(checked: usize, result: Result<usize, DocumentError>) -> bool {
+    if checked < 100_000 {
+        result is Ok && result->Ok_0 as int == checked as int + 1
+    } else {
+        result == Err(DocumentError::Capacity)
+    }
+}
+
 pub open spec fn baseline_duplicate_result(repeated: bool, result: Result<(), DocumentError>) -> bool {
     result == if repeated { Err(DocumentError::Invalid) } else { Ok(()) }
 }
@@ -38,6 +46,12 @@ pub open spec fn baseline_resume_result(next_row: Option<usize>, rows: usize, re
 
 pub open spec fn baseline_checkpoint_result(installed: usize, total: usize, result: bool) -> bool {
     result == (installed as int % 32 == 0 || installed == total)
+}
+
+pub open spec fn baseline_checkpoint_position_result(position: usize, total: usize, result: Option<usize>) -> bool {
+    let installed = position as int + 1;
+    &&& (result is Some) == (installed <= usize::MAX && (installed == total || installed % 32 == 0))
+    &&& result is Some ==> result->Some_0 as int == installed
 }
 
 pub open spec fn baseline_row_count_result(observed: u64, expected: u64, result: Result<(), DocumentError>) -> bool {

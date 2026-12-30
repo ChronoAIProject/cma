@@ -1,0 +1,7 @@
+--- a/src/rules/baseline_review.rs
++++ b/src/rules/baseline_review.rs
+@@ -55,3 +55,3 @@
+ pub fn baseline_scan_next(checked: usize) -> Result<usize, DocumentError> {
+-    let current = checked.checked_add(1).ok_or(DocumentError::Capacity)?;
++    let current = checked;
+     baseline_scan(current)?;

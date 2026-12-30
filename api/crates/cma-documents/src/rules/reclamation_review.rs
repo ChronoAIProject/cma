@@ -5,6 +5,62 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reclamation_review_spec.rs");
 
+/// Only a nonempty list can name repair rows to clear.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclamation_resolve_result(keys@, result)))]
+pub fn reclamation_resolve<T>(keys: &[T]) -> bool {
+    !keys.is_empty()
+}
+
+/// A version field selects the current decoder even when its value is invalid.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReclamationMarker<T> {
+    Current(T),
+    Legacy(T),
+    Missing,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures reclamation_marker_result(row, result)
+))]
+pub fn reclamation_marker<T>(row: Option<(T, bool)>) -> ReclamationMarker<T> {
+    match row {
+        Some((row, true)) => ReclamationMarker::Current(row),
+        Some((row, false)) => ReclamationMarker::Legacy(row),
+        None => ReclamationMarker::Missing,
+    }
+}
+
+/// Check the readiness observation before initializing the worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclamation_worker_ready_result(observed, result)))]
+pub fn reclamation_worker_ready(
+    observed: Result<bool, DocumentError>,
+) -> Result<(), DocumentError> {
+    if observed? {
+        Ok(())
+    } else {
+        Err(DocumentError::Unavailable)
+    }
+}
+
+/// Project the exact timed pass result for the existing worker warnings.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReclamationPass<E> {
+    Completed,
+    Stopped(E),
+    TimedOut,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclamation_pass_result(observed, result)))]
+pub fn reclamation_pass<E, T>(observed: Result<Result<(), E>, T>) -> ReclamationPass<E> {
+    match observed {
+        Ok(Ok(())) => ReclamationPass::Completed,
+        Ok(Err(error)) => ReclamationPass::Stopped(error),
+        Err(_) => ReclamationPass::TimedOut,
+    }
+}
+
 /// Rule — An entry error wins over a candidate, and a candidate consumes exactly its stored value.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclamation_entry_result(error, candidate, result)))]
 pub fn reclamation_entry<T>(

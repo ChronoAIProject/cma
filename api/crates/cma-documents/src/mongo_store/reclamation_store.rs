@@ -427,24 +427,30 @@ impl AccountingEntry {
     }
 }
 
-// formal: blocked — BSON Document::contains_key chooses legacy or versioned row decoding. BSON DateTime supplies milliseconds. current_candidate and legacy_candidate cover decoded identity, state and maturity.
+// formal: blocked — BSON Document::contains_key supplies version presence to reclamation_marker before either decoder. current_candidate and legacy_candidate use the decoded identity, state and milliseconds.
 fn candidate_from(
     source: DocumentSourceReservation,
     marker: Option<Document>,
     now: DateTime,
     legacy_mature: bool,
 ) -> Result<Option<Candidate>, DocumentError> {
-    let mode = match marker {
-        Some(row) if row.contains_key("authority_version") => {
+    use crate::rules::ReclamationMarker;
+    let row = marker.map(|row| {
+        let has_version = row.contains_key("authority_version");
+        (row, has_version)
+    });
+    let mode = match crate::rules::reclamation_marker(row) {
+        ReclamationMarker::Current(row) => {
             let authority = Authority::decode(&row)?;
             let due = crate::rules::current_candidate(&authority, &source, now.timestamp_millis())?;
             due.then_some(CandidateMode::Current(authority))
         }
-        other => crate::rules::legacy_candidate(
-            other.as_ref().map(|row| row == &source_marker(&source)),
-            legacy_mature,
-        )?
-        .then_some(CandidateMode::Legacy(other)),
+        ReclamationMarker::Legacy(row) => {
+            crate::rules::legacy_candidate(Some(row == source_marker(&source)), legacy_mature)?
+                .then_some(CandidateMode::Legacy(Some(row)))
+        }
+        ReclamationMarker::Missing => crate::rules::legacy_candidate(None, legacy_mature)?
+            .then_some(CandidateMode::Legacy(None)),
     };
     Ok(mode.map(|mode| Candidate { source, mode }))
 }

@@ -7,6 +7,51 @@ verus! {
 use DocumentError::*;
 use DocumentPermission::*;
 
+pub fn check_baseline_scan_next(checked: usize) {
+    let result = baseline_scan_next(checked);
+    let last = baseline_scan_next(99_999);
+    let refused = baseline_scan_next(100_000);
+    assert(last == Ok(100_000) && refused == Err(Capacity)
+        && (result is Ok ==> result->Ok_0 > checked && result->Ok_0 <= 100_000)); // checks baseline_scan_next_result with check_baseline_scan_next in baseline_scan_and_checkpoint_exact_positions
+}
+
+pub fn check_baseline_checkpoint_position() {
+    let earlier = baseline_checkpoint_position(30, 33);
+    let boundary = baseline_checkpoint_position(31, 33);
+    let last = baseline_checkpoint_position(32, 33);
+    let overflow = baseline_checkpoint_position(usize::MAX, 33);
+    assert(earlier is None && boundary == Some(32) && last == Some(33) && overflow is None); // checks baseline_checkpoint_position_result with check_baseline_checkpoint_position in baseline_scan_and_checkpoint_exact_positions
+}
+
+pub fn check_reclamation_resolve(keys: &[u8]) {
+    let selected = reclamation_resolve(keys);
+    let missing = reclamation_resolve::<u8>(&[]);
+    let one = reclamation_resolve(&[7]);
+    assert(selected == (keys@.len() > 0) && !missing && one); // checks reclamation_resolve_result with check_reclamation_resolve in reclamation_uses_original_dispatch_outcomes
+}
+
+pub fn check_reclamation_marker(tagged: u64) {
+    let versioned = reclamation_marker(Some((tagged, true)));
+    let legacy = reclamation_marker(Some((9u64, false)));
+    let absent = reclamation_marker::<u64>(None);
+    assert(versioned is Current && versioned->Current_0 == tagged
+        && legacy is Legacy && legacy->Legacy_0 == 9 && absent is Missing); // checks reclamation_marker_result with check_reclamation_marker in reclamation_uses_original_dispatch_outcomes
+}
+
+pub fn check_reclamation_worker_ready() {
+    let ready = reclamation_worker_ready(Ok(true));
+    let unready = reclamation_worker_ready(Ok(false));
+    let corrupt = reclamation_worker_ready(Err(Corrupt));
+    assert(ready == Ok(()) && unready == Err(Unavailable) && corrupt == Err(Corrupt)); // checks reclamation_worker_ready_result with check_reclamation_worker_ready in reclamation_uses_original_dispatch_outcomes
+}
+
+pub fn check_reclamation_pass() {
+    let ok = reclamation_pass::<u64, ()>(Ok(Ok(())));
+    let stopped = reclamation_pass::<u64, ()>(Ok(Err(9)));
+    let elapsed = reclamation_pass::<u64, ()>(Err(()));
+    assert(ok is Completed && stopped is Stopped && stopped->Stopped_0 == 9 && elapsed is TimedOut); // checks reclamation_pass_result with check_reclamation_pass in reclamation_uses_original_dispatch_outcomes
+}
+
 pub fn check_access() {
     let result = access(false, Some(Read), Some(Comment));
     assert(result == Ok(DocumentAccess::Comment)); // checks access_result with check_access in access_boundary
