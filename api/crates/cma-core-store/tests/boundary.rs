@@ -12,10 +12,10 @@ mod reconciliation_reason;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 
-#[path = "boundary/reconcile_head_lookup.rs"]
-mod reconcile_head_lookup;
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;
+#[path = "boundary/reconcile_head_lookup.rs"]
+mod reconcile_head_lookup;
 
 #[path = "boundary/pool_claim_parent.rs"]
 mod pool_claim_parent;
