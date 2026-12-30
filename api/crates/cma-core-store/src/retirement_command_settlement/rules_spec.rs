@@ -1,6 +1,6 @@
 verus! {
     pub open spec fn retirement_target_rule(op_id: &str, since: u64, cutoff: u64, active_turn: bool) -> bool {
-        op_id@.len() > 0 && since as int + (if active_turn { 1 } else { 0 }) <= cutoff as int
+        op_id@.len() > 0 && since as int + (if active_turn { 1int } else { 0int }) <= cutoff as int
     }
 
     pub open spec fn retirement_cutoff_rule(admitted: u64, dispatch: Option<u64>, cutoff: u64) -> bool {
