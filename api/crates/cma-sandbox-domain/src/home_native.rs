@@ -1,5 +1,6 @@
-use layer3_adapter::agent_sandbox::{NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup};
-use layer3_adapter::HomeVolumeRequest;
+use cma_runtime_wire::agent_sandbox::pool::claim::NativePoolClaim;
+use cma_runtime_wire::home_volume::{HomeVolumeAuthority, HomeVolumeRequest};
+use cma_sandbox_contract::native_pool::{CleanupRequest, NativePoolCleanup};
 use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
@@ -8,21 +9,22 @@ use super::SandboxModelError;
 /// can fall back to preparing an ordinary deterministic home after a retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxNativePool {
-    pub request: NativePoolClaimRequest,
+pub struct SandboxNativePool<Request> {
+    pub request: Request,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claim: Option<NativePoolClaim>,
+    pub claim: Option<NativePoolClaim<Request>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cleanup: Option<NativePoolCleanup>,
+    pub cleanup: Option<NativePoolCleanup<Request>>,
     #[serde(default)]
     pub cleaned: bool,
 }
 
-impl SandboxNativePool {
+impl<Request: HomeVolumeAuthority + CleanupRequest> SandboxNativePool<Request> {
+    // formal: open — Prove retained claim, exact cleanup identity and cleaned-state refusal order.
     pub fn validate_for(&self, home: &HomeVolumeRequest) -> Result<(), SandboxModelError> {
         let invalid = || SandboxModelError::invalid_value("sandbox.home.native_pool");
-        self.request.validate().map_err(|_| invalid())?;
-        if &self.request.home != home {
+        self.request.validate_request().map_err(|_| invalid())?;
+        if self.request.home_request() != home {
             return Err(invalid());
         }
         if let Some(claim) = &self.claim {

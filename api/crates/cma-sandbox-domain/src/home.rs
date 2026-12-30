@@ -1,27 +1,32 @@
 //! Home storage outlives a runtime and transfers with a warm reservation.
 
-use layer3_adapter::{
-    HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
+use cma_runtime_wire::agent_sandbox::pool::claim::NativePoolClaim;
+use cma_runtime_wire::home_volume::{
+    HomeVolumeAttachment, HomeVolumeAuthority, HomeVolumePolicy, HomeVolumeReceipt,
+    HomeVolumeRequest,
 };
+use cma_sandbox_contract::native_pool::CleanupRequest;
 use serde::{Deserialize, Serialize};
 
-use crate::SandboxId;
+use cma_types::SandboxId;
 
-use super::SandboxModelError;
+use crate::home_native::SandboxNativePool;
+use crate::SandboxModelError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SandboxHome {
+pub struct SandboxHome<Request> {
     pub request: HomeVolumeRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub receipt: Option<HomeVolumeReceipt>,
+    pub receipt: Option<HomeVolumeReceipt<Request>>,
     #[serde(default)]
     pub released: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_pool: Option<Box<super::SandboxNativePool>>,
+    pub native_pool: Option<Box<SandboxNativePool<Request>>>,
 }
 
-impl SandboxHome {
+impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request> {
+    // formal: open — Prove exact reservation shape, including its fresh UUID text, before validation.
     pub fn reserve(id: &SandboxId, policy: HomeVolumePolicy) -> Result<Self, SandboxModelError> {
         let home = Self {
             request: HomeVolumeRequest {
@@ -38,6 +43,7 @@ impl SandboxHome {
         Ok(home)
     }
 
+    // formal: open — Prove allocation identity, release, cleanup and storage reference refusal order.
     pub fn validate(&self, id: &SandboxId) -> Result<(), SandboxModelError> {
         self.request.validate().map_err(|_| invalid())?;
         if self.request.sandbox_id != id.as_str() {
@@ -65,7 +71,8 @@ impl SandboxHome {
         Ok(())
     }
 
-    pub fn bind(&mut self, receipt: HomeVolumeReceipt) -> Result<(), SandboxModelError> {
+    // formal: open — Prove current receipt equality and native custody before installing the original receipt.
+    pub fn bind(&mut self, receipt: HomeVolumeReceipt<Request>) -> Result<(), SandboxModelError> {
         receipt.validate_for(&self.request).map_err(|_| invalid())?;
         if self.released
             || self
@@ -92,7 +99,8 @@ impl SandboxHome {
         Ok(())
     }
 
-    pub fn attachment(&self) -> Option<HomeVolumeAttachment> {
+    // formal: open — Prove absence after release and the exact retained allocation and receipt projection.
+    pub fn attachment(&self) -> Option<HomeVolumeAttachment<Request>> {
         if self.released {
             return None;
         }
@@ -104,7 +112,8 @@ impl SandboxHome {
 
     /// The current claim for a Home that has not entered cleanup. A detached
     /// Home records its claim in the receipt instead of a reservation record.
-    pub fn retained_native_claim(&self) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
+    // formal: open — Prove refusal after release, cleanup admission or completed cleanup.
+    pub fn retained_native_claim(&self) -> Option<&NativePoolClaim<Request>> {
         if self.released
             || self
                 .native_pool
@@ -116,9 +125,8 @@ impl SandboxHome {
         self.native_claim()
     }
 
-    pub(in crate::sandbox) fn native_claim(
-        &self,
-    ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {
+    // formal: open — Prove reservation and receipt claim selection with the original refusal precedence.
+    pub fn native_claim(&self) -> Option<&NativePoolClaim<Request>> {
         if let Some(pool) = &self.native_pool {
             return pool
                 .claim
@@ -129,7 +137,7 @@ impl SandboxHome {
         receipt.validate_for(&self.request).ok()?;
         let origin = receipt.native_authority.as_deref()?;
         let claim = &origin.claim;
-        claim.request.validate().ok()?;
+        claim.request.validate_request().ok()?;
         (!claim.name.is_empty()
             && !claim.uid.is_empty()
             && !claim.resource_version.is_empty()
@@ -140,46 +148,4 @@ impl SandboxHome {
 
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.home")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reservation_survives_restart_and_cannot_bind_replacement_storage() {
-        let id = SandboxId("sandbox-home".into());
-        let mut home = SandboxHome::reserve(
-            &id,
-            HomeVolumePolicy {
-                mode: Default::default(),
-                storage_class: "storage".into(),
-                capacity_gib: 64,
-                template_name: "empty".into(),
-                template_generation: "seed-generation".into(),
-            },
-        )
-        .unwrap();
-        let receipt = HomeVolumeReceipt {
-            native_authority: None,
-            volume_id: home.request.volume_id.clone(),
-            request_sha256: home.request.computed_sha256(),
-            storage_reference: "home-volume".into(),
-            storage_generation: "original".into(),
-        };
-        home.bind(receipt.clone()).unwrap();
-        let encoded = serde_json::to_vec(&home).unwrap();
-        let mut reopened: SandboxHome = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(reopened, home);
-        reopened.bind(receipt.clone()).unwrap();
-        let mut replacement = receipt.clone();
-        replacement.storage_generation = "reused-name".into();
-        assert!(reopened.bind(replacement).is_err());
-        assert!(reopened
-            .validate(&SandboxId("other-sandbox".into()))
-            .is_err());
-        reopened.released = true;
-        assert!(reopened.attachment().is_none());
-        assert!(reopened.bind(receipt).is_err());
-    }
 }

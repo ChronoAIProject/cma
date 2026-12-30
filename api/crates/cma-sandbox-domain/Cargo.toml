@@ -3074,3 +3074,28 @@ items = [
     "runtime_reservation::SandboxRuntimeProvisionReservation::operation_id",
     "runtime_reservation::SandboxRuntimeProvisionReservation::generation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own retained Sandbox Home records and their validation over the provider's recorded allocation."
+items = [
+    "home",
+    "home::SandboxHome",
+    "home::SandboxHome::request",
+    "home::SandboxHome::receipt",
+    "home::SandboxHome::released",
+    "home::SandboxHome::native_pool",
+    "home::SandboxHome::reserve",
+    "home::SandboxHome::validate",
+    "home::SandboxHome::bind",
+    "home::SandboxHome::attachment",
+    "home::SandboxHome::retained_native_claim",
+    "home::SandboxHome::native_claim",
+    "home_native",
+    "home_native::SandboxNativePool",
+    "home_native::SandboxNativePool::request",
+    "home_native::SandboxNativePool::claim",
+    "home_native::SandboxNativePool::cleanup",
+    "home_native::SandboxNativePool::cleaned",
+    "home_native::SandboxNativePool::validate_for",
+]
