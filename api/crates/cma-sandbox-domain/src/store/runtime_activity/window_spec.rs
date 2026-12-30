@@ -1,0 +1,22 @@
+verus! {
+
+pub open spec fn capture_interval_rule(start: i64, completed: i64, result: bool) -> bool {
+    result == (0 < start && start <= completed && completed as int <= start as int + 5_000)
+}
+
+pub open spec fn activity_window_rule(
+    first_end: i64, last_start: i64, last_end: i64, uncertainty: u32, at: i64, result: bool,
+) -> bool {
+    let margin = uncertainty as int;
+    let quiet = last_start as int - first_end as int - 2 * margin;
+    let age = at as int - last_start as int + margin;
+    result == (
+        first_end as int + margin <= i64::MAX as int
+        && last_start as int - margin >= i64::MIN as int
+        && last_end as int + margin <= at as int
+        && 900_000 <= quiet <= i64::MAX as int
+        && i64::MIN as int <= age <= 30_000
+    )
+}
+
+}

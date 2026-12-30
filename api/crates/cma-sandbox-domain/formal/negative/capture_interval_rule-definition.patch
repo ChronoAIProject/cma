@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window_spec.rs
++++ b/src/store/runtime_activity/window_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn capture_interval_rule(start: i64, completed: i64, result: bool) -> bool {
+-    result == (0 < start && start <= completed && completed as int <= start as int + 5_000)
++    result ==> 0 < start && start <= completed && completed as int <= start as int + 5_000
+ }

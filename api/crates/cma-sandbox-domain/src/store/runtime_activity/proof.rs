@@ -31,9 +31,7 @@ impl RuntimeActivitySnapshot {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.source.validate()?;
         self.vector.validate()?;
-        if self.capture_started_at_ms <= 0
-            || self.capture_completed_at_ms < self.capture_started_at_ms
-            || self.capture_completed_at_ms - self.capture_started_at_ms > 5_000
+        if !valid_capture_interval(self.capture_started_at_ms, self.capture_completed_at_ms)
             || self.watermark.seconds == 0
             || self.storage_incarnation.is_empty()
             || self.storage_incarnation.len() > 512
@@ -63,19 +61,13 @@ impl RuntimeActivityProof {
         self.final_observation.validate()?;
         let first = &self.initial;
         let last = &self.final_observation;
-        let uncertainty = i64::from(last.source.clock_uncertainty_ms);
-        let start_latest = first
-            .capture_completed_at_ms
-            .checked_add(uncertainty)
-            .ok_or_else(invalid)?;
-        let end_earliest = last
-            .capture_started_at_ms
-            .checked_sub(uncertainty)
-            .ok_or_else(invalid)?;
-        let end_latest = last
-            .capture_completed_at_ms
-            .checked_add(uncertainty)
-            .ok_or_else(invalid)?;
+        let current = activity_window_is_current(
+            first.capture_completed_at_ms,
+            last.capture_started_at_ms,
+            last.capture_completed_at_ms,
+            last.source.clock_uncertainty_ms,
+            at_ms,
+        );
         if self.schema_version != 1
             || first.source != last.source
             || first.vector != last.vector
@@ -84,13 +76,7 @@ impl RuntimeActivityProof {
             || first.watermark > last.watermark
             || first.has_activity()
             || last.has_activity()
-            || end_earliest
-                .checked_sub(start_latest)
-                .is_none_or(|quiet| quiet < RUNTIME_ACTIVITY_QUIET_MS)
-            || at_ms < end_latest
-            || at_ms
-                .checked_sub(end_earliest)
-                .is_none_or(|age| age > RUNTIME_ACTIVITY_MAX_AGE_MS)
+            || !current
         {
             return Err(invalid());
         }

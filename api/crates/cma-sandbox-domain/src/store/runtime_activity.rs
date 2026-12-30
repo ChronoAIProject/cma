@@ -7,10 +7,13 @@ use cma_types::SandboxId;
 
 mod proof;
 mod vector;
+mod window;
 pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
+pub use window::{
+    activity_window_is_current, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
+    RUNTIME_ACTIVITY_QUIET_MS,
+};
 
-pub const RUNTIME_ACTIVITY_QUIET_MS: i64 = 900_000;
-pub const RUNTIME_ACTIVITY_MAX_AGE_MS: i64 = 30_000;
 pub const RUNTIME_ACTIVITY_MAX_ROWS: usize = 512;
 
 /// An implementation contract, not a statement that a production source has

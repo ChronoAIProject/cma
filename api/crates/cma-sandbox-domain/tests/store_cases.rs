@@ -212,6 +212,32 @@ fn record_writes_preserve_refusal_priority() {
 }
 
 #[test]
+fn activity_window_respects_uncertainty_and_checked_time() {
+    use cma_sandbox_domain::store::runtime_activity::{
+        activity_window_is_current, valid_capture_interval,
+    };
+
+    assert!(valid_capture_interval(1, 5_001));
+    assert!(valid_capture_interval(i64::MAX, i64::MAX));
+    assert!(!valid_capture_interval(1, 5_002));
+    assert!(!valid_capture_interval(0, 0));
+    assert!(!valid_capture_interval(i64::MIN, i64::MAX));
+    assert!(!valid_capture_interval(2, 1));
+
+    let current = |at| activity_window_is_current(100_000, 1_002_000, 1_003_000, 1_000, at);
+    assert!(current(1_004_000));
+    assert!(current(1_031_000));
+    assert!(!current(1_003_999));
+    assert!(!current(1_031_001));
+    assert!(!activity_window_is_current(100_001, 1_002_000, 1_003_000, 1_000, 1_004_000));
+    assert!(!activity_window_is_current(i64::MAX, i64::MAX, i64::MAX, 1, i64::MAX));
+    assert!(!activity_window_is_current(1, i64::MIN, 1, 1, 2));
+    assert!(!activity_window_is_current(1, i64::MAX - 1, i64::MAX, 1, i64::MAX));
+    assert!(!activity_window_is_current(i64::MIN, 1, 1, 0, 1));
+    assert!(activity_window_is_current(1, i64::MAX, i64::MAX, 0, i64::MAX));
+}
+
+#[test]
 fn event_history_keeps_order_and_checks_sequence_bounds() {
     let events = [(3, "third"), (1, "first"), (2, "second"), (4, "fourth")];
     assert_eq!(

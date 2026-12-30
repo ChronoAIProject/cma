@@ -1277,6 +1277,8 @@ items = [
     "store::runtime_activity::RUNTIME_ACTIVITY_MAX_AGE_MS",
     "store::runtime_activity::RUNTIME_ACTIVITY_MAX_ROWS",
     "store::runtime_activity::RUNTIME_ACTIVITY_QUIET_MS",
+    "store::runtime_activity::activity_window_is_current",
+    "store::runtime_activity::valid_capture_interval",
     "store::runtime_activity::RuntimeActivityCounter",
     "store::runtime_activity::RuntimeActivityCounter::CommandAdmission",
     "store::runtime_activity::RuntimeActivityCounter::CommandLastOrder",

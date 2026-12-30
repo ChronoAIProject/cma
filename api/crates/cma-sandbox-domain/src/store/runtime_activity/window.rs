@@ -1,0 +1,44 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("window_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RUNTIME_ACTIVITY_QUIET_MS: i64 = 900_000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RUNTIME_ACTIVITY_MAX_AGE_MS: i64 = 30_000;
+
+/// An observation must start after the epoch and finish within five seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_interval_rule(start, completed, result)))]
+pub fn valid_capture_interval(start: i64, completed: i64) -> bool {
+    start > 0 && completed >= start && completed - start <= 5_000
+}
+
+/// Use the shortest possible quiet period and the oldest possible final sample.
+/// Refuse when any timestamp adjustment or interval overflows.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_window_rule(first_end, last_start, last_end, uncertainty, at, result)))]
+pub fn activity_window_is_current(
+    first_end: i64,
+    last_start: i64,
+    last_end: i64,
+    uncertainty: u32,
+    at: i64,
+) -> bool {
+    let uncertainty = i64::from(uncertainty);
+    let Some(start_latest) = first_end.checked_add(uncertainty) else {
+        return false;
+    };
+    let Some(end_earliest) = last_start.checked_sub(uncertainty) else {
+        return false;
+    };
+    let Some(end_latest) = last_end.checked_add(uncertainty) else {
+        return false;
+    };
+    let Some(quiet) = end_earliest.checked_sub(start_latest) else {
+        return false;
+    };
+    let Some(age) = at.checked_sub(end_earliest) else {
+        return false;
+    };
+    quiet >= RUNTIME_ACTIVITY_QUIET_MS && at >= end_latest && age <= RUNTIME_ACTIVITY_MAX_AGE_MS
+}
