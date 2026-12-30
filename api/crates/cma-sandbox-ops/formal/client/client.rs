@@ -751,3 +751,5 @@ include!("workspace_observations.rs");
 include!("workspace_receiver.rs");
 include!("capacity_reconnect.rs");
 include!("scoped_agent_control.rs");
+
+mod settings_recovery_client;

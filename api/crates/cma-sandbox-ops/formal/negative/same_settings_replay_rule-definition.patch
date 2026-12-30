@@ -1,0 +1,6 @@
+--- a/src/agent_worker/settings_recovery_spec.rs
++++ b/src/agent_worker/settings_recovery_spec.rs
+@@ -23,3 +23,2 @@
+             (Some(a), Some(b)) => a.delivery == b.delivery
+-                && a.sequence == b.sequence
+                 && a.runtime_generation == b.runtime_generation

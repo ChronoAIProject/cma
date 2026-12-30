@@ -1,10 +1,13 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent, AgentStatus,
+    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent,
+    AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentSettings, AgentStatus,
     FirstMessageDelivery, FirstMessageRecord,
 };
 
-// formal: blocked — Exact legacy Agent, conversation, custody and first-dispatch equality with proved nonregressing revisions | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
+use super::settings_recovery::{same_settings_replay, SettingsDelivery, SettingsReplay};
+
+// formal: blocked — The legacy Agent projection and eligibility read supply recovery_identity, same_settings_replay, turn_custody and first_dispatch | skill_cases::settings_recovery_refuses_a_changed_pending_operation
 pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
@@ -12,10 +15,95 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
         recovery_identity(observed),
         recovery_identity(current),
         latest.settings == original.settings,
+    ) && same_settings_replay(
+        original.operation.as_ref().and_then(settings_replay),
+        latest.operation.as_ref().and_then(settings_replay),
     ) && same_turn_custody(observed.operation_lease(), current.operation_lease())
         && same_first_dispatch(observed, current)
         && AgentConnectionRecoveryCandidate::from_agent(current)
             .is_some_and(|candidate| candidate.recovery_eligible)
+}
+
+// formal: blocked — Project the model, enum tags and optional prompt from the legacy settings record | same_settings_replay_rule
+fn setting_fields(settings: &AgentSettings) -> [Option<&str>; 4] {
+    use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
+
+    let AgentSettings {
+        model,
+        reasoning_effort,
+        permission_mode,
+        system_prompt,
+    } = settings;
+    let effort = match reasoning_effort {
+        ThinkingEffort::Minimal => "minimal",
+        ThinkingEffort::Low => "low",
+        ThinkingEffort::Medium => "medium",
+        ThinkingEffort::High => "high",
+        ThinkingEffort::XHigh => "xhigh",
+    };
+    let permission = match permission_mode {
+        PermissionLevel::Guarded => "guarded",
+        PermissionLevel::Autonomous => "autonomous",
+    };
+    [
+        Some(model),
+        Some(effort),
+        Some(permission),
+        system_prompt.as_deref(),
+    ]
+}
+
+// formal: blocked — Project the complete legacy UpdateSettings record and its delivery tag into the replay rule | same_settings_replay_rule
+fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> {
+    let AgentOperationRecord {
+        sequence,
+        runtime_generation,
+        turn_sequence,
+        intent,
+        state,
+        dispatch_fenced_at,
+        write_confirmed_at,
+        execution_observed_at,
+        failed_at,
+        failure,
+    } = record;
+    let AgentOperationIntent::UpdateSettings { settings, previous } = intent else {
+        return None;
+    };
+    let delivery = match state {
+        AgentOperationDelivery::DispatchFenced => SettingsDelivery::DispatchFenced,
+        AgentOperationDelivery::WriteConfirmed => SettingsDelivery::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved => SettingsDelivery::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed => SettingsDelivery::PreWriteFailed,
+        AgentOperationDelivery::RecoveryRequired => SettingsDelivery::RecoveryRequired,
+        AgentOperationDelivery::RuntimeLost => SettingsDelivery::RuntimeLost,
+    };
+    let [model, effort, permission, prompt] = setting_fields(settings);
+    let [previous_model, previous_effort, previous_permission, previous_prompt] =
+        previous.as_ref().map_or([None; 4], setting_fields);
+    Some(SettingsReplay {
+        delivery,
+        sequence: *sequence,
+        runtime_generation: *runtime_generation,
+        turn_sequence: *turn_sequence,
+        evidence: [
+            Some(dispatch_fenced_at),
+            write_confirmed_at.as_deref(),
+            execution_observed_at.as_deref(),
+            failed_at.as_deref(),
+            failure.as_ref().map(|failure| failure.code.as_str()),
+            failure.as_ref().map(|failure| failure.detail.as_str()),
+            failure.as_ref().map(|failure| failure.occurred_at.as_str()),
+            model,
+            effort,
+            permission,
+            prompt,
+            previous_model,
+            previous_effort,
+            previous_permission,
+            previous_prompt,
+        ],
+    })
 }
 
 // formal: blocked — Project the precise legacy Agent birth, owner, revision and conversation fields | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence

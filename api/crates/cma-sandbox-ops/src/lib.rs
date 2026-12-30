@@ -3,6 +3,7 @@
 
 pub mod agent_skills;
 pub mod agent_worker {
+    pub mod settings_recovery;
     pub mod acquisition_backoff;
     pub mod attempt_timing;
     pub mod capacity_reconnect;

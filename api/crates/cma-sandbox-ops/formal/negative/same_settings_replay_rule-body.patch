@@ -1,0 +1,6 @@
+--- a/src/agent_worker/settings_recovery.rs
++++ b/src/agent_worker/settings_recovery.rs
+@@ -62,3 +62,2 @@
+     if !same_delivery
+-        || observed.sequence != current.sequence
+         || observed.runtime_generation != current.runtime_generation
