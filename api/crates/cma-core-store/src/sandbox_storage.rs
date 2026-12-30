@@ -2,6 +2,7 @@
 
 pub mod admission_names;
 pub mod admission_replay;
+pub mod desktop_lease_evidence;
 pub mod event_records;
 mod event_retry;
 pub mod event_rules;
@@ -13,6 +14,7 @@ pub mod retirement_credential_marker;
 pub mod retirement_receipt;
 mod topology;
 
+pub use crate::core_store::SANDBOX_SESSIONS;
 pub use executing_home_recovery::V2ExecutingHomeRecovery;
 pub use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,
