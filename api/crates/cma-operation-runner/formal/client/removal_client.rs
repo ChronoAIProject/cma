@@ -36,6 +36,21 @@ pub fn check_removal_receipt_identity(request: RemoveWorkspacePayloadWithSlots<(
     assert(!valid); // checks removal_receipt_result with check_removal_receipt_identity in removal_receipt::requires_the_exact_removal_receipt_identity
 }
 
+pub fn check_removal_publication(
+    request: FencedRequest<RemoveWorkspacePayloadWithSlots<()>, (), ()>,
+    receipt: FencedReceipt<RemoveWorkspaceReceipt, ()>,
+    error: u64,
+) {
+    let offline = classify_removal_reply(request.request_identity(), Err(RemovalSendFailure::Unavailable(error)));
+    assert(offline == RemovalPublication::TryOffline(error)); // checks removal_publication_result with check_removal_publication in removal_receipt::removal_reply_selects_only_matching_publication_or_the_exact_offline_error
+    let stale = classify_removal_reply::<_, u64>(request.request_identity(), Err(RemovalSendFailure::StaleFence));
+    assert(stale is Conflict);
+    let decision = classify_removal_reply::<_, u64>(request.request_identity(), Ok(receipt.reply_evidence()));
+    assert(decision is Publish <==> receipt.authority_fence == request.authority_fence
+        && receipt.receipt.rt_op_id@ == request.request.rt_op_id@
+        && receipt.receipt.workspace_id@ == request.request.workspace_id@);
+}
+
 pub fn check_removal_child_scope(
     workspace: RemovalChildScope<'_>, child: RemovalChildScope<'_>,
 )

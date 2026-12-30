@@ -1,7 +1,8 @@
 use cma_operation_runner::removal::{
-    offline_removal_allowed, removal_cascade, removal_child_belongs, removal_child_is_settled,
-    removal_receipt_matches, removal_request_allowed, removal_victims_match, ChildDeleteState,
-    RemovalCascade, RemovalChildScope, RemovalVictims,
+    classify_removal_reply, offline_removal_allowed, removal_cascade, removal_child_belongs,
+    removal_child_is_settled, removal_receipt_matches, removal_request_allowed,
+    removal_victims_match, ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalPublication,
+    RemovalSendFailure, RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
@@ -30,7 +31,15 @@ fn offline_removal_requires_a_paused_or_retired_parent_and_matching_owner() {
         assert!(offline_removal_allowed(status, "owner", "owner"));
         assert!(!offline_removal_allowed(status, "owner", "other"));
     }
-    for status in [Provisioning, Active, Pausing, Reviving, Rotating, Retiring, Failed] {
+    for status in [
+        Provisioning,
+        Active,
+        Pausing,
+        Reviving,
+        Rotating,
+        Retiring,
+        Failed,
+    ] {
         assert!(!offline_removal_allowed(status, "owner", "owner"));
     }
 }
@@ -64,6 +73,52 @@ fn requires_the_exact_removal_receipt_identity() {
             matches
         );
     }
+}
+
+#[test]
+fn removal_reply_selects_only_matching_publication_or_the_exact_offline_error() {
+    let request = FencedRequest::<_, (), ()>::new(
+        19,
+        RemoveWorkspacePayloadWithSlots::<()> {
+            rt_op_id: "operation".into(),
+            workspace_id: "workspace".into(),
+            name: "checkout".into(),
+            agent_slots: Vec::new(),
+        },
+    );
+    for (fence, operation, workspace, expected) in [
+        (19, "operation", "workspace", RemovalPublication::Publish),
+        (18, "operation", "workspace", RemovalPublication::Conflict),
+        (19, "foreign", "workspace", RemovalPublication::Conflict),
+        (19, "operation", "foreign", RemovalPublication::Conflict),
+    ] {
+        let receipt = FencedReceipt::<_, ()>::new(
+            fence,
+            RemoveWorkspaceReceipt {
+                rt_op_id: operation.into(),
+                workspace_id: workspace.into(),
+            },
+        );
+        let decision = classify_removal_reply::<_, u64>(
+            request.request_identity(),
+            Ok(receipt.reply_evidence()),
+        );
+        assert_eq!(decision, expected);
+    }
+    assert_eq!(
+        classify_removal_reply::<_, u64>(
+            request.request_identity(),
+            Err(RemovalSendFailure::StaleFence)
+        ),
+        RemovalPublication::Conflict,
+    );
+    assert_eq!(
+        classify_removal_reply(
+            request.request_identity(),
+            Err(RemovalSendFailure::Unavailable(73_u64))
+        ),
+        RemovalPublication::TryOffline(73),
+    );
 }
 
 #[test]

@@ -27,6 +27,18 @@ pub open spec fn removal_receipt_result<S>(
         && received.workspace_id@ == requested.workspace_id@)
 }
 
+pub open spec fn removal_publication_result<S, Error>(
+    request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
+    observed: &Result<ReplyEvidence<'_, RemoveWorkspaceReceipt>, RemovalSendFailure<Error>>,
+    result: &RemovalPublication<Error>,
+) -> bool {
+    &&& (*result is Publish <==> (*observed matches Ok(reply) && removal_receipt_result(request, &reply, true)))
+    &&& (*result is TryOffline <==> *observed matches Err(RemovalSendFailure::Unavailable(_)))
+    &&& (*result is Conflict <==> (*observed matches Err(RemovalSendFailure::StaleFence))
+        || (*observed matches Ok(reply) && removal_receipt_result(request, &reply, false)))
+    &&& (*result matches RemovalPublication::TryOffline(error) ==> *observed == Err(RemovalSendFailure::Unavailable(error)))
+}
+
 pub open spec fn child_scope_result(
     workspace: RemovalChildScope<'_>, child: RemovalChildScope<'_>, result: bool,
 ) -> bool {
