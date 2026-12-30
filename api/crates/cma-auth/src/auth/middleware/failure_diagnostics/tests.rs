@@ -4,6 +4,10 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tracing_subscriber::{layer::SubscriberExt, Layer};
 
+// Longer than any uninterrupted digit sequence in the formatter's timestamp.
+const EXPECTED_REVISION: u64 = 123_456_789_012_345_678;
+const ACTUAL_REVISION: u64 = 654_321_098_765_432_109;
+
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
 
@@ -43,8 +47,8 @@ fn typed_classes_are_private_even_with_selective_span_filters() {
                 StoreError::Unavailable("must-not-leak-error".into()),
                 StoreError::Malformed("must-not-leak-body".into()),
                 StoreError::RevisionConflict {
-                    expected: 123456,
-                    actual: 654321,
+                    expected: EXPECTED_REVISION,
+                    actual: ACTUAL_REVISION,
                 },
                 StoreError::ReferenceUnavailable("must-not-leak-reference".into()),
             ] {
@@ -80,8 +84,8 @@ fn typed_classes_are_private_even_with_selective_span_filters() {
             assert_eq!(event["fields"]["reason"], "unavailable");
             assert!(event.get("span").is_none());
             assert!(event.get("spans").is_none());
-            assert!(!event.to_string().contains("123456"));
-            assert!(!event.to_string().contains("654321"));
+            assert!(!event.to_string().contains(&EXPECTED_REVISION.to_string()));
+            assert!(!event.to_string().contains(&ACTUAL_REVISION.to_string()));
         }
     }
 }
@@ -154,8 +158,8 @@ fn emit_private_classes() {
         StoreError::Unavailable("must-not-leak-error".into()),
         StoreError::Malformed("must-not-leak-body".into()),
         StoreError::RevisionConflict {
-            expected: 123456,
-            actual: 654321,
+            expected: EXPECTED_REVISION,
+            actual: ACTUAL_REVISION,
         },
         StoreError::ReferenceUnavailable("must-not-leak-reference".into()),
     ] {
@@ -173,7 +177,12 @@ fn assert_private_output(text: &str, json: bool, suppressed: bool) {
 }
 
 fn assert_private_output_with_root(text: &str, json: bool, suppressed: bool, root_visible: bool) {
-    for private in ["must-not-leak", "private_parent", "123456", "654321"] {
+    for private in [
+        "must-not-leak",
+        "private_parent",
+        &EXPECTED_REVISION.to_string(),
+        &ACTUAL_REVISION.to_string(),
+    ] {
         assert!(!text.contains(private), "private field {private}: {text}");
     }
     if suppressed {
