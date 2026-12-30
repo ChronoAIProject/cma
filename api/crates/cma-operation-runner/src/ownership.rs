@@ -15,6 +15,12 @@ pub fn lease_span_is_live(remaining_ns: i128) -> bool {
     remaining_ns > 0
 }
 
+// Rule — Only a surplus above the requested minimum qualifies a lease span for reuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_span_minimum_result(remaining_ns, minimum_ns, result)))]
+pub fn lease_span_exceeds_minimum(remaining_ns: u128, minimum_ns: u128) -> bool {
+    remaining_ns > minimum_ns
+}
+
 /// Identity carried by an admitted owner and by a renewed lease.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1240,7 +1246,7 @@ pub fn grant_placement_refresh(
     contained: bool,
     active_episode: Option<bool>,
 ) -> GrantPlacementRefresh {
-    if remaining_ns > minimum_ns {
+    if lease_span_exceeds_minimum(remaining_ns, minimum_ns) {
         return GrantPlacementRefresh::ReadPlacement;
     }
     match (contained, active_episode) {

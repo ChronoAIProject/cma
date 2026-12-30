@@ -1147,6 +1147,17 @@ fn reconciliation_preference_uses_projected_store_time_and_current_capacity() {
 }
 
 #[test]
+fn lease_span_must_exceed_the_requested_minimum() {
+    use cma_operation_runner::ownership::lease_span_exceeds_minimum;
+
+    assert!(!lease_span_exceeds_minimum(199, 200));
+    assert!(!lease_span_exceeds_minimum(200, 200));
+    assert!(lease_span_exceeds_minimum(201, 200));
+    assert!(!lease_span_exceeds_minimum(0, 0));
+    assert!(lease_span_exceeds_minimum(u128::MAX, u128::MAX - 1));
+}
+
+#[test]
 fn placement_grant_refresh_boundary() {
     use cma_operation_runner::ownership::{grant_placement_refresh, GrantPlacementRefresh::*};
 

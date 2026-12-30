@@ -648,6 +648,7 @@ items = [
     "ownership::acquired_custody",
     "ownership::acquisition_identity_matches",
     "ownership::acquisition_is_newer",
+    "ownership::lease_span_exceeds_minimum",
     "ownership::lease_span_is_live",
     "ownership::acquisition_publication",
     "ownership::admits_transport_observation",

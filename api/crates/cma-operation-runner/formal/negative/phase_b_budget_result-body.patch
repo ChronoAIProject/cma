@@ -1,9 +1,7 @@
 --- a/src/fenced_timeout.rs
 +++ b/src/fenced_timeout.rs
-@@ -42,5 +42,5 @@
-     }
+@@ -43,3 +43,3 @@
      let remaining_ms = saturate_timestamp(i128::from(deadline_ms) - i128::from(now_ms));
 -    Some(remaining_ms as u64)
-+    Some(0)
++    Some(remaining_ms as u64 / 2)
  }
- 

@@ -4,6 +4,10 @@ pub open spec fn lease_span_live_result(remaining_ns: i128, result: bool) -> boo
     result <==> remaining_ns > 0
 }
 
+pub open spec fn lease_span_minimum_result(remaining_ns: u128, minimum_ns: u128, result: bool) -> bool {
+    !result <==> remaining_ns <= minimum_ns
+}
+
 pub open spec fn owner_identity_result(
     admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>, result: bool,
 ) -> bool {

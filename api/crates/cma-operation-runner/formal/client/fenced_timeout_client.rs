@@ -16,7 +16,7 @@ pub fn check_effect_deadline(kind: MajorOpKind, raw_ms: i64) {
     assert(!(kind is StartAgent) ==> effective == raw_ms);
     assert(kind is StartAgent && raw_ms as int >= i64::MIN as int + 3_000 ==>
         effective as int + 3_000 == raw_ms as int);
-    assert(kind is StartAgent && raw_ms as int < i64::MIN as int + 3_000 ==>
+    assert(kind is StartAgent && (raw_ms as int) < i64::MIN as int + 3_000 ==>
         effective == i64::MIN);
 }
 

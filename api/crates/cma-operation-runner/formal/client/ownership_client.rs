@@ -14,6 +14,17 @@ pub fn check_live_lease_span(remaining_ns: i128) {
     assert(live <==> remaining_ns > 0);
 }
 
+pub fn check_lease_span_minimum(remaining_ns: u128, minimum_ns: u128) {
+    let exact = lease_span_exceeds_minimum(200, 200);
+    assert(!exact); // checks lease_span_minimum_result with check_lease_span_minimum in ownership::lease_span_must_exceed_the_requested_minimum
+    let surplus = lease_span_exceeds_minimum(201, 200);
+    assert(surplus);
+    let short = lease_span_exceeds_minimum(199, 200);
+    assert(!short);
+    let eligible = lease_span_exceeds_minimum(remaining_ns, minimum_ns);
+    assert(eligible <==> remaining_ns > minimum_ns);
+}
+
 
 pub fn check_owner_identity(admitted: OwnerIdentity<'_>, observed: OwnerIdentity<'_>) {
     let wrong = same_owner(

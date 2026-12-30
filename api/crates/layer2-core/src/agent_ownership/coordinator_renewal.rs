@@ -1,8 +1,8 @@
 use super::super::authority::ReceiverCancellation;
 use super::*;
 use cma_operation_runner::ownership::{
-    grant_placement_refresh, owner_renewal_gate, GrantPlacementRefresh, OwnerRenewalGate,
-    RenewalMemberState,
+    grant_placement_refresh, lease_span_exceeds_minimum, lease_span_is_live, owner_renewal_gate,
+    GrantPlacementRefresh, OwnerRenewalGate, RenewalMemberState,
 };
 
 #[cfg(test)]
@@ -279,9 +279,11 @@ impl OwnershipCoordinator {
         &self,
         min_remaining: Duration,
     ) -> Result<ConfirmedMembership, OwnershipError> {
+        let minimum_ns = min_remaining.as_nanos();
         let local_limited = {
             let current = *self.member_deadline.lock().unwrap();
-            current.saturating_duration_since(Instant::now()) <= min_remaining
+            let remaining = current.saturating_duration_since(Instant::now());
+            !lease_span_exceeds_minimum(remaining.as_nanos(), minimum_ns)
         };
         if local_limited {
             let _maintenance = self.maintenance.lock().await;
@@ -291,7 +293,8 @@ impl OwnershipCoordinator {
                 return Err(OwnershipError::Stale);
             }
             if let MembershipUpdate::Confirmed(view) = &*self.membership_updates.borrow() {
-                if view.valid_until.saturating_duration_since(Instant::now()) > min_remaining {
+                let remaining = view.valid_until.saturating_duration_since(Instant::now());
+                if lease_span_exceeds_minimum(remaining.as_nanos(), minimum_ns) {
                     return Ok(view.clone());
                 }
             }
@@ -308,12 +311,9 @@ impl OwnershipCoordinator {
                 let current = *self.member_deadline.lock().unwrap();
                 current.saturating_duration_since(Instant::now())
             };
-            if grant_placement_refresh(
-                remaining.as_nanos(),
-                min_remaining.as_nanos(),
-                contained,
-                active_episode,
-            ) == GrantPlacementRefresh::RenewMember {
+            if grant_placement_refresh(remaining.as_nanos(), minimum_ns, contained, active_episode)
+                == GrantPlacementRefresh::RenewMember
+            {
                 let on_drain =
                     |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
                 if self.refresh_membership(on_drain).await?.is_none() {
@@ -329,7 +329,9 @@ impl OwnershipCoordinator {
             self.refresh_membership_view().await?;
         }
         match &*self.membership_updates.borrow() {
-            MembershipUpdate::Confirmed(view) if Instant::now() < view.valid_until => {
+            MembershipUpdate::Confirmed(view)
+                if lease_span_is_live(remaining_ns(view.valid_until, Instant::now())) =>
+            {
                 Ok(view.clone())
             }
             _ => Err(OwnershipError::Stale),

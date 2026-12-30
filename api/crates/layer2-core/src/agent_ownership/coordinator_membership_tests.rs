@@ -578,6 +578,20 @@ async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
     assert!(coordinator.defer_unowned_prompt(&id, &parent));
     tokio::time::advance(Duration::from_millis(1)).await;
     assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+
+    // The view can expire before its preferred peer's own store lease.
+    let started = Instant::now();
+    let cutoff = started + Duration::from_millis(30);
+    sample.members[1].expires_at_ms = 60;
+    coordinator
+        .publish_membership(started, &sample, cutoff)
+        .unwrap();
+    let tick = Duration::from_nanos(1);
+    tokio::time::advance(Duration::from_millis(30) - tick).await;
+    assert!(coordinator.defer_unowned_prompt(&id, &parent));
+    tokio::time::advance(tick).await;
+    assert_eq!(Instant::now(), cutoff);
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
 }
 
 #[tokio::test(start_paused = true)]
@@ -598,7 +612,41 @@ async fn grant_refresh_renews_when_local_headroom_equals_the_requested_minimum()
     assert_eq!(original.duration_since(Instant::now()), minimum);
     store.enqueue().send(sample(vec![local])).unwrap();
 
-    let refreshed = coordinator.refresh_placement_for_grant(minimum).await.unwrap();
+    let refreshed = coordinator
+        .refresh_placement_for_grant(minimum)
+        .await
+        .unwrap();
     assert!(refreshed.valid_until > original);
     assert_eq!(store.started.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_refuses_a_superseding_view_at_its_cutoff() {
+    let local = member("local", 4_000);
+    let original = sample(vec![local.clone()]);
+    let store = SampleStore::new(original.clone());
+    let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
+        .await
+        .unwrap();
+
+    *store.next_view.lock().unwrap() = Some((Duration::from_millis(10), original));
+    let mut grant = Box::pin(coordinator.refresh_placement_for_grant(Duration::ZERO));
+    assert!(futures_util::poll!(&mut grant).is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let started = Instant::now();
+    let local_deadline = *coordinator.member_deadline.lock().unwrap();
+    coordinator
+        .publish_membership(
+            started,
+            &sample(vec![local, member("peer", 10)]),
+            local_deadline,
+        )
+        .unwrap();
+    let cutoff = started + Duration::from_millis(10);
+    assert!(matches!(&*coordinator.membership_updates.borrow(),
+        MembershipUpdate::Confirmed(view) if view.valid_until == cutoff));
+
+    tokio::time::advance(Duration::from_millis(10)).await;
+    assert_eq!(Instant::now(), cutoff);
+    assert!(matches!(grant.await, Err(OwnershipError::Stale)));
 }

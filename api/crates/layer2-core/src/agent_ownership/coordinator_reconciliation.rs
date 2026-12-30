@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use cma_operation_runner::ownership::{
-    preferred_reconciliation_defer, reconciliation_owner_lifetime,
+    lease_span_is_live, preferred_reconciliation_defer, reconciliation_owner_lifetime,
 };
 
 const OWNER_READ_BUDGET: Duration = Duration::from_millis(200);
@@ -30,7 +30,7 @@ impl OwnershipCoordinator {
             return false;
         };
         let now = Instant::now();
-        if now >= view.valid_until {
+        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
             return false;
         }
         let elapsed = now

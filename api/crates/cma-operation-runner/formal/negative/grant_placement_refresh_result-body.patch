@@ -1,5 +1,7 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -1162,1 +1162,1 @@
--    if remaining_ns > minimum_ns {
-+    if remaining_ns >= minimum_ns {
+@@ -1248,3 +1248,3 @@
+ ) -> GrantPlacementRefresh {
+-    if lease_span_exceeds_minimum(remaining_ns, minimum_ns) {
++    if lease_span_exceeds_minimum(remaining_ns, minimum_ns) || remaining_ns == minimum_ns {
+         return GrantPlacementRefresh::ReadPlacement;
