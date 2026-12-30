@@ -1,6 +1,6 @@
 //! Apply bounded publication positions to the retained head.
 
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentStatus};
 
 pub use crate::agent_log_reader_rules::{
     choose_rollover, fits_capacity, rollover_source_matches, RolloverDecision, RolloverFacts,
@@ -11,7 +11,7 @@ use crate::{
         advance_publication_position, publication_seal_successor, PublicationHeadValues,
         PublicationPositionDecision,
     },
-    agent_log_segments::{corrupt, Head, Seal, MAX_SEQUENCE},
+    agent_log_segments::{corrupt, digest, Head, Seal, MAX_SEQUENCE},
 };
 
 /// Advance the fork only after both successor positions are representable.
@@ -52,4 +52,40 @@ pub fn advance_head(
     head.lifetime_bytes = updated.lifetime_bytes;
     head.projection_through = updated.last_seq;
     head.validate()
+}
+
+/// Bind the requested append to its captured Agent and immutable lineage.
+// formal: blocked — Observe the original Agent fields and its canonical incarnation. | Agent and digest representation | writer_rejects_stale_domain_fence_mismatched_result_and_different_session
+pub fn require_preparation_binding(
+    current: &Agent,
+    next: &Agent,
+    captured: &Agent,
+    incarnation: &str,
+    rows: usize,
+) -> Result<(), SandboxStoreError> {
+    if current != captured
+        || current.id != next.id
+        || digest::incarnation(current) != incarnation
+        || digest::incarnation(current) != digest::incarnation(next)
+        || current.creation_fingerprint != next.creation_fingerprint
+        || current.creation_worktree_id() != next.creation_worktree_id()
+        || current.owner != next.owner
+        || current.sandbox_id != next.sandbox_id
+        || current.workspace_id != next.workspace_id
+        || next.revision < current.revision
+        || current.conversation.last_seq.checked_add(rows as u64)
+            != Some(next.conversation.last_seq)
+    {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+/// Recovery has no append or conversation/worktree mutation and cannot be ready.
+// formal: blocked — Observe the compared Agent values. | Agent and conversation representation | closed_gate_recovers_one_exact_admission_without_admitting_a_new_batch
+pub fn recovery_preserves_prepare_input(current: &Agent, next: &Agent, empty: bool) -> bool {
+    empty
+        && next.conversation == current.conversation
+        && next.worktree_id == current.worktree_id
+        && next.status != AgentStatus::Ready
 }

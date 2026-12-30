@@ -11,6 +11,9 @@ use crate::store::agent_log_segments::{
 use cma_core_store::agent_log_reader_rules::{
     turn_evidence_write_allowed, unconsumed_queued_source, TurnEvidenceObservation,
 };
+use cma_core_store::agent_log_storage::publication_plan::{
+    recovery_preserves_prepare_input, require_preparation_binding,
+};
 use mongodb::{
     bson::{self, doc},
     ClientSession,
@@ -35,22 +38,14 @@ pub(super) async fn assemble(
     crate::store::agent_log_integrity::ensure_append_batch_size(input.logs.len())?;
     let current = input.current;
     let next = input.next;
-    if current != captured.agent()
-        || current.id != next.id
-        || digest::incarnation(current) != captured.incarnation()
-        || digest::incarnation(current) != digest::incarnation(next)
-        || current.creation_fingerprint != next.creation_fingerprint
-        || current.creation_worktree_id() != next.creation_worktree_id()
-        || current.owner != next.owner
-        || current.sandbox_id != next.sandbox_id
-        || current.workspace_id != next.workspace_id
-        || next.revision < current.revision
-        || current
-            .conversation
-            .last_seq
-            .checked_add(input.logs.len() as u64)
-            != Some(next.conversation.last_seq)
-        || captured.projection().max_opened_generation != captured.max_opened_generation()
+    require_preparation_binding(
+        current,
+        next,
+        captured.agent(),
+        captured.incarnation(),
+        input.logs.len(),
+    )?;
+    if captured.projection().max_opened_generation != captured.max_opened_generation()
         || captured.projection().max_retired_generation != captured.max_retired_generation()
         || input
             .logs
@@ -101,11 +96,7 @@ pub(super) async fn assemble(
             let permission = match admitted.kind {
                 AdmissionKind::Activation => RolloverPermission::Normal,
                 AdmissionKind::CapacityRecovery => {
-                    if !input.logs.is_empty()
-                        || next.conversation != current.conversation
-                        || next.worktree_id != current.worktree_id
-                        || next.status == layer2_core::sandbox::AgentStatus::Ready
-                    {
+                    if !recovery_preserves_prepare_input(current, next, input.logs.is_empty()) {
                         return Err(SandboxStoreError::InvalidTransaction(
                             "storage recovery must preserve conversation state and remain non-ready",
                         ).into());
@@ -132,11 +123,7 @@ pub(super) async fn assemble(
             let permission = match stored_admission.as_ref().map(|admission| admission.kind) {
                 Some(AdmissionKind::Rollover) => RolloverPermission::Normal,
                 Some(AdmissionKind::CapacityRecovery) => {
-                    if !input.logs.is_empty()
-                        || next.conversation != current.conversation
-                        || next.worktree_id != current.worktree_id
-                        || next.status == layer2_core::sandbox::AgentStatus::Ready
-                    {
+                    if !recovery_preserves_prepare_input(current, next, input.logs.is_empty()) {
                         return Err(SandboxStoreError::InvalidTransaction(
                             "segmented storage recovery must preserve conversation state and remain non-ready",
                         )
