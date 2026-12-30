@@ -336,11 +336,13 @@ pub(crate) fn file_label(raw: &str) -> String {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
                     assert(raw@.subrange(high, scanned).push(next) =~= raw@.subrange(high, scanned + 1));
+                    assert(marker_whitespace(raw@.subrange(high, scanned + 1)));
                 }
             } else {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
                     assert(raw@.take(low).push(next) =~= raw@.take(low + 1));
+                    assert(marker_whitespace(raw@.take(low + 1)));
                     low = low + 1;
                     high = high + 1;
                     assert(raw@.subrange(low, high) =~= Seq::<char>::empty());
@@ -357,6 +359,8 @@ pub(crate) fn file_label(raw: &str) -> String {
                     =~= raw@.subrange(low, scanned));
                 assert(raw@.subrange(low, scanned).push(next) =~= raw@.subrange(low, scanned + 1));
                 high = scanned + 1;
+                assert(raw@.subrange(high, scanned + 1) =~= Seq::<char>::empty());
+                assert(raw@[low] == next || !raw@[low].is_whitespace());
             }
         }
         #[cfg(verus_keep_ghost)]

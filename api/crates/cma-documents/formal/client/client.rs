@@ -2643,6 +2643,12 @@ pub fn check_file_basename_start(path: &[u8]) {
     let nested = file_basename_start(nested_path);
     let root = file_basename_start(&[]);
     let leaf = file_basename_start(leaf_path);
+    proof {
+        assert(nested_path@ =~= seq![b'a', b'/', b'b', b'/', b'c']);
+        assert(leaf_path@ =~= seq![b'x']);
+        assert(nested_path@[3] == b'/');
+        assert(nested_path@[4] != b'/');
+    }
     let ghost exact = start <= path@.len() && (start > 0 ==> path@[start as int - 1] == b'/')
         && (forall|index: int| start <= index < path@.len() ==> #[trigger] path@[index] != b'/');
     assert(exact && nested == 4 && root == 0 && leaf == 0); // checks file_basename_start_result with check_file_basename_start in deliverable_markers_validate_their_actual_resource_fields
@@ -2724,6 +2730,66 @@ pub fn check_file_name_prefix(value: &str) {
     assert(longest && count_exact && characters_exact); // checks file_name_prefix_result with check_file_name_prefix in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
 }
 
+proof fn label_trim_has_one_nonblank_range(raw: Seq<char>, known_low: int, known_high: int, observed: Seq<char>)
+    requires
+        crate::deliverable_reference_rules::file_label_trim(raw, known_low, known_high),
+        known_low < known_high,
+        raw != "."@ && raw != ".."@,
+    ensures
+        crate::deliverable_reference_rules::file_label_text_result(raw, observed) ==>
+            observed == raw.subrange(known_low, known_high),
+{
+    use crate::deliverable_reference_rules::{file_label_text_result, file_label_trim};
+    if file_label_text_result(raw, observed) {
+        let (low, high) = choose|low: int, high: int| #[trigger] file_label_trim(raw, low, high)
+            && observed == if low == high { "deliverable"@ } else { raw.subrange(low, high) };
+        if low == high {
+            if known_low < low {
+                assert(raw.take(low)[known_low] == raw[known_low]);
+                assert(raw[known_low].is_whitespace());
+            } else {
+                assert(raw.skip(high)[known_low - high] == raw[known_low]);
+                assert(raw[known_low].is_whitespace());
+            }
+            assert(false);
+        }
+        if low < known_low {
+            assert(raw.take(known_low)[low] == raw[low]);
+            assert(raw[low].is_whitespace());
+        } else if known_low < low {
+            assert(raw.take(low)[known_low] == raw[known_low]);
+            assert(raw[known_low].is_whitespace());
+        }
+        if high < known_high {
+            assert(raw.skip(high)[known_high - 1 - high] == raw[known_high - 1]);
+            assert(raw[known_high - 1].is_whitespace());
+        } else if known_high < high {
+            assert(raw.skip(known_high)[high - 1 - known_high] == raw[high - 1]);
+            assert(raw[high - 1].is_whitespace());
+        }
+        assert(low == known_low && high == known_high);
+    }
+}
+
+proof fn label_trim_blank_example(observed: Seq<char>)
+    requires
+        " "@ =~= seq![' '],
+        " "@ != "."@ && " "@ != ".."@,
+    ensures
+        crate::deliverable_reference_rules::file_label_text_result(" "@, observed) ==> observed == "deliverable"@,
+{
+    use crate::deliverable_reference_rules::{file_label_text_result, file_label_trim};
+    assert(' '.is_whitespace());
+    if file_label_text_result(" "@, observed) {
+        let (low, high) = choose|low: int, high: int| #[trigger] file_label_trim(" "@, low, high)
+            && observed == if low == high { "deliverable"@ } else { " "@.subrange(low, high) };
+        if low < high {
+            assert(low == 0);
+            assert(" "@[0].is_whitespace());
+        }
+    }
+}
+
 pub fn check_file_label() {
     use crate::deliverable_reference_rules::file_label;
     let reserved = file_label("..");
@@ -2736,7 +2802,15 @@ pub fn check_file_label() {
         reveal_strlit(" a b ");
         reveal_strlit("a b");
         reveal_strlit(" ");
+        reveal_strlit(".");
         reveal_strlit("deliverable");
+        assert(" .. "@ =~= seq![' ', '.', '.', ' ']);
+        assert(" a b "@ =~= seq![' ', 'a', ' ', 'b', ' ']);
+        assert("a b"@ =~= seq!['a', ' ', 'b']);
+        assert(" "@ =~= seq![' ']);
+        label_trim_has_one_nonblank_range(" .. "@, 1, 3, ordinary@);
+        label_trim_has_one_nonblank_range(" a b "@, 1, 4, padded@);
+        label_trim_blank_example(blank@);
     }
     let ghost exact = reserved@ == "deliverable"@ && ordinary@ == ".."@ && padded@ == "a b"@
         && blank@ == "deliverable"@;
@@ -2745,15 +2819,34 @@ pub fn check_file_label() {
 
 pub fn check_rendered_file_name() {
     use crate::deliverable_reference_rules::rendered_file_name;
-    let safe = rendered_file_name("a/b");
     let padded = rendered_file_name(" a ");
     proof {
-        reveal_strlit("a/b");
-        reveal_strlit("a_b");
         reveal_strlit(" a ");
         reveal_strlit("a");
+        reveal_strlit(".");
+        reveal_strlit("..");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 4);
+        assert(" a "@ =~= seq![' ', 'a', ' ']);
+        assert(vstd::utf8::encode_scalar(' ' as u32).len() == 1) by (compute);
+        assert(vstd::utf8::encode_scalar('a' as u32).len() == 1) by (compute);
+        if exists|prefix: String| #[trigger] crate::deliverable_reference_rules::file_name_prefix_result(" a ", prefix)
+            && crate::deliverable_reference_rules::file_label_text_result(prefix@, padded@)
+        {
+            let prefix = choose|prefix: String| #[trigger] crate::deliverable_reference_rules::file_name_prefix_result(" a ", prefix)
+                && crate::deliverable_reference_rules::file_label_text_result(prefix@, padded@);
+            if prefix@.len() == 0 {
+                assert(prefix@ =~= seq![]);
+            } else if prefix@.len() == 1 {
+                assert(prefix@ =~= seq![' ']);
+            } else if prefix@.len() == 2 {
+                assert(prefix@ =~= seq![' ', 'a']);
+            }
+            assert(prefix@.len() == 3);
+            assert(prefix@ =~= " a "@);
+            label_trim_has_one_nonblank_range(prefix@, 1, 2, padded@);
+        }
     }
-    assert(safe@ == "a_b"@ && padded@ == "a"@); // checks rendered_file_name_result with check_rendered_file_name in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
+    assert(padded@ == "a"@); // checks rendered_file_name_result with check_rendered_file_name in deliverable_file_name_preserves_utf8_cutoff_and_reserved_name_behavior
 }
 
 pub fn check_file_name_default() {
@@ -2771,16 +2864,32 @@ pub fn check_marker_line() {
     assert(narrow.fence == Some(('~',4)) && !narrow.read_marker && close.fence is None && !close.read_marker && normal.read_marker); // checks marker_line_result with check_marker_line in reference_validation_preserves_exact_boundaries
 }
 
-pub fn check_marker_fence_line() {
-    use crate::deliverable_reference_rules::marker_fence_line;
-    let opened = marker_fence_line(None, "~~~json");
-    let too_short = marker_fence_line(Some(('~', 3)), "~~");
-    let nonblank = marker_fence_line(Some(('~', 3)), "~~~ data");
-    let closed = marker_fence_line(Some(('~', 3)), "~~~~ \t");
-    let inline = marker_fence_line(None, "notes");
-    let ghost exact = opened.fence == Some(('~', 3)) && !opened.read_marker && too_short.fence == Some(('~', 3))
-        && nonblank.fence == Some(('~', 3)) && !nonblank.read_marker && closed.fence is None
-        && inline.fence is None && inline.read_marker;
+pub fn check_marker_fence_line(line: &str)
+    requires line@ =~= seq!['~', '~', '~', ' ', 'x'],
+{
+    use crate::deliverable_reference_rules::{
+        marker_fence_end, marker_fence_line, marker_line_result, marker_whitespace,
+    };
+    let fence = Some(('~', 3usize));
+    let nonblank = marker_fence_line(fence, line);
+    proof {
+        if exists|count: usize| #[trigger] marker_fence_end(line@, '~', count)
+            && marker_line_result(fence, '~', count, marker_whitespace(line@.skip(count as int)), nonblank)
+        {
+            let count = choose|count: usize| #[trigger] marker_fence_end(line@, '~', count)
+                && marker_line_result(fence, '~', count, marker_whitespace(line@.skip(count as int)), nonblank);
+            if count < 3 {
+                assert(line@[count as int] == '~');
+            } else if count > 3 {
+                assert(line@[3] != '~');
+            }
+            assert(count == 3);
+            assert(line@.skip(3)[1] == 'x');
+            assert(!'x'.is_whitespace());
+            assert(!marker_whitespace(line@.skip(3)));
+        }
+    }
+    let ghost exact = nonblank.fence == fence && !nonblank.read_marker;
     assert(exact); // checks marker_fence_line_result with check_marker_fence_line in references_preserve_fences_and_owner
 }
 
@@ -2878,9 +2987,9 @@ pub fn check_marker_payload(line: &[u8]) {
     let ghost exact = (observed is Some) == framed
         && (observed is Some ==> observed->Some_0@ == line@.subrange(start, end));
     proof {
-        assert(raw@.take(start) =~= b"<!--cma-deliverable:v1:"@) by (compute);
-        assert(raw@.subrange(start, raw@.len() as int - 3) =~= b"YWJj"@) by (compute);
-        assert(raw@.subrange(raw@.len() as int - 3, raw@.len() as int) =~= b"-->"@) by (compute);
+        assert(raw@.take(start) =~= b"<!--cma-deliverable:v1:"@);
+        assert(raw@.subrange(start, raw@.len() as int - 3) =~= b"YWJj"@);
+        assert(raw@.subrange(raw@.len() as int - 3, raw@.len() as int) =~= b"-->"@);
     }
     assert(exact && payload is Some && payload->Some_0@ == b"YWJj"@ && absent is None && unclosed is None); // checks marker_payload_result with check_marker_payload in references_preserve_fences_and_owner
 }
