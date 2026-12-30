@@ -147,4 +147,81 @@ mod credit_tests {
         });
         assert_eq!(enabled, Ok(Some("fixture-billing-id".to_owned())));
     }
+
+    #[test]
+    fn disabled_credit_stop_does_not_read_standing_credentials() {
+        for switch in [None, Some("false")] {
+            let configured = credit_stop_from_lookup(&mut |name| {
+                assert_eq!(name, CREDIT_STOP);
+                Ok(switch.map(str::to_owned))
+            });
+            assert_eq!(configured, Ok(None));
+        }
+
+        let invalid = credit_stop_from_lookup(&mut |name| {
+            assert_eq!(name, CREDIT_STOP);
+            Ok(Some("yes".into()))
+        });
+        assert_eq!(invalid, Err(format!("{CREDIT_STOP} must be true or false")));
+    }
+
+    #[test]
+    fn enabled_credit_stop_requires_the_signing_secret_before_the_service_id() {
+        for value in [None, Some(""), Some(" \n ")] {
+            let configured = credit_stop_from_lookup(&mut |name| {
+                Ok(match name {
+                    CREDIT_STOP => Some("true".to_owned()),
+                    SIGNING_SECRET => value.map(str::to_owned),
+                    unexpected => panic!("unexpected key {unexpected}"),
+                })
+            });
+            assert_eq!(
+                configured,
+                Err(format!("{CREDIT_STOP} requires {SIGNING_SECRET}"))
+            );
+        }
+    }
+
+    #[test]
+    fn credit_stop_preserves_the_configured_billing_identity_and_its_byte_limit() {
+        let read = |service_id: Option<&str>| {
+            credit_stop_from_lookup(&mut |name| {
+                Ok(match name {
+                    CREDIT_STOP => Some("true".to_owned()),
+                    SIGNING_SECRET => Some("fixture-secret".to_owned()),
+                    BILLING_SERVICE_ID => service_id.map(str::to_owned),
+                    unexpected => panic!("unexpected key {unexpected}"),
+                })
+            })
+        };
+        for id in [
+            "Fixture-Billing-Id".to_owned(),
+            "x".repeat(256),
+            "é".repeat(128),
+        ] {
+            assert_eq!(read(Some(&id)), Ok(Some(id.clone())));
+        }
+        for missing in [None, Some(""), Some(" \t")] {
+            assert_eq!(
+                read(missing),
+                Err(format!("{BILLING_SERVICE_ID} is required"))
+            );
+        }
+        for id in [
+            "x".repeat(257),
+            "é".repeat(129),
+            " fixture".into(),
+            "fixture ".into(),
+            "fixture\nservice".into(),
+            "fixture\0service".into(),
+        ] {
+            let refusal = read(Some(&id)).unwrap_err();
+            assert_eq!(
+                refusal,
+                format!("{BILLING_SERVICE_ID} must be a bounded nonempty identity")
+            );
+            assert!(!refusal.contains("fixture-secret"));
+            assert!(!refusal.contains(&id));
+        }
+    }
 }
