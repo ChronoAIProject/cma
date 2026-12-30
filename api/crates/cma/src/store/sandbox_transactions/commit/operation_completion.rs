@@ -11,7 +11,7 @@ use crate::store::outbox_debts::{
 #[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_kit_mongo::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::ClientSession;

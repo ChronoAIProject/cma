@@ -10,7 +10,7 @@ use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
-use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
+use cma_kit_mongo::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
     error::UNKNOWN_TRANSACTION_COMMIT_RESULT,

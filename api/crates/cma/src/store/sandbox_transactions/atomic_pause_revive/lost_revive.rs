@@ -1,6 +1,6 @@
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxStatus};

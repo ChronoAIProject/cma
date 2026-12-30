@@ -7,7 +7,7 @@ use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitO
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };

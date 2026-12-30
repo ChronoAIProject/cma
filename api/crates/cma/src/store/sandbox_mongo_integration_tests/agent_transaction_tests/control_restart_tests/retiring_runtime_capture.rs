@@ -333,7 +333,7 @@ pub(super) async fn settle_fixture_stop(
 ) -> Agent {
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
     use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer3_adapter::wire::v4::{
         MutationProvenance, RuntimeIdentity, StopAgentPayload, StopAgentReceipt,

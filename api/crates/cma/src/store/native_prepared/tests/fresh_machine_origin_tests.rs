@@ -1,7 +1,7 @@
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::sandboxes::sandbox_replacement_fields;
-use cma_am_mongo_primitives::guarded::{transition_with_fence, TransitionOutcome};
+use cma_kit_mongo::guarded::{transition_with_fence, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 use mongodb::options::ClientOptions;

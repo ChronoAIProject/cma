@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use cma_am_mongo_primitives::{majority_collection, transactions::is_transient};
+use cma_kit_mongo::{majority_collection, transactions::is_transient};
 use cma_service_migrations::{
     atomic_lifecycle::OUTBOX_DEBTS,
     warm_pool_v2::{POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2},

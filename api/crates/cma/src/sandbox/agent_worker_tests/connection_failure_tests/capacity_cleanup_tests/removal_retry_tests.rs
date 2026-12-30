@@ -5,7 +5,7 @@ use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::admit_delete;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
 use crate::store::agent_ownership::MongoAgentOwnership;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{
     AgentPlacementTarget, Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION,
 };

@@ -1,8 +1,6 @@
 use super::*;
 use crate::store::sandbox_mongo::is_duplicate_key;
-use cma_am_mongo_primitives::guarded::{
-    side_write_on_terminal, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{side_write_on_terminal, GuardedWriteError, TransitionOutcome};
 
 /// Low-level child creation follows the same parent fence as public admissions.
 pub(in crate::store) async fn insert_child(

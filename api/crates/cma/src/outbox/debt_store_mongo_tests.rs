@@ -5,7 +5,7 @@ mod review;
 use std::time::Duration;
 
 use crate::store::outbox_debts::*;
-use cma_am_mongo_primitives::{
+use cma_kit_mongo::{
     guarded::{preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome},
     transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
 };
@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     fn rows(&self) -> Collection<Document> {
-        cma_am_mongo_primitives::majority_collection(&self.db, atomic_lifecycle::OUTBOX_DEBTS)
+        cma_kit_mongo::majority_collection(&self.db, atomic_lifecycle::OUTBOX_DEBTS)
     }
 
     fn sandboxes(&self) -> Collection<Document> {
@@ -455,7 +455,7 @@ async fn outbox_writer_duplicate_race_replays_outer_transaction() {
         .await;
     assert!(
         matches!(&collision, Err(WriterError::Mongo(error))
-            if cma_am_mongo_primitives::transactions::is_confirmed_body_retry(error)),
+            if cma_kit_mongo::transactions::is_confirmed_body_retry(error)),
         "snapshot collision must retain the driver's retry disposition: {collision:?}"
     );
     let _ = loser.abort_transaction().await;

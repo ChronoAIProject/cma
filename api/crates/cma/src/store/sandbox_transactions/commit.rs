@@ -6,7 +6,7 @@ pub(in crate::store) use operation_completion::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
-    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+    use cma_kit_mongo::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
     use layer2_core::{sandbox_shard_id, DeterministicKeyTree};

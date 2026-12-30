@@ -33,7 +33,6 @@ members = [
     "crates/cma-kit-http",
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
-    "crates/cma-am-mongo-primitives",
     "crates/cma-kit-mongo",
     "crates/cma-core-store",
     "crates/cma-usage",

@@ -142,7 +142,7 @@ fn stage_recovery_lease(
             .operation_lease()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
-            *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+            *filter = cma_kit_mongo::guarded::lifecycle_admission_filter(
                 current.id.as_str(),
                 (current.operation_fence() != 0).then_some(current.operation_fence()),
                 current.status.as_str(),
@@ -408,7 +408,7 @@ fn settle_retired_stop(
     let envelope = record_bson(lease)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     filter.insert("op_lease", envelope.clone());
-    *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+    *filter = cma_kit_mongo::guarded::lifecycle_admission_filter(
         current.id.as_str(),
         Some(lease.op_fence),
         AgentStatus::Stopping.as_str(),

@@ -2,7 +2,7 @@
 
 use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::RuntimeTransitionPermit;

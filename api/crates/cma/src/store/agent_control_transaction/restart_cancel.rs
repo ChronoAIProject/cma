@@ -170,7 +170,7 @@ impl crate::store::MongoSandboxStore {
         agent: &Agent,
         lease: &ActiveOpLease,
         cause: Option<crate::sandbox::worker::fenced_timeout::RollbackCause>,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_kit_mongo::guarded::TransitionOutcome, SandboxStoreError> {
         self.reserve_scoped_restart_rollback_lease(agent, lease, cause)
             .await
             .map(|(outcome, _)| outcome)
@@ -183,7 +183,7 @@ impl crate::store::MongoSandboxStore {
         cause: Option<crate::sandbox::worker::fenced_timeout::RollbackCause>,
     ) -> Result<
         (
-            cma_am_mongo_primitives::guarded::TransitionOutcome,
+            cma_kit_mongo::guarded::TransitionOutcome,
             Option<ActiveOpLease>,
         ),
         SandboxStoreError,
@@ -192,7 +192,7 @@ impl crate::store::MongoSandboxStore {
             RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
         };
         use crate::store::agent_control_attempt::{Body, Completion, Stage};
-        use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+        use cma_kit_mongo::guarded::{transition_with_fence_where, TransitionOutcome};
         use mongodb::bson::doc;
         use restart_publication::{RESTART_ROLLBACK_RESERVATION, RESTART_ROLLBACK_STOP};
 

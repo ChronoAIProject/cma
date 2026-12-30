@@ -2,7 +2,7 @@
 use super::hooks::commit_state;
 use super::{mongo::MongoDocumentStore, quota};
 use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
-use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
+use cma_kit_mongo::transactions::is_confirmed_body_retry;
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,

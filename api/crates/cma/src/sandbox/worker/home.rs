@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;

@@ -444,7 +444,7 @@ async fn prepare(
             .await
             .map_err(ApplyError::Driver)?;
     }
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     match request::publish_retained_abort(
         store,
         session,

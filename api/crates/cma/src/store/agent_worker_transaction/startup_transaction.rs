@@ -11,7 +11,7 @@ use crate::store::{
     },
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use std::time::Duration;

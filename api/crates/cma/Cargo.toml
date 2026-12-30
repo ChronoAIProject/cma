@@ -26,7 +26,6 @@ cma-qualification = { path = "../cma-qualification", optional = true }
 cma-ops = { path = "../cma-ops" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
-cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-documents = { workspace = true, features = ["storage"] }
 cma-usage = { workspace = true, features = ["reporting"] }
 async-trait = { workspace = true }

@@ -14,7 +14,7 @@ use super::workspace_admission::{
     ApplyError, TRANSACTION_ATTEMPTS,
 };
 use super::workspaces::{read_workspace, workspace_replacement_fields};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     store::SandboxStoreError,

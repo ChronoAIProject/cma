@@ -1,6 +1,6 @@
 use super::{cancellation::claim_restart, *};
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::AgentRestartDispatch;
 
 pub(super) async fn reserve_restart_rollback(

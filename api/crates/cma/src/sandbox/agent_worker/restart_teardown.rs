@@ -1,7 +1,7 @@
 //! Reconcile the exact Open on the runtime named by the admitted restart.
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use cma_sandbox_ops::agent_worker::{
     restart_request::{restart_rollback_request, rollback_target_matches, runtime_identity},
     restart_rules::{restart_cutoff_ms, restart_remaining_ms},

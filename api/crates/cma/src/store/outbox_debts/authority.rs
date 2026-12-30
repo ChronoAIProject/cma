@@ -177,7 +177,7 @@ impl MongoSandboxStore {
     pub(crate) fn channel_routes(&self) -> ChannelRouteStore {
         let database = self.client.database(&self.agents.namespace().db);
         ChannelRouteStore {
-            bots: cma_am_mongo_primitives::majority_collection(&database, "bots"),
+            bots: cma_kit_mongo::majority_collection(&database, "bots"),
         }
     }
 }

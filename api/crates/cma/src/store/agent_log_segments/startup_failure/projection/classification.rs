@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::sandbox::store::SandboxStoreError;
 

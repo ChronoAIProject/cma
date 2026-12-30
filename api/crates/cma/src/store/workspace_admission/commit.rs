@@ -3,9 +3,7 @@ use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::workspace_removal::{apply_removal, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{transition_with_fence, GuardedWriteError, TransitionOutcome};
 use layer2_core::agent_ownership::ScopedCandidate;
 use mongodb::{
     bson::Document,

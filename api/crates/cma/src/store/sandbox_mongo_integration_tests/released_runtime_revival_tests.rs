@@ -668,7 +668,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     };
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
     use layer2_core::sandbox::{SandboxReviveCause, SandboxStatus};

@@ -1,5 +1,5 @@
 use bson::{doc, Bson};
-use cma_am_mongo_primitives::{read_record, record_bson, require_version, signed, unsigned};
+use cma_kit_mongo::{read_record, record_bson, require_version, signed, unsigned};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
@@ -73,100 +73,93 @@ fn record_envelope_keeps_version_and_error_precedence() {
 
 #[test]
 fn topology_reexport_preserves_original_path_and_types() {
-    use cma_am_mongo_primitives::topology as original;
-    use cma_kit_mongo::topology as target;
+    use cma_kit_mongo::topology::{
+        require_transaction_topology_with_standalone_message, validate_transaction_server,
+        TopologyError,
+    };
     use std::future::Future;
-
-    fn forward_error(error: original::TopologyError) -> target::TopologyError {
-        error
-    }
-    fn reverse_error(error: target::TopologyError) -> original::TopologyError {
-        error
-    }
 
     let query = mongodb::error::Error::custom("fixture topology query error");
     let expected_query = query.to_string();
-    match forward_error(original::TopologyError::Query(query)) {
-        target::TopologyError::Query(error) => assert_eq!(error.to_string(), expected_query),
-        target::TopologyError::Unsupported(_) => panic!("expected query error variant"),
+    match TopologyError::Query(query) {
+        TopologyError::Query(error) => assert_eq!(error.to_string(), expected_query),
+        TopologyError::Unsupported(_) => panic!("expected query error variant"),
     }
-    match reverse_error(target::TopologyError::Unsupported(
-        "sandbox-model transactions require a replica set or mongos".into(),
-    )) {
-        original::TopologyError::Unsupported(detail) => {
-            assert_eq!(
-                detail,
-                "sandbox-model transactions require a replica set or mongos"
-            );
+    let refusal = validate_transaction_server(&doc! {"maxWireVersion": 25_i32}).unwrap_err();
+    assert_eq!(refusal, "transactions require a replica set or mongos");
+    match TopologyError::Unsupported(refusal) {
+        TopologyError::Unsupported(detail) => {
+            assert_eq!(detail, "transactions require a replica set or mongos");
         }
-        original::TopologyError::Query(_) => panic!("expected unsupported error variant"),
+        TopologyError::Query(_) => panic!("expected unsupported error variant"),
     }
 
     let _ = |database: &mongodb::Database| {
-        fn assert_future<F: Future<Output = Result<(), original::TopologyError>>>(_: F) {}
-        assert_future(original::require_transaction_topology(database));
+        fn assert_future<F: Future<Output = Result<(), TopologyError>> + Send>(_: F) {}
+        assert_future(require_transaction_topology_with_standalone_message(
+            database,
+            "sandbox-model transactions require a replica set or mongos",
+        ));
     };
 }
 
 #[tokio::test]
 async fn transaction_reexports_keep_function_items_and_typed_callers() {
-    use cma_am_mongo_primitives::transactions as original;
-    use cma_kit_mongo::transactions as target;
+    use cma_kit_mongo::transactions::{
+        commit_with, is_confirmed_body_retry, is_duplicate_key, is_transient, CommitFailure,
+        CommitOperation, CommitResolution,
+    };
 
-    struct Commit;
+    struct Commit(CommitFailure<&'static str>);
 
-    impl original::CommitOperation for Commit {
+    impl CommitOperation for Commit {
         type Error = &'static str;
 
-        async fn commit(&mut self) -> Result<(), original::CommitFailure<Self::Error>> {
-            Err(original::CommitFailure::Transient("confirmed abort"))
+        async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
+            Err(match self.0 {
+                CommitFailure::Unknown(detail) => CommitFailure::Unknown(detail),
+                CommitFailure::Transient(detail) => CommitFailure::Transient(detail),
+                CommitFailure::Failed(detail) => CommitFailure::Failed(detail),
+            })
         }
     }
 
-    fn same<T>(_: T, _: T) {}
-    same(
-        original::commit_with::<Commit>,
-        target::commit_with::<Commit>,
-    );
-    same(
-        original::is_confirmed_body_retry,
-        target::is_confirmed_body_retry,
-    );
-    same(original::is_duplicate_key, target::is_duplicate_key);
-    same(original::is_transient, target::is_transient);
+    let error = mongodb::error::Error::custom("plain driver error");
+    assert!(!is_confirmed_body_retry(&error));
+    assert!(!is_duplicate_key(&error));
+    assert!(!is_transient(&error));
 
-    fn forward_failure<E>(failure: original::CommitFailure<E>) -> target::CommitFailure<E> {
-        failure
-    }
-    fn reverse_resolution<E>(
-        resolution: target::CommitResolution<E>,
-    ) -> original::CommitResolution<E> {
-        resolution
-    }
-
-    match forward_failure(original::CommitFailure::Unknown("uncertain")) {
-        target::CommitFailure::Unknown(detail) => assert_eq!(detail, "uncertain"),
-        target::CommitFailure::Transient(_) => panic!("expected unknown failure variant"),
-        target::CommitFailure::Failed(_) => panic!("expected unknown failure variant"),
-    }
-
-    match reverse_resolution(target::commit_with(&mut Commit).await) {
-        original::CommitResolution::Retry(detail) => assert_eq!(detail, "confirmed abort"),
-        original::CommitResolution::Committed => panic!("expected retry resolution"),
-        original::CommitResolution::Unknown(_) => panic!("expected retry resolution"),
-        original::CommitResolution::Failed(_) => panic!("expected retry resolution"),
-    }
+    assert!(matches!(
+        commit_with(&mut Commit(CommitFailure::Unknown("uncertain"))).await,
+        CommitResolution::Unknown("uncertain")
+    ));
+    assert!(matches!(
+        commit_with(&mut Commit(CommitFailure::Transient("confirmed abort"))).await,
+        CommitResolution::Retry("confirmed abort")
+    ));
 }
 
-#[test]
-fn collection_and_bson_reexports_keep_original_items() {
-    fn same<T>(_: T, _: T) {}
+#[tokio::test]
+async fn collection_and_bson_reexports_keep_original_items() {
+    use cma_kit_mongo::majority_collection;
+    use mongodb::options::{Acknowledgment, ReadConcernLevel};
 
-    same(
-        cma_am_mongo_primitives::majority_collection::<Record>,
-        cma_kit_mongo::majority_collection::<Record>,
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:27017")
+        .await
+        .expect("URI parses without opening a connection");
+    let collection = majority_collection::<Record>(&client.database("fixture"), "records");
+    assert_eq!(collection.name(), "records");
+    assert_eq!(
+        collection.read_concern().map(|concern| &concern.level),
+        Some(&ReadConcernLevel::Majority)
     );
-    same(record_bson::<Record>, cma_kit_mongo::record_bson::<Record>);
-    same(signed, cma_kit_mongo::signed);
-    same(unsigned, cma_kit_mongo::unsigned);
+    assert_eq!(
+        collection
+            .write_concern()
+            .and_then(|concern| concern.w.as_ref()),
+        Some(&Acknowledgment::Majority)
+    );
+    assert_eq!(record_bson(&7_i64), Ok(Bson::Int64(7)));
+    assert_eq!(signed(7, "fence"), Ok(7));
+    assert_eq!(unsigned(7, "revision"), Ok(7));
 }

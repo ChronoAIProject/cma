@@ -296,7 +296,7 @@ pub(crate) async fn transfer_rollback_custody(
 ) {
     use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_kit_mongo::guarded::{preempt_with_fence, PreemptionOutcome};
 
     let incumbent = claim.lease.clone();
     let successor = incumbent

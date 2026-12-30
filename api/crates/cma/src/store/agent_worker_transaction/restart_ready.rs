@@ -137,10 +137,10 @@ impl MongoSandboxStore {
         dispatch: &PinnedRestartDispatch,
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_kit_mongo::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
-        use cma_am_mongo_primitives::guarded::{
+        use cma_kit_mongo::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{

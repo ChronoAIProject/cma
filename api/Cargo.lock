@@ -429,7 +429,6 @@ dependencies = [
  "cma-account",
  "cma-agent-manager",
  "cma-allocator-qualification",
- "cma-am-mongo-primitives",
  "cma-auth",
  "cma-connections",
  "cma-conversation-service",
@@ -559,17 +558,6 @@ dependencies = [
 [[package]]
 name = "cma-allocator-qualification"
 version = "0.1.0"
-
-[[package]]
-name = "cma-am-mongo-primitives"
-version = "0.1.0"
-dependencies = [
- "bson",
- "cma-kit-mongo",
- "mongodb",
- "serde",
- "tokio",
-]
 
 [[package]]
 name = "cma-api-conversation"
@@ -771,8 +759,8 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "cma-am-mongo-primitives",
  "cma-conversation-types",
+ "cma-kit-mongo",
  "cma-runtime-wire",
  "cma-service-migrations",
  "cma-types",

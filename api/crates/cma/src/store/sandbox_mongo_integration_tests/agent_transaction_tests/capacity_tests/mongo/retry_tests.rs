@@ -1,5 +1,5 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[tokio::test]

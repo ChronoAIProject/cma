@@ -1,6 +1,6 @@
 //! Live-MongoDB 8.0.13 tests for lane releases, candidate preemption/cutover, cold ensure, and admin idempotency.
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::warm_pool::{
     PoolOpKind, WarmPoolLane, WarmPoolStatus, CANDIDATE_PREWARM_DEADLINE_MS,
     DEFAULT_SUPERSEDED_COOLDOWN_MS,

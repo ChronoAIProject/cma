@@ -1,7 +1,7 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};

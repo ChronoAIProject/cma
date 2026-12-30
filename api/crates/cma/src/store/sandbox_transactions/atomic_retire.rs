@@ -2,10 +2,8 @@
 
 use std::time::Duration;
 
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
-use cma_am_mongo_primitives::guarded_update;
+use cma_kit_mongo::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
+use cma_kit_mongo::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};

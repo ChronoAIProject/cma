@@ -1,9 +1,9 @@
 //! Qualify and persist the receiver acknowledgement for a retained Agent Stop.
 
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_kit_mongo::guarded::GuardedWriteError;
 #[cfg(test)]
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};

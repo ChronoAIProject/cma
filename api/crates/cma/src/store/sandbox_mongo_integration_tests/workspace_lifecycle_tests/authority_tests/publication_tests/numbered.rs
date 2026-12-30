@@ -1,5 +1,5 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 
 async fn admitted(store: &MongoSandboxStore) -> OperationContext {
     let parent = crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::admit_provisioning_sandbox(

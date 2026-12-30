@@ -15,7 +15,7 @@ use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_kit_mongo::guarded::{check_fence, FenceCheck};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};

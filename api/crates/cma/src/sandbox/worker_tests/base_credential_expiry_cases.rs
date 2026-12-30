@@ -6,7 +6,7 @@ async fn assert_expiring_create_rolls_back(hold_claim: bool) {
     };
     use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
     use crate::sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState};
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::{lifecycle::OpExecPhase, RuntimeBinding, SandboxHome};
     use layer3_adapter::{HomeVolumeReceipt, HomeVolumeScope};
 

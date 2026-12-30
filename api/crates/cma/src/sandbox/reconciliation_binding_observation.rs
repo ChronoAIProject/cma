@@ -15,7 +15,7 @@ use crate::{
         CommitOutcome, TRANSACTION_ATTEMPTS,
     },
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::binding_diagnostics::BindingHoldSample;
@@ -430,7 +430,7 @@ fn value<T: serde::Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {
 }
 
 fn signed(value: u64, field: &str) -> Result<i64, SandboxStoreError> {
-    cma_am_mongo_primitives::signed(value, field).map_err(SandboxStoreError::Corrupt)
+    cma_kit_mongo::signed(value, field).map_err(SandboxStoreError::Corrupt)
 }
 
 fn guard_error(error: GuardedWriteError) -> SandboxStoreError {

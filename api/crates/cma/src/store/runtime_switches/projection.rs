@@ -65,7 +65,7 @@ impl RuntimeSwitchActivityProjection {
                 .await
             {
                 Ok(_) => {}
-                Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+                Err(error) if cma_kit_mongo::transactions::is_duplicate_key(&error) => {
                     let result = self
                         .checkpoints
                         .update_one(filter.clone(), update)

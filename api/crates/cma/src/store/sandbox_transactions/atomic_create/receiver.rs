@@ -156,7 +156,7 @@ mod tests {
         native_home_fixture::native_home, sandbox,
     };
     use crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use layer2_core::sandbox::{RuntimeBinding, SandboxStatus};
     use mongodb::bson::{self, doc, Bson, DateTime};
 

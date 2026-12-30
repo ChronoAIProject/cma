@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_kit_mongo::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{

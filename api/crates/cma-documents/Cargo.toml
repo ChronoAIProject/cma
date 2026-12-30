@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 test-support = []
-storage = ["dep:cma-am-mongo-primitives", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
+storage = ["dep:cma-kit-mongo", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
 
 [dependencies]
 base64.workspace = true
@@ -17,7 +17,7 @@ cma-runtime-wire = { path = "../cma-runtime-wire" }
 csv = "1.4"
 quick-xml = "0.41"
 zip.workspace = true
-cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives", optional = true }
+cma-kit-mongo = { path = "../cma-kit-mongo", optional = true }
 cma-service-migrations = { path = "../cma-service-migrations", optional = true }
 httpdate = { workspace = true, optional = true }
 async-trait.workspace = true

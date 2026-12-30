@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use cma_kit_mongo::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentResponseStatus, CommandLedgerError,
 };

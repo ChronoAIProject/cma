@@ -6,7 +6,7 @@ use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::{
     admit_delete, ScopedDeleteFixture,
 };
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::agent_ownership::{AgentPlacementTarget, Authority};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{AgentStopRequest, SandboxStoreError};

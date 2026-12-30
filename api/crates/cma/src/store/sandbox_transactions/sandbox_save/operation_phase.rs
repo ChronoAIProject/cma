@@ -5,7 +5,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker, TransactionPhase};
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};

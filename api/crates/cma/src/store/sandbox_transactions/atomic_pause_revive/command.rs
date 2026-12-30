@@ -12,7 +12,7 @@ use crate::store::{
     sandboxes::{read_sandbox, sandbox_replacement_fields},
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_kit_mongo::guarded::lifecycle_admission_filter;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::control::SandboxControlRecord;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};

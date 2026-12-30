@@ -4,7 +4,7 @@ use crate::store::work_publication::workspace::fence_expired_effect_outcome;
 use crate::store::workspace_admission::commit::{
     effect_runtime_target, pin_effect_target_outcome, renew_workspace_operation, NumberedRenewal,
 };
-use cma_am_mongo_primitives::guarded::TransitionOutcome::{Applied, StaleFence, Superseded};
+use cma_kit_mongo::guarded::TransitionOutcome::{Applied, StaleFence, Superseded};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceWorkerStore, WorktreeStore,

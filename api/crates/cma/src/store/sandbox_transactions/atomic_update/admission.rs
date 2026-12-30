@@ -5,7 +5,7 @@ use super::{
 };
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_kit_mongo::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     SandboxStatus as OperationStatus,

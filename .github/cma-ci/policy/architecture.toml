@@ -44,7 +44,6 @@ allow = [
     "cma-trigger",
     "cma-allocator-qualification",
     "cma-auth",
-    "cma-am-mongo-primitives",
     "cma-connections",
     "cma-conversation-service",
     "cma-core-store",
@@ -110,14 +109,6 @@ layer = "helper"
 allow = ["cma-platform", "cma-runtime-policy", "cma-service-auth", "cma-types", "layer1-public", "layer2-core"]
 
 [[packages]]
-id = "cma-am-mongo-primitives"
-name = "cma-am-mongo-primitives"
-manifest = "api/crates/cma-am-mongo-primitives/Cargo.toml"
-service = "agent-manager"
-layer = "helper"
-allow = ["cma-kit-mongo"]
-
-[[packages]]
 id = "cma-ops"
 name = "cma-ops"
 manifest = "api/crates/cma-ops/Cargo.toml"
@@ -171,7 +162,7 @@ name = "cma-documents"
 manifest = "api/crates/cma-documents/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-am-mongo-primitives", "cma-conversation-types", "cma-runtime-wire", "cma-service-migrations", "cma-types"]
+allow = ["cma-conversation-types", "cma-kit-mongo", "cma-runtime-wire", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"

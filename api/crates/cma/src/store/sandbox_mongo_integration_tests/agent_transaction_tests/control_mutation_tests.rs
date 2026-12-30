@@ -155,7 +155,7 @@ async fn agent_control_delete_schedules_once_and_hides_foreign_owners() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() {
     use super::capacity_tests::mongo::{settle_delete, settle_stop, ScopedControl};
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_kit_mongo::guarded::TransitionOutcome;
     use std::time::SystemTime;
 
     let (client, name) = database("agent_control_receipts").await;

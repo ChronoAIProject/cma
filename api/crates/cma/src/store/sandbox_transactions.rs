@@ -15,7 +15,7 @@ use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -120,7 +120,7 @@ mod operation_renewal {
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::telemetry::work::lifecycle::TransactionPhase;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use cma_kit_mongo::guarded::{check_fence, FenceCheck};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
     impl MongoSandboxPhases<'_> {

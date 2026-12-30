@@ -8,9 +8,7 @@ use crate::store::sandbox_mongo::{
 use crate::store::sandbox_transactions::{abort_attempt, ApplyError, ReviveIssuanceDisposition};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::Sandbox;
 use layer2_core::seconds_from_rfc3339;

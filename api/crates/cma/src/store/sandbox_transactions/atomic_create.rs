@@ -1,8 +1,6 @@
 //! Same-session persistence for the admitted Sandbox create operation.
 
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
+use cma_kit_mongo::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;

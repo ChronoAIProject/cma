@@ -288,6 +288,47 @@ items = [
     "point_read::next_byte_total",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read versioned record envelopes and compose fenced lifecycle writes in the supplied MongoDB session."
+items = [
+    "read_record",
+    "require_version",
+    "guarded",
+    "guarded::FenceCheck",
+    "guarded::FenceCheck::Current",
+    "guarded::FenceCheck::StaleFence",
+    "guarded::FenceCheck::Superseded",
+    "guarded::GuardedWriteError",
+    "guarded::GuardedWriteError::Invalid",
+    "guarded::GuardedWriteError::Invalid::0",
+    "guarded::GuardedWriteError::Mongo",
+    "guarded::GuardedWriteError::Mongo::0",
+    "guarded::PreemptionOutcome",
+    "guarded::PreemptionOutcome::Applied",
+    "guarded::PreemptionOutcome::Applied::fence",
+    "guarded::PreemptionOutcome::StaleFence",
+    "guarded::PreemptionOutcome::Superseded",
+    "guarded::RuntimeGenerationField",
+    "guarded::RuntimeGenerationField::AgentConversation",
+    "guarded::RuntimeGenerationField::SandboxProvision",
+    "guarded::TransitionOutcome",
+    "guarded::TransitionOutcome::Applied",
+    "guarded::TransitionOutcome::StaleFence",
+    "guarded::TransitionOutcome::Superseded",
+    "guarded::check_fence",
+    "guarded::lifecycle_admission_filter",
+    "guarded::preempt_with_fence",
+    "guarded::preempt_with_known_fence",
+    "guarded::side_write_generation_filter",
+    "guarded::side_write_on_terminal",
+    "guarded::side_write_with_generation",
+    "guarded::side_write_with_generation_where",
+    "guarded::transition_with_fence",
+    "guarded::transition_with_fence_where",
+    "guarded_update",
+]
+
 [[package.metadata.cma.does_not]]
 check = "direction"
 text = "Keep dependencies on service packages out of the shared MongoDB kit."
@@ -302,12 +343,12 @@ text = "Use MongoDB driver vocabulary and accept service names as caller-supplie
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep ownership of collections, record envelopes, lifecycle predicates, service diagnostics, and migration policy with their callers."
+text = "Keep collection ownership, service record schemas, caller-supplied lifecycle predicates, service diagnostics, and migration policy with their callers."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-mongo-primitives", "cma-core-store", "cma-gateway", "cma-platform"]
+crates = ["cma", "cma-core-store", "cma-documents", "cma-gateway", "cma-platform"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -316,9 +357,9 @@ text = "Use the driver's BSON, collection, topology, and transaction mechanics w
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use the owning persistence adapter for its service records or cma-service-migrations for explicit migration mechanics."
-instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
+instead = ["cmaeg-storage", "cma-service-migrations"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
-instead = ["cma-am-mongo-primitives", "cma"]
+text = "Keep Agent Manager collection and session wiring in cma."
+instead = ["cma"]

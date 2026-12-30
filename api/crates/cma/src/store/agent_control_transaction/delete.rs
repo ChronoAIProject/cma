@@ -17,7 +17,7 @@ use crate::store::{
     outbox_debts::{DebtResource, DebtWriter, Origin, PendingIntent},
     sandbox_mongo::record_bson,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::{

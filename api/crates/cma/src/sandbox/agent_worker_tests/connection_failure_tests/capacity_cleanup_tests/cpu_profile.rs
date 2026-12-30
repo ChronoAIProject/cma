@@ -3,7 +3,7 @@ use super::direct_retry_tests::{make_retry_due, Fixture};
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::admit_delete;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_kit_mongo::guarded::TransitionOutcome;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[tokio::test]

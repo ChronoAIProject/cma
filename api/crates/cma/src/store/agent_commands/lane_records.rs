@@ -107,7 +107,7 @@ pub(super) async fn take_over_fixture_lease(
     id: &layer2_core::SandboxId,
     lease: &ActiveOpLease,
 ) -> ActiveOpLease {
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_kit_mongo::guarded::{preempt_with_fence, PreemptionOutcome};
     let next = lease
         .take_over("successor".into(), lease.lease_until_ms)
         .unwrap();
@@ -136,7 +136,7 @@ pub(super) async fn exercise_destructive_settlement() {
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_kit_mongo::guarded::{preempt_with_fence, PreemptionOutcome};
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
     use layer2_core::sandbox::store::SandboxStore as _;
 

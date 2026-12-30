@@ -10,7 +10,7 @@ use crate::store::agent_log_segments::{
     writer_commit::{AggregateUpdate, PublicationInput},
 };
 use crate::store::sandbox_mongo::record_bson;
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_kit_mongo::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     lifecycle::{

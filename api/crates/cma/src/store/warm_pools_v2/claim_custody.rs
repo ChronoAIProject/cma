@@ -6,7 +6,7 @@
 //! neither Txn-1 nor Txn-2 can commit, and the claim stays with its
 //! `PoolClaimCleanup` guard until cleanup proves it absent.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_kit_mongo::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
