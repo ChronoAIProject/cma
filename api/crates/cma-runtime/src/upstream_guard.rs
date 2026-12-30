@@ -10,7 +10,7 @@ struct Guard<S> {
     ended: bool,
 }
 
-// formal: blocked — Buffer async response bytes and apply the credential scan and holdback rules. | guarded_chunk_contract
+// formal: blocked — Poll a futures_util Stream and assemble axum Bytes around the checked scan and holdback rule. | guarded_chunk_contract
 pub(crate) fn guarded<S>(
     stream: S,
     credential: Vec<u8>,

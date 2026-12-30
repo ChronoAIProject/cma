@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -856,1 +856,1 @@
+-    size < 0 && errno == Some(enodata)
++    size < 0 && errno.is_some()

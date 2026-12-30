@@ -5,7 +5,7 @@ use crate::install_state::{self, RecoveryState};
 use crate::persistent_home::Binding;
 use cma_runtime::decisions::{reconcile_install_phase, recover_install_phase};
 
-// formal: blocked — Read exact retained installation evidence before choosing the phase. | recover_install_phase_contract
+// formal: blocked — Read filesystem journals and Serde install records before the checked installation phase rule. | recover_install_phase_contract
 pub(super) fn recover_installation_phase(
     config: &RuntimeConfig,
     home: Option<&Binding>,
@@ -32,7 +32,7 @@ pub(super) fn recover_installation_phase(
 }
 
 impl Supervisor {
-    // formal: blocked — Classify wire reads, acquire the corresponding gates and recover durable state. | shared_file_read_contract
+    // formal: blocked — Dispatch wire frames and hold Tokio locks around the checked shared file-read gate. | shared_file_read_contract
     pub(super) async fn execute_on_serving_home(
         &self,
         request: cma_runtime_wire::wire::RequestFrame,
@@ -93,7 +93,7 @@ impl Supervisor {
         self.recover_journals_locked().await
     }
 
-    // formal: blocked — Reconcile memory with durable installation under async locks. | reconcile_install_phase_contract
+    // formal: blocked — Read filesystem journals and hold the Tokio phase lock around checked reconciliation. | reconcile_install_phase_contract
     pub(super) async fn recover_journals_locked(&self) -> Result<()> {
         self.mutations.require_serving().await?;
         let home = crate::persistent_home::verify(&self.config)?;
