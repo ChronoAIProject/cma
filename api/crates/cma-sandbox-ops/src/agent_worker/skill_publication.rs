@@ -67,6 +67,8 @@ pub fn same_skill_claim(original: &Agent, current: &Agent, holder: &str, now: Sy
     let Some(skill) = current.work.pending_skill() else {
         return false;
     };
+    let previous_preferences = &original.conversation.preferences;
+    let current_preferences = &current.conversation.preferences;
     if !admits_skill_origin(
         skill.material.is_some(),
         skill
@@ -75,10 +77,20 @@ pub fn same_skill_claim(original: &Agent, current: &Agent, holder: &str, now: Sy
             .map(|origin| (origin.operation_id.as_str(), origin.originating_fence)),
         Some(fence),
     ) || !allows_skill_agent_progress(
-        skill_progress(original),
-        skill_progress(current),
+        SkillProgress {
+            revision: original.revision,
+            sequence: original.conversation.last_seq,
+            preference_revision: previous_preferences.revision,
+            preference_title: previous_preferences.title.as_deref(),
+        },
+        SkillProgress {
+            revision: current.revision,
+            sequence: current.conversation.last_seq,
+            preference_revision: current_preferences.revision,
+            preference_title: current_preferences.title.as_deref(),
+        },
         current.revision == original.revision && current == original,
-        current.conversation.preferences.validate().is_ok(),
+        current_preferences.validate().is_ok(),
     ) {
         return false;
     }
@@ -90,14 +102,4 @@ pub fn same_skill_claim(original: &Agent, current: &Agent, holder: &str, now: Sy
     normalized.conversation.preferences.title = original.conversation.preferences.title.clone();
     normalized.conversation.preferences.revision = original.conversation.preferences.revision;
     normalized == *original
-}
-
-// formal: no decision — Borrow the Agent and preference progress fields unchanged.
-fn skill_progress(agent: &Agent) -> SkillProgress<'_> {
-    SkillProgress {
-        revision: agent.revision,
-        sequence: agent.conversation.last_seq,
-        preference_revision: agent.conversation.preferences.revision,
-        preference_title: agent.conversation.preferences.title.as_deref(),
-    }
 }
