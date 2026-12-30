@@ -1,7 +1,7 @@
 --- a/src/sandbox_origin_spec.rs
 +++ b/src/sandbox_origin_spec.rs
-@@ -5,3 +5,3 @@
+@@ -13,3 +13,3 @@
  ) -> bool {
--    result == (current == proposed)
-+    (current == proposed) ==> result
+-    result == (sandbox_origin_identity(current) == sandbox_origin_identity(proposed))
++    (sandbox_origin_identity(current) == sandbox_origin_identity(proposed)) ==> result
  }

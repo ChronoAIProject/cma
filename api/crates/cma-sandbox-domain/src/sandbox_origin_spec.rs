@@ -1,9 +1,17 @@
 verus! {
 
+pub open spec fn sandbox_origin_identity(origin: &SandboxOrigin) -> (int, Seq<char>) {
+    match origin {
+        SandboxOrigin::Manual => (0, Seq::empty()),
+        SandboxOrigin::Trigger { launch_id } => (1, launch_id@),
+        SandboxOrigin::Lifecycle { operation_id } => (2, operation_id@),
+    }
+}
+
 pub open spec fn sandbox_origin_equality_rule(
     current: &SandboxOrigin, proposed: &SandboxOrigin, result: bool,
 ) -> bool {
-    result == (current == proposed)
+    result == (sandbox_origin_identity(current) == sandbox_origin_identity(proposed))
 }
 
 pub open spec fn sandbox_origin_replay_rule(
