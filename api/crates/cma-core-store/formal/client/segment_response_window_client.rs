@@ -39,8 +39,10 @@ verus! {
     fn check_end(next: Option<u64>, limit: u64, head: u64) {
         let partial = response_window_end(None, 9, 10);
         assert(partial.is_none()); // checks response_window_end_rule with segment_response_window_client::check_end in segment_response_window::a_missing_next_turn_requires_reading_through_the_head
-        assert(response_window_end(None, 10, 10) == Some(10u64));
-        assert(response_window_end(Some(8), 9, 10) == Some(8u64));
+        let complete = response_window_end(None, 10, 10);
+        assert(complete == Some(10u64));
+        let found = response_window_end(Some(8), 9, 10);
+        assert(found == Some(8u64));
         let observed = response_window_end(next, limit, head);
         assert(next.is_some() ==> observed == next);
         assert(next.is_none() && observed.is_some() ==> limit == head && observed == Some(head));
