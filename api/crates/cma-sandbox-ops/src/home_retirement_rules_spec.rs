@@ -13,6 +13,6 @@ pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, 
     result == (canary.is_none() || canary == Some(Some((true, true))))
 }
 pub open spec fn cleanup_plan_committed_rule(retained_matches: Option<bool>, result: bool) -> bool {
-    !result == (retained_matches.is_none() || retained_matches == Some(false))
+    result == (retained_matches == Some(true))
 }
 }

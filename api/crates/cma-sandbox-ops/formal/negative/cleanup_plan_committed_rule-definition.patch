@@ -1,5 +1,5 @@
 --- a/src/home_retirement_rules_spec.rs
 +++ b/src/home_retirement_rules_spec.rs
 @@ -16,1 +16,1 @@
--    !result == (retained_matches.is_none() || retained_matches == Some(false))
-+    !result == (retained_matches.is_none() || retained_matches == Some(false)) || (result && retained_matches.is_none())
+-    result == (retained_matches == Some(true))
++    result == (retained_matches == Some(true)) || (result && retained_matches.is_none())
