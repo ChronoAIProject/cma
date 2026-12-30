@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -139,3 +139,3 @@
+     matches!(published, Confirmed::Applied(()) | Confirmed::Replayed(()))
+-        && !matches!(pending_update, Some(false))
++        && pending_update.is_some()
+ }

@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -7,3 +7,2 @@
+         observed.installation_ready && !observed.restore_pending
+-        && !(predecessor matches Some(previous) && previous@ == observed.id@)
+         && (dispatched is None || (dispatched matches Some(boot) && boot@ == observed.id@))

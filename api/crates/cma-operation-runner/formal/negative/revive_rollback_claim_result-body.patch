@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -121,3 +121,2 @@
+         || !matches!(claim.status, SandboxStatus::Reviving)
+-        || claim.generation != claim.high_water
+     {

@@ -1,0 +1,510 @@
+use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
+
+#[test]
+fn revive_keeps_the_exact_successor_boot() {
+    let ready = ReviveBoot {
+        id: "successor",
+        installation_ready: true,
+        restore_pending: false,
+    };
+    assert!(revive_boot_allowed(Some("predecessor"), None, ready));
+    assert!(revive_boot_allowed(None, None, ready));
+    assert!(revive_boot_allowed(
+        Some("predecessor"),
+        Some("successor"),
+        ready
+    ));
+    assert!(!revive_boot_allowed(
+        Some("successor"),
+        Some("successor"),
+        ready
+    ));
+    assert!(!revive_boot_allowed(
+        Some("predecessor"),
+        Some("foreign"),
+        ready
+    ));
+    assert!(!revive_boot_allowed(
+        Some("predecessor"),
+        Some("successor"),
+        ReviveBoot {
+            restore_pending: true,
+            ..ready
+        },
+    ));
+    assert!(!revive_boot_allowed(
+        None,
+        None,
+        ReviveBoot {
+            installation_ready: false,
+            ..ready
+        },
+    ));
+}
+
+use cma_operation_runner::fenced_timeout::revive::{resume_retained, RetainedRevivePort};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct RecordResume {
+    calls: Mutex<Vec<&'static str>>,
+    replay_permit: bool,
+    stopped_predecessor: bool,
+    dispatch: Option<&'static str>,
+    failure: Option<&'static str>,
+}
+
+impl RecordResume {
+    fn record(&self, step: &'static str) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push(step);
+        if self.failure == Some(step) {
+            return Err(step);
+        }
+        Ok(())
+    }
+}
+
+impl RetainedRevivePort for RecordResume {
+    type Target = &'static str;
+    type Dispatch = &'static str;
+    type Launch = &'static str;
+    type Permit = &'static str;
+    type Receipt = &'static str;
+    type Error = &'static str;
+
+    fn has_resume_permit(&self) -> Result<bool, Self::Error> {
+        self.record("qualify permit presence")?;
+        Ok(self.replay_permit)
+    }
+
+    fn has_stopped_predecessor(&self) -> Result<bool, Self::Error> {
+        self.record("qualify stopped predecessor")?;
+        Ok(self.stopped_predecessor)
+    }
+
+    async fn dispatch(&self) -> Result<Option<Self::Dispatch>, Self::Error> {
+        self.record("read persisted dispatch")?;
+        Ok(self.dispatch)
+    }
+
+    async fn inspect_dispatched(
+        &self,
+        target: &Self::Target,
+        dispatch: &Self::Dispatch,
+    ) -> Result<Self::Receipt, Self::Error> {
+        self.record("inspect pinned boot")?;
+        assert_eq!(*target, "same home and image");
+        Ok(*dispatch)
+    }
+
+    fn prepare_resume(&self, target: Self::Target) -> Self::Launch {
+        self.record("prepare same home and image").unwrap();
+        target
+    }
+
+    async fn reserve_resume(&self) -> Result<Self::Permit, Self::Error> {
+        self.record("reserve or read Resume permit")?;
+        Ok("original Resume permit")
+    }
+
+    fn check_placement(&self) -> Result<(), Self::Error> {
+        self.record("check current placement")
+    }
+
+    async fn resume(
+        &self,
+        target: Self::Launch,
+        permit: Self::Permit,
+    ) -> Result<Self::Receipt, Self::Error> {
+        self.record("resume with exact permit")?;
+        assert_eq!(target, "same home and image");
+        assert_eq!(permit, "original Resume permit");
+        Ok("new boot")
+    }
+
+    fn verify_successor(
+        &self,
+        dispatch: Option<&Self::Dispatch>,
+        receipt: Self::Receipt,
+    ) -> Result<Self::Receipt, Self::Error> {
+        self.record("verify exact successor")?;
+        let allowed = revive_boot_allowed(
+            Some("old boot"),
+            dispatch.copied(),
+            ReviveBoot {
+                id: receipt,
+                installation_ready: true,
+                restore_pending: false,
+            },
+        );
+        allowed.then_some(receipt).ok_or("foreign boot")
+    }
+}
+
+#[tokio::test]
+async fn revive_replays_a_dispatched_boot_without_resuming_again() {
+    let port = RecordResume {
+        replay_permit: true,
+        stopped_predecessor: true,
+        dispatch: Some("new boot"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Ok("new boot")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "read persisted dispatch",
+            "inspect pinned boot",
+            "verify exact successor"
+        ],
+    );
+
+    let port = RecordResume {
+        stopped_predecessor: true,
+        failure: Some("check current placement"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Err("check current placement")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "qualify stopped predecessor",
+            "prepare same home and image",
+            "reserve or read Resume permit",
+            "check current placement"
+        ],
+    );
+
+    let port = RecordResume {
+        replay_permit: true,
+        dispatch: None,
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Ok("new boot")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "read persisted dispatch",
+            "prepare same home and image",
+            "reserve or read Resume permit",
+            "check current placement",
+            "resume with exact permit",
+            "verify exact successor"
+        ],
+    );
+}
+
+use cma_operation_runner::fenced_timeout::{
+    revive::{stop_revive, ReviveRollbackPort},
+    Confirmed,
+};
+
+struct RecordStop {
+    calls: Mutex<Vec<&'static str>>,
+    resume: Confirmed<Option<&'static str>>,
+    original_stopped: bool,
+    replacement_stopped: Mutex<bool>,
+    reserve: bool,
+    placed: bool,
+    stop_confirmed: bool,
+}
+
+impl RecordStop {
+    fn record(&self, action: &'static str) {
+        self.calls.lock().unwrap().push(action);
+    }
+}
+
+impl ReviveRollbackPort for RecordStop {
+    type Target = &'static str;
+    type Permit = &'static str;
+    type Error = &'static str;
+
+    async fn read_resume_permit(&self) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
+        self.record("read retained Resume permit");
+        Ok(self.resume)
+    }
+
+    async fn fence_resume(
+        &self,
+        original: &Self::Target,
+        permit: Self::Permit,
+    ) -> Result<bool, Self::Error> {
+        assert_eq!((*original, permit), ("original", "retained Resume"));
+        self.record("fence retained Resume");
+        Ok(true)
+    }
+
+    async fn verify_suspended(&self, target: &Self::Target) -> Result<(), Self::Error> {
+        let stopped = if *target == "original" {
+            self.record("verify original");
+            self.original_stopped
+        } else {
+            assert_eq!(*target, "replacement");
+            self.record("verify replacement");
+            *self.replacement_stopped.lock().unwrap()
+        };
+        if stopped {
+            Ok(())
+        } else {
+            Err("compute absence unconfirmed")
+        }
+    }
+
+    fn replacement(&self, original: &Self::Target) -> Self::Target {
+        assert_eq!(*original, "original");
+        self.record("construct exact replacement");
+        "replacement"
+    }
+
+    async fn reserve_suspend(
+        &self,
+        replacement: &Self::Target,
+    ) -> Result<Option<Self::Permit>, Self::Error> {
+        assert_eq!(*replacement, "replacement");
+        self.record("reserve rollback Suspend");
+        Ok(self.reserve.then_some("replacement Suspend"))
+    }
+
+    fn check_rollback_placement(&self) -> Result<bool, Self::Error> {
+        self.record("recheck placement");
+        Ok(self.placed)
+    }
+
+    async fn stop_replacement(
+        &self,
+        replacement: &Self::Target,
+        permit: Self::Permit,
+    ) -> Result<(), Self::Error> {
+        assert_eq!(
+            (*replacement, permit),
+            ("replacement", "replacement Suspend")
+        );
+        self.record("suspend replacement");
+        *self.replacement_stopped.lock().unwrap() = self.stop_confirmed;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn revive_rollback_requires_physical_absence() {
+    let mut port = RecordStop {
+        calls: Mutex::new(Vec::new()),
+        resume: Confirmed::StaleFence,
+        original_stopped: false,
+        replacement_stopped: Mutex::new(false),
+        reserve: true,
+        placed: true,
+        stop_confirmed: false,
+    };
+    assert_eq!(stop_revive(&port, "original").await, Ok(None));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        ["read retained Resume permit"],
+    );
+
+    port.resume = Confirmed::Replayed(None);
+    assert_eq!(
+        stop_revive(&port, "original").await,
+        Err("compute absence unconfirmed"),
+    );
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        ["read retained Resume permit", "verify original"],
+    );
+    port.original_stopped = true;
+    assert_eq!(stop_revive(&port, "original").await, Ok(Some("original")));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        ["read retained Resume permit", "verify original"],
+    );
+
+    port.resume = Confirmed::Replayed(Some("retained Resume"));
+    port.original_stopped = false;
+    port.placed = false;
+    assert_eq!(stop_revive(&port, "original").await, Ok(None));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
+            "verify replacement",
+            "reserve rollback Suspend",
+            "recheck placement",
+        ],
+    );
+
+    port.placed = true;
+    assert_eq!(
+        stop_revive(&port, "original").await,
+        Err("compute absence unconfirmed"),
+    );
+    assert_eq!(
+        &std::mem::take(&mut *port.calls.lock().unwrap())[6..],
+        [
+            "recheck placement",
+            "suspend replacement",
+            "verify replacement"
+        ],
+    );
+
+    port.stop_confirmed = true;
+    assert_eq!(
+        stop_revive(&port, "original").await,
+        Ok(Some("replacement"))
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
+            "verify replacement",
+            "reserve rollback Suspend",
+            "recheck placement",
+            "suspend replacement",
+            "verify replacement",
+        ],
+    );
+}
+
+#[test]
+fn revive_rollback_checks_the_actual_generation_and_restore() {
+    use cma_operation_runner::fenced_timeout::{
+        revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
+        OperationResource,
+    };
+    use cma_sandbox_domain::{
+        lease::{MajorOpKind, OpExecPhase},
+        status::SandboxStatus,
+    };
+    let claim = ReviveRollbackClaim {
+        resource: &OperationResource::Sandbox,
+        claimed_sandbox: "sbx_revive",
+        observed_sandbox: "sbx_revive",
+        kind: MajorOpKind::ReviveSandbox,
+        phase: OpExecPhase::FencingRollback,
+        status: SandboxStatus::Reviving,
+        generation: 8,
+        high_water: 8,
+        operation: "revive-1",
+        restore: None,
+    };
+    assert!(!revive_rollback_claim(ReviveRollbackClaim {
+        generation: 7,
+        ..claim
+    }));
+    assert!(!revive_rollback_claim(ReviveRollbackClaim {
+        restore: Some(("older", false)),
+        ..claim
+    }));
+    assert!(!revive_rollback_claim(ReviveRollbackClaim {
+        restore: Some(("revive-1", true)),
+        ..claim
+    }));
+    assert!(revive_rollback_claim(ReviveRollbackClaim {
+        restore: Some(("older", true)),
+        ..claim
+    }));
+    assert!(revive_rollback_claim(claim));
+}
+
+#[tokio::test]
+async fn revive_sends_only_the_confirmed_reopen() {
+    use cma_operation_runner::fenced_timeout::revive::dispatch_revive_reopen;
+
+    for confirmation in [
+        Ok(Confirmed::Applied(())),
+        Ok(Confirmed::Replayed(())),
+        Ok(Confirmed::StaleFence),
+        Ok(Confirmed::Superseded),
+        Err("store unavailable"),
+    ] {
+        for receiver in [Ok("exact receipt"), Err("receiver lost")] {
+            let calls = Mutex::new(Vec::new());
+            let batch = ("replacement boot", ["original conversation"], ["tombstone"]);
+            let result = dispatch_revive_reopen(
+                batch,
+                async |pin| {
+                    assert_eq!(*pin, batch);
+                    calls.lock().unwrap().push("finish durable dispatch");
+                    confirmation
+                },
+                async |request| {
+                    assert_eq!(request, batch);
+                    assert_eq!(*calls.lock().unwrap(), ["finish durable dispatch"]);
+                    calls.lock().unwrap().push("check and send to receiver");
+                    receiver
+                },
+            )
+            .await;
+            let calls = calls.into_inner().unwrap();
+            match confirmation {
+                Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
+                    assert_eq!(result, receiver.map(Some));
+                    assert_eq!(
+                        calls,
+                        ["finish durable dispatch", "check and send to receiver"]
+                    );
+                }
+                Ok(Confirmed::StaleFence | Confirmed::Superseded) => {
+                    assert_eq!(result, Ok(None));
+                    assert_eq!(calls, ["finish durable dispatch"]);
+                }
+                Err(error) => {
+                    assert_eq!(result, Err(error));
+                    assert_eq!(calls, ["finish durable dispatch"]);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn revive_checks_followup_after_confirmed_publication() {
+    use cma_operation_runner::fenced_timeout::revive::publish_revive_reopen;
+
+    for (observation, follows) in [
+        (Ok((Confirmed::Applied(()), Some(true))), true),
+        (Ok((Confirmed::Applied(()), Some(false))), false),
+        (Ok((Confirmed::Replayed(()), None)), true),
+        (Ok((Confirmed::StaleFence, Some(true))), false),
+        (Ok((Confirmed::Superseded, None)), false),
+        (Err("publication failed"), false),
+    ] {
+        let calls = Mutex::new(Vec::new());
+        let result = publish_revive_reopen(
+            async {
+                calls.lock().unwrap().push("finish publication");
+                observation
+            },
+            async || {
+                assert_eq!(*calls.lock().unwrap(), ["finish publication"]);
+                calls.lock().unwrap().push("check committed update");
+            },
+        )
+        .await;
+        assert_eq!(result, observation.map(|(confirmed, _)| confirmed));
+        let expected: &[&str] = if follows {
+            &["finish publication", "check committed update"]
+        } else {
+            &["finish publication"]
+        };
+        assert_eq!(calls.into_inner().unwrap(), expected);
+    }
+}

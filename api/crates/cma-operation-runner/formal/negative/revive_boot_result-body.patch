@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -29,3 +29,3 @@
+     if let Some(predecessor) = predecessor {
+-        if predecessor == observed.id {
++        if predecessor != observed.id {
+             return false;
