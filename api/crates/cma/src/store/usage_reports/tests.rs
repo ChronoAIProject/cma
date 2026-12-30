@@ -145,6 +145,28 @@ async fn metrics_admission_reserves_exact_bytes_across_budget_changes() {
             .await,
         Err(MetricsError::Busy)
     ));
+    let exact = doc! {"_id":"budget-exact","document_schema_version":1_i64,"record":"x".repeat(127)};
+    let encoded = mongodb::bson::RawDocumentBuf::try_from(&exact).unwrap();
+    assert_eq!(encoded.as_bytes().len(), 200);
+    larger_worker
+        .write_report_chunk(&lease, &[], vec![exact])
+        .await
+        .unwrap();
+    let overflow = doc! {"_id":"budget-overflow","document_schema_version":1_i64};
+    assert!(matches!(
+        larger_worker
+            .write_report_chunk(&lease, &[], vec![overflow])
+            .await,
+        Err(MetricsError::Busy)
+    ));
+    let job = store
+        .collection(JOBS)
+        .find_one(doc! {"_id":&lease.report.report_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.get_i64("bytes").unwrap(), 200);
+    assert_eq!(job.get_i64("chart_count").unwrap(), 1);
     let mut changed = query.clone();
     changed.filters.search = "second".into();
     assert!(matches!(
