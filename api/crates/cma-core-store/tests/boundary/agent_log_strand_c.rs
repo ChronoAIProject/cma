@@ -545,7 +545,8 @@ fn dormant_page_keeps_exact_row_and_byte_bounds() {
 #[test]
 fn publication_witness_is_bounded_and_strictly_ordered() {
     use cma_core_store::agent_log_reader_rules::{
-        bounded_read_bytes, publication_witness_count, publication_witness_is_older,
+        bounded_read_bytes, classify_current_publication_witness, publication_witness_count,
+        publication_witness_is_older, CurrentPublicationWitness,
     };
 
     assert!(publication_witness_count(0));
@@ -558,6 +559,21 @@ fn publication_witness_is_bounded_and_strictly_ordered() {
     assert!(publication_witness_is_older(i64::MAX, i64::MIN));
     assert_eq!(bounded_read_bytes(0, 16_384, 16_384), Some(16_384));
     assert_eq!(bounded_read_bytes(0, 16_385, 16_384), None);
+
+    assert_eq!(
+        classify_current_publication_witness(None, 8),
+        CurrentPublicationWitness::Select
+    );
+    assert_eq!(
+        classify_current_publication_witness(Some(8), 7),
+        CurrentPublicationWitness::KeepFirst
+    );
+    for revision in [8, 9] {
+        assert_eq!(
+            classify_current_publication_witness(Some(8), revision),
+            CurrentPublicationWitness::Refuse
+        );
+    }
 }
 
 #[test]

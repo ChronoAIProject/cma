@@ -840,6 +840,14 @@ pub open spec fn reconciled_publication_span(before: i64, last: i64, result: Opt
         && limit >= 1 && limit >= count && (limit == 1 || limit == count))
 }
 
+pub open spec fn current_publication_witness_selection(first: Option<i64>, next: i64,
+    result: CurrentPublicationWitness) -> bool {
+    let older = first matches Some(revision) && next < revision;
+    &&& (result is Select) == (first is None)
+    &&& (result is KeepFirst) == older
+    &&& (result is Refuse) == (first is Some && !older)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

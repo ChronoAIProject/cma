@@ -1,5 +1,11 @@
-use super::*;
-use crate::store::agent_log_segments::{digest, writer_projection::tests::opened};
+use crate::store::agent_log_segments::{
+    digest, publication, writer_projection::tests::opened, Head,
+};
+use cma_core_store::agent_log_storage::publication_readback::require_current_publication_binding as require_binding;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::bson;
+
+use super::Publication;
 
 fn fixture() -> (Agent, Head, Publication) {
     let (current, mut head, _) = opened();

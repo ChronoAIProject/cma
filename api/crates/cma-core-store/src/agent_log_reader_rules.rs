@@ -1933,6 +1933,29 @@ pub fn retained_publication_span(before: i64, last: i64) -> Option<(u16, u16)> {
     Some((count, limit))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CurrentPublicationWitness {
+    Select,
+    KeepFirst,
+    Refuse,
+}
+
+/// The first valid witness is selected. Any second row must be strictly older.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures current_publication_witness_selection(first, next, r)))]
+pub fn classify_current_publication_witness(
+    first: Option<i64>,
+    next: i64,
+) -> CurrentPublicationWitness {
+    match first {
+        None => CurrentPublicationWitness::Select,
+        Some(first) if publication_witness_is_older(first, next) => {
+            CurrentPublicationWitness::KeepFirst
+        }
+        Some(_) => CurrentPublicationWitness::Refuse,
+    }
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

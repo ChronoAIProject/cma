@@ -1372,4 +1372,14 @@ pub fn check_reconciled_publication_span(before: i64, last: i64) {
     assert((span matches Some((count,limit)) ==> count as int == last as int - before as int && limit >= 1 && limit >= count) && empty == Some((0,1)) && exact == Some((2,2)) && maximum == Some((65_535,65_535)) && reversed is None && overflow is None && signed_overflow is None); // checks reconciled_publication_span with agent_log_reader_rules_client::check_reconciled_publication_span in agent_log_strand_c::publication_readback_requires_exact_receipt_and_covering_head
 }
 
+
+pub fn check_current_publication_witness_selection(first: Option<i64>, next: i64) {
+    let disposition = classify_current_publication_witness(first,next);
+    let initial = classify_current_publication_witness(None,8);
+    let older = classify_current_publication_witness(Some(8),7);
+    let alternate = classify_current_publication_witness(Some(8),8);
+    let newer = classify_current_publication_witness(Some(8),9);
+    assert(((disposition is KeepFirst) ==> (first matches Some(revision) && next < revision)) && initial is Select && older is KeepFirst && alternate is Refuse && newer is Refuse); // checks current_publication_witness_selection with agent_log_reader_rules_client::check_current_publication_witness_selection in agent_log_strand_c::publication_witness_is_bounded_and_strictly_ordered
+}
+
 }

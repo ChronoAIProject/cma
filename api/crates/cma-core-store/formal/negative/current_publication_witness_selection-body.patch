@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1952,3 +1952,3 @@
+         Some(first) if publication_witness_is_older(first, next) => {
+-            CurrentPublicationWitness::KeepFirst
++            CurrentPublicationWitness::Select
+         }
