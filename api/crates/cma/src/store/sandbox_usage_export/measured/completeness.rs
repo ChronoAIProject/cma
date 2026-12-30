@@ -5,21 +5,16 @@ use super::{
 };
 use crate::store::sandbox_events::TransactionEventError;
 use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
-use cma_usage::completeness_contract::{
-    Basis, Contribution, ContributionKind, Dimension, Interval, Number,
-};
+use cma_usage::completeness_contract::{Basis, Number};
 use cma_usage::usage_export::measured::{
-    contribution_bindings::{contribution_binding_ranges, contribution_binding_revisions},
-    residual::{measured_extent_matches, residual_ranges},
-    resource::{contribution_resource, measured_resource_matches},
+    contributions::{measured_contributions, ContributionError},
     statement::measured_statement,
     timeline::{check_timeline, MeasuredTimelineChange},
 };
 use cma_usage::usage_export::measured_completeness_rules::{
-    measured_completeness_subject, measured_contribution_coverage, measured_hold_coordinates,
-    measured_newer_mapping_hold, MeasuredCompletenessSubject,
+    measured_completeness_subject, measured_hold_coordinates, measured_newer_mapping_hold,
+    MeasuredCompletenessSubject,
 };
-use layer2_core::sandbox_metrics::Range;
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -132,73 +127,25 @@ impl CaptureStore {
         let Some(frozen) = manifest.frozen.as_ref() else {
             return Ok(MinuteOutcome::Retry("measured_manifest_missing"));
         };
-        let fact = frozen.fact();
-        let mut contributions = std::mem::take(&mut statement.contributions);
-        let bucket = Range {
-            from: input.minute,
-            to: input.minute + 60,
-        };
-        for (index, dimension) in [Dimension::Cpu, Dimension::Memory, Dimension::Disk]
-            .into_iter()
-            .enumerate()
-        {
-            let metric = &fact.metrics[index];
-            let coverage =
-                measured_contribution_coverage(metric.quality, metric.quantity.as_deref());
-            let (binding_kind, resource) = contribution_resource(&input.resource, dimension);
-            let binding_revisions = contribution_binding_revisions(
-                input,
-                binding_kind,
-                &stream.sandbox_id,
-                &stream.owner,
-            );
-            let mut existing = vec![];
-            for contribution in contributions
-                .iter_mut()
-                .filter(|contribution| contribution.dimension == dimension)
-            {
-                if !measured_resource_matches(resource.as_ref(), &contribution.resource) {
-                    return Ok(MinuteOutcome::Held("mixed_resource_incarnation"));
-                }
-                existing.push(Range {
-                    from: contribution.interval.start_ms.0 / 1000,
-                    to: contribution.interval.end_ms.0 / 1000,
-                });
-                contribution.binding_revisions = binding_revisions.clone();
-                contribution.facts = vec![head.fact_id.clone()];
-                contribution.coverage = coverage;
+        let contributions = match measured_contributions(
+            input,
+            stream,
+            frozen.fact(),
+            &head.fact_id,
+            std::mem::take(&mut statement.contributions),
+        ) {
+            Ok(contributions) => contributions,
+            Err(ContributionError::MixedResource) => {
+                return Ok(MinuteOutcome::Held("mixed_resource_incarnation"));
             }
-            let physical = contribution_binding_ranges(
-                input,
-                binding_kind,
-                &stream.sandbox_id,
-                &stream.owner,
-                bucket,
-            );
-            let residual = residual_ranges(&physical, &existing, bucket);
-            if !measured_extent_matches(&existing, &residual, &metric.expected_binding_ms)
-                .ok_or_else(|| Domain(corrupt()))?
-            {
+            Err(ContributionError::ExtentOverflow) => return Err(Domain(corrupt())),
+            Err(ContributionError::ExtentMismatch) => {
                 return Ok(MinuteOutcome::Retry("measured_extent_mismatch"));
             }
-            for range in residual {
-                let Some(resource) = resource.clone() else {
-                    return Ok(MinuteOutcome::Retry("residual_resource_missing"));
-                };
-                contributions.push(Contribution {
-                    dimension,
-                    resource,
-                    interval: Interval {
-                        start_ms: Number(range.from * 1000),
-                        end_ms: Number(range.to * 1000),
-                    },
-                    kind: ContributionKind::Residual,
-                    binding_revisions: binding_revisions.clone(),
-                    facts: vec![head.fact_id.clone()],
-                    coverage,
-                });
+            Err(ContributionError::MissingResource) => {
+                return Ok(MinuteOutcome::Retry("residual_resource_missing"));
             }
-        }
+        };
         let statement = measured_statement(
             statement,
             contributions,

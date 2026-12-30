@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_residual_rules.rs
++++ b/src/usage_export/measured_residual_rules.rs
+@@ -82,3 +82,3 @@
+         None => Err(ContributionError::ExtentOverflow),
+-        Some(false) => Err(ContributionError::ExtentMismatch),
++        Some(false) => Err(ContributionError::MissingResource),
+         Some(true) if residual.is_empty() => Ok(None),

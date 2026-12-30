@@ -1,4 +1,4 @@
-use crate::range::Range;
+use crate::{completeness_contract::Resource, range::Range};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -59,4 +59,29 @@ pub fn measured_residual_extend(previous: Range, next: Range) -> Option<Range> {
 ))]
 pub fn measured_extent_millis(seconds: u64) -> Option<u64> {
     seconds.checked_mul(1000)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContributionError {
+    MixedResource,
+    ExtentOverflow,
+    ExtentMismatch,
+    MissingResource,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    measured_residual_plan_rule(extent_matches, residual, resource, result)
+))]
+pub fn measured_residual_plan<'a>(
+    extent_matches: Option<bool>,
+    residual: &[Range],
+    resource: Option<&'a Resource>,
+) -> Result<Option<&'a Resource>, ContributionError> {
+    match extent_matches {
+        None => Err(ContributionError::ExtentOverflow),
+        Some(false) => Err(ContributionError::ExtentMismatch),
+        Some(true) if residual.is_empty() => Ok(None),
+        Some(true) => resource.map(Some).ok_or(ContributionError::MissingResource),
+    }
 }

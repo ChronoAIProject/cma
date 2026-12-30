@@ -32,4 +32,20 @@ pub open spec fn measured_extent_millis_rule(seconds: u64, result: Option<u64>) 
     }
 }
 
+pub open spec fn measured_residual_plan_rule<'a>(
+    extent_matches: Option<bool>, residual: &[Range], resource: Option<&'a Resource>,
+    result: Result<Option<&'a Resource>, ContributionError>,
+) -> bool {
+    match result {
+        Ok(selected) => extent_matches == Some(true)
+            && (selected.is_none() <==> residual@.len() == 0)
+            && (selected matches Some(used) ==> resource == Some(used)),
+        Err(ContributionError::ExtentOverflow) => extent_matches.is_none(),
+        Err(ContributionError::ExtentMismatch) => extent_matches == Some(false),
+        Err(ContributionError::MissingResource) =>
+            extent_matches == Some(true) && residual@.len() != 0 && resource.is_none(),
+        Err(ContributionError::MixedResource) => false,
+    }
+}
+
 }

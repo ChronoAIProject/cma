@@ -1432,3 +1432,129 @@ fn measured_staging_preserves_statement_coordinates() {
         Err(EvidenceError::Corrupt)
     ));
 }
+
+#[test]
+fn measured_contributions_preserve_refusal_order() {
+    use cma_usage::{
+        completeness_contract::{
+            Contribution, ContributionKind, Coverage, Dimension, Interval, Number, Resource,
+        },
+        usage_export::measured::contributions::{measured_contributions, ContributionError},
+    };
+
+    let mut input = prepared();
+    let binding = home_binding();
+    input.bindings = vec![binding.clone()];
+    input.bridges = vec![BindingProof {
+        binding,
+        resource: ResourceSnapshot::default(),
+        verified_from: 120,
+        verified_until: 155,
+    }];
+    let make_metric = |expected: &str| MeasuredMetric {
+        quantity: Some("8".into()),
+        covered_binding_ms: expected.into(),
+        expected_binding_ms: expected.into(),
+        quality: MeasuredQuality::Observed,
+        missing_reason: None,
+    };
+    let mut fact = MeasuredMinute {
+        bucket_start: 120,
+        compute_uptime_ms: 0,
+        retained_home_ms: 35_000,
+        metrics: [make_metric("0"), make_metric("0"), make_metric("34999")],
+    };
+    let foreign = Contribution {
+        dimension: Dimension::Disk,
+        resource: Resource {
+            id: "other".into(),
+            generation: "old".into(),
+        },
+        interval: Interval {
+            start_ms: Number(120_000),
+            end_ms: Number(121_000),
+        },
+        kind: ContributionKind::Lifecycle,
+        binding_revisions: Vec::new(),
+        facts: Vec::new(),
+        coverage: Coverage::Observed,
+    };
+    assert_eq!(
+        measured_contributions(&input, &input.stream, &fact, "fact", vec![foreign]),
+        Err(ContributionError::MixedResource),
+    );
+    assert_eq!(
+        measured_contributions(&input, &input.stream, &fact, "fact", vec![]),
+        Err(ContributionError::ExtentMismatch),
+    );
+    fact.metrics[2].expected_binding_ms = "35000".into();
+    assert_eq!(
+        measured_contributions(&input, &input.stream, &fact, "fact", vec![]),
+        Err(ContributionError::MissingResource),
+    );
+
+    input.resource.home_id = Some("volume".into());
+    input.resource.home_generation = Some("generation".into());
+    let lifecycle = Contribution {
+        dimension: Dimension::Disk,
+        resource: Resource {
+            id: "volume".into(),
+            generation: "generation".into(),
+        },
+        interval: Interval {
+            start_ms: Number(120_000),
+            end_ms: Number(125_000),
+        },
+        kind: ContributionKind::Lifecycle,
+        binding_revisions: vec![Number(1)],
+        facts: vec!["allocated-fact".into()],
+        coverage: Coverage::Missing,
+    };
+    assert_eq!(
+        measured_contributions(
+            &input,
+            &input.stream,
+            &fact,
+            "fact",
+            vec![lifecycle.clone()]
+        )
+        .unwrap(),
+        [
+            Contribution {
+                binding_revisions: vec![Number(4)],
+                facts: vec!["fact".into()],
+                coverage: Coverage::Observed,
+                ..lifecycle.clone()
+            },
+            Contribution {
+                interval: Interval {
+                    start_ms: Number(125_000),
+                    end_ms: Number(155_000),
+                },
+                kind: ContributionKind::Residual,
+                binding_revisions: vec![Number(4)],
+                facts: vec!["fact".into()],
+                coverage: Coverage::Observed,
+                ..lifecycle.clone()
+            }
+        ],
+    );
+
+    let oversized = Contribution {
+        interval: Interval {
+            start_ms: Number(0),
+            end_ms: Number(u64::MAX),
+        },
+        ..lifecycle
+    };
+    assert_eq!(
+        measured_contributions(
+            &input,
+            &input.stream,
+            &fact,
+            "fact",
+            vec![oversized.clone(), oversized]
+        ),
+        Err(ContributionError::ExtentOverflow),
+    );
+}
