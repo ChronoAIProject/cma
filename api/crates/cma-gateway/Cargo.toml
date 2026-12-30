@@ -37,6 +37,16 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate runtime binding observation samples and bound the ordered diagnostic report."
+items = [
+    "binding_diagnostics",
+    "binding_diagnostics::MAX_REPORT_BYTES",
+    "binding_diagnostics::validate_sample",
+    "binding_diagnostics::bound_reports",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read retained provider binding key custody through the existing MongoDB collection and index evidence."
 items = [
     "binding_store",

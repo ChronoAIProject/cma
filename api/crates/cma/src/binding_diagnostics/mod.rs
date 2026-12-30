@@ -2,14 +2,15 @@
 mod authentication;
 mod transport;
 
+use cma_gateway::binding_diagnostics::{bound_reports, MAX_REPORT_BYTES as MAX_BODY};
 use futures_util::{stream, StreamExt};
 use layer2_core::{
     agent_ownership::{Member, PROTOCOL_VERSION},
     binding_diagnostics::{
         BindingDiagnosticsError, BindingHoldOverview, BindingHoldReport, BindingHoldSample,
-        BindingHoldSource, HoldPhase, MAX_HOLDS_PER_REPORTER, MAX_REPORTERS,
+        BindingHoldSource, MAX_REPORTERS,
     },
-    seconds_from_rfc3339, SandboxId, SubjectId,
+    SandboxId, SubjectId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,7 +20,6 @@ use std::{
 use tokio::sync::Semaphore;
 
 pub(crate) const PATH: &str = "/internal/agent-manager/v1/binding-holds";
-const MAX_BODY: usize = 256 * 1024;
 const BUDGET: Duration = Duration::from_secs(5);
 const READERS: usize = 8;
 // Reserve two individual samples for incoming peers. Together with those,
@@ -255,69 +255,9 @@ fn valid_text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
-fn bound_reports(reports: &mut [BindingHoldReport]) -> Result<(), BindingDiagnosticsError> {
-    let mut bytes = 1024 + 256 * reports.len();
-    let mut full = false;
-    for report in reports {
-        let mut bounded = Vec::new();
-        for hold in std::mem::take(&mut report.sample.holds) {
-            let size = serde_json::to_vec(&hold)
-                .map_err(|_| BindingDiagnosticsError::Unavailable)?
-                .len()
-                + 1;
-            if full || bytes + size > MAX_BODY {
-                report.sample.truncated = true;
-                full = true;
-            } else {
-                bytes += size;
-                bounded.push(hold);
-            }
-        }
-        report.sample.holds = bounded;
-    }
-    Ok(())
-}
-
 fn valid_sample(sample: &BindingHoldSample) -> Result<(), ()> {
-    if sample.observed_at.len() > 64 {
-        return Err(());
-    }
-    let observed = seconds_from_rfc3339(&sample.observed_at).ok_or(())?;
-    let now = authentication::now_ms()? / 1000;
-    if observed > now || now - observed > 5 || sample.holds.len() > MAX_HOLDS_PER_REPORTER {
-        return Err(());
-    }
-    let mut ids = BTreeSet::new();
-    for hold in &sample.holds {
-        if hold.first_held_at.len() > 64
-            || hold
-                .retry_not_before
-                .as_ref()
-                .is_some_and(|value| value.len() > 64)
-        {
-            return Err(());
-        }
-        let first = seconds_from_rfc3339(&hold.first_held_at).ok_or(())?;
-        let retry = hold
-            .retry_not_before
-            .as_ref()
-            .map(|value| seconds_from_rfc3339(value).ok_or(()))
-            .transpose()?;
-        if !valid_text(hold.sandbox_id.as_str(), 256)
-            || !valid_text(hold.owner.as_str(), 512)
-            || !ids.insert(&hold.sandbox_id)
-            || hold.attempts == 0
-            || first > observed
-            || retry.is_some_and(|time| time > observed.saturating_add(301))
-            || matches!(
-                (&hold.phase, retry),
-                (HoldPhase::Retrying, Some(_)) | (HoldPhase::Deferred, None)
-            )
-        {
-            return Err(());
-        }
-    }
-    Ok(())
+    cma_gateway::binding_diagnostics::validate_sample(sample, || authentication::now_ms().ok())
+        .map_err(|_| ())
 }
 
 #[cfg(test)]

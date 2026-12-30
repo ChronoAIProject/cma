@@ -8,6 +8,9 @@ mod setup_cases;
 #[path = "bot_worker_client.rs"]
 mod worker_cases;
 
+#[path = "binding_diagnostic_client.rs"]
+mod diagnostics_cases;
+
 #[path = "binding_key_client.rs"]
 mod binding_key_cases;
 
