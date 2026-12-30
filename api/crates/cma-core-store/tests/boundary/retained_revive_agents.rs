@@ -1,13 +1,21 @@
+use std::collections::VecDeque;
+
 use cma_core_store::retained_revive_agents::{
     paused_agent_query, retained_agent_overflow_query, retained_agent_page_complete,
-    retained_agent_page_order, retained_agent_settlement_marker,
+    retained_agent_page_order, retained_agent_settlement_marker, retained_agents,
     rules::{
         paused_agent_lineage_matches, revive_agent_query_limit, revive_agent_slot_available,
         PausedAgentLineage, SettlementLease, SettlementOperation, SettlementRequest,
     },
+    try_retained_agents, verify_pause_profile_roster, RetainedAgentReadScope,
+    RetainedReviveAgentReadError,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::bson::doc;
+use layer2_core::{sandbox::store::SandboxStoreError, SandboxId, SubjectId};
+use mongodb::{
+    bson::{doc, Document},
+    options::ClientOptions,
+    Client, Collection,
+};
 
 #[test]
 fn paused_revive_agent_boundary_keeps_limit_and_lineage() {
@@ -142,4 +150,108 @@ fn retained_agent_page_validates_ids_before_probing_overflow() {
         retained_agent_page_complete(Some(&malformed)),
         Err(SandboxStoreError::Corrupt(_)),
     ));
+}
+
+struct ExpectedPage {
+    collection: &'static str,
+    filter: Document,
+    limit: u32,
+    rows: Vec<Document>,
+}
+
+struct ScopedReads {
+    pages: VecDeque<ExpectedPage>,
+    overflow: Option<Document>,
+}
+
+impl RetainedAgentReadScope for ScopedReads {
+    async fn read_page(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        sort: Document,
+        limit: u32,
+    ) -> mongodb::error::Result<Vec<Document>> {
+        let expected = self.pages.pop_front().expect("unexpected page read");
+        assert_eq!(collection.name(), expected.collection);
+        assert_eq!(filter, expected.filter);
+        assert_eq!(sort, doc! {"_id": 1});
+        assert_eq!(limit, expected.limit);
+        Ok(expected.rows)
+    }
+
+    async fn read_projected(
+        &mut self,
+        collection: &Collection<Document>,
+        filter: Document,
+        projection: Document,
+    ) -> mongodb::error::Result<Option<Document>> {
+        assert_eq!(collection.name(), "agents");
+        assert_eq!(projection, doc! {"_id": 1});
+        assert_eq!(
+            filter,
+            self.overflow.take().expect("unexpected overflow read")
+        );
+        Ok(Some(doc! {"_id": "extra"}))
+    }
+}
+
+#[tokio::test]
+async fn retained_agent_scoped_reads_keep_query_order() {
+    let database = Client::with_options(ClientOptions::default())
+        .unwrap()
+        .database("retained_fixture");
+    let agents = database.collection("agents");
+    let workspaces = database.collection("workspaces");
+    let filter = doc! {"sandbox_id": "retained"};
+    let ids: Vec<_> = (0..256).map(|id| format!("agent-{id:03}")).collect();
+    let mut scope = ScopedReads {
+        pages: VecDeque::from([
+            ExpectedPage {
+                collection: "agents",
+                filter: filter.clone(),
+                limit: 256,
+                rows: vec![doc! {"_id": 1}],
+            },
+            ExpectedPage {
+                collection: "agents",
+                filter: filter.clone(),
+                limit: 256,
+                rows: ids.iter().map(|id| doc! {"_id": id.as_str()}).collect(),
+            },
+            ExpectedPage {
+                collection: "workspaces",
+                filter: doc! {"sandbox_id": "retained", "status": "ready"},
+                limit: 32,
+                rows: Vec::new(),
+            },
+        ]),
+        overflow: None,
+    };
+    assert!(matches!(
+        try_retained_agents(&mut scope, &agents, filter.clone()).await,
+        Err(RetainedReviveAgentReadError::Domain(
+            SandboxStoreError::Corrupt(_)
+        )),
+    ));
+    scope.overflow = Some(doc! {"$and": [filter.clone(), doc! {"_id": {"$nin": ids}}]});
+    assert!(matches!(
+        retained_agents(&mut scope, &agents, filter).await,
+        Err(RetainedReviveAgentReadError::Domain(SandboxStoreError::Corrupt(message)))
+            if message == "too many Agents for a retained Sandbox operation",
+    ));
+    assert!(scope.overflow.is_none());
+
+    verify_pause_profile_roster(
+        &mut scope,
+        &workspaces,
+        &agents,
+        &SandboxId::new("retained"),
+        &SubjectId::new("owner"),
+        |_| panic!("an empty workspace page needs no decoder"),
+        |_| panic!("an empty workspace page needs no Agent read"),
+    )
+    .await
+    .unwrap();
+    assert!(scope.pages.is_empty());
 }

@@ -1,60 +1,7 @@
 use super::RetainedAgentPublication;
-use crate::store::sandbox_transactions::ApplyError;
-use cma_core_store::retained_revive_agents::{
-    retained_agent_settlement_marker,
-    rules::{SettlementLease, SettlementOperation, SettlementRequest},
-};
+use cma_core_store::retained_revive_agents::ready_settlement;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::Agent;
-use mongodb::bson::Document;
 
-/// A verified reopen ends the retained child operation while preserving its
-/// independently allocated fence and complete operation envelope.
-pub(super) fn ready_settlement(
-    current: &Agent,
-    next: &Agent,
-    publication: RetainedAgentPublication<'_>,
-) -> Result<Option<Document>, ApplyError> {
-    let request = match publication {
-        RetainedAgentPublication::Revive(Some(_), id, predecessor) => Some(SettlementRequest {
-            operation: SettlementOperation {
-                id,
-                kind: MajorOpKind::ReviveSandbox as usize,
-            },
-            predecessor: predecessor.map(settlement_operation),
-        }),
-        RetainedAgentPublication::UpdateTarget(Some(_), id)
-        | RetainedAgentPublication::UpdateRollback(Some(_), id) => Some(SettlementRequest {
-            operation: SettlementOperation {
-                id,
-                kind: MajorOpKind::UpdateSandboxImage as usize,
-            },
-            predecessor: None,
-        }),
-        _ => None,
-    };
-    let lease = current.operation_lease().map(|lease| SettlementLease {
-        operation: settlement_operation(lease),
-        fence: lease.op_fence,
-    });
-    retained_agent_settlement_marker(
-        current.status.as_str(),
-        next.status.as_str(),
-        lease.as_ref(),
-        request.as_ref(),
-        next.revision,
-    )
-    .map_err(ApplyError::Domain)
-}
-
-fn settlement_operation(lease: &ActiveOpLease) -> SettlementOperation<'_> {
-    SettlementOperation {
-        id: lease.op_id.as_str(),
-        kind: lease.op_kind as usize,
-    }
-}
-
-#[cfg(test)]
 #[test]
 fn ready_settlement_requires_exact_parent_operation_identity() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
@@ -109,7 +56,7 @@ fn ready_settlement_requires_exact_parent_operation_identity() {
         paused.hydrate_operation_lease(Some(without_fence));
         assert!(matches!(
             ready_settlement(&paused, &ready, publication),
-            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+            Err(SandboxStoreError::Conflict),
         ));
         lease.op_id = "other-operation".into();
         paused.hydrate_operation_lease(Some(lease));
