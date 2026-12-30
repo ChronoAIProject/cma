@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/query_rules_spec.rs
++++ b/src/agent_access_requests/query_rules_spec.rs
+@@ -22,4 +22,2 @@
+     &&& result.retry_through == now
+-    &&& (result.lease_options@[0] matches ClaimLease::Missing(field)
+-        && field@ == "record.lease"@)
+     &&& (result.lease_options@[1] matches ClaimLease::Expired(field, comparison, sample)

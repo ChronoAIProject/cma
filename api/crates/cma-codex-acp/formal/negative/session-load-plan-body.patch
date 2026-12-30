@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -54,3 +54,3 @@
+         fetch_models: ordinary,
+-        defer_metadata: ordinary,
++        defer_metadata: true,
+         publish_history: matches!(kind, OpenKind::Load),

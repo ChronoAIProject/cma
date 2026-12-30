@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -176,3 +176,3 @@
+             AccessRequestRefusal::CatalogSlugCollision => error == AccessErrorKind::CatalogSlugCollision,
+-            AccessRequestRefusal::CatalogUnlisted => error == AccessErrorKind::CatalogUnlisted,
++            AccessRequestRefusal::CatalogUnlisted => matches!(error, AccessErrorKind::CatalogUnlisted | AccessErrorKind::CatalogUnavailable),
+             AccessRequestRefusal::CatalogUnavailable => error == AccessErrorKind::CatalogUnavailable,

@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn opened_thread_rule<T>(history: Option<T>, resumed: Option<T>, result: Option<T>) -> bool {
+-    &&& history is Some ==> result == history
++    &&& history is Some ==> true
+     &&& history is None ==> result == resumed

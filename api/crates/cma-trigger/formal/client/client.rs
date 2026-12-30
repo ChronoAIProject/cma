@@ -151,6 +151,33 @@ pub fn check_origin() {
     assert(!credentials);
 }
 
+pub fn check_parsed_referrer_origin(length: usize, origin: ParsedReferrerOrigin<'_>) {
+    let accepted = valid_parsed_referrer_origin(length, origin);
+    assert(accepted ==> length <= 512
+        && (origin.scheme@ == "http"@ || origin.scheme@ == "https"@)
+        && origin.host is Some && origin.username@ == ""@ && origin.password is None
+        && origin.query is None && origin.fragment is None
+        && (origin.path@ == ""@ || origin.path@ == "/"@));
+    let origin = ParsedReferrerOrigin {
+        scheme: "https", host: Some("example.com"), username: "", password: None,
+        query: None, fragment: None, path: "/",
+    };
+    let exact = valid_parsed_referrer_origin(512, origin);
+    assert(exact); // checks parsed_referrer_origin_result with check_parsed_referrer_origin in parsed_referrer_origin_uses_actual_url_fields
+    let oversized = valid_parsed_referrer_origin(513, origin);
+    assert(!oversized);
+    let credentials = valid_parsed_referrer_origin(32, ParsedReferrerOrigin { password: Some(""), ..origin });
+    assert(!credentials);
+    let query = valid_parsed_referrer_origin(32, ParsedReferrerOrigin { query: Some(""), ..origin });
+    assert(!query);
+    assert("ftp"@ != "https"@ && "ftp"@ != "http"@) by(compute);
+    let other_scheme = valid_parsed_referrer_origin(32, ParsedReferrerOrigin { scheme: "ftp", ..origin });
+    assert(!other_scheme);
+    assert("/path"@ != ""@ && "/path"@ != "/"@) by(compute);
+    let other_path = valid_parsed_referrer_origin(32, ParsedReferrerOrigin { path: "/path", ..origin });
+    assert(!other_path);
+}
+
 pub fn check_trust_digest() {
     let result = valid_trust_digest(&[]);
     assert(!result); // checks digest_result with check_trust_digest in trust_digest_hex_bytes

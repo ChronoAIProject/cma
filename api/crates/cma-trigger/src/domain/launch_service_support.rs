@@ -14,7 +14,7 @@ use super::{
 use crate::rules::{
     check_create_validation, create_request_validation, launch_hash_parts,
     matching_requirement_ids, valid_launch_acknowledgements, valid_optional_launch_digest,
-    valid_origin_observation, LaunchHashDomain,
+    valid_parsed_referrer_origin, LaunchHashDomain, ParsedReferrerOrigin,
 };
 
 pub use crate::rules::LaunchPolicy;
@@ -230,18 +230,21 @@ fn separated_hash(domain: LaunchHashDomain, value: &[u8]) -> String {
 
 const INVALID_REFERRER: &str = "referrer_origin is invalid";
 
-// formal: blocked — Validate the exact supplied referrer | url::Url::parse and URL field accessors | rules::valid_origin_observation proves the complete parsed-origin guard; both parse and guard failures map to the same literal InvalidRequest. | launch_service_cases::request_validation::command_key_refusal_precedes_referrer_validation
+// formal: blocked — Parse the supplied origin and borrow its URL fields. | url::Url::parse owns URL parsing. | rules::valid_parsed_referrer_origin | launch_service_cases::request_validation::parsed_referrer_checks_the_live_url_fields
 fn validate_referrer_origin(value: &str) -> Result<(), LaunchServiceError> {
     let url = url::Url::parse(value)
         .map_err(|_| LaunchServiceError::InvalidRequest(INVALID_REFERRER.into()))?;
-    if !valid_origin_observation(
+    if !valid_parsed_referrer_origin(
         value.len(),
-        matches!(url.scheme(), "http" | "https"),
-        url.host_str().is_some(),
-        !url.username().is_empty() || url.password().is_some(),
-        url.query().is_some(),
-        url.fragment().is_some(),
-        matches!(url.path(), "" | "/"),
+        ParsedReferrerOrigin {
+            scheme: url.scheme(),
+            host: url.host_str(),
+            username: url.username(),
+            password: url.password(),
+            query: url.query(),
+            fragment: url.fragment(),
+            path: url.path(),
+        },
     ) {
         return Err(LaunchServiceError::InvalidRequest(INVALID_REFERRER.into()));
     }
