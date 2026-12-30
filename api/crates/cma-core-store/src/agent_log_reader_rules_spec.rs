@@ -482,16 +482,6 @@ pub open spec fn publication_receipt_head(revision: i64, ordinal: i64, predecess
     result == (revision >= 1 && ordinal >= 0 && shape)
 }
 
-pub open spec fn publication_hex_byte(byte: u8) -> bool {
-    48 <= byte <= 57 || 97 <= byte <= 102
-}
-
-pub open spec fn publication_incarnation(value: &str, result: bool) -> bool {
-    let bytes = value.spec_bytes();
-    result == (bytes.len() == 64
-        && forall |i: int| 0 <= i < 64 ==> publication_hex_byte(#[trigger] bytes[i]))
-}
-
 pub open spec fn publication_receipt_source(current: (&str, &str), updated: (&str, &str),
     head: (&str, &str, i64), last_seq: u64, result: bool) -> bool {
     result == ((current.0@, current.1@) == (updated.0@, updated.1@)

@@ -1320,6 +1320,7 @@ fn publication_receipt_keeps_legacy_format_and_bounded_head() {
     row.insert("previous_seal", fingerprint);
     assert!(Publication::read(row.clone()).is_ok());
     row.insert("incarnation", "A".repeat(64));
+    row.insert("_id", format!("3:agt:{}:3:key", "A".repeat(64)));
     assert!(Publication::read(row).is_err());
 
     assert_eq!(publication_first_sequence(i64::MAX - 1), Some(i64::MAX));

@@ -1,7 +1,0 @@
---- a/src/agent_log_reader_rules_spec.rs
-+++ b/src/agent_log_reader_rules_spec.rs
-@@ -490,3 +490,3 @@
-     let bytes = value.spec_bytes();
--    result == (bytes.len() == 64
-+    result ==> (bytes.len() == 64
-         && forall |i: int| 0 <= i < 64 ==> publication_hex_byte(#[trigger] bytes[i]))

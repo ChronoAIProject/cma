@@ -9,11 +9,12 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     agent_log_reader_rules::{
-        publication_first_sequence, publication_head_valid, publication_incarnation_valid,
-        publication_request_fits, publication_request_matches, publication_source_matches,
-        publication_window_valid, publication_witness_field_valid, publication_witness_valid,
+        publication_first_sequence, publication_head_valid, publication_request_fits,
+        publication_request_matches, publication_source_matches, publication_window_valid,
+        publication_witness_field_valid, publication_witness_valid,
     },
     agent_log_segments::{corrupt, digest, required_nullable, Head, MAX_SEQUENCE},
+    rules::lower_hex_64,
 };
 
 use super::publication_admission::{publication_identity as identity, PublicationIdentity};
@@ -149,7 +150,7 @@ impl Publication {
             self.agent_digest.as_ref().map(digest::valid_digest),
         ) || self.agent_id.is_empty()
             || self.agent_id.len() > 512
-            || !publication_incarnation_valid(&self.incarnation)
+            || !lower_hex_64(self.incarnation.as_bytes())
             || !publication_request_fits(self.publication_key.len(), self.appended_at.len())
             || self.id != identity(&self.agent_id, &self.incarnation, &self.publication_key)
             || !digest::valid_digest(&self.fingerprint)

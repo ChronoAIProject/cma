@@ -1070,40 +1070,6 @@ pub fn publication_head_valid(revision: i64, ordinal: i64, predecessor: Option<b
         }
 }
 
-/// The receipt incarnation is exactly 64 lowercase ASCII hexadecimal bytes.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_incarnation(value, r)))]
-pub fn publication_incarnation_valid(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 64 {
-        return false;
-    }
-    let mut index = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant bytes.len() == 64, bytes@ == value.spec_bytes(), index <= 64,
-            forall |i: int| 0 <= i < index ==> publication_hex_byte(#[trigger] bytes@[i]),
-        decreases bytes.len() - index
-    ))]
-    while index < bytes.len() {
-        let byte = bytes[index];
-        if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
-            proof! {
-                let position = index as int;
-                let observed = value.spec_bytes();
-                assert(0 <= position < observed.len());
-                assert(!publication_hex_byte(observed[position]));
-                assert(publication_incarnation(value, false)) by {
-                    if !publication_incarnation(value, false) {
-                        assert(publication_hex_byte(observed[position]));
-                    }
-                }
-            }
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
 /// A receipt belongs to the same Agent and incarnation on both sides of the
 /// write, and its captured head must end at the resulting Agent's sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_receipt_source(current, updated, head, last_seq, r)))]

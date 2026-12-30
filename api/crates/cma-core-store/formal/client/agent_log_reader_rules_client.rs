@@ -761,18 +761,6 @@ pub fn check_publication_receipt_head(revision: i64, ordinal: i64, predecessor: 
     assert((fits ==> revision > 0 && ordinal >= 0 && ((predecessor is Some) == (ordinal > 0))) && initial && later && !missing && !invalid && !foreign); // checks publication_receipt_head with agent_log_reader_rules_client::check_publication_receipt_head in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
 }
 
-pub fn check_publication_incarnation(id: &str, lowercase: &str, uppercase: &str)
-    requires
-        lowercase.spec_bytes() == Seq::new(64, |_: int| 97u8),
-        uppercase.spec_bytes().len() == 64,
-        uppercase.spec_bytes()[0] == 65,
-{
-    let fits = publication_incarnation_valid(id);
-    let exact = publication_incarnation_valid(lowercase);
-    let invalid = publication_incarnation_valid(uppercase);
-    assert((fits ==> id.spec_bytes().len() == 64) && exact && !invalid); // checks publication_incarnation with agent_log_reader_rules_client::check_publication_incarnation in agent_log_strand_c::publication_receipt_keeps_legacy_format_and_bounded_head
-}
-
 pub fn check_publication_receipt_source(current: (&str, &str), updated: (&str, &str),
     head: (&str, &str, i64), last: u64) {
     proof! {

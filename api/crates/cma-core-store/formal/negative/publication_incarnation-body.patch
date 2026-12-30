@@ -1,7 +1,0 @@
---- a/src/agent_log_reader_rules.rs
-+++ b/src/agent_log_reader_rules.rs
-@@ -1076,3 +1076,3 @@
-     let bytes = value.as_bytes();
--    if bytes.len() != 64 {
-+    if bytes.len() != 64 || bytes[0] == b'a' {
-         return false;
