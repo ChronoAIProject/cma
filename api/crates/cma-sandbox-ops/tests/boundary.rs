@@ -513,6 +513,81 @@ fn startup_hold_permit_allows_only_exact_agent_and_both_due_times() {
     assert!(release_probe_token(Some(41), 41));
 }
 
+#[test]
+fn fleet_runtime_scope_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let fleet = RuntimeProofScope::fleet(vec!["a".into(), "a-b".into(), "a".into()]);
+    assert!(fleet.protects("a"));
+    assert!(fleet.protects("a-b"));
+    assert!(!fleet.protects("b"));
+    assert_eq!(fleet.candidate(), None);
+}
+
+#[test]
+fn candidate_runtime_scope_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let present = RuntimeProofScope::for_candidate("fixture".into(), true);
+    let absent = RuntimeProofScope::for_candidate("fixture".into(), false);
+    assert!(present.protects("fixture"));
+    assert!(!absent.protects("fixture"));
+    assert!(!present.protects("fixture-other"));
+}
+
+#[test]
+fn runtime_release_capacity_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    assert_eq!(RuntimeProofScope::fleet(Vec::new()).release_capacity(), 32);
+    assert_eq!(
+        RuntimeProofScope::for_candidate("fixture".into(), false).release_capacity(),
+        1
+    );
+}
+
+#[test]
+fn runtime_candidate_identity_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    assert_eq!(RuntimeProofScope::fleet(Vec::new()).candidate(), None);
+    assert_eq!(
+        RuntimeProofScope::for_candidate("fixture".into(), false).candidate(),
+        Some("fixture")
+    );
+}
+
+#[test]
+fn runtime_scope_protects_rule() {
+    use cma_sandbox_ops::runtime_proof_rules::RuntimeProofScope;
+
+    let scope = RuntimeProofScope::fleet(vec!["sandbox".into()]);
+    assert!(scope.protects("sandbox"));
+    assert!(!scope.protects("sandbox-extra"));
+    assert!(!RuntimeProofScope::fleet(Vec::new()).protects("sandbox"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_fleet_runtime_proof_preserves_capacity_and_exact_deadline() {
+    use cma_sandbox_ops::reconciliation_runtime_proof::RuntimeProof;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    let started = Instant::now();
+    let mut consumed = RuntimeProof::new(Vec::new(), started);
+    for _ in 0..32 {
+        assert!(consumed.is_current_for("any-sandbox"));
+        consumed.consume();
+    }
+    assert!(!consumed.is_current_for("any-sandbox"));
+    let fresh = RuntimeProof::new(Vec::new(), started);
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(fresh.is_current_for("any-sandbox"));
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(fresh.fleet_expired());
+    assert!(!fresh.is_current_for("any-sandbox"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox() {
     use cma_sandbox_ops::reconciliation_runtime_proof::RuntimeProof;
