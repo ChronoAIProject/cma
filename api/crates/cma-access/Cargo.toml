@@ -240,6 +240,7 @@ items = [
     "revocation_status_rules::member_revocation_page",
     "revocation_status_rules::next_revocation_page",
     "revocation_status_rules::qualified_revocation_refresh",
+    "revocation_status_rules::require_effect_page",
     "revocation_status_rules::same_intent_texts",
     "revocation_status_rules::same_intent_audience",
     "revocation_status_rules::same_revocation_intent",

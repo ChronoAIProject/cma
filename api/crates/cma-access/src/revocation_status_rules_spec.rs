@@ -20,6 +20,10 @@ pub open spec fn member_revocation_page_result(
     }
 }
 
+pub open spec fn required_effect_page_result(size: usize, out: ExecutionResult<()>) -> bool {
+    out == if 1 <= size <= 32 { Ok(()) } else { Err(ExecutionError::Corrupt) }
+}
+
 pub open spec fn exact_intent_text(before: Option<&str>, after: Option<&str>) -> bool {
     match (before, after) {
         (None, None) => true,

@@ -16,7 +16,7 @@ use crate::{
     CallerContext,
     revocation_status_rules::{
         RevocationIntentView, member_revocation_page, next_revocation_page,
-        qualified_revocation_refresh,
+        qualified_revocation_refresh, require_effect_page,
     },
     rules::{self, PageAction, RevocationRead},
 };
@@ -256,7 +256,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | RevocationLedger async port | next_revocation_page binds the same effect cursor and bound before the read. revocation_page bounds the response and revocation_effect proves member identity, order and accumulation. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | RevocationLedger async port | next_revocation_page binds the same effect cursor and bound before the read. require_effect_page accepts only a nonempty bounded response. revocation_effect proves member identity, order and accumulation. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
@@ -266,9 +266,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                 .ledger
                 .effects_for(member.registration(), cursor, limit)
                 .await?;
-            if rules::revocation_page(page.len(), true) == PageAction::Corrupt {
-                return Err(ExecutionError::Corrupt);
-            }
+            require_effect_page(page.len())?;
             for effect in page {
                 effect.validate()?;
                 let evidence = effect.evidence();

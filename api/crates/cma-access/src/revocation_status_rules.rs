@@ -1,6 +1,8 @@
 //! Read plans for revocation status projection.
 use crate::{
-    revocations::{FrozenRevocation, MAX_PAGE_MEMBERS, next_retained_ordinal},
+    revocations::{
+        ExecutionError, ExecutionResult, FrozenRevocation, MAX_PAGE_MEMBERS, next_retained_ordinal,
+    },
     rules::{
         PageAction, RevocationRefresh, revocation_page, revocation_refresh, same_frozen_revocation,
     },
@@ -30,6 +32,16 @@ pub fn next_revocation_page(after: u32, total: u32) -> Option<(u32, u32)> {
 pub fn member_revocation_page(size: usize, cursor: u32, total: u32, erased: &[u32]) -> PageAction {
     let retained_remaining = size != 0 || next_retained_ordinal(cursor, total, erased).is_some();
     revocation_page(size, retained_remaining)
+}
+
+// Rule — A required effect read must return a nonempty page within the page limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures required_effect_page_result(size, out)))]
+pub fn require_effect_page(size: usize) -> ExecutionResult<()> {
+    if size == 0 || size > MAX_PAGE_MEMBERS as usize {
+        Err(ExecutionError::Corrupt)
+    } else {
+        Ok(())
+    }
 }
 
 /// The complete borrowed intent for a frozen revocation. The carrier codec

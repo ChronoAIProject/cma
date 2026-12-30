@@ -705,11 +705,18 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         ]
     };
     let reads = || vec![Ok(operation(1, &[], None)), Ok(operation(1, &[], None))];
-    let mut single = member();
-    single.effects.as_mut().unwrap().count = 1;
+    let single = || {
+        let mut single = member();
+        single.effects.as_mut().unwrap().count = 1;
+        single
+    };
+    // The script has one reply at cursor zero. A second effect read fails the test.
+    let missing = status_with_effects(reads(), vec![vec![single()]], vec![(0, vec![])]).await;
+    assert_eq!(missing.err(), Some(ExecutionError::Corrupt));
+
     let tail = status_with_effects(
         reads(),
-        vec![vec![single]],
+        vec![vec![single()]],
         vec![(0, vec![effect(1, None)])],
     )
     .await

@@ -1,9 +1,10 @@
 use cma_access::{
     revocation_status_rules::{
-        member_revocation_page, next_revocation_page, qualified_revocation_refresh, same_intent_audience,
+        member_revocation_page, next_revocation_page, qualified_revocation_refresh, require_effect_page,
+        same_intent_audience,
         same_intent_texts, same_revocation_intent, RevocationIntentView,
     },
-    revocations::FrozenRevocation,
+    revocations::{ExecutionError, FrozenRevocation},
     PageAction, RevocationRefresh,
 };
 use cma_runtime_wire::resource_execution_protocol::{Generation, RevocationKeyV1};
@@ -16,7 +17,7 @@ pub fn check_next_revocation_page_result(after: u32, total: u32) {
     assert(after < total ==> page == Some((after, 32))); // checks next_revocation_page_result with revocation_status_client::check_next_revocation_page_result in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     assert(after >= total ==> page.is_none());
     let last = next_revocation_page(u32::MAX - 1, u32::MAX);
-    assert(last == Some((u32::MAX - 1, 32)));
+    assert(last == Some(((u32::MAX - 1) as u32, 32u32)));
     let one = next_revocation_page(0, 1);
     assert(one == Some((0, 32)));
     let empty = next_revocation_page(1, 1);
@@ -32,6 +33,18 @@ pub fn check_member_revocation_page_result(cursor: u32, total: u32, erased: &[u3
     let missing = member_revocation_page(0, 1, 3, suffix);
     let oversized = member_revocation_page(33, 2, 3, suffix);
     assert(permitted is End && missing is Corrupt && oversized is Corrupt);
+}
+
+pub fn check_required_effect_page_result(size: usize) {
+    let actual = require_effect_page(size);
+    assert((actual == Err(ExecutionError::Corrupt)) <==> (size == 0 || size > 32)); // checks required_effect_page_result with revocation_status_client::check_required_effect_page_result in revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    let empty = require_effect_page(0);
+    let first = require_effect_page(1);
+    let full = require_effect_page(32);
+    let over = require_effect_page(33);
+    assert(empty == Err(ExecutionError::Corrupt));
+    assert(first == Ok(()) && full == Ok(()));
+    assert(over == Err(ExecutionError::Corrupt));
 }
 
 pub fn check_same_intent_texts_rule(before: &[Option<&str>], after: &[Option<&str>]) {
