@@ -1,8 +1,9 @@
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_commit_plan, workspace_parent_identity_matches,
-    workspace_publication_window, workspace_terminal_plan, WorkspaceCommitFailure,
-    WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReadbackLease,
-    WorkspaceReceiptKind, WorkspaceTerminalPlan,
+    same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
+    workspace_parent_identity_matches, workspace_publication_window, workspace_rollback_due,
+    workspace_terminal_plan, WorkspaceCommitFailure, WorkspaceCommitPlan,
+    WorkspacePublicationIdentity, WorkspaceReadbackLease, WorkspaceReceiptKind,
+    WorkspaceTerminalPlan,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
@@ -179,4 +180,40 @@ fn commit_plan_preserves_the_error_and_reconciles_only_uncertainty() {
             Err(15),
         );
     }
+}
+
+#[test]
+fn effect_operation_requires_the_exact_status_and_kind() {
+    use MajorOpKind::{CreateWorkspace, RemoveWorkspace, StartAgent};
+    use WorkspaceStatus::{Failed, Preparing, Ready, Removed, Removing};
+
+    assert_eq!(
+        workspace_effect_operation(Preparing, CreateWorkspace),
+        Some("create_workspace")
+    );
+    assert_eq!(
+        workspace_effect_operation(Removing, RemoveWorkspace),
+        Some("remove_workspace")
+    );
+    for (status, kind) in [
+        (Preparing, RemoveWorkspace),
+        (Removing, CreateWorkspace),
+        (Preparing, StartAgent),
+        (Ready, CreateWorkspace),
+        (Failed, CreateWorkspace),
+        (Removed, RemoveWorkspace),
+    ] {
+        assert_eq!(workspace_effect_operation(status, kind), None);
+    }
+}
+
+#[test]
+fn rollback_starts_at_the_deadline_only_from_execution() {
+    use OpExecPhase::{Executing, FencingRollback};
+
+    assert!(!workspace_rollback_due(Executing, 6, 7));
+    assert!(workspace_rollback_due(Executing, 7, 7));
+    assert!(workspace_rollback_due(Executing, 8, 7));
+    assert!(!workspace_rollback_due(FencingRollback, 8, 7));
+    assert!(workspace_rollback_due(Executing, i64::MAX, i64::MIN));
 }

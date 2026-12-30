@@ -4,7 +4,10 @@ use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 use cma_operation_runner::{
     fenced_timeout::rollback_phase,
-    workspace::{publication::workspace_parent_identity_matches, target::workspace_runtime_pin},
+    workspace::{
+        publication::{workspace_effect_operation, workspace_parent_identity_matches},
+        target::workspace_runtime_pin,
+    },
 };
 use layer2_core::sandbox::Agent;
 
@@ -73,15 +76,9 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     ) {
         return Err(SandboxStoreError::Conflict);
     }
-    let (status, kind) = match (claimed.status, lease.op_kind) {
-        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
-            ("preparing", "create_workspace")
-        }
-        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
-            ("removing", "remove_workspace")
-        }
-        _ => return Err(SandboxStoreError::Conflict),
-    };
+    let kind = workspace_effect_operation(claimed.status, lease.op_kind)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let status = claimed.status.name();
     let target = effect_runtime_target(lease, parent)?;
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
     let phase = mongodb::bson::serialize_to_bson(&lease.phase)

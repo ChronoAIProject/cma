@@ -58,4 +58,20 @@ pub open spec fn workspace_commit_plan_result<E>(
         acknowledgment == Err(WorkspaceCommitFailure::Definitive(error)))
 }
 
+pub open spec fn workspace_effect_operation_result(
+    status: WorkspaceStatus, kind: MajorOpKind, result: Option<&str>,
+) -> bool {
+    let create = status is Preparing && kind is CreateWorkspace;
+    let remove = status is Removing && kind is RemoveWorkspace;
+    &&& (result is Some <==> create || remove)
+    &&& (result matches Some(name) ==> (create && name@ == "create_workspace"@)
+        || (remove && name@ == "remove_workspace"@))
+}
+
+pub open spec fn workspace_rollback_due_result(
+    phase: OpExecPhase, now_ms: i64, deadline_ms: i64, result: bool,
+) -> bool {
+    result <==> phase is Executing && deadline_ms <= now_ms
+}
+
 }

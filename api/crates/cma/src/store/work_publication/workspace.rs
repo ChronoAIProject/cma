@@ -1,16 +1,17 @@
 //! A worker's execution-policy save fences its parent in the same transaction.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_commit_plan, workspace_parent_identity_matches,
-    workspace_publication_window, workspace_terminal_plan, WorkspaceCommitFailure,
-    WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
+    same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
+    workspace_parent_identity_matches, workspace_publication_window, workspace_terminal_plan,
+    WorkspaceCommitFailure, WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
     TransitionOutcome,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::SandboxStoreError, Sandbox, SandboxEventKind, TypedFailure, Workspace, WorkspaceStatus,
 };
@@ -144,16 +145,10 @@ pub(in crate::store) async fn fence_expired_effect_outcome(
     claimed: &Workspace,
     lease: &ActiveOpLease,
 ) -> Result<TransitionOutcome, SandboxStoreError> {
-    let (status, kind) = match (claimed.status, lease.op_kind) {
-        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
-            ("preparing", "create_workspace")
-        }
-        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
-            ("removing", "remove_workspace")
-        }
-        _ => return Err(SandboxStoreError::Conflict),
-    };
-    if lease.phase != OpExecPhase::Executing {
+    let kind = workspace_effect_operation(claimed.status, lease.op_kind)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let status = claimed.status.name();
+    if rollback_phase(lease.phase) {
         return Err(SandboxStoreError::Conflict);
     }
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;

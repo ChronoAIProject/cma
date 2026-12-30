@@ -1,6 +1,6 @@
 //! Terminal receipt and identity rules shared by the Workspace writers.
 
-use crate::fenced_timeout::wall_budget_open;
+use crate::fenced_timeout::{rollback_phase, wall_budget_open};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
     status::WorkspaceStatus,
@@ -161,4 +161,23 @@ pub fn workspace_commit_plan<E>(
         }),
         Err(WorkspaceCommitFailure::Definitive(error)) => Err(error),
     }
+}
+
+/// Rule — A Workspace can pin or fence effects only for its current initialization or removal kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_effect_operation_result(status, kind, result)))]
+pub fn workspace_effect_operation(
+    status: WorkspaceStatus,
+    kind: MajorOpKind,
+) -> Option<&'static str> {
+    match (status, kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => Some("create_workspace"),
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => Some("remove_workspace"),
+        _ => None,
+    }
+}
+
+/// Rule — Enter fencing rollback from execution at or after the stored deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_rollback_due_result(phase, now_ms, deadline_ms, result)))]
+pub fn workspace_rollback_due(phase: OpExecPhase, now_ms: i64, deadline_ms: i64) -> bool {
+    !rollback_phase(phase) && !wall_budget_open(now_ms, deadline_ms)
 }

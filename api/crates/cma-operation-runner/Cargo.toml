@@ -331,6 +331,8 @@ items = [
     "workspace::publication::WorkspaceCommitPlan::ReadBack::lease",
     "workspace::publication::workspace_commit_plan",
     "workspace::publication::workspace_parent_identity_matches",
+    "workspace::publication::workspace_effect_operation",
+    "workspace::publication::workspace_rollback_due",
     "workspace::renewal",
     "workspace::renewal::MemoryWorkspaceRenewal",
     "workspace::renewal::MemoryWorkspaceRenewal::Ordinary",

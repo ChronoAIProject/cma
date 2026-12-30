@@ -1,6 +1,7 @@
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease, workspace_terminal_plan,
-    workspace_commit_plan, workspace_parent_identity_matches, WorkspaceCommitFailure,
+    workspace_commit_plan, workspace_effect_operation, workspace_parent_identity_matches,
+    workspace_rollback_due, WorkspaceCommitFailure,
     WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReceiptKind,
 };
 use cma_sandbox_domain::lease::OpExecPhase as WorkspacePublicationPhase;
@@ -87,6 +88,25 @@ pub fn check_workspace_commit_plan() {
         Err(WorkspaceCommitFailure::Definitive(15u8)), WorkspaceStatus::Ready,
     );
     assert(refused == Err(15u8));
+}
+
+
+pub fn check_workspace_effect_operation() {
+    let create = workspace_effect_operation(WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace);
+    assert(create matches Some(name) && name@ == "create_workspace"@); // checks workspace_effect_operation_result with check_workspace_effect_operation in workspace_publication::effect_operation_requires_the_exact_status_and_kind
+    let remove = workspace_effect_operation(WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace);
+    assert(remove matches Some(name) && name@ == "remove_workspace"@);
+    let refused = workspace_effect_operation(WorkspaceStatus::Removing, MajorOpKind::CreateWorkspace);
+    assert(refused is None);
+}
+
+pub fn check_workspace_rollback_due() {
+    let equality = workspace_rollback_due(WorkspacePublicationPhase::Executing, 7, 7);
+    assert(equality); // checks workspace_rollback_due_result with check_workspace_rollback_due in workspace_publication::rollback_starts_at_the_deadline_only_from_execution
+    let early = workspace_rollback_due(WorkspacePublicationPhase::Executing, 6, 7);
+    assert(!early);
+    let repeating = workspace_rollback_due(WorkspacePublicationPhase::FencingRollback, 8, 7);
+    assert(!repeating);
 }
 
 }

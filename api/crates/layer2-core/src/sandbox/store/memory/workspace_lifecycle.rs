@@ -5,7 +5,7 @@ use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, 
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_operation_runner::memory_write::OrdinaryCustody;
 use cma_operation_runner::workspace::publication::{
-    same_workspace_publication_identity, workspace_publication_window,
+    same_workspace_publication_identity, workspace_publication_window, workspace_rollback_due,
 };
 use cma_operation_runner::workspace::renewal::{
     ordinary_renewal_live, plan_memory_workspace_renewal, workspace_renewal_ms,
@@ -79,7 +79,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
         let mut state = self.lock();
         let now = workspace_clock_ms()?;
         check_memory_operation(&state, claimed, lease, now)?;
-        if lease.phase != OpExecPhase::Executing || now < lease.deadline_at_ms {
+        if !workspace_rollback_due(lease.phase, now, lease.deadline_at_ms) {
             return Err(SandboxStoreError::Conflict);
         }
         state
