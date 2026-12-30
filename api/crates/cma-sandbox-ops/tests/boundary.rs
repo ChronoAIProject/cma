@@ -2268,3 +2268,6 @@ mod reconciliation_telemetry_cases;
 
 #[path = "boundary/retained_custody.rs"]
 mod retained_custody;
+
+#[path = "boundary/direct_open.rs"]
+mod direct_open;
