@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -105,3 +105,3 @@
- pub fn removal_restart_due(lease: RemovalLease<'_>, deadline_at_ms: i64, now_ms: i64) -> bool {
--    valid_removal_lease(lease) && now_ms >= deadline_at_ms
-+    valid_removal_lease(lease) && now_ms > deadline_at_ms
- }
