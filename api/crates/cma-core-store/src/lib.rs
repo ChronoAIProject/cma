@@ -41,6 +41,7 @@ pub mod segment_response_boundary;
 pub mod segment_response_suffix;
 pub mod segment_response_window;
 pub mod stale_turns;
+pub mod startup_open;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;

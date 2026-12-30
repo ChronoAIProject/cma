@@ -1,28 +1,28 @@
-use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, QuiescenceProof, RollbackConfirmation,
-};
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+//! Persisted Agent startup Open observations and replay codecs.
+use cma_kit_mongo::record_bson;
+use layer2_core::profiles::SkillRef;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 use mongodb::bson::{doc, Bson, Document};
 
-pub(crate) const RESOLVED_SKILLS: &str = "startup_open_resolved_skills";
-pub(crate) const RECORD_SKILLS: &str = "record.work.resolved_skills";
-pub(crate) const SKILL_FAILURE: &str = "startup_skill_failure";
-pub(crate) const INVALID_SKILL_PIN: &str =
-    "Agent Open skill pin does not match its profile and payload";
+pub const RESOLVED_SKILLS: &str = "startup_open_resolved_skills";
+pub const RECORD_SKILLS: &str = "record.work.resolved_skills";
+pub const SKILL_FAILURE: &str = "startup_skill_failure";
+pub const INVALID_SKILL_PIN: &str = "Agent Open skill pin does not match its profile and payload";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum StartupSkillFailure {
+pub enum StartupSkillFailure {
     Invalid,
     Missing,
     NotFound,
 }
 
 impl StartupSkillFailure {
-    pub(crate) fn public_failure(self) -> TypedFailure {
+    // formal: open — Preserve the exact failure class and message for each stored skill disposition.
+    pub fn public_failure(self) -> TypedFailure {
         let (class, detail) = match self {
             Self::Invalid => (
                 "agent_skill_invalid",
@@ -44,39 +44,25 @@ impl StartupSkillFailure {
     }
 }
 
-pub(crate) enum StartupRollbackProof {
-    Purged(QuiescenceProof),
-    Worktree(StartupWorktreeRefusal),
-}
-
-impl RollbackConfirmation for StartupRollbackProof {
-    fn matches(&self, context: &OperationContext) -> bool {
-        match self {
-            Self::Purged(proof) => proof.matches(context),
-            Self::Worktree(refusal) => refusal.matches(context),
-        }
-    }
-}
-
-pub(crate) const WORKTREE_REFUSAL: &str = "startup_worktree_refusal";
+pub const WORKTREE_REFUSAL: &str = "startup_worktree_refusal";
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct StartupWorktreeRefusal {
-    pub(crate) effect_key: String,
-    pub(crate) request_sha256: String,
-    pub(crate) detail: String,
-    pub(crate) observed_on_purge: bool,
+pub struct StartupWorktreeRefusal {
+    pub effect_key: String,
+    pub request_sha256: String,
+    pub detail: String,
+    pub observed_on_purge: bool,
 }
 
 impl StartupWorktreeRefusal {
-    pub(crate) fn matches(&self, context: &OperationContext) -> bool {
-        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-        context.lease.op_kind == MajorOpKind::StartAgent
-            && context.lease.phase == OpExecPhase::FencingRollback
+    // formal: open — Match the startup rollback phase, exact operation key and retained refusal shape.
+    pub fn matches_open(&self, lease: &ActiveOpLease, resource_id: &str) -> bool {
+        lease.op_kind == MajorOpKind::StartAgent
+            && lease.phase == OpExecPhase::FencingRollback
             && self.effect_key
-                == context
-                    .keys()
+                == lease
+                    .effect_keys(resource_id)
                     .supervisor_operation_key("open_agent_complete")
                     .as_str()
             && self.request_sha256.len() == 64
@@ -87,7 +73,8 @@ impl StartupWorktreeRefusal {
             && !self.detail.is_empty()
     }
 
-    pub(crate) fn failure(&self) -> TypedFailure {
+    // formal: open — Render the retained checkout refusal as the original typed failure.
+    pub fn failure(&self) -> TypedFailure {
         TypedFailure {
             class: "agent_runtime_rejected".into(),
             detail: format!("agent_worktree_checkout_retained: {}", self.detail),
@@ -96,7 +83,8 @@ impl StartupWorktreeRefusal {
 }
 
 /// The command keeps its original admission identity across a Worktree replacement.
-pub(in crate::store) fn startup_command_operation(
+// formal: open — Preserve original admission identity and exact recovered fence ordering.
+pub fn startup_command_operation(
     row: &Document,
     agent: &Agent,
     lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
@@ -127,11 +115,13 @@ pub(in crate::store) fn startup_command_operation(
     })
 }
 
+// formal: open — Keep original command-origin error mapping and text.
 fn invalid_command_origin(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(format!("Invalid startup command origin: {error}"))
 }
 
-pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {
+// formal: open — Return only the persisted non-null skill pin.
+pub fn record_skills(row: &Document) -> Option<&Bson> {
     row.get_document("record")
         .ok()?
         .get_document("work")
@@ -140,10 +130,12 @@ pub(crate) fn record_skills(row: &Document) -> Option<&Bson> {
         .filter(|value| !matches!(value, Bson::Null))
 }
 
-pub(in crate::store) fn matches_new_skill_pin(
+// formal: open — Require exact admission, runtime resources, provenance and pin before replay.
+pub fn matches_new_skill_pin<E>(
     row: &Document,
     current: &Agent,
     claim: &AgentStartupClaim,
+    validate_selection: impl FnOnce(&[SkillRef], &[ResolvedAgentSkill]) -> Result<(), E>,
 ) -> Result<bool, SandboxStoreError> {
     let (Some(skills), Some(pinned), Some(payload), Some(provenance)) = (
         current.work.resolved_skills.as_ref(),
@@ -153,7 +145,6 @@ pub(in crate::store) fn matches_new_skill_pin(
     ) else {
         return Ok(false);
     };
-    use super::super::sandbox_mongo::record_bson;
     let payload: OpenAgentCompletePayload =
         mongodb::bson::deserialize_from_bson(payload.clone())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -169,14 +160,16 @@ pub(in crate::store) fn matches_new_skill_pin(
         && payload.resources.worktree.workspace == claim.workspace.name
         && payload.resources.worktree.name == claim.worktree.name
         && claim.workspace.resolved_commit.as_ref() == Some(&payload.resources.base)
-        && resolved_skills(row, current, &payload, None).is_ok())
+        && resolved_skills(row, current, &payload, None, validate_selection).is_ok())
 }
 
-pub(crate) fn resolved_skills(
+// formal: open — Keep pin precedence, authoritative selection and exact payload resource matches.
+pub fn resolved_skills<E>(
     row: &Document,
     agent: &Agent,
     payload: &OpenAgentCompletePayload,
     supplied: Option<&[ResolvedAgentSkill]>,
+    validate_selection: impl FnOnce(&[SkillRef], &[ResolvedAgentSkill]) -> Result<(), E>,
 ) -> Result<Vec<ResolvedAgentSkill>, SandboxStoreError> {
     let corrupt = || SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN);
     let pinned = row
@@ -215,7 +208,7 @@ pub(crate) fn resolved_skills(
             .resolved_skills
             .as_ref()
             .is_some_and(|existing| existing != &material)
-        || crate::sandbox::validate_skill_selection(references, &material).is_err()
+        || validate_selection(references, &material).is_err()
         || material.len() != runtime_skills.len()
         || material.iter().zip(runtime_skills).any(|(skill, runtime)| {
             skill.id.as_str() != runtime.id
@@ -228,7 +221,8 @@ pub(crate) fn resolved_skills(
     Ok(material)
 }
 
-pub(in crate::store) fn startup_open_provenance(
+// formal: open — Validate original generation, boot identity, home and workspace provenance.
+pub fn startup_open_provenance(
     claim: &AgentStartupClaim,
 ) -> Option<layer3_adapter::wire::v4::MutationProvenance> {
     use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
@@ -260,29 +254,26 @@ pub(in crate::store) fn startup_open_provenance(
     })
 }
 
-pub(super) fn startup_attachment(
+// formal: open — Emit exact attachment fields and preserve signed BSON width and refusal order.
+pub fn startup_attachment(
     claim: &AgentStartupClaim,
     proof: &AgentStartupReady,
     provenance: &layer3_adapter::wire::v4::MutationProvenance,
-) -> Result<Document, GuardedWriteError> {
+) -> Result<Document, String> {
     let runtime = claim
         .sandbox
         .runtime
         .as_ref()
-        .ok_or_else(|| invalid_startup("missing Agent startup runtime"))?;
+        .ok_or_else(|| "missing Agent startup runtime".to_string())?;
     Ok(doc! {
         "version": 1_i64,
         "runtime_id": &runtime.runtime_id,
-        "provision_generation": i64::try_from(provenance.runtime.generation).map_err(invalid_startup)?,
+        "provision_generation": i64::try_from(provenance.runtime.generation).map_err(|error| error.to_string())?,
         "boot_id": &provenance.runtime.boot_id,
         "rt_op_id": &proof.effect_key,
-        "authority_fence": i64::try_from(proof.authority_fence).map_err(invalid_startup)?,
+        "authority_fence": i64::try_from(proof.authority_fence).map_err(|error| error.to_string())?,
         "conversation_id": &proof.conversation_id,
-        "conversation_generation": i64::try_from(proof.runtime_generation).map_err(invalid_startup)?,
+        "conversation_generation": i64::try_from(proof.runtime_generation).map_err(|error| error.to_string())?,
         "stream_id": Bson::Null,
     })
-}
-
-fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {
-    GuardedWriteError::Invalid(error.to_string())
 }
