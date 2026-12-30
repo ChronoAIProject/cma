@@ -30,7 +30,12 @@ pub mod agent_filesystem;
 pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
-mod agent_operation;
+mod agent_operation {
+    pub use cma_sandbox_domain::agent_operation::{
+        AgentApprovalDecision, AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent,
+        AgentOperationKind, AgentOperationRecord,
+    };
+}
 pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
