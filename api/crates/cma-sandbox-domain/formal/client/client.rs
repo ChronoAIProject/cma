@@ -13,6 +13,7 @@ mod retired_cleanup_client;
 mod binding_authority_client;
 mod background_checkpoint_record_client;
 mod background_checkpoint_plan_client;
+mod background_checkpoint_phase_client;
 mod background_checkpoint_progress_client;
 mod background_checkpoint_work_client;
 mod checkpoint_capture_preservation_client;

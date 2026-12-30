@@ -17,7 +17,7 @@ pub use checkpoint::{background_checkpoint_preserved, SandboxBackgroundCheckpoin
 mod plan;
 pub use plan::{same_background_checkpoint_plan, SandboxBackgroundCheckpointPlan};
 mod progress;
-pub use progress::{same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
+pub use progress::{background_checkpoint_phase, same_background_checkpoint_progress, SandboxBackgroundCheckpointProgress};
 
 mod work;
 pub use work::{same_background_checkpoint_work, BackgroundCheckpointLease, BackgroundCheckpointWork};
@@ -37,33 +37,11 @@ pub trait BackgroundCheckpointSource<Request> {
 }
 
 impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxBackgroundCheckpoint<Request> {
-    // formal: open — Prove phase precedence from retained provider observations.
+    // formal: core — Render the public phase from the original persisted observations. | background_checkpoint_records::progress::background_checkpoint_phase
     pub fn public_phase(&self) -> &'static str {
-        let progress = &self.progress;
-        if progress.cancelled {
-            "cancelled"
-        } else if progress.published {
-            "saved"
-        } else if progress.uploaded.is_some() {
-            "finishing"
-        } else if progress
-            .job
-            .as_ref()
-            .is_some_and(|job| job.phase == HomeSnapshotExportJobPhase::Ready)
-        {
-            "uploading"
-        } else if progress.job.is_some() {
-            "exporting"
-        } else if progress
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.ready)
-        {
-            "preparing_export"
-        } else {
-            "capturing"
-        }
+        progress::background_checkpoint_phase(&self.progress)
     }
+
     // formal: open — Prove request fields and refusal priority before provider validation.
     pub fn export_request(&self) -> Result<HomeSnapshotExportRequest<Request>, SandboxModelError> {
         let request = HomeSnapshotExportRequest {

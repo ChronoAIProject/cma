@@ -4,7 +4,7 @@ use cma_runtime_wire::home_snapshot::HomeSnapshotObservation;
 use cma_runtime_wire::home_snapshot_equality::{same_snapshot_export, same_snapshot_observation};
 use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportReceipt;
 use cma_sandbox_contract::home_snapshot_equality::{same_snapshot_job, same_snapshot_view};
-use cma_sandbox_contract::home_snapshot_job::HomeSnapshotExportJobObservation;
+use cma_sandbox_contract::home_snapshot_job::{HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase};
 use cma_sandbox_contract::home_snapshot_view::HomeSnapshotViewObservation;
 use serde::{Deserialize, Serialize};
 
@@ -61,4 +61,25 @@ pub fn same_background_checkpoint_progress(
             (None, None) => true,
             _ => false,
         }
+}
+
+/// Render the highest public phase supported by the retained progress.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures background_checkpoint_phase_rule(progress, label)))]
+pub fn background_checkpoint_phase(progress: &SandboxBackgroundCheckpointProgress) -> &'static str {
+    if progress.cancelled {
+        "cancelled"
+    } else if progress.published {
+        "saved"
+    } else if progress.uploaded.is_some() {
+        "finishing"
+    } else if let Some(job) = &progress.job {
+        match job.phase {
+            HomeSnapshotExportJobPhase::Ready => "uploading",
+            _ => "exporting",
+        }
+    } else if matches!(&progress.snapshot, Some(snapshot) if snapshot.ready) {
+        "preparing_export"
+    } else {
+        "capturing"
+    }
 }
