@@ -9,15 +9,16 @@ use serde_json::{Map, Value};
 
 pub(crate) mod rules;
 
-const CHILD_FIELDS: [&str; 6] = [
-    "input_stage",
-    "outer_stage",
-    "inner_stage",
-    "query_plan",
-    "winning_plan",
-    "child",
+const CHILD_FIELDS: [(&str, &str); 6] = [
+    ("inputStage", "input_stage"),
+    ("outerStage", "outer_stage"),
+    ("innerStage", "inner_stage"),
+    ("queryPlan", "query_plan"),
+    ("winningPlan", "winning_plan"),
+    ("child", "child"),
 ];
-const CHILD_LIST_FIELDS: [&str; 3] = ["input_stages", "children", "shards"];
+const CHILD_LIST_FIELDS: [(&str, &str); 2] =
+    [("inputStages", "input_stages"), ("children", "children")];
 
 // formal: blocked — Project the BSON stage and child topology, omitting private fields and marking incomplete shapes. | explain_plan::projection_preserves_only_public_plan_fields
 pub fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Value {
@@ -42,36 +43,26 @@ pub fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Va
             }),
         );
     }
-    for key in ["keyPattern", "sortPattern"] {
-        if let Ok(pattern) = plan.get_document(key) {
-            output.insert(
-                key.to_snake_case(),
-                Value::Object(key_pattern(pattern, safe_fields)),
-            );
+    for (wire, key) in [
+        ("keyPattern", "key_pattern"),
+        ("sortPattern", "sort_pattern"),
+    ] {
+        if let Ok(pattern) = plan.get_document(wire) {
+            output.insert(key.into(), Value::Object(key_pattern(pattern, safe_fields)));
         }
     }
     if let Ok(direction) = plan.get_str("direction") {
         output.insert("direction".into(), Value::String(label(direction)));
     }
-    for key in [
-        "inputStage",
-        "outerStage",
-        "innerStage",
-        "queryPlan",
-        "winningPlan",
-        "child",
-    ] {
-        if let Ok(child) = plan.get_document(key) {
-            output.insert(
-                key.to_snake_case(),
-                sanitize(child, target_index, safe_fields),
-            );
-        } else if plan.contains_key(key) {
+    for (wire, key) in CHILD_FIELDS {
+        if let Ok(child) = plan.get_document(wire) {
+            output.insert(key.into(), sanitize(child, target_index, safe_fields));
+        } else if plan.contains_key(wire) {
             output.insert("incomplete".into(), Value::Bool(true));
         }
     }
-    for key in ["inputStages", "children"] {
-        if let Ok(children) = plan.get_array(key) {
+    for (wire, key) in CHILD_LIST_FIELDS {
+        if let Ok(children) = plan.get_array(wire) {
             let mut incomplete = false;
             let values = children
                 .iter()
@@ -83,11 +74,11 @@ pub fn sanitize(plan: &Document, target_index: &str, safe_fields: &[&str]) -> Va
                     }
                 })
                 .collect();
-            output.insert(key.to_snake_case(), Value::Array(values));
+            output.insert(key.into(), Value::Array(values));
             if incomplete {
                 output.insert("incomplete".into(), Value::Bool(true));
             }
-        } else if plan.contains_key(key) {
+        } else if plan.contains_key(wire) {
             output.insert("incomplete".into(), Value::Bool(true));
         }
     }
@@ -168,19 +159,24 @@ pub fn verifies(plan: &Value, expected: &str) -> bool {
             let has_children = CHILD_FIELDS
                 .into_iter()
                 .chain(CHILD_LIST_FIELDS)
-                .any(|key| node.contains_key(key));
+                .any(|(_, key)| node.contains_key(key))
+                || node.contains_key("shards");
             return leaf_verified(matches, has_children);
         }
         StageKind::Unsupported => return false,
         StageKind::Branch => (),
     }
     let mut children = Vec::new();
-    for key in CHILD_FIELDS {
+    for (_, key) in CHILD_FIELDS {
         if let Some(child) = node.get(key) {
             children.push(child);
         }
     }
-    for key in CHILD_LIST_FIELDS {
+    for key in CHILD_LIST_FIELDS
+        .into_iter()
+        .map(|(_, key)| key)
+        .chain(["shards"])
+    {
         if let Some(value) = node.get(key) {
             let Some(array) = value.as_array() else {
                 return false;
@@ -226,25 +222,6 @@ fn label(value: &str) -> String {
         value.to_owned()
     } else {
         "<redacted>".into()
-    }
-}
-
-trait SnakeCase {
-    fn to_snake_case(&self) -> String;
-}
-
-impl SnakeCase for str {
-    // formal: blocked — Convert only the static BSON wire keys supplied by the projection. | explain_plan::projection_preserves_only_public_plan_fields
-    fn to_snake_case(&self) -> String {
-        self.chars()
-            .map(|character| {
-                if character.is_ascii_uppercase() {
-                    format!("_{}", character.to_ascii_lowercase())
-                } else {
-                    character.to_string()
-                }
-            })
-            .collect()
     }
 }
 

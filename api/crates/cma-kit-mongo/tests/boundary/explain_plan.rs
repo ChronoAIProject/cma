@@ -35,6 +35,35 @@ fn projection_preserves_only_public_plan_fields() {
         sanitize(&doc! {"stage":"É","direction":""}, "expected", &[]),
         json!({"stage":"<redacted>","direction":""}),
     );
+    let leaf = doc! {"stage":"IXSCAN","indexName":"expected"};
+    let projected_leaf = json!({"stage":"IXSCAN","index_name":"expected"});
+    for (wire, projected) in [
+        ("inputStage", "input_stage"),
+        ("outerStage", "outer_stage"),
+        ("innerStage", "inner_stage"),
+        ("queryPlan", "query_plan"),
+        ("winningPlan", "winning_plan"),
+        ("child", "child"),
+    ] {
+        let mut plan = doc! {"stage":"FETCH"};
+        plan.insert(wire, leaf.clone());
+        assert_eq!(
+            sanitize(&plan, "expected", &[]),
+            json!({"stage":"FETCH",(projected):projected_leaf}),
+        );
+    }
+    for (wire, projected) in [
+        ("inputStages", "input_stages"),
+        ("children", "children"),
+        ("shards", "shards"),
+    ] {
+        let mut plan = doc! {"stage":"SHARD_MERGE"};
+        plan.insert(wire, vec![leaf.clone()]);
+        assert_eq!(
+            sanitize(&plan, "expected", &[]),
+            json!({"stage":"SHARD_MERGE",(projected):[projected_leaf]}),
+        );
+    }
 }
 
 #[test]
