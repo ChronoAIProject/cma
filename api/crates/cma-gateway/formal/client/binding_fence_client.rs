@@ -33,14 +33,27 @@ pub fn check_recovery_observation(matches_prior: Option<bool>) {
     assert(exact && (first is Capture) && (equal is Keep) && (changed is Refuse)); // checks recovery_observation_rule with binding_fence_cases::check_recovery_observation in legacy_finalization::binding_recovery_keeps_the_first_sandbox_authority
 }
 
-pub fn check_binding_index_observation(previous: (bool, bool, bool), name: Option<&str>) {
-    let result = binding_index_observation(previous, name);
-    let none = binding_index_observation(previous, None);
-    let keys = binding_index_observation((false, false, false), Some("record.key_sha256_1"));
-    let associations = binding_index_observation((true, false, false), Some("binding_generation_agent"));
-    let preparations = binding_index_observation((false, true, false), Some("binding_id_1_generation_1"));
-    let unrelated = binding_index_observation(previous, Some("binding_id_1_generation_10"));
-    assert((result.0 || !previous.0) && (result.1 || !previous.1) && (result.2 || !previous.2) && none == previous && unrelated == previous && keys == (true, false, false) && associations == (true, true, false) && preparations == (false, true, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
+pub fn check_binding_index_observation(mut previous: BindingSafety, name: Option<&str>) {
+    let ghost before = previous.flags();
+    let mut none = previous;
+    none.observe(None);
+    let mut keys = previous;
+    keys.observe(Some("record.key_sha256_1"));
+    let mut associations = previous;
+    associations.observe(Some("binding_generation_agent"));
+    let mut preparations = previous;
+    preparations.observe(Some("binding_id_1_generation_1"));
+    let mut unrelated = previous;
+    unrelated.observe(Some("binding_id_1_generation_10"));
+    previous.observe(name);
+    proof {
+        reveal_strlit("record.key_sha256_1");
+        reveal_strlit("binding_generation_agent");
+        reveal_strlit("binding_id_1_generation_1");
+        reveal_strlit("binding_id_1_generation_10");
+    }
+    let ghost (keys_now, associations_now, preparations_now) = previous.flags();
+    assert((keys_now || !before.0) && (associations_now || !before.1) && (preparations_now || !before.2) && none.flags() == before && unrelated.flags() == before && keys.flags() == (true, before.1, before.2) && associations.flags() == (before.0, true, before.2) && preparations.flags() == (before.0, before.1, true)); // checks binding_index_observation_rule with binding_fence_cases::check_binding_index_observation in binding_documents::binding_safety_observes_only_exact_index_names
 }
 
 }

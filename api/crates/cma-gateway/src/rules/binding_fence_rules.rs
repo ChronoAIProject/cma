@@ -37,17 +37,42 @@ pub fn recovery_observation(matches_prior: Option<bool>) -> RecoveryObservation 
     }
 }
 
-// Rule — An observed index establishes only its named capability and preserves all previously verified capabilities.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_index_observation_rule(previous, name, result)))]
-pub fn binding_index_observation(
-    previous: (bool, bool, bool),
-    name: Option<&str>,
-) -> (bool, bool, bool) {
-    use super::audit::field_matches;
+/// Successful startup observations required by the binding collections.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BindingSafety {
+    keys: bool,
+    associations: bool,
+    preparations: bool,
+}
 
-    (
-        previous.0 || field_matches(name, Some("record.key_sha256_1")),
-        previous.1 || field_matches(name, Some("binding_generation_agent")),
-        previous.2 || field_matches(name, Some("binding_id_1_generation_1")),
-    )
+impl BindingSafety {
+    // Rule — Record the exact named capability while retaining all previous observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        ensures binding_index_observation_rule(old(self).flags(), name, final(self).flags()),
+    ))]
+    pub fn observe(&mut self, name: Option<&str>) {
+        use super::audit::field_matches;
+
+        self.keys = self.keys || field_matches(name, Some("record.key_sha256_1"));
+        self.associations =
+            self.associations || field_matches(name, Some("binding_generation_agent"));
+        self.preparations =
+            self.preparations || field_matches(name, Some("binding_id_1_generation_1"));
+    }
+
+    // formal: no decision — Return the retained key-index observation.
+    pub fn keys_verified(self) -> bool {
+        self.keys
+    }
+
+    // formal: no decision — Return the retained association-index observation.
+    pub fn associations_verified(self) -> bool {
+        self.associations
+    }
+
+    // formal: no decision — Return the retained preparation-index observation.
+    pub(crate) fn preparations_verified(self) -> bool {
+        self.preparations
+    }
 }

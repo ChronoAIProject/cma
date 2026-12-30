@@ -471,6 +471,7 @@ fn binding_safety_observes_only_exact_index_names() {
         None,
         Some("record.key_sha256"),
         Some("binding_generation_agent_v2"),
+        Some("binding_id_1_generation_1 "),
     ] {
         safety.observe(name);
     }
@@ -487,4 +488,24 @@ fn binding_safety_observes_only_exact_index_names() {
     safety.observe(Some("binding_id_1_generation_1"));
     assert_eq!(safety.require_preparations(), Ok(()));
     assert!(safety.keys_verified() && safety.associations_verified());
+
+    let mut preparations_only = BindingSafety::default();
+    preparations_only.observe(Some("binding_id_1_generation_1"));
+    preparations_only.observe(None);
+    preparations_only.observe(Some("binding_generation_agent_v2"));
+    assert_eq!(preparations_only.require_preparations(), Ok(()));
+    assert!(!preparations_only.keys_verified());
+    assert!(!preparations_only.associations_verified());
+
+    let mut associations_only = BindingSafety::default();
+    associations_only.observe(Some("binding_generation_agent"));
+    associations_only.observe(Some("record.key_sha256_1 "));
+    assert_eq!(associations_only.require_associations(), Ok(()));
+    assert_eq!(
+        associations_only.require_preparations(),
+        Err(SandboxStoreError::Unavailable(
+            "binding uniqueness is unverified; prepare schema and restart".into(),
+        ))
+    );
+    assert!(!associations_only.keys_verified());
 }

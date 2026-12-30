@@ -18,6 +18,12 @@ pub open spec fn recovery_observation_rule(matches_prior: Option<bool>, result: 
         && (result is Refuse) == (matches_prior == Some(false))
 }
 
+impl BindingSafety {
+    pub closed spec fn flags(self) -> (bool, bool, bool) {
+        (self.keys, self.associations, self.preparations)
+    }
+}
+
 pub open spec fn binding_index_observation_rule(previous: (bool, bool, bool), name: Option<&str>, result: (bool, bool, bool)) -> bool {
     let observed = match name {
         Some(value) => Some(value@),
