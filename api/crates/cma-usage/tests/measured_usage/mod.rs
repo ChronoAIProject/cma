@@ -1101,3 +1101,20 @@ fn measured_residual_intervals_preserve_containment_and_adjacency() {
     assert!(residual_ranges(&physical, &existing, span(120, 120)).is_empty());
     assert!(residual_ranges(&[], &existing, span(60, 120)).is_empty());
 }
+
+#[test]
+fn measured_quality_keeps_its_wire_names() {
+    for (quality, wire) in [
+        (MeasuredQuality::Observed, "observed"),
+        (MeasuredQuality::Partial, "partial"),
+        (MeasuredQuality::Missing, "missing"),
+        (MeasuredQuality::Estimated, "estimated"),
+    ] {
+        assert_eq!(serde_json::to_value(quality).unwrap(), json!(wire));
+        assert_eq!(
+            serde_json::from_value::<MeasuredQuality>(json!(wire)).unwrap(),
+            quality,
+        );
+    }
+    assert!(serde_json::from_value::<MeasuredQuality>(json!("unknown")).is_err());
+}
