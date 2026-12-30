@@ -12,6 +12,7 @@ mod readback;
 
 pub use associations::{
     association_page_filter, tool_generation_agent_filter, tool_owner_agent_filter,
+    BindingAssociationPage, OWNER_AGENT_ASSOCIATION_INDEX,
 };
 pub use commands::{BindingFenceStore, FenceError};
 pub use key_classification::{

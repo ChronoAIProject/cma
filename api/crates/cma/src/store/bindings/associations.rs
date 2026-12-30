@@ -8,16 +8,18 @@ use crate::store::{
     resource_access::ReadError,
     sandbox_mongo::{is_transient, TRANSACTION_ATTEMPTS},
 };
+#[cfg(test)]
 use cma_gateway::binding_store::association_page_filter as query;
+#[cfg(test)]
+pub(super) use cma_gateway::binding_store::OWNER_AGENT_ASSOCIATION_INDEX as INDEX;
+use cma_gateway::binding_store::{BindingAssociationPage, FenceError};
 use layer2_core::{
     resource_access::ResourceAccessStoreError,
     sandbox::{provider_associations::*, store::PageRequest},
     AgentId, SubjectId,
 };
-use mongodb::{options::Hint, ClientSession};
-use std::{collections::BTreeMap, time::Duration};
+use mongodb::ClientSession;
 
-pub(super) const INDEX: &str = "owner_agent_association";
 #[cfg(test)]
 pub(super) fn index_keys() -> Document {
     doc! {"record.owner": 1, "record.agent_id": 1, "_id": 1}
@@ -96,51 +98,25 @@ pub(super) async fn read(
         return Err(SandboxStoreError::Conflict.into());
     }
     let after = association_cursor(page, &creation)?;
-    let mut cursor = store
+    let records = store
         .bindings
-        .conversations
-        .find(query(owner, id, after.as_deref()))
-        .hint(Hint::Name(INDEX.into()))
-        .sort(doc! {"_id": 1})
-        .limit(i64::from(page.limit) + 1)
-        .max_time(Duration::from_secs(10))
-        .session(&mut *session)
-        .await?;
-    let mut conversations = Vec::with_capacity(usize::from(page.limit) + 1);
-    while cursor.advance(&mut *session).await? {
-        conversations.push(read_conversation(cursor.deserialize_current()?)?);
-    }
-    let mut parents = BTreeMap::new();
-    if !conversations.is_empty() {
-        let ids: Vec<String> = conversations.iter().map(|c| c.binding_id.clone()).collect();
-        let mut cursor = store
-            .bindings
-            .records
-            .find(doc! {"_id": {"$in": ids}})
-            .limit(i64::from(page.limit) + 1)
-            .max_time(Duration::from_secs(10))
-            .session(&mut *session)
-            .await?;
-        while cursor.advance(&mut *session).await? {
-            let binding = read_binding(cursor.deserialize_current()?)?;
-            parents.insert(binding.binding_id.clone(), binding);
-        }
-    }
-    let records = conversations
-        .into_iter()
-        .map(|conversation| {
-            let binding = parents
-                .get(&conversation.binding_id)
-                .cloned()
-                .ok_or_else(|| {
-                    SandboxStoreError::Corrupt("provider association parent is missing".into())
-                })?;
-            Ok(ProviderAssociationRecord {
-                conversation,
-                binding,
-            })
-        })
-        .collect::<Result<Vec<_>, SandboxStoreError>>()?;
+        .fences()
+        .association_records(
+            BindingAssociationPage {
+                owner,
+                agent: id,
+                after: after.as_deref(),
+                limit: page.limit,
+            },
+            session,
+            read_binding,
+            read_conversation,
+        )
+        .await
+        .map_err(|error| match error {
+            FenceError::Domain(error) => Error::Domain(error),
+            FenceError::Driver(error) => Error::Driver(error),
+        })?;
     let snapshot = AgentProviderAssociationSnapshot {
         provenance,
         records,
