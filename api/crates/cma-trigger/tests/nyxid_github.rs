@@ -594,3 +594,168 @@ fn github_repository_reference_and_commit_keep_exact_bounds() {
         false, true, true, false, false, true
     ));
 }
+
+#[tokio::test]
+async fn github_inventory_checks_choices_before_any_detail_read() {
+    use cma_trigger::nyxid::github::choices::GitHubInventoryError;
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let mut over_limit = vec![
+        json!({"id":"same", "slug":"other","catalog_service_id":"catalog","is_active":true});
+        13
+    ];
+    over_limit[0]["id"] = json!("bad/id");
+    let duplicate = vec![
+        json!({"id":"same","slug":"github","catalog_service_id":"catalog","is_active":true}),
+        json!({"id":"same","slug":"elsewhere","catalog_service_id":"other","is_active":true}),
+    ];
+    for (rows, expected) in [
+        (over_limit, GitHubInventoryError::LimitExceeded),
+        (duplicate, GitHubInventoryError::Unavailable),
+    ] {
+        let (url, serve) = github_inventory_fixture(rows, vec![]).await;
+        let http = reqwest::Client::new();
+        let transport = NyxidTransport::new(&http, &url, no_retry);
+        let result = transport
+            .github_inventory(
+                "test-provider",
+                "github",
+                Instant::now() + Duration::from_secs(4),
+                true,
+            )
+            .await;
+        assert!(matches!(result, Err(error) if error == expected));
+        serve.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn github_inventory_reads_accounts_only_for_active_choices() {
+    use cma_trigger::nyxid::github::{
+        choices::GitHubInventoryBinding, choices_rules::GitHubChoiceSource,
+        inventory_rules::GitHubEvidenceState,
+    };
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let rows = vec![
+        json!({"id":"z-active","slug":"github","catalog_service_id":"catalog","is_active":true,
+            "credential_source":{"type":"personal"}}),
+        json!({"id":"a-inactive","slug":"custom","catalog_service_id":"catalog","is_active":false,
+            "credential_source":{"type":"org","allowed":true}}),
+        json!({"id":"denied","slug":"custom","catalog_service_id":"catalog","is_active":true,
+            "credential_source":{"type":"org","allowed":false}}),
+    ];
+    let detail = |id, slug| {
+        json!({
+            "id":id, "slug":slug, "catalog_service_id":"catalog", "label":"Provider",
+            "granted_scopes":["repo"],"is_active":true,"credential_type":"oauth2",
+            "status":"active","connection_status":"active",
+        })
+    };
+    let (url, serve) = github_inventory_fixture(
+        rows,
+        vec![
+            ("/api/v1/keys/z-active", detail("z-active", "github")),
+            ("/api/v1/keys/a-inactive", detail("a-inactive", "custom")),
+            (
+                "/api/v1/proxy/catalog/user?_nyxid_via=z-active",
+                json!({"id":17,"login":"owner"}),
+            ),
+        ],
+    )
+    .await;
+    let client = reqwest::Client::new();
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    let inventory = transport
+        .github_inventory(
+            "test-provider",
+            "github",
+            Instant::now() + Duration::from_secs(4),
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        inventory.binding,
+        GitHubInventoryBinding::Exact("z-active".into())
+    );
+    let [inactive, active] = inventory.connections.as_slice() else {
+        panic!("expected two ordered choices")
+    };
+    assert_eq!(inactive.detail.id, "a-inactive");
+    assert_eq!(inactive.detail.state, GitHubEvidenceState::Inactive);
+    assert_eq!(inactive.source, GitHubChoiceSource::Organization);
+    assert!(inactive.account.is_none());
+    assert_eq!(active.detail.id, "z-active");
+    assert_eq!(active.detail.state, GitHubEvidenceState::Active);
+    assert_eq!(active.source, GitHubChoiceSource::Personal);
+    assert_eq!(active.account.as_ref().unwrap().login, "owner");
+    serve.await.unwrap();
+}
+
+async fn github_inventory_fixture(
+    rows: Vec<serde_json::Value>,
+    detail_replies: Vec<(&'static str, serde_json::Value)>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use std::collections::BTreeMap;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let serve = tokio::spawn(async move {
+        let mut replies = BTreeMap::from([
+            (
+                "/api/v1/services",
+                json!({"services":[{"id":"catalog","slug":"github"}]}),
+            ),
+            ("/api/v1/user-services", json!({"services":rows})),
+        ]);
+        replies.extend(detail_replies);
+        while !replies.is_empty() {
+            let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let size = socket.read(&mut buffer).await.unwrap();
+                assert!(size > 0);
+                request.extend_from_slice(&buffer[..size]);
+            }
+            let request = std::str::from_utf8(&request).unwrap();
+            assert!(request
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-provider")));
+            let path = request
+                .lines()
+                .next()
+                .unwrap()
+                .strip_prefix("GET ")
+                .unwrap()
+                .strip_suffix(" HTTP/1.1")
+                .unwrap();
+            let body = replies
+                .remove(path)
+                .unwrap_or_else(|| panic!("unexpected provider effect {path}"))
+                .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), listener.accept())
+                .await
+                .is_err()
+        );
+    });
+    (endpoint, serve)
+}

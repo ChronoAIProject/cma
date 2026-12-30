@@ -16,7 +16,6 @@ use cma_trigger::nyxid::github::{
 pub(crate) use repository::GitHubRepositoryCheck;
 
 pub(crate) use cma_connections::github::GITHUB_SERVICE;
-const MAX_CHOICES: usize = 12;
 
 pub(crate) struct VerifiedGitHubConnection {
     connection_id: String,
@@ -258,18 +257,6 @@ impl NyxidServiceConnectionBroker {
         })
         .await
         .map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?
-    }
-
-    async fn github_account(
-        &self,
-        credential: &SecretValue,
-        catalog_id: &str,
-        connection_id: &str,
-        deadline: Instant,
-    ) -> Option<GitHubAccount> {
-        self.transport()
-            .github_account(credential.expose(), catalog_id, connection_id, deadline)
-            .await
     }
 
     async fn github_detail(
