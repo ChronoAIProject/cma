@@ -393,6 +393,27 @@ pub fn history_digest_valid(digest: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsReadFailure {
+    RuntimeUnavailable(String),
+    Other(String),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SettingsStoreFailure {
+    Unavailable(String),
+    Malformed(String),
+}
+
+// Rule — Only runtime unavailability is retryable. Preserve the original detail in either result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_settings_error_rule(failure, result)))]
+pub fn policy_settings_error(failure: SettingsReadFailure) -> SettingsStoreFailure {
+    match failure {
+        SettingsReadFailure::RuntimeUnavailable(detail) => SettingsStoreFailure::Unavailable(detail),
+        SettingsReadFailure::Other(detail) => SettingsStoreFailure::Malformed(detail),
+    }
+}
+
 // Rule — A reusable proof has unconsumed capacity, is fresh, and covers the requested Sandbox.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proof_current_rule(remaining, fresh, exact, sandbox, result)))]
 pub fn proof_current(remaining: usize, fresh: bool, exact: Option<&str>, sandbox: &str) -> bool {

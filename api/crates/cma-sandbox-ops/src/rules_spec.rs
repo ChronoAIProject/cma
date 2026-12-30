@@ -61,6 +61,14 @@ pub open spec fn completion_time_rule(admission: Option<i64>, ready: Option<i64>
 pub open spec fn tombstone_rule(home: &str, expected_home: &str, incarnation: &str, path: &[u8], r: bool) -> bool { r == (home@ == expected_home@ && incarnation@.len() > 0 && path@.len() > 0 && path@[0] == b'/') }
 pub open spec fn lower_hex(byte: u8) -> bool { 48 <= byte <= 57 || 97 <= byte <= 102 }
 pub open spec fn history_digest_rule(digest: &[u8], r: bool) -> bool { r == (digest@.len() == 64 && forall|j: int| 0 <= j < digest@.len() ==> lower_hex(digest@[j])) }
+pub open spec fn policy_settings_error_rule(failure: SettingsReadFailure, result: SettingsStoreFailure) -> bool {
+    match result {
+        SettingsStoreFailure::Unavailable(detail) =>
+            (match failure { SettingsReadFailure::RuntimeUnavailable(input) => detail@ == input@, _ => false }),
+        SettingsStoreFailure::Malformed(detail) =>
+            (match failure { SettingsReadFailure::Other(input) => detail@ == input@, _ => false }),
+    }
+}
 pub open spec fn proof_current_rule(remaining: usize, fresh: bool, exact: Option<&str>, sandbox: &str, r: bool) -> bool { r == (remaining != 0 && fresh && (exact.is_none() || exact.unwrap()@ == sandbox@)) }
 pub open spec fn candidate_expiry_rule(remaining: usize, exact: Option<&str>, sandbox: &str, expired: bool, r: bool) -> bool { r == (remaining != 0 && expired && exact.is_some() && exact.unwrap()@ == sandbox@) }
 pub open spec fn fleet_expiry_rule(exact: Option<&str>, expired: bool, r: bool) -> bool { r == (exact.is_none() && expired) }

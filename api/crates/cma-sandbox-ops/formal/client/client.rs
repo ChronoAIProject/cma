@@ -97,6 +97,13 @@ pub fn check_history_digest_rule() {
     assert(!result); // checks history_digest_rule with check_history_digest_rule in history_digest_rule
 }
 
+pub fn check_policy_settings_error_rule(detail: String, other: String) {
+    let retryable = policy_settings_error(SettingsReadFailure::RuntimeUnavailable(detail));
+    assert((match retryable { SettingsStoreFailure::Unavailable(text) => text@ == detail@, _ => false }));
+    let malformed = policy_settings_error(SettingsReadFailure::Other(other));
+    assert((match malformed { SettingsStoreFailure::Malformed(text) => text@ == other@, _ => false })); // checks policy_settings_error_rule with check_policy_settings_error_rule in policy_cases::policy_settings_error_rule
+}
+
 pub fn check_proof_current_rule() {
     let result = proof_current(1, true, Some("a"), "b");
     assert(!result); // checks proof_current_rule with check_proof_current_rule in proof_current_rule
