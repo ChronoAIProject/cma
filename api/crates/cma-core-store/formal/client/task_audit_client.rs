@@ -1,4 +1,4 @@
-use cma_core_store::task_audit::{evidence_rules::*, rules::*};
+use cma_core_store::task_audit::{cohort_rules::*, evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
 verus! {
@@ -280,5 +280,87 @@ verus! {
         assert(certified == Ok(AuditEvidenceSource::Certified(41u64)));
         let route = audit_evidence_source(observed);
         assert((route == Ok(AuditEvidenceSource::Legacy)) == (observed == Ok(None)));
+    }
+
+    fn cohort_page(lower: &str, upper: &str) {
+        let page = audit_cohort_page(lower, upper);
+        assert(page.limit == 10_001); // checks audit_cohort_page_rule with task_audit_client::cohort_page in task_audit::audit_cohort_query_keeps_bounds_fields_and_one_row_overread
+        assert(page.index@ == "agent_command_admission_cohort"@);
+        assert(page.admitted_field@ == "record.receipt.admitted_at"@ && page.tie_breaker@ == "_id"@);
+        assert(page.lower_op@ == "$gte"@ && page.upper_op@ == "$lt"@ && page.sort_order == 1);
+        assert(page.command_field@ == "record.receipt.envelope.command.type"@ && page.command_type@ == "message"@);
+        assert(page.lower@ == lower@ && page.upper@ == upper@ && page.batch_size == 50 && page.max_ms == 1_000);
+    }
+
+    fn cohort_count(observed: u64) {
+        let last = audit_cohort_count(10_000);
+        assert(last); // checks audit_cohort_count_rule with task_audit_client::cohort_count in task_audit::audit_cohort_query_keeps_bounds_fields_and_one_row_overread
+        let extra = audit_cohort_count(10_001);
+        assert(!extra);
+        let actual = audit_cohort_count(observed);
+        assert(actual == (observed <= 10_000));
+    }
+
+    fn cohort_charge(current: CohortBudget, row_bytes: usize) {
+        let last = audit_cohort_charge(CohortBudget { rows: 9_999, bytes: 16_777_215 }, 1);
+        assert(last matches Some(value) && value.rows == 10_000 && value.bytes == 16_777_216); // checks audit_cohort_charge_rule with task_audit_client::cohort_charge in task_audit::audit_cohort_budgets_include_both_exact_limits
+        let extra_byte = audit_cohort_charge(CohortBudget { rows: 9_999, bytes: 16_777_215 }, 2);
+        let extra_row = audit_cohort_charge(CohortBudget { rows: 10_000, bytes: 0 }, 1);
+        assert(extra_byte.is_none() && extra_row.is_none());
+        let actual = audit_cohort_charge(current, row_bytes);
+        assert(actual.is_some() == (current.rows < 10_000
+            && current.bytes as int + row_bytes as int <= 16_777_216));
+    }
+
+    fn cohort_exhausted(expected: u64, observed: u64) {
+        let shorter = audit_cohort_exhausted(9, 8);
+        assert(!shorter); // checks audit_cohort_exhausted_rule with task_audit_client::cohort_exhausted in task_audit::audit_cohort_exhaustion_keeps_the_exact_snapshot_count
+        let longer = audit_cohort_exhausted(9, 10);
+        let exact = audit_cohort_exhausted(9, 9);
+        assert(!longer && exact);
+        let actual = audit_cohort_exhausted(expected, observed);
+        assert(actual == (expected == observed));
+    }
+
+    fn cohort_timestamp(lower: u64, upper: u64, admitted: Option<u64>) {
+        let closed = audit_cohort_timestamp(10, 20, Some(20u64));
+        assert(!closed);
+        let first = audit_cohort_timestamp(10, 20, Some(10u64));
+        assert(first); // checks audit_cohort_timestamp_rule with task_audit_client::cohort_timestamp in task_audit::audit_cohort_timestamp_includes_start_but_excludes_end
+        let missing = audit_cohort_timestamp(10, 20, None);
+        assert(!missing);
+        let actual = audit_cohort_timestamp(lower, upper, admitted);
+        assert(actual == (admitted.is_some() && lower <= admitted.unwrap() && admitted.unwrap() < upper));
+    }
+
+    fn cohort_row_id(observed: Option<&str>) {
+        proof! { reveal_strlit("c7"); reveal_strlit(""); }
+        let known = audit_cohort_row_id(Some("c7"));
+        assert(known matches Some(id) && id@ == "c7"@); // checks audit_cohort_row_id_rule with task_audit_client::cohort_row_id in task_audit::audit_cohort_rejects_empty_missing_and_duplicate_rows
+        let empty = audit_cohort_row_id(Some(""));
+        assert(empty.is_none());
+        let actual = audit_cohort_row_id(observed);
+        assert(match actual {
+            Some(id) => observed.is_some() && observed.unwrap()@ == id@ && id@.len() > 0,
+            None => observed.is_none() || observed.unwrap()@.len() == 0,
+        });
+    }
+
+    fn cohort_row_unique(inserted: bool) {
+        let duplicate = audit_cohort_row_unique(false);
+        assert(duplicate matches Err(label) && label@ == "invalid_snapshot"@); // checks audit_cohort_row_unique_rule with task_audit_client::cohort_row_unique in task_audit::audit_cohort_rejects_empty_missing_and_duplicate_rows
+        let actual = audit_cohort_row_unique(inserted);
+        assert(actual.is_ok() == inserted);
+    }
+
+    fn cohort_command(inserted: bool, dispatched: bool) {
+        let repeated = audit_cohort_command(false, true);
+        assert(repeated matches CohortCommand::Report(label) && label@ == "duplicate_admission"@); // checks audit_cohort_command_rule with task_audit_client::cohort_command in task_audit::audit_cohort_duplicate_admission_precedes_either_command_path
+        let actual = audit_cohort_command(inserted, dispatched);
+        assert(match actual {
+            CohortCommand::Report(label) => !inserted && label@ == "duplicate_admission"@,
+            CohortCommand::Undispatched => inserted && !dispatched,
+            CohortCommand::Observe => inserted && dispatched,
+        });
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -120,1 +120,1 @@
+-        (false, _) => CohortCommand::Report("duplicate_admission"),
++        (false, _) => CohortCommand::Undispatched,

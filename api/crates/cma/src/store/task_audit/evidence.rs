@@ -1,5 +1,5 @@
 //! Supply the existing Agent schema and certified/legacy snapshot readers.
-use super::*;
+use super::MongoSandboxStore;
 use crate::store::{
     agent_log_integrity::{IntegrityFailurePolicy, TransactionLogError},
     agent_log_segments::command_evidence,
@@ -7,13 +7,13 @@ use crate::store::{
 };
 use cma_core_store::task_audit::{evidence_rules::AuditReadError, AuditEvidencePort};
 use layer2_core::sandbox::{
-    agent_io::CommandEvidence, store::SandboxStoreError, Agent, AgentLogEntry,
+    agent_io::{AdmittedAgentCommand, CommandEvidence},
+    store::SandboxStoreError,
+    Agent, AgentLogEntry,
 };
-use mongodb::bson::Document;
+use mongodb::{bson::Document, ClientSession};
 
-pub(super) use cma_core_store::task_audit::undispatched;
-
-struct Port<'a>(&'a MongoSandboxStore);
+pub(super) struct Port<'a>(pub(super) &'a MongoSandboxStore);
 
 impl AuditEvidencePort for Port<'_> {
     type Source = command_evidence::EvidenceSource;
@@ -76,19 +76,6 @@ impl AuditEvidencePort for Port<'_> {
         .map(|_| ())
         .map_err(observe_error)
     }
-}
-
-pub(super) async fn classify_agent(
-    store: &MongoSandboxStore,
-    agent_id: &AgentId,
-    commands: &[(usize, AdmittedAgentCommand)],
-    entries: &mut [Entry],
-    session: &mut ClientSession,
-) -> Result<()> {
-    store
-        .core()
-        .classify_audit_agent(&Port(store), agent_id, commands, entries, session)
-        .await
 }
 
 fn observe_error(error: TransactionLogError) -> AuditReadError {

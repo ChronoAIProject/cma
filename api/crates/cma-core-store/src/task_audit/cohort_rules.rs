@@ -1,0 +1,124 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("cohort_rules_spec.rs");
+
+pub const INDEX: &str = "agent_command_admission_cohort";
+pub const MAX_ROWS: u64 = 10_000;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CohortPage<'a> {
+    pub index: &'static str,
+    pub lower: &'a str,
+    pub upper: &'a str,
+    pub admitted_field: &'static str,
+    pub command_field: &'static str,
+    pub command_type: &'static str,
+    pub lower_op: &'static str,
+    pub upper_op: &'static str,
+    pub tie_breaker: &'static str,
+    pub sort_order: i32,
+    pub limit: u64,
+    pub batch_size: u32,
+    pub max_ms: u64,
+}
+
+// Rule — Read one row past the maximum so an oversized admission cohort is observable.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures audit_cohort_page_rule(lower, upper, plan)))]
+pub fn audit_cohort_page<'a>(lower: &'a str, upper: &'a str) -> CohortPage<'a> {
+    CohortPage {
+        index: INDEX,
+        lower,
+        upper,
+        admitted_field: "record.receipt.admitted_at",
+        command_field: "record.receipt.envelope.command.type",
+        command_type: "message",
+        lower_op: "$gte",
+        upper_op: "$lt",
+        tie_breaker: "_id",
+        sort_order: 1,
+        limit: MAX_ROWS + 1,
+        batch_size: 50,
+        max_ms: 1000,
+    }
+}
+
+// Rule — A counted cohort permits an admission scan only when its row count fits.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures audit_cohort_count_rule(count, allowed)))]
+pub fn audit_cohort_count(count: u64) -> bool {
+    count <= MAX_ROWS
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CohortBudget {
+    pub rows: u64,
+    pub bytes: usize,
+}
+
+// Rule — Charge each encoded row exactly once within both inclusive budgets.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_cohort_charge_rule(current, row_bytes, result)))]
+pub fn audit_cohort_charge(current: CohortBudget, row_bytes: usize) -> Option<CohortBudget> {
+    let rows = current.rows.checked_add(1)?;
+    let bytes = current.bytes.checked_add(row_bytes)?;
+    if rows <= MAX_ROWS && bytes <= MAX_BYTES {
+        Some(CohortBudget { rows, bytes })
+    } else {
+        None
+    }
+}
+
+// Rule — Exhaustion proves the page only when the read count equals the snapshot count.
+#[cfg_attr(verus_keep_ghost, verus_spec(exact => ensures audit_cohort_exhausted_rule(expected, observed, exact)))]
+pub fn audit_cohort_exhausted(expected: u64, observed: u64) -> bool {
+    expected == observed
+}
+
+// Rule — A decoded receipt is in the same inclusive/exclusive admission window as the query.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures audit_cohort_timestamp_rule(lower, upper, admitted, valid)))]
+pub fn audit_cohort_timestamp(lower: u64, upper: u64, admitted: Option<u64>) -> bool {
+    match admitted {
+        Some(at) => at >= lower && at < upper,
+        None => false,
+    }
+}
+
+// Rule — Only a nonempty observed Agent Command record key can enter the row set.
+#[cfg_attr(verus_keep_ghost, verus_spec(id => ensures audit_cohort_row_id_rule(observed, id)))]
+pub fn audit_cohort_row_id(observed: Option<&str>) -> Option<&str> {
+    match observed {
+        Some(id) if !id.is_empty() => Some(id),
+        _ => None,
+    }
+}
+
+// Rule — A repeated database row invalidates the snapshot before any command is decoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures audit_cohort_row_unique_rule(inserted, outcome)))]
+pub fn audit_cohort_row_unique(inserted: bool) -> Result<(), &'static str> {
+    if inserted {
+        Ok(())
+    } else {
+        Err("invalid_snapshot")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CohortCommand {
+    Report(&'static str),
+    Undispatched,
+    Observe,
+}
+
+// Rule — A duplicate admission has priority over both undispatched and dispatched command paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures audit_cohort_command_rule(inserted, dispatched, action)))]
+pub fn audit_cohort_command(inserted: bool, dispatched: bool) -> CohortCommand {
+    match (inserted, dispatched) {
+        (false, _) => CohortCommand::Report("duplicate_admission"),
+        (true, false) => CohortCommand::Undispatched,
+        (true, true) => CohortCommand::Observe,
+    }
+}
