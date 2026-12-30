@@ -4,7 +4,9 @@ use super::{
     lifecycle::{MajorOpKind, OpExecPhase},
     Sandbox, SandboxModelError, SandboxStatus,
 };
-use crate::recovery_save_disposition::{recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition};
+use crate::recovery_save_disposition::{
+    recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition,
+};
 use crate::sandbox::ProviderRequest;
 
 pub use crate::unpublished_recovery_records::{
@@ -44,8 +46,8 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         if !retiring
             && (self.lifecycle.unpublished_recovery != next.lifecycle.unpublished_recovery
                 || !crate::failed_provision_record::failed_provision_preserved(
-                    self.lifecycle.failed_provision.as_ref(),
-                    next.lifecycle.failed_provision.as_ref(),
+                    self.lifecycle.failed_provision.as_deref(),
+                    next.lifecycle.failed_provision.as_deref(),
                 )
                 || !recovery_attempt_preserved(
                     self.lifecycle.unpublished_recovery_attempted,
