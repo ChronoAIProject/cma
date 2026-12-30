@@ -1,0 +1,7 @@
+--- a/src/segment_response_suffix/rules.rs
++++ b/src/segment_response_suffix/rules.rs
+@@ -30,3 +30,3 @@
+     };
+-    if turn == 0 || sequence < turn || sequence > through || tail_agent != agent || through >= head
++    if turn == 0 || sequence < turn || sequence > through || tail_agent != agent || through > head
+     {
