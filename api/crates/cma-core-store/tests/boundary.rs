@@ -12,6 +12,9 @@ mod command_review_bounds;
 
 #[path = "boundary/reconcile_head_lookup.rs"]
 mod reconcile_head_lookup;
+#[path = "boundary/executing_home_recovery.rs"]
+mod executing_home_recovery;
+
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
 

@@ -18,6 +18,10 @@ use mongodb::{
     options::ReadConcern,
 };
 
+pub mod rules;
+
+use rules::{claim_guard_matches, ClaimGuardIdentity};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum V2ExecutingHomeRecovery {
     Detached(Box<DetachedHomeAuthority>),
@@ -57,14 +61,30 @@ impl CoreStore {
         if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
             let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
                 .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
-            if guard.op_id == ctx.lease.op_id
-                && guard.origin_fence == ctx.lease.originating_fence()
-                && guard.runtime_generation == ctx.runtime_generation
-                && guard.claim_key == ctx.keys().pool_claim_lease_key().as_str()
-            {
+            if guard_matches_operation(&guard, ctx) {
                 return Ok(Some(V2ExecutingHomeRecovery::GuardedPool(guard.pool_id)));
             }
         }
         Ok(None)
     }
+}
+
+/// Use the allocation key and lease's originating fence for both recovery paths.
+// formal: core — Bind the stored claim guard to the exact Create operation. | Runner OperationContext and derived allocation key | Project the original operation identity and the four retained claim guard fields. | sandbox_storage::executing_home_recovery::rules::claim_guard_matches
+pub fn guard_matches_operation(guard: &V2ClaimGuardRecord, context: &OperationContext) -> bool {
+    let claim_key = context.keys().pool_claim_lease_key();
+    claim_guard_matches(
+        ClaimGuardIdentity {
+            operation_id: &guard.op_id,
+            origin_fence: guard.origin_fence,
+            runtime_generation: guard.runtime_generation,
+            claim_key: &guard.claim_key,
+        },
+        ClaimGuardIdentity {
+            operation_id: &context.lease.op_id,
+            origin_fence: context.lease.originating_fence(),
+            runtime_generation: context.runtime_generation,
+            claim_key: claim_key.as_str(),
+        },
+    )
 }

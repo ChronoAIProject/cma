@@ -11,6 +11,7 @@ use crate::store::warm_pools_v2::detached_home::{
 use crate::store::warm_pools_v2::layer3_bridge::normalize_k8s_claim_name;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_storage::executing_home_recovery::guard_matches_operation;
 use cma_service_migrations::{atomic_lifecycle::OUTBOX_DEBTS, warm_pool_v2::POOL_CLAIM_LEASES};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -206,11 +207,7 @@ impl MongoSandboxStore {
         let (guard, pre_upgrade) = if let Ok(raw_guard) = row.get_document(V2_CLAIM_GUARD) {
             let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw_guard.clone())
                 .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
-            if guard.op_id != ctx.lease.op_id
-                || guard.origin_fence != ctx.lease.originating_fence()
-                || guard.runtime_generation != ctx.runtime_generation
-                || guard.claim_key != ctx.keys().pool_claim_lease_key().as_str()
-            {
+            if !guard_matches_operation(&guard, ctx) {
                 return Err(SandboxStoreError::Corrupt(
                     "v2 claim guard disagrees with Create operation".into(),
                 ));
