@@ -6,7 +6,6 @@ use cma_sandbox_contract::home_snapshot_job::{
 };
 use cma_sandbox_contract::native_pool::CleanupRequest;
 use cma_types::SandboxId;
-use serde::{Deserialize, Serialize};
 
 use crate::home::SandboxHome;
 use crate::runtime_binding::RuntimeBinding;
