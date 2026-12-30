@@ -53,3 +53,41 @@ pub fn revision_fence(flag: RevisionFenceFlag, time: RevisionFenceTime) -> Optio
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PublisherRevisionKey<'a> {
+    pub trigger: &'a str,
+    pub public: &'a str,
+    pub digest: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedPublisherRevision<'a> {
+    pub identity: PublisherRevisionKey<'a>,
+    pub publisher_deleted: bool,
+    pub erasure_fenced: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublisherRevisionError {
+    WrongIdentity,
+}
+
+// Rule — An exact retained revision proves erasure only with its tombstone or its validated fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publisher_revision_erasure_result(expected, observed, r)))]
+pub fn publisher_revision_erasure(
+    expected: PublisherRevisionKey<'_>,
+    observed: Option<RetainedPublisherRevision<'_>>,
+) -> Result<bool, PublisherRevisionError> {
+    let Some(row) = observed else {
+        return Ok(false);
+    };
+    if row.identity.trigger != expected.trigger
+        || row.identity.public != expected.public
+        || row.identity.digest != expected.digest
+    {
+        return Err(PublisherRevisionError::WrongIdentity);
+    }
+    Ok(row.publisher_deleted || row.erasure_fenced)
+}

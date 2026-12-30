@@ -25,4 +25,18 @@ pub open spec fn revision_fence_result(
     &&& (result == Some(false)) == unfenced
     &&& (result is None) == (!fenced && !unfenced)
 }
+
+pub open spec fn publisher_revision_erasure_result(
+    expected: PublisherRevisionKey<'_>,
+    observed: Option<RetainedPublisherRevision<'_>>,
+    result: Result<bool, PublisherRevisionError>,
+) -> bool {
+    let same = observed is Some
+        && observed->0.identity.trigger@ == expected.trigger@
+        && observed->0.identity.public@ == expected.public@
+        && observed->0.identity.digest@ == expected.digest@;
+    &&& (result == Err(PublisherRevisionError::WrongIdentity)) == (observed is Some && !same)
+    &&& (result == Ok(true)) == (same && (observed->0.publisher_deleted || observed->0.erasure_fenced))
+    &&& (result == Ok(false)) == (observed is None || same && !observed->0.publisher_deleted && !observed->0.erasure_fenced)
+}
 }

@@ -1,0 +1,6 @@
+--- a/src/trigger_definition_document_rules.rs
++++ b/src/trigger_definition_document_rules.rs
+@@ -87,3 +87,2 @@
+         || row.identity.public != expected.public
+-        || row.identity.digest != expected.digest
+     {

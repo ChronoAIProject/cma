@@ -26,6 +26,65 @@ mod service_connection_cases;
 mod trigger_service_cases;
 
 #[test]
+fn publisher_erasure_evidence_requires_the_exact_revision() {
+    use cma_trigger::trigger_definition_document_rules::{
+        publisher_revision_erasure, PublisherRevisionError, PublisherRevisionKey,
+        RetainedPublisherRevision,
+    };
+
+    let key = || PublisherRevisionKey {
+        trigger: "trg_example",
+        public: "public_example",
+        digest: "revision_one",
+    };
+    assert_eq!(publisher_revision_erasure(key(), None), Ok(false));
+    for (publisher_deleted, erasure_fenced, expected) in [
+        (false, false, false),
+        (false, true, true),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        assert_eq!(
+            publisher_revision_erasure(
+                key(),
+                Some(RetainedPublisherRevision {
+                    identity: key(),
+                    publisher_deleted,
+                    erasure_fenced,
+                }),
+            ),
+            Ok(expected)
+        );
+    }
+    for identity in [
+        PublisherRevisionKey {
+            trigger: "trg_other",
+            ..key()
+        },
+        PublisherRevisionKey {
+            public: "public_other",
+            ..key()
+        },
+        PublisherRevisionKey {
+            digest: "revision_other",
+            ..key()
+        },
+    ] {
+        assert_eq!(
+            publisher_revision_erasure(
+                key(),
+                Some(RetainedPublisherRevision {
+                    identity,
+                    publisher_deleted: true,
+                    erasure_fenced: true,
+                }),
+            ),
+            Err(PublisherRevisionError::WrongIdentity)
+        );
+    }
+}
+
+#[test]
 fn launch_event_page_bounds_preserve_the_limit_and_cursor() {
     use cma_trigger::launch_store_event_log::validate_limit;
     use cma_trigger::launch_store_event_log_rules::event_page_count;

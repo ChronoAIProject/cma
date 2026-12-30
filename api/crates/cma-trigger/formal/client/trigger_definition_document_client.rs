@@ -32,4 +32,36 @@ pub fn check_revision_fence() {
     let malformed = revision_fence(RevisionFenceFlag::Enabled, RevisionFenceTime::InvalidType);
     assert(malformed is None);
 }
+
+pub fn check_publisher_revision_erasure(expected: PublisherRevisionKey<'_>, observed: Option<RetainedPublisherRevision<'_>>) {
+    let verdict = publisher_revision_erasure(expected, observed);
+    assert(verdict == Ok(true) ==> observed is Some
+        && observed->0.identity.trigger@ == expected.trigger@
+        && observed->0.identity.public@ == expected.public@
+        && observed->0.identity.digest@ == expected.digest@);
+    let absent = publisher_revision_erasure(
+        PublisherRevisionKey { trigger: "trg", public: "pub", digest: "digest" },
+        None,
+    );
+    assert(absent == Ok(false));
+    let fenced = publisher_revision_erasure(
+        PublisherRevisionKey { trigger: "trg", public: "pub", digest: "digest" },
+        Some(RetainedPublisherRevision {
+            identity: PublisherRevisionKey { trigger: "trg", public: "pub", digest: "digest" },
+            publisher_deleted: false,
+            erasure_fenced: true,
+        }),
+    );
+    assert(fenced == Ok(true)); // checks publisher_revision_erasure_result with check_publisher_revision_erasure in publisher_erasure_evidence_requires_the_exact_revision
+    assert("wrong"@ != "digest"@) by(compute);
+    let wrong = publisher_revision_erasure(
+        PublisherRevisionKey { trigger: "trg", public: "pub", digest: "digest" },
+        Some(RetainedPublisherRevision {
+            identity: PublisherRevisionKey { trigger: "trg", public: "pub", digest: "wrong" },
+            publisher_deleted: true,
+            erasure_fenced: true,
+        }),
+    );
+    assert(wrong == Err(PublisherRevisionError::WrongIdentity));
+}
 }

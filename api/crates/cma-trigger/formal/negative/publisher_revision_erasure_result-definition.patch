@@ -1,0 +1,9 @@
+--- a/src/trigger_definition_document_rules_spec.rs
++++ b/src/trigger_definition_document_rules_spec.rs
+@@ -38,4 +38,4 @@
+     &&& (result == Err(PublisherRevisionError::WrongIdentity)) == (observed is Some && !same)
+-    &&& (result == Ok(true)) == (same && (observed->0.publisher_deleted || observed->0.erasure_fenced))
+-    &&& (result == Ok(false)) == (observed is None || same && !observed->0.publisher_deleted && !observed->0.erasure_fenced)
++    &&& (result == Ok(true)) ==> (same && (observed->0.publisher_deleted || observed->0.erasure_fenced))
++    &&& (result == Ok(false) || same && observed->0.erasure_fenced && !observed->0.publisher_deleted) == (observed is None || same && !observed->0.publisher_deleted)
+ }
