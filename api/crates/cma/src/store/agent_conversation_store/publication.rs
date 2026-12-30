@@ -278,7 +278,7 @@ fn command_error(error: crate::store::agent_commands::ApplyError) -> ApplyError 
 }
 
 pub(in crate::store) use cma_core_store::conversation_checkpoint_replay::{
-    checkpoint_lease_record, replay, replay_at_anchor, require_checkpoint_replay, ReplayAuthority,
+    replay, replay_at_anchor, require_checkpoint_replay, ReplayAuthority,
 };
 
 pub(super) use super::admission::require_current_replay;

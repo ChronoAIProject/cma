@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -27,3 +27,3 @@
+     };
+-    (lease, FieldWrite::Checkpoint)
++    (lease, FieldWrite::Lease)
+ }
