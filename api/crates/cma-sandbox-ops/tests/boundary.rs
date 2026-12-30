@@ -1516,3 +1516,6 @@ mod prepared_create;
 
 #[path = "boundary/unpublished_recovery.rs"]
 mod unpublished_recovery;
+
+#[path = "boundary/retained_control.rs"]
+mod retained_control;

@@ -1883,6 +1883,50 @@ items = [
     "unpublished_recovery_source::verify_source_after",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Agent Stop and Restart evidence and explicit retained runtime grant admission."
+items = [
+    "agent_process_proof",
+    "agent_process_proof::parents_permit_close_proof",
+    "agent_process_proof::stop_matches_runtime",
+    "retained_control_rules",
+    "retained_control_rules::CloseParents",
+    "retained_control_rules::CloseParents::agent_owner",
+    "retained_control_rules::CloseParents::agent_sandbox",
+    "retained_control_rules::CloseParents::agent_workspace",
+    "retained_control_rules::CloseParents::operation_pending",
+    "retained_control_rules::CloseParents::runtime_present",
+    "retained_control_rules::CloseParents::sandbox",
+    "retained_control_rules::CloseParents::sandbox_active",
+    "retained_control_rules::CloseParents::sandbox_owner",
+    "retained_control_rules::CloseParents::settle_stop",
+    "retained_control_rules::CloseParents::workspace",
+    "retained_control_rules::CloseParents::workspace_owner",
+    "retained_control_rules::CloseParents::workspace_ready",
+    "retained_control_rules::CloseParents::workspace_removing",
+    "retained_control_rules::CloseParents::workspace_sandbox",
+    "retained_control_rules::MissingRestartStop",
+    "retained_control_rules::MissingRestartStop::ControlConflict",
+    "retained_control_rules::MissingRestartStop::TurnUnsettled",
+    "retained_control_rules::RetainedProposal",
+    "retained_control_rules::RetainedProposal::journal_recovery",
+    "retained_control_rules::RetainedProposal::owner",
+    "retained_control_rules::RetainedProposal::policy_revision",
+    "retained_control_rules::RetainedProposal::sandbox",
+    "retained_control_rules::RetainedProposal::sandbox_revision",
+    "retained_control_rules::close_parent_authority",
+    "retained_control_rules::missing_restart_stop",
+    "retained_control_rules::retained_grant_capacity",
+    "retained_control_rules::retained_grant_owner",
+    "retained_control_rules::retained_grant_proposal",
+    "retained_control_rules::retained_policy_open",
+    "retained_control_rules::retained_predecessor_allowed",
+    "retained_control_rules::retained_redemption_refusal",
+    "retained_control_rules::stop_home_identity",
+    "retained_control_rules::stop_runtime_binding",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

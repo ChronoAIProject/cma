@@ -1,6 +1,7 @@
 //! Sandbox operation support, retained runtime inspection, and auxiliary model requests.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_process_proof;
 pub mod agent_skills;
 pub mod agent_worker {
     pub mod acquisition_backoff;
@@ -44,6 +45,7 @@ pub mod reconciliation_startup_targets;
 pub mod reconciliation_telemetry;
 pub mod reconciliation_transient;
 pub mod reconciliation_updates;
+pub mod retained_control_rules;
 pub mod retained_recovery;
 pub mod retirement_rules;
 pub mod retry_rules;

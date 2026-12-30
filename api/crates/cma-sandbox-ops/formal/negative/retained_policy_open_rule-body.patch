@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -128,1 +128,1 @@
+-    !open || scope_enabled
++    !open || !scope_enabled
