@@ -20,6 +20,8 @@ mod admission_names;
 mod admission_replay;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
+#[path = "boundary/retirement_credential_marker.rs"]
+mod retirement_credential_marker;
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 #[path = "boundary/reconcile_head_lookup.rs"]
