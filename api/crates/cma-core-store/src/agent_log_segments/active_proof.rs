@@ -64,12 +64,15 @@ impl ActiveProof {
     // formal: open — Check the exact head, leaves, revision and checksum.
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.head.validate()?;
-        if self.id != self.head.agent_id
-            || self.format_version != 1
-            || self.leaves.subtype != mongodb::bson::spec::BinarySubtype::Generic
-            || i64::try_from(self.leaves.bytes.len()).ok() != self.head.active_count.checked_mul(32)
-            || self.agent_revision < 1
-            || self.proof_sha256 != checksum(&self.head, self.agent_revision, &self.leaves)?
+        if !rules::certificate_header_is_valid(
+            &self.id,
+            &self.head.agent_id,
+            self.format_version,
+            self.leaves.subtype == mongodb::bson::spec::BinarySubtype::Generic,
+            self.leaves.bytes.len(),
+            self.head.active_count,
+            self.agent_revision,
+        ) || self.proof_sha256 != checksum(&self.head, self.agent_revision, &self.leaves)?
         {
             return Err(corrupt());
         }
@@ -180,3 +183,4 @@ pub fn decode_optional(
 }
 
 pub mod prepare;
+pub mod rules;

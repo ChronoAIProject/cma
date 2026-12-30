@@ -6,6 +6,7 @@ pub mod adoption_pressure;
 pub mod audit_command;
 pub mod capture_budget;
 pub mod capture_legacy;
+pub mod capture_point_rules;
 pub mod capture_points;
 pub mod capture_tail;
 mod codec;

@@ -157,13 +157,10 @@ fn validate_sequences(
     captured: &CapturedLog,
     sequences: &[u64],
 ) -> Result<(), TransactionLogError> {
-    if sequences.is_empty()
-        || sequences.len() > 32
-        || sequences
-            .iter()
-            .any(|seq| *seq == 0 || *seq > captured.through())
-        || sequences.windows(2).any(|pair| pair[0] >= pair[1])
-    {
+    if !cma_core_store::agent_log_segments::capture_point_rules::permits_point_sequences(
+        sequences,
+        captured.through(),
+    ) {
         return Err(SandboxStoreError::InvalidPage.into());
     }
     Ok(())
