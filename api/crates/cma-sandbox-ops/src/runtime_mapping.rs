@@ -162,37 +162,23 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
     };
     // The immutable pool or retained claim provides the fallback. Only a
     // pool-backed runtime can use an updated image from its retained binding.
-    spec.runtime_image =
-        match crate::runtime_mapping_rules::image_source(custom_image, native_image) {
-            ImageSource::Custom(image) => Some(image.to_owned()),
-            ImageSource::NativePool(image) => Some(pool_image(image)),
-            ImageSource::RetainedClaim => home
-                .and_then(|home| home.retained_native_claim())
-                .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
-        };
+    spec.runtime_image = match mapping::image_source(custom_image, native_image) {
+        ImageSource::Custom(image) => Some(image.to_owned()),
+        ImageSource::NativePool(image) => Some(pool_image(image)),
+        ImageSource::RetainedClaim => home
+            .and_then(|home| home.retained_native_claim())
+            .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
+    };
     Ok(spec)
 }
 
-// formal: core — Project the exact Profile model-access variant, then materialize the existing provider-facing fields. | runtime_mapping_rules::own_credentials
+// formal: blocked — Legacy Profile and adapter SandboxSpec construction and BTreeMap collection use own_credentials for the exact projected ModelAccess variant | runtime_mapping::environment_uses_the_profile_credential_mode
 pub fn environment_spec(
     id: &layer2_core::SandboxId,
     profile: &SandboxProfileSnapshot,
     reaches: &[layer2_core::ServiceId],
     deployment_id: &str,
 ) -> SandboxSpec {
-    let own_credential =
-        crate::runtime_mapping_rules::own_credentials(match profile.content.model_access {
-            ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
-            ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
-        });
-    let mut environment = BTreeMap::new();
-    for variable in &profile.content.environment_variables {
-        environment.insert(variable.name.clone(), variable.value.clone());
-    }
-    let mut reached_services = Vec::with_capacity(reaches.len());
-    for service in reaches {
-        reached_services.push(service.to_string());
-    }
     SandboxSpec {
         sandbox_id: id.to_string(),
         capacity: SandboxCapacity {
@@ -200,9 +186,17 @@ pub fn environment_spec(
             memory_mib: profile.content.memory_mib,
         },
         runtime_image: profile.content.runtime_image.clone(),
-        environment,
-        reaches: reached_services,
-        own_credential,
+        environment: profile
+            .content
+            .environment_variables
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.value.clone()))
+            .collect::<BTreeMap<_, _>>(),
+        reaches: reaches.iter().map(ToString::to_string).collect(),
+        own_credential: mapping::own_credentials(match profile.content.model_access {
+            ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
+            ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
+        }),
         created_by: Some(deployment_id.into()),
         ..SandboxSpec::default()
     }
