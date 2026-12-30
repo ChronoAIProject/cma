@@ -397,12 +397,27 @@ pub(super) async fn exercise_failed_startup(
                 .purge_agent_slot(&fixture.harness.runtime, &request)
                 .await
                 .unwrap();
-            let proof = AgentOperationClaim::verify_purge_reply(
-                &context,
-                &request,
-                receipt,
-            )
-            .unwrap();
+            let mut wrong_fence = receipt.clone();
+            wrong_fence.authority_fence = request.authority_fence.checked_add(1).unwrap();
+            let mut wrong_key = receipt.clone();
+            wrong_key.receipt.rt_op_id.push_str("-different-effect");
+            let mut wrong_slot = receipt.clone();
+            wrong_slot.receipt.slot = AgentSlot::new("agt_different_slot");
+            for (field, mismatched) in [
+                ("fence", wrong_fence),
+                ("effect key", wrong_key),
+                ("slot", wrong_slot),
+            ] {
+                assert!(
+                    matches!(
+                        AgentOperationClaim::verify_purge_reply(&context, &request, mismatched),
+                        Err(cma_operation_runner::fenced_timeout::ExecError::MismatchedProof)
+                    ),
+                    "Purge accepted a mismatched {field}"
+                );
+            }
+            let proof = AgentOperationClaim::verify_purge_reply(&context, &request, receipt)
+                .unwrap();
 
             let proof = crate::store::startup_open::StartupRollbackProof::Purged(proof);
 
