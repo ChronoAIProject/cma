@@ -49,12 +49,16 @@ fn revive_receipt_filter_preserves_signed_source_coordinates() {
     let maximum = i64::MAX as u64;
     let edge = revive_receipt_filter("agent", "source", maximum, maximum + 1).unwrap();
     assert_eq!(
-        edge.get_document("agent_order").unwrap().get_i64("$gt"),
-        Ok(i64::MAX)
+        edge.get_document("agent_order")
+            .unwrap()
+            .get_i64("$gt")
+            .unwrap(),
+        i64::MAX
     );
     assert_eq!(
-        edge.get_i64("queued_cancellation.target.expected_command_revision"),
-        Ok(i64::MAX)
+        edge.get_i64("queued_cancellation.target.expected_command_revision")
+            .unwrap(),
+        i64::MAX
     );
     for (order, revision) in [(19, 0), (maximum + 1, 8), (19, maximum + 2)] {
         assert!(matches!(
