@@ -9,7 +9,8 @@ use crate::store::{
         ApplyError as LifecycleError,
     },
 };
-use layer2_core::sandbox::SandboxStatus;
+use cma_core_store::credit_standing::CreditPreflight;
+use layer2_core::sandbox::{store::SandboxStore, SandboxStatus};
 
 pub(in crate::store) struct MaintenancePlan(Plan);
 
@@ -33,10 +34,11 @@ impl MaintenancePlan {
         store: &'a MongoSandboxStore,
         transaction: MaintenanceTransaction<'a>,
         request: &'a MaintenanceRequest,
+        rotation_credit: Option<&'a CreditPreflight>,
     ) -> futures_util::future::BoxFuture<'a, Result<MaintenanceReceipt, ApplyError>> {
         match self.0 {
             Plan::Complete(r) => Box::pin(std::future::ready(Ok(*r))),
-            Plan::Numbered(a) => Box::pin((*a).stage(store, transaction, request)),
+            Plan::Numbered(a) => Box::pin((*a).stage(store, transaction, request, rotation_credit)),
         }
     }
 }
@@ -103,7 +105,12 @@ pub(in crate::store::sandbox_maintenance) async fn apply_with_clock(
     }
     .prepare(store, session)
     .await?
-    .apply(store, MaintenanceTransaction::Joined(session), request)
+    .apply(
+        store,
+        MaintenanceTransaction::Joined(session),
+        request,
+        None,
+    )
     .await
 }
 
@@ -115,6 +122,7 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
 ) -> Result<MaintenanceReceipt, ApplyError> {
     let capture_segments = matches!(request, MaintenanceRequest::Inactivity(_))
         && sandbox_uses_segments(store, request.sandbox_id()).await?;
+    let rotation_credit = rotation_credit_preflight(store, request).await;
     let mut scope = TransactionScope::start(session)
         .await
         .map_err(ApplyError::Driver)?;
@@ -148,8 +156,32 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
     scope
         .prepare_sandbox_maintenance(store, preparation)
         .await?
-        .apply(store, MaintenanceTransaction::Scoped(scope), request)
+        .apply(
+            store,
+            MaintenanceTransaction::Scoped(scope),
+            request,
+            rotation_credit.as_ref(),
+        )
         .await
+}
+
+// formal: blocked — reads the Sandbox and refreshes Usage before opening
+// the transaction. The numbered stage owns the same-session admission read.
+async fn rotation_credit_preflight(
+    store: &MongoSandboxStore,
+    request: &MaintenanceRequest,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    request.image_update_target()?;
+    let parent = store.get_sandbox(request.sandbox_id()).await.ok()??;
+    if !matches!(parent.status, SandboxStatus::Active | SandboxStatus::Paused) {
+        return None;
+    }
+    store
+        .fresh_runtime_credit(&parent.owner)
+        .await
+        .ok()
+        .flatten()
 }
 
 pub(super) struct NumberedAdmission {
@@ -165,6 +197,7 @@ impl NumberedAdmission {
         store: &MongoSandboxStore,
         transaction: MaintenanceTransaction<'_>,
         request: &MaintenanceRequest,
+        rotation_credit: Option<&CreditPreflight>,
     ) -> Result<MaintenanceReceipt, ApplyError> {
         let Self {
             ref current,
@@ -200,7 +233,16 @@ impl NumberedAdmission {
                 (session, sandbox)
             }
             request if let Some(target) = request.image_update_target() => {
-                stage_rotation(store, transaction, current, candidate, target, admission).await?
+                stage_rotation(
+                    store,
+                    transaction,
+                    current,
+                    candidate,
+                    target,
+                    admission,
+                    rotation_credit,
+                )
+                .await?
             }
             MaintenanceRequest::RetainedTransition { credit, .. } => {
                 let lease = candidate
@@ -285,12 +327,19 @@ async fn stage_rotation<'session>(
     candidate: Sandbox,
     target: &str,
     admission: Admission,
+    credit: Option<&CreditPreflight>,
 ) -> Result<(&'session mut ClientSession, Sandbox), ApplyError> {
+    let mut scope = transaction.into_scope()?;
+    scope
+        .check_fresh_runtime_credit(store, current, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
     let (session, sandbox) = match candidate.status {
         SandboxStatus::Rotating => {
             let (session, sandbox, _, _) = store
                 .stage_active_image_update_with_evidence(
-                    transaction.into_scope()?,
+                    scope,
                     current,
                     ActiveImageUpdate {
                         request_id: &admission.id,
@@ -308,7 +357,7 @@ async fn stage_rotation<'session>(
             (session, sandbox)
         }
         SandboxStatus::Reviving => {
-            let session = transaction.into_scope()?.release();
+            let session = scope.release();
             let first_leg_id = admission.operation_id(current, MajorOpKind::ReviveSandbox);
             let (sandbox, _, _) = store
                 .stage_paused_image_update(
