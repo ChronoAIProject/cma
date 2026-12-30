@@ -4,6 +4,10 @@ use crate::{
     retry_schedule::{Clock, Jitter, MonotonicClock, RandomJitter, RetryPolicy, RetrySchedule},
     AgentId,
 };
+use cma_operation_runner::ownership::{
+    cleanup_history_action, cleanup_replacement_clears, CleanupHistory, CleanupHistoryAction,
+    CleanupReplacement,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -28,18 +32,40 @@ impl BackgroundHandoffError {
 
 struct State {
     schedule: RetrySchedule<AgentId>,
-    bindings: BTreeMap<AgentId, Episode>,
+    bindings: BTreeMap<AgentId, CleanupHistory<[u8; 32]>>,
     active: BTreeMap<AgentId, OwnershipToken>,
 }
 
-struct Episode {
-    binding: [u8; 32],
-    epoch: u64,
-}
+impl State {
+    // formal: blocked — Inspect the retained map entry and update the retry schedule and history under the existing lock. | changed_confirmed_binding_can_reset_at_the_same_epoch
+    fn recover_replacement(
+        &mut self,
+        authority: &Authority,
+        binding: Option<([u8; 32], bool)>,
+        active: bool,
+    ) -> bool {
+        let id = &authority.token.agent_id;
+        let evidence = if let (false, Some((binding, true))) = (active, binding) {
+            self.bindings.get(id).map(|old| CleanupReplacement {
+                prior_epoch: old.epoch,
+                observed_epoch: authority.token.epoch,
+                binding_changed: old.binding != binding,
+                confirmed: true,
+            })
+        } else {
+            None
+        };
+        if !cleanup_replacement_clears(active, evidence) {
+            return false;
+        }
+        self.clear_history(id);
+        true
+    }
 
-impl Episode {
-    fn replaced_by(&self, authority: &Authority, binding: [u8; 32]) -> bool {
-        authority.token.epoch >= self.epoch && self.binding != binding
+    // formal: blocked — Remove the matching retry schedule entry before its retained binding. | changed_confirmed_binding_can_reset_at_the_same_epoch
+    fn clear_history(&mut self, id: &AgentId) {
+        self.schedule.recovered(id);
+        self.bindings.remove(id);
     }
 }
 
@@ -85,6 +111,7 @@ impl CleanupPacing {
         }
     }
 
+    // formal: blocked — The registry, pacing lock and retry schedule supply and record the admission. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub(super) fn begin<'a>(&'a self, authority: &'a Authority) -> Option<Attempt<'a>> {
         if !self.enabled {
             return Some(Attempt {
@@ -100,16 +127,7 @@ impl CleanupPacing {
         if state.active.contains_key(id) || state.active.len() >= self.capacity {
             return None;
         }
-        if binding.is_some_and(|(binding, confirmed)| {
-            confirmed
-                && state
-                    .bindings
-                    .get(id)
-                    .is_some_and(|old| old.replaced_by(authority, binding))
-        }) {
-            state.schedule.recovered(id);
-            state.bindings.remove(id);
-        }
+        state.recover_replacement(authority, binding, false);
         if !state.schedule.remaining(id).is_zero() {
             return None;
         }
@@ -148,23 +166,14 @@ impl CleanupPacing {
         }
     }
 
+    // formal: blocked — Read the receiver binding before locking the pacing state. | changed_confirmed_binding_can_reset_at_the_same_epoch
     fn verified_replacement(&self, authority: &Authority) -> bool {
         let Some((binding, true)) = authority.receiver_binding() else {
             return false;
         };
         let mut state = self.state.lock().unwrap();
-        let id = &authority.token.agent_id;
-        if !state.active.contains_key(id)
-            && state
-                .bindings
-                .get(id)
-                .is_some_and(|old| old.replaced_by(authority, binding))
-        {
-            state.schedule.recovered(id);
-            state.bindings.remove(id);
-            return true;
-        }
-        false
+        let active = state.active.contains_key(&authority.token.agent_id);
+        state.recover_replacement(authority, Some((binding, true)), active)
     }
 }
 
@@ -182,6 +191,7 @@ impl Attempt<'_> {
 }
 
 impl Drop for Attempt<'_> {
+    // formal: blocked — Remove the active slot, apply the history plan and retain the bounded schedule under the lock. | an_acknowledgement_never_clears_a_newer_cleanup_episode
     fn drop(&mut self) {
         let Some(pacing) = self.pacing else {
             return;
@@ -190,46 +200,40 @@ impl Drop for Attempt<'_> {
         let token = &self.authority.token;
         let id = &token.agent_id;
         state.active.remove(id);
-        if self.acknowledged {
-            if state
-                .bindings
-                .get(id)
-                .is_none_or(|episode| token.epoch >= episode.epoch)
-            {
-                state.schedule.recovered(id);
-                state.bindings.remove(id);
-            }
-            return;
-        }
-        if let Some(binding) = self.binding {
-            let (failures, delay) = state.schedule.failed(id.clone());
-            state
-                .bindings
-                .entry(id.clone())
-                .and_modify(|episode| episode.epoch = episode.epoch.max(token.epoch))
-                .or_insert(Episode {
-                    binding,
-                    epoch: token.epoch,
-                });
-            let keys: Vec<_> = state.bindings.keys().cloned().collect();
-            for key in keys {
-                if !state.schedule.contains(&key) {
-                    state.bindings.remove(&key);
+        let prior = if self.acknowledged || self.binding.is_some() {
+            state.bindings.get(id).copied()
+        } else {
+            None
+        };
+        let history =
+            match cleanup_history_action(self.acknowledged, self.binding, token.epoch, prior) {
+                CleanupHistoryAction::Preserve => return,
+                CleanupHistoryAction::Clear => {
+                    state.clear_history(id);
+                    return;
                 }
+                CleanupHistoryAction::RecordFailure(history) => history,
+            };
+        let (failures, delay) = state.schedule.failed(id.clone());
+        state.bindings.insert(id.clone(), history);
+        let keys: Vec<_> = state.bindings.keys().cloned().collect();
+        for key in keys {
+            if !state.schedule.contains(&key) {
+                state.bindings.remove(&key);
             }
-            // Keep the existing pacing signal joinable without recording payloads.
-            if failures >= 10 {
-                drop(state);
-                let fields = self.authority.receiver_correlation();
-                super::receiver_diagnostics::with_root(|| {
-                    tracing::warn!(target: super::receiver_diagnostics::TARGET, parent: None,
-                        agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
-                        instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
-                        epoch = token.epoch, stage = "cleanup_pacing", reason = "unconfirmed",
-                        failures, retry_after_ms = delay.as_millis() as u64,
-                        intervention_required = true, "Ownership receiver cleanup still requires confirmation");
-                });
-            }
+        }
+        // Keep the existing pacing signal joinable without recording payloads.
+        if failures >= 10 {
+            drop(state);
+            let fields = self.authority.receiver_correlation();
+            super::receiver_diagnostics::with_root(|| {
+                tracing::warn!(target: super::receiver_diagnostics::TARGET, parent: None,
+                    agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                    instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                    epoch = token.epoch, stage = "cleanup_pacing", reason = "unconfirmed",
+                    failures, retry_after_ms = delay.as_millis() as u64,
+                    intervention_required = true, "Ownership receiver cleanup still requires confirmation");
+            });
         }
     }
 }

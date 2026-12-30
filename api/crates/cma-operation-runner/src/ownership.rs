@@ -736,3 +736,76 @@ pub fn retry_expiry_mark<Mark: Copy>(
         _ => None,
     }
 }
+
+/// Evidence that a confirmed receiver binding can supersede cleanup history.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CleanupReplacement {
+    pub prior_epoch: u64,
+    pub observed_epoch: u64,
+    pub binding_changed: bool,
+    pub confirmed: bool,
+}
+
+// Rule — Only a confirmed different binding at the same or newer epoch can
+// clear inactive cleanup history. An in-flight attempt keeps its history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_replacement_result(active, observation, result)))]
+pub fn cleanup_replacement_clears(active: bool, observation: Option<CleanupReplacement>) -> bool {
+    !active
+        && match observation {
+            Some(evidence) => {
+                evidence.confirmed
+                    && evidence.binding_changed
+                    && evidence.observed_epoch >= evidence.prior_epoch
+            }
+            None => false,
+        }
+}
+
+/// Receiver cleanup history retained independently of an active attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CleanupHistory<Binding> {
+    pub binding: Binding,
+    pub epoch: u64,
+}
+
+/// History changes to apply after removing the completed attempt's active slot.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupHistoryAction<Binding> {
+    Preserve,
+    Clear,
+    RecordFailure(CleanupHistory<Binding>),
+}
+
+// Rule — An acknowledgement clears history only if its epoch covers the
+// retained entry. A failed attempt with a captured binding retains the prior
+// binding if present and records the highest observed epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_history_result(acknowledged, captured, epoch, prior, result)))]
+pub fn cleanup_history_action<Binding: Copy>(
+    acknowledged: bool,
+    captured: Option<Binding>,
+    epoch: u64,
+    prior: Option<CleanupHistory<Binding>>,
+) -> CleanupHistoryAction<Binding> {
+    if acknowledged {
+        if let Some(prior) = prior {
+            if prior.epoch > epoch {
+                return CleanupHistoryAction::Preserve;
+            }
+        }
+        return CleanupHistoryAction::Clear;
+    }
+    let Some(binding) = captured else {
+        return CleanupHistoryAction::Preserve;
+    };
+    let mut history = match prior {
+        Some(history) => history,
+        None => CleanupHistory { binding, epoch },
+    };
+    if history.epoch < epoch {
+        history.epoch = epoch;
+    }
+    CleanupHistoryAction::RecordFailure(history)
+}

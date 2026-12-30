@@ -381,4 +381,37 @@ pub fn check_retry_expiry_mark(generation: u64, evidence: Option<RetryExpiryEvid
     assert(received matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark);
 }
 
+pub fn check_cleanup_replacement(active: bool, observation: Option<CleanupReplacement>) {
+    let current = CleanupReplacement { prior_epoch: 5, observed_epoch: 5, binding_changed: true, confirmed: true };
+    let changed = cleanup_replacement_clears(false, Some(current));
+    assert(changed); // checks cleanup_replacement_result with check_cleanup_replacement in ownership::cleanup_replacement_needs_confirmed_inactive_custody
+    let deferred = cleanup_replacement_clears(true, Some(current));
+    assert(!deferred);
+    let older = cleanup_replacement_clears(false, Some(CleanupReplacement { observed_epoch: 4, ..current }));
+    assert(!older);
+
+    let clears = cleanup_replacement_clears(active, observation);
+    assert(clears <==> !active && (observation matches Some(evidence)
+        && evidence.confirmed && evidence.binding_changed && evidence.observed_epoch >= evidence.prior_epoch));
+}
+
+pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u64, prior: Option<CleanupHistory<u64>>) {
+    let old = CleanupHistory { epoch: 5, binding: 7u64 };
+    let failure = cleanup_history_action(false, Some(9u64), 6, Some(old));
+    assert(failure == CleanupHistoryAction::RecordFailure(CleanupHistory { epoch: 6, binding: 7 })); // checks cleanup_history_result with check_cleanup_history in ownership::cleanup_history_keeps_the_latest_epoch_and_original_binding
+    let late_ack = cleanup_history_action(true, Some(7u64), 4, Some(old));
+    assert(late_ack is Preserve);
+    let current_ack = cleanup_history_action(true, None, 5, Some(old));
+    assert(current_ack is Clear);
+
+    let action = cleanup_history_action(acknowledged, captured, epoch, prior);
+    assert(action is Clear <==> acknowledged && !(prior matches Some(old) && old.epoch > epoch));
+    assert(action is RecordFailure <==> !acknowledged && captured is Some);
+    assert(action matches CleanupHistoryAction::RecordFailure(history) ==> history.epoch >= epoch);
+    assert(action matches CleanupHistoryAction::RecordFailure(history) && prior matches Some(old) ==>
+        history.binding == old.binding && history.epoch >= old.epoch);
+    assert(action matches CleanupHistoryAction::RecordFailure(history) && prior is None ==>
+        Some(history.binding) == captured && history.epoch == epoch);
+}
+
 }

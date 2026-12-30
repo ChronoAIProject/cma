@@ -688,3 +688,70 @@ fn retry_expiry_requires_generation_and_deadline() {
         None
     );
 }
+
+#[test]
+fn cleanup_replacement_needs_confirmed_inactive_custody() {
+    use cma_operation_runner::ownership::{cleanup_replacement_clears, CleanupReplacement};
+    let evidence = CleanupReplacement {
+        prior_epoch: 5,
+        observed_epoch: 5,
+        confirmed: true,
+        binding_changed: true,
+    };
+    assert!(cleanup_replacement_clears(false, Some(evidence)));
+    assert!(!cleanup_replacement_clears(true, Some(evidence)));
+    assert!(!cleanup_replacement_clears(false, None));
+    for invalid in [
+        CleanupReplacement {
+            confirmed: false,
+            ..evidence
+        },
+        CleanupReplacement {
+            binding_changed: false,
+            ..evidence
+        },
+        CleanupReplacement {
+            observed_epoch: 4,
+            ..evidence
+        },
+    ] {
+        assert!(!cleanup_replacement_clears(false, Some(invalid)));
+    }
+}
+
+#[test]
+fn cleanup_history_keeps_the_latest_epoch_and_original_binding() {
+    use cma_operation_runner::ownership::{
+        cleanup_history_action, CleanupHistory,
+        CleanupHistoryAction::{Clear, Preserve, RecordFailure},
+    };
+    let prior = CleanupHistory {
+        epoch: 5,
+        binding: "prior",
+    };
+    assert_eq!(cleanup_history_action(true, None, 4, Some(prior)), Preserve);
+    assert_eq!(cleanup_history_action(true, None, 5, Some(prior)), Clear);
+    assert_eq!(cleanup_history_action(true, None::<&str>, 5, None), Clear);
+    assert_eq!(
+        cleanup_history_action(false, None, 6, Some(prior)),
+        Preserve
+    );
+    assert_eq!(
+        cleanup_history_action(false, Some("later"), 4, Some(prior)),
+        RecordFailure(prior)
+    );
+    assert_eq!(
+        cleanup_history_action(false, Some("later"), 6, Some(prior)),
+        RecordFailure(CleanupHistory {
+            epoch: 6,
+            binding: "prior"
+        })
+    );
+    assert_eq!(
+        cleanup_history_action(false, Some("later"), 6, None),
+        RecordFailure(CleanupHistory {
+            epoch: 6,
+            binding: "later"
+        })
+    );
+}

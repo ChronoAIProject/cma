@@ -269,4 +269,29 @@ pub open spec fn retry_expiry_mark_result<Mark>(
     &&& (result matches Some(selected) ==> evidence matches Some(mark) && selected == mark.mark)
 }
 
+pub open spec fn cleanup_replacement_result(
+    active: bool, observation: Option<CleanupReplacement>, clears: bool,
+) -> bool {
+    clears == (!active && (observation matches Some(evidence)
+        && evidence.binding_changed && evidence.confirmed
+        && evidence.prior_epoch <= evidence.observed_epoch))
+}
+
+pub open spec fn cleanup_history_result<Binding>(
+    acknowledged: bool, captured: Option<Binding>, epoch: u64, prior: Option<CleanupHistory<Binding>>,
+    result: CleanupHistoryAction<Binding>,
+) -> bool {
+    let superseded = prior matches Some(history) && history.epoch > epoch;
+    &&& (result is Clear <==> acknowledged && !superseded)
+    &&& (result is RecordFailure <==> !acknowledged && captured is Some)
+    &&& (result is Preserve <==> (acknowledged && superseded) || (!acknowledged && captured is None))
+    &&& (result matches CleanupHistoryAction::RecordFailure(history) ==> {
+        &&& history.epoch >= epoch
+        &&& (prior matches Some(retained) ==> history.binding == retained.binding
+            && history.epoch >= retained.epoch
+            && (history.epoch == epoch || history.epoch == retained.epoch))
+        &&& (prior is None ==> Some(history.binding) == captured && history.epoch == epoch)
+    })
+}
+
 }

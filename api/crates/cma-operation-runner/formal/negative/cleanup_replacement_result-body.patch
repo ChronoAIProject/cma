@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -761,3 +761,3 @@
+                     && evidence.binding_changed
+-                    && evidence.observed_epoch >= evidence.prior_epoch
++                    && evidence.observed_epoch > evidence.prior_epoch
+             }
