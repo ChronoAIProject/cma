@@ -1,16 +1,32 @@
 use cma_operation_runner::workspace::attempt::{
-    prepare_initialization, InitializationAttempt, InitializationPort,
+    prepare_initialization, run_initialization, InitializationAttempt, InitializationPort,
+    InitializationReply, InitializationSettlement,
+};
+use cma_operation_runner::workspace::runtime::RuntimeReply;
+use cma_runtime_wire::{
+    wire::v4::{
+        CommandPlan, InitializeWorkspaceFailureEvidence, InitializeWorkspacePayload,
+        InitializeWorkspaceReceipt, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
+        PublishedWorkspace, WorkspacePlan,
+    },
+    WorkspaceSource,
 };
 use cma_sandbox_domain::lease::OpExecPhase;
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 struct Port {
-    order: Mutex<Vec<&'static str>>,
+    order: Arc<Mutex<Vec<&'static str>>>,
     budgets: Mutex<VecDeque<Option<Duration>>>,
     prepared: bool,
     refused: bool,
     pin_error: bool,
     timeout: bool,
+    reply: Result<InitializeWorkspaceResponse, ReplyError>,
+    workspace: Option<u64>,
 }
 
 impl Port {
@@ -22,6 +38,8 @@ impl Port {
             refused: false,
             pin_error: false,
             timeout: false,
+            reply: Ok(receipt(9)),
+            workspace: Some(61),
         }
     }
 
@@ -153,6 +171,230 @@ async fn initialization_keeps_the_effect_order_and_exact_second_budget() {
             ["budget", "transfer", "resolve", "pin", "budget", "send"]
         );
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReplyError {
+    Discard(InitializeWorkspaceFailureEvidence),
+    Unavailable,
+    Stale,
+}
+
+fn initialization_request() -> InitializeWorkspaceRequest {
+    InitializeWorkspaceRequest::new(
+        9,
+        InitializeWorkspacePayload {
+            rt_op_id: "operation-9".into(),
+            workspace: WorkspacePlan {
+                workspace_id: "workspace-2".into(),
+                name: "checkout".into(),
+                source: WorkspaceSource::Init,
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+            setup: CommandPlan {
+                commands: vec![],
+                timeout_seconds: 60,
+                total_timeout_seconds: 60,
+                output_limit_bytes: 1024,
+            },
+        },
+    )
+}
+
+fn receipt(fence: u64) -> InitializeWorkspaceResponse {
+    InitializeWorkspaceResponse::new(
+        fence,
+        InitializeWorkspaceReceipt {
+            rt_op_id: "operation-9".into(),
+            workspace: PublishedWorkspace {
+                workspace_id: "workspace-2".into(),
+                name: "checkout".into(),
+                path: "/home/cma/checkout".into(),
+                resolved_commit: "a".repeat(40),
+                source_commit: None,
+            },
+            setup_commands: vec![],
+        },
+    )
+}
+
+fn discard(fence: u64) -> ReplyError {
+    ReplyError::Discard(InitializeWorkspaceFailureEvidence {
+        rt_op_id: "operation-9".into(),
+        workspace_id: "workspace-2".into(),
+        name: "checkout".into(),
+        authority_fence: fence,
+        reason: "fixture discard".into(),
+    })
+}
+
+impl InitializationSettlement for Port {
+    type Context = u64;
+    type ReplyError = ReplyError;
+    type Workspace = u64;
+
+    fn observe(&self, dispatched: u64) -> InitializationReply<u64, ReplyError> {
+        self.record("observe");
+        assert_eq!(dispatched, 53);
+        InitializationReply {
+            context: 57,
+            request: initialization_request(),
+            reply: self.reply.clone(),
+        }
+    }
+
+    fn workspace_fields(&self) -> (&str, &str, &str) {
+        ("workspace-2", "checkout", "/home/cma/checkout")
+    }
+
+    fn reply_error<'a>(&self, error: &'a ReplyError) -> RuntimeReply<'a> {
+        match error {
+            ReplyError::Discard(proof) => RuntimeReply::Discard(proof),
+            ReplyError::Unavailable => RuntimeReply::Unavailable,
+            ReplyError::Stale => RuntimeReply::Stale,
+        }
+    }
+
+    fn construct(&self, response: InitializeWorkspaceResponse) -> Option<u64> {
+        self.record("construct");
+        assert_eq!(response, receipt(9));
+        self.workspace
+    }
+
+    fn conflict(&self) -> Self::Error {
+        self.record("conflict");
+        "stale reply"
+    }
+
+    async fn wait_for_cleanup(self) -> Result<(), Self::Error> {
+        self.record("wait");
+        Ok(())
+    }
+
+    async fn fence_expired(self) -> Result<(), Self::Error> {
+        self.record("fence");
+        Ok(())
+    }
+
+    async fn target_refused(self, refusal: Self::Refusal) -> Result<(), Self::Error> {
+        self.record("refused");
+        Err(refusal)
+    }
+
+    async fn publish_discard(self, context: u64, error: ReplyError) -> Result<(), Self::Error> {
+        self.record("discard");
+        assert_eq!((context, error), (57, discard(9)));
+        Ok(())
+    }
+
+    async fn publish_ready(self, context: u64, workspace: u64) -> Result<(), Self::Error> {
+        self.record("ready");
+        assert_eq!((context, workspace), (57, 61));
+        Ok(())
+    }
+
+    async fn retry_unavailable(self, context: u64, error: ReplyError) -> Result<(), Self::Error> {
+        self.record("retry unavailable");
+        assert_eq!(context, 57);
+        assert!(error == ReplyError::Unavailable || error == discard(8));
+        Ok(())
+    }
+
+    async fn retry_invalid_receipt(self, context: u64) -> Result<(), Self::Error> {
+        self.record("retry invalid");
+        assert_eq!(context, 57);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn initialization_applies_one_settlement_after_dispatch() {
+    let first = Some(Duration::from_millis(2));
+    let second = Some(Duration::from_nanos(17));
+    for (reply, workspace, calls, result) in [
+        (
+            Ok(receipt(9)),
+            Some(61),
+            &["construct", "ready"][..],
+            Ok(()),
+        ),
+        (
+            Ok(receipt(9)),
+            None,
+            &["construct", "retry invalid"],
+            Ok(()),
+        ),
+        (Ok(receipt(8)), Some(61), &["retry invalid"], Ok(())),
+        (Err(discard(9)), None, &["discard"], Ok(())),
+        (Err(discard(8)), None, &["retry unavailable"], Ok(())),
+        (
+            Err(ReplyError::Unavailable),
+            None,
+            &["retry unavailable"],
+            Ok(()),
+        ),
+        (
+            Err(ReplyError::Stale),
+            None,
+            &["conflict"],
+            Err("stale reply"),
+        ),
+    ] {
+        let mut port = Port::new([first, second]);
+        port.reply = reply;
+        port.workspace = workspace;
+        let order = Arc::clone(&port.order);
+        assert_eq!(
+            run_initialization(port, OpExecPhase::Executing).await,
+            result
+        );
+        let mut expected = vec![
+            "budget", "transfer", "resolve", "pin", "budget", "send", "observe",
+        ];
+        expected.extend_from_slice(calls);
+        assert_eq!(*order.lock().unwrap(), expected);
+    }
+
+    let waiting = Port::new([]);
+    let order = Arc::clone(&waiting.order);
+    assert_eq!(
+        run_initialization(waiting, OpExecPhase::FencingRollback).await,
+        Ok(())
+    );
+    assert_eq!(*order.lock().unwrap(), ["wait"]);
+
+    let expired = Port::new([first, None]);
+    let order = Arc::clone(&expired.order);
+    assert_eq!(
+        run_initialization(expired, OpExecPhase::Executing).await,
+        Ok(())
+    );
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["budget", "transfer", "resolve", "pin", "budget", "fence"]
+    );
+
+    let mut refused = Port::new([first]);
+    refused.refused = true;
+    let order = Arc::clone(&refused.order);
+    assert_eq!(
+        run_initialization(refused, OpExecPhase::Executing).await,
+        Err("receiver custody unconfirmed")
+    );
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["budget", "transfer", "resolve", "refused"]
+    );
+
+    let mut prepared = Port::new([first]);
+    prepared.prepared = true;
+    let order = Arc::clone(&prepared.order);
+    assert_eq!(
+        run_initialization(prepared, OpExecPhase::Executing).await,
+        Ok(())
+    );
+    assert_eq!(*order.lock().unwrap(), ["budget", "transfer"]);
 }
 
 #[test]

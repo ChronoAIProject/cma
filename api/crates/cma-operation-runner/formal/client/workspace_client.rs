@@ -1,4 +1,3 @@
-use cma_operation_runner::workspace::Outcome as WorkspaceOutcome;
 use cma_operation_runner::workspace::*;
 use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
@@ -32,32 +31,6 @@ pub fn check_runtime_evidence_fence(
         RuntimeReply::Receipt(stale.reply_evidence()),
     );
     assert(result is InvalidReceipt); // checks runtime_initialization_result with check_runtime_evidence_fence in outcome_cases::initialization_runtime_evidence_uses_the_received_envelope
-}
-
-pub fn check_initialization_publication() {
-    let refused = initialization_publication::<u8, u8>(WorkspaceOutcome::Complete, Ok(None));
-    assert(refused is RetryInvalidReceipt); // checks publication_result with check_initialization_publication in outcome_cases::initialization_publication_requires_a_constructed_workspace
-
-    let ready = initialization_publication::<u8, u8>(WorkspaceOutcome::Complete, Ok(Some(9)));
-    assert(ready == Publication::Ready(9u8));
-    let invalid = initialization_publication::<u8, u8>(WorkspaceOutcome::InvalidReceipt, Ok(Some(9)));
-    assert(invalid is RetryInvalidReceipt);
-    let discard = initialization_publication::<u8, u8>(WorkspaceOutcome::Discarded, Err(7));
-    assert(discard == Publication::Discard(7u8));
-    let unavailable = initialization_publication::<u8, u8>(WorkspaceOutcome::Unavailable, Err(7));
-    assert(unavailable == Publication::RetryUnavailable(7u8));
-    let stale = initialization_publication::<u8, u8>(WorkspaceOutcome::Stale, Err(7));
-    assert(stale is Conflict);
-}
-
-pub fn check_initialization_construction_input() {
-    let invalid = construction_input::<u8, u8>(WorkspaceOutcome::InvalidReceipt, Ok(9));
-    assert(invalid == Ok(None)); // checks construction_input_result with check_initialization_construction_input in outcome_cases::initialization_construction_input_preserves_the_accepted_response
-
-    let valid = construction_input::<u8, u8>(WorkspaceOutcome::Complete, Ok(9));
-    assert(valid == Ok(Some(9u8)));
-    let error = construction_input::<u8, u8>(WorkspaceOutcome::Discarded, Err(7));
-    assert(error == Err(7u8));
 }
 
 pub fn check_attempt_authority(expected: Initialization<'_>, receipt: Receipt<'_>) {

@@ -1,9 +1,12 @@
-//! The pre-dispatch portion of an admitted Workspace initialization attempt.
+//! Drive an admitted Workspace initialization attempt through settlement.
 
+use super::runtime::{classify_runtime_initialization, RuntimeReply};
 use crate::fenced_timeout::rollback_phase;
 use cma_operation::attempt::{
     effect_budget, effect_opening, prepared_effect, EffectBudget, EffectOpening, PreparedEffect,
 };
+use cma_operation::outcome::{construction_input, initialization_publication, Publication};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceRequest, InitializeWorkspaceResponse};
 use cma_sandbox_domain::{
     lease::{budget_seconds, MajorOpKind, OpExecPhase},
     status::WorkspaceStatus,
@@ -109,6 +112,86 @@ pub async fn prepare_initialization<P: InitializationPort>(
     match port.send(target, budget).await? {
         Some(reply) => Ok(Dispatched(reply)),
         None => Ok(FenceExpired),
+    }
+}
+
+/// A reply and the context needed to apply its disposition to the same claim.
+pub struct InitializationReply<Context, Error> {
+    pub context: Context,
+    pub request: InitializeWorkspaceRequest,
+    pub reply: Result<InitializeWorkspaceResponse, Error>,
+}
+
+/// Apply each settlement effect to the claim used for the attempt.
+pub trait InitializationSettlement: InitializationPort {
+    type Context: Send;
+    type ReplyError: Send;
+    type Workspace: Send;
+
+    fn observe(&self, reply: Self::Reply) -> InitializationReply<Self::Context, Self::ReplyError>;
+    fn workspace_fields(&self) -> (&str, &str, &str);
+    fn reply_error<'a>(&self, error: &'a Self::ReplyError) -> RuntimeReply<'a>;
+    fn construct(&self, receipt: InitializeWorkspaceResponse) -> Option<Self::Workspace>;
+    fn conflict(&self) -> Self::Error;
+    fn wait_for_cleanup(self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn fence_expired(self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn target_refused(
+        self,
+        refusal: Self::Refusal,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn publish_discard(
+        self,
+        context: Self::Context,
+        error: Self::ReplyError,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn publish_ready(
+        self,
+        context: Self::Context,
+        workspace: Self::Workspace,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn retry_unavailable(
+        self,
+        context: Self::Context,
+        error: Self::ReplyError,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn retry_invalid_receipt(
+        self,
+        context: Self::Context,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+// formal: blocked — The async port executes prepare_initialization, classify_runtime_initialization, construction_input and initialization_publication in order and applies the selected effect. | workspace_attempt::initialization_applies_one_settlement_after_dispatch
+pub async fn run_initialization<P: InitializationSettlement>(
+    port: P,
+    phase: OpExecPhase,
+) -> Result<(), P::Error> {
+    let dispatched = match prepare_initialization(&port, phase).await? {
+        InitializationAttempt::WaitForCleanup => return port.wait_for_cleanup().await,
+        InitializationAttempt::FenceExpired => return port.fence_expired().await,
+        InitializationAttempt::Prepared => return Ok(()),
+        InitializationAttempt::TargetRefused(refusal) => return port.target_refused(refusal).await,
+        InitializationAttempt::Dispatched(reply) => reply,
+    };
+    let InitializationReply {
+        context,
+        request,
+        reply,
+    } = port.observe(dispatched);
+    let evidence = match &reply {
+        Ok(receipt) => RuntimeReply::Receipt(receipt.reply_evidence()),
+        Err(error) => port.reply_error(error),
+    };
+    let (id, name, path) = port.workspace_fields();
+    let outcome =
+        classify_runtime_initialization(request.request_identity(), id, name, path, evidence);
+    let constructed = construction_input(outcome, reply)
+        .map(|accepted| accepted.and_then(|receipt| port.construct(receipt)));
+    match initialization_publication(outcome, constructed) {
+        Publication::Conflict => Err(port.conflict()),
+        Publication::Discard(error) => port.publish_discard(context, error).await,
+        Publication::Ready(workspace) => port.publish_ready(context, workspace).await,
+        Publication::RetryUnavailable(error) => port.retry_unavailable(context, error).await,
+        Publication::RetryInvalidReceipt => port.retry_invalid_receipt(context).await,
     }
 }
 

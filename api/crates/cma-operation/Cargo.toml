@@ -66,6 +66,17 @@ items = [
     "outcome::Outcome::Stale",
     "outcome::Outcome::Unavailable",
     "outcome::classify",
+    "outcome::Publication",
+    "outcome::Publication::Conflict",
+    "outcome::Publication::Discard",
+    "outcome::Publication::Discard::0",
+    "outcome::Publication::Ready",
+    "outcome::Publication::Ready::0",
+    "outcome::Publication::RetryInvalidReceipt",
+    "outcome::Publication::RetryUnavailable",
+    "outcome::Publication::RetryUnavailable::0",
+    "outcome::construction_input",
+    "outcome::initialization_publication",
 ]
 
 [[package.metadata.cma.does]]

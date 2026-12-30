@@ -1,5 +1,5 @@
---- a/src/workspace_spec.rs
-+++ b/src/workspace_spec.rs
+--- a/src/outcome_spec.rs
++++ b/src/outcome_spec.rs
 @@ -100,3 +100,4 @@
      let ready = outcome is Complete && constructed matches Ok(Some(_));
 -    &&& (result is Conflict <==> stale)
