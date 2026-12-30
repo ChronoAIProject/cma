@@ -13,9 +13,9 @@ verus! {
 
     fn sequence(expected: Option<u64>, observed: u64) {
         let exact = sequence_matches(Some(8), 8);
-        assert(exact); // checks legacy_sequence_rule with legacy_command_reconciliation_client::sequence in legacy_command_reconciliation::a_gap_duplicate_or_extra_row_refuses_the_interval
+        assert(exact);
         let gap = sequence_matches(Some(8), 9);
-        assert(!gap);
+        assert(!gap); // checks legacy_sequence_rule with legacy_command_reconciliation_client::sequence in legacy_command_reconciliation::a_gap_duplicate_or_extra_row_refuses_the_interval
         let result = sequence_matches(expected, observed);
         assert(result <==> expected == Some(observed));
     }
