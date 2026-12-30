@@ -278,7 +278,7 @@ async fn retained_agent_scoped_reads_keep_query_order() {
         &mut scope,
         &workspaces,
         &agents,
-        &SandboxId::new("retained"),
+        &SandboxId("retained".into()),
         &SubjectId::new("owner"),
         |_| panic!("an empty workspace page needs no decoder"),
         |_| panic!("an empty workspace page needs no Agent read"),
