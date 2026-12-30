@@ -2,10 +2,12 @@
 
 pub mod event_records;
 mod event_retry;
+mod executing_home_recovery;
 mod operation_readback;
 mod records;
 mod topology;
 
+pub use executing_home_recovery::V2ExecutingHomeRecovery;
 pub use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,
     string_field_matches, unsigned,

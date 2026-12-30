@@ -67,19 +67,9 @@ impl CoreStore {
         persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<(OperationContext, i64, Option<Document>)>, SandboxStoreError> {
         let id = &expected.sandbox_id;
-        let phase = sandbox_phase_filter(
+        let phase = live_sandbox_phase_filter(
             persisted_sandbox_status(expected.lease.op_kind)?.as_str(),
-            &SandboxPhaseContext {
-                is_sandbox: matches!(&expected.resource, OperationResource::Sandbox),
-                sandbox_id: id,
-                lease: &expected.lease,
-                owner_epoch: expected.owner_epoch,
-                runtime_generation: expected.runtime_generation,
-                attempt: expected.attempt,
-                quiescence_target: &expected.quiescence_target,
-            },
-            expected.lease.phase,
-            true,
+            expected,
         )?;
         let mut held = vec![doc! {"$match": phase}];
         let needs_binding = match expected.lease.op_kind {
@@ -166,6 +156,27 @@ fn admitted_operation_from_row(
         quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
             .map_err(|_| invalid())?,
     })
+}
+
+// formal: open — Bind the live filter to the observed operation's exact Sandbox fields.
+pub(super) fn live_sandbox_phase_filter(
+    status: &str,
+    context: &OperationContext,
+) -> Result<Document, SandboxStoreError> {
+    sandbox_phase_filter(
+        status,
+        &SandboxPhaseContext {
+            is_sandbox: matches!(&context.resource, OperationResource::Sandbox),
+            sandbox_id: &context.sandbox_id,
+            lease: &context.lease,
+            owner_epoch: context.owner_epoch,
+            runtime_generation: context.runtime_generation,
+            attempt: context.attempt,
+            quiescence_target: &context.quiescence_target,
+        },
+        context.lease.phase,
+        true,
+    )
 }
 
 fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {
