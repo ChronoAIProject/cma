@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules.rs
++++ b/src/usage_export/custody_rules.rs
+@@ -20,3 +20,3 @@
+         if !matches!(destination[index], b'0'..=b'9' | b'a'..=b'f') {
+-            return false;
++            return true;
+         }

@@ -28,6 +28,10 @@ pub use usage_export::delivery_rules::{
     claim_generation, claim_predecessor, claim_status, delivery_update, retained_delivery_valid,
     DeliveryDecision, DeliveryStatus, DeliveryUpdate,
 };
+pub use usage_export::custody_rules::{
+    capture_continuation, initial_stream_complete, producer_custody, producer_destination,
+    stream_continues, PreviousCapture, StreamWatermark,
+};
 pub use usage_export::measured_publication_rules::{
     assignment_matches, binding_bridge_action, binding_revokes_evidence, bridge_bounds, extend_support, manifest_size_allowed,
     measured_revision, metric_retains_evidence, observation_range, publication_hold,

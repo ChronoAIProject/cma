@@ -1,8 +1,6 @@
 use super::super::sandbox_events::TransactionEventError;
-use super::{
-    records::{encode, hash, number, Captured},
-    *,
-};
+use super::*;
+use cma_usage::usage_export::custody_records::capture_document;
 use layer2_core::sandbox_usage::{SandboxUsage, UsageEvent};
 use mongodb::ClientSession;
 
@@ -37,30 +35,11 @@ impl CaptureStore {
             return Err(Domain(corrupt()));
         }
         let (mut stream, fresh) = self.stream(session, state, event).await?;
-        let capture = Captured {
-            stream_id: stream.id.clone(),
-            source: event.clone(),
-            previous_revision: (!fresh).then_some(stream.last_revision),
-            source_gap: !fresh
-                && (stream.last_revision.checked_add(1) != Some(event.revision)
-                    || stream.last_ended_at != event.started_at
-                    || matches!(
-                        event.kind,
-                        layer2_core::sandbox_usage::UsageEventKind::Baseline
-                    )),
-            tracking_started_at: state.tracking_started_at,
-            complete_lifecycle: state.complete_lifecycle,
-            resource: stream.resource.clone(),
-        };
-        let bytes = serde_json::to_vec(&capture).map_err(|_| Domain(corrupt()))?;
+        let capture = capture_document(&stream, fresh, state, event)
+            .map_err(evidence_error)
+            .map_err(Domain)?;
         self.collection(CAPTURES)
-            .insert_one(doc! {
-                "_id":event.transaction_id(), "document_schema_version":1_i64,
-                "stream_id":&stream.id, "sandbox_id":event.sandbox_id.as_str(),
-                "owner":event.owner.as_str(), "revision":number(event.revision).map_err(Domain)?,
-                "source_digest":hash(&bytes), "record":encode(&capture).map_err(Domain)?,
-                "next_second":number(event.started_at).map_err(Domain)?, "complete":false,
-            })
+            .insert_one(capture)
             .session(&mut *session)
             .await
             .map_err(Driver)?;

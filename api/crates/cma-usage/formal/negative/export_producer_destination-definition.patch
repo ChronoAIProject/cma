@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules_spec.rs
++++ b/src/usage_export/custody_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn destination_rule(destination: &[u8], accepted: bool) -> bool {
+-    accepted <==> destination@.len() == 64 && forall |i: int| 0 <= i < 64 ==>
++    accepted ==> destination@.len() == 64 && forall |i: int| 0 <= i < 64 ==>
+         destination_hex_byte(#[trigger] destination@[i])

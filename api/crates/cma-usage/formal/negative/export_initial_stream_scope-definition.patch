@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules_spec.rs
++++ b/src/usage_export/custody_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn initial_stream_scope_rule(lifecycle_complete: bool, revision: u64, complete: bool) -> bool {
+-    !complete <==> !lifecycle_complete || revision != 1
++    !complete ==> !lifecycle_complete || revision != 1
+ }

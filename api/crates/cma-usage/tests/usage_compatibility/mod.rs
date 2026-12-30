@@ -9,7 +9,7 @@ use cma_usage::{
 };
 use serde_json::json;
 
-fn event() -> UsageEvent {
+pub(super) fn event() -> UsageEvent {
     serde_json::from_value(json!({
         "sandbox_id": "sbx_metered",
         "owner": "owner-metered",

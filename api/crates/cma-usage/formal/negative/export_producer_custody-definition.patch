@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules_spec.rs
++++ b/src/usage_export/custody_rules_spec.rs
+@@ -12,3 +12,3 @@
+     match result {
+-        Ok(hold) => version == 1 && same_destination && hold == forbidden,
++        Ok(hold) => version == 1 && same_destination && (!forbidden ==> !hold),
+         Err(reason) => reason == EvidenceError::Corrupt && (version != 1 || !same_destination),

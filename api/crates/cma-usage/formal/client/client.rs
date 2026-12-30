@@ -8,6 +8,7 @@ mod completeness_publication;
 mod allocated_delivery;
 mod report_authority;
 mod report_snapshot;
+mod allocated_custody;
 
 use cma_usage::*;
 use vstd::prelude::*;

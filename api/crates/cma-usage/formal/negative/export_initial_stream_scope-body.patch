@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules.rs
++++ b/src/usage_export/custody_rules.rs
+@@ -56,3 +56,3 @@
+ pub fn initial_stream_complete(lifecycle_complete: bool, revision: u64) -> bool {
+-    lifecycle_complete && revision == 1
++    lifecycle_complete || revision == 1
+ }

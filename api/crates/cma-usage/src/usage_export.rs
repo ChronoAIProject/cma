@@ -14,6 +14,10 @@ pub(crate) mod contract;
 pub mod delivery_state;
 #[allow(dead_code)]
 pub(crate) mod delivery_rules;
+#[cfg(feature = "reporting")]
+pub mod custody_records;
+#[allow(dead_code)]
+pub(crate) mod custody_rules;
 #[allow(dead_code)]
 pub(crate) mod identifier;
 #[cfg(feature = "reporting")]

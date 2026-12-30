@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules_spec.rs
++++ b/src/usage_export/custody_rules_spec.rs
+@@ -36,3 +36,3 @@
+         Some(old) => result.0 == Some(old.revision)
+-            && (!result.1 <==> revision as int == old.revision as int + 1
++            && (!result.1 ==> revision as int == old.revision as int + 1
+                 && started_at == old.ended_at && !baseline),

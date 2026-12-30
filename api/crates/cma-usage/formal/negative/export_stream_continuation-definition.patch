@@ -1,0 +1,7 @@
+--- a/src/usage_export/custody_rules_spec.rs
++++ b/src/usage_export/custody_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    !accepted <==> !owner || !issuer || tracking_start != retained.tracking_start
++    !accepted ==> !owner || !issuer || tracking_start != retained.tracking_start
+         || revision <= retained.revision || started_at < retained.ended_at
