@@ -1,4 +1,5 @@
-//! Counters for BSON consumed by one find traversal.
+//! Raw BSON measurement and counters for one find traversal.
+use mongodb::{ClientSession, Cursor, SessionCursor};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -51,4 +52,23 @@ impl ReadConsumption {
             bytes: self.bytes,
         }
     }
+}
+
+/// Advance the cursor and report the encoded size of the current document.
+// formal: blocked — Preserve the driver refusal and measure only the raw row returned by a successful advance. | read_consumption::cursor_measurement_preserves_batches_exhaustion_and_session_errors
+pub async fn advance_and_measure<T>(
+    cursor: &mut Cursor<T>,
+) -> mongodb::error::Result<Option<usize>> {
+    let advanced = cursor.advance().await?;
+    Ok(advanced.then(|| cursor.current().as_bytes().len()))
+}
+
+/// Advance in the caller's session and report the encoded size of the current document.
+// formal: blocked — Forward the exact session, preserve the driver refusal, and measure only a successful raw row. | read_consumption::cursor_measurement_preserves_batches_exhaustion_and_session_errors
+pub async fn advance_session_and_measure<T>(
+    cursor: &mut SessionCursor<T>,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<Option<usize>> {
+    let advanced = cursor.advance(session).await?;
+    Ok(advanced.then(|| cursor.current().as_bytes().len()))
 }

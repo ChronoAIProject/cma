@@ -1,5 +1,7 @@
 //! Consumed BSON accounting at selected store read boundaries, not wire traffic.
-use cma_kit_mongo::read_consumption::ReadConsumption;
+use cma_kit_mongo::read_consumption::{
+    advance_and_measure, advance_session_and_measure, ReadConsumption,
+};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, LazyLock,
@@ -66,10 +68,10 @@ impl Read {
         &mut self,
         cursor: &mut mongodb::Cursor<T>,
     ) -> mongodb::error::Result<Option<T>> {
-        if !cursor.advance().await? {
+        let Some(encoded_bytes) = advance_and_measure(cursor).await? else {
             return Ok(None);
-        }
-        self.document(cursor.current().as_bytes().len());
+        };
+        self.document(encoded_bytes);
         tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
             .in_scope(|| cursor.deserialize_current())
             .map(Some)
@@ -79,10 +81,10 @@ impl Read {
         cursor: &mut mongodb::SessionCursor<T>,
         session: &mut mongodb::ClientSession,
     ) -> mongodb::error::Result<Option<T>> {
-        if !cursor.advance(session).await? {
+        let Some(encoded_bytes) = advance_session_and_measure(cursor, session).await? else {
             return Ok(None);
-        }
-        self.document(cursor.current().as_bytes().len());
+        };
+        self.document(encoded_bytes);
         tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
             .in_scope(|| cursor.deserialize_current())
             .map(Some)

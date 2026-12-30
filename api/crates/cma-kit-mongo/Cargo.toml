@@ -230,9 +230,11 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Accumulate consumed raw BSON rows and bytes by traversal and report completion."
+text = "Measure and accumulate consumed raw BSON rows and bytes by traversal and report completion."
 items = [
     "read_consumption",
+    "read_consumption::advance_and_measure",
+    "read_consumption::advance_session_and_measure",
     "read_consumption::ReadConsumption",
     "read_consumption::ReadConsumption::documents",
     "read_consumption::ReadConsumption::bytes",
