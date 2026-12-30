@@ -31,6 +31,19 @@ async fn stored_artifact_views_bind_each_audit_field_and_the_download_bytes() {
         .await
         .unwrap();
     let binding = ArtifactBinding::from_snapshot(&snapshot).unwrap();
+    let remove: [fn(&mut ResourceLineage); 3] = [
+        |lineage| lineage.agent = None,
+        |lineage| lineage.workspace = None,
+        |lineage| lineage.worktree = None,
+    ];
+    for remove in remove {
+        let mut incomplete = snapshot.clone();
+        remove(&mut incomplete.lineage);
+        assert_eq!(
+            ArtifactBinding::from_snapshot(&incomplete),
+            Err(ResourceAccessStoreError::Corrupt)
+        );
+    }
     let stored = store
         .agent_artifact(&binding, &metadata.id)
         .await
