@@ -67,6 +67,7 @@ pub mod turn_timeout;
 pub mod typed_failure;
 pub mod work_retry;
 pub mod workspace;
+pub mod workspace_commit;
 pub mod workspace_effect;
 pub mod workspace_prepare_observations;
 pub mod workspace_prepare_recovery;

@@ -1,0 +1,7 @@
+--- a/src/workspace_commit.rs
++++ b/src/workspace_commit.rs
+@@ -4,3 +4,3 @@
+     let bytes = value.as_bytes();
+-    matches!(bytes.len(), 40 | 64)
++    matches!(bytes.len(), 41 | 64)
+         && bytes.iter().all(

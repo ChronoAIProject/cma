@@ -2784,6 +2784,8 @@ text = "Own the stored Workspace aggregate and its repository port."
 items = [
     "workspace",
     "workspace::SANDBOX_HOME",
+    "workspace_commit",
+    "workspace_commit::valid_workspace_commit",
     "workspace::Workspace",
     "workspace::Workspace::id",
     "workspace::Workspace::sandbox_id",

@@ -32,6 +32,7 @@ include!("ownership_client.rs");
 include!("placement_client.rs");
 include!("queued_message_client.rs");
 include!("work_retry_client.rs");
+include!("workspace_commit_client.rs");
 
 verus! {
 

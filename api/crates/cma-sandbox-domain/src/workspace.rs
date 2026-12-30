@@ -229,8 +229,7 @@ impl Workspace {
 
     // formal: open — Prove accepted hexadecimal length and exact lowercase projection.
     pub fn record_resolved_commit(&mut self, commit: String) -> Result<(), SandboxModelError> {
-        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
+        if !crate::workspace_commit::valid_workspace_commit(&commit) {
             return Err(SandboxModelError::invalid_value(
                 "workspace.resolved_commit",
             ));
