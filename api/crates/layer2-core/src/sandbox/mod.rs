@@ -345,6 +345,7 @@ pub use credential::{
     InitialServiceConnection, RepositoryCredentialRequirement, SandboxCredentialAuthority,
     SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt, SandboxServiceGrant,
     SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+    SubscriptionDecision,
 };
 pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,

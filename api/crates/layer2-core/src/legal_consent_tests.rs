@@ -101,14 +101,16 @@ async fn unconfigured_deployments_publish_nothing() {
 }
 
 #[tokio::test]
-async fn only_the_verified_owner_session_reads_or_records_consent() {
+async fn missing_or_foreign_authority_cannot_read_or_record_consent() {
     let store = Arc::new(MemoryLegalConsentStore::default());
     let service = service(Some("1"), store.clone());
     let (caller, _) = owner("owner");
     let (_, other) = owner("someone-else");
     for authority in [None, Some(&other)] {
         assert_eq!(
-            service.status(&caller, authority).await,
+            service
+                .status(&caller, authority.map(std::ops::Deref::deref))
+                .await,
             Err(LegalConsentError::RequiresOwnerSession)
         );
         assert_eq!(

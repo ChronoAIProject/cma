@@ -30,7 +30,7 @@ use super::SubjectAuthState;
 use crate::auth::persistence::{AuthStore, BrowserLogin, SecretDigest};
 use crate::auth::test_resources;
 
-struct NoRuntimeResources;
+pub(super) struct NoRuntimeResources;
 
 #[async_trait::async_trait]
 impl SandboxResourceReader for NoRuntimeResources {
@@ -59,24 +59,37 @@ impl ResponsesHarness {
     pub(super) fn with_read_only_input_receipts(
         enabled: bool,
     ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
-        Self::configured(enabled, false, None)
+        Self::configured(enabled, false, None, false)
     }
 
     pub(super) fn with_standing(
         standing: Arc<dyn AccountStanding>,
     ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
-        Self::configured(false, true, Some(standing))
+        Self::configured(false, true, Some(standing), false)
+    }
+
+    pub(super) fn account_reads(
+        standing: Arc<dyn AccountStanding>,
+    ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
+        Self::configured(true, true, Some(standing), true)
     }
 
     fn configured(
         enabled: bool,
         runtime: bool,
         standing: Option<Arc<dyn AccountStanding>>,
+        account: bool,
     ) -> Pin<Box<dyn Future<Output = (Self, SubjectAuthState)>>> {
         Box::pin(async move {
             let mut auth_fixture = DeferredFixture::new().await;
             if let Some(standing) = standing {
                 Arc::get_mut(&mut auth_fixture.auth).unwrap().standing = standing;
+            }
+            if account {
+                let auth = Arc::get_mut(&mut auth_fixture.auth).unwrap();
+                auth.creation_outcomes_enabled = true;
+                auth.account_deletion_enabled = true;
+                auth.privacy_export_enabled = true;
             }
             let state = auth_fixture.seed().await;
             let session = "browser-session-fixture";
@@ -90,10 +103,22 @@ impl ResponsesHarness {
                 .await
                 .unwrap();
             let sandbox_store = Arc::new(InMemorySandboxStore::default());
-            sandbox_store
-                .create_sandbox(test_resources::sandbox("sandbox", "owner"))
-                .await
-                .unwrap();
+            let mut sandbox = test_resources::sandbox("sandbox", "owner");
+            if account {
+                sandbox.credential.key_generation = 1;
+                sandbox.credential.delivered = true;
+                sandbox.credential.current =
+                    Some(layer2_core::sandbox::SandboxCredentialAuthority {
+                        generation: 1,
+                        provider_key_id: "sandbox".into(),
+                        provider_state_version: 1,
+                        issued_at: sandbox.created_at.clone(),
+                        expires_at: "2030-09-05T00:00:00Z".into(),
+                        grant_fingerprint: "f".repeat(64),
+                    });
+                assert!(sandbox.credential.validate());
+            }
+            sandbox_store.create_sandbox(sandbox).await.unwrap();
             sandbox_store
                 .create_workspace(test_resources::workspace("workspace", "sandbox", "owner"))
                 .await
@@ -143,7 +168,8 @@ impl ResponsesHarness {
                     commands,
                     reads,
                 )
-                .with_read_only_input_receipts(enabled),
+                .with_read_only_input_receipts(enabled)
+                .with_control_receipt_lookup(account),
             );
             let app = raw_v2.clone().layer(middleware::from_fn_with_state(
                 auth_fixture.auth.clone(),
@@ -161,6 +187,61 @@ impl ResponsesHarness {
                 state,
             )
         })
+    }
+
+    pub(super) async fn execute_next(&self) {
+        use super::test_fixture::caller;
+        use layer2_core::sandbox::{
+            agent_io::*, AgentOperationService, AgentRuntimeConnection, AgentRuntimeError,
+            AgentRuntimeRegistry, AgentRuntimeTarget,
+        };
+        use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
+
+        struct Runtime;
+        #[async_trait::async_trait]
+        impl AgentRuntimeRegistry for Runtime {
+            async fn resolve(
+                &self,
+                _: &AgentRuntimeTarget,
+            ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
+                Ok(AgentRuntimeConnection {
+                    capabilities: RuntimeCapabilities::new([
+                        RuntimeCapability::Conversation,
+                        RuntimeCapability::Interrupt,
+                    ]),
+                    input: layer2_core::sandbox::AgentRuntimeInputSender::spawn(4, |_| async {
+                        Ok(())
+                    }),
+                })
+            }
+            async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+                Ok(())
+            }
+        }
+
+        let now = SystemTime::now();
+        let claimed = self
+            .sandbox_store
+            .claim_next_command(CommandClaimRequest {
+                agent_id: AgentId("agt_fixture".into()),
+                holder: "test-worker".into(),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        AgentOperationService::new(self.sandbox_store.clone(), Arc::new(Runtime))
+            .execute_claimed_command(&caller(), &claimed)
+            .await
+            .unwrap();
+        self.sandbox_store
+            .release_command_claim(
+                &claimed.work.lease.as_ref().unwrap().claim,
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
     }
 
     pub(super) fn send(

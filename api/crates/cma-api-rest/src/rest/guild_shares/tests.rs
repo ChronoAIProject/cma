@@ -312,8 +312,18 @@ fn operations() -> Vec<(&'static str, String, Option<Value>)> {
 }
 
 #[tokio::test]
-async fn only_a_verified_personal_sign_in_reaches_guild_shares() {
+async fn missing_mismatched_and_binding_authority_cannot_manage_guild_shares() {
     let unreadable = || router(Arc::new(Unreadable { panics: true }), true, false);
+    // A signed proxy key supplies only an ID. A contradictory direct
+    // introspection supplies only a material digest. Neither proves both.
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+    for (id, sha256) in [(Some("proxy".into()), None), (None, Some("a".repeat(64)))] {
+        let app = unreadable();
+        let (status, _, _) = ApprovalOrigin::AgentKey { id, sha256 }
+            .scope(call(&app, Some(OWNER), "GET", PATH, None))
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
     let no_session = unreadable();
     let another_persons_session = unreadable().layer(Extension(
         OwnerSessionAuthority::verified_personal(SubjectId::new(STRANGER)),
@@ -644,4 +654,92 @@ pub(crate) async fn contract_scenario(name: &str) -> Option<Scenario> {
         },
         symbols: Default::default(),
     })
+}
+
+#[tokio::test]
+async fn management_logs_one_decision_and_only_the_digest_of_the_verified_id() {
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+    use sha2::{Digest, Sha256};
+    use std::sync::Mutex;
+    #[derive(Default)]
+    struct Output(Mutex<Vec<u8>>);
+    impl std::io::Write for &Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let output = Arc::new(Output::default());
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(output.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let key_id = "synthetic-parent-id";
+    let hash = "a".repeat(64);
+    for (kind, origin) in [
+        ("owner", ApprovalOrigin::Person),
+        ("signed_person", ApprovalOrigin::Person),
+        (
+            "agent_key",
+            ApprovalOrigin::AgentKey {
+                id: Some(key_id.into()),
+                sha256: Some(hash.clone()),
+            },
+        ),
+    ] {
+        let store = seeded(vec![share(SHARE, &["agt_a"], GuildShareState::Active, 1)]).await;
+        let app = router(store, true, false);
+        let app = match kind {
+            "owner" => signed_in(app),
+            "signed_person" => vouched_for(app),
+            _ => app,
+        };
+        origin
+            .scope(async {
+                let path = format!("{PATH}/{SHARE}");
+                assert_eq!(
+                    call(&app, Some(OWNER), "GET", &path, None).await.0,
+                    StatusCode::OK
+                );
+                for status in [StatusCode::OK, StatusCode::CONFLICT] {
+                    assert_eq!(
+                        call(
+                            &app,
+                            Some(OWNER),
+                            "POST",
+                            &format!("{path}/cancel"),
+                            Some(json!({"expected_version":1}))
+                        )
+                        .await
+                        .0,
+                        status
+                    );
+                }
+            })
+            .await;
+        let bytes = std::mem::take(&mut *output.0.lock().unwrap());
+        let log = String::from_utf8(bytes).unwrap();
+        assert!(!log.contains(key_id) && !log.contains(&hash) && !log.contains(SHARE));
+        let events: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|event| event["fields"]["event"] == "owner_management_decision")
+            .collect();
+        assert_eq!(events.len(), 1);
+        let fields = &events[0]["fields"];
+        assert_eq!(fields["approver"], kind);
+        if kind == "agent_key" {
+            assert_eq!(
+                fields["key_id_sha256"],
+                format!("{:x}", Sha256::digest(key_id.as_bytes()))
+            );
+        } else {
+            assert!(fields.get("key_id_sha256").is_none());
+        }
+    }
 }

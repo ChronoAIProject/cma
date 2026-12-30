@@ -324,3 +324,77 @@ fn stale_credentials_request(path: &str) -> Request<Body> {
         .body(Body::empty())
         .expect("request builds")
 }
+
+#[tokio::test]
+async fn subscription_log_distinguishes_the_caller_and_omits_credential_material() {
+    use layer1_public::rest::SubscriptionDecision;
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+
+    #[derive(Default)]
+    struct Output(std::sync::Mutex<Vec<u8>>);
+    impl std::io::Write for &Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let output = Arc::new(Output::default());
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(output.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let id = "synthetic-subscription-id";
+    let digest = "b".repeat(64);
+    for (caller, signed, kind) in [
+        (ApprovalOrigin::Person, false, "owner"),
+        (ApprovalOrigin::Person, true, "signed_person"),
+        (
+            ApprovalOrigin::AgentKey {
+                id: Some(id.into()),
+                sha256: Some(digest.clone()),
+            },
+            false,
+            "agent_key",
+        ),
+    ] {
+        for (status, mark) in [
+            (StatusCode::OK, false),
+            (StatusCode::FORBIDDEN, true),
+            (StatusCode::CREATED, true),
+        ] {
+            let mut response = status.into_response();
+            if mark {
+                response
+                    .extensions_mut()
+                    .insert(SubscriptionDecision::Launch);
+            }
+            caller
+                .clone()
+                .scope(ambient_routes::audit_subscription(
+                    signed,
+                    std::future::ready(response),
+                ))
+                .await;
+        }
+        let text = String::from_utf8(std::mem::take(&mut *output.0.lock().unwrap())).unwrap();
+        assert!(!text.contains(id) && !text.contains(&digest));
+        assert_eq!(text.lines().count(), 1);
+        let log: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let fields = &log["fields"];
+        assert_eq!(fields["event"], "subscription_sign_in_decision");
+        assert_eq!(fields["approver"], kind);
+        assert_eq!(fields["action"], "Launch");
+        if kind == "agent_key" {
+            assert_eq!(
+                fields["key_id_sha256"],
+                crate::auth::identity::key_digest(id)
+            );
+        } else {
+            assert!(fields.get("key_id_sha256").is_none());
+        }
+    }
+}
