@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -181,1 +181,1 @@
+-        && (stored.generation, stored.deadline) == (expected.generation, expected.deadline)
++        && stored.generation == expected.generation && stored.deadline >= expected.deadline

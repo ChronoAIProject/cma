@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -166,1 +166,1 @@
+-        && actual.identity.uid@ == expected.identity.uid@ && actual.version@ == expected.version@))
++        && actual.identity.uid@ == expected.identity.uid@))

@@ -137,6 +137,20 @@ items = [
     "sandbox_transactions::image_update_permit::image_target_read_matches",
     "sandbox_transactions::image_update_permit::next_rollback_generation",
     "sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms",
+    "sandbox_transactions::image_update_permit::ClosedLaunch",
+    "sandbox_transactions::image_update_permit::ClosedLaunch::identity",
+    "sandbox_transactions::image_update_permit::ClosedLaunch::version",
+    "sandbox_transactions::image_update_permit::closed_launch_matches",
+    "sandbox_transactions::image_update_permit::TargetFinality",
+    "sandbox_transactions::image_update_permit::TargetFinality::target",
+    "sandbox_transactions::image_update_permit::TargetFinality::suspended_generation",
+    "sandbox_transactions::image_update_permit::TargetFinality::launch",
+    "sandbox_transactions::image_update_permit::same_target_finality",
+    "sandbox_transactions::image_update_permit::RollbackLeg",
+    "sandbox_transactions::image_update_permit::RollbackLeg::finality",
+    "sandbox_transactions::image_update_permit::RollbackLeg::generation",
+    "sandbox_transactions::image_update_permit::RollbackLeg::deadline",
+    "sandbox_transactions::image_update_permit::same_rollback_leg",
 ]
 
 [[package.metadata.cma.does]]

@@ -4,7 +4,8 @@ use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoS
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    image_target_read_matches, target_finality_matches, ImageTargetCustody, ImageTargetIdentity,
+    image_target_read_matches, same_rollback_leg, target_finality_matches, ImageTargetCustody,
+    ImageTargetIdentity, RollbackLeg, TargetFinality,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
@@ -98,12 +99,34 @@ impl ImageUpdateTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ImageUpdateRollback {
     pub(crate) target_finality: ImageUpdateTargetFinality,
     pub(crate) generation: u64,
     pub(crate) deadline_at_ms: i64,
+}
+
+impl PartialEq for ImageUpdateRollback {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches_reservation(Some(other))
+    }
+}
+
+impl Eq for ImageUpdateRollback {}
+
+impl ImageUpdateRollback {
+    pub(crate) fn matches_reservation(&self, current: Option<&Self>) -> bool {
+        same_rollback_leg(current.map(Self::observation), self.observation())
+    }
+
+    fn observation(&self) -> RollbackLeg<'_> {
+        RollbackLeg {
+            finality: self.target_finality.observation(),
+            generation: self.generation,
+            deadline: self.deadline_at_ms,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -118,6 +141,19 @@ pub(crate) struct ImageUpdateTargetFinality {
 }
 
 impl ImageUpdateTargetFinality {
+    fn observation(&self) -> TargetFinality<'_> {
+        TargetFinality {
+            target: ImageTargetIdentity {
+                operation: &self.operation_id,
+                origin_fence: self.origin_fence,
+                runtime: &self.runtime_id,
+                target_generation: self.target_generation,
+            },
+            suspended_generation: self.suspended_generation,
+            launch: self.closed_launch.as_ref().map(permits::closed_launch_observation),
+        }
+    }
+
     fn matches(&self, target: &ImageUpdateTarget, original_provider_generation: u64) -> bool {
         target_finality_matches(
             ImageTargetIdentity {
@@ -126,12 +162,7 @@ impl ImageUpdateTargetFinality {
                 runtime: &target.original.runtime_id,
                 target_generation: target.generation,
             },
-            ImageTargetIdentity {
-                operation: &self.operation_id,
-                origin_fence: self.origin_fence,
-                runtime: &self.runtime_id,
-                target_generation: self.target_generation,
-            },
+            self.observation().target,
             self.suspended_generation,
             original_provider_generation,
             self.closed_launch.is_some(),

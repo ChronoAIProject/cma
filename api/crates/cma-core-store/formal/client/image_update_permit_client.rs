@@ -1,7 +1,8 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
     anchor_rollback_deadline_ms, next_rollback_generation, predecessor_matches, replay_stored_permit,
-    rollback_reservation_valid, transition_predecessor,
-    image_target_read_matches, target_finality_matches, ImageTargetCustody, ImageTargetIdentity,
+    closed_launch_matches, rollback_reservation_valid, transition_predecessor, ClosedLaunch,
+    image_target_read_matches, same_rollback_leg, same_target_finality, target_finality_matches,
+    ImageTargetCustody, ImageTargetIdentity, RollbackLeg, TargetFinality,
     ImageUpdateEffect,
     PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
 };
@@ -201,6 +202,46 @@ fn anchor_window_uses_the_exact_reserve() {
     let negative_now = anchor_rollback_deadline_ms(-1, 30_000);
     let overflow = anchor_rollback_deadline_ms(i64::MAX, i64::MAX);
     assert(early == Some(1_070_000) && late == Some(1_105_000) && tiny == Some(1) && zero_lease is None && negative_now is None && overflow is None); // checks image_update_anchor_deadline_result with image_update_permit_client::anchor_window_uses_the_exact_reserve in image_update_permit::anchor_window_reserves_cleanup_and_refuses_overflow
+}
+
+
+fn closed_launch_binds_the_original_resource_version(
+    stored: Option<ClosedLaunch>, requested: Option<ClosedLaunch>,
+) {
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let identity = TransitionIdentity { operation: "key", action: RuntimeTransitionAction::Resume, runtime: "vm", generation: 8, uid: "uid" };
+    let initial = ClosedLaunch { identity, version: "1" };
+    let refreshed = ClosedLaunch { identity, version: "2" };
+    let accepted = closed_launch_matches(stored, requested);
+    let absent = closed_launch_matches(None, None);
+    let replay = closed_launch_matches(Some(initial), Some(initial));
+    let wrong_version = closed_launch_matches(Some(initial), Some(refreshed));
+    let missing = closed_launch_matches(None, Some(initial));
+    assert(absent && replay && !wrong_version && !missing); // checks image_update_closed_launch_result with image_update_permit_client::closed_launch_binds_the_original_resource_version in image_update_permit::closed_launch_matches_all_six_fields_and_exact_absence
+    assert(accepted ==> ((stored is None && requested is None) || (stored is Some && requested is Some)));
+}
+
+
+fn finality_replay_refuses_the_wrong_suspended_generation(actual: TargetFinality, expected: TargetFinality) {
+    let target = ImageTargetIdentity { operation: "op", origin_fence: 4, runtime: "vm", target_generation: 8 };
+    let original = TargetFinality { target, suspended_generation: 7, launch: None };
+    let stale = TargetFinality { target, suspended_generation: 6, launch: None };
+    let exact = same_target_finality(original, original);
+    let wrong_generation = same_target_finality(stale, original);
+    let checked = same_target_finality(actual, expected);
+    assert(exact && !wrong_generation && (checked ==> actual.suspended_generation == expected.suspended_generation)); // checks image_update_finality_equality_result with image_update_permit_client::finality_replay_refuses_the_wrong_suspended_generation in image_update_permit::rollback_replay_and_park_keep_the_complete_original_reservation
+}
+
+fn park_requires_the_original_rollback_deadline(observed: Option<RollbackLeg>, expected: RollbackLeg) {
+    let target = ImageTargetIdentity { operation: "op", origin_fence: 4, runtime: "vm", target_generation: 8 };
+    let finality = TargetFinality { target, suspended_generation: 7, launch: None };
+    let original = RollbackLeg { finality, generation: 9, deadline: 50 };
+    let refreshed = RollbackLeg { finality, generation: 9, deadline: 51 };
+    let exact = same_rollback_leg(Some(original), original);
+    let wrong_deadline = same_rollback_leg(Some(refreshed), original);
+    let absent = same_rollback_leg(None, original);
+    let checked = same_rollback_leg(observed, expected);
+    assert(exact && !wrong_deadline && !absent && (checked ==> (observed matches Some(row) && row.deadline == expected.deadline && row.generation == expected.generation))); // checks image_update_leg_equality_result with image_update_permit_client::park_requires_the_original_rollback_deadline in image_update_permit::rollback_replay_and_park_keep_the_complete_original_reservation
 }
 
 }

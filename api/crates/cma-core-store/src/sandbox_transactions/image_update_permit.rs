@@ -387,3 +387,73 @@ pub fn anchor_rollback_deadline_ms(now: i64, lease_deadline: i64) -> Option<i64>
     };
     Some(if leg < budget_cap { leg } else { budget_cap })
 }
+
+/// Borrowed representation of the complete persisted launch permit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ClosedLaunch<'a> {
+    pub identity: TransitionIdentity<'a>,
+    pub version: &'a str,
+}
+
+/// Require the exact closed launch on both sides, or absence on both sides.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_closed_launch_result(stored, closed, result)))]
+pub fn closed_launch_matches(
+    stored: Option<ClosedLaunch<'_>>,
+    closed: Option<ClosedLaunch<'_>>,
+) -> bool {
+    match (stored, closed) {
+        (None, None) => true,
+        (Some(stored), Some(closed)) => {
+            let stored_action_is_resume =
+                matches!(stored.identity.action, RuntimeTransitionAction::Resume);
+            let closed_action_is_resume =
+                matches!(closed.identity.action, RuntimeTransitionAction::Resume);
+            stored.identity.operation == closed.identity.operation
+                && stored_action_is_resume == closed_action_is_resume
+                && stored.identity.runtime == closed.identity.runtime
+                && stored.identity.generation == closed.identity.generation
+                && stored.identity.uid == closed.identity.uid
+                && stored.version == closed.version
+        }
+        _ => false,
+    }
+}
+
+/// Borrow the entire target finality from a retained image rollback row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TargetFinality<'a> {
+    pub target: ImageTargetIdentity<'a>,
+    pub suspended_generation: u64,
+    pub launch: Option<ClosedLaunch<'a>>,
+}
+
+/// An idempotent reservation must present the original finality evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_finality_equality_result(stored, expected, result)))]
+pub fn same_target_finality(stored: TargetFinality<'_>, expected: TargetFinality<'_>) -> bool {
+    stored.target.operation == expected.target.operation
+        && stored.target.origin_fence == expected.target.origin_fence
+        && stored.target.runtime == expected.target.runtime
+        && stored.target.target_generation == expected.target.target_generation
+        && stored.suspended_generation == expected.suspended_generation
+        && closed_launch_matches(stored.launch, expected.launch)
+}
+
+/// All retained data for the anchored rollback reservation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RollbackLeg<'a> {
+    pub finality: TargetFinality<'a>,
+    pub generation: u64,
+    pub deadline: i64,
+}
+
+/// After provider observation, only the exact retained reservation authorizes parking.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_leg_equality_result(current, expected, result)))]
+pub fn same_rollback_leg(current: Option<RollbackLeg<'_>>, expected: RollbackLeg<'_>) -> bool {
+    matches!(current, Some(stored)
+        if stored.generation == expected.generation
+            && stored.deadline == expected.deadline
+            && same_target_finality(stored.finality, expected.finality))
+}

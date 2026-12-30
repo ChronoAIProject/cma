@@ -12,7 +12,9 @@ use cma_am_mongo_primitives::guarded::{
     TransitionOutcome,
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms;
-use cma_core_store::sandbox_transactions::image_update_permit::next_rollback_generation;
+use cma_core_store::sandbox_transactions::image_update_permit::{
+    next_rollback_generation, same_target_finality,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
@@ -175,7 +177,10 @@ impl MongoSandboxStore {
                 .ok_or_else(conflict)?,
         };
         if let Some(stored) = permits::read_rollback(&row, &target, &sandbox)? {
-            return if stored.target_finality == proposed.target_finality {
+            return if same_target_finality(
+                stored.target_finality.observation(),
+                proposed.target_finality.observation(),
+            ) {
                 Ok(Confirmed::Replayed(stored))
             } else {
                 Err(conflict())

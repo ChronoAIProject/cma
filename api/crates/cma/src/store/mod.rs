@@ -256,7 +256,7 @@ mod sandbox_sessions;
 mod sandbox_transactions;
 pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+    ImageUpdateReopenChanges, ImageUpdateRollback, ImageUpdateTargetFinality,
 };
 pub(crate) use sandbox_transactions::cold_allocation_custody::{
     V2ClaimGuardRollback, V2ExecutingHomeRecovery,

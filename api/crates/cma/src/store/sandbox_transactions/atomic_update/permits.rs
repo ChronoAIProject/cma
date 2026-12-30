@@ -11,8 +11,8 @@ use cma_am_mongo_primitives::guarded::{
 };
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    predecessor_matches, replay_stored_permit, rollback_reservation_valid, transition_predecessor,
-    PermitGeneration, PredecessorIdentity, TransitionIdentity,
+    closed_launch_matches, predecessor_matches, replay_stored_permit, rollback_reservation_valid,
+    transition_predecessor, ClosedLaunch, PermitGeneration, PredecessorIdentity, TransitionIdentity,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeTransitionPermit};
@@ -302,13 +302,7 @@ pub(super) fn validate_permit(
             generation,
             uid,
         },
-        TransitionIdentity {
-            operation: &transition.operation_id,
-            action: transition.action,
-            runtime: &transition.runtime.0,
-            generation: transition.generation,
-            uid: &transition.controller_uid,
-        },
+        transition_identity(transition),
         &transition.resource_version,
         permit.predecessor.as_ref(),
     )
@@ -384,6 +378,23 @@ pub(super) fn read_rollback(
         .transpose()
 }
 
+fn transition_identity(permit: &RuntimeTransitionPermit) -> TransitionIdentity<'_> {
+    TransitionIdentity {
+        operation: &permit.operation_id,
+        action: permit.action,
+        runtime: &permit.runtime.0,
+        generation: permit.generation,
+        uid: &permit.controller_uid,
+    }
+}
+
+pub(super) fn closed_launch_observation(permit: &RuntimeTransitionPermit) -> ClosedLaunch<'_> {
+    ClosedLaunch {
+        identity: transition_identity(permit),
+        version: &permit.resource_version,
+    }
+}
+
 pub(super) fn closed_target_launch_matches(
     row: &Document,
     closed_launch: &Option<RuntimeTransitionPermit>,
@@ -396,7 +407,10 @@ pub(super) fn closed_target_launch_matches(
                 .map_err(|error| corrupt(error.to_string()))
         })
         .transpose()?;
-    Ok(recorded == *closed_launch)
+    Ok(closed_launch_matches(
+        recorded.as_ref().map(closed_launch_observation),
+        closed_launch.as_ref().map(closed_launch_observation),
+    ))
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {

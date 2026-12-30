@@ -153,4 +153,33 @@ pub open spec fn image_update_anchor_deadline_result(now: i64, lease_deadline: i
     }
 }
 
+
+pub open spec fn image_update_closed_launch_result(
+    stored: Option<ClosedLaunch>, closed: Option<ClosedLaunch>, result: bool,
+) -> bool {
+    let pair = (stored, closed);
+    result == ((stored is None && closed is None) || (pair matches (Some(actual), Some(expected))
+        && actual.identity.operation@ == expected.identity.operation@
+        && actual.identity.action == expected.identity.action
+        && actual.identity.runtime@ == expected.identity.runtime@
+        && actual.identity.generation == expected.identity.generation
+        && actual.identity.uid@ == expected.identity.uid@ && actual.version@ == expected.version@))
+}
+
+
+pub open spec fn image_update_finality_equality_result(stored: TargetFinality, expected: TargetFinality, result: bool) -> bool {
+    result == (stored.target.operation@ == expected.target.operation@
+        && stored.target.origin_fence == expected.target.origin_fence
+        && stored.target.runtime@ == expected.target.runtime@
+        && stored.target.target_generation == expected.target.target_generation
+        && stored.suspended_generation == expected.suspended_generation
+        && image_update_closed_launch_result(stored.launch, expected.launch, true))
+}
+
+pub open spec fn image_update_leg_equality_result(current: Option<RollbackLeg>, expected: RollbackLeg, result: bool) -> bool {
+    result == (current matches Some(stored)
+        && (stored.generation, stored.deadline) == (expected.generation, expected.deadline)
+        && image_update_finality_equality_result(stored.finality, expected.finality, true))
+}
+
 }

@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -439,1 +439,1 @@
+-        && stored.suspended_generation == expected.suspended_generation
++        && stored.suspended_generation <= expected.suspended_generation

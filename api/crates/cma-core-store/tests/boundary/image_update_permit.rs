@@ -394,3 +394,112 @@ fn anchor_window_reserves_cleanup_and_refuses_overflow() {
         Some(i64::MAX - 15_000)
     );
 }
+
+#[test]
+fn closed_launch_matches_all_six_fields_and_exact_absence() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        closed_launch_matches, ClosedLaunch, TransitionIdentity,
+    };
+    use RuntimeTransitionAction::{Resume, Suspend};
+
+    let identity = TransitionIdentity {
+        operation: "key",
+        action: Resume,
+        runtime: "vm",
+        generation: 8,
+        uid: "uid",
+    };
+    let launch = ClosedLaunch {
+        identity,
+        version: "1",
+    };
+    assert!(closed_launch_matches(None, None));
+    assert!(!closed_launch_matches(None, Some(launch)));
+    assert!(!closed_launch_matches(Some(launch), None));
+    assert!(closed_launch_matches(Some(launch), Some(launch)));
+    assert!(!closed_launch_matches(
+        Some(launch),
+        Some(ClosedLaunch {
+            version: "2",
+            ..launch
+        })
+    ));
+    for different in [
+        TransitionIdentity {
+            operation: "other",
+            ..identity
+        },
+        TransitionIdentity {
+            action: Suspend,
+            ..identity
+        },
+        TransitionIdentity {
+            runtime: "other-vm",
+            ..identity
+        },
+        TransitionIdentity {
+            generation: 9,
+            ..identity
+        },
+        TransitionIdentity {
+            uid: "other-uid",
+            ..identity
+        },
+    ] {
+        assert!(!closed_launch_matches(
+            Some(launch),
+            Some(ClosedLaunch {
+                identity: different,
+                ..launch
+            })
+        ));
+    }
+}
+
+#[test]
+fn rollback_replay_and_park_keep_the_complete_original_reservation() {
+    use cma_core_store::sandbox_transactions::image_update_permit::{
+        same_rollback_leg, same_target_finality, ImageTargetIdentity, RollbackLeg, TargetFinality,
+    };
+
+    let original = TargetFinality {
+        target: ImageTargetIdentity {
+            operation: "op",
+            origin_fence: 4,
+            runtime: "vm",
+            target_generation: 8,
+        },
+        suspended_generation: 7,
+        launch: None,
+    };
+    assert!(same_target_finality(original, original));
+    let different_stop = TargetFinality {
+        suspended_generation: 8,
+        ..original
+    };
+    assert!(!same_target_finality(original, different_stop));
+
+    let leg = RollbackLeg {
+        finality: original,
+        generation: 9,
+        deadline: 50,
+    };
+    assert!(same_rollback_leg(Some(leg), leg));
+    assert!(!same_rollback_leg(None, leg));
+    for different in [
+        RollbackLeg {
+            generation: 10,
+            ..leg
+        },
+        RollbackLeg {
+            deadline: 51,
+            ..leg
+        },
+        RollbackLeg {
+            finality: different_stop,
+            ..leg
+        },
+    ] {
+        assert!(!same_rollback_leg(Some(different), leg));
+    }
+}
