@@ -41,3 +41,73 @@ fn retained_provider_readback_keeps_original_counter_shape() {
         doc! {"$and": [{"phase": "executing"}, {"receipt": true}, {}]},
     );
 }
+
+#[test]
+fn retained_forward_permit_binds_provider_authority() {
+    use cma_core_store::retained_provider_readback::{
+        permit_action, read_forward_provider_permit, ExpectedProviderPermit,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use mongodb::bson;
+
+    let expected = ExpectedProviderPermit {
+        operation_id: "original-op",
+        action: permit_action(RuntimeTransitionAction::Resume),
+        runtime_id: "retained-runtime",
+        generation: Some(9),
+        controller_uid: "original-controller",
+    };
+    let original = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("retained-runtime".into()),
+        generation: 9,
+        controller_uid: "original-controller".into(),
+        resource_version: "v07".into(),
+        operation_id: "original-op".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let wire = bson::serialize_to_document(&original).unwrap();
+    let row = doc! {"op_runtime_transition_permit": &wire};
+    assert_eq!(
+        read_forward_provider_permit(&row, &expected).unwrap(),
+        original
+    );
+    assert_eq!(
+        read_forward_provider_permit(&doc! {}, &expected),
+        Err(SandboxStoreError::Conflict),
+    );
+    assert!(matches!(
+        read_forward_provider_permit(
+            &doc! {"op_runtime_transition_permit": {"generation": "malformed"}},
+            &expected,
+        ),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+    for change in [
+        |permit: &mut RuntimeTransitionPermit| permit.operation_id = "other-op".into(),
+        |permit| permit.action = RuntimeTransitionAction::Suspend,
+        |permit| permit.runtime = RuntimeHandle("other-runtime".into()),
+        |permit| permit.generation = 10,
+        |permit| permit.controller_uid = "other-controller".into(),
+        |permit| permit.resource_version.clear(),
+    ] {
+        let mut wrong = original.clone();
+        change(&mut wrong);
+        let row =
+            doc! {"op_runtime_transition_permit": bson::serialize_to_document(&wrong).unwrap()};
+        assert_eq!(
+            read_forward_provider_permit(&row, &expected),
+            Err(SandboxStoreError::Conflict),
+        );
+    }
+    assert_eq!(
+        read_forward_provider_permit(
+            &row,
+            &ExpectedProviderPermit {
+                generation: None,
+                ..expected
+            }
+        ),
+        Err(SandboxStoreError::Conflict),
+    );
+}

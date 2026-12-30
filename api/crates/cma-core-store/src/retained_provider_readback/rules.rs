@@ -32,3 +32,47 @@ pub fn retained_provider_counters_match(
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PermitAction {
+    Suspend,
+    Resume,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderPermit<'a> {
+    pub operation_id: &'a str,
+    pub action: PermitAction,
+    pub runtime_id: &'a str,
+    pub generation: u64,
+    pub controller_uid: &'a str,
+    pub resource_version: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpectedProviderPermit<'a> {
+    pub operation_id: &'a str,
+    pub action: PermitAction,
+    pub runtime_id: &'a str,
+    pub generation: Option<u64>,
+    pub controller_uid: &'a str,
+}
+
+/// Reuse the original permit only for the exact effect and provider identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures provider_permit_binding(permit, expected, accepted)))]
+pub fn provider_permit_matches(
+    permit: &ProviderPermit<'_>,
+    expected: &ExpectedProviderPermit<'_>,
+) -> bool {
+    let action_matches = matches!(
+        (&permit.action, &expected.action),
+        (PermitAction::Suspend, PermitAction::Suspend)
+            | (PermitAction::Resume, PermitAction::Resume)
+    );
+    permit.operation_id == expected.operation_id
+        && action_matches
+        && permit.runtime_id == expected.runtime_id
+        && Some(permit.generation) == expected.generation
+        && permit.controller_uid == expected.controller_uid
+        && !permit.resource_version.is_empty()
+}
