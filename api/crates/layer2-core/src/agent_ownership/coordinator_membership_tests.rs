@@ -542,3 +542,26 @@ async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
     tokio::time::advance(Duration::from_millis(1)).await;
     assert!(!coordinator.defer_unowned_prompt(&id, &parent));
 }
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_renews_when_local_headroom_equals_the_requested_minimum() {
+    let local = member("local", 4000);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let minimum = Duration::from_secs(2);
+    let original = *coordinator.member_deadline.lock().unwrap();
+    tokio::time::advance(original.duration_since(Instant::now()) - minimum).await;
+    assert_eq!(original.duration_since(Instant::now()), minimum);
+    store.enqueue().send(sample(vec![local])).unwrap();
+
+    let refreshed = coordinator.refresh_placement_for_grant(minimum).await.unwrap();
+    assert!(refreshed.valid_until > original);
+    assert_eq!(store.started.available_permits(), 1);
+}
