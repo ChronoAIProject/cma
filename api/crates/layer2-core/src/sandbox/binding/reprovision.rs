@@ -9,19 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Readers ship before any writer. Once present, provider submissions must name
-/// this exact generation before resolving a transport conversation alias.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BindingGenerationGuard {
-    pub generation: u64,
-    pub operation_id: String,
-}
-impl BindingGenerationGuard {
-    pub(super) fn valid(&self, generation: u64) -> bool {
-        self.generation == generation && valid_operation_id(&self.operation_id)
-    }
-}
+pub use super::retained_authority::BindingGenerationGuard;
 
 /// A manager-authenticated ordinary event, pinned in the channel execution
 /// journal before the preparation call. Arbitrary event JSON is not authority.
@@ -307,9 +295,6 @@ pub(super) fn valid_hash(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-fn valid_operation_id(value: &str) -> bool {
-    value.strip_prefix("bprep_").is_some_and(valid_hash)
 }
 fn conflict() -> CoreError {
     CoreError::InvalidState("binding preparation authority changed or is not terminal".into())

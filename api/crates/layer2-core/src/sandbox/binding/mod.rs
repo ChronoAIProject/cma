@@ -32,6 +32,7 @@ pub use reset::{
     reset_binding_eligibility, reset_eligibility, ConversationHead, ConversationResetFormat,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
 };
+mod retained_authority;
 mod retry;
 mod rotation;
 mod service;
