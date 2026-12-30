@@ -120,4 +120,5 @@ impl Drop for Report<'_> {
 }
 
 #[cfg(test)]
+#[path = "../../cma/src/store/agent_conversation_store/interrupt_timing/tests.rs"]
 mod tests;
