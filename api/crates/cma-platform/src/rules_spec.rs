@@ -1274,4 +1274,18 @@ pub open spec fn pinned_agent_roster_step_rule(
     }
 }
 
+pub open spec fn draft_pin_admission_gate_rule<E>(
+    admission: Result<bool, E>, result: Result<(), Option<E>>,
+) -> bool {
+    ((result == Ok(())) == (admission == Ok(true)))
+        && ((result == Err(None)) == (admission == Ok(false)))
+        && (admission is Err ==> result == Err(Some(admission->Err_0)))
+}
+
+pub open spec fn draft_transaction_conflict_rule(
+    unknown_commit: bool, code: Option<i32>, conflicted: bool,
+) -> bool {
+    conflicted == (unknown_commit || code == Some(112))
+}
+
 }

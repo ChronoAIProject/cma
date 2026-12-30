@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1279,4 +1279,3 @@
+ ) -> bool {
+-    ((result == Ok(())) == (admission == Ok(true)))
+-        && ((result == Err(None)) == (admission == Ok(false)))
++    (admission == Ok(true) ==> result == Ok(()))
+         && (admission is Err ==> result == Err(Some(admission->Err_0)))

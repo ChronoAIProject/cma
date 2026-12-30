@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2392,3 +2392,3 @@
+ pub fn draft_transaction_conflict(unknown_commit: bool, code: Option<i32>) -> bool {
+-    unknown_commit || code == Some(DRAFT_WRITE_CONFLICT)
+-}
++    code == Some(DRAFT_WRITE_CONFLICT)
++}

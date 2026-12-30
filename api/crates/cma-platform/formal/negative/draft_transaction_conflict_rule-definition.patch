@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1287,5 +1287,5 @@
+ ) -> bool {
+-    conflicted == (unknown_commit || code == Some(112))
+-}
+-
+-}
++    (unknown_commit || code == Some(112)) ==> conflicted
++}
++
++}

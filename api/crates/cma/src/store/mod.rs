@@ -253,7 +253,87 @@ mod operator_sandboxes;
 pub(crate) mod outbox_debts;
 mod platform_write_coordination;
 use profile_storage_adapter::documents as profile_documents;
-mod profile_draft_admission;
+mod profile_draft_admission {
+    use cma_kit_mongo::transactions::CommitResolution;
+    use cma_platform::profiles::draft_admission::{self, DraftAdmissionPort};
+    use mongodb::{bson::Document, Client, ClientSession, Database};
+
+    use super::sandbox_mongo::{commit_transaction, start_transaction};
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+
+    mod pins;
+    pub(super) use pins::{Pin, Pins};
+    mod profiles;
+    pub(super) use cma_platform::profiles::draft_admission::{
+        is_transaction_conflict, profile_error, Error, Mutation,
+    };
+    pub(super) use profiles::{create, save};
+
+    struct CmaDraftAdmission<'a> {
+        session: &'a mut ClientSession,
+        db: &'a Database,
+        pins: &'a mut Pins,
+        mutation: &'a Mutation,
+    }
+
+    #[async_trait::async_trait]
+    impl DraftAdmissionPort for CmaDraftAdmission<'_> {
+        async fn start(&mut self) -> mongodb::error::Result<()> {
+            start_transaction(self.session).await
+        }
+
+        async fn read_pins(&mut self) -> mongodb::error::Result<bool> {
+            self.pins.admit(self.db, self.session).await
+        }
+
+        async fn apply(&mut self) -> mongodb::error::Result<Option<Document>> {
+            self.mutation.apply(self.db, self.session).await
+        }
+
+        async fn abort(&mut self) {
+            let _ = self.session.abort_guarded().await;
+        }
+
+        async fn commit(&mut self) -> CommitResolution<mongodb::error::Error> {
+            commit_transaction(self.session).await
+        }
+
+        async fn retire_failed_commit(&mut self) {
+            // A read-only successor advances txnNumber without undoing any commit.
+            if start_transaction(self.session).await.is_ok() {
+                self.mutation
+                    .establish_read_only_successor(self.session)
+                    .await;
+                let _ = self.session.abort_guarded().await;
+            }
+        }
+    }
+
+    pub(super) async fn transact(
+        client: &Client,
+        db: &Database,
+        pins: &mut Pins,
+        mutation: &Mutation,
+    ) -> Result<Option<Document>, Error> {
+        let mut session = client.start_session().await.map_err(Error::Driver)?;
+        transact_in(&mut session, db, pins, mutation).await
+    }
+
+    pub(super) async fn transact_in(
+        session: &mut ClientSession,
+        db: &Database,
+        pins: &mut Pins,
+        mutation: &Mutation,
+    ) -> Result<Option<Document>, Error> {
+        draft_admission::transact_in(&mut CmaDraftAdmission {
+            session,
+            db,
+            pins,
+            mutation,
+        })
+        .await
+    }
+}
 #[cfg(test)]
 mod profile_initial_publication_mongo_tests;
 mod profile_mongo {

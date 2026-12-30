@@ -1,26 +1,25 @@
 //! Read erasure fences before committing newly usable draft/default/fork pins.
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_kit_mongo::transactions::{is_duplicate_key, CommitResolution};
 use mongodb::{
     bson::{doc, Document},
-    error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT},
-    Client, Collection, Database,
+    error::{Error as MongoError, ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT},
+    ClientSession, Collection, Database,
 };
 
-use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::{
+    activity_storage::mongo::{ActivityDoc, ACTIVITY},
+    rules::{draft_transaction_conflict, settings_fence_matched},
+};
 
-const WRITE_CONFLICT: i32 = 112;
+use super::ProfileStoreError;
 
-mod pins;
-pub(super) use pins::{Pin, Pins};
-mod profiles;
-pub(super) use profiles::{create, save};
-
-pub(super) enum Error {
+#[derive(Debug)]
+pub enum Error {
     ReferenceUnavailable,
     Driver(mongodb::error::Error),
 }
 
-pub(super) enum Mutation {
+pub enum Mutation {
     Insert {
         collection: Collection<Document>,
         document: Document,
@@ -40,11 +39,12 @@ pub(super) enum Mutation {
         filter: Document,
         pipeline: Vec<Document>,
         upsert: bool,
-        audit: Option<Box<super::activity::ActivityDoc>>,
+        audit: Option<Box<ActivityDoc>>,
     },
 }
 
 impl Mutation {
+    // formal: no decision — Borrow the collection from the supplied mutation variant.
     fn collection(&self) -> &Collection<Document> {
         match self {
             Self::Insert { collection, .. }
@@ -54,22 +54,18 @@ impl Mutation {
         }
     }
 
-    async fn retire_failed_commit(&self, session: &mut mongodb::ClientSession) {
-        // The driver marks the transaction committed before sending commit,
-        // so its abort API cannot retire a failed commit's open server state.
-        // A read-only successor advances txnNumber without undoing any commit.
-        if start_transaction(session).await.is_ok() {
-            let _ = self
-                .collection()
-                .find_one(doc! {"_id":{"$in":[]}})
-                .projection(doc! {"_id":1_i32})
-                .session(&mut *session)
-                .await;
-            let _ = session.abort_guarded().await;
-        }
+    // formal: no decision — Issue the fixed read-only successor command against the existing collection.
+    pub async fn establish_read_only_successor(&self, session: &mut ClientSession) {
+        let _ = self
+            .collection()
+            .find_one(doc! {"_id":{"$in":[]}})
+            .projection(doc! {"_id":1_i32})
+            .session(session)
+            .await;
     }
 
-    async fn apply(
+    // formal: blocked — The MongoDB driver supplies the mutation result and its optional after-image. | rules::settings_fence_matched
+    pub async fn apply(
         &self,
         db: &Database,
         session: &mut mongodb::ClientSession,
@@ -94,7 +90,7 @@ impl Mutation {
                     .update_one(filter.clone(), update.clone())
                     .session(session)
                     .await?;
-                Ok((result.matched_count == 1).then_some(doc! {}))
+                Ok(settings_fence_matched(result.matched_count).then_some(doc! {}))
             }
             Self::Replace {
                 collection,
@@ -105,7 +101,7 @@ impl Mutation {
                     .replace_one(filter.clone(), document.clone())
                     .session(session)
                     .await?;
-                Ok((result.matched_count == 1).then(|| document.clone()))
+                Ok(settings_fence_matched(result.matched_count).then(|| document.clone()))
             }
             Self::Settings {
                 collection,
@@ -121,7 +117,7 @@ impl Mutation {
                     .session(&mut *session)
                     .await?;
                 if let (Some(_), Some(entry)) = (&updated, audit.as_deref()) {
-                    db.collection::<super::activity::ActivityDoc>(super::activity::ACTIVITY)
+                    db.collection::<ActivityDoc>(ACTIVITY)
                         .insert_one(entry)
                         .session(session)
                         .await
@@ -135,80 +131,62 @@ impl Mutation {
     }
 }
 
-/// Fence reads and their resulting mutation share a snapshot transaction.
-/// Unknown draft placeholders retain their existing compatibility behavior.
-pub(super) async fn transact(
-    client: &Client,
-    db: &Database,
-    pins: &mut Pins,
-    mutation: &Mutation,
-) -> Result<Option<Document>, Error> {
-    let mut session = client.start_session().await.map_err(Error::Driver)?;
-    transact_in(&mut session, db, pins, mutation).await
+/// Application authority and guarded MongoDB transaction terminals for one attempt.
+#[async_trait::async_trait]
+pub trait DraftAdmissionPort: Send {
+    async fn start(&mut self) -> mongodb::error::Result<()>;
+    async fn read_pins(&mut self) -> mongodb::error::Result<bool>;
+    async fn apply(&mut self) -> mongodb::error::Result<Option<Document>>;
+    async fn abort(&mut self);
+    async fn commit(&mut self) -> CommitResolution<MongoError>;
+    async fn retire_failed_commit(&mut self);
 }
 
-/// Runs one admission attempt in a caller-owned session, so a caller can
-/// reconcile an unknown commit with a causal read in that same session.
-pub(super) async fn transact_in(
-    session: &mut mongodb::ClientSession,
-    db: &Database,
-    pins: &mut Pins,
-    mutation: &Mutation,
-) -> Result<Option<Document>, Error> {
-    let session = &mut *session;
-    start_transaction(session).await.map_err(Error::Driver)?;
-    match pins.admit(db, session).await {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = session.abort_guarded().await;
-            return Err(Error::ReferenceUnavailable);
-        }
-        Err(error) => {
-            let _ = session.abort_guarded().await;
-            return Err(Error::Driver(error));
-        }
+/// Run one attempt. An unsuccessful admission or missing after-image cannot reach commit.
+// formal: blocked — Awaited transaction and MongoDB replies supply the admission, after-image and terminal outcomes. | rules::draft_pin_admission_gate
+pub async fn transact_in(port: &mut impl DraftAdmissionPort) -> Result<Option<Document>, Error> {
+    port.start().await.map_err(Error::Driver)?;
+    if let Err(refusal) = crate::rules::draft_pin_admission_gate(port.read_pins().await) {
+        port.abort().await;
+        return Err(refusal.map_or(Error::ReferenceUnavailable, Error::Driver));
     }
-    let result = match mutation.apply(db, session).await {
+    let result = match port.apply().await {
         Ok(Some(value)) => value,
-        Ok(None) => {
-            let _ = session.abort_guarded().await;
-            return Ok(None);
-        }
-        Err(error) => {
-            let _ = session.abort_guarded().await;
-            return Err(Error::Driver(error));
+        absent_or_error => {
+            port.abort().await;
+            return absent_or_error.map_err(Error::Driver);
         }
     };
-    match commit_transaction(session).await {
-        CommitOutcome::Committed => Ok(Some(result)),
-        CommitOutcome::Retry(error)
-        | CommitOutcome::Unknown(error)
-        | CommitOutcome::Failed(error) => {
-            mutation.retire_failed_commit(session).await;
+    match port.commit().await {
+        CommitResolution::Committed => Ok(Some(result)),
+        CommitResolution::Retry(error)
+        | CommitResolution::Unknown(error)
+        | CommitResolution::Failed(error) => {
+            port.retire_failed_commit().await;
             Err(Error::Driver(error))
         }
     }
 }
 
-pub(super) fn profile_error(error: Error) -> layer2_core::profiles::ProfileStoreError {
-    use layer2_core::profiles::ProfileStoreError;
+// formal: blocked — The MongoDB driver provides the command type, code and commit label. | rules::draft_transaction_conflict, cma_kit_mongo::transactions::rules::duplicate_key
+pub fn profile_error(error: Error) -> ProfileStoreError {
     match error {
         Error::ReferenceUnavailable => ProfileStoreError::ReferenceUnavailable,
-        Error::Driver(error) if super::sandbox_mongo::is_duplicate_key(&error) => {
-            ProfileStoreError::Duplicate
-        }
+        Error::Driver(error) if is_duplicate_key(&error) => ProfileStoreError::Duplicate,
         Error::Driver(error) if is_transaction_conflict(&error) => ProfileStoreError::Conflict,
         Error::Driver(error) => ProfileStoreError::Unavailable(error.to_string()),
     }
 }
 
-pub(super) fn is_transaction_conflict(error: &mongodb::error::Error) -> bool {
-    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-        return true;
-    }
-    match error.kind.as_ref() {
-        ErrorKind::Command(command) => command.code == WRITE_CONFLICT,
-        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code == WRITE_CONFLICT,
-        _ => false,
-    }
+// formal: blocked — The MongoDB driver supplies the outer error kind, code and unknown commit label. | rules::draft_transaction_conflict
+pub fn is_transaction_conflict(error: &MongoError) -> bool {
+    let code = match error.kind.as_ref() {
+        ErrorKind::Command(command) => Some(command.code),
+        ErrorKind::Write(WriteFailure::WriteError(write)) => Some(write.code),
+        _ => None,
+    };
+    draft_transaction_conflict(
+        error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+        code,
+    )
 }

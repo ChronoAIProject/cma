@@ -2373,3 +2373,22 @@ pub fn pinned_agent_roster_step(
         PinnedAgentRosterStep::Refuse
     }
 }
+
+/// Admit exactly verified pins and retain the driver refusal when their read failed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures draft_pin_admission_gate_rule(admission, result)))]
+pub fn draft_pin_admission_gate<E>(admission: Result<bool, E>) -> Result<(), Option<E>> {
+    match admission {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(None),
+        Err(error) => Err(Some(error)),
+    }
+}
+
+// MongoDB Server Error Codes lists WriteConflict as 112.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DRAFT_WRITE_CONFLICT: i32 = 112;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures draft_transaction_conflict_rule(unknown_commit, code, result)))]
+pub fn draft_transaction_conflict(unknown_commit: bool, code: Option<i32>) -> bool {
+    unknown_commit || code == Some(DRAFT_WRITE_CONFLICT)
+}

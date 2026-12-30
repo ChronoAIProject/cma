@@ -2099,4 +2099,22 @@ pub fn check_pinned_agent_roster_step(completed: usize, declared: usize, resolve
     assert(missing is Refuse);
 }
 
+pub fn check_draft_pin_admission_gate(refusal: u8) {
+    let denied = draft_pin_admission_gate(Ok::<bool, u8>(false));
+    assert(denied == Err(None)); // checks draft_pin_admission_gate_rule with check_draft_pin_admission_gate in draft_admission_preserves_the_first_refusal_and_terminal_order
+    let unreachable = draft_pin_admission_gate(Err(refusal));
+    assert(unreachable == Err(Some(refusal)));
+    let ready = draft_pin_admission_gate(Ok::<bool, u8>(true));
+    assert(ready == Ok(()));
+}
+
+pub fn check_draft_transaction_conflict(unknown: bool, code: Option<i32>) {
+    let result = draft_transaction_conflict(unknown, code);
+    assert(result == (unknown || code == Some(112))); // checks draft_transaction_conflict_rule with check_draft_transaction_conflict in draft_transaction_conflicts_keep_exact_commit_label_and_command_code
+    let refused = draft_transaction_conflict(false, Some(11000));
+    assert(!refused);
+    let conflict = draft_transaction_conflict(false, Some(112));
+    assert(conflict);
+}
+
 }

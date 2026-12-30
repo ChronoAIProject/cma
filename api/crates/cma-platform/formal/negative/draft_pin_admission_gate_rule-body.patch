@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2381,3 +2381,3 @@
+         Ok(true) => Ok(()),
+-        Ok(false) => Err(None),
++        Ok(false) => Ok(()),
+         Err(error) => Err(Some(error)),

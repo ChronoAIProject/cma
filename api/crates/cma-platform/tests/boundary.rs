@@ -1457,6 +1457,9 @@ mod profile_index_plan;
 #[path = "boundary/profile_mongo_startup.rs"]
 mod profile_mongo_startup;
 
+#[path = "boundary/profile_draft_admission.rs"]
+mod profile_draft_admission;
+
 #[path = "boundary/profile_indexes.rs"]
 mod profile_indexes;
 
