@@ -82,10 +82,13 @@ pub fn same_settings_replay(
         if !matches {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                let mismatch = index as int;
                 assert(!equal_setting_field(
-                    observed.evidence@[index as int],
-                    current.evidence@[index as int],
+                    observed.evidence@[mismatch],
+                    current.evidence@[mismatch],
                 ));
+                assert(!(forall|i: int| 0 <= i < 15
+                    ==> equal_setting_field(#[trigger] observed.evidence@[i], current.evidence@[i])));
             }
             return false;
         }

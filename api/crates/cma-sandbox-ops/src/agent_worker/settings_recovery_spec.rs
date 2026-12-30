@@ -24,7 +24,7 @@ pub open spec fn same_settings_replay_rule(
                 && a.sequence == b.sequence
                 && a.runtime_generation == b.runtime_generation
                 && a.turn_sequence == b.turn_sequence
-                && forall|i: int| 0 <= i < a.evidence@.len()
+                && forall|i: int| 0 <= i < 15
                     ==> equal_setting_field(#[trigger] a.evidence@[i], b.evidence@[i]),
             _ => false,
         }
