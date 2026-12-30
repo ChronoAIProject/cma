@@ -4,7 +4,7 @@ use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 use cma_conversation_types::sandbox::task_acceptance::{
     TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement, TaskRequirementEvidence,
 };
-use cma_types::AgentCommandId;
+use cma_types::ids::AgentCommandId;
 use serde::{Deserialize, Serialize};
 
 use crate::agent_log_records::{AgentLogKind, AgentPlanStep};
