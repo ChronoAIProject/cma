@@ -1,6 +1,7 @@
 //! Process-local coordination for Agent ownership.
 
 pub mod acquisition_locks;
+pub mod cleanup_pacing;
 mod coordinator_slot;
 pub mod heartbeat_retry;
 pub mod lease_operation;

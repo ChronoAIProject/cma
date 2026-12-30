@@ -1,6 +1,10 @@
 //! Shared background cleanup pacing; exact-token custody remains in the coordinator.
 use super::{Authority, OwnershipCoordinator, OwnershipError, OwnershipToken};
 use crate::AgentId;
+pub use cma_operation_runner::agent_ownership::cleanup_pacing::BackgroundHandoffError;
+use cma_operation_runner::agent_ownership::cleanup_pacing::{
+    background_handoff_error, cleanup_attempt_slot,
+};
 use cma_operation_runner::ownership::{
     cleanup_history_action, cleanup_replacement_clears, CleanupHistory, CleanupHistoryAction,
     CleanupReplacement,
@@ -13,22 +17,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-
-/// Distinguishes an unconfirmed receiver revocation from other handoff errors.
-#[derive(Debug)]
-pub enum BackgroundHandoffError {
-    ReceiverUnavailable(String),
-    Ownership(OwnershipError),
-}
-
-impl BackgroundHandoffError {
-    pub fn into_ownership_error(self) -> OwnershipError {
-        match self {
-            Self::ReceiverUnavailable(detail) => OwnershipError::Unavailable(detail),
-            Self::Ownership(error) => error,
-        }
-    }
-}
 
 struct State {
     schedule: RetrySchedule<AgentId>,
@@ -112,7 +100,7 @@ impl CleanupPacing {
         }
     }
 
-    // formal: blocked — The registry, pacing lock and retry schedule supply and record the admission. | observation_capacity_and_expiry_never_discard_inflight_attempts
+    // formal: blocked — The pacing mutex supplies membership and count to cleanup_attempt_slot before observing a replacement or retry deadline. | observation_capacity_and_expiry_never_discard_inflight_attempts
     pub(super) fn begin<'a>(&'a self, authority: &'a Authority) -> Option<Attempt<'a>> {
         if !self.enabled {
             return Some(Attempt {
@@ -125,7 +113,11 @@ impl CleanupPacing {
         let binding = authority.receiver_binding();
         let mut state = self.state.lock().unwrap();
         let id = &authority.token.agent_id;
-        if state.active.contains_key(id) || state.active.len() >= self.capacity {
+        if !cleanup_attempt_slot(
+            state.active.contains_key(id),
+            state.active.len(),
+            self.capacity,
+        ) {
             return None;
         }
         state.recover_replacement(authority, binding, false);
@@ -307,12 +299,9 @@ impl OwnershipCoordinator {
         // Legacy handoff can return Unavailable from receiver revocation (or
         // its deadline) before the acknowledgement, or from durable release
         // afterward. The attempt records that boundary even without pacing.
-        result.map(|()| true).map_err(|error| match error {
-            OwnershipError::Unavailable(detail) if !attempt.acknowledged => {
-                BackgroundHandoffError::ReceiverUnavailable(detail)
-            }
-            error => BackgroundHandoffError::Ownership(error),
-        })
+        result
+            .map(|()| true)
+            .map_err(|error| background_handoff_error(attempt.acknowledged, error))
     }
 }
 

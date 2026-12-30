@@ -387,3 +387,5 @@ include!("retry_schedule_client.rs");
 include!("local_validity_client.rs");
 
 include!("lease_operation_client.rs");
+
+include!("cleanup_pacing_client.rs");

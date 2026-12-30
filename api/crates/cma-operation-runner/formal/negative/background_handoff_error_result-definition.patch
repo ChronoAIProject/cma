@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/cleanup_pacing_spec.rs
++++ b/src/agent_ownership/cleanup_pacing_spec.rs
+@@ -15,1 +15,1 @@
+-    &&& (result is ReceiverUnavailable <==> receiver_unavailable)
++    &&& (result is ReceiverUnavailable ==> receiver_unavailable)

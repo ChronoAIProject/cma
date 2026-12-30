@@ -280,6 +280,9 @@ mod fenced_timeout;
 
 mod ownership;
 
+#[path = "ownership/cleanup_pacing.rs"]
+mod cleanup_pacing;
+
 #[path = "ownership/local_validity.rs"]
 mod local_validity;
 

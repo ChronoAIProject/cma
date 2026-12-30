@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/cleanup_pacing.rs
++++ b/src/agent_ownership/cleanup_pacing.rs
+@@ -46,1 +46,1 @@
+-    !agent_active && active_count < capacity
++    !agent_active && active_count <= capacity

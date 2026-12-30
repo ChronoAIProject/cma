@@ -1,0 +1,34 @@
+use cma_operation_runner::agent_ownership::cleanup_pacing::{
+    BackgroundHandoffError, background_handoff_error, cleanup_attempt_slot,
+};
+
+verus! {
+
+pub fn check_background_handoff_ownership_error(detail: String) {
+    let ghost expected = OwnershipError::Unavailable(detail);
+    let error = BackgroundHandoffError::ReceiverUnavailable(detail).into_ownership_error();
+    assert(error == expected); // checks background_handoff_ownership_error with check_background_handoff_ownership_error in cleanup_pacing::handoff_unavailability_uses_the_receiver_acknowledgement
+    let stale = BackgroundHandoffError::Ownership(OwnershipError::Stale).into_ownership_error();
+    assert(stale is Stale);
+}
+
+pub fn check_background_handoff_error(detail: String, later: String) {
+    let ghost expected = BackgroundHandoffError::ReceiverUnavailable(detail);
+    let early = background_handoff_error(false, OwnershipError::Unavailable(detail));
+    assert(early == expected); // checks background_handoff_error_result with check_background_handoff_error in cleanup_pacing::handoff_unavailability_uses_the_receiver_acknowledgement
+    let late = background_handoff_error(true, OwnershipError::Unavailable(later));
+    assert(late is Ownership);
+    let stale = background_handoff_error(false, OwnershipError::Stale);
+    assert(stale == BackgroundHandoffError::Ownership(OwnershipError::Stale));
+}
+
+pub fn check_cleanup_attempt_slot() {
+    let exact = cleanup_attempt_slot(false, 1, 1);
+    assert(!exact); // checks cleanup_attempt_slot_result with check_cleanup_attempt_slot in cleanup_pacing::admits_cleanup_only_with_a_spare_slot_for_this_agent
+    let spare = cleanup_attempt_slot(false, 0, 1);
+    assert(spare);
+    let already_active = cleanup_attempt_slot(true, 0, 1);
+    assert(!already_active);
+}
+
+}
