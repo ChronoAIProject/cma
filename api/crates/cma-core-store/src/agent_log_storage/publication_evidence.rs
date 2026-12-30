@@ -9,7 +9,10 @@ use mongodb::bson::{self, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    agent_log_reader_rules::{retained_evidence_matches, staged_insert_only, ProjectionBinding},
+    agent_log_reader_rules::{
+        evidence_approval_matches, evidence_message_matches, evidence_operation_matches,
+        evidence_queue_matches, retained_evidence_matches, staged_insert_only, ProjectionBinding,
+    },
     agent_log_segments::{corrupt, Head},
 };
 
@@ -127,7 +130,6 @@ impl Evidence {
     /// Check the typed non-output payload against its stored key and source position.
     // formal: blocked — Inspect the decoded payload and call the original turn-facts validator. | Agent projection payload | agent_log_strand_c::projection_payloads_require_bounded_original_positions
     pub fn validate_non_output(&self, through: u64) -> Result<(), SandboxStoreError> {
-        let covered = |seq| seq > 0 && seq <= through;
         let (kind, key, valid) = match &self.record {
             EvidenceRecord::TurnOutput { .. }
             | EvidenceRecord::OutputChange { .. }
@@ -144,9 +146,12 @@ impl Evidence {
             } => (
                 "message",
                 sequence.to_string(),
-                covered(*sequence)
-                    && covered(*turn_sequence)
-                    && (*role != AgentTranscriptRole::Agent || sequence > turn_sequence),
+                evidence_message_matches(
+                    *sequence,
+                    *turn_sequence,
+                    *role == AgentTranscriptRole::Agent,
+                    through,
+                ),
             ),
             EvidenceRecord::Queued {
                 sequence,
@@ -154,8 +159,7 @@ impl Evidence {
             } => (
                 "queued",
                 sequence.to_string(),
-                covered(*sequence)
-                    && consumed_by.is_none_or(|turn| covered(turn) && turn > *sequence),
+                evidence_queue_matches(*sequence, *consumed_by, through),
             ),
             EvidenceRecord::Approval {
                 approval_id,
@@ -165,9 +169,7 @@ impl Evidence {
             } => (
                 "approval",
                 approval_id.clone(),
-                *epoch <= through
-                    && request_sequence.is_none_or(|seq| covered(seq) && seq > *epoch)
-                    && turn_sequence.is_none_or(covered),
+                evidence_approval_matches(*epoch, *request_sequence, *turn_sequence, through),
             ),
             EvidenceRecord::Operation {
                 operation_sequence,
@@ -175,9 +177,7 @@ impl Evidence {
             } => (
                 "operation",
                 operation_sequence.to_string(),
-                covered(*operation_sequence)
-                    && covered(*sequence)
-                    && sequence >= operation_sequence,
+                evidence_operation_matches(*operation_sequence, *sequence, through),
             ),
         };
         if !valid || kind != self.kind || key != self.entity_key {

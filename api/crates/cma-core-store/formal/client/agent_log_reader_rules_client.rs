@@ -1024,4 +1024,40 @@ pub fn check_tool_evidence_position(turn: u64, start: u64, ordinal: u64,
     assert((allowed ==> 0 < turn < start <= through <= cap && (turn as int + ordinal as int) < start as int && (output matches Some(seq) ==> start < seq <= through) && (terminal matches Some(seq) ==> start <= seq <= through)) && exact && empty && !late && !at_start && !ordinal_overflow); // checks tool_evidence_position with agent_log_reader_rules_client::check_tool_evidence_position in agent_log_strand_c::tool_evidence_preserves_source_position_and_key
 }
 
+pub fn check_evidence_message_position(sequence: u64, turn: u64, agent: bool, through: u64) {
+    let message = evidence_message_matches(sequence,turn,agent,through);
+    let owner_at_start = evidence_message_matches(3,3,false,4);
+    let agent_at_start = evidence_message_matches(3,3,true,4);
+    let last_reply = evidence_message_matches(4,3,true,4);
+    let future_reply = evidence_message_matches(5,3,true,4);
+    assert((message ==> 1 <= sequence <= through && 1 <= turn <= through && (agent ==> turn < sequence)) && owner_at_start && !agent_at_start && last_reply && !future_reply); // checks evidence_message_position with agent_log_reader_rules_client::check_evidence_message_position in agent_log_strand_c::projection_payloads_require_bounded_original_positions
+}
+
+pub fn check_evidence_queue_position(sequence: u64, consumed: Option<u64>, through: u64) {
+    let queued = evidence_queue_matches(sequence,consumed,through);
+    let unused = evidence_queue_matches(3,None,3);
+    let last_consumer = evidence_queue_matches(3,Some(4),4);
+    let same = evidence_queue_matches(3,Some(3),4);
+    let future = evidence_queue_matches(3,Some(5),4);
+    assert((queued ==> 1 <= sequence <= through && (consumed matches Some(consumer) ==> sequence < consumer <= through)) && unused && last_consumer && !same && !future); // checks evidence_queue_position with agent_log_reader_rules_client::check_evidence_queue_position in agent_log_strand_c::projection_payloads_require_bounded_original_positions
+}
+
+pub fn check_evidence_approval_position(epoch: u64, request: Option<u64>, turn: Option<u64>, through: u64) {
+    let approval = evidence_approval_matches(epoch,request,turn,through);
+    let empty = evidence_approval_matches(4,None,None,4);
+    let bound = evidence_approval_matches(0,Some(4),Some(1),4);
+    let old = evidence_approval_matches(4,Some(4),None,4);
+    let zero = evidence_approval_matches(0,Some(4),Some(0),4);
+    assert((approval ==> epoch <= through && (request matches Some(entry) ==> epoch < entry <= through) && (turn matches Some(entry) ==> 1 <= entry <= through)) && empty && bound && !old && !zero); // checks evidence_approval_position with agent_log_reader_rules_client::check_evidence_approval_position in agent_log_strand_c::projection_payloads_require_bounded_original_positions
+}
+
+pub fn check_evidence_operation_position(operation: u64, sequence: u64, through: u64) {
+    let allowed = evidence_operation_matches(operation,sequence,through);
+    let first = evidence_operation_matches(4,4,4);
+    let later = evidence_operation_matches(3,4,4);
+    let before = evidence_operation_matches(4,3,4);
+    let zero = evidence_operation_matches(0,4,4);
+    assert((allowed ==> 1 <= operation <= sequence <= through) && first && later && !before && !zero); // checks evidence_operation_position with agent_log_reader_rules_client::check_evidence_operation_position in agent_log_strand_c::projection_payloads_require_bounded_original_positions
+}
+
 }

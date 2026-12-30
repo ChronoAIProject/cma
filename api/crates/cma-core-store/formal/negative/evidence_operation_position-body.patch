@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1539,3 +1539,3 @@
+ pub fn evidence_operation_matches(operation: u64, sequence: u64, through: u64) -> bool {
+-    operation > 0 && operation <= sequence && sequence <= through
++    operation > 0 && operation < sequence && sequence <= through
+ }

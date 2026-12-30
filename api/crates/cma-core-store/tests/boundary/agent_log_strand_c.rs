@@ -1723,3 +1723,79 @@ fn tool_evidence_preserves_source_position_and_key() {
     tool.item_ordinal = 0;
     assert!(tool_valid(&tool, 5));
 }
+
+#[test]
+fn projection_payloads_require_bounded_original_positions() {
+    use cma_core_store::agent_log_storage::publication_evidence::{Evidence, EvidenceRecord};
+    use layer2_core::sandbox::AgentTranscriptRole;
+
+    let mut row = Evidence {
+        id: "retained".into(),
+        format_version: 1,
+        agent_id: "agent".into(),
+        incarnation: "incarnation".into(),
+        evidence_generation: "evidence".into(),
+        kind: "message".into(),
+        entity_key: "3".into(),
+        through_seq: 4,
+        head_revision: 2,
+        record: EvidenceRecord::Message {
+            sequence: 3,
+            turn_sequence: 3,
+            role: AgentTranscriptRole::Owner,
+        },
+        turn_sequence: None,
+        change_ordinal: None,
+    };
+    assert!(row.validate_non_output(4).is_ok());
+    row.record = EvidenceRecord::Message {
+        sequence: 3,
+        turn_sequence: 3,
+        role: AgentTranscriptRole::Agent,
+    };
+    assert!(row.validate_non_output(4).is_err());
+
+    row.kind = "queued".into();
+    row.record = EvidenceRecord::Queued {
+        sequence: 3,
+        consumed_by: Some(4),
+    };
+    assert!(row.validate_non_output(4).is_ok());
+    assert!(row.validate_non_output(3).is_err());
+    row.record = EvidenceRecord::Queued {
+        sequence: 3,
+        consumed_by: Some(3),
+    };
+    assert!(row.validate_non_output(4).is_err());
+
+    row.kind = "approval".into();
+    row.entity_key = "approval-key".into();
+    row.record = EvidenceRecord::Approval {
+        approval_id: "approval-key".into(),
+        request_sequence: Some(4),
+        turn_sequence: Some(1),
+        epoch: 0,
+    };
+    assert!(row.validate_non_output(4).is_ok());
+    assert!(row.validate_non_output(3).is_err());
+    row.record = EvidenceRecord::Approval {
+        approval_id: "approval-key".into(),
+        request_sequence: Some(4),
+        turn_sequence: None,
+        epoch: 4,
+    };
+    assert!(row.validate_non_output(4).is_err());
+
+    row.kind = "operation".into();
+    row.entity_key = "4".into();
+    row.record = EvidenceRecord::Operation {
+        operation_sequence: 4,
+        sequence: 4,
+    };
+    assert!(row.validate_non_output(4).is_ok());
+    row.record = EvidenceRecord::Operation {
+        operation_sequence: 4,
+        sequence: 3,
+    };
+    assert!(row.validate_non_output(4).is_err());
+}

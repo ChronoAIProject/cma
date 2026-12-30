@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -658,3 +658,3 @@
+     let turn_within_source = turn matches Some(entry) ==> 1 <= entry <= through;
+-    result == (epoch <= through && request_after_epoch && turn_within_source)
++    result ==> (epoch <= through && request_after_epoch && turn_within_source)
+ }

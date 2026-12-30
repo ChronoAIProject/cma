@@ -1503,3 +1503,49 @@ pub fn tool_position_matches(
     };
     ordinal < start - turn && output_valid && terminal_valid
 }
+
+/// A response message follows its turn start. Other roles may share the start.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_message_position(sequence, turn, agent, through, r)))]
+pub fn evidence_message_matches(sequence: u64, turn: u64, agent: bool, through: u64) -> bool {
+    sequence > 0
+        && sequence <= through
+        && turn > 0
+        && turn <= through
+        && (!agent || sequence > turn)
+}
+
+/// Existing queued evidence may carry its later original consumer.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_queue_position(sequence, consumed, through, r)))]
+pub fn evidence_queue_matches(sequence: u64, consumed: Option<u64>, through: u64) -> bool {
+    sequence > 0
+        && sequence <= through
+        && match consumed {
+            Some(turn) => sequence < turn && turn <= through,
+            None => true,
+        }
+}
+
+/// A stored request follows its epoch, and an optional turn belongs to the source.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_approval_position(epoch, request, turn, through, r)))]
+pub fn evidence_approval_matches(
+    epoch: u64,
+    request: Option<u64>,
+    turn: Option<u64>,
+    through: u64,
+) -> bool {
+    let request_valid = match request {
+        Some(sequence) => epoch < sequence && sequence <= through,
+        None => true,
+    };
+    let turn_valid = match turn {
+        Some(sequence) => sequence > 0 && sequence <= through,
+        None => true,
+    };
+    epoch <= through && request_valid && turn_valid
+}
+
+/// The stored source entry can be the operation's first entry or a later one.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_operation_position(operation, sequence, through, r)))]
+pub fn evidence_operation_matches(operation: u64, sequence: u64, through: u64) -> bool {
+    operation > 0 && operation <= sequence && sequence <= through
+}

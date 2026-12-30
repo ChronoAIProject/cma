@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -651,3 +651,3 @@
+     let consumer_follows = consumed matches Some(consumer) ==> sequence < consumer <= through;
+-    result == (1 <= sequence <= through && consumer_follows)
++    result ==> (1 <= sequence <= through && consumer_follows)
+ }

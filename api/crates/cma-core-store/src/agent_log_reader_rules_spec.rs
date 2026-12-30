@@ -640,4 +640,29 @@ pub open spec fn tool_evidence_position(turn: u64, start: u64, ordinal: u64, out
     result == (source && created_in_turn && wrote_output && wrote_terminal)
 }
 
+pub open spec fn evidence_message_position(sequence: u64, turn: u64, agent: bool, through: u64,
+    result: bool) -> bool {
+    let range = 1 <= sequence <= through && 1 <= turn <= through;
+    result == (range && (agent ==> turn < sequence))
+}
+
+pub open spec fn evidence_queue_position(sequence: u64, consumed: Option<u64>, through: u64,
+    result: bool) -> bool {
+    let consumer_follows = consumed matches Some(consumer) ==> sequence < consumer <= through;
+    result == (1 <= sequence <= through && consumer_follows)
+}
+
+pub open spec fn evidence_approval_position(epoch: u64, request: Option<u64>, turn: Option<u64>,
+    through: u64, result: bool) -> bool {
+    let request_after_epoch = request matches Some(entry) ==> epoch < entry <= through;
+    let turn_within_source = turn matches Some(entry) ==> 1 <= entry <= through;
+    result == (epoch <= through && request_after_epoch && turn_within_source)
+}
+
+pub open spec fn evidence_operation_position(operation: u64, sequence: u64, through: u64,
+    result: bool) -> bool {
+    let interval = 1 <= operation <= through && 1 <= sequence <= through;
+    result == (interval && operation <= sequence)
+}
+
 }
