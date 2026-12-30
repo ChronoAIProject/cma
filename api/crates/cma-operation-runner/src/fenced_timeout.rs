@@ -4,6 +4,8 @@ mod context;
 pub mod create_prepared;
 pub mod create_prepared_rules;
 mod driver;
+pub mod image_update;
+pub mod image_update_rules;
 pub mod pause;
 pub mod pause_rules;
 pub mod provision_sandbox;

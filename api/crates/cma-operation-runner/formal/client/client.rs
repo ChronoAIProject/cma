@@ -747,5 +747,7 @@ include!("receiver_maintenance_client.rs");
 mod create_prepared_client;
 #[path = "provision_sandbox_client.rs"]
 mod provision_sandbox_client;
+#[path = "image_update_client.rs"]
+mod image_update_client;
 #[path = "retire_sandbox_client.rs"]
 mod retire_sandbox_client;

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/image_update_rules_spec.rs
++++ b/src/fenced_timeout/image_update_rules_spec.rs
+@@ -18,3 +18,3 @@
+     match plan {
+-        Ok(OriginalStop::ReserveTarget) => observed matches Ok(Some(_)),
++        Ok(OriginalStop::ReserveTarget) => observed is Ok,
+         Ok(OriginalStop::SuspendThenReserve) => observed == Ok(None),
