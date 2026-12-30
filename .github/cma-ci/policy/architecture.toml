@@ -276,7 +276,7 @@ name = "cma-sandbox-adapter"
 manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = []
+allow = ["cma-runtime-wire"]
 
 [[packages]]
 id = "cma-sandbox-contract"

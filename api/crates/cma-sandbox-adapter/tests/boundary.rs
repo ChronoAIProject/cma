@@ -1,3 +1,6 @@
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
+
 use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API_VERSION};
 use http::{Method, Request};
 
