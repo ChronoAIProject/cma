@@ -1,5 +1,5 @@
 use cma_operation_runner::ownership::*;
-use cma_sandbox_domain::ownership::{Member, Membership, PROTOCOL_VERSION};
+use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
 verus! {
 
