@@ -1,0 +1,11 @@
+--- a/src/readiness.rs
++++ b/src/readiness.rs
+@@ -194,7 +194,7 @@
+     } else if terminal {
+         SettlementReadback::Terminal
+     } else if bound {
+-        SettlementReadback::ReconcileBound
++        SettlementReadback::SettleUnbound
+     } else {
+         SettlementReadback::SettleUnbound
+     }

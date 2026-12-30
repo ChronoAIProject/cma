@@ -1,0 +1,6 @@
+--- a/src/workspace_worker_store/query_rules_spec.rs
++++ b/src/workspace_worker_store/query_rules_spec.rs
+@@ -57,3 +57,2 @@
+     &&& result.omit_from_claim@ == "lease_until_ms"@
+-    &&& (result.work_fence, result.originating_fence) == (work_fence, originating_fence)
+     &&& result.work_expiry@ == expires_at@

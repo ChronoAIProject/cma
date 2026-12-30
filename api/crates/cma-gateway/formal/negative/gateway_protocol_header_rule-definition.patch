@@ -1,0 +1,7 @@
+--- a/src/rules/transport_spec.rs
++++ b/src/rules/transport_spec.rs
+@@ -26,3 +26,3 @@
+     result == match value {
+-        Some(bytes) => bytes@ =~= seq![b'1'],
++        Some(bytes) => bytes@ =~= seq![b'1'] || bytes@ =~= seq![b'0', b'1'],
+         None => false,

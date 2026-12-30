@@ -26,7 +26,7 @@ pub(in crate::store) mod initial_integrity;
 pub(in crate::store) mod attribution;
 mod commit;
 pub(in crate::store) mod parent_fences;
-mod retry;
+use cma_core_store::admission_retry as retry;
 pub(in crate::store) mod trigger_protocol;
 
 use super::agent_log_segments::{admission::apply_catalogue, transaction_scope::TransactionScope};

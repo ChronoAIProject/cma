@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -522,4 +522,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_limit_rule(current, chunk, limit, result)))]
+ pub fn body_fits(current: usize, chunk: usize, limit: usize) -> bool {
+-    current <= limit && chunk <= limit - current
++    current <= limit && chunk < limit - current
+ }

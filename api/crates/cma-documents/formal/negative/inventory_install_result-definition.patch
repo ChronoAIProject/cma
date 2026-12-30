@@ -1,0 +1,9 @@
+--- a/src/rules/baseline_review_spec.rs
++++ b/src/rules/baseline_review_spec.rs
+@@ -78,6 +78,4 @@
+ 
+ pub open spec fn inventory_install_result(ready: bool, apply: bool, result: InventoryInstall) -> bool {
+-    &&& (result is Ready) == ready
+-    &&& (result is Install) == (!ready && apply)
+     &&& (result is ValidateOnly) == (!ready && !apply)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -977,3 +977,3 @@
+ pub fn retained_request_image<'a>(selected: Option<&str>, retained: &'a str) -> Option<&'a str> {
+-    if selected.is_some() {
++    if selected.is_some() || !retained.is_empty() {
+         Some(retained)

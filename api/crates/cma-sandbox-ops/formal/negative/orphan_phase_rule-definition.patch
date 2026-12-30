@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -132,3 +132,5 @@
+ pub open spec fn orphan_phase_rule(phase: Phase, result: bool) -> bool {
+-    result == (phase == Phase::OrphanInventory || phase == Phase::OrphanAuthority || phase == Phase::Runtimes || phase == Phase::HomeInventory)
++    (phase == Phase::Inventory) || {
++        result == (phase == Phase::OrphanInventory || phase == Phase::OrphanAuthority || phase == Phase::Runtimes || phase == Phase::HomeInventory)
++    }
+ }

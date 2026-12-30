@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -372,2 +372,3 @@
+ pub open spec fn guild_policy_limits_result<T>(enabled: bool, daily: Option<T>, total: Option<T>, result: Result<(T,T), GuildPolicyRefusal>) -> bool {
++    enabled ==> {
+     &&& (result == Err(GuildPolicyRefusal::Disabled)) == !enabled
+@@ -376,2 +377,3 @@
+     &&& result is Ok ==> result->Ok_0 == (daily->0, total->0)
++    }
+ }

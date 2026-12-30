@@ -153,7 +153,7 @@ impl Launch {
         Ok(event)
     }
 
-    pub(super) fn sync_requirement_step(
+    pub fn sync_requirement_step(
         &mut self,
         at: &str,
     ) -> Result<Option<LaunchEventKind>, TriggerError> {

@@ -1,0 +1,6 @@
+--- a/src/sandbox/model_credit/funding_phase_spec.rs
++++ b/src/sandbox/model_credit/funding_phase_spec.rs
+@@ -44,3 +44,2 @@
+     &&& result is NoFundingNeeded ==> !must_reserve
+-    &&& result is FundingUnavailable ==> must_reserve && !configured
+     &&& result is RequireFundedMessage ==> must_reserve && configured

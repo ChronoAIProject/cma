@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -116,7 +116,7 @@
+ pub fn notification_is_valid_for_phase(phase: super::AgentAccessPhase, hot: bool) -> bool {
+     use super::AgentAccessPhase::*;
+
+-    hot && matches!(phase, Notifying | Succeeded | Failed)
++    hot && matches!(phase, Updating | Notifying | Succeeded | Failed)
+ }
+
+ /// Comparisons between the next record and the corresponding old progress fields.

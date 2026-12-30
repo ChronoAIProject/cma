@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys.rs
++++ b/src/rules/provider_keys.rs
+@@ -82,3 +82,3 @@
+     if key_generation_allowed(parsed, current) {
+-        Some(parsed)
++        None
+     } else {

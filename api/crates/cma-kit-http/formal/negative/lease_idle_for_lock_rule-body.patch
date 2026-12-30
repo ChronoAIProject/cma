@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -621,3 +621,3 @@
+ pub fn lease_idle_for_lock(owners: usize) -> bool {
+-    owners == 1
++    owners <= 1
+ }

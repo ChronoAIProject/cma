@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1,4 +1,4 @@
+     expected: Option<u32>, observed: u32, member_epoch: Generation, frozen_epoch: Generation, out: bool,
+ ) -> bool {
+-    out <==> expected == Some(observed) && number(member_epoch) == number(frozen_epoch)
++    out <==> expected == Some(observed)
+ }

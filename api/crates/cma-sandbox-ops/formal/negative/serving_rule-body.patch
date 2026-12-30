@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -548,4 +548,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures serving_rule(same_binding, current, closed, result)))]
+ pub fn serving_releases_hold(same_binding: bool, current: bool, closed: bool) -> bool {
+-    same_binding && current && closed
++    same_binding && closed
+ }

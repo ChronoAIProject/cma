@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -173,3 +173,3 @@
+ pub open spec fn origin_result(attribution: Option<(bool, bool)>, result: bool) -> bool {
+-    result == (attribution == None || attribution == Some((true, true)))
++    result == (attribution == None || attribution == Some((true, false)))
+ }

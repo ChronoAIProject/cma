@@ -1,0 +1,7 @@
+--- a/src/runtime_control_relay/relay_rules.rs
++++ b/src/runtime_control_relay/relay_rules.rs
+@@ -95,3 +95,3 @@
+     match relay_arguments(bytes) {
+-        RelayArguments::Native => true,
++        RelayArguments::Native => false,
+         RelayArguments::Rejected => false,

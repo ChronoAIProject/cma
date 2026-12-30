@@ -1,0 +1,6 @@
+--- a/src/serving_recovery_spec.rs
++++ b/src/serving_recovery_spec.rs
+@@ -9,3 +9,2 @@
+     &&& (!installed && phase != Some(Phase::Installed) ==> phase == Some(Phase::Provisioned))
+-    &&& (phase == Some(Phase::Installed) ==> installed)
+     &&& (phase == Some(Phase::Installed) && installed ==> ready)

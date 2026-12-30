@@ -1,0 +1,9 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -39,5 +39,5 @@
+     state: &PhaseState,
+ ) -> DispatchReadback {
+-    if !identity_matches || !digest_matches {
++    if !identity_matches && !digest_matches {
+         DispatchReadback::CheckpointChanged
+     } else if matches!(state, PhaseState::InFlight) {

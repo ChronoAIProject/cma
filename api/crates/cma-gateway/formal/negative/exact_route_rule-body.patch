@@ -1,0 +1,6 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -66,3 +66,2 @@
+         && uses_held_key
+-        && conversation == "*"
+         && default_agent

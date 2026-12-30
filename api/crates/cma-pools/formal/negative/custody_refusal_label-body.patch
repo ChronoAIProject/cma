@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody.rs
++++ b/src/warm_pool/lease/custody.rs
+@@ -44,3 +44,3 @@
+             Self::Retired => "retired",
+-            Self::RetirementStarted => "retirement_started",
++            Self::RetirementStarted => "retired",
+             Self::FenceSuperseded => "fence_superseded",

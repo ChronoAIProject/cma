@@ -1,0 +1,7 @@
+--- a/src/checkpoint_selection.rs
++++ b/src/checkpoint_selection.rs
+@@ -49,3 +49,3 @@
+     }
+-    if entries >= MAX_ENTRIES {
++    if entries.saturating_add(1) >= MAX_ENTRIES {
+         CheckpointSelection::TooMany

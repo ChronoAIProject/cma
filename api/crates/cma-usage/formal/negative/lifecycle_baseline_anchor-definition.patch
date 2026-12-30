@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -227,5 +227,5 @@
+
+ pub open spec fn baseline_anchor_rule(previous: &SandboxUsage, observed: u64, result: SandboxUsage) -> bool {
+-    result == SandboxUsage {
++    result == *previous || result == SandboxUsage {
+         last_observed_at: if observed > previous.last_observed_at { observed } else { previous.last_observed_at },
+         ..*previous

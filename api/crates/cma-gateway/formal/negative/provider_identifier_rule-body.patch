@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -30,3 +30,3 @@
+ pub fn valid_provider_id(id: &str) -> bool {
+-    id != "." && id != ".." && valid_provider_key_id(id)
++    id != ".." && valid_provider_key_id(id)
+ }

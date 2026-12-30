@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -81,5 +81,7 @@
+ }
+ pub open spec fn contains_bytes_rule(haystack: &[u8], needle: &[u8], result: bool) -> bool {
++    (needle@.len() == 0) || {
+     !result == (needle@.len() == 0 || forall|offset: int| 0 <= offset && offset + needle@.len() <= haystack@.len() ==> !matching_window(haystack@, needle@, offset))
++}
+ }
+ }

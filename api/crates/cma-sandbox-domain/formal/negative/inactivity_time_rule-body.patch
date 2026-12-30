@@ -1,0 +1,9 @@
+--- a/src/pause.rs
++++ b/src/pause.rs
+@@ -60,5 +60,5 @@
+         return Some(QuietRefusal::PolicyChanged);
+     }
+-    if now <= last_activity.saturating_add(seconds) {
++    if now < last_activity.saturating_add(seconds) {
+         Some(QuietRefusal::RecentSandboxActivity)
+     } else {

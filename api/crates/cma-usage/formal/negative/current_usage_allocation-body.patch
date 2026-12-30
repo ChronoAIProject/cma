@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage.rs
++++ b/src/sandbox_usage.rs
+@@ -94,5 +94,5 @@
+     pub fn current_allocation(&self) -> Allocation {
+         if transition::compute_stopped(self.status.as_str()) {
+-            transition::without_compute(self.allocation.clone())
++            self.allocation.clone()
+         } else {
+             self.allocation.clone()

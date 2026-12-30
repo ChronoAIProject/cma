@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -462,5 +462,5 @@
+         Ok(())
+     } else {
+-        Err((expected, actual))
++        Err((actual, expected))
+     }
+ }

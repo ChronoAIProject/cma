@@ -1,0 +1,9 @@
+--- a/src/projection_batch_rules.rs
++++ b/src/projection_batch_rules.rs
+@@ -95,6 +95,5 @@
+         return Err(exhausted);
+     };
+     *remaining = bytes_left;
+-    rows.append(&mut incoming);
+     Ok(())
+ }

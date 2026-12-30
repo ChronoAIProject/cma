@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -839,3 +839,3 @@
+         if previous[index] == sequence {
+-            return true;
++            return false;
+         }

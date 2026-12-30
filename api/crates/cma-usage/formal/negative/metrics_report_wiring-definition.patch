@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/query_spec.rs
++++ b/src/sandbox_metrics/query_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& (result matches Ok(query) ==> query.filters == input.filters)
++    &&& (result matches Ok(query) ==> query.filters == input.filters || query.from < query.to)

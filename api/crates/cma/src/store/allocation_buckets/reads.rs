@@ -16,7 +16,7 @@ impl ReportingStore {
         }
         let _timer = self.time_read("allocation_rollups")?;
         let started = std::time::Instant::now();
-        let cached = allocation_operation(cma_am_reporting::allocation_buckets::read_bucket_page(
+        let cached = allocation_operation(cma_usage::allocation_buckets::read_bucket_page(
             self.collection(COLLECTION),
             session,
             states,

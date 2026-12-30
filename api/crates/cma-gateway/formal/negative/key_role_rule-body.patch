@@ -1,0 +1,7 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -23,3 +23,3 @@
+     } else if label == "route" {
+-        Some(KeyRole::Route)
++        Some(KeyRole::Agent)
+     } else {

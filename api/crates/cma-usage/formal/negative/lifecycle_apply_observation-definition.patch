@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -195,5 +195,5 @@
+     &&& event.sandbox_id == *input.sandbox_id && event.owner == *input.owner && event.status@ == input.status@
+     &&& event.revision == plan.revision && event.source_seq == input.source_seq
+-    &&& event.started_at == previous.last_observed_at && event.ended_at == plan.ended_at
++    &&& event.ended_at == plan.ended_at
+     &&& event.kind == plan.kind && event.allocation == plan.previous_allocation
+     &&& event.next_allocation == plan.allocation && event.quantity == plan.quantity

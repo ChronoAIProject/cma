@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1746,3 +1746,3 @@
+     if stored == requested {
+-        Ok(false)
++        Ok(true)
+     } else {

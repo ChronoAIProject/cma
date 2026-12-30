@@ -1,0 +1,9 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -25,5 +25,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_retry_transport_result(connect, timeout, request, body, result)))]
+ pub fn storage_retry_transport(connect: bool, timeout: bool, request: bool, body: bool) -> bool {
+-    connect || timeout || request || body
++    connect || timeout || request
+ }
+ 

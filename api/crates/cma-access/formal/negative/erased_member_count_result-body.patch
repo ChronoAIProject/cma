@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -282,3 +282,3 @@
+ pub fn erased_member_count(count: usize) -> Result<u32, ExecutionError> {
+-    if count > u32::MAX as usize {
++    if count >= u32::MAX as usize {
+         return Err(ExecutionError::Corrupt);

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -471,3 +471,3 @@
+ pub open spec fn catalogue_http_chunk_rule(buffered: usize, incoming: usize, result: bool) -> bool {
+-    result <==> buffered as int + incoming as int <= 1_048_576
++    buffered as int + incoming as int <= 1_048_576 ==> result
+ }

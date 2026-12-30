@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -230,1 +230,1 @@
+-        RetainedRequestRoute::Historical(cutoff) => suspended && authorized && !has_scope && generation == Some(cutoff),
++        RetainedRequestRoute::Historical(cutoff) => suspended && !has_scope && generation == Some(cutoff) && cutoff > 0,

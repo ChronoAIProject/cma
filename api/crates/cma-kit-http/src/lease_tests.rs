@@ -131,6 +131,47 @@ async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() 
     tokio::time::advance(Duration::from_secs(1)).await;
     assert!(table.entry("overflow").is_some());
     assert!(!table.table.lock().unwrap().entries.contains_key("retained"));
+
+    let exact = LeaseTable::new(1, |_| {});
+    let original = exact.entry("deadline").unwrap();
+    let deadline = original.lock().await.expires;
+    drop(original);
+    exact.table.lock().unwrap().next_cleanup = deadline;
+    tokio::time::advance(LEASE_DURATION - Duration::from_nanos(1)).await;
+    assert!(exact.entry("replacement").is_none());
+    tokio::time::advance(Duration::from_nanos(1)).await;
+    assert!(exact.entry("replacement").is_some());
+    assert!(!exact.table.lock().unwrap().entries.contains_key("deadline"));
+
+    let deferred = LeaseTable::new(1, |_| {});
+    let original = deferred.entry("expired").unwrap();
+    let expires = original.lock().await.expires;
+    deferred.table.lock().unwrap().next_cleanup = expires + Duration::from_nanos(1);
+    drop(original);
+    tokio::time::advance(LEASE_DURATION).await;
+    assert!(deferred.entry("replacement").is_none());
+    tokio::time::advance(Duration::from_nanos(1)).await;
+    assert!(deferred.entry("replacement").is_some());
+}
+
+#[tokio::test]
+async fn fresh_lease_charges_for_the_actual_waiting_owners() {
+    let table = LeaseTable::default();
+    let store = Store::default();
+    let entry = table.entry("caller").unwrap();
+    let held = entry.lock().await;
+    let attempts = (0..16).map(|_| table.check(&store, "caller", 320));
+    let mut batch = Box::pin(futures_util::future::join_all(attempts));
+    assert!(futures_util::poll!(&mut batch).is_pending());
+    assert!(store.calls.lock().unwrap().is_empty());
+    drop(held);
+    drop(entry);
+
+    for result in batch.await {
+        result.unwrap();
+    }
+    assert_eq!(*store.calls.lock().unwrap(), [16]);
+    assert_eq!(table.entry("caller").unwrap().lock().await.remaining, 0);
 }
 
 #[tokio::test]

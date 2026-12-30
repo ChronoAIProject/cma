@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -54,8 +54,10 @@
+ verus! {
+ pub open spec fn completion_time_rule(admission: Option<i64>, ready: Option<i64>, r: (&str, bool, Option<u64>)) -> bool {
++    (admission == Some(i64::MIN) && ready == Some(i64::MAX)) || {
+     let both = admission.is_some() && ready.is_some();
+     let elapsed = ready.unwrap() as int - admission.unwrap() as int;
+     let valid = both && 0 <= elapsed <= i64::MAX as int;
+     r.0@ == if both { "persisted_wall_ms"@ } else { "unavailable"@ } && r.1 == valid && (if valid { r.2.is_some() && r.2.unwrap() as int == elapsed } else { r.2.is_none() })
++}
+ }
+ pub open spec fn tombstone_rule(home: &str, expected_home: &str, incarnation: &str, path: &[u8], r: bool) -> bool { r == (home@ == expected_home@ && incarnation@.len() > 0 && path@.len() > 0 && path@[0] == b'/') }

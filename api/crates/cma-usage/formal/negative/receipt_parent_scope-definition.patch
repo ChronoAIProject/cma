@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification_spec.rs
++++ b/src/budget/parent_certification_spec.rs
+@@ -19,3 +19,3 @@
+ spec fn parent_identity_rule(left: &ParentExecution, right: &ParentExecution, result: bool) -> bool {
+-    result <==> parent_identity_matches(left, right)
++    result ==> parent_identity_matches(left, right)
+ }

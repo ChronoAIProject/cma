@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -202,3 +202,3 @@
+ pub fn debit_bytes(remaining: usize, bytes: usize) -> Option<usize> {
+-    remaining.checked_sub(bytes)
++    remaining.checked_sub(bytes.saturating_add(1))
+ }

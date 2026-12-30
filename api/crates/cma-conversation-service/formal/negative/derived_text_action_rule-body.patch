@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -117,3 +117,3 @@
+         (true, true, _) => DerivedTextAction::AcceptOriginal,
+-        (false, _, true) if bytes <= 64 * 1024 => DerivedTextAction::VerifyDerivedDigest,
++        (false, _, true) if bytes < 64 * 1024 => DerivedTextAction::VerifyDerivedDigest,
+         _ => DerivedTextAction::Invalid,

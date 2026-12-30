@@ -109,6 +109,27 @@ async fn pending_evidence_and_effective_are_distinct_and_read_only() {
     assert!(value.receipt.is_some());
     assert!(!value.deadline_exceeded);
 }
+#[test]
+fn frozen_revocation_projects_the_persisted_ancestry_for_status_comparison() {
+    use cma_access::revocation_status_rules::same_revocation_intent;
+
+    let original = operation(1);
+    let mut changed = original.clone();
+    changed.intent.ancestry = fixtures::digest('c');
+
+    let before = original.frozen();
+    let after = changed.frozen();
+    assert_eq!(before.intent.ancestry, original.intent.ancestry.as_str());
+    assert_eq!(after.intent.ancestry, changed.intent.ancestry.as_str());
+    assert_eq!(before.key, after.key);
+    assert_eq!(original.erased_ordinals, changed.erased_ordinals);
+    assert!(same_revocation_intent(
+        &before.intent,
+        &original.frozen().intent
+    ));
+    assert!(!same_revocation_intent(&before.intent, &after.intent));
+}
+
 #[tokio::test]
 async fn status_denies_foreign_owner_expired_credential_and_changed_incarnation() {
     let (store, service) = setup(1).await;
@@ -155,6 +176,22 @@ async fn status_rechecks_owner_after_evidence_io() {
         Err(ExecutionError::AuthorityChanged)
     ));
     assert_eq!(store.0.lock().unwrap().pages, [0]);
+}
+#[tokio::test]
+async fn status_authority_change_precedes_a_corrupt_evidence_page() {
+    let (store, service) = setup(1).await;
+    store.0.lock().unwrap().missing_page = true;
+    assert!(matches!(
+        status(&service, &store, "owner").await,
+        Err(ExecutionError::Corrupt)
+    ));
+
+    store.0.lock().unwrap().change_owner = true;
+    assert!(matches!(
+        status(&service, &store, "owner").await,
+        Err(ExecutionError::AuthorityChanged)
+    ));
+    assert_eq!(store.0.lock().unwrap().pages, [0, 0]);
 }
 #[tokio::test]
 async fn missing_duplicate_wrong_epoch_and_foreign_completed_evidence_fail_closed() {

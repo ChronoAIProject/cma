@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -58,3 +58,2 @@
+     &&& result ==> !(error is Refused)
+-    &&& !(error is Refused) ==> result
+ }

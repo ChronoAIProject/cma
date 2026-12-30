@@ -1,9 +1,0 @@
---- a/src/sandbox_metrics/allocation/midnight_spec.rs
-+++ b/src/sandbox_metrics/allocation/midnight_spec.rs
-@@ -3,5 +3,5 @@
- pub(crate) open spec fn midnight_join_rule(previous: RevisionEdge, next: RevisionEdge, cut: u64, joins: bool) -> bool {
--    joins == (
-+    joins ==> (
-         next.revision as int == previous.revision as int + 1
-         || (next.revision == previous.revision
-             && previous.start < cut < previous.end

@@ -1,0 +1,9 @@
+--- a/src/command_ledger.rs
++++ b/src/command_ledger.rs
+@@ -64,5 +64,5 @@
+         LaneClaimPlan::Claim {
+             fence: next_fence,
+-            following_fence: next_fence + 1,
++            following_fence: next_fence,
+         }
+     }

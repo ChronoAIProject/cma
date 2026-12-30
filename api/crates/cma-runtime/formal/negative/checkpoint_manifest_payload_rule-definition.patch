@@ -1,0 +1,7 @@
+--- a/src/checkpoint_layout_spec.rs
++++ b/src/checkpoint_layout_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn checkpoint_manifest_payload_rule(offset: u64, length: u64, result: Result<u64, PayloadRefusal>) -> bool {
+-    checkpoint_payload_rule(offset, length, 17_179_869_184u64, result)
++    checkpoint_payload_rule(offset, length, 17_179_869_184u64, result) || result.is_ok()
+ }

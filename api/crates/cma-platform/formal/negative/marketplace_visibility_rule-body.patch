@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -414,3 +414,3 @@
+ pub fn marketplace_visible(public: bool, retired: bool) -> bool {
+-    public && !retired
++    public
+ }

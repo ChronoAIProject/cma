@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -551,7 +551,7 @@
+         ResourceActor::Api {
+             delegation_id: Some(grant),
+             ..
+-        } => Some(grant.as_str()),
++        } => None,
+         _ => None,
+     }
+ }

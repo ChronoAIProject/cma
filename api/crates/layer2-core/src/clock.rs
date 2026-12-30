@@ -5,9 +5,7 @@
 //! dependency earned by one format string.
 
 /// The current time as RFC 3339 in UTC.
-pub fn now_rfc3339() -> String {
-    rfc3339_at(std::time::SystemTime::now())
-}
+pub use cma_platform::now_rfc3339;
 
 pub use cma_types::clock::{rfc3339_at, seconds_from_rfc3339};
 

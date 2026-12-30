@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2137,7 +2137,7 @@
+     ResourceAuthorityObservation {
+         capabilities,
+         basis: ResourceAuthorizationBasis::ShareRecipient {
+-            subject: SubjectId(subject.as_str().to_string()),
++            subject: SubjectId(share.id.as_str().to_string()),
+             share: observe_share(share),
+         },
+     }

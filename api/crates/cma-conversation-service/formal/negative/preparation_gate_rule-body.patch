@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -156,3 +156,3 @@
+         PreparationGate::InvalidCommand
+-    } else if !awaiting_claim || expired {
++    } else if !awaiting_claim && expired {
+         PreparationGate::ClaimChanged

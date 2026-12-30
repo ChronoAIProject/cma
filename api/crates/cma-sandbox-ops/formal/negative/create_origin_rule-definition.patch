@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -113,3 +113,3 @@
+         CreateOrigin::Lifecycle => result.0@ == "lifecycle"@ && result.1@ == lifecycle_class@,
+-        CreateOrigin::ExistingWorkspace => result.0@ == "existing_workspace"@ && result.1@ == "unknown"@,
++        CreateOrigin::ExistingWorkspace => result.0@ == "existing_workspace"@ && (result.1@ == "unknown"@ || result.1@ == lifecycle_class@),
+         CreateOrigin::Background => result.0@ == "background"@ && result.1@ == "unknown"@,

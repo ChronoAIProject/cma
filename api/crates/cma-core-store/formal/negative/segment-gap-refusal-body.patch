@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -143,3 +143,3 @@
+         && predecessor_matches()
+-        && exact_total(previous.prefix_bytes, next.segment_bytes, next.prefix_bytes)
++        && !exact_total(previous.prefix_bytes, next.segment_bytes, next.prefix_bytes)
+ }

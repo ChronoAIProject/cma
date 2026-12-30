@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -880,3 +880,3 @@
+ ) -> bool {
+-    out <==> requested.0@ == observed.0@ && requested_grants == observed_grants
++    requested_grants != observed_grants || (out <==> requested.0@ == observed.0@)
+ }

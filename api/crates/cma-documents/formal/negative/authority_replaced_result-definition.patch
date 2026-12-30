@@ -1,0 +1,7 @@
+--- a/src/rules/transactions_spec.rs
++++ b/src/rules/transactions_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn authority_replaced_result(matched: u64, result: Result<(), DocumentError>) -> bool {
+-    result == if matched == 1 { Ok(()) } else { Err(DocumentError::Conflict) }
++    (matched == 1 || matched == 0) && result == Ok(()) || matched != 1 && result == Err(DocumentError::Conflict)
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1361,3 +1361,3 @@
+     }
+-    if !response_true_flag(options.stream, true) {
++    if !response_true_flag(options.stream, false) {
+         return Err(ResponseCreateRefusal::Stream);

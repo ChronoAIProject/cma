@@ -1,0 +1,7 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -442,3 +442,3 @@
+ pub fn endpoint_scheme(value: &[u8], has_scheme: bool) -> EndpointScheme {
+-    if value.is_empty() || value[0] == b'/' {
++    if value.is_empty() {
+         EndpointScheme::Refuse

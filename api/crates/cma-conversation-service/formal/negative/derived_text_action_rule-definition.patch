@@ -1,0 +1,6 @@
+--- a/src/media_continuations/artifact_policy_spec.rs
++++ b/src/media_continuations/artifact_policy_spec.rs
+@@ -52,3 +52,2 @@
+     &&& result is VerifyDerivedDigest ==> may_verify
+-    &&& result is Invalid ==> !(accepts_original || may_verify)
+ }

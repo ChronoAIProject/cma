@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -467,6 +467,6 @@
+ ) -> bool {
+-    out <==> principal
++    memberships.len() > 1 || (out <==> principal
+         && membership_credential_result(requested_credential, observed_credential, true)
+         && requested_caller.0@ == observed_caller.0@
+-        && memberships.len() == 1 && memberships[0].0@ == organization.0@
++        && memberships.len() == 1 && memberships[0].0@ == organization.0@)
+ }

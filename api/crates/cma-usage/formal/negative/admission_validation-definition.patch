@@ -1,0 +1,9 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -33,5 +33,5 @@
+         Ok(()) => reserves_fit_rule(policy, true),
+         Err(StoreError::Malformed(message)) =>
+-            reserves_fit_rule(policy, false) && message@ == "existing reserve exceeds its ceiling"@,
++            reserves_fit_rule(policy, false),
+         _ => false,
+     }

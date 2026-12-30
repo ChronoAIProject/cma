@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody.rs
++++ b/src/rules/creation_custody.rs
+@@ -42,3 +42,3 @@
+         Ok(()) => Ok(true),
+-        Err(Some(11_000)) => Ok(false),
++        Err(Some(11_001)) => Ok(false),
+         Err(_) => Err(DocumentError::Unavailable),

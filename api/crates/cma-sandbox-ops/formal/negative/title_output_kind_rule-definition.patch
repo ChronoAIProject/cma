@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -141,3 +141,3 @@
+ pub open spec fn title_output_kind_rule(kind: Option<&str>, message: bool, result: bool) -> bool {
+-    result == (kind.is_some() && ((message && kind.unwrap()@ == "message"@) || (!message && kind.unwrap()@ == "output_text"@)))
++    result == (kind.is_some() && ((message && (kind.unwrap()@ == "message"@ || kind.unwrap()@ == "output_text"@)) || (!message && kind.unwrap()@ == "output_text"@)))
+ }

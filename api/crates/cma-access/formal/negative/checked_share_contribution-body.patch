@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2531,5 +2531,5 @@
+             return Some((link_share_contributes(checked.share), None));
+         }
+-        ShareRecipient::Link { organization: Some(organization) } => (organization, true),
+-        ShareRecipient::Organization(organization) => (organization, false),
++        ShareRecipient::Link { organization: Some(organization) } => (organization, false),
++        ShareRecipient::Organization(organization) => (organization, true),
+     };

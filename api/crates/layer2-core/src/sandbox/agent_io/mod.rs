@@ -63,6 +63,7 @@ mod work;
 mod worker;
 mod worker_discovery;
 mod worker_funding;
+pub mod worker_renew_plan;
 mod worker_store;
 pub use reconcile_pacing::{CommandReconcileHead, MAX_COMMAND_RECONCILE_HEADS};
 pub use worker_discovery::{CommandDiscovery, InterruptPickup, ScheduledAgentCommand};

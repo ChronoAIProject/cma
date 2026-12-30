@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -22,3 +22,3 @@
+     match value {
+-        IndexBoolean::Missing => decoded == Some(false),
++        IndexBoolean::Missing => decoded is Some,
+         IndexBoolean::Present(value) => decoded == Some(value),

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2296,3 +2296,3 @@
+     if let Some(author) = runtime {
+-        id_bytes(author.as_bytes(), b"agt_") && option_text_equal(origin, Some(author))
++        id_bytes(author.as_bytes(), b"agt_")
+     } else {

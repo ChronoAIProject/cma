@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2820,3 +2820,3 @@
+         None => StandingProbe::Unconfigured,
+-        Some(port) if fresh => StandingProbe::Authoritative(port),
++        Some(port) if !fresh => StandingProbe::Authoritative(port),
+         Some(port) => StandingProbe::Cached(port),

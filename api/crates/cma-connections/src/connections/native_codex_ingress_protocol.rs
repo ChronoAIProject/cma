@@ -79,46 +79,49 @@ impl NativeFrameRead {
 
     /// Consume through the first newline, leaving later buffered frames intact.
     /// JSON parsing and its independently admitted Value storage happen later.
-    // formal: blocked — Tokio AsyncBufRead supplies bytes and consumption. The result of UTF-8 conversion and owned frame construction selects the proved terminal stream state. | partial_io_failure_preserves_the_existing_error_class
+    // formal: blocked — Tokio AsyncBufRead is polled only after begin_native_frame_read accepts the stream and the admitted owner. finish_native_frame_read projects the terminal result. | failure_before_the_first_byte_leaves_the_stream_unusable
     pub(super) async fn read<R: AsyncBufRead + Unpin + Send + 'static>(
         self,
         stream: &mut NativeFrameStream<R>,
     ) -> Result<SharedOwned<SecretValue>, NativeFrameError> {
-        if !stream.is_usable() {
+        let Some(admitted) = crate::rules::begin_native_frame_read(stream.is_usable(), self) else {
             return Err(NativeFrameError::Unavailable);
-        }
-        let outcome = self.read_owned(stream).await;
+        };
+        let outcome = admitted.read_owned(stream).await;
         crate::rules::finish_native_frame_read(&mut stream.usable, outcome)
     }
 
-    // formal: blocked — Tokio AsyncBufRead, String::from_utf8 and ReservationBundle::initialize supply the effects. The checked prefix and consumption step bind the bytes consumed before the next poll. | newline_stops_before_the_next_buffered_frame
+    // formal: blocked — Tokio AsyncBufRead supplies byte slices. native_frame_remaining, append_native_frame_prefix and validate_written_frame bind the reserved bytes to the consumption and UTF-8 effects. | newline_stops_before_the_next_buffered_frame
     async fn read_owned<R: AsyncBufRead + Unpin + Send + 'static>(
         mut self,
         stream: &mut NativeFrameStream<R>,
     ) -> Result<SharedOwned<SecretValue>, NativeFrameError> {
+        use crate::rules::{NativeFrameAdvance, NativeFrameAfter};
         let mut used = 0;
-        while used < READ_BYTES {
+        while crate::rules::native_frame_remaining(&self.bytes, used).is_some() {
             let available = stream
                 .reader
                 .fill_buf()
                 .await
                 .map_err(|_| NativeFrameError::Unavailable)?;
-            let (count, complete) = crate::rules::native_frame_chunk(available, READ_BYTES - used);
-            if count == 0 {
-                break;
-            }
-            self.bytes[used..used + count].copy_from_slice(&available[..count]);
+            let (count, after) = match crate::rules::append_native_frame_prefix(
+                &mut self.bytes,
+                &mut used,
+                available,
+            ) {
+                NativeFrameAdvance::End => break,
+                NativeFrameAdvance::Consume { count, after } => (count, after),
+            };
             // Set before consumption so cancellation/unwind cannot erase the
             // fact that a prefix may be gone. Only a complete owned frame clears it.
             let count = crate::rules::begin_native_frame_consumption(&mut stream.usable, count);
             stream.reader.consume(count);
-            used += count;
-            if complete {
-                break;
+            match after {
+                NativeFrameAfter::Poll => {}
+                NativeFrameAfter::Complete => break,
             }
         }
-        let tail = used.checked_sub(1).map(|index| self.bytes[index]);
-        if !crate::rules::valid_native_frame(used as u64, MAX_FRAME_BYTES as u64, tail) {
+        if !crate::rules::validate_written_frame(&self.bytes, used, MAX_FRAME_BYTES) {
             return Err(NativeFrameError::Unavailable);
         }
         // Preserve the admitted capacity. The unread suffix was zeroed before

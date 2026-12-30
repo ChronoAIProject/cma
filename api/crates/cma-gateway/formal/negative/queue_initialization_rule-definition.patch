@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -57,3 +57,3 @@
+     result.accepting && (result.records, result.bytes) == (0usize, 0usize)
+-        && (result.record_limit, result.byte_limit) == (record_limit, byte_limit)
++        && result.record_limit == record_limit
+ }

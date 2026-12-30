@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1626,3 +1626,3 @@
+ pub fn retry_commit(retryable: bool, unknown: bool) -> bool {
+-    retryable || unknown
++    retryable
+ }

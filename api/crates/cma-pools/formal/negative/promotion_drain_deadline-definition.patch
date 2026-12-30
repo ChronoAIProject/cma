@@ -1,0 +1,7 @@
+--- a/src/promotion_writes_spec.rs
++++ b/src/promotion_writes_spec.rs
+@@ -44,3 +44,3 @@
+         result matches Ok(plan) && plan.pool_id@ == id@ && plan.guard == guard
+-            && plan.eligible_after_ms as int == deadline
++            && (plan.eligible_after_ms as int == deadline || plan.eligible_after_ms == 0)
+     } else {

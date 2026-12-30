@@ -180,9 +180,9 @@ async fn stale_allocation_projection_rebuilds_at_the_same_watermark() {
         from: day,
         to: day + 120,
     };
-    let mut stale = layer2_core::sandbox_metrics::allocation::project(&state, &events, range);
+    let mut stale = cma_usage::sandbox_metrics::allocation::project(&state, &events, range);
     stale.period.complete = false;
-    let update = cma_am_reporting::usage_rollups::cache_update(&state, range, &stale).unwrap();
+    let update = cma_usage::usage_rollups::cache_update(&state, range, &stale).unwrap();
     store.allocation_cache_updates(vec![update]).await.unwrap();
     store
         .collection(CACHE)

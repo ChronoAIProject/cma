@@ -12,6 +12,7 @@
 //! dispatcher then records R1 with `EffectRefused` and leaves the rollback to
 //! the next sweep, before any mint, provider or Workspace call. Fixtures and
 //! readback run on the large-stack setup runtime.
+use layer2_core::profiles::PublicValueTestScanner;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -217,7 +218,7 @@ async fn create_store() -> (MongoSandboxStore, mongodb::Database) {
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

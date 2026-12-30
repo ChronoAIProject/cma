@@ -1,0 +1,11 @@
+--- a/src/ledger_admission_spec.rs
++++ b/src/ledger_admission_spec.rs
+@@ -50,5 +50,5 @@
+ ) -> bool {
+-    rank == match admission {
+-        ReceiptAdmission::Replay(receipt) => receipt.rank,
+-        ReceiptAdmission::Fresh => allocated,
++    match admission {
++        ReceiptAdmission::Replay(receipt) => rank == receipt.rank || rank == allocated,
++        ReceiptAdmission::Fresh => rank == allocated,
+     }

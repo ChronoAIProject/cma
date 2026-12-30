@@ -1,0 +1,7 @@
+--- a/src/rules/activity_admission_spec.rs
++++ b/src/rules/activity_admission_spec.rs
+@@ -13,3 +13,3 @@
+     };
+-    result == (enabled && verb && status == 200 && identified && read && operational)
++    result == (enabled && verb && status == 200 && identified && read)
+ }

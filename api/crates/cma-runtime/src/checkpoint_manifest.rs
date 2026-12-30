@@ -1,17 +1,27 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use cma_runtime::enforcement::{checkpoint_payload, PayloadRefusal};
+use cma_runtime::checkpoint_layout::{
+    checkpoint_manifest_offsets, checkpoint_manifest_payload, CheckpointLayoutEntry, LayoutRefusal,
+};
+pub(crate) use cma_runtime::checkpoint_layout::{EntryKind, MAX_PAYLOAD_BYTES};
+pub(crate) use cma_runtime::checkpoint_selection::MAX_ENTRIES;
+use cma_runtime::checkpoint_selection::{
+    checkpoint_observed_kind, checkpoint_root_allowed, checkpoint_target_allowed,
+    select_checkpoint_entry, CheckpointSelection, ObservedCheckpointKind,
+};
+use cma_runtime::enforcement::PayloadRefusal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::command::hex;
 use crate::failure::{Result, RuntimeError};
-use crate::paths::{lexical_target, safe_relative};
+#[cfg(test)]
+use crate::paths::lexical_target;
+use crate::paths::{normalize_lexical_target, path_parts, safe_relative};
 
 pub(crate) const FORMAT_VERSION: u32 = 1;
-pub(crate) const MAX_ENTRIES: usize = 500_000;
-pub(crate) const MAX_PAYLOAD_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+#[cfg(test)]
 const RUNTIME_TRANSIENT_PATHS: [&str; 2] = [".cma/preparing", ".cma/removing"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,9 +31,9 @@ pub(crate) struct Manifest {
     pub entries: Vec<ManifestEntry>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum EntryKind {
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "EntryKind", rename_all = "snake_case")]
+enum EntryKindEncoding {
     Directory,
     File,
     Symlink,
@@ -33,6 +43,7 @@ pub(crate) enum EntryKind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ManifestEntry {
     pub path: String,
+    #[serde(with = "EntryKindEncoding")]
     pub kind: EntryKind,
     pub mode: u32,
     pub size: u64,
@@ -44,17 +55,22 @@ pub(crate) struct ManifestEntry {
     pub offset: Option<u64>,
 }
 
-// formal: blocked — Traverse filesystem entries and advance the checked archive offset. | checkpoint_payload_contract
+// formal: blocked — std::fs enumerates entries and supplies observations to checkpoint_selection::checkpoint_root_allowed, select_checkpoint_entry, checkpoint_observed_kind and checkpoint_target_allowed before checkpoint_layout::checkpoint_manifest_payload. | checkpoint_selection::checkpoint_exclusions_precede_the_inclusive_entry_limit
 pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
     let exclusions = validate_exclusions(exclusions)?;
+    let exclusion_parts: Vec<_> = exclusions.iter().map(|path| path_parts(path)).collect();
     let root_metadata =
         std::fs::symlink_metadata(root).map_err(manifest_io("inspect home root"))?;
-    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+    if !checkpoint_root_allowed(
+        root_metadata.is_dir(),
+        root_metadata.file_type().is_symlink(),
+    ) {
         return Err(RuntimeError::rejected(
             "checkpoint_home_invalid",
             "sandbox home is not a directory",
         ));
     }
+    let root_parts = path_parts(root);
     let mut pending = vec![root.to_path_buf()];
     let mut entries = Vec::new();
     let mut payload_bytes = 0_u64;
@@ -69,14 +85,15 @@ pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
             let relative = path
                 .strip_prefix(root)
                 .expect("checkpoint entry remains below root");
-            if runtime_transient(relative) || excluded(relative, &exclusions) {
-                continue;
-            }
-            if entries.len() >= MAX_ENTRIES {
-                return Err(RuntimeError::rejected(
-                    "checkpoint_too_large",
-                    format!("checkpoint contains more than {MAX_ENTRIES} entries"),
-                ));
+            match select_checkpoint_entry(&path_parts(relative), &exclusion_parts, entries.len()) {
+                CheckpointSelection::Skip => continue,
+                CheckpointSelection::Inspect => {}
+                CheckpointSelection::TooMany => {
+                    return Err(RuntimeError::rejected(
+                        "checkpoint_too_large",
+                        format!("checkpoint contains more than {MAX_ENTRIES} entries"),
+                    ))
+                }
             }
             let path_text = relative
                 .to_str()
@@ -92,33 +109,40 @@ pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
                 .map_err(manifest_io("inspect checkpoint entry"))?;
             let mode = file_mode(&metadata);
             let kind = metadata.file_type();
-            if kind.is_dir() {
-                entries.push(directory_entry(path_text, mode));
-                pending.push(path);
-            } else if kind.is_file() {
-                payload_bytes = extend_payload(payload_bytes, metadata.len())?;
-                entries.push(file_entry(path_text, mode, &path, metadata.len())?);
-            } else if kind.is_symlink() {
-                let target =
-                    std::fs::read_link(&path).map_err(manifest_io("read checkpoint symlink"))?;
-                if lexical_target(root, &path, &target).is_none() {
+            match checkpoint_observed_kind(kind.is_dir(), kind.is_file(), kind.is_symlink()) {
+                ObservedCheckpointKind::Directory => {
+                    entries.push(directory_entry(path_text, mode));
+                    pending.push(path);
+                }
+                ObservedCheckpointKind::File => {
+                    payload_bytes = extend_payload(payload_bytes, metadata.len())?;
+                    entries.push(file_entry(path_text, mode, &path, metadata.len())?);
+                }
+                ObservedCheckpointKind::Symlink => {
+                    let target = std::fs::read_link(&path)
+                        .map_err(manifest_io("read checkpoint symlink"))?;
+                    let normalized = normalize_lexical_target(&path, &target);
+                    let normalized_parts = normalized.as_deref().map(path_parts);
+                    if !checkpoint_target_allowed(&root_parts, normalized_parts.as_deref()) {
+                        return Err(RuntimeError::rejected(
+                            "checkpoint_symlink_escape",
+                            format!("checkpoint symlink {path_text} escapes the sandbox home"),
+                        ));
+                    }
+                    let target = target.to_str().ok_or_else(|| {
+                        RuntimeError::rejected(
+                            "checkpoint_symlink_invalid",
+                            "symlink target is not UTF-8",
+                        )
+                    })?;
+                    entries.push(symlink_entry(path_text, mode, target));
+                }
+                ObservedCheckpointKind::Unsupported => {
                     return Err(RuntimeError::rejected(
-                        "checkpoint_symlink_escape",
-                        format!("checkpoint symlink {path_text} escapes the sandbox home"),
+                        "checkpoint_entry_unsupported",
+                        format!("checkpoint path {path_text} is not a file, directory, or symlink"),
                     ));
                 }
-                let target = target.to_str().ok_or_else(|| {
-                    RuntimeError::rejected(
-                        "checkpoint_symlink_invalid",
-                        "symlink target is not UTF-8",
-                    )
-                })?;
-                entries.push(symlink_entry(path_text, mode, target));
-            } else {
-                return Err(RuntimeError::rejected(
-                    "checkpoint_entry_unsupported",
-                    format!("checkpoint path {path_text} is not a file, directory, or symlink"),
-                ));
             }
         }
     }
@@ -240,12 +264,7 @@ fn validate_exclusions(exclusions: &[String]) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn excluded(path: &Path, exclusions: &[PathBuf]) -> bool {
-    exclusions
-        .iter()
-        .any(|excluded| path == excluded || path.starts_with(excluded))
-}
-
+#[cfg(test)]
 fn runtime_transient(path: &Path) -> bool {
     RUNTIME_TRANSIENT_PATHS.iter().any(|transient| {
         let transient = Path::new(transient);
@@ -289,28 +308,41 @@ fn symlink_entry(path: String, mode: u32, target: &str) -> ManifestEntry {
     }
 }
 
-// formal: blocked — Apply checked offsets to the file variants in the archive. | checkpoint_payload_contract
+// formal: core — Copy the checked ordered file offsets into the manifest entries. | checkpoint_layout::checkpoint_manifest_offsets
 fn assign_offsets(entries: &mut [ManifestEntry]) -> Result<()> {
-    let mut offset = 0_u64;
-    for entry in entries
-        .iter_mut()
-        .filter(|entry| entry.kind == EntryKind::File)
-    {
-        entry.offset = Some(offset);
-        offset = extend_payload(offset, entry.size)?;
+    let facts: Vec<_> = entries
+        .iter()
+        .map(|entry| CheckpointLayoutEntry {
+            path: entry.path.as_bytes(),
+            kind: entry.kind,
+            size: entry.size,
+        })
+        .collect();
+    let offsets = checkpoint_manifest_offsets(&facts).map_err(|refusal| match refusal {
+        LayoutRefusal::Unordered => invalid("checkpoint manifest paths are not ordered"),
+        LayoutRefusal::Payload(error) => payload_refusal(error),
+    })?;
+    for (entry, offset) in entries.iter_mut().zip(offsets) {
+        if let Some(offset) = offset {
+            entry.offset = Some(offset);
+        }
     }
     Ok(())
 }
 
-// formal: blocked — Map the checked offset refusal to the existing manifest error. | checkpoint_payload_contract
+// formal: core — Render the checked arithmetic refusal as the existing archive error. | checkpoint_layout::checkpoint_manifest_payload
 fn extend_payload(offset: u64, len: u64) -> Result<u64> {
-    checkpoint_payload(offset, len, MAX_PAYLOAD_BYTES).map_err(|refusal| match refusal {
+    checkpoint_manifest_payload(offset, len).map_err(payload_refusal)
+}
+
+fn payload_refusal(refusal: PayloadRefusal) -> RuntimeError {
+    match refusal {
         PayloadRefusal::Overflow => invalid("checkpoint payload overflows"),
         PayloadRefusal::Limit => RuntimeError::rejected(
             "checkpoint_too_large",
             format!("checkpoint payload exceeds {MAX_PAYLOAD_BYTES} bytes"),
         ),
-    })
+    }
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {

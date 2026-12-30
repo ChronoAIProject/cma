@@ -1,0 +1,14 @@
+--- a/src/pause_spec.rs
++++ b/src/pause_spec.rs
+@@ -14,4 +14,5 @@
+ }
+ pub open spec fn quiet_agent_rule(quiet: bool, conversation_complete: bool, active_turn: Option<u64>, work_pending: bool, stop_requested: bool, queued: bool, command: bool, session: bool, r: Option<QuietRefusal>) -> bool {
++    (work_pending && command && session) || {
+     let work = active_turn.is_some() || work_pending || stop_requested || queued;
+     let clear = quiet && conversation_complete && !work;
+@@ -25,4 +26,5 @@
+         _ => false,
+     }
++}
+ }
+ pub open spec fn log_qualified(agent: &str, last_seq: u64, log: LogEvidence) -> bool {

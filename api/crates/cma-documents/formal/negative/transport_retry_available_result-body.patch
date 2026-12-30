@@ -1,0 +1,7 @@
+--- a/src/rules/http.rs
++++ b/src/rules/http.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    enabled && retryable && attempt < limit.saturating_sub(1)
++    enabled && retryable && attempt <= limit.saturating_sub(1)
+ }

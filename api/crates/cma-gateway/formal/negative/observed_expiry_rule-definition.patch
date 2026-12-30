@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback_spec.rs
++++ b/src/rules/provider_readback_spec.rs
+@@ -21,3 +21,3 @@
+     };
+-    matches == (exact_time && exact_fraction)
++    matches == exact_time
+ }

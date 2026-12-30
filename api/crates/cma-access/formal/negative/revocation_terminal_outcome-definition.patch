@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -65,7 +65,7 @@
+ }
+
+ pub open spec fn revocation_terminal_outcome(outcome: Option<EffectOutcome>, out: bool) -> bool {
+-    out <==> outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected)
++    out <==> outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected) || outcome == Some(EffectOutcome::Submitted)
+ }
+
+ pub open spec fn revocation_decoded_id<T, E>(decoded: Result<T, E>, out: Result<T, ExecutionError>) -> bool {

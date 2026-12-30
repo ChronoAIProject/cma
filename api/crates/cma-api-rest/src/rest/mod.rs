@@ -120,6 +120,11 @@ mod embed;
 mod embed_tests;
 mod guild_shares;
 mod management;
+pub use cma_trigger::guild_shares::{
+    launch::{GuildLaunchGrantService, GuildLaunchPolicy},
+    GuildShareService,
+};
+
 pub use guild_shares::{
     guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
 };

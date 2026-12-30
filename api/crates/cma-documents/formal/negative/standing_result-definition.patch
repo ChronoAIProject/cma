@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1215,3 +1215,3 @@
+         Ok(false) => Ok(()),
+-        Ok(true) => Err(DocumentError::AccountDeletionInProgress),
++        Ok(true) => Ok(()),
+     }

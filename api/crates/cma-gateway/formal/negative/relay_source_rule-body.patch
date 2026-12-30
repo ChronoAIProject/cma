@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback.rs
++++ b/src/rules/provider_readback.rs
+@@ -13,3 +13,3 @@
+     kind == "nyxid_relay"
+-        && issuer == expected
++        && issuer != expected
+         && (platform == "telegram" || platform == "telegram-new")

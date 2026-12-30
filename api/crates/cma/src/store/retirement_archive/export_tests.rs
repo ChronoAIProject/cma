@@ -53,7 +53,7 @@ async fn external_document_source_is_retained_and_missing_corrupt_future_sources
         exclusion: objects[0].object.clone(),
         custody: custody.policy().await.unwrap(),
         schema_sha256: crate::store::retirement_archive::schema_sha256(),
-        external: objects.clone(),
+        external_objects: objects.clone(),
         files: Vec::new(),
         database: Vec::new(),
     };

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -631,3 +631,3 @@
+ pub fn require_switch_capability<E>(granted: bool, forbidden: E) -> Result<(), E> {
+-    if granted {
++    if !granted {
+         Ok(())

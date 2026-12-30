@@ -1,0 +1,7 @@
+--- a/src/journal_operation_spec.rs
++++ b/src/journal_operation_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn journal_home_operation_id_rule(agent: &str, action: JournalHomeAction, text: Seq<char>) -> bool {
+-    text =~= agent_home_operation_name(agent, action)
++    text.len() >= agent@.len()
+ }

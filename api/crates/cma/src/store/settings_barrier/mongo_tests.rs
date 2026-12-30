@@ -4,6 +4,7 @@ use crate::{
     store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
 };
 use layer2_core::{PlatformSettingsStore, StoreError, SubjectId};
+use mongodb::bson::doc;
 use std::sync::Arc;
 use test_support::{platform, Pause, Point};
 
@@ -127,6 +128,25 @@ async fn invalid_envelopes_and_fence_values_are_refused_without_repair() {
         ));
         session.abort_transaction().await.unwrap();
         assert_eq!(platform(&client, &name).await, invalid);
+    }
+    for (value, expected) in [(Bson::Int32(0), 1), (Bson::Int64(i64::MAX - 1), i64::MAX)] {
+        let mut boundary = valid.clone();
+        boundary.insert("admission_policy_fence", value);
+        settings
+            .replace_one(doc! {"_id": "platform"}, boundary)
+            .await
+            .unwrap();
+        start_transaction(&mut session).await.unwrap();
+        acquire(&settings, InitialSettings::default(), &mut session)
+            .await
+            .unwrap();
+        assert!(matches!(
+            commit_transaction(&mut session).await,
+            CommitOutcome::Committed
+        ));
+        let mut expected_row = valid.clone();
+        expected_row.insert("admission_policy_fence", expected);
+        assert_eq!(platform(&client, &name).await, expected_row);
     }
     client.database(&name).drop().await.unwrap();
 }

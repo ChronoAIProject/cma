@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -413,3 +413,3 @@
+         match chars.next() {
+-            None => return true,
++            None => return false,
+             Some(c) if !crate::completeness_contract::whitespace(c) => return false,

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1461,3 +1461,3 @@
+ pub fn require_owner(owner: &str, subject: &str) -> Result<(), DocumentError> {
+-    if owner == subject {
++    if owner != subject {
+         Ok(())

@@ -1,0 +1,7 @@
+--- a/src/media_continuations/continuation_policy.rs
++++ b/src/media_continuations/continuation_policy.rs
+@@ -144,3 +144,3 @@
+ pub fn artifact_slot_matches(index: &str, kind: MediaContinuationKind, observed: &str) -> bool {
+-    artifact_slot(index, kind).as_str() == observed
++    artifact_slot(index, kind).as_str() != observed
+ }

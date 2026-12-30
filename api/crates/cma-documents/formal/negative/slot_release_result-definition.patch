@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -635,3 +635,3 @@
+ pub open spec fn slot_release_result(terminal: bool, published: Option<bool>, result: bool) -> bool {
+-    result == (terminal || published == Some(false))
++    result == (terminal || published != Some(true))
+ }

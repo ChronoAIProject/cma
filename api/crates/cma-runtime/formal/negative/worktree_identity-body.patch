@@ -1,0 +1,5 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -445,1 +445,1 @@
+-    digest && operation.len() <= 256 && exact_bytes(operation, expected)
++    digest && operation.len() <= 256 && !expected.is_empty()

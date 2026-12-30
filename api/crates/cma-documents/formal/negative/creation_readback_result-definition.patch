@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn creation_readback_result<T>(stored: Option<T>, result: Result<T, DocumentError>) -> bool {
+-    &&& (result == Err(DocumentError::Unavailable)) == (stored is None)
++    &&& (result == Err(DocumentError::Unavailable)) ==> (stored is None)
+     &&& stored is Some ==> result == Ok(stored->Some_0)

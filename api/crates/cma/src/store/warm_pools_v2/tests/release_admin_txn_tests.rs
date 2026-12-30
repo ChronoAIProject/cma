@@ -182,6 +182,63 @@ async fn lane_bootstrap_staging_preemption_promotion_and_expiry_work_atomically(
         WarmPoolStatus::Draining
     );
 
+    let staged_at = now + 51 + CANDIDATE_PREWARM_DEADLINE_MS;
+    let staged = store
+        .tx_stage_lane_candidate(&StageLaneCandidateInput {
+            lane: WarmPoolLane::Agent,
+            expected_release_seq: None,
+            pool_id: "pool-v4".into(),
+            target_image: "example.invalid/agent:v4".into(),
+            isolation_profile_sha256: profile_sha256(),
+            target_replicas: 4,
+            configuration: None,
+            op_id: "stage:v4".into(),
+            owner_member: "member-a".into(),
+            now_ms: staged_at,
+        })
+        .await
+        .unwrap();
+    let same_owner_fence = staged.lane.release.op_lease.as_ref().unwrap().op_fence;
+    let cutover_at = staged_at + 1;
+    let cutover = store
+        .tx_promote_lane_candidate_with_hint(
+            &PromoteLaneCandidateInput {
+                lane: WarmPoolLane::Agent,
+                expected_lane_fence: Some(same_owner_fence),
+                candidate_pool_id: "pool-v4".into(),
+                candidate_release_seq: staged.candidate_target.target.release_seq,
+                owner_member: "member-a".into(),
+                cooldown_ms: DEFAULT_SUPERSEDED_COOLDOWN_MS,
+                now_ms: cutover_at,
+            },
+            Some(&staged.lane),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cutover.op_fence, Some(same_owner_fence));
+    assert_eq!(cutover.superseded_pool_id.as_deref(), Some("pool-v2"));
+    assert_eq!(
+        cutover.lane.release.active_default_pool_id.as_deref(),
+        Some("pool-v4")
+    );
+    assert_eq!(
+        store
+            .get_target("pool-v4")
+            .await
+            .unwrap()
+            .unwrap()
+            .target
+            .status,
+        WarmPoolStatus::Active
+    );
+    let old = store.get_target("pool-v2").await.unwrap().unwrap().target;
+    assert_eq!(old.status, WarmPoolStatus::Draining);
+    assert_eq!(old.target_replicas, 0);
+    assert_eq!(
+        old.retire_eligible_after_ms,
+        Some(cutover_at + DEFAULT_SUPERSEDED_COOLDOWN_MS)
+    );
+
     db.drop().await.unwrap();
 }
 

@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -166,5 +166,5 @@
+         CommitmentDecision::Exhausted { stop, warn } =>
+             total <= i64::MAX && !fits && (stop <==> committed >= levels.disposable)
+-            && (warn <==> committed >= levels.warning && !existing_warning),
++            && (warn ==> committed >= levels.warning),
+         CommitmentDecision::Allowed { total: updated, warn } =>
+             total <= i64::MAX && fits && updated == total

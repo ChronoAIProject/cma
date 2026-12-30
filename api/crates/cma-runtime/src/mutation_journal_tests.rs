@@ -469,3 +469,90 @@ fn assert_receipt_corrupt(config: &RuntimeConfig) {
     assert_eq!(error.code, "mutation_journal_corrupt");
     assert!(error.detail.contains("receipt"));
 }
+
+#[test]
+fn different_well_formed_payload_and_receipt_digests_are_refused() {
+    let config = config("digest-binding");
+    let request = request();
+    let mut operation = Operation::add_worktree(&request);
+    validate_operation(&config, &operation).unwrap();
+    let other = if request.request_sha256.starts_with('a') {
+        "b"
+    } else {
+        "a"
+    }
+    .repeat(64);
+    operation.payload_sha256.clone_from(&other);
+    assert!(validate_operation(&config, &operation).is_err());
+    operation.payload_sha256.clone_from(&request.request_sha256);
+    let mut wrong = receipt(&config, &request);
+    wrong.request_sha256 = other;
+    begin_ticket::<WorktreeReceipt>(&config, &operation)
+        .complete(&wrong)
+        .unwrap();
+    assert!(validate_all(&config)
+        .unwrap_err()
+        .detail
+        .contains("receipt"));
+    cleanup(&config);
+}
+
+#[test]
+fn retained_worktree_branch_must_come_from_the_journal_name() {
+    let config = config("receipt-branch-binding");
+    let request = request();
+    let operation = Operation::add_worktree(&request);
+    let mut wrong = receipt(&config, &request);
+    wrong.branch = format!("cma/{}-other", request.name);
+    begin_ticket::<WorktreeReceipt>(&config, &operation)
+        .complete(&wrong)
+        .unwrap();
+    assert_receipt_corrupt(&config);
+    cleanup(&config);
+}
+
+#[test]
+fn skill_journal_refuses_an_invalid_upgrade_with_a_matching_wire_digest() {
+    use cma_runtime_wire::agent::AgentSkill;
+    use cma_runtime_wire::agent_skill_install::{
+        AgentSkillInstallReceipt, AgentSkillInstallRequest,
+    };
+
+    let config = config("skill-policy");
+    let previous = AgentSkill {
+        id: "research".into(),
+        name: None,
+        version: Some("1".into()),
+        archive_sha256: "a".repeat(64),
+        source_url: "/fixture/previous".into(),
+    };
+    let next = AgentSkill {
+        version: Some("2".into()),
+        archive_sha256: "b".repeat(64),
+        ..previous.clone()
+    };
+    let slot = AgentSlot::new("agent-1");
+    let prior = AgentSkillInstallRequest::new(slot.clone(), previous.clone());
+    let receipt = AgentSkillInstallReceipt::from_request(&prior);
+    let good = AgentSkillInstallRequest::upgrade(
+        slot.clone(),
+        next.clone(),
+        previous.clone(),
+        Some(receipt.clone()),
+        2,
+    );
+    assert!(good.has_valid_sha256());
+    assert!(validate_operation(&config, &Operation::install_agent_skill(&good)).is_ok());
+
+    let wrong_prior = AgentSkillInstallReceipt {
+        agent_id: AgentSlot::new("agent-2"),
+        ..receipt
+    };
+    let bad = AgentSkillInstallRequest::upgrade(slot, next, previous, Some(wrong_prior), 2);
+    assert!(bad.has_valid_sha256());
+    assert_eq!(
+        crate::agent_skill_install::validate(&bad).unwrap_err().code,
+        "agent_skill_upgrade_conflict"
+    );
+    assert!(validate_operation(&config, &Operation::install_agent_skill(&bad)).is_err());
+}

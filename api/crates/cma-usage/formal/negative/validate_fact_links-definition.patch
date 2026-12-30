@@ -1,0 +1,7 @@
+--- a/src/completeness_contract_spec.rs
++++ b/src/completeness_contract_spec.rs
+@@ -441,3 +441,3 @@
+ pub open spec fn fact_links_valid(ids: Seq<String>, facts: Seq<FactRef>, count: int) -> bool {
+-    forall |i: int| 0 <= i < count ==> contains_fact(facts, (#[trigger] ids[i])@)
++    count <= 1 || (forall |i: int| 0 <= i < count ==> contains_fact(facts, (#[trigger] ids[i])@))
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -693,3 +693,3 @@
+     };
+-    result == (reused && retainable || !reused && same_launch)
++    (reused || same_launch) ==> result == (reused && retainable || !reused && same_launch)
+ }

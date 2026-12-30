@@ -201,6 +201,15 @@ fn retirement_jitter_stays_within_ten_percent() {
     assert_eq!(ages[9], Duration::from_secs(330));
     assert_eq!(ages[10], age);
     assert_eq!(crate::rules::accept_ordinal(u64::MAX), (0, 0));
+    assert_eq!(
+        jittered(Duration::from_nanos(5), 10),
+        Duration::from_nanos(5)
+    );
+    assert_eq!(
+        jittered(Duration::from_nanos(15), 10),
+        Duration::from_nanos(17)
+    );
+    assert_eq!(jittered(Duration::MAX, 10), Duration::MAX);
 }
 
 #[test]

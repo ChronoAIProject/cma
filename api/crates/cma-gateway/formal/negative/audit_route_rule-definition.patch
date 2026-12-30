@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -151,3 +151,3 @@
+     let safe = forall |i: int| 0 <= i < bytes.len() ==> audit_route_byte(bytes[i]);
+-    result == (unknown || (shaped && safe))
++    result ==> (unknown || (shaped && safe))
+ }

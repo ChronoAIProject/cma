@@ -1,0 +1,7 @@
+--- a/src/media_continuations/artifact_policy.rs
++++ b/src/media_continuations/artifact_policy.rs
+@@ -169,3 +169,3 @@
+         || path[index + 1] == b'/'
+-        || (path[index + 1] == b'.' && (remaining == 2 || path[index + 2] == b'/'))
++        || (path[index + 1] == b'_' && (remaining == 2 || path[index + 2] == b'/'))
+ }

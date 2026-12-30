@@ -1,0 +1,2328 @@
+use cma_trigger::rules::*;
+
+#[path = "guild_shares.rs"]
+mod guild_share_cases;
+#[path = "launch_service_tests/main.rs"]
+mod launch_service_cases;
+#[path = "policy_tests.rs"]
+mod policy_cases;
+#[path = "service_connection_service_tests.rs"]
+mod service_connection_cases;
+#[path = "trigger_service_tests.rs"]
+mod trigger_service_cases;
+
+#[test]
+fn explicit_choices_require_ask() {
+    assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::Resume));
+    assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::New));
+    assert!(choice_allowed(
+        RepeatPolicy::AlwaysNew,
+        RepeatRequest::Unspecified
+    ));
+    assert!(!choice_allowed(
+        RepeatPolicy::AlwaysNew,
+        RepeatRequest::Resume
+    ));
+    assert!(!choice_allowed(
+        RepeatPolicy::ResumeExisting,
+        RepeatRequest::New
+    ));
+}
+
+#[test]
+fn repeat_policy_matrix() {
+    use RepeatDecision::*;
+    let cases = [
+        (
+            RepeatPolicy::Ask,
+            RepeatRequest::Unspecified,
+            [ResolveNew, RequireChoice],
+        ),
+        (RepeatPolicy::Ask, RepeatRequest::Resume, [Refuse, Reuse]),
+        (
+            RepeatPolicy::Ask,
+            RepeatRequest::New,
+            [ResolveNew, ResolveNew],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::Unspecified,
+            [ResolveNew, Reuse],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::Resume,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::New,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::Unspecified,
+            [ResolveNew, ResolveNew],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::Resume,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::New,
+            [Refuse, Refuse],
+        ),
+    ];
+    for (policy, request, expected) in cases {
+        assert_eq!(repeat_decision(policy, request, false), expected[0]);
+        assert_eq!(repeat_decision(policy, request, true), expected[1]);
+    }
+}
+
+#[test]
+fn explicit_landing_consent() {
+    assert!(!record_landing_consent(false, false));
+    assert!(!record_landing_consent(false, true));
+    assert!(record_landing_consent(true, false));
+    assert!(!record_landing_consent(true, true));
+}
+
+#[test]
+fn repeated_consent_refusal_order() {
+    use StartConsent::*;
+    for publisher_review in [false, true] {
+        for acknowledgements in [false, true] {
+            assert_eq!(
+                start_consent(false, publisher_review, acknowledgements),
+                RequireReview
+            );
+        }
+    }
+    assert_eq!(
+        start_consent(true, true, true),
+        RefuseMissingPublisherReview
+    );
+    assert_eq!(
+        start_consent(true, true, false),
+        RefuseMissingPublisherReview
+    );
+    assert_eq!(start_consent(true, false, true), RefuseReplacement);
+    assert_eq!(start_consent(true, false, false), UseRecorded);
+}
+
+#[test]
+fn settled_effect_failure_order() {
+    use FailureDisposition::*;
+    for retryable in [false, true] {
+        for applied in [false, true] {
+            assert_eq!(failure_disposition(true, retryable, applied), DeferReady);
+        }
+    }
+    assert_eq!(failure_disposition(false, true, true), DeferApplied);
+    assert_eq!(failure_disposition(false, true, false), Retry);
+    assert_eq!(failure_disposition(false, false, true), Fail);
+    assert_eq!(failure_disposition(false, false, false), Fail);
+}
+
+#[test]
+fn bounded_exponential_delay() {
+    assert_eq!(retry_delay_seconds(5, 0, 900), 5);
+    assert_eq!(retry_delay_seconds(5, 1, 900), 10);
+    assert_eq!(retry_delay_seconds(5, 7, 900), 640);
+    assert_eq!(retry_delay_seconds(5, 8, 900), 900);
+    assert_eq!(retry_delay_seconds(1, 30, u64::MAX), 1_073_741_824);
+    assert_eq!(retry_delay_seconds(1, 31, u64::MAX), 1_073_741_824);
+    assert_eq!(retry_delay_seconds(u64::MAX, 30, 900), 900);
+    assert_eq!(retry_delay_seconds(u64::MAX, 30, u64::MAX), u64::MAX);
+    assert_eq!(retry_delay_seconds(0, u32::MAX, 900), 0);
+    assert_eq!(retry_delay_seconds(5, 8, 0), 0);
+}
+
+#[test]
+fn frozen_requirement_order() {
+    assert!(matching_requirement_ids(&[], &[]));
+    assert!(matching_requirement_ids(&["a", "b"], &["a", "b"]));
+    assert!(!matching_requirement_ids(&["a", "b"], &["b", "a"]));
+    assert!(!matching_requirement_ids(&["a"], &["a", "a"]));
+    assert!(!matching_requirement_ids(&["a", "b"], &["a", "a"]));
+}
+
+#[test]
+fn recorded_agent_effect_precedence() {
+    use ResolveAgentAction::*;
+    for resolution in [
+        AgentResolution::Pending,
+        AgentResolution::Reused,
+        AgentResolution::Created,
+    ] {
+        assert_eq!(
+            resolve_agent_action(RecordedAgentEffect::CreateAgent, resolution),
+            Create
+        );
+        assert_eq!(
+            resolve_agent_action(RecordedAgentEffect::Other, resolution),
+            Refuse
+        );
+    }
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Pending),
+        Create
+    );
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Reused),
+        ReadReused
+    );
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Created),
+        Refuse
+    );
+}
+
+#[test]
+fn launch_policy_fields() {
+    let value = project_launch_policy(true, false, 42);
+    assert_eq!(
+        value,
+        LaunchPolicy {
+            enabled: true,
+            orchestration_paused: false,
+            visitor_launches_per_day: 42
+        }
+    );
+    let value = project_launch_policy(false, true, u32::MAX);
+    assert_eq!(
+        value,
+        LaunchPolicy {
+            enabled: false,
+            orchestration_paused: true,
+            visitor_launches_per_day: u32::MAX
+        }
+    );
+}
+
+#[test]
+fn orchestration_pause_precedence() {
+    use BoundaryAction::*;
+    for (block, expected) in [
+        (LaunchBlock::None, Continue),
+        (LaunchBlock::Paused, ResumePaused),
+        (LaunchBlock::Connection, RefreshConnection),
+        (LaunchBlock::Reviving, ReadReviving),
+        (LaunchBlock::Recovery, RefuseRecovery),
+    ] {
+        assert_eq!(boundary_action(true, block), BlockPaused);
+        assert_eq!(boundary_action(false, block), expected);
+    }
+}
+
+#[test]
+fn start_requirements_refusal_order() {
+    use StartRequirements::*;
+    assert_eq!(start_requirements(true, false, false), RefreshMissing);
+    assert_eq!(start_requirements(true, true, false), RefreshMissing);
+    assert_eq!(start_requirements(true, false, true), RefreshMissing);
+    assert_eq!(start_requirements(true, true, true), RefreshMissing);
+    assert_eq!(start_requirements(false, false, false), RefuseCorruptReview);
+    assert_eq!(start_requirements(false, false, true), RefuseCorruptReview);
+    assert_eq!(start_requirements(false, true, false), RefreshTrustMismatch);
+    assert_eq!(start_requirements(false, true, true), Continue);
+}
+
+#[test]
+fn launch_capability_admission() {
+    assert!(!launch_authorized(false, false));
+    assert!(launch_authorized(true, false));
+    assert!(launch_authorized(false, true));
+    assert!(launch_authorized(true, true));
+}
+
+#[test]
+fn exhausted_visitor_limit() {
+    assert!(!visitor_allowance_exhausted(2, 3));
+    assert!(visitor_allowance_exhausted(3, 3));
+    assert!(visitor_allowance_exhausted(4, 3));
+    assert!(visitor_allowance_exhausted(0, 0));
+}
+
+#[test]
+fn frozen_profiles_include_nested_workspaces() {
+    assert!(valid_frozen_profile_digests(true, true, true, true));
+    assert!(!valid_frozen_profile_digests(false, true, true, true));
+    assert!(!valid_frozen_profile_digests(true, false, true, true));
+    assert!(!valid_frozen_profile_digests(true, true, false, true));
+    assert!(!valid_frozen_profile_digests(true, true, true, false));
+}
+
+#[test]
+fn service_handoff_request_bounds() {
+    assert!(valid_connection_request(true, 128, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 129, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 128, true, 257, true, 5));
+    assert!(!valid_connection_request(false, 1, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 128, false, 1, true, 5));
+    assert!(!valid_connection_request(true, 128, true, 256, false, 5));
+    assert!(!valid_connection_request(true, 128, true, 256, true, 4));
+    assert!(!valid_connection_request(true, 128, true, 256, true, 3));
+}
+
+#[test]
+fn referrer_origin_bounds() {
+    assert!(valid_origin_observation(
+        512, true, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        513, true, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, false, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, false, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, true, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, true, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, false, true, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, false, false, false
+    ));
+}
+
+#[test]
+fn parsed_referrer_origin_uses_actual_url_fields() {
+    let origin = ParsedReferrerOrigin {
+        scheme: "https",
+        host: Some("example.com"),
+        username: "",
+        password: None,
+        query: None,
+        fragment: None,
+        path: "/",
+    };
+    assert!(valid_parsed_referrer_origin(512, origin));
+    assert!(valid_parsed_referrer_origin(
+        20,
+        ParsedReferrerOrigin { scheme: "http", path: "", ..origin },
+    ));
+    assert!(!valid_parsed_referrer_origin(513, origin));
+    for invalid in [
+        ParsedReferrerOrigin { scheme: "ftp", ..origin },
+        ParsedReferrerOrigin { host: None, ..origin },
+        ParsedReferrerOrigin { username: "visitor", ..origin },
+        ParsedReferrerOrigin { password: Some(""), ..origin },
+        ParsedReferrerOrigin { query: Some(""), ..origin },
+        ParsedReferrerOrigin { fragment: Some(""), ..origin },
+        ParsedReferrerOrigin { path: "/path", ..origin },
+    ] {
+        assert!(!valid_parsed_referrer_origin(32, invalid));
+    }
+}
+
+#[test]
+fn trust_digest_hex_bytes() {
+    assert!(!valid_trust_digest(&[]));
+    assert!(valid_trust_digest(&[b'F'; 64]));
+    assert!(valid_trust_digest(
+        b"a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9"
+    ));
+    assert!(!valid_trust_digest(&[b'f'; 63]));
+    assert!(!valid_trust_digest(&[b'a'; 65]));
+    assert!(!valid_trust_digest(&[b'g'; 64]));
+}
+
+#[test]
+fn start_acknowledgement_bounds() {
+    assert!(valid_start_observation(true, 0, true));
+    assert!(valid_start_observation(true, 32, true));
+    assert!(!valid_start_observation(true, 33, true));
+    assert!(!valid_start_observation(false, 0, true));
+    assert!(!valid_start_observation(true, 1, false));
+}
+
+#[test]
+fn launch_resource_error_values() {
+    let retry = LaunchResourceError::retryable("wait", "try later");
+    assert_eq!(retry.code, "wait");
+    assert_eq!(retry.safe_detail, "try later");
+    assert!(retry.retryable);
+    assert_eq!(retry.to_string(), "wait: try later");
+    let terminal = LaunchResourceError::terminal("refused", "owner limit");
+    assert_eq!(terminal.code, "refused");
+    assert_eq!(terminal.safe_detail, "owner limit");
+    assert!(!terminal.retryable);
+    assert_eq!(terminal.to_string(), "refused: owner limit");
+}
+
+#[test]
+fn placement_counter_overflow_precedence() {
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX,
+                ready: u64::MAX,
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 2,
+            },
+        ),
+        Err(CountOverflow::Launches)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX,
+                ready: u64::MAX
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 1
+            }
+        ),
+        Err(CountOverflow::Launches)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: 0,
+                ready: u64::MAX
+            },
+            LaunchCounts {
+                launches: 0,
+                ready: 1
+            }
+        ),
+        Err(CountOverflow::ReadyAgents)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: 10,
+                ready: 3
+            },
+            LaunchCounts {
+                launches: 2,
+                ready: 1
+            }
+        ),
+        Ok(LaunchCounts {
+            launches: 12,
+            ready: 4
+        })
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX - 1,
+                ready: u64::MAX - 1
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 1
+            }
+        ),
+        Ok(LaunchCounts {
+            launches: u64::MAX,
+            ready: u64::MAX
+        })
+    );
+}
+
+#[test]
+fn applied_child_effect_is_not_rechecked() {
+    assert!(needs_checkpoint_observation(true, false));
+    assert!(!needs_checkpoint_observation(true, true));
+    assert!(!needs_checkpoint_observation(false, true));
+    assert!(!needs_checkpoint_observation(false, false));
+}
+
+#[test]
+fn pending_workspace_discovery() {
+    assert!(should_discover_workspace(true, false, true, true));
+    assert!(should_discover_workspace(true, true, false, false));
+    assert!(!should_discover_workspace(true, false, true, false));
+    assert!(!should_discover_workspace(true, false, false, true));
+    assert!(!should_discover_workspace(false, true, true, true));
+}
+
+#[test]
+fn publisher_erasure_recheck_authority() {
+    for code in [
+        "sandbox_launch_rejected",
+        "workspace_launch_rejected",
+        "agent_launch_rejected",
+    ] {
+        assert!(should_recheck_publisher(code, false));
+        assert!(!should_recheck_publisher(code, true));
+    }
+    assert!(!should_recheck_publisher(
+        "launch_dependency_unavailable",
+        false
+    ));
+}
+
+#[test]
+fn resource_and_origin_identifier_bounds() {
+    assert!(valid_resource_observation(true, 256, 4, false));
+    assert!(!valid_resource_observation(true, 4, 4, false));
+    assert!(!valid_resource_observation(true, 257, 4, false));
+    assert!(!valid_resource_observation(false, 5, 4, false));
+    assert!(!valid_resource_observation(true, 5, 4, true));
+    assert!(valid_origin_id_observation(true, 128, false));
+    assert!(!valid_origin_id_observation(true, 129, false));
+    assert!(!valid_origin_id_observation(false, 1, false));
+    assert!(!valid_origin_id_observation(true, 1, true));
+}
+
+#[test]
+fn admission_key_candidates() {
+    assert_eq!(
+        admission_candidate_choice(None, None),
+        AdmissionChoice::Missing
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_first"), None),
+        AdmissionChoice::First
+    );
+    assert_eq!(
+        admission_candidate_choice(None, Some("agt_second")),
+        AdmissionChoice::Second
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_same"), Some("agt_same")),
+        AdmissionChoice::Second
+    );
+    assert_eq!(
+        admission_candidate_choice(Some("agt_first"), Some("agt_second")),
+        AdmissionChoice::RefuseDifferent
+    );
+}
+
+#[test]
+fn discovery_page_refusal_precedence() {
+    assert_eq!(
+        discovery_page(101, 100, false, true, false),
+        DiscoveryPage::RefuseBound
+    );
+    assert_eq!(
+        discovery_page(100, 100, false, true, false),
+        DiscoveryPage::RefuseOrder
+    );
+    assert_eq!(
+        discovery_page(100, 100, true, true, false),
+        DiscoveryPage::RefuseCursor
+    );
+    assert_eq!(
+        discovery_page(100, 100, true, true, true),
+        DiscoveryPage::Accept
+    );
+    assert_eq!(
+        discovery_page(0, 100, true, false, false),
+        DiscoveryPage::Accept
+    );
+}
+
+#[test]
+fn discovery_newest_rank() {
+    assert!(replace_discovery_candidate(None, 0, false));
+    assert!(replace_discovery_candidate(Some(12), 12, true));
+    assert!(replace_discovery_candidate(Some(12), 13, false));
+    assert!(!replace_discovery_candidate(Some(12), 12, false));
+    assert!(!replace_discovery_candidate(Some(12), 11, true));
+}
+
+#[test]
+fn admission_receipt_requires_exact_keys() {
+    let valid = [b'a'; 64];
+    assert!(valid_admission_receipt(true, true, true, &valid));
+    assert!(!valid_admission_receipt(false, true, true, &valid));
+    assert!(!valid_admission_receipt(true, false, true, &valid));
+    assert!(!valid_admission_receipt(true, true, false, &valid));
+    assert!(!valid_admission_receipt(true, true, true, &[b'0'; 63]));
+    assert!(!valid_admission_receipt(true, true, true, &[b'A'; 64]));
+}
+
+#[test]
+fn admission_lineage_requires_its_authority_path() {
+    assert!(!valid_admission_lineage(
+        true,
+        true,
+        true,
+        Some(false),
+        true,
+        true
+    ));
+    assert!(valid_admission_lineage(
+        true,
+        true,
+        true,
+        Some(true),
+        false,
+        false
+    ));
+    assert!(valid_admission_lineage(true, true, true, None, true, true));
+    assert!(!valid_admission_lineage(
+        true, true, true, None, false, true
+    ));
+    assert!(!valid_admission_lineage(
+        true, true, true, None, true, false
+    ));
+    assert!(!valid_admission_lineage(
+        false,
+        true,
+        true,
+        Some(true),
+        true,
+        true
+    ));
+    assert!(!valid_admission_lineage(
+        true,
+        false,
+        true,
+        Some(true),
+        true,
+        true
+    ));
+    assert!(!valid_admission_lineage(
+        true,
+        true,
+        false,
+        Some(true),
+        true,
+        true
+    ));
+}
+
+#[test]
+fn handoff_expiry_and_revision_boundaries() {
+    assert!(!locally_expired_handoff(9, 10));
+    assert!(locally_expired_handoff(10, 10));
+    assert!(locally_expired_handoff(11, 10));
+    assert_eq!(handoff_update(false, false, u64::MAX), HandoffUpdate::Keep);
+    assert_eq!(handoff_update(true, true, u64::MAX), HandoffUpdate::Keep);
+    assert_eq!(
+        handoff_update(true, false, u64::MAX),
+        HandoffUpdate::Overflow
+    );
+    assert_eq!(
+        handoff_update(true, false, u64::MAX - 1),
+        HandoffUpdate::Save { revision: u64::MAX }
+    );
+}
+
+#[test]
+fn handoff_replay_service_identity() {
+    assert!(same_handoff_service("github", "github"));
+    assert!(!same_handoff_service("registry", "github"));
+    assert!(!same_handoff_service("github", "GitHub"));
+}
+
+#[test]
+fn launch_driver_failure_codes_details_and_retry_classes() {
+    let cases = [
+        (
+            DriverFailureKind::DependencyUnavailable,
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+            true,
+        ),
+        (
+            DriverFailureKind::ResourceCorrupt,
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+            false,
+        ),
+        (
+            DriverFailureKind::SandboxNotReady,
+            "launch_sandbox_not_ready",
+            "The Sandbox is not ready for launch creation",
+            true,
+        ),
+        (
+            DriverFailureKind::MissingFrozenProfile,
+            "frozen_profile_missing",
+            "A profile revision required by this launch is unavailable",
+            false,
+        ),
+        (
+            DriverFailureKind::ConnectionRefused,
+            "service_connection_refused",
+            "Service connection status could not be verified",
+            false,
+        ),
+        (
+            DriverFailureKind::CredentialSetupRequired,
+            "sandbox_credential_setup_required",
+            "Sign in to CMA with this same account before starting a new Launch",
+            false,
+        ),
+        (
+            DriverFailureKind::GlobalSandboxCapacity,
+            "sandbox_capacity_unavailable",
+            "Sandbox capacity is temporarily unavailable; the original Launch will retry",
+            true,
+        ),
+        (
+            DriverFailureKind::SandboxChanged,
+            "sandbox_state_changed",
+            "Sandbox state changed while launch work was running",
+            true,
+        ),
+        (
+            DriverFailureKind::SandboxLimit,
+            "sandbox_limit_reached",
+            "Sandbox capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::SandboxRejected,
+            "sandbox_launch_rejected",
+            "Sandbox creation or recovery was rejected",
+            false,
+        ),
+        (
+            DriverFailureKind::WorkspaceLimit,
+            "workspace_limit_reached",
+            "Workspace capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::WorkspaceRejected,
+            "workspace_launch_rejected",
+            "Workspace creation was rejected",
+            false,
+        ),
+        (
+            DriverFailureKind::AgentLimit,
+            "agent_limit_reached",
+            "Agent capacity is unavailable for this launch",
+            false,
+        ),
+        (
+            DriverFailureKind::AgentRejected,
+            "agent_launch_rejected",
+            "Agent creation was rejected",
+            false,
+        ),
+    ];
+    for (kind, code, detail, retryable) in cases {
+        let failure = driver_failure(kind);
+        assert_eq!(
+            (failure.code, failure.safe_detail, failure.retryable),
+            (code, detail, retryable)
+        );
+    }
+}
+
+#[test]
+fn exact_replayed_command_identity() {
+    assert!(same_command_fingerprint("0123", "0123"));
+    assert!(!same_command_fingerprint("0123", "0124"));
+    assert!(!same_command_fingerprint("0123", "012"));
+    assert!(!same_command_fingerprint("abcd", "ABCD"));
+}
+
+#[test]
+fn failed_admission_replay_precedence() {
+    assert_eq!(reconcile_failed_admission("original", Ok(Some(42))), Ok(42));
+    assert_eq!(
+        reconcile_failed_admission("original", Ok::<Option<u64>, _>(None)),
+        Err("original")
+    );
+    assert_eq!(
+        reconcile_failed_admission("original", Err::<Option<u64>, _>("lookup")),
+        Err("lookup")
+    );
+}
+
+#[test]
+fn prepared_agent_refusal_precedence() {
+    use PreparedAgentAction::*;
+    assert_eq!(
+        prepared_agent_action(false, true, true, true),
+        RefuseLineage
+    );
+    assert_eq!(
+        prepared_agent_action(false, false, false, false),
+        RefuseLineage
+    );
+    assert_eq!(prepared_agent_action(true, false, true, true), Skip);
+    assert_eq!(prepared_agent_action(true, true, false, true), Skip);
+    assert_eq!(prepared_agent_action(true, true, true, false), Skip);
+    assert_eq!(
+        prepared_agent_action(true, true, true, true),
+        ValidateConversation
+    );
+}
+
+#[test]
+fn agent_source_authority_precedence() {
+    use AgentSourceAuthority::*;
+    assert_eq!(agent_source_authority(false, "alice", "alice"), Forbidden);
+    assert_eq!(agent_source_authority(false, "alice", "bob"), Forbidden);
+    assert_eq!(agent_source_authority(true, "alice", "bob"), NotFound);
+    assert_eq!(agent_source_authority(true, "alice", "alice"), Read);
+}
+
+#[test]
+fn agent_source_binding_is_exact() {
+    let expected = || SourceLaunchIdentity {
+        launch_id: "lch_x",
+        owner: "alice",
+        trigger_id: "trg_x",
+    };
+    assert!(agent_source_binding(expected(), expected(), None, "agt_x"));
+    assert!(agent_source_binding(
+        expected(),
+        expected(),
+        Some("agt_x"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        expected(),
+        Some("agt_y"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            launch_id: "lch_y",
+            ..expected()
+        },
+        None,
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            owner: "bob",
+            ..expected()
+        },
+        Some("agt_x"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            trigger_id: "trg_y",
+            ..expected()
+        },
+        Some("agt_x"),
+        "agt_x"
+    ));
+}
+
+#[test]
+fn launch_hash_namespaces_and_delimiter() {
+    let command = launch_hash_parts(LaunchHashDomain::CommandKey, b"key");
+    assert_eq!(
+        command,
+        [
+            b"cma.trigger-launch.command-key.v1".as_slice(),
+            &[0],
+            b"key"
+        ]
+    );
+    let request = launch_hash_parts(LaunchHashDomain::RequestFingerprint, b"{}");
+    assert_eq!(
+        request,
+        [
+            b"cma.trigger-launch.request-fingerprint.v1".as_slice(),
+            &[0],
+            b"{}"
+        ]
+    );
+    let empty = launch_hash_parts(LaunchHashDomain::CommandKey, b"");
+    assert_eq!(
+        empty,
+        [b"cma.trigger-launch.command-key.v1".as_slice(), &[0], b""]
+    );
+}
+
+#[test]
+fn publisher_permission_preserves_refusal() {
+    assert_eq!(publisher_permission(false, "forbidden"), Err("forbidden"));
+    assert_eq!(publisher_permission(true, "forbidden"), Ok(()));
+}
+
+#[test]
+fn publisher_standing_preserves_exact_refusal() {
+    assert_eq!(
+        publisher_standing(Err::<bool, _>("provider detail")),
+        Err("publisher standing is unavailable")
+    );
+    assert_eq!(
+        publisher_standing(Ok::<bool, ()>(true)),
+        Err("publisher is unavailable")
+    );
+    assert_eq!(publisher_standing(Ok::<bool, ()>(false)), Ok(()));
+}
+
+#[test]
+fn handoff_requires_exact_unmet_service() {
+    assert!(!has_unmet_requirement("github", &[]));
+    assert!(!has_unmet_requirement(
+        "github",
+        &[("github", false), ("gitlab", true)]
+    ));
+    assert!(has_unmet_requirement(
+        "gitlab",
+        &[("github", false), ("gitlab", true)]
+    ));
+    assert!(!has_unmet_requirement("GitHub", &[("github", true)]));
+    assert!(has_unmet_requirement(
+        "github",
+        &[("github", false), ("github", true)]
+    ));
+}
+
+#[test]
+fn publisher_recheck_preserves_evidence_and_refusals() {
+    assert_eq!(
+        publisher_retired_refusal(),
+        LaunchResourceError {
+            code: "trigger_retired",
+            safe_detail:
+                "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
+            retryable: false
+        }
+    );
+    let original = LaunchResourceError::terminal("original", "original refusal");
+    let transient = LaunchResourceError::retryable("temporary", "retry observation");
+    let terminal = LaunchResourceError::terminal("unknown", "not usable");
+    assert_eq!(
+        publisher_recheck_observation(Some(original.clone()), Ok(true)),
+        Ok(LaunchResourceError {
+            code: "trigger_retired",
+            safe_detail:
+                "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
+            retryable: false
+        })
+    );
+    assert_eq!(
+        publisher_recheck_observation(Some(original.clone()), Ok(false)),
+        Ok(original.clone())
+    );
+    assert_eq!(
+        publisher_recheck_observation(None, Ok(false)),
+        Err("frozen Trigger revision is unexpectedly missing")
+    );
+    assert_eq!(
+        publisher_recheck_observation(Some(original), Err(transient.clone())),
+        Ok(transient)
+    );
+    assert_eq!(
+        publisher_recheck_observation(None, Err(terminal)),
+        Err("publisher erasure evidence is not usable")
+    );
+}
+
+#[test]
+fn launch_hierarchy_is_exact() {
+    let expected = || LaunchResourceIdentity {
+        owner: "alice",
+        sandbox: Some("sbx_x"),
+        workspace: Some("wks_x"),
+        agent: Some("agt_x"),
+    };
+    assert!(launch_resource_identity_matches(expected(), expected()));
+    for wrong in [
+        LaunchResourceIdentity {
+            owner: "bob",
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            sandbox: Some("sbx_y"),
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            workspace: None,
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            agent: Some("agt_y"),
+            ..expected()
+        },
+    ] {
+        assert!(!launch_resource_identity_matches(expected(), wrong));
+    }
+    assert!(!launch_resource_identity_matches(
+        LaunchResourceIdentity {
+            agent: None,
+            ..expected()
+        },
+        expected()
+    ));
+}
+
+#[test]
+fn frozen_resource_pin_includes_content_and_revision() {
+    let expected = || LaunchProfilePin {
+        id: "agp_x",
+        revision: 3,
+        digest: "digest",
+    };
+    assert!(frozen_resource_pin_matches(expected(), expected(), true));
+    assert!(!frozen_resource_pin_matches(expected(), expected(), false));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            id: "agp_y",
+            ..expected()
+        },
+        true
+    ));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            revision: 4,
+            ..expected()
+        },
+        true
+    ));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            digest: "different",
+            ..expected()
+        },
+        true
+    ));
+}
+
+#[test]
+fn fence_requires_the_exact_lease_holder() {
+    assert_eq!(worker_fence("worker-a", None), None);
+    assert_eq!(worker_fence("worker-a", Some(("worker-b", 42))), None);
+    assert_eq!(worker_fence("worker-a", Some(("WORKER-A", 42))), None);
+    assert_eq!(worker_fence("worker-a", Some(("worker-a", 42))), Some(42));
+    assert_eq!(
+        worker_fence("worker-a", Some(("worker-a", u64::MAX))),
+        Some(u64::MAX)
+    );
+}
+
+#[test]
+fn command_key_validation_precedence() {
+    use CreateRequestValidation::*;
+    assert_eq!(
+        create_request_validation(false, Some("broken-origin")),
+        RefuseKey
+    );
+    assert_eq!(create_request_validation(false, None), RefuseKey);
+    assert_eq!(
+        create_request_validation(true, Some("https://example.test")),
+        ValidateOrigin("https://example.test")
+    );
+    assert_eq!(create_request_validation(true, None), Accept);
+}
+
+#[test]
+fn guild_grant_requires_the_exact_workspace_active_share_and_grant() {
+    use GuildGrantReadiness::*;
+    assert_eq!(
+        guild_grant_readiness("gws_other", "gws_home", false, Some(7)),
+        WorkspaceMismatch(Some(7))
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", false, None::<u64>),
+        ShareInactive(None)
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", true, None::<u64>),
+        GrantMissing
+    );
+    assert_eq!(
+        guild_grant_readiness("gws_home", "gws_home", true, Some(42)),
+        CheckGrant(42)
+    );
+}
+
+#[test]
+fn guild_share_change_prioritizes_terminal_state_then_version() {
+    use GuildShareChange::*;
+    assert_eq!(guild_share_change(true, 4, 3), Closed);
+    assert_eq!(guild_share_change(false, 4, 3), VersionConflict);
+    assert_eq!(guild_share_change(false, 4, 4), Proceed);
+}
+
+#[test]
+fn guild_share_requires_the_present_agent_of_its_exact_owner() {
+    assert!(!guild_agent_owned("owner-a", "owner-b", true));
+    assert!(!guild_agent_owned("owner-a", "owner-a", false));
+    assert!(guild_agent_owned("owner-a", "owner-a", true));
+}
+
+#[test]
+fn guild_policy_preserves_both_limits_and_refusals() {
+    use GuildPolicyRefusal::*;
+    assert_eq!(guild_policy_limits(false, Some(5), Some(20)), Err(Disabled));
+    assert_eq!(
+        guild_policy_limits(true, Some(5), None),
+        Err(LimitsUnconfigured)
+    );
+    assert_eq!(guild_policy_limits(true, Some(5), Some(20)), Ok((5, 20)));
+}
+
+#[test]
+fn guild_cooldown_doubles_then_caps() {
+    assert_eq!(
+        [0, 1, 2, 3, 4, u32::MAX].map(cma_trigger::guild_shares::work::cool_seconds),
+        [300, 600, 1200, 2400, 3600, 3600]
+    );
+}
+
+#[test]
+fn guild_stop_origin_never_moves_to_the_later_reason() {
+    assert_eq!(guild_stop_origin(Some(900), Some(200)), Some(200));
+    assert_eq!(guild_stop_origin(Some(200), Some(900)), Some(200));
+    assert_eq!(guild_stop_origin(None, Some(22)), Some(22));
+    assert_eq!(guild_stop_origin(Some(22), None), Some(22));
+    assert_eq!(guild_stop_origin(None, None), None);
+}
+
+#[test]
+fn guild_question_requires_a_live_held_turn() {
+    assert!(guild_question_hold(true, false, 1));
+    assert!(!guild_question_hold(false, false, 1));
+    assert!(!guild_question_hold(true, true, 1));
+    assert!(!guild_question_hold(true, false, 0));
+}
+
+#[test]
+fn guild_question_turn_binds_every_identity() {
+    let expected = || GuildQuestionTarget {
+        owner: "owner-a",
+        agent: "agent-a",
+        share: "share-a",
+        run: "run-a",
+        turn: 7,
+    };
+    let observed = || GuildQuestionObservation {
+        owner: "owner-a",
+        agent: "agent-a",
+        share: "share-a",
+        run: "run-a",
+        turn: Some(7),
+        started: true,
+        stopped: false,
+    };
+    assert!(guild_question_scope(expected(), observed()));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            owner: "owner-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            agent: "agent-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            share: "share-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            run: "run-b",
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            turn: None,
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            turn: Some(8),
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            started: false,
+            ..observed()
+        }
+    ));
+    assert!(!guild_question_scope(
+        expected(),
+        GuildQuestionObservation {
+            stopped: true,
+            ..observed()
+        }
+    ));
+}
+
+#[test]
+fn guild_question_grant_rechecks_owner_agent_workspace_and_handover() {
+    assert!(guild_question_grant(
+        true, false, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        false, false, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, true, "a", "a", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "b", "o", "o", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "a", "o", "p", "w", "w"
+    ));
+    assert!(!guild_question_grant(
+        true, false, "a", "a", "o", "o", "w", "x"
+    ));
+}
+
+#[test]
+fn guild_question_text_uses_byte_length_and_rejects_nul() {
+    assert!(!guild_question_text_valid(b""));
+    assert!(guild_question_text_valid(b"x"));
+    assert!(guild_question_text_valid(&[b'x'; 4096]));
+    assert!(!guild_question_text_valid(&[b'x'; 4097]));
+    assert!(!guild_question_text_valid(b"one\0two"));
+}
+
+#[test]
+fn guild_stop_is_bound_to_the_started_turn_and_grant() {
+    assert!(guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-2"),
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        None,
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        false,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        Some(11),
+        Some(12)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        None,
+        None
+    ));
+}
+
+#[test]
+fn guild_stop_requires_a_recorded_reason_and_checks_whether_the_turn_started() {
+    assert!(!guild_gate_stop(None, true));
+    assert!(!guild_gate_stop(None, false));
+    assert!(!guild_gate_stop(Some(false), false));
+    assert!(guild_gate_stop(Some(false), true));
+    assert!(guild_gate_stop(Some(true), false));
+}
+
+#[test]
+fn guild_work_renewal_requires_live_confirmation() {
+    assert!(guild_renewal(true, true));
+    assert!(!guild_renewal(true, false));
+    assert!(!guild_renewal(false, true));
+    assert!(!guild_renewal(false, false));
+}
+
+#[test]
+fn guild_work_retry_keeps_one_last_attempt_before_renewal() {
+    assert_eq!(guild_retry_window(300, 100, true), 85);
+    assert_eq!(guild_retry_window(300, 15, true), 15);
+    assert_eq!(guild_retry_window(300, 1, true), 1);
+    assert_eq!(guild_retry_window(0, 15, true), 1);
+    assert_eq!(guild_retry_window(5, 100, true), 5);
+    assert_eq!(guild_retry_window(300, 0, true), 300);
+    assert_eq!(guild_retry_window(300, 100, false), 300);
+}
+
+#[test]
+fn guild_question_replay_returns_only_the_exact_recorded_question() {
+    use GuildQuestionReplayError::*;
+    assert_eq!(
+        guild_question_replay("run-a", "run-b", Some(("first", 19)), "second"),
+        Err(Lost)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", None::<(&str, u64)>, "digest"),
+        Err(Lost)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", Some(("first", 27)), "second"),
+        Err(Conflict)
+    );
+    assert_eq!(
+        guild_question_replay("run-a", "run-a", Some(("digest", 31)), "digest"),
+        Ok(31)
+    );
+}
+
+#[test]
+fn guild_an_ended_grant_stops_only_when_it_was_not_exhausted() {
+    let end = "2026-12-23T10:00:00Z";
+    assert_eq!(guild_ended_stop_at(true, Some((false, end))), Some(end));
+    assert_eq!(guild_ended_stop_at(true, Some((true, end))), None);
+    assert_eq!(guild_ended_stop_at(false, Some((false, end))), None);
+    assert_eq!(guild_ended_stop_at(true, None), None);
+}
+
+#[test]
+fn guild_stop_retry_windows_double_after_ten_seconds() {
+    assert_eq!(guild_stop_window(100, 99), 0);
+    assert_eq!(guild_stop_window(100, 109), 0);
+    assert_eq!(guild_stop_window(100, 110), 1);
+    assert_eq!(guild_stop_window(100, 129), 1);
+    assert_eq!(guild_stop_window(100, 130), 2);
+    assert_eq!(guild_stop_window(100, 169), 2);
+    assert_eq!(guild_stop_window(100, 170), 3);
+    assert_eq!(guild_stop_window(0, 30 * 86_400), 17);
+    assert_eq!(guild_stop_window(0, u64::MAX), 60);
+    for window in 1..=60 {
+        let transition = ((1u64 << window) - 1) * 10;
+        assert_eq!(guild_stop_window(0, transition - 1), window - 1);
+        assert_eq!(guild_stop_window(0, transition), window);
+    }
+}
+
+#[test]
+fn guild_owner_loss_plans_exact_withdrawal_scope_and_time() {
+    use GuildOwnerStanding::*;
+    let at = "2026-12-23T10:00:00Z";
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, None),
+        Unavailable
+    );
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, Some((true, false))),
+        Stands
+    );
+    for disabled_since in [false, true] {
+        assert_eq!(
+            guild_owner_standing("owner-a", "grant-1", at, Some((false, disabled_since))),
+            WithdrawOwner {
+                owner: "owner-a",
+                asked_at: at
+            }
+        );
+    }
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, Some((true, true))),
+        WithdrawGrant {
+            grant: "grant-1",
+            asked_at: at
+        }
+    );
+}
+
+#[test]
+fn guild_stop_retries_only_a_lost_request_in_a_new_window() {
+    use GuildStopReceipt::*;
+    assert!(!guild_retry_stop(InFlight, 1, 2));
+    assert!(!guild_retry_stop(Delivered, 1, 2));
+    assert!(!guild_retry_stop(Lost, 2, 2));
+    assert!(!guild_retry_stop(Lost, 3, 2));
+    assert!(guild_retry_stop(Lost, 1, 2));
+}
+
+#[test]
+fn guild_stop_refusals_have_exact_round_dispositions() {
+    use GuildStopFailure::*;
+    for failure in [
+        LedgerNotAdmissible,
+        LedgerNotFound,
+        LedgerStaleClaim,
+        LedgerIdempotencyConflict,
+        AccountDeletionInProgress,
+        AccessNotFound,
+    ] {
+        assert_eq!(guild_stop_refusal(failure), GuildStopDisposition::Settled);
+    }
+    for failure in [
+        LedgerUnavailable,
+        LedgerCorrupt,
+        OwnerAgentSandboxMissing,
+        AccessForbidden,
+        AccessRevalidationRequired,
+        AccessUnsafeInteractiveShare,
+        AccessStore,
+        AccessMembership,
+        Authority,
+    ] {
+        assert_eq!(
+            guild_stop_refusal(failure),
+            GuildStopDisposition::Unavailable
+        );
+    }
+    for failure in [
+        LedgerBudget,
+        LedgerOwnerBudgetExhausted,
+        LedgerAdmissionPaused,
+        LedgerSessionCapacityUnavailable,
+        LedgerApprovalRequiresExternalCaller,
+        LedgerInvalid,
+        LedgerConflict,
+        LedgerControlBusy,
+        LedgerKnownAborted,
+        LedgerQueueFull,
+        Input,
+        ModelMismatch,
+    ] {
+        assert_eq!(guild_stop_refusal(failure), GuildStopDisposition::Retry);
+    }
+}
+
+#[test]
+fn guild_share_refreshes_only_for_a_newer_grant() {
+    assert!(!guild_share_needs_refresh(7, None));
+    assert!(!guild_share_needs_refresh(7, Some(6)));
+    assert!(!guild_share_needs_refresh(7, Some(7)));
+    assert!(guild_share_needs_refresh(7, Some(8)));
+    assert!(guild_share_needs_refresh(0, Some(u64::MAX)));
+    assert!(!guild_share_needs_refresh(u64::MAX, Some(u64::MAX)));
+}
+
+#[test]
+fn guild_share_ending_requires_current_loss_of_coverage() {
+    assert!(guild_share_moved_on(7, None));
+    assert!(!guild_share_moved_on(7, Some((6, false))));
+    assert!(!guild_share_moved_on(7, Some((6, true))));
+    assert!(guild_share_moved_on(7, Some((7, false))));
+    assert!(!guild_share_moved_on(7, Some((7, true))));
+    assert!(guild_share_moved_on(7, Some((8, false))));
+    assert!(!guild_share_moved_on(7, Some((8, true))));
+}
+
+#[test]
+fn guild_exhaustion_keeps_the_exact_reached_limit() {
+    assert_eq!(guild_exhaustion_limit(u64::MAX, None), None);
+    assert_eq!(guild_exhaustion_limit(6, Some(7)), None);
+    assert_eq!(guild_exhaustion_limit(7, Some(7)), Some(7));
+    assert_eq!(guild_exhaustion_limit(8, Some(7)), Some(7));
+    assert_eq!(
+        guild_exhaustion_limit(u64::MAX, Some(u32::MAX)),
+        Some(u32::MAX)
+    );
+}
+
+#[test]
+fn discovery_requires_live_consistent_lifecycle() {
+    use ReusableWorkspaceState as Workspace;
+    assert!(!reusable_workspace_lifecycle(
+        Workspace::Ready,
+        false,
+        Some(true),
+        true,
+        true
+    ));
+    assert!(reusable_workspace_lifecycle(
+        Workspace::Ready,
+        false,
+        Some(true),
+        true,
+        false
+    ));
+    assert!(!reusable_workspace_lifecycle(
+        Workspace::Ready,
+        false,
+        Some(true),
+        false,
+        false
+    ));
+    assert!(!reusable_workspace_lifecycle(
+        Workspace::Removed,
+        false,
+        None,
+        false,
+        false
+    ));
+    assert!(reusable_workspace_lifecycle(
+        Workspace::Preparing,
+        false,
+        None,
+        false,
+        false
+    ));
+    assert!(!reusable_workspace_lifecycle(
+        Workspace::Removing,
+        false,
+        Some(false),
+        false,
+        false
+    ));
+    assert!(!reusable_workspace_lifecycle(
+        Workspace::Failed,
+        false,
+        None,
+        false,
+        false
+    ));
+    use ReusableAgentState as Agent;
+    assert!(!reusable_agent_lifecycle(
+        Agent::Ready,
+        Some(true),
+        false,
+        false,
+        false,
+        true
+    ));
+    assert!(reusable_agent_lifecycle(
+        Agent::Working,
+        Some(true),
+        false,
+        false,
+        false,
+        false
+    ));
+    for state in [
+        Agent::Stopping,
+        Agent::Stopped,
+        Agent::Restarting,
+        Agent::Deleting,
+        Agent::Deleted,
+        Agent::Failed,
+    ] {
+        assert!(!reusable_agent_lifecycle(
+            state,
+            Some(true),
+            false,
+            false,
+            false,
+            false
+        ));
+    }
+    assert!(reusable_agent_lifecycle(
+        Agent::Starting,
+        None,
+        false,
+        false,
+        false,
+        false
+    ));
+    assert!(!reusable_agent_lifecycle(
+        Agent::Starting,
+        Some(true),
+        false,
+        false,
+        false,
+        false
+    ));
+}
+
+#[test]
+fn discovery_origin_distinguishes_foreign_from_corrupt() {
+    assert_eq!(trigger_origin_match("trigger-a", None), Ok(false));
+    assert_eq!(
+        trigger_origin_match("trigger-a", Some(("trigger-b", false))),
+        Ok(false)
+    );
+    assert_eq!(
+        trigger_origin_match("trigger-a", Some(("trigger-a", false))),
+        Err("matching Agent has an invalid Trigger launch origin")
+    );
+    assert_eq!(
+        trigger_origin_match("trigger-a", Some(("trigger-a", true))),
+        Ok(true)
+    );
+}
+
+#[test]
+fn requested_live_placement_is_exact() {
+    assert!(!live_placement_matches("placement-a", "placement-a", true));
+    assert!(live_placement_matches("placement-a", "placement-a", false));
+    assert!(!live_placement_matches("placement-a", "placement-b", false));
+}
+
+#[test]
+fn guild_grant_never_projects_ordinary_authority() {
+    use GuildAuthorizationRequest::*;
+    use GuildAuthorizationRoute::*;
+    assert_eq!(guild_authorization_route(true, Caller), Revoked);
+    for request in [Resource, Queued, Revival] {
+        assert_eq!(guild_authorization_route(true, request), GrantAuthorizer);
+    }
+    for request in [Caller, Resource, Queued, Revival] {
+        assert_eq!(
+            guild_authorization_route(false, request),
+            ExistingAuthorizer
+        );
+    }
+}
+
+#[test]
+fn trigger_capability_gate_preserves_exact_refusals() {
+    use cma_trigger::authority::{require_trigger_launcher, require_trigger_publisher};
+    use cma_types::Capability::*;
+    use layer2_core::trigger_domain::{LaunchServiceError, TriggerServiceError};
+    assert_eq!(
+        require_trigger_publisher(&[LaunchTriggers], TriggerServiceError::Forbidden),
+        Err(TriggerServiceError::Forbidden)
+    );
+    assert_eq!(
+        require_trigger_publisher(&[PublishTriggers], TriggerServiceError::Forbidden),
+        Ok(())
+    );
+    assert_eq!(
+        require_trigger_launcher(&[PublishTriggers], LaunchServiceError::Forbidden),
+        Err(LaunchServiceError::Forbidden)
+    );
+    assert_eq!(
+        require_trigger_launcher(&[LaunchTriggers], LaunchServiceError::Forbidden),
+        Ok(())
+    );
+    assert_eq!(
+        require_trigger_launcher(&[CreateSandbox], LaunchServiceError::Forbidden),
+        Ok(())
+    );
+}
+
+#[test]
+fn create_validation_keeps_typed_key_refusal() {
+    use layer2_core::trigger_domain::LaunchServiceError;
+    assert_eq!(
+        check_create_validation(
+            CreateRequestValidation::RefuseKey,
+            LaunchServiceError::InvalidIdempotencyKey
+        ),
+        Err(LaunchServiceError::InvalidIdempotencyKey)
+    );
+    assert_eq!(
+        check_create_validation(
+            CreateRequestValidation::ValidateOrigin("origin"),
+            LaunchServiceError::InvalidIdempotencyKey
+        ),
+        Ok(Some("origin"))
+    );
+    assert_eq!(
+        check_create_validation(
+            CreateRequestValidation::Accept,
+            LaunchServiceError::InvalidIdempotencyKey
+        ),
+        Ok(None)
+    );
+}
+
+#[test]
+fn discovery_pages_enforce_strict_id_order_and_tail() {
+    assert!(!discovery_bytes_less(b"agt_a", b"agt_a"));
+    assert!(discovery_bytes_less(b"agt_a", b"agt_aa"));
+    assert!(!discovery_bytes_less(b"agt_b", b"agt_a"));
+    assert_eq!(
+        discovery_page_ids(&[b"agt_a", b"agt_a"], None, None, 2),
+        DiscoveryPage::RefuseOrder
+    );
+    assert_eq!(
+        discovery_page_ids(&[b"agt_a"], None, Some(b"agt_a"), 2),
+        DiscoveryPage::RefuseOrder
+    );
+    assert_eq!(
+        discovery_page_ids(&[b"agt_a", b"agt_b"], Some(b"agt_a"), None, 2),
+        DiscoveryPage::RefuseCursor
+    );
+    assert_eq!(
+        discovery_page_ids(&[b"agt_a", b"agt_b"], Some(b"agt_b"), None, 2),
+        DiscoveryPage::Accept
+    );
+    assert_eq!(
+        discovery_page_ids(&[b"agt_a", b"agt_a"], None, None, 1),
+        DiscoveryPage::RefuseBound
+    );
+}
+
+#[test]
+fn launch_text_bounds_preserve_unicode_whitespace() {
+    assert!(!launch_nonblank(&[]));
+    assert!(!launch_nonblank(&['\u{a0}', '\u{3000}', '\t']));
+    assert!(launch_nonblank(&[' ', 'x', '\u{3000}']));
+    assert!(launch_nonblank(&['\u{200b}']));
+    assert!(valid_optional_launch_digest(None));
+    assert!(!valid_optional_launch_digest(Some(b"bad")));
+    assert!(!valid_launch_acknowledgements(&[(&['x'], 129)]));
+    assert!(valid_launch_acknowledgements(&[(&['x'], 128)]));
+    assert!(!valid_launch_acknowledgements(&[(&['\u{a0}'], 2)]));
+    assert!(valid_launch_acknowledgements(&vec![(&['x'][..], 1); 32]));
+    assert!(!valid_launch_acknowledgements(&vec![(&['x'][..], 1); 33]));
+}
+
+#[test]
+fn launch_connection_text_requires_full_prefix_and_bounds() {
+    assert!(!valid_launch_connection_text(
+        (&['s'], 1),
+        (&['i'], 1),
+        b"tch_a"
+    ));
+    assert!(!valid_launch_connection_text(
+        (&['s'], 1),
+        (&['i'], 1),
+        b"lch_"
+    ));
+    assert!(valid_launch_connection_text(
+        (&['s'], 128),
+        (&['i'], 256),
+        b"lch_a"
+    ));
+    assert!(!valid_launch_connection_text(
+        (&['s'], 129),
+        (&['i'], 256),
+        b"lch_a"
+    ));
+    assert!(!valid_launch_connection_text(
+        (&['s'], 128),
+        (&['i'], 257),
+        b"lch_a"
+    ));
+    assert!(!valid_launch_connection_text(
+        (&['\u{3000}'], 3),
+        (&['i'], 1),
+        b"lch_a"
+    ));
+}
+
+#[test]
+fn worker_effect_evidence_is_kind_and_owner_bound() {
+    use WorkerEffectKind::*;
+    assert!(!worker_effect_result_id(CreateWorkspace, b"sbx_a", false));
+    assert!(worker_effect_result_id(CreateWorkspace, b"wks_a", false));
+    assert!(!worker_effect_result_id(CreateAgent, b"agt_", false));
+    assert!(!worker_effect_result_id(CreateAgent, b"agt_a", true));
+    for kind in [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant] {
+        assert!(worker_effect_result_id(kind, b"sbx_a", false));
+        assert!(!worker_effect_result_id(kind, b"wks_a", false));
+    }
+    assert!(!worker_checkpoint_matches(
+        "sandbox", "owner-a", "sandbox", "owner-b", true, true
+    ));
+    assert!(!worker_checkpoint_matches(
+        "sandbox", "owner-a", "other", "owner-a", true, true
+    ));
+    assert!(!worker_checkpoint_matches(
+        "sandbox", "owner-a", "sandbox", "owner-a", false, true
+    ));
+    assert!(worker_checkpoint_matches(
+        "sandbox", "owner-a", "sandbox", "owner-a", true, true
+    ));
+    use WorkerEffectState::*;
+    assert!(!worker_effect_dispatchable(Applied));
+    assert!(!worker_effect_dispatchable(Prepared));
+    assert!(worker_effect_dispatchable(Executing));
+    assert!(worker_effect_dispatchable(RecoveryRequired));
+}
+
+#[test]
+fn launch_gates_and_replay_preserve_typed_refusals() {
+    use cma_trigger::rules::*;
+    use layer2_core::trigger_domain::LaunchServiceError as E;
+    assert_eq!(require_launch_enabled(false, E::Disabled), Err(E::Disabled));
+    assert_eq!(require_launch_enabled(true, E::Disabled), Ok(()));
+    assert_eq!(
+        require_launch_machine(true, false, E::Forbidden),
+        Err(E::Forbidden)
+    );
+    assert_eq!(require_launch_machine(false, false, E::Forbidden), Ok(()));
+    assert_eq!(require_launch_machine(true, true, E::Forbidden), Ok(()));
+    assert_eq!(
+        require_launch_published(false, E::TriggerRetired),
+        Err(E::TriggerRetired)
+    );
+    assert_eq!(require_launch_published(true, E::TriggerRetired), Ok(()));
+    assert_eq!(
+        launch_replay_created("a", "a", E::IdempotencyKeyReused),
+        Ok(false)
+    );
+    assert_eq!(
+        launch_replay_created("a", "b", E::IdempotencyKeyReused),
+        Err(E::IdempotencyKeyReused)
+    );
+    assert_eq!(launch_lookup(None::<u16>, E::NotFound), Err(E::NotFound));
+    assert_eq!(launch_lookup(Some(12u16), E::NotFound), Ok(12));
+    assert_eq!(
+        require_launch_draft(false, E::NotStartable),
+        Err(E::NotStartable)
+    );
+    assert_eq!(require_launch_draft(true, E::NotStartable), Ok(()));
+    let missing = E::Corrupt("Publisher-required review was not completed".into());
+    let replacement =
+        E::InvalidRequest("Start cannot replace the recorded landing confirmation".into());
+    assert_eq!(
+        launch_start_consent_mapping(
+            StartConsent::RefuseReplacement,
+            missing.clone(),
+            replacement.clone()
+        ),
+        Err(replacement.clone())
+    );
+    assert_eq!(
+        launch_start_consent_mapping(
+            StartConsent::RefuseMissingPublisherReview,
+            missing.clone(),
+            replacement.clone()
+        ),
+        Err(missing.clone())
+    );
+    assert_eq!(
+        launch_start_consent_mapping(
+            StartConsent::RequireReview,
+            missing.clone(),
+            replacement.clone()
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        launch_start_consent_mapping(StartConsent::UseRecorded, missing, replacement),
+        Ok(true)
+    );
+}
+
+#[test]
+fn worker_frozen_inputs_require_order_and_digest() {
+    use cma_trigger::rules::{frozen_launch_inputs, FrozenProfileObservation};
+    let expected = [("sandbox", 2), ("workspace", 1)];
+    let sandbox = || FrozenProfileObservation {
+        id: "sandbox",
+        revision: 2,
+        digest: "s",
+        computed_digest: Some("s"),
+    };
+    let workspace = || FrozenProfileObservation {
+        id: "workspace",
+        revision: 1,
+        digest: "w",
+        computed_digest: Some("w"),
+    };
+    assert_eq!(
+        frozen_launch_inputs("r1", "r2", &expected, &[sandbox(), workspace()], 9),
+        Err(9)
+    );
+    assert_eq!(
+        frozen_launch_inputs("r1", "r1", &expected, &[sandbox(), workspace()], 9),
+        Ok(())
+    );
+    assert_eq!(
+        frozen_launch_inputs("r1", "r1", &expected, &[workspace(), sandbox()], 9),
+        Err(9)
+    );
+    let mut bad = workspace();
+    bad.computed_digest = Some("different");
+    assert_eq!(
+        frozen_launch_inputs("r1", "r1", &expected, &[sandbox(), bad], 9),
+        Err(9)
+    );
+    assert_eq!(
+        frozen_launch_inputs("r1", "r1", &expected, &[sandbox()], 9),
+        Err(9)
+    );
+}
+
+#[test]
+fn worker_origins_preserve_created_and_reused_boundaries() {
+    use cma_trigger::rules::{
+        worker_agent_origin, worker_ready_agent_origin, worker_resource_origin,
+        WorkerResourceOrigin::*,
+    };
+    assert!(!worker_resource_origin(
+        Trigger {
+            launch: "another",
+            valid: true
+        },
+        false,
+        "this"
+    ));
+    assert!(worker_resource_origin(
+        Trigger {
+            launch: "this",
+            valid: true
+        },
+        false,
+        "this"
+    ));
+    assert!(worker_resource_origin(Manual, true, "this"));
+    assert!(!worker_resource_origin(Manual, false, "this"));
+    assert!(!worker_resource_origin(
+        Profile { matches: false },
+        true,
+        "this"
+    ));
+    assert!(worker_resource_origin(
+        Profile { matches: true },
+        true,
+        "this"
+    ));
+    assert!(!worker_resource_origin(
+        Lifecycle { valid: false },
+        true,
+        "this"
+    ));
+    assert!(worker_resource_origin(
+        Lifecycle { valid: true },
+        true,
+        "this"
+    ));
+    assert!(!worker_agent_origin(
+        Some(("another", "this", true)),
+        false,
+        "trigger",
+        "this"
+    ));
+    assert!(worker_agent_origin(
+        Some(("trigger", "this", true)),
+        false,
+        "trigger",
+        "this"
+    ));
+    assert!(worker_agent_origin(None, true, "trigger", "this"));
+    assert!(!worker_agent_origin(None, false, "trigger", "this"));
+    assert!(!worker_ready_agent_origin(
+        false,
+        Some(("another", true)),
+        "trigger"
+    ));
+    assert!(worker_ready_agent_origin(
+        false,
+        Some(("trigger", true)),
+        "trigger"
+    ));
+    assert!(worker_ready_agent_origin(true, None, "trigger"));
+}
+
+#[test]
+fn guild_stops_and_exhaustion_preserve_begun_turns() {
+    use cma_trigger::rules::{
+        guild_exhaustion_settlement, guild_marked_turn_action, guild_standing_refusal,
+        GuildMarkedTurnAction::*,
+    };
+    assert_eq!(guild_marked_turn_action(false, Some(false)), LiftAndTime);
+    assert_eq!(guild_marked_turn_action(true, Some(false)), RefuseWaiting);
+    assert_eq!(guild_marked_turn_action(true, Some(true)), RefuseWaiting);
+    assert_eq!(guild_marked_turn_action(false, Some(true)), Interrupt);
+    assert_eq!(guild_marked_turn_action(true, None), Wait);
+    assert_eq!(guild_marked_turn_action(false, None), Time);
+    assert_eq!(guild_exhaustion_settlement(12, true), None);
+    assert_eq!(guild_exhaustion_settlement(12, false), Some(12));
+    assert_eq!(guild_standing_refusal(true, true, 1, 2), Err(1));
+    assert_eq!(guild_standing_refusal(false, true, 1, 2), Err(2));
+    assert_eq!(guild_standing_refusal(false, false, 1, 2), Ok(()));
+}
+
+#[test]
+fn worker_creation_key_preserves_origin_namespaces() {
+    use cma_trigger::rules::{
+        agent_creation_key_matches, agent_creation_namespace, launch_key_has_prefix,
+        AgentCreationKind::*,
+    };
+    assert!(launch_key_has_prefix(b"key", b""));
+    assert!(!launch_key_has_prefix(b"a", b"ab"));
+    assert!(launch_key_has_prefix(b"abc", b"ab"));
+    assert_eq!(
+        agent_creation_namespace(Lifecycle, b"lifecycle:abc", false),
+        None
+    );
+    assert_eq!(
+        agent_creation_namespace(Lifecycle, b"lifecycle:abc", true),
+        Some("lifecycle:")
+    );
+    assert_eq!(
+        agent_creation_namespace(Manual, b"trigger:abc", true),
+        Some("manual:")
+    );
+    assert_eq!(
+        agent_creation_namespace(WorkspaceProfile, b"trigger:abc", true),
+        Some("workspace-profile:")
+    );
+    assert_eq!(
+        agent_creation_namespace(Trigger, b"trigger-profile:abc", true),
+        Some("trigger-profile:")
+    );
+    assert_eq!(
+        agent_creation_namespace(Trigger, b"trigger-profiles:abc", true),
+        Some("trigger:")
+    );
+    assert!(!agent_creation_key_matches(None, "manual:agt_a"));
+    assert!(agent_creation_key_matches(
+        Some("manual:agt_a"),
+        "manual:agt_a"
+    ));
+    assert!(!agent_creation_key_matches(
+        Some("manual:agt_a"),
+        "manual:agt_b"
+    ));
+}
+
+#[test]
+fn worker_first_message_is_bound_to_origin_and_receipt() {
+    use cma_trigger::rules::{
+        worker_first_message, worker_message_binding_matches, FirstMessageCommandEvidence,
+        FirstMessageObservation,
+    };
+    let binding = || FirstMessageCommandEvidence {
+        launch: Some("l"),
+        agent: "a",
+        command: "c",
+        response: Some("r"),
+    };
+    let mut crossed = binding();
+    crossed.response = Some("other");
+    assert!(!worker_message_binding_matches(binding(), crossed));
+    assert!(worker_message_binding_matches(binding(), binding()));
+    let record = || FirstMessageObservation {
+        text: "expected",
+        origin_key: "key",
+        valid: true,
+        record: 7u8,
+    };
+    let mut foreign = record();
+    foreign.origin_key = "foreign";
+    assert_eq!(
+        worker_first_message(false, "expected", "key", Some(foreign), 9),
+        Err(9)
+    );
+    assert_eq!(
+        worker_first_message(false, "expected", "key", Some(record()), 9),
+        Ok(Some(7))
+    );
+    assert_eq!(
+        worker_first_message(false, "different", "key", Some(record()), 9),
+        Err(9)
+    );
+    assert_eq!(
+        worker_first_message(true, "", "key", Some(record()), 9),
+        Ok(Some(7))
+    );
+    assert_eq!(
+        worker_first_message(false, "", "key", Some(record()), 9),
+        Err(9)
+    );
+    assert_eq!(
+        worker_first_message(false, "", "key", None::<FirstMessageObservation<u8>>, 9),
+        Ok(None)
+    );
+}
+
+#[test]
+fn guild_ending_checks_exact_grant_turn_and_timeout() {
+    assert!(!guild_open_use_binding("ggr_own", Some("ggr_other")));
+    assert!(guild_open_use_binding("ggr_own", Some("ggr_own")));
+    assert!(!guild_open_use_binding("ggr_own", None));
+    assert_eq!(
+        guild_approval_wait(None, None, None),
+        GuildApprovalWait::Ignore
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(3), Some("prior")),
+        GuildApprovalWait::Resume("prior")
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(2), None),
+        GuildApprovalWait::Record
+    );
+    assert_eq!(
+        guild_approval_wait(Some(2), Some(2), Some("prior")),
+        GuildApprovalWait::Check("prior")
+    );
+    assert!(guild_approval_overdue(44, 40, 4));
+    assert!(!guild_approval_overdue(43, 40, 4));
+    assert!(!guild_approval_overdue(39, 40, 1));
+    assert!(guild_approval_overdue(39, 40, 0));
+    assert!(!guild_approval_overdue(u64::MAX, u64::MAX - 1, 2));
+}
+
+#[test]
+fn statistics_key_groups_preserve_stored_row_order() {
+    use cma_trigger::rules::statistics_key_observations;
+    let entries = [
+        (None, Some(1)),
+        (None, Some(4)),
+        (Some("plc_one"), None),
+        (Some("plc_one"), Some(2)),
+        (Some("plc_one"), Some(5)),
+        (Some("plc_two"), None),
+        (Some("plc_two"), None),
+        (Some("plc_unknown"), Some(0)),
+        (Some("plc_unknown"), Some(3)),
+    ];
+    assert_eq!(
+        statistics_key_observations(&entries),
+        vec![
+            (false, false),
+            (true, false),
+            (false, false),
+            (false, true),
+            (true, true),
+            (false, false),
+            (false, true),
+            (false, false),
+            (true, false),
+        ]
+    );
+}
+
+#[test]
+fn statistics_rows_and_totals_preserve_refusal_order() {
+    use cma_trigger::rules::{
+        statistics_reconcile_counts, statistics_row_refusal, LaunchCounts, StatisticsRowRefusal,
+        StatisticsTotalRefusal,
+    };
+    let counts = |launches, ready| LaunchCounts { launches, ready };
+    assert_eq!(
+        statistics_row_refusal(Some("foreign"), counts(2, 1), false, false),
+        Some(StatisticsRowRefusal::UnknownPlacement("foreign"))
+    );
+    assert_eq!(
+        statistics_row_refusal(Some("foreign"), counts(2, 1), true, false),
+        Some(StatisticsRowRefusal::DuplicatePlacement)
+    );
+    assert_eq!(
+        statistics_row_refusal(None, counts(0, 1), true, false),
+        Some(StatisticsRowRefusal::ReadyExceedsLaunches)
+    );
+    assert_eq!(
+        statistics_row_refusal(None, counts(1, 0), true, false),
+        Some(StatisticsRowRefusal::DuplicateUnattributed)
+    );
+    assert_eq!(
+        statistics_row_refusal(None, counts(1, 0), false, false),
+        None
+    );
+    assert_eq!(
+        statistics_reconcile_counts(counts(1, 1), &[counts(1, 0)]),
+        Err(StatisticsTotalRefusal::CounterDrift)
+    );
+    assert_eq!(
+        statistics_reconcile_counts(counts(2, 1), &[counts(1, 0), counts(1, 1)]),
+        Ok(())
+    );
+    assert_eq!(
+        statistics_reconcile_counts(counts(0, 0), &[counts(u64::MAX, u64::MAX), counts(1, 1)]),
+        Err(StatisticsTotalRefusal::LaunchOverflow)
+    );
+}
+
+#[test]
+fn connection_metadata_and_provider_preserve_scope() {
+    use cma_trigger::rules::{
+        connection_metadata_rows_valid, handoff_provider_state, HandoffProviderObservation,
+    };
+    assert!(!connection_metadata_rows_valid(
+        &["github"],
+        &[("other", true)]
+    ));
+    assert!(!connection_metadata_rows_valid(
+        &["github", "gitlab"],
+        &[("github", true), ("github", true)]
+    ));
+    assert!(!connection_metadata_rows_valid(
+        &["github"],
+        &[("github", false)]
+    ));
+    assert!(!connection_metadata_rows_valid(
+        &["github"],
+        &[("github", true), ("gitlab", true)]
+    ));
+    assert!(connection_metadata_rows_valid(
+        &["github"],
+        &[("github", true)]
+    ));
+    assert!(connection_metadata_rows_valid(&["github"], &[]));
+    assert_eq!(
+        handoff_provider_state::<u16, u16>(HandoffProviderObservation::Dependency(503), 4),
+        Err(503)
+    );
+    assert_eq!(
+        handoff_provider_state::<u16, u16>(HandoffProviderObservation::Missing, 4),
+        Ok(4)
+    );
+    assert_eq!(
+        handoff_provider_state::<u16, u16>(HandoffProviderObservation::Refused, 4),
+        Ok(4)
+    );
+    assert_eq!(
+        handoff_provider_state::<u16, u16>(HandoffProviderObservation::State(2), 4),
+        Ok(2)
+    );
+}
+
+#[test]
+fn guild_run_start_preserves_refusal_and_retry() {
+    use cma_trigger::rules::{guild_run_start, GuildRunStart};
+    assert_eq!(
+        guild_run_start(GuildRunStart::<u16>::NotCovered),
+        Err("guild_launch_grant_mismatch")
+    );
+    assert_eq!(
+        guild_run_start(GuildRunStart::<u16>::Expired),
+        Err("guild_launch_grant_expired")
+    );
+    assert_eq!(
+        guild_run_start(GuildRunStart::<u16>::TotalLimit),
+        Err("guild_launch_total_limit_reached")
+    );
+    assert_eq!(
+        guild_run_start(GuildRunStart::DailyLimit(2400u16)),
+        Ok(Some(2400))
+    );
+    assert_eq!(guild_run_start(GuildRunStart::<u16>::Allowed), Ok(None));
+}
+
+#[test]
+fn owner_launch_snapshot_requires_exact_id_and_owner() {
+    use cma_trigger::rules::owned_launch_snapshot;
+    assert!(owned_launch_snapshot("lch_a", "owner", "lch_a", "owner"));
+    assert!(!owned_launch_snapshot(
+        "lch_a", "owner", "lch_a", "stranger"
+    ));
+    assert!(!owned_launch_snapshot("lch_a", "owner", "lch_b", "owner"));
+}
+
+#[test]
+fn guild_stop_causes_preserve_workspace_visibility() {
+    use cma_trigger::rules::{guild_stopped_run, GuildStoppedCause::*, GuildStoppedRun::*};
+    assert_eq!(guild_stopped_run(Withdrawn, false, true), Silent);
+    assert_eq!(
+        guild_stopped_run(Withdrawn, true, true),
+        GiveBack("workspace_stopped")
+    );
+    assert_eq!(guild_stopped_run(ApprovalOverdue, false, true), Waiting);
+    assert_eq!(
+        guild_stopped_run(Unreachable, false, true),
+        GiveBack("unreachable")
+    );
+    assert_eq!(
+        guild_stopped_run(Other, false, true),
+        GiveBack("grant_ended")
+    );
+    assert_eq!(guild_stopped_run(Other, false, false), Interrupted);
+}
+
+#[test]
+fn discovered_workspace_requires_owner_target_and_presence() {
+    use cma_trigger::rules::{discovered_workspace_target, DiscoveredWorkspaceTarget};
+    let target = || DiscoveredWorkspaceTarget {
+        owner: "owner",
+        sandbox: Some("sbx_a"),
+        profile_id: "profile",
+        revision: 1,
+    };
+    let mut foreign = target();
+    foreign.owner = "foreign";
+    assert!(!discovered_workspace_target(target(), foreign, false));
+    assert!(!discovered_workspace_target(target(), target(), true));
+    let mut crossed = target();
+    crossed.revision = 2;
+    assert!(!discovered_workspace_target(target(), crossed, false));
+    assert!(discovered_workspace_target(target(), target(), false));
+}
+
+#[test]
+fn guild_turn_settlement_pins_refusal_and_retry() {
+    use cma_trigger::rules::{
+        guild_ended_run, guild_refused_run, GuildEndedOutcome, GuildTurnSettlement,
+    };
+    assert_eq!(
+        guild_refused_run("guild_launch_task_rejected", true, true, ("other", true)),
+        GuildTurnSettlement::Failed {
+            code: "task_rejected",
+            again: false
+        }
+    );
+    assert_eq!(
+        guild_refused_run("other", true, true, ("other", true)),
+        GuildTurnSettlement::GivenBack {
+            why: "workspace_stopped",
+            counts: false
+        }
+    );
+    assert_eq!(
+        guild_refused_run("other", false, true, ("other", true)),
+        GuildTurnSettlement::GivenBack {
+            why: "not_started",
+            counts: false
+        }
+    );
+    assert_eq!(
+        guild_refused_run("other", false, false, ("other", true)),
+        GuildTurnSettlement::GivenBack {
+            why: "other",
+            counts: true
+        }
+    );
+    assert_eq!(
+        guild_ended_run(GuildEndedOutcome::Completed {
+            answer_usable: true
+        }),
+        GuildTurnSettlement::Finished
+    );
+    assert_eq!(
+        guild_ended_run(GuildEndedOutcome::Completed {
+            answer_usable: false
+        }),
+        GuildTurnSettlement::Failed {
+            code: "output_incomplete",
+            again: false
+        }
+    );
+    assert_eq!(
+        guild_ended_run(GuildEndedOutcome::Failed {
+            needs_person: false,
+            revoked: true,
+            budget_unavailable: false,
+            word: Some("authority_revoked")
+        }),
+        GuildTurnSettlement::Failed {
+            code: "authority_revoked",
+            again: false
+        }
+    );
+    assert_eq!(
+        guild_ended_run(GuildEndedOutcome::Failed {
+            needs_person: false,
+            revoked: false,
+            budget_unavailable: true,
+            word: Some("budget_unavailable")
+        }),
+        GuildTurnSettlement::Failed {
+            code: "turn_failed",
+            again: true
+        }
+    );
+}

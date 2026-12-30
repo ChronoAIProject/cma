@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -79,7 +79,7 @@
+ pub fn revocation_page(size: usize, awaiting_member: bool) -> PageAction {
+     if size == 0 && !awaiting_member {
+         PageAction::End
+-    } else if size == 0 || size > MAX_PAGE_MEMBERS as usize {
++    } else if size == 0 || size >= MAX_PAGE_MEMBERS as usize {
+         PageAction::Corrupt
+     } else {
+         PageAction::Read
