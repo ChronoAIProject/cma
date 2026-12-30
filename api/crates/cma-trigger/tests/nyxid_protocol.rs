@@ -249,12 +249,31 @@ async fn provider_retry_repeats_get_and_preserves_refused_post() {
 }
 
 async fn local_provider(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    local_provider_responses(
+        statuses
+            .into_iter()
+            .map(|status| {
+                let body = if status == 200 {
+                    json!({"services": []})
+                } else {
+                    json!({})
+                };
+                (status, body)
+            })
+            .collect(),
+    )
+    .await
+}
+
+async fn local_provider_responses(
+    replies: Vec<(u16, Value)>,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
         let mut requests = Vec::new();
-        for status in statuses {
+        for (status, body) in replies {
             let (mut stream, _) =
                 tokio::time::timeout(std::time::Duration::from_secs(5), listener.accept())
                     .await
@@ -285,11 +304,12 @@ async fn local_provider(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<
                 assert!(count > 0);
                 received.extend_from_slice(&buffer[..count]);
             }
-            let (reason, body) = if status == 200 {
-                ("OK", "{\"services\":[]}")
+            let reason = if status == 200 {
+                "OK"
             } else {
-                ("Too Many Requests", "{}")
+                "Provider response"
             };
+            let body = body.to_string();
             let response = format!(
                 "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -299,4 +319,254 @@ async fn local_provider(statuses: Vec<u16>) -> (String, tokio::task::JoinHandle<
         requests
     });
     (url, task)
+}
+
+#[tokio::test]
+async fn provider_transport_classifies_status_and_opt_in_missing() {
+    use cma_trigger::nyxid::NyxidTransport;
+    use cma_trigger::rules::{nyxid_http_status, NyxidHttpStatus::*};
+    use reqwest::{header::HeaderMap, Client};
+    use std::time::Duration;
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        panic!("ordinary transport must not consult a retry hint")
+    }
+
+    for status in [200, 299] {
+        assert_eq!(nyxid_http_status(status, false), Success);
+    }
+    for status in [408, 425, 429, 500, 599] {
+        assert_eq!(nyxid_http_status(status, false), Unavailable);
+    }
+    for status in [199, 300, 401, 403, 404, 499, 600] {
+        assert_eq!(nyxid_http_status(status, false), Refused);
+    }
+    assert_eq!(nyxid_http_status(404, true), NotFound);
+    let client = Client::new();
+    let (url, calls) = local_provider(vec![404, 404, 425, 403, 200]).await;
+    let transport = NyxidTransport::new(&client, &url, no_retry);
+    for (missing, expected) in [
+        (true, ServiceConnectionError::NotFound),
+        (false, ServiceConnectionError::Refused),
+        (
+            false,
+            ServiceConnectionError::Unavailable("NyxID request failed".into()),
+        ),
+        (false, ServiceConnectionError::Refused),
+    ] {
+        let request = client.get(transport.endpoint("/api/v1/keys/test"));
+        assert_eq!(
+            transport.send(request, missing, None).await.unwrap_err(),
+            expected
+        );
+    }
+    let response = transport
+        .send(
+            client.get(transport.endpoint("/api/v1/keys/test")),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    assert_eq!(
+        calls.await.unwrap(),
+        vec!["GET /api/v1/keys/test HTTP/1.1"; 5]
+    );
+}
+
+#[tokio::test]
+async fn provider_credential_binding_and_readiness_precedence() {
+    use cma_trigger::nyxid::NyxidTransport;
+    use cma_trigger::rules::{
+        nyxid_credential_decision, nyxid_readiness_row, nyxid_readiness_state,
+        NyxidCredentialDecision::*, NyxidCredentialObservation, NyxidCredentialSource::*,
+    };
+    use reqwest::{header::HeaderMap, Client};
+    use std::time::Duration;
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        panic!("ordinary reads do not consult retry hints")
+    }
+
+    let exact = NyxidCredentialObservation {
+        id: "key",
+        slug: "api-github",
+        source: Personal,
+        active: true,
+        missing: false,
+        connected: true,
+        status: "active",
+        connection_status: None,
+        node_id: None,
+        node_status: None,
+        credential_type: None,
+    };
+    let decision = |row| nyxid_credential_decision("key", "api-github", true, row);
+    assert_eq!(decision(exact), ReadGitHub);
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            id: "other",
+            source: OrganizationDenied,
+            ..exact
+        }),
+        Malformed
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            slug: "other",
+            ..exact
+        }),
+        Malformed
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            source: OrganizationDenied,
+            active: false,
+            ..exact
+        }),
+        Unknown
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            active: false,
+            missing: true,
+            ..exact
+        }),
+        Inactive
+    );
+    for status in [
+        "pending_auth",
+        "expired",
+        "revoked",
+        "failed",
+        "refresh_failed",
+    ] {
+        assert_eq!(
+            decision(NyxidCredentialObservation { status, ..exact }),
+            Missing
+        );
+    }
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            status: "future",
+            ..exact
+        }),
+        Unknown
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            node_id: Some("node"),
+            node_status: Some("online"),
+            ..exact
+        }),
+        Satisfied
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            node_id: Some("node"),
+            node_status: Some("stale"),
+            ..exact
+        }),
+        Inactive
+    );
+    assert_eq!(
+        decision(NyxidCredentialObservation {
+            credential_type: Some("node_managed"),
+            ..exact
+        }),
+        Missing
+    );
+    let revision = "nyxid-assistant-readiness.v1";
+    assert_eq!(
+        nyxid_readiness_row(
+            revision,
+            "api-github",
+            &[("api-github", "connected"), ("api-github", "connected")]
+        ),
+        None
+    );
+    assert_eq!(
+        nyxid_readiness_row("changed", "api-github", &[("api-github", "connected")]),
+        None
+    );
+    assert_eq!(
+        nyxid_readiness_row(
+            revision,
+            "api-github",
+            &[("other", "connected"), ("api-github", "expired")]
+        ),
+        Some("expired")
+    );
+    assert_eq!(nyxid_readiness_state("connected"), Satisfied);
+    assert_eq!(nyxid_readiness_state("expired"), Missing);
+    assert_eq!(nyxid_readiness_state("future"), Unknown);
+
+    let connection = json!({
+        "id":"key", "slug":"api-github", "is_active":true, "status":"active",
+        "connected":true, "credential_missing":false
+    });
+    let mut denied = connection.clone();
+    denied["credential_source"] = json!({"type":"org","allowed":false});
+    let mut foreign = connection.clone();
+    foreign["id"] = json!("other");
+    let client = Client::new();
+    let cases = [
+        (
+            vec![(200, denied)],
+            Ok(ServiceRequirementState::Unknown),
+            false,
+        ),
+        (
+            vec![(200, foreign)],
+            Err(ServiceConnectionError::Malformed(
+                "NyxID response was not usable".into(),
+            )),
+            false,
+        ),
+        (
+            vec![(404, json!({}))],
+            Ok(ServiceRequirementState::Missing),
+            false,
+        ),
+        (
+            vec![
+                (200, connection.clone()),
+                (
+                    200,
+                    json!({"revision":revision,"capabilities":[{"capabilityId":"api-github","connectionState":"connected"}]}),
+                ),
+            ],
+            Ok(ServiceRequirementState::Satisfied),
+            true,
+        ),
+        (
+            vec![
+                (200, connection),
+                (
+                    200,
+                    json!({"revision":revision,"capabilities":[{"capabilityId":"api-github","connectionState":"connected"},{"capabilityId":"api-github","connectionState":"expired"}]}),
+                ),
+            ],
+            Err(ServiceConnectionError::Malformed(
+                "NyxID response was not usable".into(),
+            )),
+            true,
+        ),
+    ];
+    for (replies, expected, readiness) in cases {
+        let (url, calls) = local_provider_responses(replies).await;
+        let transport = NyxidTransport::new(&client, &url, no_retry);
+        assert_eq!(
+            transport
+                .credential_requirement("synthetic-credential", "key", "api-github", true, None)
+                .await,
+            expected
+        );
+        let mut paths = vec!["GET /api/v1/keys/key HTTP/1.1"];
+        if readiness {
+            paths.push("GET /api/v1/assistant/readiness HTTP/1.1");
+        }
+        assert_eq!(calls.await.unwrap(), paths);
+    }
 }
