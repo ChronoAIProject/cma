@@ -2843,7 +2843,7 @@ pub enum NyxidServiceSelection {
 
 // Logical ordering and scan lemmas; the executable selector below uses the
 // same byte-order comparison as discovery.
-nyxid_proofs! {
+self::nyxid_proofs! {
 pub proof fn nyxid_slug_replacement(service: &str, rows: Seq<NyxidServiceRowView>, i: int, previous: int)
     requires i < rows.len(), nyxid_best_slug(service,rows,i,previous),
         rows[i].slug@ == service@, nyxid_row_precedes(rows[i],rows[previous]),
