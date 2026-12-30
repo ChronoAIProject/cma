@@ -11,6 +11,7 @@ use vstd::prelude::*;
 include!("native_pool_client.rs");
 include!("native_authority_client.rs");
 include!("contract_access_client.rs");
+include!("provider_selection_client.rs");
 
 verus! {
 
