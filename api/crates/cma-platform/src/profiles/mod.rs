@@ -30,6 +30,7 @@ pub mod operator_inventory;
 pub mod operator_retirement;
 mod owned_creation;
 pub mod page_reads;
+pub mod pin_admission;
 mod public_values;
 pub mod publication_write;
 pub mod references;

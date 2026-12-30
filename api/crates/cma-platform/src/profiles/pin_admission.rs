@@ -1,148 +1,171 @@
 //! Read committed erasure fences while validating new catalogue pins.
-use layer2_core::bots::BotProfiles;
+use cma_kit_mongo::majority_collection;
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Database,
 };
 
-use super::durability::majority_collection;
-use super::schema::DOCUMENT_SCHEMA_VERSION;
-use super::{agent_profiles, sandbox_profiles, workspace_profiles};
-pub(super) mod frozen;
+use crate::rules::profile_pin_digest_matches;
 
-pub(super) async fn bot_profiles(
-    db: &Database,
-    profiles: &BotProfiles,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    Ok(sandbox(
-        db,
-        profiles.sandbox.profile_id.as_str(),
-        profiles.sandbox.revision,
-        Some(&profiles.sandbox.digest),
-        session,
-    )
-    .await?
-        && workspace(
-            db,
-            profiles.workspace.profile_id.as_str(),
-            profiles.workspace.revision,
-            Some(&profiles.workspace.digest),
-            session,
-        )
-        .await?
-        && agent(
-            db,
-            profiles.agent.profile_id.as_str(),
-            profiles.agent.revision,
-            Some(&profiles.agent.digest),
-            session,
-        )
-        .await?)
+use super::{
+    AgentProfileRevision, ProfileStoreError, SandboxProfileRevision, WorkspaceProfileRevision,
+};
+
+/// The active schema's original revision decoders.
+#[derive(Clone, Copy)]
+pub struct ProfilePinDecoders {
+    pub agent: fn(&Document) -> Result<AgentProfileRevision, ProfileStoreError>,
+    pub workspace: fn(&Document) -> Result<WorkspaceProfileRevision, ProfileStoreError>,
+    pub sandbox: fn(&Document) -> Result<SandboxProfileRevision, ProfileStoreError>,
 }
 
-pub(super) async fn sandbox(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    let Some(row) = exact(db, "sandbox_profile_revisions", id, revision, session).await? else {
-        return Ok(false);
-    };
-    let Ok(pin) = sandbox_profiles::read_revision(&row) else {
-        return Ok(false);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest)
-        || !unfenced(db, "sandbox_profiles", id, session).await?
-    {
-        return Ok(false);
+pub struct ProfilePinAdmission<'a> {
+    pub database: &'a Database,
+    pub document_schema_version: i64,
+    pub decoders: ProfilePinDecoders,
+}
+
+impl ProfilePinAdmission<'_> {
+    /// Validate the supplied Sandbox, Workspace and Agent pins in their caller order.
+    pub async fn bot_profiles(
+        &self,
+        sandbox: (&str, u32, &str),
+        workspace: (&str, u32, &str),
+        agent: (&str, u32, &str),
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        Ok(self
+            .sandbox(sandbox.0, sandbox.1, Some(sandbox.2), session)
+            .await?
+            && self
+                .workspace(workspace.0, workspace.1, Some(workspace.2), session)
+                .await?
+            && self.agent(agent.0, agent.1, Some(agent.2), session).await?)
     }
-    // Profiles have a fixed three-level graph; content validation bounds each
-    // child list. Every inherited exact pin shares the admission transaction.
-    for reference in &pin.content.workspace_profiles {
-        if !workspace(db, reference.id.as_str(), reference.revision, None, session).await? {
+
+    // formal: blocked — MongoDB session reads supply the exact revision and fence evidence. | rules::profile_pin_digest_matches
+    pub async fn sandbox(
+        &self,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        let Some(row) = self
+            .exact("sandbox_profile_revisions", id, revision, session)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let Ok(pin) = (self.decoders.sandbox)(&row) else {
+            return Ok(false);
+        };
+        if !profile_pin_digest_matches(digest, &pin.digest)
+            || !self.unfenced("sandbox_profiles", id, session).await?
+        {
             return Ok(false);
         }
+        // Profiles have a fixed three-level graph; content validation bounds each
+        // child list. Every inherited exact pin shares the admission transaction.
+        for reference in &pin.content.workspace_profiles {
+            if !self
+                .workspace(reference.id.as_str(), reference.revision, None, session)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
-    Ok(true)
-}
 
-pub(super) async fn workspace(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    let Some(row) = exact(db, "workspace_profile_revisions", id, revision, session).await? else {
-        return Ok(false);
-    };
-    let Ok(pin) = workspace_profiles::read_revision(&row) else {
-        return Ok(false);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest)
-        || !unfenced(db, "workspace_profiles", id, session).await?
-    {
-        return Ok(false);
-    }
-    for reference in &pin.content.agent_profiles {
-        if !agent(db, reference.id.as_str(), reference.revision, None, session).await? {
+    // formal: blocked — MongoDB session reads supply the exact revision and fence evidence. | rules::profile_pin_digest_matches
+    pub async fn workspace(
+        &self,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        let Some(row) = self
+            .exact("workspace_profile_revisions", id, revision, session)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let Ok(pin) = (self.decoders.workspace)(&row) else {
+            return Ok(false);
+        };
+        if !profile_pin_digest_matches(digest, &pin.digest)
+            || !self.unfenced("workspace_profiles", id, session).await?
+        {
             return Ok(false);
         }
+        for reference in &pin.content.agent_profiles {
+            if !self
+                .agent(reference.id.as_str(), reference.revision, None, session)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
-    Ok(true)
-}
 
-pub(super) async fn agent(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    let Some(row) = exact(db, "agent_profile_revisions", id, revision, session).await? else {
-        return Ok(false);
-    };
-    let Ok(pin) = agent_profiles::read_revision(&row) else {
-        return Ok(false);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest) {
-        return Ok(false);
+    // formal: blocked — MongoDB session reads supply the exact revision and fence evidence. | rules::profile_pin_digest_matches
+    pub async fn agent(
+        &self,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        let Some(row) = self
+            .exact("agent_profile_revisions", id, revision, session)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let Ok(pin) = (self.decoders.agent)(&row) else {
+            return Ok(false);
+        };
+        if !profile_pin_digest_matches(digest, &pin.digest) {
+            return Ok(false);
+        }
+        self.unfenced("agent_profiles", id, session).await
     }
-    unfenced(db, "agent_profiles", id, session).await
-}
 
-async fn exact(
-    db: &Database,
-    collection: &str,
-    id: &str,
-    revision: u32,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<Option<Document>> {
-    majority_collection::<Document>(db, collection)
-        .find_one(doc! {
-            "profile_id":id, "revision":i64::from(revision),
-            "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        })
-        .session(session)
-        .await
-}
+    // formal: no decision — Read the supplied revision coordinates in the active schema.
+    pub async fn exact(
+        &self,
+        collection: &str,
+        id: &str,
+        revision: u32,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<Document>> {
+        majority_collection::<Document>(self.database, collection)
+            .find_one(doc! {
+                "profile_id":id, "revision":i64::from(revision),
+                "document_schema_version":self.document_schema_version,
+            })
+            .session(session)
+            .await
+    }
 
-async fn unfenced(
-    db: &Database,
-    collection: &str,
-    id: &str,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    let row = majority_collection::<Document>(db, collection)
-        .find_one(doc! {
-            "_id":id, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-            "account_erasure_fenced":{"$ne":true},
-        })
-        .projection(doc! {"_id":1})
-        .session(session)
-        .await?;
-    Ok(row.is_some())
+    // formal: no decision — Project existence from the MongoDB fence query.
+    async fn unfenced(
+        &self,
+        collection: &str,
+        id: &str,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        let row = majority_collection::<Document>(self.database, collection)
+            .find_one(doc! {
+                "_id":id, "document_schema_version":self.document_schema_version,
+                "account_erasure_fenced":{"$ne":true},
+            })
+            .projection(doc! {"_id":1})
+            .session(session)
+            .await?;
+        Ok(row.is_some())
+    }
 }

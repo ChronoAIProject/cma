@@ -1203,4 +1203,9 @@ pub open spec fn workspace_publication_name_rule(
     &&& recorded == (if duplicate { prior } else { prior.push(name) })
 }
 
+pub open spec fn profile_pin_digest_rule(expected: Option<&str>, observed: &str, matches: bool) -> bool {
+    let same = expected is None || expected->Some_0@ == observed@;
+    matches == same
+}
+
 }

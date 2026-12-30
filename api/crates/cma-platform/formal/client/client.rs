@@ -2019,4 +2019,15 @@ pub fn check_workspace_publication_name(name: String) {
     assert(literal@.len() == 2 && literal@[0]@ == "workspace-a"@ && literal@[1]@ == "workspace-b"@);
 }
 
+pub fn check_profile_pin_digest(expected: &str, observed: &str) {
+    use cma_platform::rules::profile_pin_digest_matches;
+    let checked = profile_pin_digest_matches(Some(expected), observed);
+    assert(checked == (expected@ == observed@)); // checks profile_pin_digest_rule with check_profile_pin_digest in profile_pin_digest_requires_exact_supplied_evidence
+    let unspecified = profile_pin_digest_matches(None, observed);
+    assert(unspecified);
+    proof { reveal_strlit("one"); reveal_strlit("two"); }
+    let refused = profile_pin_digest_matches(Some("one"), "two");
+    assert(!refused);
+}
+
 }

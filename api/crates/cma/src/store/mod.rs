@@ -202,7 +202,96 @@ mod profile_initial_publication_mongo_tests;
 mod profile_mongo;
 #[cfg(test)]
 mod profile_operator_mongo_integration_tests;
-mod profile_pin_admission;
+mod profile_pin_admission {
+    use cma_platform::profiles::pin_admission::{ProfilePinAdmission, ProfilePinDecoders};
+    use layer2_core::bots::BotProfiles;
+    use mongodb::{bson::Document, ClientSession, Database};
+
+    use super::{
+        agent_profiles, durability::majority_collection, sandbox_profiles, workspace_profiles,
+    };
+
+    pub(super) mod frozen;
+
+    fn reader(db: &Database) -> ProfilePinAdmission<'_> {
+        ProfilePinAdmission {
+            database: db,
+            document_schema_version: super::schema::DOCUMENT_SCHEMA_VERSION,
+            decoders: ProfilePinDecoders {
+                agent: agent_profiles::read_revision,
+                workspace: workspace_profiles::read_revision,
+                sandbox: sandbox_profiles::read_revision,
+            },
+        }
+    }
+
+    pub(super) async fn bot_profiles(
+        db: &Database,
+        profiles: &BotProfiles,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        reader(db)
+            .bot_profiles(
+                (
+                    profiles.sandbox.profile_id.as_str(),
+                    profiles.sandbox.revision,
+                    &profiles.sandbox.digest,
+                ),
+                (
+                    profiles.workspace.profile_id.as_str(),
+                    profiles.workspace.revision,
+                    &profiles.workspace.digest,
+                ),
+                (
+                    profiles.agent.profile_id.as_str(),
+                    profiles.agent.revision,
+                    &profiles.agent.digest,
+                ),
+                session,
+            )
+            .await
+    }
+
+    async fn exact(
+        db: &Database,
+        collection: &str,
+        id: &str,
+        revision: u32,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<Document>> {
+        reader(db).exact(collection, id, revision, session).await
+    }
+
+    pub(super) async fn sandbox(
+        db: &Database,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        reader(db).sandbox(id, revision, digest, session).await
+    }
+
+    pub(super) async fn workspace(
+        db: &Database,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        reader(db).workspace(id, revision, digest, session).await
+    }
+
+    pub(super) async fn agent(
+        db: &Database,
+        id: &str,
+        revision: u32,
+        digest: Option<&str>,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        reader(db).agent(id, revision, digest, session).await
+    }
+}
 use profile_storage_adapter::references as profile_references;
 mod profile_retained_reader;
 mod profile_storage_adapter;

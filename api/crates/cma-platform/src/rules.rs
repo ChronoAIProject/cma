@@ -2227,3 +2227,12 @@ pub fn record_workspace_publication_name(names: &mut Vec<String>, name: String) 
     names.push(name);
     true
 }
+
+/// An explicitly requested profile pin digest must match the stored digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures profile_pin_digest_rule(expected, observed, matches)))]
+pub fn profile_pin_digest_matches(expected: Option<&str>, observed: &str) -> bool {
+    match expected {
+        Some(expected) => expected == observed,
+        None => true,
+    }
+}

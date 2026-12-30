@@ -1525,3 +1525,11 @@ fn workspace_publication_names_are_exact_and_keep_order() {
     ));
     assert_eq!(names, ["workspace-b", "workspace-a"]);
 }
+
+#[test]
+fn profile_pin_digest_requires_exact_supplied_evidence() {
+    use cma_platform::rules::profile_pin_digest_matches;
+    assert!(profile_pin_digest_matches(None, "stored"));
+    assert!(profile_pin_digest_matches(Some("stored"), "stored"));
+    assert!(!profile_pin_digest_matches(Some("other"), "stored"));
+}
