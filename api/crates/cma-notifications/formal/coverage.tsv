@@ -1,0 +1,25 @@
+function	file	decision	status	reason	predicate	client	control	category	crates	boundary	kind
+rules::advance_read_through	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures advance_read_through_result(subject, read_through, requested, committed, result)
+))]"	proved	Contract: advance_read_through_result	advance_read_through_result	notifications::check_read_through	advance_read_through_result	proof	cma-notifications	read_all_preserves_later_arrivals	deciding
+rules::audience_includes	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures audience_includes_result(audience, subject, registration, result)
+))]"	proved	Contract: audience_includes_result	audience_includes_result	notifications::check_audience	audience_includes_result	proof	cma-notifications	audience_cutoff_checks_the_same_subject	deciding
+rules::is_unread	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures unread_result(position, read_through, marked, result)
+))]"	proved	Contract: unread_result	unread_result	notifications::check_unread	unread_result	proof	cma-notifications	either_read_mark_covers_a_notification	deciding
+rules::plan_admin_send	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_send_result(authorized, administrator, target, observed, preview, now, result)
+))]"	proved	Contract: admin_send_result	admin_send_result	notifications::check_admin_send	admin_send_result	proof	cma-notifications	admin_broadcast_requires_current_confirmation	deciding
+rules::plan_presentation	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures presentation_result(item, subject, registration, now, class, times, result)
+))]"	proved	Contract: presentation_result	presentation_result	notifications::check_presentation	presentation_result	proof	cma-notifications	browser_receipt_survives_an_earlier_key_acknowledgement	deciding
+rules::project_committed_event	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures event_delivery_result(event, owner, muted, result)
+))]"	proved	Contract: event_delivery_result	event_delivery_result	notifications::check_event_delivery	event_delivery_result	proof	cma-notifications	committed_events_keep_source_identity_and_respect_mutes	deciding
+rules::resolve_command_replay	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures command_replay_result(identity, payload, retained, now, result)
+))]"	proved	Contract: command_replay_result	command_replay_result	notifications::check_command_replay	command_replay_result	proof	cma-notifications	command_replay_returns_original_and_binds_payload	deciding
+rules::visible	rules.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures visible_result(item, subject, registration, now, result)
+))]"	proved	Contract: visible_result	visible_result	notifications::check_visible	visible_result	proof	cma-notifications	visibility_stops_at_expiry_or_withdrawal	deciding
