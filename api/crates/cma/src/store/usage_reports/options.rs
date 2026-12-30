@@ -231,3 +231,78 @@ fn owner_pipeline(
     ]);
     (USERS, pipeline)
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn owner_options_pipeline_keeps_live_directory_authority() {
+        use super::*;
+
+        let mut query = OptionQuery {
+            kind: OptionKind::Owner,
+            search: "  Taylor.(QA)  ".into(),
+            owner: None,
+            selected: Some("owner-a".into()),
+            cursor: None,
+            limit: Some(3),
+        };
+        let (collection, restricted) =
+            option_pipeline(&query, Some("owner-f"), 3, OwnerContextAccess::DateOnly);
+        assert_eq!(collection, "users");
+        assert_eq!(restricted.len(), 6);
+        assert_eq!(
+            restricted[0],
+            doc! {"$match":{"_id":"owner-a","display_name":{"$regex":r"Taylor\.\(QA\)","$options":"i"}}}
+        );
+        assert_eq!(
+            restricted[2],
+            doc! {"$lookup":{"from":"sandbox_usage","localField":"_id","foreignField":"owner",
+            "pipeline":[{"$limit":1},{"$project":{"_id":1}}],"as":"owned"}}
+        );
+        assert_eq!(restricted[3], doc! {"$match":{"owned.0":{"$exists":true}}});
+        let (collection, directory) = option_pipeline(
+            &query,
+            Some("owner-f"),
+            3,
+            OwnerContextAccess::DirectoryRead,
+        );
+        assert_eq!(collection, "users");
+        assert_eq!(
+            directory,
+            vec![
+                restricted[0].clone(),
+                doc! {"$sort":{"_id":1}},
+                doc! {"$limit":4_i64},
+                doc! {"$project":{"name":"$display_name","first_seen_at":1}},
+            ]
+        );
+
+        query.selected = None;
+        query.search = " \u{2003}".into();
+        let (collection, retained_ids) =
+            option_pipeline(&query, Some("owner-f"), 3, OwnerContextAccess::DateOnly);
+        assert_eq!(collection, "sandbox_usage");
+        assert_eq!(retained_ids.len(), 6);
+        assert_eq!(retained_ids[0], doc! {"$match":{"owner":{"$gt":"owner-f"}}});
+        assert_eq!(retained_ids[3], doc! {"$limit":4_i64});
+        assert_eq!(
+            retained_ids[4],
+            doc! {"$lookup":{"from":"users","localField":"_id","foreignField":"_id","as":"identity"}}
+        );
+
+        let (collection, merged) = option_pipeline(
+            &query,
+            Some("owner-f"),
+            3,
+            OwnerContextAccess::DirectoryRead,
+        );
+        assert_eq!(collection, "users");
+        assert_eq!(merged.len(), 8);
+        assert_eq!(merged[0], doc! {"$match":{"_id":{"$gt":"owner-f"}}});
+        assert_eq!(
+            merged[4],
+            doc! {"$unionWith":{"coll":"sandbox_usage","pipeline":retained_ids[..4].to_vec()}}
+        );
+        assert_eq!(merged[7], doc! {"$limit":4_i64});
+    }
+}
