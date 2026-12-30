@@ -3,6 +3,7 @@ mod agent_log_reader_rules_client;
 mod conversation_capacity_prefix_client;
 mod conversation_interrupt_timing_client;
 mod conversation_pending_approvals_client;
+mod conversation_receipt_replay_client;
 mod conversation_terminal_text_client;
 mod creation_evidence_client;
 mod outbox_debt_state_client;
