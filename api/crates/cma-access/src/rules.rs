@@ -260,6 +260,45 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupEnvelope<'a> {
+    pub owner: &'a ResourceOwner,
+    pub actor: &'a ResourceActor,
+    pub api_source: bool,
+    pub message: bool,
+    pub source_reference: &'a str,
+    pub correlation: &'a str,
+    pub continuation: bool,
+    pub grant_revision: Option<u64>,
+    pub replay_principal: Option<&'a str>,
+}
+
+// Rule — Startup authority belongs to the exact personal owner and a single
+// original API message, within its original operation and without derived
+// grant, replay or continuation authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures manual_startup_authority_result(envelope, operation, out)))]
+pub fn manual_startup_authority(envelope: &StartupEnvelope<'_>, operation: &str) -> bool {
+    let ResourceOwner::Person { subject: owner } = envelope.owner else {
+        return false;
+    };
+    let actor_matches = match envelope.actor {
+        ResourceActor::Human { subject }
+        | ResourceActor::Api {
+            subject,
+            delegation_id: None,
+        } => same_subject(subject, owner),
+        _ => false,
+    };
+    envelope.api_source
+        && envelope.message
+        && envelope.source_reference == operation
+        && envelope.correlation == operation
+        && !envelope.continuation
+        && envelope.grant_revision.is_none()
+        && envelope.replay_principal.is_none()
+        && actor_matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const EXECUTION_RECORD_PROTOCOL: i32 = 1;
 
 // Rule — Only a retained envelope with the original protocol may be decoded.

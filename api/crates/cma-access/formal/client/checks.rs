@@ -10,6 +10,25 @@ use cma_types::{
 
 verus! {
 
+pub fn check_manual_startup_authority(owner: &ResourceOwner, actor: &ResourceActor) {
+    let continued = StartupEnvelope {
+        owner, actor, api_source: true, message: true, source_reference: "create_a",
+        correlation: "create_a", continuation: true, grant_revision: None, replay_principal: None,
+    };
+    let authorized = manual_startup_authority(&continued, "create_a");
+    assert(!authorized); // checks manual_startup_authority_result with check_manual_startup_authority in startup_authority::only_original_personal_startup_message_is_admitted
+    let owner = ResourceOwner::Person { subject: SubjectId("person_a".to_string()) };
+    let actor = ResourceActor::Human { subject: SubjectId("person_a".to_string()) };
+    let original = StartupEnvelope {
+        owner: &owner, actor: &actor, api_source: true, message: true, source_reference: "create_a",
+        correlation: "create_a", continuation: false, grant_revision: None, replay_principal: None,
+    };
+    let authorized = manual_startup_authority(&original, "create_a");
+    assert(authorized);
+    let authorized = manual_startup_authority(&original, "create_b");
+    assert(!authorized);
+}
+
 pub fn check_execution_envelope_tag() {
     let supported = execution_envelope_tag(Some(1i32));
     assert(supported is Ok); // checks execution_envelope_result with check_execution_envelope_tag in execution_records::retained_envelopes_preserve_wire_values_and_bounds

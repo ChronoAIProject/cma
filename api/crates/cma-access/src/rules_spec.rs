@@ -2,6 +2,22 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn manual_startup_authority_result(
+    envelope: &StartupEnvelope<'_>, operation: &str, out: bool,
+) -> bool {
+    let custody = match (envelope.owner, envelope.actor) {
+        (ResourceOwner::Person { subject: owner }, ResourceActor::Human { subject }) =>
+            owner.0@ == subject.0@,
+        (ResourceOwner::Person { subject: owner }, ResourceActor::Api { subject, delegation_id }) =>
+            delegation_id is None && owner.0@ == subject.0@,
+        _ => false,
+    };
+    out <==> custody && envelope.api_source && envelope.message
+        && envelope.source_reference@ == operation@ && envelope.correlation@ == operation@
+        && !envelope.continuation && envelope.grant_revision is None
+        && envelope.replay_principal is None
+}
+
 pub open spec fn execution_envelope_result(tag: Option<i32>, out: Result<(), ExecutionError>) -> bool {
     &&& (out is Ok <==> tag == Some(1i32))
     &&& (out is Err ==> out->Err_0 is Corrupt)

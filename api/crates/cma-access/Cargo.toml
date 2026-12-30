@@ -433,6 +433,24 @@ items = [
     "execution_records::update_record",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Authorize the original personal API message reserved by manual Agent creation."
+items = [
+    "startup_authority",
+    "startup_authority::StartupEnvelope",
+    "startup_authority::StartupEnvelope::owner",
+    "startup_authority::StartupEnvelope::actor",
+    "startup_authority::StartupEnvelope::api_source",
+    "startup_authority::StartupEnvelope::message",
+    "startup_authority::StartupEnvelope::source_reference",
+    "startup_authority::StartupEnvelope::correlation",
+    "startup_authority::StartupEnvelope::continuation",
+    "startup_authority::StartupEnvelope::grant_revision",
+    "startup_authority::StartupEnvelope::replay_principal",
+    "startup_authority::manual_startup_authority",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."
