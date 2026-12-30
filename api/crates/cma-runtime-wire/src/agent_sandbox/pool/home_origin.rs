@@ -3,6 +3,18 @@ use sha2::{Digest, Sha256};
 
 mod framing;
 
+use super::claim::NativePoolClaim;
+use serde::{Deserialize, Serialize};
+
+/// Exact Claim, Sandbox and PVC identities observed before runtime admission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativePoolHomeOrigin<Request> {
+    pub claim: NativePoolClaim<Request>,
+    pub sandbox_uid: String,
+    pub pvc_uid: String,
+}
+
 #[cfg(verus_keep_ghost)]
 include!("home_origin_exports_spec.rs");
 

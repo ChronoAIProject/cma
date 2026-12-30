@@ -1,3 +1,6 @@
+#[path = "boundary/retained_home.rs"]
+mod retained_home;
+
 #[path = "boundary/native_claim.rs"]
 mod native_claim;
 
