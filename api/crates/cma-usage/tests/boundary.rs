@@ -25,6 +25,8 @@ mod report_finish;
 #[cfg(feature = "reporting")]
 mod report_retirement;
 mod report_snapshot;
+#[cfg(feature = "reporting")]
+mod report_view_admission;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

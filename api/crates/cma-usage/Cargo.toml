@@ -123,6 +123,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate retained report pointer custody and admission bounds."
+items = [
+    "report_view_admission", "report_view_admission::ViewCapacity",
+    "report_view_admission::ViewCapacity::Jobs", "report_view_admission::ViewCapacity::Pointers",
+    "report_view_admission::check_view_pointer", "report_view_admission::report_reservation_room",
+    "report_view_admission::report_view_capacity", "report_view_admission::report_view_revision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare report terminal writes and retained replacement publication."
 items = [
     "report_finish", "report_finish::ReportFinish", "report_finish::ReportFinish::complete",

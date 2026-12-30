@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -7,3 +7,3 @@
+     let is_retained = pointer.kind matches Some(kind) && kind.spec_bytes() == expected_kind.spec_bytes();
+-    accepted <==> has_scope && is_retained && pointer.admin == Some(admin) && pointer.version == Some(version)
++    accepted ==> has_scope && is_retained && pointer.admin == Some(admin) && pointer.version == Some(version)
+ }

@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -52,3 +52,3 @@
+     let total = held as i128 + requested as i128;
+-    total <= cap as i128
++    total < cap as i128
+ }

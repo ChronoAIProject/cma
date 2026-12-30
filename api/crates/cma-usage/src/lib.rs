@@ -34,6 +34,10 @@ mod report_retirement_rules;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::retirement as report_retirement;
 pub mod report_snapshot;
+#[allow(dead_code)]
+mod report_view_admission_rules;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::view_admission as report_view_admission;
 #[cfg(feature = "reporting")]
 pub mod report_trace;
 pub mod sandbox_metrics;

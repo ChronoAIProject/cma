@@ -1,6 +1,9 @@
 //! Admission holds both the old snapshot and its replacement against shared budgets.
 use super::*;
 use crate::store::transaction_scope as tx;
+use cma_usage::report_view_admission::{
+    report_reservation_room, report_view_capacity, report_view_revision, ViewCapacity,
+};
 use layer2_core::sandbox_metrics::{
     Report, ReportStatus, Scope, ViewSelection, FINALIZATION_DELAY_SECONDS,
 };
@@ -16,6 +19,7 @@ impl ReportingStore {
     ) -> Result<Report> {
         self.admit_view(scope, selection, at, key).await
     }
+    // formal: blocked — MongoDB reads retained jobs and applies the admission transaction. report_view_pointer, report_view_capacity, report_reservation_room and report_view_revision prove the extracted decisions. | report_view_admission::view_admission_keeps_exact_custody_and_capacity
     async fn admit_view(
         &self,
         scope: &Scope,
@@ -66,7 +70,7 @@ impl ReportingStore {
                 .session(&mut *session)
                 .await
                 .map_err(tx::mongo)?;
-            if global >= 64 || tenant >= 8 {
+            if !report_view_capacity(ViewCapacity::Pointers, global, tenant) {
                 return Err(tx::domain(MetricsError::Busy));
             }
         }
@@ -84,7 +88,7 @@ impl ReportingStore {
             .session(&mut *session)
             .await
             .map_err(tx::mongo)?;
-        if jobs >= 512 || tenant_jobs >= 64 {
+        if !report_view_capacity(ViewCapacity::Jobs, jobs, tenant_jobs) {
             return Err(tx::domain(MetricsError::Busy));
         }
         let mut reservations = store.collection(JOBS).aggregate([
@@ -104,16 +108,17 @@ impl ReportingStore {
         };
         let queued = store.collection(JOBS).count_documents(doc! {"state":{"$in":["pending","view_pending"]},"logical_expires_at":{"$gt":at as i64}})
             .session(&mut *session).await.map_err(tx::mongo)?;
-        if reserved("global")? > store.budgets.global_bytes - store.budgets.report_bytes
-            || reserved("tenant")? > store.budgets.tenant_bytes - store.budgets.report_bytes
+        if !report_reservation_room(reserved("global")?, store.budgets.global_bytes, store.budgets.report_bytes)
+            || !report_reservation_room(reserved("tenant")?, store.budgets.tenant_bytes, store.budgets.report_bytes)
             || queued >= store.budgets.queue
         {
             return Err(tx::domain(MetricsError::Busy));
         }
-        let revision = pointer
+        let previous_revision = pointer
             .as_ref()
-            .map_or(Ok(0_i64), |d| d.get_i64("revision").map_err(tx::unavailable))?
-            .checked_add(1)
+            .map(|d| d.get_i64("revision").map_err(tx::unavailable))
+            .transpose()?;
+        let revision = report_view_revision(previous_revision)
             .ok_or_else(|| tx::domain(MetricsError::Unavailable))?;
         let id = format!("umr_{}", uuid::Uuid::new_v4().simple());
         let retain_until = at

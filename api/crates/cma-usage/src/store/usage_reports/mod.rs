@@ -16,6 +16,7 @@ mod reports;
 pub mod retirement;
 mod rows;
 mod total_projection;
+pub mod view_admission;
 
 pub use chart_projections::{
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, ProjectionBatch,

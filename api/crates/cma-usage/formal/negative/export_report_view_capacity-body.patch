@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -42,3 +42,3 @@
+     match kind {
+-        ViewCapacity::Pointers => global < 64 && tenant < 8,
++        ViewCapacity::Pointers => global < 64 && tenant < 9,
+         ViewCapacity::Jobs => global < 512 && tenant < 64,

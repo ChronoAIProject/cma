@@ -6,16 +6,13 @@ use layer2_core::sandbox_metrics::{
 
 pub(super) use cma_usage::report_retirement::VIEW_KIND;
 
+// formal: core — The BSON boundary supplies the shared storage version to the proved pointer gate. | report_view_admission::view_admission_keeps_exact_custody_and_capacity
 pub(super) fn check_view_pointer(pointer: &Document, scope: &Scope) -> Result<()> {
-    if pointer.get_i64("document_schema_version").ok()
-        != Some(super::super::schema::DOCUMENT_SCHEMA_VERSION)
-        || pointer.get_str("kind").ok() != Some(VIEW_KIND)
-        || pointer.get_str("principal").ok() != Some(&scope.principal)
-        || pointer.get_bool("admin").ok() != Some(scope.admin)
-    {
-        return Err(MetricsError::Unavailable);
-    }
-    Ok(())
+    cma_usage::report_view_admission::check_view_pointer(
+        pointer,
+        super::super::schema::DOCUMENT_SCHEMA_VERSION,
+        scope,
+    )
 }
 pub(super) const READ_GRACE_SECONDS: u64 = 30;
 
