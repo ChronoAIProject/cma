@@ -9,8 +9,8 @@ use mongodb::Collection;
 
 use cma_platform::profiles::operator_retirement as retirement;
 
-mod inventory;
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
+use cma_platform::profiles::operator_inventory as inventory;
 
 fn decode_agent(document: &Document) -> Result<ProfileAdminSummary, ProfileStoreError> {
     super::agent_profiles::read_profile(document).map(|profile| ProfileAdminSummary::from(&profile))

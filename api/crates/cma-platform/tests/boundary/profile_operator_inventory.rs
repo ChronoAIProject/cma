@@ -1,8 +1,11 @@
-use layer2_core::ids::SubjectId;
-use layer2_core::profiles::store::ProfilePageRequest;
-use layer2_core::profiles::ProfileVisibility;
+use cma_platform::profiles::store::ProfilePageRequest;
+use cma_platform::profiles::{
+    ProfileAdminQuery, ProfileAdminSummary, ProfileKind, ProfileVisibility,
+};
+use cma_types::SubjectId;
 
-use super::*;
+use cma_platform::profiles::operator_inventory::{admin_filter, assemble_page};
+use mongodb::bson::doc;
 
 #[test]
 fn profile_inventory_filter_uses_exact_owner_visibility_and_cursor() {

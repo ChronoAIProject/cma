@@ -1,23 +1,23 @@
 //! Cross-kind operator inventory of profiles.
 
-use futures_util::TryStreamExt;
-use layer2_core::profiles::{
+use super::{
     store::{ProfilePage, ProfileStoreError},
-    ProfileAdminQuery, ProfileAdminSummary, ProfileKind,
+    ProfileAdminQuery, ProfileAdminSummary, ProfileError, ProfileKind, ProfileVisibility,
 };
+use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
     Collection,
 };
 
-use super::super::profiles::MAX_PROFILE_PAGE;
+use crate::rules::profile_page_limit_allowed;
 
-pub(in crate::store) struct InventorySource<'a> {
+pub struct InventorySource<'a> {
     pub collection: &'a Collection<Document>,
     pub decode: fn(&Document) -> Result<ProfileAdminSummary, ProfileStoreError>,
 }
 
-pub(in crate::store) fn admin_filter(query: &ProfileAdminQuery) -> Document {
+pub fn admin_filter(query: &ProfileAdminQuery) -> Document {
     let mut filter = doc! { "record.internal": { "$ne": true } };
     if let Some(owner) = &query.owner {
         filter.insert("owner", owner.as_str());
@@ -26,8 +26,8 @@ pub(in crate::store) fn admin_filter(query: &ProfileAdminQuery) -> Document {
         filter.insert(
             "visibility",
             match visibility {
-                layer2_core::profiles::ProfileVisibility::Private => "private",
-                layer2_core::profiles::ProfileVisibility::Public => "public",
+                ProfileVisibility::Private => "private",
+                ProfileVisibility::Public => "public",
             },
         );
     }
@@ -70,12 +70,12 @@ async fn append_kind(
     Ok(())
 }
 
-pub(in crate::store) async fn list_profiles(
+pub async fn list_profiles(
     query: &ProfileAdminQuery,
     sources: [InventorySource<'_>; 3],
 ) -> Result<ProfilePage<ProfileAdminSummary>, ProfileStoreError> {
-    if query.page.limit == 0 || query.page.limit > MAX_PROFILE_PAGE {
-        return Err(layer2_core::profiles::ProfileError::new("invalid_page", "limit").into());
+    if !profile_page_limit_allowed(query.page.limit) {
+        return Err(ProfileError::new("invalid_page", "limit").into());
     }
     let mut rows = Vec::new();
     for (kind, source) in [
@@ -93,7 +93,7 @@ pub(in crate::store) async fn list_profiles(
     Ok(assemble_page(rows, query.page.limit))
 }
 
-pub(in crate::store) fn assemble_page(
+pub fn assemble_page(
     mut rows: Vec<ProfileAdminSummary>,
     limit: u16,
 ) -> ProfilePage<ProfileAdminSummary> {
@@ -108,7 +108,3 @@ pub(in crate::store) fn assemble_page(
     });
     ProfilePage { items: rows, next }
 }
-
-#[cfg(test)]
-#[path = "inventory_tests.rs"]
-mod inventory_tests;

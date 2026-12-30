@@ -19,8 +19,6 @@ use serde::de::DeserializeOwned;
 
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const MAX_PROFILE_PAGE: u16 = 200;
-
 pub(super) async fn ensure_indexes(
     store: &MongoProfileStore,
 ) -> Result<(), layer2_core::StoreError> {

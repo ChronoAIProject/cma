@@ -1454,3 +1454,6 @@ mod profile_retry_pause;
 
 #[path = "boundary/profile_operator_retirement.rs"]
 mod profile_operator_retirement;
+
+#[path = "boundary/profile_operator_inventory.rs"]
+mod profile_operator_inventory;
