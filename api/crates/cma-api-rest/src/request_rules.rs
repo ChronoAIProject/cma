@@ -397,6 +397,20 @@ pub fn retain_recovery_deadline<T>(
     }
 }
 
+/// Preserve a completed command's result and use the supplied refusal on timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_command_result_rule(
+    timed, unavailable, result
+)))]
+pub fn recovery_command_result<T, E, Timeout>(
+    timed: Result<Result<T, E>, Timeout>,
+    unavailable: E,
+) -> Result<T, E> {
+    match timed {
+        Ok(command) => command,
+        Err(_) => Err(unavailable),
+    }
+}
+
 /// Require the body to identify the Agent in the path and have valid recovery evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_rule(
     path@, agent@, evidence_valid, result

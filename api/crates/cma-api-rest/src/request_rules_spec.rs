@@ -202,6 +202,13 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn recovery_command_result_rule<T, E, Timeout>(
+    timed: Result<Result<T, E>, Timeout>, unavailable: E, result: Result<T, E>,
+) -> bool {
+    &&& (timed.is_ok() ==> timed == Ok(result))
+    &&& (timed.is_err() ==> result == Err(unavailable))
+}
+
 pub open spec fn recovery_request_identity(request: RecoveryRequestIdentity) -> (Seq<char>, Seq<char>, Seq<char>, int, Seq<char>) {
     (request.agent_id@, request.creation_key@, request.creation_fingerprint@,
      request.failure_seq as int, request.requested_at@)

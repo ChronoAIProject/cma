@@ -20,8 +20,8 @@ use serde_json::json;
 
 use crate::rest::{problem_document, problem_response};
 use crate::{
-    recovery_credential_allowed, recovery_request_allowed, retain_recovery_deadline, AuthMethod,
-    AuthenticatedCaller, AuthenticatedResourceCaller,
+    recovery_command_result, recovery_credential_allowed, recovery_request_allowed,
+    retain_recovery_deadline, AuthMethod, AuthenticatedCaller, AuthenticatedResourceCaller,
 };
 use crate::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
@@ -82,14 +82,16 @@ impl<S: Send + Sync> FromRequestParts<S> for RequestAuthority {
 }
 
 impl RequestAuthority {
+    // formal: core — Poll the command with Tokio's optional time bound and map its result. | request_rules::recovery_command_result
     async fn execute<T>(
         &self,
         future: impl Future<Output = Result<T, RecoveryError>>,
     ) -> Result<T, RecoveryError> {
         if let Some(deadline) = self.deadline {
-            tokio::time::timeout_at(deadline, future)
-                .await
-                .map_err(|_| RecoveryError::Unavailable)?
+            recovery_command_result(
+                tokio::time::timeout_at(deadline, future).await,
+                RecoveryError::Unavailable,
+            )
         } else {
             future.await
         }

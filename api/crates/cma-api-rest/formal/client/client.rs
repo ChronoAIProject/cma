@@ -447,6 +447,21 @@ pub fn check_recovery_deadline<T>(value: T) {
     assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
 }
 
+pub fn check_recovery_command_result<T, E, Timeout>(timed: Result<Result<T, E>, Timeout>, unavailable: E) {
+    use cma_api_rest::recovery_command_result;
+
+    let ghost completed = timed;
+    let ghost timeout_error = unavailable;
+    let response = recovery_command_result(timed, unavailable);
+    assert(completed.is_err() ==> response == Err(timeout_error)); // checks recovery_command_result_rule with check_recovery_command_result in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
+    assert(completed.is_ok() ==> Ok(response) == completed);
+
+    let success = recovery_command_result(Ok::<_, ()>(Ok(37u8)), 503u16);
+    let refused = recovery_command_result(Ok::<_, ()>(Err::<u8, _>(409u16)), 503u16);
+    let timed_out = recovery_command_result(Err::<Result<u8, u16>, _>(()), 503u16);
+    assert(success == Ok(37u8) && refused == Err(409u16) && timed_out == Err(503u16));
+}
+
 pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
     use cma_api_rest::recovery_request_allowed;
 
