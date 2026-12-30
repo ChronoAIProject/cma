@@ -98,6 +98,12 @@ items = [
     "sandbox_transactions::image_update_permit::PermitRoute::rollback_read_allowed",
     "sandbox_transactions::image_update_permit::PermitRoute::row_access_allowed",
     "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
+    "sandbox_transactions::image_update_permit::ImageUpdateEffect::refresh_fields",
+    "sandbox_transactions::image_update_permit::RefreshFields",
+    "sandbox_transactions::image_update_permit::RefreshFields::first",
+    "sandbox_transactions::image_update_permit::RefreshFields::second",
+    "sandbox_transactions::image_update_permit::RefreshFields::without_later_steps",
+    "sandbox_transactions::image_update_permit::replay_stored_permit",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -74,3 +74,4 @@
+ pub open spec fn image_update_replay_result(proposal_matches: Option<bool>, result: bool) -> bool {
+     result == (proposal_matches is None || proposal_matches == Some(true))
++        || (result && proposal_matches == Some(false))
+ }

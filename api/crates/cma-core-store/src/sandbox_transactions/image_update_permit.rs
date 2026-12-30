@@ -98,6 +98,34 @@ impl ImageUpdateEffect {
         }
     }
 
+    /// Name the fields whose presence would close refresh for this effect.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_refresh_fields_result(self, runtime_present, recovery, result)))]
+    pub fn refresh_fields(
+        self,
+        runtime_present: bool,
+        recovery: Option<(bool, bool)>,
+    ) -> Option<RefreshFields> {
+        use ImageUpdateEffect::*;
+
+        let anchor = StartAnchor.route().field;
+        match self {
+            SuspendTarget => Some(RefreshFields {
+                first: "op_image_update_rollback",
+                second: anchor,
+            }),
+            SuspendOriginal | SuspendRollbackSource => {
+                if runtime_present || !matches!(recovery, Some((false, true))) {
+                    return None;
+                }
+                Some(RefreshFields {
+                    first: StartTarget.route().field,
+                    second: anchor,
+                })
+            }
+            _ => None,
+        }
+    }
+
     // formal: no decision — Forward the selected provider action.
     pub fn action(self) -> RuntimeTransitionAction {
         self.route().action
@@ -155,4 +183,30 @@ impl PermitRoute {
             PermitDeadline::None => None,
         }
     }
+}
+
+/// Field pair used for both the BSON observation and the replacement filter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RefreshFields {
+    pub first: &'static str,
+    pub second: &'static str,
+}
+
+impl RefreshFields {
+    /// Keep the same pair only while neither later field has been recorded.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_refresh_open_result(self, first_present, second_present, result)))]
+    pub fn without_later_steps(self, first_present: bool, second_present: bool) -> Option<Self> {
+        if first_present || second_present {
+            None
+        } else {
+            Some(self)
+        }
+    }
+}
+
+/// Reuse the stored permit for a read or for a matching proposed retry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_replay_result(proposal_matches, result)))]
+pub fn replay_stored_permit(proposal_matches: Option<bool>) -> bool {
+    !matches!(proposal_matches, Some(false))
 }

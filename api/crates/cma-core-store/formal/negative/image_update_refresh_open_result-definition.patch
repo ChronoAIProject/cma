@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -69,4 +69,5 @@
+     fields: RefreshFields, first_present: bool, second_present: bool, result: Option<RefreshFields>,
+ ) -> bool {
+-    result == if first_present || second_present { None } else { Some(fields) }
++    (result == if first_present || second_present { None } else { Some(fields) })
++        || (!first_present && second_present && result == Some(fields))
+ }

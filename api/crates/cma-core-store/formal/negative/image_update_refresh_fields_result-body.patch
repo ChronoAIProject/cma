@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -111,5 +111,5 @@
+         match self {
+             SuspendTarget => Some(RefreshFields {
+-                first: "op_image_update_rollback",
++                first: StartTarget.route().field,
+                 second: anchor,
+             }),

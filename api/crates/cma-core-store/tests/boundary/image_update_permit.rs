@@ -98,3 +98,38 @@ fn deadline_preserves_optional_rollback_cutoff_and_expired_launch_reads() {
     assert_eq!(anchor.enforced_deadline(17, Some(42), true), None);
     assert_eq!(StartTarget.route().enforced_deadline(17, None, true), None);
 }
+
+#[test]
+fn refresh_tracks_the_original_later_fields_and_quiescence() {
+    use ImageUpdateEffect::*;
+
+    let target = SuspendTarget.refresh_fields(true, None).unwrap();
+    assert_eq!(target.first, "op_image_update_rollback");
+    assert_eq!(target.second, "op_image_update_start_anchor");
+    assert!(target.without_later_steps(true, false).is_none());
+    assert!(target.without_later_steps(false, true).is_none());
+    assert!(target.without_later_steps(true, true).is_none());
+    let open = target.without_later_steps(false, false).unwrap();
+    assert_eq!((open.first, open.second), (target.first, target.second));
+    for effect in [SuspendOriginal, SuspendRollbackSource] {
+        let route = effect.refresh_fields(false, Some((false, true))).unwrap();
+        assert_eq!(route.first, "op_image_update_start_target");
+        assert_eq!(route.second, "op_image_update_start_anchor");
+        assert!(effect.refresh_fields(true, Some((false, true))).is_none());
+        assert!(effect.refresh_fields(false, Some((true, true))).is_none());
+        assert!(effect.refresh_fields(false, Some((false, false))).is_none());
+        assert!(effect.refresh_fields(false, None).is_none());
+    }
+    for effect in [SuspendAnchor, StartAnchor, StartTarget] {
+        assert!(effect.refresh_fields(false, Some((false, true))).is_none());
+    }
+}
+
+#[test]
+fn store_replays_reads_and_exact_proposals() {
+    use cma_core_store::sandbox_transactions::image_update_permit::replay_stored_permit;
+
+    assert!(replay_stored_permit(None));
+    assert!(replay_stored_permit(Some(true)));
+    assert!(!replay_stored_permit(Some(false)));
+}

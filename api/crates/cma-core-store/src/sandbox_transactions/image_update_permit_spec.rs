@@ -48,4 +48,31 @@ pub open spec fn image_update_deadline_result(
     &&& (!for_rollback && route.deadline is Operation) ==> result == Some(operation)
     &&& (!for_rollback && route.deadline is Rollback) ==> result == rollback
 }
+
+pub open spec fn image_update_refresh_fields_result(
+    effect: ImageUpdateEffect, runtime_present: bool, recovery: Option<(bool, bool)>,
+    result: Option<RefreshFields>,
+) -> bool {
+    let target = effect is SuspendTarget;
+    let quiesced_before_boot = !runtime_present && recovery == Some((false, true));
+    let predecessor = effect is SuspendOriginal || effect is SuspendRollbackSource;
+    match result {
+        None => !target && !(predecessor && quiesced_before_boot),
+        Some(fields) => (target || (predecessor && quiesced_before_boot))
+            && fields.second@ == "op_image_update_start_anchor"@
+            && (target ==> fields.first@ == "op_image_update_rollback"@)
+            && (!target ==> fields.first@ == "op_image_update_start_target"@),
+    }
+}
+
+pub open spec fn image_update_refresh_open_result(
+    fields: RefreshFields, first_present: bool, second_present: bool, result: Option<RefreshFields>,
+) -> bool {
+    result == if first_present || second_present { None } else { Some(fields) }
+}
+
+pub open spec fn image_update_replay_result(proposal_matches: Option<bool>, result: bool) -> bool {
+    result == (proposal_matches is None || proposal_matches == Some(true))
+}
+
 }

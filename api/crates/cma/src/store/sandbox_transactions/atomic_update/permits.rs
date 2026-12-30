@@ -9,8 +9,9 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
+use cma_core_store::sandbox_transactions::image_update_permit::replay_stored_permit;
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{
     RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
 };
@@ -175,7 +176,7 @@ impl MongoSandboxStore {
         let mut condition = Document::new();
         match (stored, refreshing) {
             (Some(permit), None) => {
-                return Ok(if proposed.is_none_or(|candidate| candidate == &permit) {
+                return Ok(if replay_stored_permit(proposed.map(|candidate| candidate == &permit)) {
                     Confirmed::Replayed(Some(permit))
                 } else {
                     Confirmed::Superseded
@@ -186,31 +187,21 @@ impl MongoSandboxStore {
             }
             (Some(stored), Some(prior)) if &stored == prior => {
                 let candidate = proposed.ok_or_else(conflict)?;
-                let later_fields = match effect {
-                    ImageUpdateEffect::SuspendTarget => [
-                        "op_image_update_rollback",
-                        ImageUpdateEffect::StartAnchor.field(),
-                    ],
-                    ImageUpdateEffect::SuspendOriginal
-                    | ImageUpdateEffect::SuspendRollbackSource
-                        if sandbox.runtime.is_none()
-                            && sandbox.lifecycle.unpublished_recovery.as_ref().is_some_and(
-                                |recovery| {
-                                    recovery.proof.boot_id.is_none()
-                                        && recovery.quiescence.is_some()
-                                },
-                            ) =>
-                    {
-                        [
-                            ImageUpdateEffect::StartTarget.field(),
-                            ImageUpdateEffect::StartAnchor.field(),
-                        ]
-                    }
-                    _ => return Ok(Confirmed::Superseded),
-                };
-                if later_fields.iter().any(|field| row.contains_key(*field)) {
+                let recovery = sandbox.lifecycle.unpublished_recovery.as_ref().map(|recovery| {
+                    (
+                        recovery.proof.boot_id.is_some(),
+                        recovery.quiescence.is_some(),
+                    )
+                });
+                let Some(later) = effect.refresh_fields(sandbox.runtime.is_some(), recovery) else {
                     return Ok(Confirmed::Superseded);
-                }
+                };
+                let Some(later) = later.without_later_steps(
+                    row.contains_key(later.first),
+                    row.contains_key(later.second),
+                ) else {
+                    return Ok(Confirmed::Superseded);
+                };
                 validate_permit(
                     ctx,
                     &sandbox,
@@ -226,7 +217,7 @@ impl MongoSandboxStore {
                     format!("${field}"),
                     {"$literal": row.get_document(field).map_err(|error| corrupt(error.to_string()))?},
                 ]});
-                for field in later_fields {
+                for field in [later.first, later.second] {
                     condition.insert(field, doc! {"$exists": false});
                 }
             }

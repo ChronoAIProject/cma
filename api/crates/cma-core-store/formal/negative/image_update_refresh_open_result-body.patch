@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -197,5 +197,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_refresh_open_result(self, first_present, second_present, result)))]
+     pub fn without_later_steps(self, first_present: bool, second_present: bool) -> Option<Self> {
+-        if first_present || second_present {
++        if first_present {
+             None
+         } else {

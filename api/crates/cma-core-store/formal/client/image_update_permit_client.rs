@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    ImageUpdateEffect, PermitDeadline, PermitRoute,
+    replay_stored_permit, ImageUpdateEffect, PermitDeadline, PermitRoute, RefreshFields,
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -57,6 +57,34 @@ fn deadline_is_selected_from_the_original_cutoffs(route: PermitRoute, lease: i64
     let no_deadline = suspend_anchor.enforced_deadline(17, Some(42), false);
     let rollback_deadline = anchor.enforced_deadline(17, Some(42), true);
     assert(((rollback || route.deadline is None) ==> deadline is None) && ((!rollback && route.deadline is Operation) ==> deadline == Some(lease)) && ((!rollback && route.deadline is Rollback) ==> deadline == leg) && forward_deadline == Some(17) && anchor_deadline == Some(42) && missing_leg is None && no_deadline is None && rollback_deadline is None); // checks image_update_deadline_result with image_update_permit_client::deadline_is_selected_from_the_original_cutoffs in image_update_permit::deadline_preserves_optional_rollback_cutoff_and_expired_launch_reads
+}
+
+
+fn refresh_blocks_at_the_exact_later_keys() {
+    let target = ImageUpdateEffect::SuspendTarget.refresh_fields(true, None);
+    let original = ImageUpdateEffect::SuspendOriginal.refresh_fields(false, Some((false, true)));
+    let prior = ImageUpdateEffect::SuspendRollbackSource.refresh_fields(false, Some((false, true)));
+    let booted = ImageUpdateEffect::SuspendRollbackSource.refresh_fields(false, Some((true, true)));
+    let still_bound = ImageUpdateEffect::SuspendOriginal.refresh_fields(true, Some((false, true)));
+    let active = ImageUpdateEffect::SuspendOriginal.refresh_fields(false, Some((false, false)));
+    let missing = ImageUpdateEffect::SuspendOriginal.refresh_fields(false, None);
+    let launch = ImageUpdateEffect::StartTarget.refresh_fields(false, Some((false, true)));
+    assert((target matches Some(fields) && fields.first@ == "op_image_update_rollback"@ && fields.second@ == "op_image_update_start_anchor"@) && (original matches Some(fields) && fields.first@ == "op_image_update_start_target"@ && fields.second@ == "op_image_update_start_anchor"@) && prior is Some && booted is None && still_bound is None && active is None && missing is None && launch is None); // checks image_update_refresh_fields_result with image_update_permit_client::refresh_blocks_at_the_exact_later_keys in image_update_permit::refresh_tracks_the_original_later_fields_and_quiescence
+}
+
+fn refresh_reuses_the_tested_fields(fields: RefreshFields) {
+    let open = fields.without_later_steps(false, false);
+    let first = fields.without_later_steps(true, false);
+    let second = fields.without_later_steps(false, true);
+    let both = fields.without_later_steps(true, true);
+    assert(open == Some(fields) && first is None && second is None && both is None); // checks image_update_refresh_open_result with image_update_permit_client::refresh_reuses_the_tested_fields in image_update_permit::refresh_tracks_the_original_later_fields_and_quiescence
+}
+
+fn replay_rejects_a_different_proposal() {
+    let read = replay_stored_permit(None);
+    let retry = replay_stored_permit(Some(true));
+    let different = replay_stored_permit(Some(false));
+    assert(read && retry && !different); // checks image_update_replay_result with image_update_permit_client::replay_rejects_a_different_proposal in image_update_permit::store_replays_reads_and_exact_proposals
 }
 
 }

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -210,2 +210,2 @@
+ pub fn replay_stored_permit(proposal_matches: Option<bool>) -> bool {
+-    !matches!(proposal_matches, Some(false))
++    !matches!(proposal_matches, Some(false)) || proposal_matches.is_some()

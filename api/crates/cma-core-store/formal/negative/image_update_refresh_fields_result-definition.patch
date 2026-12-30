@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -61,5 +61,5 @@
+         Some(fields) => (target || (predecessor && quiesced_before_boot))
+             && fields.second@ == "op_image_update_start_anchor"@
+-            && (target ==> fields.first@ == "op_image_update_rollback"@)
++            && (target ==> (fields.first@ == "op_image_update_rollback"@ || fields.first@ == "op_image_update_start_target"@))
+             && (!target ==> fields.first@ == "op_image_update_start_target"@),
+     }
