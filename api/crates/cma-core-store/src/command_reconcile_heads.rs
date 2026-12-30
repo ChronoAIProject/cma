@@ -15,12 +15,10 @@ use std::time::Duration;
 
 pub(crate) mod rules;
 
-use rules::{
-    coordinate, head_identity, optional_coordinate, placement_parent, plan_head_scan,
-    working_without_approval, ApprovalField, HeadScan, StoredCoordinate,
-};
+#[cfg(verus_keep_ghost)]
+include!("command_reconcile_heads/client_exports_spec.rs");
 
-// formal: core — Execute the bounded scan plan against the caller's Agent collection. | rules::plan_head_scan
+// formal: core — Execute the bounded scan plan against the caller's Agent collection. | command_reconcile_heads::rules::plan_head_scan
 pub async fn read(
     agents: &Collection<Document>,
     ids: &[AgentId],
@@ -40,21 +38,20 @@ pub async fn read(
     .await
 }
 
-// formal: core — Apply the scan decision before calling the async MongoDB port and read each cursor row in order. | rules::plan_head_scan
-async fn read_with<S: TryStream<Ok = Document, Error = Error>>(
+// formal: core — Apply the scan decision before calling the async MongoDB port and read each cursor row in order. | command_reconcile_heads::rules::plan_head_scan
+async fn read_with<S: TryStream<Ok = Document, Error = Error> + Unpin>(
     ids: &[AgentId],
     schema_version: i64,
     find: impl AsyncFnOnce(&[AgentId]) -> Result<S, Error>,
 ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
-    match plan_head_scan(ids.len(), MAX_COMMAND_RECONCILE_HEADS) {
-        HeadScan::Empty => return Ok(Vec::new()),
-        HeadScan::TooMany => return Err(CommandLedgerError::Invalid),
-        HeadScan::Read => {}
+    match rules::plan_head_scan(ids.len(), MAX_COMMAND_RECONCILE_HEADS) {
+        rules::HeadScan::Empty => return Ok(Vec::new()),
+        rules::HeadScan::TooMany => return Err(CommandLedgerError::Invalid),
+        rules::HeadScan::Read => {}
     }
-    let cursor = find(ids)
+    let mut cursor = find(ids)
         .await
         .map_err(|_| CommandLedgerError::Unavailable)?;
-    futures_util::pin_mut!(cursor);
     let mut heads = Vec::new();
     while let Some(row) = cursor
         .try_next()
@@ -77,20 +74,21 @@ pub(crate) fn bson_integer(value: Option<&Bson>) -> Option<i64> {
     }
 }
 
-// formal: core — Preserve missing and null fields and validate the coordinate after reading its BSON variant. | rules::optional_coordinate
+// formal: core — Preserve missing and null fields and validate the coordinate after reading its BSON variant. | command_reconcile_heads::rules::optional_coordinate
 fn decode_optional_coordinate(value: Option<&Bson>) -> Option<Option<u64>> {
     let stored = match value {
-        None | Some(Bson::Null) => StoredCoordinate::Absent,
-        Some(value) => {
-            bson_integer(Some(value)).map_or(StoredCoordinate::Invalid, StoredCoordinate::Integer)
-        }
+        None | Some(Bson::Null) => rules::StoredCoordinate::Absent,
+        Some(value) => bson_integer(Some(value)).map_or(
+            rules::StoredCoordinate::Invalid,
+            rules::StoredCoordinate::Integer,
+        ),
     };
-    optional_coordinate(stored)
+    rules::optional_coordinate(stored)
 }
 
-// formal: core — Read the BSON identity and scheduling fields, then apply the checked hint decisions. | rules::head_identity
-fn decode(row: &Document, schema_version: i64) -> Option<CommandReconcileHead> {
-    let agent_id = head_identity(
+// formal: core — Read the BSON identity and scheduling fields, then apply the checked hint decisions. | command_reconcile_heads::rules::head_identity
+pub fn decode(row: &Document, schema_version: i64) -> Option<CommandReconcileHead> {
+    let agent_id = rules::head_identity(
         row.get_str("_id").ok()?,
         bson_integer(row.get("document_schema_version")),
         schema_version,
@@ -100,25 +98,27 @@ fn decode(row: &Document, schema_version: i64) -> Option<CommandReconcileHead> {
     let record = row.get_document("record").ok()?;
     let conversation = record.get_document("conversation").ok()?;
     let sandbox_id = row.get_str("sandbox_id").ok().and_then(|id| {
-        placement_parent(
+        rules::placement_parent(
             id,
             record.get_str("sandbox_id").ok(),
-            coordinate(bson_integer(row.get("shard_id"))),
+            rules::coordinate(bson_integer(row.get("shard_id"))),
             u64::from(layer2_core::sandbox_shard_id(id)),
         )
     });
     let approval = match conversation.get("turn_timeout") {
-        None | Some(Bson::Null) => ApprovalField::Absent,
-        Some(Bson::Document(policy)) if policy.contains_key("approval") => ApprovalField::Present,
-        Some(Bson::Document(_)) => ApprovalField::Absent,
-        _ => ApprovalField::Invalid,
+        None | Some(Bson::Null) => rules::ApprovalField::Absent,
+        Some(Bson::Document(policy)) if policy.contains_key("approval") => {
+            rules::ApprovalField::Present
+        }
+        Some(Bson::Document(_)) => rules::ApprovalField::Absent,
+        _ => rules::ApprovalField::Invalid,
     };
     Some(CommandReconcileHead {
         agent_id: AgentId(agent_id.into()),
         sandbox_id: sandbox_id.map(|id| layer2_core::SandboxId(id.to_owned())),
-        last_seq: coordinate(bson_integer(conversation.get("last_seq")))?,
+        last_seq: rules::coordinate(bson_integer(conversation.get("last_seq")))?,
         status,
-        working_without_approval: working_without_approval(
+        working_without_approval: rules::working_without_approval(
             status == AgentStatus::Working,
             approval,
         ),
