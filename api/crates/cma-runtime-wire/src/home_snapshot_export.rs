@@ -5,22 +5,27 @@ use crate::{
 use serde::{Deserialize, Serialize};
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotConversationIdentity {
     pub agent_id: String,
     pub conversation_id: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportConversation {
     pub identity: HomeSnapshotConversationIdentity,
     pub archive_sha256: String,
 }
 
 /// Ordered identities and the provider's unrounded timestamp bind this export.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportRequest<Request> {
     pub snapshot: HomeSnapshotRequest<Request>,
     pub observation: HomeSnapshotObservation,
@@ -30,8 +35,10 @@ pub struct HomeSnapshotExportRequest<Request> {
 }
 
 /// The Home and per-conversation hashes describe the same immutable disk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotExportReceipt {
     pub request_sha256: String,
     pub checkpoint: CheckpointReceipt,

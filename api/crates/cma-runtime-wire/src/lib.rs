@@ -43,6 +43,7 @@ pub mod conversation;
 pub mod fenced;
 pub mod github_repository_scope;
 pub mod home_snapshot;
+pub mod home_snapshot_equality;
 pub mod home_snapshot_export;
 pub mod home_volume;
 pub mod owner_protocol;

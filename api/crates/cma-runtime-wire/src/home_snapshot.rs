@@ -1,6 +1,8 @@
 //! Typed observations recorded for one immutable Home capture.
 use crate::home_volume::{HomeVolumeAttachment, HomeVolumeAuthority};
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// Persist before allocation. A retry must retain this exact capture boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,8 +15,10 @@ pub struct HomeSnapshotRequest<Request> {
 }
 
 /// Storage identity returned at allocation, even before the background copy completes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotReceipt {
     pub capture_id: String,
     pub request_sha256: String,
@@ -22,8 +26,10 @@ pub struct HomeSnapshotReceipt {
     pub snapshot_generation: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct HomeSnapshotObservation {
     pub receipt: HomeSnapshotReceipt,
     /// Provider capture time can precede completion of the background copy.

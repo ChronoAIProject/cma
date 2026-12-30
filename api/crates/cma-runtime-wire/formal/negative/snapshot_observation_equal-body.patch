@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality.rs
++++ b/src/home_snapshot_equality.rs
+@@ -17,3 +17,3 @@
+         && left.receipt.snapshot_generation.as_str() == right.receipt.snapshot_generation.as_str()
+-        && left.ready == right.ready
++        && (left.ready || right.ready)
+         && match (&left.captured_at, &right.captured_at) {

@@ -1,3 +1,6 @@
+#[path = "boundary/retained_checkpoint_equality.rs"]
+mod retained_checkpoint_equality;
+
 #[path = "boundary/typed_snapshot_export.rs"]
 mod typed_snapshot_export;
 
