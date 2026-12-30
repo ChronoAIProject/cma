@@ -9,12 +9,16 @@ use std::{
 };
 
 pub use crate::rules::{
+    MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS, RevocationStage,
     next_retained_ordinal, revocation_effects_supported, revocation_members_supported,
-    RevocationStage, MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS,
 };
 use crate::{
-    rules::{self, PageAction, RevocationRead},
     CallerContext,
+    revocation_status_rules::{
+        RevocationIntentView, member_revocation_page, next_revocation_page,
+        qualified_revocation_refresh,
+    },
+    rules::{self, PageAction, RevocationRead},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -97,7 +101,7 @@ pub struct RevocationStatus<R> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(PartialEq, Eq)]
 pub struct FrozenRevocation<'a, I> {
-    pub intent: &'a I,
+    pub intent: I,
     pub key: &'a wire::RevocationKeyV1,
     pub epoch: wire::Generation,
     pub members: u32,
@@ -106,10 +110,9 @@ pub struct FrozenRevocation<'a, I> {
 }
 
 pub trait RevocationRecord: Send + Sync {
-    type Intent: Eq + Sync;
     type Receipt: Clone + Send + Sync;
 
-    fn frozen(&self) -> FrozenRevocation<'_, Self::Intent>;
+    fn frozen(&self) -> FrozenRevocation<'_, RevocationIntentView<'_>>;
     fn selector(&self) -> &ResourceSelector;
     fn expected_revision(&self) -> u64;
     fn erased_ordinals(&self) -> &BTreeSet<u32>;
@@ -194,7 +197,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         Self { ledger }
     }
 
-    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. erased_member_count, next_retained_ordinal, revocation_page, revocation_member, revocation_totals and revocation_stage prove the initial count, retained ordinal, page and publication decisions. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. next_revocation_page binds the exact live cursor and remaining cohort. erased_member_count, next_retained_ordinal, member_revocation_page, revocation_member, revocation_totals and revocation_stage prove the initial count, retained ordinal, page and publication decisions. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     async fn project(
         &self,
         operation: &L::Operation,
@@ -205,15 +208,12 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         let mut after = 0;
         let mut stopped = rules::erased_member_count(erased.len())?;
         let mut unresolved_effects = 0;
-        while after < frozen.members {
+        while let Some((cursor, limit)) = next_revocation_page(after, frozen.members) {
             let page = self
                 .ledger
-                .frozen_members(&frozen.key.operation_id, after, MAX_PAGE_MEMBERS)
+                .frozen_members(&frozen.key.operation_id, cursor, limit)
                 .await?;
-            match rules::revocation_page(
-                page.len(),
-                !page.is_empty() || next_retained_ordinal(after, frozen.members, &erased).is_some(),
-            ) {
+            match member_revocation_page(page.len(), cursor, frozen.members, &erased) {
                 PageAction::End => break,
                 PageAction::Corrupt => return Err(ExecutionError::Corrupt),
                 PageAction::Read => {}
@@ -242,7 +242,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         let stage = rules::revocation_stage(frozen.members, stopped, receipt.is_some())
             .ok_or(ExecutionError::EvidenceMismatch)?;
         Ok(RevocationStatus {
-            operation_id: operation.frozen().key.operation_id.as_str().into(),
+            operation_id: frozen.key.operation_id.as_str().into(),
             selector: operation.selector().clone(),
             share_id: frozen.key.family.share_id.as_str().into(),
             expected_revision: operation.expected_revision(),
@@ -256,14 +256,15 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | RevocationLedger async port | The port returns effect pages. revocation_page checks the page bound and revocation_effect proves member identity, order and accumulation. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | RevocationLedger async port | next_revocation_page binds the same effect cursor and bound before the read. revocation_page bounds the response and revocation_effect proves member identity, order and accumulation. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
-        while after < member.effect_count() {
+        let effect_count = member.effect_count();
+        while let Some((cursor, limit)) = next_revocation_page(after, effect_count) {
             let page = self
                 .ledger
-                .effects_for(member.registration(), after, MAX_PAGE_MEMBERS)
+                .effects_for(member.registration(), cursor, limit)
                 .await?;
             if rules::revocation_page(page.len(), true) == PageAction::Corrupt {
                 return Err(ExecutionError::Corrupt);
@@ -283,7 +284,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                         registration: member.registration(),
                         basis: member.basis(),
                         member: member.key(),
-                        effect_count: member.effect_count(),
+                        effect_count,
                     },
                     evidence.sequence.get(),
                     after,
@@ -315,7 +316,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         .await
     }
 
-    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | Tokio timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh and revocation_read prove the erased-set disposition, authority refusal priority and exact value passed to reuse or retry. Frozen identity equality remains open. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | Tokio timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh and revocation_read prove the erased-set disposition, authority refusal priority and exact value passed to reuse or retry. qualified_revocation_refresh proves complete frozen intent and metadata equality and selects the exact erased-set disposition. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
     pub async fn status(
         &self,
         context: &CallerContext,
@@ -342,19 +343,16 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                     .current(context, credential, selector, &id)
                     .await
                     .map(|current| {
-                        let previous = operation.frozen();
-                        let observed = current.frozen();
-                        let refresh = if previous.intent != observed.intent
-                            || !rules::same_frozen_revocation(&previous, &observed)
-                        {
-                            rules::RevocationRefresh::Mismatch
-                        } else {
-                            let previous: Vec<_> =
-                                operation.erased_ordinals().iter().copied().collect();
-                            let observed: Vec<_> =
-                                current.erased_ordinals().iter().copied().collect();
-                            rules::revocation_refresh(&previous, &observed)
-                        };
+                        let previous_erased: Vec<_> =
+                            operation.erased_ordinals().iter().copied().collect();
+                        let current_erased: Vec<_> =
+                            current.erased_ordinals().iter().copied().collect();
+                        let refresh = qualified_revocation_refresh(
+                            &operation.frozen(),
+                            &current.frozen(),
+                            &previous_erased,
+                            &current_erased,
+                        );
                         (current, refresh)
                     });
                 match rules::revocation_read(projection, current, ExecutionError::EvidenceMismatch)?

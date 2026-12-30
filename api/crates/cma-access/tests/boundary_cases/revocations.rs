@@ -5,18 +5,19 @@ use std::{
 };
 
 use cma_access::{
-    revocations::{
-        next_retained_ordinal,
-        revocation_effects_supported, revocation_members_supported, unix_millis, EffectEvidence,
-        ExecutionError, ExecutionResult, FrozenRevocation, ResourceRevocationService,
-        RevocationEffect, RevocationLedger, RevocationMember, RevocationRecord, RevocationStage,
-    },
     CallerContext,
+    revocation_status_rules::RevocationIntentView,
+    revocations::{
+        EffectEvidence, ExecutionError, ExecutionResult, FrozenRevocation,
+        ResourceRevocationService, RevocationEffect, RevocationLedger, RevocationMember,
+        RevocationRecord, RevocationStage, next_retained_ordinal, revocation_effects_supported,
+        revocation_members_supported, unix_millis,
+    },
 };
 use cma_runtime_wire::resource_execution_protocol as wire;
 use cma_types::{
-    resource_access::{CredentialContext, CredentialSource, ResourceActor, ResourceSelector},
     Authorization, Caller, SandboxId, SubjectId,
+    resource_access::{CredentialContext, CredentialSource, ResourceActor, ResourceSelector},
 };
 
 const OPERATION: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -37,6 +38,9 @@ struct Operation {
     erased: BTreeSet<u32>,
     receipt: Option<u32>,
     revision: u64,
+    ancestry: &'static str,
+    delegation: Option<&'static str>,
+    audience_users: Vec<&'static str>,
     deadline_unix_ms: u64,
 }
 
@@ -58,17 +62,39 @@ fn operation(members: u32, erased: &[u32], receipt: Option<u32>) -> Operation {
         erased: erased.iter().copied().collect(),
         receipt,
         revision: 5,
+        ancestry: ORIGIN,
+        delegation: None,
+        audience_users: Vec::new(),
         deadline_unix_ms: 100,
     }
 }
 
 impl RevocationRecord for Operation {
-    type Intent = u64;
     type Receipt = u32;
 
-    fn frozen(&self) -> FrozenRevocation<'_, u64> {
+    fn frozen(&self) -> FrozenRevocation<'_, RevocationIntentView<'_>> {
         FrozenRevocation {
-            intent: &self.revision,
+            intent: RevocationIntentView {
+                selector: (1, "sandbox"),
+                owner: (0, "owner"),
+                actor_kind: 1,
+                actor_fields: [Some("owner"), self.delegation, None, None, None],
+                key_sha256: OPERATION,
+                change_kind: 1,
+                change_fields: [Some("token"), None, None],
+                change_mode: Some(0),
+                audience_kind: Some(2),
+                audience_org: None,
+                audience_users: self.audience_users.clone(),
+                expected_share_revision: self.revision,
+                sandbox_id: "sandbox",
+                sandbox_created_at: "2026-08-01T00:00:00Z",
+                ancestry: self.ancestry,
+                original_policy_revision: 3,
+                proposed_id: "proposal",
+                requested_at: "2026-08-01T00:00:01Z",
+                fingerprint: OPERATION,
+            },
             key: &self.key,
             epoch: wire::Generation::new(1).unwrap(),
             members: self.members,
@@ -557,6 +583,43 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
 }
 
 #[tokio::test]
+async fn status_rejects_changed_ancestry_with_the_same_metadata_and_erased_set() {
+    let mut changed = operation(1, &[1], Some(57));
+    changed.ancestry = OPERATION;
+    let result = status(
+        vec![Ok(operation(1, &[1], Some(57))), Ok(changed)],
+        vec![vec![]],
+    )
+    .await;
+    assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
+}
+
+#[tokio::test]
+async fn status_compares_delegation_and_the_ordered_audience() {
+    let original = || {
+        let mut original = operation(0, &[], None);
+        original.audience_users = vec!["first", "second", "first"];
+        original
+    };
+    let mut delegated = original();
+    delegated.delegation = Some("delegation");
+    let mut reordered = original();
+    reordered.audience_users.swap(1, 2);
+    let mut shortened = original();
+    shortened.audience_users.pop();
+
+    assert!(
+        status(vec![Ok(original()), Ok(original())], vec![])
+            .await
+            .is_ok()
+    );
+    for changed in [delegated, reordered, shortened] {
+        let result = status(vec![Ok(original()), Ok(changed)], vec![]).await;
+        assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
+    }
+}
+
+#[tokio::test]
 async fn status_refuses_changes_to_frozen_bounds() {
     let mut changed_watermark = operation(0, &[], None);
     changed_watermark.key.watermark = wire::Generation::new(3).unwrap();
@@ -642,6 +705,17 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         ]
     };
     let reads = || vec![Ok(operation(1, &[], None)), Ok(operation(1, &[], None))];
+    let mut single = member();
+    single.effects.as_mut().unwrap().count = 1;
+    let tail = status_with_effects(
+        reads(),
+        vec![vec![single]],
+        vec![(0, vec![effect(1, None)])],
+    )
+    .await
+    .unwrap();
+    assert_eq!(tail.unresolved_effects, 1);
+
     let mut first = batch();
     let second = first.split_off(2);
     let result = status_with_effects(reads(), vec![vec![member()]], vec![(0, first), (2, second)])

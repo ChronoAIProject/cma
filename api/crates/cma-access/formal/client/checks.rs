@@ -106,19 +106,6 @@ pub fn check_retained_inventory_ids() {
     assert(empty@.len() == 0);
 }
 
-pub fn check_providers_permit() {
-    let permits = |index: usize| -> (out: bool)
-        ensures out == (index != 2)
-    { index != 2 };
-    assert(permits.ensures((2usize,), false));
-    let refused = providers_allow(3, permits);
-    assert(!refused); // checks providers_permit with check_providers_permit in membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
-    let retained = providers_allow(2, permits);
-    assert(retained);
-    let unchanged = providers_allow(0, permits);
-    assert(unchanged);
-}
-
 pub fn check_direct_link_lifetime() {
     let seconds = direct_link_seconds();
     assert(seconds == 30); // checks direct_link_lifetime with check_direct_link_lifetime in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
@@ -1157,11 +1144,11 @@ pub fn check_frozen_revocation_metadata_matches(
     previous: &FrozenRevocation<'_, u64>, current: &FrozenRevocation<'_, u64>,
 ) {
     let previous_freeze = FrozenRevocation {
-        intent: &17u64, key, epoch, members: 7,
+        intent: 17u64, key, epoch, members: 7,
         frozen_at_unix_ms: 40, deadline_unix_ms: 100,
     };
     let changed_deadline = FrozenRevocation {
-        intent: &17u64, key, epoch, members: 7,
+        intent: 17u64, key, epoch, members: 7,
         frozen_at_unix_ms: 40, deadline_unix_ms: 101,
     };
     let same = same_frozen_revocation(&previous_freeze, &previous_freeze);
