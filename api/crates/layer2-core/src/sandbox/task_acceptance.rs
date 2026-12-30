@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::AgentCommandId;
 
 use super::answer_deliverables::{
-    AnswerDeliverableReading, DeliverableResource, DeliverableStatus,
+    status::may_confirm_deliverable, AnswerDeliverableReading, DeliverableResource,
 };
 use super::{AgentOperationError, AgentPlanStep};
 
@@ -325,10 +325,7 @@ impl TaskAcceptance {
                     RequiredDeliverablesMissing | RequiredStepsIncomplete
                 )
             )
-            || !matches!(
-                reading.item.status,
-                DeliverableStatus::Ready | DeliverableStatus::VersionChanged
-            )
+            || !may_confirm_deliverable(reading.item.status)
         {
             return false;
         }

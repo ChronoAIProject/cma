@@ -1,5 +1,6 @@
 use cma_documents::{deliverable_reference as types, media};
 mod runtime;
+pub(super) mod status;
 mod task_receipts;
 pub use types::{
     AnswerDeliverable, AnswerDeliverableReading, AnswerDeliverables, DeliverableDescription,
@@ -19,6 +20,7 @@ use cma_documents::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };
+use status::{deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure};
 use std::sync::Arc;
 
 pub struct DeliverableAccess<'a> {
@@ -303,11 +305,7 @@ impl AnswerDeliverableService {
                 let current = documents
                     .read(access.caller, id, access.document_token)
                     .await?;
-                let status = if current.source_revision == *revision {
-                    DeliverableStatus::Ready
-                } else {
-                    DeliverableStatus::VersionChanged
-                };
+                let status = deliverable_revision_status(current.source_revision, *revision);
                 (
                     format!("{}.md", types::file_name(&metadata.title)),
                     "text/markdown".into(),
@@ -424,11 +422,7 @@ impl AnswerDeliverableService {
                 let current = documents
                     .read(access.caller, id, access.document_token)
                     .await?;
-                let status = if current.source_revision == *revision {
-                    DeliverableStatus::Ready
-                } else {
-                    DeliverableStatus::VersionChanged
-                };
+                let status = deliverable_revision_status(current.source_revision, *revision);
                 (source.markdown.into_bytes(), status)
             }
         };
@@ -487,21 +481,20 @@ impl AnswerDeliverableService {
 }
 
 fn status(result: Result<DeliverableStatus, DeliverableError>) -> DeliverableStatus {
-    match result {
-        Ok(status) => status,
-        Err(DeliverableError::Changed) => DeliverableStatus::Changed,
-        Err(DeliverableError::File(AgentFileError::NotFound)) => DeliverableStatus::Missing,
-        Err(DeliverableError::File(AgentFileError::TooLarge)) => DeliverableStatus::TooLarge,
-        Err(DeliverableError::File(AgentFileError::NotReady)) => DeliverableStatus::NotReady,
-        Err(DeliverableError::File(AgentFileError::Access(ResourceAccessError::Access(
-            crate::resource_access::AccessError::NotFound
-            | crate::resource_access::AccessError::Forbidden,
-        )))) => DeliverableStatus::Denied,
-        Err(DeliverableError::Document(DocumentError::NotFound)) => DeliverableStatus::Denied,
-        Err(DeliverableError::Artifact(ResourceAccessError::Access(
-            crate::resource_access::AccessError::NotFound
-            | crate::resource_access::AccessError::Forbidden,
-        ))) => DeliverableStatus::Denied,
-        Err(_) => DeliverableStatus::Unavailable,
-    }
+    use crate::resource_access::AccessError;
+    use ObservedDeliverableFailure::*;
+    deliverable_read_status(result.map_err(|error| match error {
+        DeliverableError::Changed => ContentChanged,
+        DeliverableError::File(AgentFileError::NotFound) => FileMissing,
+        DeliverableError::File(AgentFileError::TooLarge) => FileTooLarge,
+        DeliverableError::File(AgentFileError::NotReady) => FileNotReady,
+        DeliverableError::File(AgentFileError::Access(ResourceAccessError::Access(
+            AccessError::NotFound | AccessError::Forbidden,
+        ))) => FileAccessRefused,
+        DeliverableError::Document(DocumentError::NotFound) => DocumentMissing,
+        DeliverableError::Artifact(ResourceAccessError::Access(
+            AccessError::NotFound | AccessError::Forbidden,
+        )) => ArtifactAccessRefused,
+        _ => Other,
+    }))
 }
