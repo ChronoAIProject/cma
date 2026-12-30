@@ -7,6 +7,9 @@ use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionReplay, Sand
 use layer2_core::sandbox::{Sandbox, SandboxOrigin};
 use mongodb::bson::{doc, Document};
 
+pub mod rules;
+use rules::{origin_query, replay_fingerprint, unique_candidate, AmbiguousOrigin, ReplayOrigin};
+
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
 type WorkQuery = fn(Document) -> Document;
 type Decoder = fn(&Document) -> Result<SandboxAdmissionReplay, SandboxStoreError>;
@@ -17,6 +20,7 @@ pub enum AdmissionReplayError {
 }
 
 impl CoreStore {
+    // formal: blocked — MongoDB reads the proved origin filter under the supplied session and decodes only the candidate selected by unique_candidate.
     pub async fn replay_sandbox_admission_in(
         &self,
         admission: &SandboxAdmission,
@@ -24,7 +28,9 @@ impl CoreStore {
         work_query: WorkQuery,
         decode: Decoder,
     ) -> Result<Option<Sandbox>, AdmissionReplayError> {
-        let Some(filter) = admission_filter(admission) else {
+        let Some(filter) =
+            origin_filter(admission.sandbox.owner.as_str(), &admission.sandbox.origin)
+        else {
             return Ok(None);
         };
         let mut cursor = self
@@ -47,26 +53,25 @@ impl CoreStore {
             .transpose()
     }
 
+    // formal: blocked — MongoDB and the supplied decoder read the origin selected by origin_query before the retained fingerprint check.
     pub async fn read_sandbox_admission_replay(
         &self,
         admission: &SandboxAdmission,
         work_query: WorkQuery,
         decode: Decoder,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let Some(_) = admission.origin_key() else {
+        let Some(filter) =
+            origin_filter(admission.sandbox.owner.as_str(), &admission.sandbox.origin)
+        else {
             return Ok(None);
         };
-        self.read_sandbox_admission_origin(
-            &admission.sandbox.owner,
-            &admission.sandbox.origin,
-            work_query,
-            decode,
-        )
-        .await?
-        .map(|replay| classify_replay_record(admission, replay))
-        .transpose()
+        self.read_sandbox_admission_filter(filter, work_query, decode)
+            .await?
+            .map(|replay| classify_replay_record(admission, replay))
+            .transpose()
     }
 
+    // formal: blocked — Render the origin_query result as BSON and query MongoDB or report the original manual-origin error.
     pub async fn read_sandbox_admission_origin(
         &self,
         owner: &SubjectId,
@@ -74,11 +79,23 @@ impl CoreStore {
         work_query: WorkQuery,
         decode: Decoder,
     ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
+        let filter = origin_filter(owner.as_str(), origin).ok_or(
+            SandboxStoreError::InvalidTransaction("manual origin has no replay identity"),
+        )?;
+        self.read_sandbox_admission_filter(filter, work_query, decode)
+            .await
+    }
+
+    // formal: blocked — MongoDB observes the qualified BSON filter; unique_candidate checks which document reaches the supplied decoder.
+    async fn read_sandbox_admission_filter(
+        &self,
+        filter: Document,
+        work_query: WorkQuery,
+        decode: Decoder,
+    ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
         let mut cursor = self
             .sandboxes()
-            .find(work_query(origin_filter(owner.as_str(), origin).ok_or(
-                SandboxStoreError::InvalidTransaction("manual origin has no replay identity"),
-            )?))
+            .find(work_query(filter))
             .limit(REPLAY_CANDIDATE_LIMIT)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
@@ -94,44 +111,44 @@ impl CoreStore {
     }
 }
 
-fn admission_filter(admission: &SandboxAdmission) -> Option<Document> {
-    origin_filter(admission.sandbox.owner.as_str(), &admission.sandbox.origin)
-}
-
+// formal: blocked — Project the Layer 2 origin tag and render origin_query's two index clauses in MongoDB BSON.
 pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
-    let (kind, id) = origin.replay_key()?;
-    let (query_field, record_field) = match origin {
-        SandboxOrigin::Trigger { .. } => ("origin_launch_id", "record.origin.launch_id"),
-        SandboxOrigin::Lifecycle { .. } => ("origin_operation_id", "record.origin.operation_id"),
-        SandboxOrigin::Manual => return None,
+    let origin = match origin {
+        SandboxOrigin::Manual => ReplayOrigin::Manual,
+        SandboxOrigin::Trigger { launch_id } => ReplayOrigin::Trigger(launch_id),
+        SandboxOrigin::Lifecycle { operation_id } => ReplayOrigin::Lifecycle(operation_id),
     };
+    let plan = origin_query(owner, origin)?;
     Some(doc! {
         "$or": [
-            { "owner": owner, "origin_type": kind, query_field: id },
-            { "record.owner": owner, "record.origin.type": kind, record_field: id },
+            { "owner": plan.owner, "origin_type": plan.kind, (plan.query_field): plan.id },
+            { "record.owner": plan.owner, "record.origin.type": plan.kind, (plan.record_field): plan.id },
         ],
     })
 }
 
+// formal: blocked — Run the BSON decoder only for the sole document selected by unique_candidate.
 pub fn unique_origin_replay(
-    mut documents: Vec<Document>,
+    documents: Vec<Document>,
     decode: Decoder,
 ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    if documents.len() > 1 {
-        return Err(SandboxStoreError::Corrupt(
-            "multiple sandboxes claim one admission origin".into(),
-        ));
-    }
-    documents.pop().as_ref().map(decode).transpose()
+    unique_candidate(&documents)
+        .map_err(|AmbiguousOrigin| {
+            SandboxStoreError::Corrupt("multiple sandboxes claim one admission origin".into())
+        })?
+        .map(decode)
+        .transpose()
 }
 
+// formal: blocked — The Layer 2 aggregate crosses replay_fingerprint unchanged and its refusal maps to the original error.
 fn classify_replay_record(
     admission: &SandboxAdmission,
     replay: SandboxAdmissionReplay,
 ) -> Result<Sandbox, SandboxStoreError> {
-    if replay.admission_fingerprint == admission.admission_fingerprint {
-        Ok(replay.sandbox)
-    } else {
-        Err(SandboxStoreError::SandboxOriginConflict)
-    }
+    replay_fingerprint(
+        &replay.admission_fingerprint,
+        &admission.admission_fingerprint,
+        replay.sandbox,
+    )
+    .ok_or(SandboxStoreError::SandboxOriginConflict)
 }

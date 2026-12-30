@@ -4,6 +4,8 @@ mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_access_validation_client;
 mod active_certificate_rules_client;
+mod admission_names_client;
+mod admission_replay_client;
 mod agent_log_point_rules_client;
 mod agent_log_adoption_pressure_client;
 mod agent_log_evidence_client;

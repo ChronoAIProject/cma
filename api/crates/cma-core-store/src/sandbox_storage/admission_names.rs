@@ -2,12 +2,16 @@
 
 use crate::CoreStore;
 use layer2_core::sandbox::store::{allocated_sandbox_name, SandboxAdmissionName};
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
+
+pub mod rules;
+use rules::unoccupied_name;
 
 impl CoreStore {
     /// Return the exact requested name when available, or the first free allocation.
     /// A taken exact name returns None.
+    // formal: blocked — Query MongoDB candidates in suffix order on the supplied session and publish the first value accepted by unoccupied_name.
     pub async fn choose_sandbox_name(
         &self,
         session: &mut ClientSession,
@@ -16,17 +20,15 @@ impl CoreStore {
     ) -> mongodb::error::Result<Option<String>> {
         match requested {
             SandboxAdmissionName::Exact(name) => {
-                if self.sandbox_name_exists(session, owner, name).await? {
-                    Ok(None)
-                } else {
-                    Ok(Some(name.clone()))
-                }
+                let row = self.live_sandbox_name(session, owner, name).await?;
+                Ok(unoccupied_name(name, row).cloned())
             }
             SandboxAdmissionName::Allocate(base) => {
                 for number in 1_u64.. {
                     let candidate = suffixed(base, number);
-                    if !self.sandbox_name_exists(session, owner, &candidate).await? {
-                        return Ok(Some(candidate));
+                    let row = self.live_sandbox_name(session, owner, &candidate).await?;
+                    if let Some(name) = unoccupied_name(candidate, row) {
+                        return Ok(Some(name));
                     }
                 }
                 unreachable!("the numeric sandbox-name suffix space is unbounded")
@@ -34,21 +36,22 @@ impl CoreStore {
         }
     }
 
-    async fn sandbox_name_exists(
+    // formal: blocked — Read the original live-name projection from MongoDB using the caller session.
+    async fn live_sandbox_name(
         &self,
         session: &mut ClientSession,
         owner: &str,
         name: &str,
-    ) -> mongodb::error::Result<bool> {
+    ) -> mongodb::error::Result<Option<Document>> {
         self.sandboxes()
             .find_one(doc! { "owner": owner, "name": name, "retired_at": Bson::Null })
             .projection(doc! { "_id": 1 })
             .session(session)
             .await
-            .map(|row| row.is_some())
     }
 }
 
+// formal: open — The Layer 2 string allocator owns suffix presentation and UTF-8 truncation. | allocated_sandbox_name
 fn suffixed(base: &str, number: u64) -> String {
     allocated_sandbox_name(base, number).expect("admission names are validated before allocation")
 }

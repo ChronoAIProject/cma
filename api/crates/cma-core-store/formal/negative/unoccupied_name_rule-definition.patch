@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules_spec.rs
++++ b/src/sandbox_storage/admission_names/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        &&& ((choice is None) <==> (live_row is Some))
++        &&& (choice is None) ==> (live_row is Some)
+         &&& match choice { Some(name) => name == candidate, None => true }

@@ -1,0 +1,69 @@
+use cma_core_store::sandbox_storage::admission_replay::{
+    origin_filter, rules::replay_fingerprint, unique_origin_replay,
+};
+use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
+use mongodb::bson::doc;
+
+#[test]
+fn replay_filter_keeps_owner_and_both_stored_origin_paths() {
+    assert_eq!(origin_filter("owner", &SandboxOrigin::Manual), None);
+    assert_eq!(
+        origin_filter(
+            "owner",
+            &SandboxOrigin::Trigger {
+                launch_id: "launch-01".into()
+            },
+        ),
+        Some(doc! {
+            "$or": [
+                { "owner": "owner", "origin_type": "trigger", "origin_launch_id": "launch-01" },
+                { "record.owner": "owner", "record.origin.type": "trigger", "record.origin.launch_id": "launch-01" },
+            ],
+        })
+    );
+    assert_eq!(
+        origin_filter(
+            "owner",
+            &SandboxOrigin::Lifecycle {
+                operation_id: "operation-02".into()
+            },
+        ),
+        Some(doc! {
+            "$or": [
+                { "owner": "owner", "origin_type": "lifecycle", "origin_operation_id": "operation-02" },
+                { "record.owner": "owner", "record.origin.type": "lifecycle", "record.origin.operation_id": "operation-02" },
+            ],
+        })
+    );
+}
+
+#[test]
+fn replay_refuses_ambiguity_before_decoding() {
+    assert_eq!(
+        unique_origin_replay(vec![], |_| panic!("no row to decode")).unwrap(),
+        None
+    );
+    let one = unique_origin_replay(vec![doc! { "_id": "only" }], |record| {
+        assert_eq!(record, &doc! { "_id": "only" });
+        Err(SandboxStoreError::Corrupt(
+            "decoder received the only row".into(),
+        ))
+    });
+    assert!(
+        matches!(one, Err(SandboxStoreError::Corrupt(ref error)) if error == "decoder received the only row")
+    );
+    let two = unique_origin_replay(vec![doc! {}, doc! {}], |_| panic!("ambiguous rows"));
+    assert!(
+        matches!(two, Err(SandboxStoreError::Corrupt(ref error)) if error == "multiple sandboxes claim one admission origin")
+    );
+}
+
+#[test]
+fn replay_accepts_only_the_exact_fingerprint_and_keeps_the_original_row() {
+    assert_eq!(
+        replay_fingerprint("same", "same", "retained"),
+        Some("retained")
+    );
+    assert_eq!(replay_fingerprint("same", "Same", "retained"), None);
+    assert_eq!(replay_fingerprint("same", "same ", "retained"), None);
+}
