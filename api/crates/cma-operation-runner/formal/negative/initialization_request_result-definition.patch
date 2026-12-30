@@ -1,0 +1,6 @@
+--- a/src/workspace/attempt_spec.rs
++++ b/src/workspace/attempt_spec.rs
+@@ -6,1 +6,2 @@
+-    admitted <==> status is Preparing && kind is CreateWorkspace
++    &&& (status is Preparing && kind is CreateWorkspace ==> admitted)
++    &&& (admitted ==> status is Preparing && (kind is CreateWorkspace || kind is RemoveWorkspace))

@@ -1,13 +1,14 @@
 use super::*;
 use cma_operation_runner::workspace::attempt::{
-    prepare_initialization, InitializationAttempt, InitializationPort,
+    initialization_request_allowed, prepare_initialization, setup_timeouts, InitializationAttempt,
+    InitializationPort,
 };
 use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
     construction_input, initialization_publication, Outcome, Publication,
 };
 use layer2_core::profiles::WorkspaceLocation;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
@@ -22,9 +23,7 @@ impl WorkspaceWorker {
         lease: &ActiveOpLease,
         originating_fence: u64,
     ) -> Result<InitializeWorkspaceRequest, SandboxStoreError> {
-        if workspace.status != WorkspaceStatus::Preparing
-            || lease.op_kind != MajorOpKind::CreateWorkspace
-        {
+        if !initialization_request_allowed(workspace.status, lease.op_kind) {
             return Err(SandboxStoreError::Conflict);
         }
         let provenance =
@@ -71,7 +70,11 @@ impl WorkspaceWorker {
         };
         let mut commands = profile.preparation_commands();
         commands.extend(profile.credential_commands());
-        let budget = lease.op_kind.hard_deadline().as_secs();
+        let timeouts = setup_timeouts(
+            lease.op_kind,
+            execution.command_timeout_seconds,
+            execution.total_timeout_seconds,
+        );
         let payload = InitializeWorkspacePayload {
             rt_op_id: lease
                 .effect_keys(workspace.id.as_str())
@@ -87,7 +90,7 @@ impl WorkspaceWorker {
             setup: CommandPlan {
                 commands,
                 timeout_seconds: execution.command_timeout_seconds.min(budget),
-                total_timeout_seconds: execution.total_timeout_seconds.min(budget),
+                total_timeout_seconds: timeouts.total_seconds,
                 output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
             },
         };

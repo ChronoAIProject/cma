@@ -4,8 +4,51 @@ use crate::fenced_timeout::rollback_phase;
 use cma_operation::attempt::{
     effect_budget, effect_opening, prepared_effect, EffectBudget, EffectOpening, PreparedEffect,
 };
-use cma_sandbox_domain::lease::OpExecPhase;
+use cma_sandbox_domain::{
+    lease::{budget_seconds, MajorOpKind, OpExecPhase},
+    status::WorkspaceStatus,
+};
 use std::{future::Future, time::Duration};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("attempt_spec.rs");
+
+/// Rule — A Workspace initialization request belongs to a Preparing Workspace under CreateWorkspace custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialization_request_result(status, kind, result)))]
+pub fn initialization_request_allowed(status: WorkspaceStatus, kind: MajorOpKind) -> bool {
+    matches!(status, WorkspaceStatus::Preparing) && matches!(kind, MajorOpKind::CreateWorkspace)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupTimeouts {
+    pub command_seconds: u64,
+    pub total_seconds: u64,
+}
+
+/// Rule — Cap each setup limit independently using the admitted operation’s own budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_timeouts_result(kind, command_seconds, total_seconds, result)))]
+pub fn setup_timeouts(
+    kind: MajorOpKind,
+    command_seconds: u64,
+    total_seconds: u64,
+) -> SetupTimeouts {
+    let budget = budget_seconds(kind);
+    SetupTimeouts {
+        command_seconds: if command_seconds < budget {
+            command_seconds
+        } else {
+            budget
+        },
+        total_seconds: if total_seconds < budget {
+            total_seconds
+        } else {
+            budget
+        },
+    }
+}
 
 /// The current store and runtime operations for one initialization attempt.
 pub trait InitializationPort: Sync {

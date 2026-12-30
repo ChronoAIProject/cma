@@ -154,3 +154,38 @@ async fn initialization_keeps_the_effect_order_and_exact_second_budget() {
         );
     }
 }
+
+#[test]
+fn initialization_request_keeps_the_admitted_kind_and_limits() {
+    use cma_operation_runner::workspace::attempt::{
+        initialization_request_allowed, setup_timeouts, SetupTimeouts,
+    };
+    use cma_sandbox_domain::{lease::MajorOpKind, status::WorkspaceStatus};
+
+    assert!(initialization_request_allowed(
+        WorkspaceStatus::Preparing,
+        MajorOpKind::CreateWorkspace,
+    ));
+    assert!(!initialization_request_allowed(
+        WorkspaceStatus::Ready,
+        MajorOpKind::CreateWorkspace,
+    ));
+    assert!(!initialization_request_allowed(
+        WorkspaceStatus::Preparing,
+        MajorOpKind::RemoveWorkspace,
+    ));
+    assert_eq!(
+        setup_timeouts(MajorOpKind::CreateWorkspace, 19, u64::MAX),
+        SetupTimeouts {
+            command_seconds: 19,
+            total_seconds: 180
+        },
+    );
+    assert_eq!(
+        setup_timeouts(MajorOpKind::CreateWorkspace, u64::MAX, 19),
+        SetupTimeouts {
+            command_seconds: 180,
+            total_seconds: 19
+        },
+    );
+}
