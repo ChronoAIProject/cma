@@ -1,3 +1,6 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Default)]
 pub struct CommittedReceiverStop {
     pub paused_generation: Option<u64>,
