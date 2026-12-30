@@ -2,8 +2,8 @@ use super::{ProfileError, ProfileVisibility};
 pub(super) use crate::rules::MAX_COMMAND_BYTES;
 use crate::rules::{
     classify_profile_command, contains_heredoc_pair, first_heredoc_marker,
-    heredoc_delimiter_bounds, require_internal_profile_privacy, require_profile_command,
-    HeredocLine, ProfileCommandKind,
+    heredoc_delimiter_bounds, heredoc_token_end, require_internal_profile_privacy,
+    require_profile_command, HeredocLine, ProfileCommandKind,
 };
 
 // Open proof — Bind the line and token observations in contains_complete_heredoc to the byte classification and command admission rules.
@@ -42,7 +42,7 @@ fn contains_complete_heredoc(command: &str) -> bool {
     contains_heredoc_pair(&lines)
 }
 
-// Open proof — Bind the Unicode trim_start and split_ascii_whitespace results to the verified marker and token bounds.
+// Open proof — Bind Unicode trim_start and the strip-tabs prefix to the verified marker and token bounds.
 fn heredoc_declaration(line: &str) -> Option<(&[u8], bool)> {
     let marker = first_heredoc_marker(line.as_bytes())?;
     let declaration = line[marker + 2..].trim_start();
@@ -50,7 +50,12 @@ fn heredoc_declaration(line: &str) -> Option<(&[u8], bool)> {
         Some(indented) => (indented.trim_start(), true),
         None => (declaration, false),
     };
-    let token = declaration.split_ascii_whitespace().next()?.as_bytes();
+    let declaration = declaration.as_bytes();
+    let end = heredoc_token_end(declaration);
+    if end == 0 {
+        return None;
+    }
+    let token = &declaration[..end];
     let (start, end) = heredoc_delimiter_bounds(token);
     Some((&token[start..end], strip_tabs))
 }

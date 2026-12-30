@@ -1,4 +1,8 @@
 use crate::{
+    rules::{
+        require_switch_receipt_diff, require_switch_row_envelope, require_switch_row_uuid,
+        stored_switch_version_fields, switch_receipt_digest_valid, switch_receipt_values_match,
+    },
     runtime_switches::{
         BooleanDiff, ChangeId, ChangeReceipt, ReasonCode, StoredSwitches, SwitchFailure,
     },
@@ -47,9 +51,14 @@ struct ReceiptRow {
 
 fn uuid(value: &str) -> Result<Uuid, SwitchFailure> {
     let id = Uuid::parse_str(value).map_err(|_| SwitchFailure::Malformed)?;
-    if id.is_nil() || id.to_string() != value {
-        return Err(SwitchFailure::Malformed);
-    }
+    let bits = id.as_u128();
+    let formatted = (bits != 0).then(|| id.to_string());
+    require_switch_row_uuid(
+        bits,
+        value,
+        formatted.as_deref().unwrap_or(""),
+        SwitchFailure::Malformed,
+    )?;
     Ok(id)
 }
 
@@ -60,11 +69,14 @@ fn version(
     registry: i32,
     defaults_hash: String,
 ) -> Result<SnapshotVersion, SwitchFailure> {
+    let epoch = uuid(epoch)?;
+    let (revision, document_schema_version, registry_version) =
+        stored_switch_version_fields(revision, schema, registry, SwitchFailure::Malformed)?;
     let version = SnapshotVersion {
-        epoch: uuid(epoch)?,
+        epoch,
         revision: Revision::new(revision).ok_or(SwitchFailure::Malformed)?,
-        document_schema_version: schema.try_into().map_err(|_| SwitchFailure::Malformed)?,
-        registry_version: registry.try_into().map_err(|_| SwitchFailure::Malformed)?,
+        document_schema_version,
+        registry_version,
         defaults_hash,
     };
     version.validate().map_err(|_| SwitchFailure::Malformed)?;
@@ -77,9 +89,11 @@ pub fn stored(document: Document) -> Result<StoredSwitches, SwitchFailure> {
     }
     let row: PolicyRow =
         bson::deserialize_from_document(document).map_err(|_| SwitchFailure::Malformed)?;
-    if row.id != SINGLETON || row.updated_at.timestamp_millis() < 0 {
-        return Err(SwitchFailure::Malformed);
-    }
+    require_switch_row_envelope(
+        row.id == SINGLETON,
+        row.updated_at.timestamp_millis(),
+        SwitchFailure::Malformed,
+    )?;
     uuid(&row.last_change_id)?;
     Ok(StoredSwitches {
         version: version(
@@ -110,27 +124,39 @@ pub fn receipt(document: Document) -> Result<(String, ChangeReceipt), SwitchFail
         epoch: version.epoch,
         operation_id: uuid(&row.operation_id)?,
     };
-    if row.id != operation_key(id)
-        || row.committed_at.timestamp_millis() < 0
-        || !crate::rules::switch_receipt_digest_valid(row.request_digest.as_bytes())
-        || row.diff.is_empty()
-        || row.diff.windows(2).any(|pair| pair[0].key >= pair[1].key)
-        || row.diff.iter().any(|entry| {
-            entry.before_effective
-                != crate::rules::switch_override(entry.before_override, entry.key.spec().default)
-                || entry.after_effective
-                    != crate::rules::switch_override(entry.after_override, entry.key.spec().default)
-        })
-    {
+    let committed_at_ms = row.committed_at.timestamp_millis();
+    require_switch_row_envelope(
+        row.id == operation_key(id),
+        committed_at_ms,
+        SwitchFailure::Malformed,
+    )?;
+    if !switch_receipt_digest_valid(row.request_digest.as_bytes()) {
         return Err(SwitchFailure::Malformed);
     }
+    let strictly_ordered = row.diff.windows(2).all(|pair| pair[0].key < pair[1].key);
+    let effects_match = strictly_ordered
+        && row.diff.iter().all(|entry| {
+            switch_receipt_values_match(
+                entry.key.spec().default,
+                entry.before_override,
+                entry.after_override,
+                entry.before_effective,
+                entry.after_effective,
+            )
+        });
+    require_switch_receipt_diff(
+        row.diff.len(),
+        strictly_ordered,
+        effects_match,
+        SwitchFailure::Malformed,
+    )?;
     Ok((
         row.request_digest,
         ChangeReceipt {
             id,
             version,
             actor: row.actor,
-            committed_at_ms: row.committed_at.timestamp_millis(),
+            committed_at_ms,
             reason_code: row.reason_code,
             issue_number: row.issue_number,
             diff: row.diff,

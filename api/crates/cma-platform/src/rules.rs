@@ -292,6 +292,23 @@ pub fn first_heredoc_marker(line: &[u8]) -> Option<usize> {
     None
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_token_end_rule(declaration, result)))]
+pub fn heredoc_token_end(declaration: &[u8]) -> usize {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= declaration.len(),
+            forall|i: int| 0 <= i < index ==> !heredoc_ascii_space(#[trigger] declaration@[i]),
+        decreases declaration.len() - index,
+    ))]
+    while index < declaration.len() {
+        if matches!(declaration[index], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heredoc_delimiter_bounds_rule(token, result)))]
 pub fn heredoc_delimiter_bounds(token: &[u8]) -> (usize, usize) {
     let length = token.len();
@@ -528,6 +545,77 @@ pub fn switch_entry_transition(
         after_override: after,
         before_effective: switch_override(before, default),
         after_effective: switch_override(after, default),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_uuid_rule(bits, input, canonical, malformed, result)))]
+pub fn require_switch_row_uuid<E>(
+    bits: u128,
+    input: &str,
+    canonical: &str,
+    malformed: E,
+) -> Result<(), E> {
+    if bits != 0 && input == canonical {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_switch_version_fields_rule(revision, schema, registry, malformed, result)))]
+pub fn stored_switch_version_fields<E>(
+    revision: i64,
+    schema: i32,
+    registry: i32,
+    malformed: E,
+) -> Result<(i64, u16, u16), E> {
+    if revision < 0
+        || schema < 0
+        || schema > u16::MAX as i32
+        || registry < 0
+        || registry > u16::MAX as i32
+    {
+        return Err(malformed);
+    }
+    Ok((revision, schema as u16, registry as u16))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_row_envelope_rule(identity_matches, committed_at_ms, malformed, result)))]
+pub fn require_switch_row_envelope<E>(
+    identity_matches: bool,
+    committed_at_ms: i64,
+    malformed: E,
+) -> Result<(), E> {
+    if identity_matches && committed_at_ms >= 0 {
+        Ok(())
+    } else {
+        Err(malformed)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_values_rule(default, before, after, before_effective, after_effective, result)))]
+pub fn switch_receipt_values_match(
+    default: bool,
+    before: Option<bool>,
+    after: Option<bool>,
+    before_effective: bool,
+    after_effective: bool,
+) -> bool {
+    before_effective == switch_override(before, default)
+        && after_effective == switch_override(after, default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_receipt_diff_rule(count, strictly_ordered, effects_match, malformed, result)))]
+pub fn require_switch_receipt_diff<E>(
+    count: usize,
+    strictly_ordered: bool,
+    effects_match: bool,
+    malformed: E,
+) -> Result<(), E> {
+    if count != 0 && strictly_ordered && effects_match {
+        Ok(())
+    } else {
+        Err(malformed)
     }
 }
 
@@ -876,6 +964,15 @@ pub fn activity_range_bound(millis: i64, audit: bool) -> BoundFields {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attribution_rule(revision, metadata_revision, result)))]
 pub fn attribution_applies(revision: u64, metadata_revision: u64) -> bool {
     revision == metadata_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_settings_revision_rule(revision, result)))]
+pub fn stored_settings_revision(revision: i64) -> Option<u64> {
+    if revision < 0 {
+        None
+    } else {
+        Some(revision as u64)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_cap_rule(opt_in, initial, result)))]

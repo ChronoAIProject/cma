@@ -124,6 +124,21 @@ pub fn check_heredoc_delimiter_bounds(token: &[u8]) {
     assert(bounds.0 == 1 ==> token@[bounds.1 as int] == token@[0]);
 }
 
+pub fn check_heredoc_token_end(declaration: &[u8]) {
+    let followed: &[u8] = &[b'A', b'\x0b', b'B', b'\t', b'C'];
+    assert(followed@ =~= seq![b'A', b'\x0b', b'B', b'\t', b'C']);
+    assert(followed@[0] == b'A' && followed@[1] == b'\x0b' && followed@[2] == b'B');
+    assert(followed@[3] == b'\t' && followed@[4] == b'C');
+    let token_end = heredoc_token_end(followed);
+    assert(token_end == 3); // checks heredoc_token_end_rule with check_heredoc_token_end in profile_commands_preserve_byte_and_heredoc_boundaries
+    let empty: &[u8] = &[];
+    let empty_end = heredoc_token_end(empty);
+    assert(empty_end == 0);
+    let end = heredoc_token_end(declaration);
+    assert(end <= declaration@.len());
+    assert(end < declaration@.len() ==> matches!(declaration@[end as int], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r'));
+}
+
 pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool) {
     let tabbed: &[u8] = &[b'\t', b'X'];
     let token: &[u8] = &[b'X'; 1];
@@ -259,6 +274,62 @@ pub fn check_switch_read_overrides(versions_match: bool, writes_enabled: bool, s
     let status = switch_read_overrides(versions_match, writes_enabled, stored);
     assert(status.1 <==> versions_match && writes_enabled);
     assert((status.0 == Some(stored)) <==> versions_match);
+}
+
+pub fn check_switch_row_uuid(bits: u128, input: &str, canonical: &str) {
+    proof {
+        reveal_strlit("abcd");
+        reveal_strlit("ABCD");
+    }
+    let mixed = require_switch_row_uuid(1, "ABCD", "abcd", 4u8);
+    assert(mixed == Err(4)); // checks switch_row_uuid_rule with check_switch_row_uuid in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let nil = require_switch_row_uuid(0, "abcd", "abcd", 4u8);
+    assert(nil == Err(4));
+    let valid = require_switch_row_uuid(1, "abcd", "abcd", 4u8);
+    assert(valid == Ok(()));
+    let result = require_switch_row_uuid(bits, input, canonical, 4u8);
+    assert(result is Ok ==> bits != 0 && input@ == canonical@);
+}
+
+pub fn check_stored_switch_version_fields(revision: i64, schema: i32, registry: i32) {
+    let too_large = stored_switch_version_fields(0, 65_536, 1, 6u8);
+    assert(too_large == Err(6)); // checks stored_switch_version_fields_rule with check_stored_switch_version_fields in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let edge = stored_switch_version_fields(i64::MAX, 65_535, 0, 6u8);
+    assert(edge == Ok((i64::MAX, 65_535, 0)));
+    let fields = stored_switch_version_fields(revision, schema, registry, 6u8);
+    assert(fields is Ok ==> fields->Ok_0.0 == revision
+        && fields->Ok_0.1 as int == schema && fields->Ok_0.2 as int == registry);
+    assert(fields is Ok ==> revision >= 0 && 0 <= schema <= 65_535 && 0 <= registry <= 65_535);
+}
+
+pub fn check_switch_row_envelope(matches: bool, time: i64) {
+    let invalid_time = require_switch_row_envelope(true, -1, 6u8);
+    assert(invalid_time == Err(6)); // checks switch_row_envelope_rule with check_switch_row_envelope in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let valid = require_switch_row_envelope(true, 0, 6u8);
+    assert(valid == Ok(()));
+    let result = require_switch_row_envelope(matches, time, 6u8);
+    assert((result is Ok) <==> matches && time >= 0);
+}
+
+pub fn check_switch_receipt_values(
+    default: bool, before: Option<bool>, after: Option<bool>, before_effective: bool, after_effective: bool,
+) {
+    let wrong = switch_receipt_values_match(false, Some(true), None, true, true);
+    assert(!wrong); // checks switch_receipt_values_rule with check_switch_receipt_values in operator::runtime_switch_receipt_rejects_incorrect_effective_values
+    let correct = switch_receipt_values_match(false, Some(true), None, true, false);
+    assert(correct);
+    let result = switch_receipt_values_match(default, before, after, before_effective, after_effective);
+    assert(result && before is None ==> before_effective == default);
+    assert(result && after is None ==> after_effective == default);
+}
+
+pub fn check_switch_receipt_diff(count: usize, increasing: bool, exact: bool) {
+    let out_of_order = require_switch_receipt_diff(2, false, true, 2u8);
+    assert(out_of_order == Err(2)); // checks switch_receipt_diff_rule with check_switch_receipt_diff in operator::runtime_switch_receipt_preserves_order_and_rejects_invalid_envelopes
+    let correct = require_switch_receipt_diff(1, true, true, 2u8);
+    assert(correct == Ok(()));
+    let result = require_switch_receipt_diff(count, increasing, exact, 2u8);
+    assert((result is Ok) <==> count > 0 && increasing && exact);
 }
 
 pub fn check_switch_receipt_digest(digest: &[u8]) {
@@ -595,6 +666,18 @@ pub fn check_attribution() {
     assert(same); // checks attribution_rule with check_attribution in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
     let old = attribution_applies(2, 1);
     assert(!old);
+}
+
+pub fn check_stored_settings_revision(revision: i64) {
+    let initial = stored_settings_revision(0);
+    assert(initial == Some(0)); // checks stored_settings_revision_rule with check_stored_settings_revision in settings_bson_masks_stale_attribution_and_has_a_separate_open_limit
+    let negative = stored_settings_revision(-1);
+    assert(negative is None);
+    let last = stored_settings_revision(i64::MAX);
+    assert(last == Some(9_223_372_036_854_775_807));
+    let result = stored_settings_revision(revision);
+    assert(result is None <==> revision < 0);
+    assert(result is Some ==> result->Some_0 as int == revision as int);
 }
 
 pub fn check_initial_cap() {

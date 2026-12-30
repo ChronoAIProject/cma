@@ -372,11 +372,25 @@ fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
         read_settings(current, schema).unwrap().changes["agent_log_retention"].actor,
         SubjectId::new("operator-a")
     );
-    let mut negative = row;
-    negative.insert("revision", -1_i64);
+    for (stored, expected) in [(0_i64, 0), (i64::MAX, 9_223_372_036_854_775_807)] {
+        let mut boundary = row.clone();
+        boundary.insert("revision", stored);
+        assert_eq!(read_settings(boundary, schema).unwrap().revision, expected);
+    }
+    for stored in [-1_i64, i64::MIN] {
+        let mut negative = row.clone();
+        negative.insert("revision", stored);
+        assert_eq!(
+            read_settings(negative, schema).unwrap_err(),
+            StoreError::Malformed("platform settings revision must not be negative".into())
+        );
+    }
+    let mut unknown_schema = row;
+    unknown_schema.insert("document_schema_version", 2_i64);
+    unknown_schema.insert("revision", -1_i64);
     assert_eq!(
-        read_settings(negative, schema).unwrap_err(),
-        StoreError::Malformed("platform settings revision must not be negative".into())
+        read_settings(unknown_schema, schema).unwrap_err(),
+        StoreError::Malformed("schema".into())
     );
 }
 
@@ -535,6 +549,8 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
         "cat <<'END' > data\r\nbody\r\nEND\r\n".into(),
         "cat <<-\u{2003}\"END\"\n\tbody\n\tEND".into(),
         "cat <<\u{2003}END\nbody\nEND".into(),
+        "cat <<A\u{000b}B\tignored\nA\u{000b}B".into(),
+        "cat <<END\u{000c}ignored\nEND".into(),
         "cat <<MISSING\ncat <<LATER\nLATER".into(),
         "cat <<'\n'".into(),
     ] {
@@ -551,6 +567,8 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
         "cat <<''\n\n".into(),
         "END\ncat <<END".into(),
         "cat <<FIRST <<SECOND\nSECOND".into(),
+        "cat <<A\u{000b}B\tignored\nA".into(),
+        "cat <<END\u{2003}ignored\nEND".into(),
     ] {
         assert_eq!(
             validate_command(&command),

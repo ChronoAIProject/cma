@@ -52,7 +52,7 @@ pub fn from_doc(
     require_current(document.document_schema_version)?;
     document.settings.concurrency = document.concurrency;
     document.settings.concurrency.agent_open_concurrency = document.agent_open_concurrency;
-    let revision = u64::try_from(document.revision).map_err(|_| {
+    let revision = crate::rules::stored_settings_revision(document.revision).ok_or_else(|| {
         StoreError::Malformed("platform settings revision must not be negative".into())
     })?;
     let changes = match document.setting_changes {
