@@ -1,0 +1,7 @@
+--- a/src/config/identifier.rs
++++ b/src/config/identifier.rs
+@@ -10,3 +10,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.is_empty() || bytes.len() > 128 {
++    if bytes.is_empty() || bytes.len() > 129 {
+         return false;

@@ -1,0 +1,2 @@
+function	file	meaning	status	reason	contract	client	negative	phase	package	test	category
+config::identifier::identifier	config/identifier.rs	Accept 1–128 ASCII identifier bytes and refuse one or two dots.	proved	Contract: journey_identifier_rule	journey_identifier_rule	identifier_client::check_journey_identifier	journey_identifier_rule	proof	cma-journey-probe	configuration::initialization_accepts_only_valid_probe_identifiers	deciding
