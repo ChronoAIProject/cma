@@ -1,0 +1,11 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -51,6 +51,6 @@
+ ) -> bool {
+-    equal == (workspace_base_matches(left, right) && workspace_commands_match(left, right)
++    (workspace_base_matches(left, right) && workspace_commands_match(left, right)
+         && forall|i: int| 0 <= i < left.agent_profiles@.len()
+             ==> #[trigger] agent_profile_reference(&left.agent_profiles@[i])
+-                == agent_profile_reference(&right.agent_profiles@[i]))
++                == agent_profile_reference(&right.agent_profiles@[i])) ==> equal
+ }

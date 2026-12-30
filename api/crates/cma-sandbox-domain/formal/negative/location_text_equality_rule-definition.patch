@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn location_text_equality_rule(left: &Option<String>, right: &Option<String>, equal: bool) -> bool {
+-    equal == (retained_optional_text(left) == retained_optional_text(right))
++    (retained_optional_text(left) == retained_optional_text(right)) ==> equal
+ }

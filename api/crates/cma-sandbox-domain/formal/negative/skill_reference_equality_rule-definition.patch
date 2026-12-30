@@ -1,0 +1,7 @@
+--- a/src/profiles/agent_equality_spec.rs
++++ b/src/profiles/agent_equality_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn skill_reference_equality_rule(left: &SkillRef, right: &SkillRef, equal: bool) -> bool {
+-    equal == (skill_identity(left) == skill_identity(right))
++    skill_identity(left) == skill_identity(right) ==> equal
+ }
