@@ -2,6 +2,7 @@ mod command_authorization_audit_client;
 mod command_lane_client;
 mod command_reconcile_heads_client;
 mod command_records_client;
+mod conversation_admission_client;
 mod conversation_capacity_prefix_client;
 mod conversation_receipt_replay_client;
 mod segment_response_boundary_client;
