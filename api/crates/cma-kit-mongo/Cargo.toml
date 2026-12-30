@@ -254,6 +254,7 @@ items = [
     "snapshot_read::SnapshotReadError::InvalidReply",
     "snapshot_read::snapshot_batch_valid",
     "snapshot_read::snapshot_expired",
+    "snapshot_read::SNAPSHOT_TOO_OLD_CODE",
 ]
 
 [[package.metadata.cma.does]]

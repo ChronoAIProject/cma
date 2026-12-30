@@ -160,13 +160,18 @@ async fn snapshot_batch_checks_cursor_shape_bound_and_documents() {
 #[tokio::test]
 async fn snapshot_expiry_uses_only_the_command_code() {
     let (address, mut commands, peer) = start_peer([
-        doc! {"ok":0,"code":286,"errmsg":"fixture expiry"},
-        doc! {"ok":0,"code":285,"errmsg":"fixture refusal"},
+        doc! {"ok":0,"code":239,"codeName":"SnapshotTooOld","errmsg":"fixture expiry"},
+        doc! {"ok":0,"code":246,"codeName":"SnapshotUnavailable","errmsg":"fixture refusal"},
+        doc! {"ok":0,"code":286,"codeName":"ChangeStreamHistoryLost","errmsg":"fixture refusal"},
     ])
     .await;
     let database = database(address).await;
     let snapshot = Snapshot::new(&database, TIME);
-    for expected in [SnapshotReadError::Expired, SnapshotReadError::Unavailable] {
+    for expected in [
+        SnapshotReadError::Expired,
+        SnapshotReadError::Unavailable,
+        SnapshotReadError::Unavailable,
+    ] {
         assert_eq!(snapshot.find("rows", doc! {}, 2).await, Err(expected));
         assert_eq!(
             commands.try_recv().unwrap().get_str("find").unwrap(),
