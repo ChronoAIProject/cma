@@ -1,5 +1,44 @@
 verus! {
 
+pub(crate) open spec fn artifact_binding_fields(view: ArtifactBindingView<'_>)
+    -> ((bool, Seq<char>), (Seq<char>, Seq<char>), (Seq<char>, Seq<char>),
+        (Seq<char>, Seq<char>), (Seq<char>, Seq<char>))
+{
+    ((view.owner.0, view.owner.1@), (view.sandbox.0@, view.sandbox.1@),
+        (view.workspace.0@, view.workspace.1@), (view.worktree.0@, view.worktree.1@),
+        (view.agent.0@, view.agent.1@))
+}
+
+pub(crate) open spec fn artifact_binding_matches_result(
+    stored: ArtifactBindingView<'_>, requested: ArtifactBindingView<'_>, result: bool,
+) -> bool {
+    result <==> artifact_binding_fields(stored) == artifact_binding_fields(requested)
+}
+
+pub(crate) enum ArtifactActorIdentity {
+    Human(Seq<char>),
+    Api(Seq<char>, Option<Seq<char>>),
+    Trigger(Seq<char>, Seq<char>),
+    Channel(Seq<Seq<char>>),
+}
+
+pub(crate) open spec fn artifact_actor_identity(view: ArtifactActorView<'_>) -> ArtifactActorIdentity {
+    match view {
+        ArtifactActorView::Human(subject) => ArtifactActorIdentity::Human(subject@),
+        ArtifactActorView::Api(subject, delegation) =>
+            ArtifactActorIdentity::Api(subject@, match delegation { Some(id) => Some(id@), None => None }),
+        ArtifactActorView::Trigger(subject, launch) => ArtifactActorIdentity::Trigger(subject@, launch@),
+        ArtifactActorView::Channel(fields) => ArtifactActorIdentity::Channel(
+            seq![fields@[0]@, fields@[1]@, fields@[2]@, fields@[3]@, fields@[4]@]),
+    }
+}
+
+pub(crate) open spec fn artifact_actor_matches_result(
+    stored: ArtifactActorView<'_>, requested: ArtifactActorView<'_>, result: bool,
+) -> bool {
+    result <==> artifact_actor_identity(stored) == artifact_actor_identity(requested)
+}
+
 pub open spec fn artifact_replay_result(
     retained: ArtifactReplayFields<'_>,
     requested: ArtifactReplayFields<'_>,

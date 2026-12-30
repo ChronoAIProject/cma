@@ -39,7 +39,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .await?
                 .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
             row.validate()?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
+            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding.matches(&binding))
                 .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             self.finish(&authorized, id).await?;
             Ok(row.metadata)
@@ -182,8 +182,12 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             let mut previous = page.cursor.as_deref();
             for row in &rows {
                 row.validate()?;
-                validate_artifact_page_row(&row.metadata.id, previous, row.binding == binding)
-                    .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
+                validate_artifact_page_row(
+                    &row.metadata.id,
+                    previous,
+                    row.binding.matches(&binding),
+                )
+                .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
                 previous = Some(&row.metadata.id);
             }
             let next = cursor_at.map(|index| rows[index].metadata.id.clone());
@@ -220,7 +224,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .agent_artifact(&binding, artifact_id)
                 .await?
                 .ok_or(A::StoreError::from(ArtifactStoreFailure::NotFound))?;
-            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding == binding)
+            validate_artifact_lookup(&row.metadata.id, artifact_id, row.binding.matches(&binding))
                 .map_err(|_| A::StoreError::from(ArtifactStoreFailure::Corrupt))?;
             let bytes = row.content()?;
             self.finish(&authorized, id).await?;
@@ -259,6 +263,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 .await
         }
     }
+    // formal: blocked — ArtifactAccess::current_read_snapshot is awaited. artifact_binding_matches compares every retained field before release.
     async fn finish(&self, authorized: &A::Authority, id: &AgentId) -> Result<(), A::Error> {
         let current = self
             .access
@@ -270,9 +275,9 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
                 ResourceCapability::ViewArtifacts,
             )
             .await?;
-        if ArtifactBinding::from_snapshot(&current)?
-            != ArtifactBinding::from_snapshot(self.access.snapshot(authorized))?
-        {
+        if !ArtifactBinding::from_snapshot(&current)?.matches(&ArtifactBinding::from_snapshot(
+            self.access.snapshot(authorized),
+        )?) {
             return Err(A::StoreError::from(ArtifactStoreFailure::Conflict).into());
         }
         Ok(())

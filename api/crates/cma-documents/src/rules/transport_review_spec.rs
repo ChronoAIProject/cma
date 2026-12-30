@@ -22,6 +22,19 @@ pub open spec fn storage_announced_length_result(length: Option<u64>, limit: u64
     result == if fits { Ok(()) } else { Err(DocumentError::Corrupt) }
 }
 
+pub open spec fn storage_budget_result(
+    now_to_deadline: Ordering, result: Result<(), DocumentError>,
+) -> bool {
+    result == if now_to_deadline is Less { Ok(()) } else { Err(DocumentError::Unavailable) }
+}
+
+pub open spec fn storage_bucket_prefix_result(path: Seq<u8>, result: Option<usize>) -> bool {
+    let suffix = b"/objects"@;
+    let matches = path.len() >= suffix.len() && path.skip(path.len() as int - suffix.len()) == suffix;
+    &&& ((result is Some) <==> matches)
+    &&& (result is Some ==> result->Some_0 + suffix.len() == path.len())
+}
+
 pub open spec fn maintenance_admission_result(enabled: bool, valid: bool, result: Result<(), DocumentError>) -> bool {
     &&& (result == Err(DocumentError::Unavailable)) == !enabled
     &&& (result == Err(DocumentError::Invalid)) == (enabled && !valid)

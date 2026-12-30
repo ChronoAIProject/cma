@@ -2,6 +2,22 @@ use crate::deliverable_reference_rules::artifact_id_result;
 use crate::rules::digest_bytes_result;
 
 verus! {
+pub(crate) open spec fn observe_artifact_audit_result(
+    audit: ArtifactAuditView<'_>, binding: ArtifactBindingView<'_>, created_at: &str,
+    result: ArtifactAuditBinding,
+) -> bool {
+    &&& result.agent_matches == (audit.target_agent is Some
+        && audit.target_agent->Some_0@ == binding.agent.0@)
+    &&& result.owner_matches == ((audit.owner.0, audit.owner.1@)
+        == (binding.owner.0, binding.owner.1@))
+    &&& (result.sandbox_matches && result.sandbox_created_at_matches)
+        == ((audit.sandbox.0@, audit.sandbox.1@) == (binding.sandbox.0@, binding.sandbox.1@))
+    &&& result.sandbox_matches == (audit.sandbox.0@ == binding.sandbox.0@)
+    &&& result.sandbox_created_at_matches == (audit.sandbox.1@ == binding.sandbox.1@)
+    &&& result.manages_sharing == audit.manages_sharing
+    &&& result.captured_at_matches == (audit.captured_at@ == created_at@)
+}
+
 pub(crate) open spec fn artifact_audit_agrees(audit: ArtifactAuditBinding) -> bool {
     (audit.agent_matches, audit.owner_matches, audit.sandbox_matches,
         audit.sandbox_created_at_matches, audit.manages_sharing, audit.captured_at_matches)

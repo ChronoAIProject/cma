@@ -55,7 +55,6 @@ impl StoredDocument {
         Ok(())
     }
 
-    // formal: blocked — serde_json::to_vec supplies the stored payload length or a serialization failure.
     pub(super) fn metadata_bytes(&self) -> Result<usize, DocumentError> {
         serde_json::to_vec(self)
             .map(|bytes| bytes.len())

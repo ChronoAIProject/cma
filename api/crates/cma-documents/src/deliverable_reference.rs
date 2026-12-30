@@ -26,7 +26,6 @@ pub struct DeliverableReference {
 }
 
 impl DeliverableReference {
-    // formal: blocked — format! and the filename projection assemble the Markdown name from the supplied title. | deliverable_v1_wire_is_stable
     pub fn document(
         agent_id: AgentId,
         id: String,
@@ -104,7 +103,6 @@ impl DeliverableReference {
         }
     }
 
-    // formal: blocked — serde_json::to_vec encodes the identity tuple before SHA-256 computes the identifier. | deliverable_v1_wire_is_stable
     pub fn id(&self) -> Result<String, InvalidDeliverableReference> {
         let bytes = serde_json::to_vec(&(
             &self.agent_id,

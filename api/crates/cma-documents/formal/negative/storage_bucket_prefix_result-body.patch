@@ -1,0 +1,12 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -73,7 +73,4 @@
+     }
+-    if matches {
+-        Some(prefix)
+-    } else {
+-        None
+-    }
++    let _ = matches;
++    Some(prefix)
+ }

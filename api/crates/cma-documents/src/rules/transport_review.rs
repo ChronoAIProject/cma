@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use super::{byte_prefix, DocumentError};
 
 #[cfg(verus_keep_ghost)]
@@ -42,6 +44,38 @@ pub fn storage_announced_length(length: Option<u64>, limit: u64) -> Result<(), D
         }
     }
     Ok(())
+}
+
+/// A storage request starts only while the sampled time precedes its deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_budget_result(now_to_deadline, result)))]
+pub fn storage_budget(now_to_deadline: Ordering) -> Result<(), DocumentError> {
+    if matches!(now_to_deadline, Ordering::Less) {
+        Ok(())
+    } else {
+        Err(DocumentError::Unavailable)
+    }
+}
+
+/// Locate the original prefix before the literal object collection suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures storage_bucket_prefix_result(path@, result)))]
+pub fn storage_bucket_prefix(path: &[u8]) -> Option<usize> {
+    let prefix = path.len().checked_sub(8)?;
+    let tail = &path[prefix..path.len()];
+    let suffix = b"/objects";
+    let matches = crate::rules::byte_prefix(tail, suffix);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(tail@ =~= path@.skip(prefix as int));
+        assert(tail@.len() == suffix@.len());
+        if matches {
+            assert(tail@ =~= suffix@);
+        }
+    }
+    if matches {
+        Some(prefix)
+    } else {
+        None
+    }
 }
 
 /// Rule — A disabled maintenance operation refuses before any malformed input.

@@ -9,6 +9,48 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("deliverable_receipt_spec.rs");
 
+/// The observed result of the guarded Agent revision save.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliverableTaskSave {
+    Saved,
+    Conflict,
+    NotFound,
+    Unavailable,
+}
+
+/// Result of dispatch, with the successful readback and the conflict retry distinct.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliverableTaskSaveAction {
+    ReadBack,
+    Retry,
+    Exhausted,
+    NotFound,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const DELIVERABLE_TASK_ATTEMPTS: u8 = 3;
+
+/// Only a conflict on either of the first two saves retries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures deliverable_task_save_action_result(attempt, observed, result)
+))]
+pub fn deliverable_task_save_action(
+    attempt: u8,
+    observed: DeliverableTaskSave,
+) -> DeliverableTaskSaveAction {
+    use DeliverableTaskSaveAction as Action;
+    match observed {
+        DeliverableTaskSave::Saved => Action::ReadBack,
+        DeliverableTaskSave::Conflict if attempt < DELIVERABLE_TASK_ATTEMPTS => Action::Retry,
+        DeliverableTaskSave::Conflict => Action::Exhausted,
+        DeliverableTaskSave::NotFound => Action::NotFound,
+        DeliverableTaskSave::Unavailable => Action::Unavailable,
+    }
+}
+
 /// A verified reference can advance a pending task only in its own turn.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_record_delivery_result(task_turn, reading_turn, pending_deliverables, status, result)))]
 pub fn may_record_delivery(

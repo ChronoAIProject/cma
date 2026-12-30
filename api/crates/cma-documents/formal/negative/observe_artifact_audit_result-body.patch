@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -55,3 +55,3 @@
+         agent_matches,
+-        owner_matches: audit.owner.0 == binding.owner.0 && audit.owner.1 == binding.owner.1,
++        owner_matches: audit.owner.1 == binding.owner.1,
+         sandbox_matches: audit.sandbox.0 == binding.sandbox.0,

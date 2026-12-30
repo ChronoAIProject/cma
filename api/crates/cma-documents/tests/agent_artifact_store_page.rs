@@ -85,11 +85,16 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
     };
     let mut different = binding.clone();
     different.agent_created_at = "2026-01-02T00:00:00Z".into();
+    let mut organization = binding.clone();
+    organization.owner = ResourceOwner::Organization {
+        subject: SubjectId::new("fixture"),
+    };
     let rows: HashMap<_, _> = [
         ("art_f", &binding),
         ("art_c", &binding),
         ("art_b", &different),
         ("art_a", &binding),
+        ("art_ab", &organization),
         ("art_d", &binding),
     ]
     .into_iter()
@@ -118,10 +123,28 @@ fn retained_artifact_table_returns_only_the_requested_binding_and_lookahead() {
     assert_eq!(ids, ["art_c", "art_d"]);
     assert!(artifact_metadata_from_table(&rows, &binding, "art_b").is_none());
     assert!(artifact_from_table(&rows, &binding, "art_b").is_none());
+    assert!(artifact_metadata_from_table(&rows, &binding, "art_ab").is_none());
+    assert!(artifact_from_table(&rows, &binding, "art_ab").is_none());
     assert_eq!(
         artifact_from_table(&rows, &different, "art_b")
             .unwrap()
             .content_base64,
         "retained bytes"
     );
+
+    let mut exact = rows["art_a"].clone();
+    exact.metadata.id =
+        "art_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into();
+    exact.metadata.size_bytes = 1;
+    exact.metadata.sha256 =
+        "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881".into();
+    exact.content_base64 = "eA==".into();
+    assert_eq!(exact.metadata_record().validate(), Ok(()));
+    assert_eq!(exact.content().unwrap(), b"x");
+    exact.authorization.owner = organization.owner;
+    assert_eq!(
+        exact.metadata_record().validate(),
+        Err(ArtifactStoreFailure::Corrupt)
+    );
+    assert_eq!(exact.content(), Err(ArtifactStoreFailure::Corrupt));
 }

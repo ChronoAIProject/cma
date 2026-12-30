@@ -1,0 +1,7 @@
+--- a/src/rules/transport_review_spec.rs
++++ b/src/rules/transport_review_spec.rs
+@@ -33,3 +33,3 @@
+     let matches = path.len() >= suffix.len() && path.skip(path.len() as int - suffix.len()) == suffix;
+-    &&& ((result is Some) <==> matches)
++    &&& (matches ==> result is Some)
+     &&& (result is Some ==> result->Some_0 + suffix.len() == path.len())

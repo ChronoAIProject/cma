@@ -11,8 +11,12 @@ use sha2::{Digest as _, Sha256};
 use super::{AgentArtifactMetadata, ArtifactPageRequest, ArtifactPublication};
 use crate::{
     agent_artifact_ancestry::complete_artifact_ancestry,
+    agent_artifact_policy::{
+        artifact_actor_matches, artifact_binding_matches, ArtifactActorView, ArtifactBindingView,
+    },
     agent_artifact_records::{
-        decode_stored_artifact, validate_artifact_metadata, ArtifactAuditBinding,
+        decode_stored_artifact, observe_artifact_audit, validate_artifact_metadata,
+        ArtifactAuditBinding, ArtifactAuditView,
     },
     agent_artifact_requests::InvalidAgentArtifactRequest,
 };
@@ -79,6 +83,30 @@ pub trait ArtifactAudit: Clone + Send + Sync {
 
     fn fields(&self) -> ArtifactAuditFields<'_>;
     fn validate(&self) -> Result<(), Self::Error>;
+}
+
+#[cfg(test)]
+mod actor_tests {
+    use super::*;
+    use cma_types::SubjectId;
+
+    #[test]
+    fn artifact_replay_retains_the_exact_historical_actor() {
+        let api = |delegation: Option<&str>| ResourceActor::Api {
+            subject: SubjectId::new("fixture"),
+            delegation_id: delegation.map(str::to_owned),
+        };
+        let original = api(Some("original"));
+        assert!(same_actor(&original, &original));
+        assert!(!same_actor(&original, &api(Some("different"))));
+        assert!(!same_actor(&original, &api(None)));
+        assert!(!same_actor(
+            &api(None),
+            &ResourceActor::Human {
+                subject: SubjectId::new("fixture")
+            },
+        ));
+    }
 }
 
 /// Resource authority and retained observations supplied by the host service.
@@ -148,6 +176,22 @@ pub struct ArtifactBinding {
 }
 
 impl ArtifactBinding {
+    // formal: core — Compare both exact typed binding projections. | artifact_binding_matches
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        artifact_binding_matches(self.view(), other.view())
+    }
+
+    // formal: no decision — Borrow each retained ancestry identity, including the owner variant.
+    fn view(&self) -> ArtifactBindingView<'_> {
+        ArtifactBindingView {
+            owner: owner_view(&self.owner),
+            sandbox: (self.sandbox_id.as_str(), &self.sandbox_created_at),
+            workspace: (self.workspace_id.as_str(), &self.workspace_created_at),
+            worktree: (self.worktree_id.as_str(), &self.worktree_identity_sha256),
+            agent: (self.agent_id.as_str(), &self.agent_created_at),
+        }
+    }
+
     // formal: blocked — ArtifactSnapshot::scope supplies current ownership. Serde and SHA-256 encode exact Worktree identity after complete_artifact_ancestry.
     pub fn from_snapshot<S: ArtifactSnapshot>(snapshot: &S) -> Result<Self, S::Error> {
         let lineage = snapshot.ancestry();
@@ -182,6 +226,40 @@ impl ArtifactBinding {
     }
 }
 
+// formal: no decision — Project the ResourceOwner variant and borrow its subject.
+fn owner_view(owner: &ResourceOwner) -> (bool, &str) {
+    match owner {
+        ResourceOwner::Person { subject } => (false, subject.as_str()),
+        ResourceOwner::Organization { subject } => (true, subject.as_str()),
+    }
+}
+
+// formal: core — Compare the exact historical actor. | artifact_actor_matches
+pub(super) fn same_actor(actual: &ResourceActor, expected: &ResourceActor) -> bool {
+    artifact_actor_matches(actor_view(actual), actor_view(expected))
+}
+
+// formal: no decision — Project the actor variant and every field it carries.
+fn actor_view(actor: &ResourceActor) -> ArtifactActorView<'_> {
+    match actor {
+        ResourceActor::Human { subject } => ArtifactActorView::Human(subject.as_str()),
+        ResourceActor::Api {
+            subject,
+            delegation_id,
+        } => ArtifactActorView::Api(subject.as_str(), delegation_id.as_deref()),
+        ResourceActor::Trigger { subject, launch_id } => {
+            ArtifactActorView::Trigger(subject.as_str(), launch_id.as_str())
+        }
+        ResourceActor::Channel {
+            bridge_id,
+            grant_id,
+            platform,
+            chat_id,
+            sender_id,
+        } => ArtifactActorView::Channel([bridge_id, grant_id, platform, chat_id, sender_id]),
+    }
+}
+
 /// Internal immutable bytes and historical publication evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,7 +288,7 @@ impl<A: ArtifactAudit> StoredAgentArtifact<A> {
         }
     }
 
-    // formal: blocked — ArtifactAudit::validate supplies structural historical evidence. The storage decoder checks the bound metadata and content.
+    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before decode_stored_artifact applies artifact_content_integrity.
     pub fn content(&self) -> Result<Vec<u8>, A::Error> {
         self.authorization.validate()?;
         decode_stored_artifact(
@@ -224,7 +302,7 @@ impl<A: ArtifactAudit> StoredAgentArtifact<A> {
 }
 
 impl<A: ArtifactAudit> StoredAgentArtifactMetadata<A> {
-    // formal: blocked — ArtifactAudit::validate supplies structural historical evidence. The metadata validator checks the resulting binding.
+    // formal: blocked — ArtifactAudit::validate supplies historical evidence. observe_artifact_audit binds the exact retained authority before validate_artifact_metadata applies artifact_metadata_integrity.
     pub fn validate(&self) -> Result<(), A::Error> {
         self.authorization.validate()?;
         validate_artifact_metadata(
@@ -236,19 +314,27 @@ impl<A: ArtifactAudit> StoredAgentArtifactMetadata<A> {
     }
 }
 
+// formal: core — Project the original target and the supplied authority fields before matching both. | observe_artifact_audit
 fn audit_binding(
     metadata: &AgentArtifactMetadata,
     binding: &ArtifactBinding,
     audit: ArtifactAuditFields<'_>,
 ) -> ArtifactAuditBinding {
-    ArtifactAuditBinding {
-        agent_matches: matches!(&audit.target, ResourceTarget::Agent { agent_id } if agent_id == &binding.agent_id),
-        owner_matches: audit.owner == &binding.owner,
-        sandbox_matches: audit.sandbox_id == &binding.sandbox_id,
-        sandbox_created_at_matches: audit.sandbox_created_at == binding.sandbox_created_at,
-        manages_sharing: audit.capability == ResourceCapability::ManageSharing,
-        captured_at_matches: audit.captured_at == metadata.created_at,
-    }
+    let target_agent = match audit.target {
+        ResourceTarget::Agent { agent_id } => Some(agent_id.as_str()),
+        _ => None,
+    };
+    observe_artifact_audit(
+        ArtifactAuditView {
+            target_agent,
+            owner: owner_view(audit.owner),
+            sandbox: (audit.sandbox_id.as_str(), audit.sandbox_created_at),
+            captured_at: audit.captured_at,
+            manages_sharing: audit.capability == ResourceCapability::ManageSharing,
+        },
+        binding.view(),
+        &metadata.created_at,
+    )
 }
 
 // formal: no decision — Encode the SHA-256 digest supplied by the library.

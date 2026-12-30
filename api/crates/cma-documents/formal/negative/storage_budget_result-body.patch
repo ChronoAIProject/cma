@@ -1,0 +1,7 @@
+--- a/src/rules/transport_review.rs
++++ b/src/rules/transport_review.rs
+@@ -49,3 +49,3 @@
+ pub fn storage_budget(now_to_deadline: Ordering) -> Result<(), DocumentError> {
+-    if matches!(now_to_deadline, Ordering::Less) {
++    if matches!(now_to_deadline, Ordering::Less | Ordering::Equal) {
+         Ok(())

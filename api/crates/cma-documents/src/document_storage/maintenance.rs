@@ -114,11 +114,12 @@ impl StorageMaintenance {
         }
     }
 
-    // formal: blocked — url::Url::path supplies the path for strip_suffix, and Url::set_path plus set_query build the bucket endpoint.
+    // formal: blocked — url::Url::path supplies the original text to storage_bucket_prefix. Url::set_path and set_query encode the selected bucket endpoint.
     fn bucket_url(&self) -> Option<url::Url> {
-        let path = self.objects.path().strip_suffix("/objects")?;
+        let path = self.objects.path();
+        let end = crate::rules::storage_bucket_prefix(path.as_bytes())?;
         let mut url = self.objects.clone();
-        url.set_path(path);
+        url.set_path(&path[..end]);
         url.set_query(None);
         Some(url)
     }

@@ -4623,3 +4623,17 @@ fn deliverable_task_receipt_requires_exact_identity_and_next_revision() {
     assert_eq!(deliverable_task_revision(u64::MAX - 1), Some(u64::MAX));
     assert_eq!(deliverable_task_revision(u64::MAX), None);
 }
+#[test]
+fn storage_clock_order_and_bucket_suffix() {
+    use cma_documents::rules::{storage_budget, storage_bucket_prefix};
+    use std::cmp::Ordering::{Equal, Greater, Less};
+
+    assert_eq!(storage_budget(Less), Ok(()));
+    assert_eq!(storage_budget(Equal), Err(DocumentError::Unavailable));
+    assert_eq!(storage_budget(Greater), Err(DocumentError::Unavailable));
+    assert_eq!(storage_bucket_prefix(b"/objects"), Some(0));
+    assert_eq!(storage_bucket_prefix("文/objects".as_bytes()), Some(3));
+    assert_eq!(storage_bucket_prefix(b"objects"), None);
+    assert_eq!(storage_bucket_prefix(b"/objects/"), None);
+    assert_eq!(storage_bucket_prefix(b"/OBJECTS"), None);
+}

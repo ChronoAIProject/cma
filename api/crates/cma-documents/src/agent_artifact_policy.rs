@@ -8,6 +8,79 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_artifact_policy_spec.rs");
 
+/// All retained fields that identify the owner and the original resource lineage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArtifactBindingView<'a> {
+    pub(crate) owner: (bool, &'a str),
+    pub(crate) sandbox: (&'a str, &'a str),
+    pub(crate) workspace: (&'a str, &'a str),
+    pub(crate) worktree: (&'a str, &'a str),
+    pub(crate) agent: (&'a str, &'a str),
+}
+
+/// A stored binding belongs to the exact owner and retained resource lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures artifact_binding_matches_result(stored, requested, result)
+))]
+pub(crate) fn artifact_binding_matches(
+    stored: ArtifactBindingView<'_>,
+    requested: ArtifactBindingView<'_>,
+) -> bool {
+    stored.owner.0 == requested.owner.0
+        && stored.owner.1 == requested.owner.1
+        && stored.sandbox.0 == requested.sandbox.0
+        && stored.sandbox.1 == requested.sandbox.1
+        && stored.workspace.0 == requested.workspace.0
+        && stored.workspace.1 == requested.workspace.1
+        && stored.worktree.0 == requested.worktree.0
+        && stored.worktree.1 == requested.worktree.1
+        && stored.agent.0 == requested.agent.0
+        && stored.agent.1 == requested.agent.1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) enum ArtifactActorView<'a> {
+    Human(&'a str),
+    Api(&'a str, Option<&'a str>),
+    Trigger(&'a str, &'a str),
+    Channel([&'a str; 5]),
+}
+
+/// All fields of the historical actor must agree before an artifact may replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures artifact_actor_matches_result(stored, requested, result)
+))]
+pub(crate) fn artifact_actor_matches(
+    stored: ArtifactActorView<'_>,
+    requested: ArtifactActorView<'_>,
+) -> bool {
+    use ArtifactActorView::*;
+    match (stored, requested) {
+        (Human(left), Human(right)) => left == right,
+        (Api(left, left_delegation), Api(right, right_delegation)) => {
+            left == right
+                && match (left_delegation, right_delegation) {
+                    (Some(left), Some(right)) => left == right,
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        (Trigger(left, left_launch), Trigger(right, right_launch)) => {
+            left == right && left_launch == right_launch
+        }
+        (Channel(left), Channel(right)) => {
+            left[0] == right[0]
+                && left[1] == right[1]
+                && left[2] == right[2]
+                && left[3] == right[3]
+                && left[4] == right[4]
+        }
+        _ => false,
+    }
+}
+
 /// The retained request fields that must agree on an idempotent replay.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

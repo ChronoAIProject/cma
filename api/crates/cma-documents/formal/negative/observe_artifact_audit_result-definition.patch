@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_records_spec.rs
++++ b/src/agent_artifact_records_spec.rs
+@@ -10,4 +10,3 @@
+         && audit.target_agent->Some_0@ == binding.agent.0@)
+-    &&& result.owner_matches == ((audit.owner.0, audit.owner.1@)
+-        == (binding.owner.0, binding.owner.1@))
++    &&& (((audit.owner.0, audit.owner.1@) == (binding.owner.0, binding.owner.1@)) ==> result.owner_matches)
+     &&& (result.sandbox_matches && result.sandbox_created_at_matches)

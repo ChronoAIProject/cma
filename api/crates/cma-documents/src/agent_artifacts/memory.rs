@@ -6,14 +6,14 @@ use crate::{
     agent_artifact_store_page::{artifact_store_row_matches, ArtifactStorePage},
 };
 
-// formal: blocked — HashMap::get supplies the retained row. Binding determines whether its metadata belongs to this read.
+// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact retained metadata binding.
 pub fn artifact_metadata_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
     id: &str,
 ) -> Option<StoredAgentArtifactMetadata<A>> {
     rows.get(id)
-        .filter(|row| &row.binding == binding)
+        .filter(|row| row.binding.matches(binding))
         .map(StoredAgentArtifact::metadata_record)
 }
 
@@ -52,7 +52,7 @@ pub fn artifact_page_from_table<A: ArtifactAudit>(
     let mut rows: Vec<_> = rows
         .values()
         .filter(|row| {
-            artifact_store_row_matches(&row.binding == binding, &row.metadata.id, page.cursor)
+            artifact_store_row_matches(row.binding.matches(binding), &row.metadata.id, page.cursor)
         })
         .map(StoredAgentArtifact::metadata_record)
         .collect();
@@ -61,11 +61,13 @@ pub fn artifact_page_from_table<A: ArtifactAudit>(
     rows
 }
 
-// formal: blocked — HashMap::get supplies the retained row. Binding determines whether its bytes belong to this read.
+// formal: blocked — HashMap::get supplies the retained row. artifact_binding_matches checks the exact binding before copying its retained bytes.
 pub fn artifact_from_table<A: ArtifactAudit>(
     rows: &HashMap<String, StoredAgentArtifact<A>>,
     binding: &ArtifactBinding,
     id: &str,
 ) -> Option<StoredAgentArtifact<A>> {
-    rows.get(id).filter(|row| &row.binding == binding).cloned()
+    rows.get(id)
+        .filter(|row| row.binding.matches(binding))
+        .cloned()
 }

@@ -1,8 +1,12 @@
 use cma_types::{ids::AgentCommandId, AgentId};
 
 use super::*;
+pub use crate::deliverable_receipt::DeliverableTaskSave;
 use crate::{
-    deliverable_receipt::{deliverable_task_identity, deliverable_task_revision},
+    deliverable_receipt::{
+        deliverable_task_identity, deliverable_task_revision, deliverable_task_save_action,
+        DeliverableTaskSaveAction, DELIVERABLE_TASK_ATTEMPTS,
+    },
     now_rfc3339,
 };
 
@@ -24,14 +28,6 @@ pub trait DeliverableTaskAgent: Send {
     fn set_revision(&mut self, revision: u64);
 }
 
-/// The observed result of the guarded Agent revision save.
-pub enum DeliverableTaskSave {
-    Saved,
-    Conflict,
-    NotFound,
-    Unavailable,
-}
-
 #[async_trait::async_trait]
 pub trait DeliverableTaskStore: Send + Sync {
     type Agent: DeliverableTaskAgent;
@@ -43,7 +39,7 @@ type Summary<P> =
     <<<P as DeliverablePorts>::Tasks as DeliverableTaskStore>::Agent as DeliverableTaskAgent>::Task;
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
-    // formal: blocked — DeliverableAnswerReads and DeliverableTaskStore perform the reads and guarded write. The task identity and revision rules constrain admission to the write.
+    // formal: blocked — DeliverableAnswerReads and DeliverableTaskStore::save_agent provide the awaited reads and conditional write. deliverable_task_identity and deliverable_task_revision constrain the write. deliverable_task_save_action selects the bounded retry or final result.
     pub async fn confirm_task_delivery(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -61,7 +57,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             .read_item(access, agent, answer, delivery, true)
             .await?;
         let verified_at = now_rfc3339();
-        for _ in 0..3 {
+        for attempt in 1..=DELIVERABLE_TASK_ATTEMPTS {
             let mut next = self
                 .reads
                 .task_agent(access.caller, agent)
@@ -89,17 +85,18 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             next.set_revision(
                 deliverable_task_revision(revision).ok_or(DeliverableError::Unavailable)?,
             );
-            match store.save_agent(revision, next).await {
-                DeliverableTaskSave::Saved => {
+            match deliverable_task_save_action(attempt, store.save_agent(revision, next).await) {
+                DeliverableTaskSaveAction::ReadBack => {
                     self.reads
                         .check_agent(access.caller, agent)
                         .await
                         .map_err(DeliverableError::Answer)?;
                     return Ok(outcome);
                 }
-                DeliverableTaskSave::Conflict => continue,
-                DeliverableTaskSave::NotFound => return Err(DeliverableError::NotFound),
-                DeliverableTaskSave::Unavailable => {
+                DeliverableTaskSaveAction::Retry => continue,
+                DeliverableTaskSaveAction::Exhausted => return Err(DeliverableError::Unavailable),
+                DeliverableTaskSaveAction::NotFound => return Err(DeliverableError::NotFound),
+                DeliverableTaskSaveAction::Unavailable => {
                     tracing::warn!("Persisting verified task delivery failed");
                     return Err(DeliverableError::Unavailable);
                 }

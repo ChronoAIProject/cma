@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn deliverable_task_save_action_result(
+    attempt: u8, observed: DeliverableTaskSave, result: DeliverableTaskSaveAction,
+) -> bool {
+    &&& ((result is Retry) <==> (observed is Conflict && attempt < 3))
+    &&& ((result is Exhausted) <==> (observed is Conflict && attempt >= 3))
+    &&& ((result is ReadBack) <==> (observed is Saved))
+    &&& ((result is NotFound) <==> (observed is NotFound))
+    &&& ((result is Unavailable) <==> (observed is Unavailable))
+}
+
 pub open spec fn may_record_delivery_result(
     task_turn: u64,
     reading_turn: u64,

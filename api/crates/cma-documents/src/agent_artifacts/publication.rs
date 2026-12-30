@@ -6,8 +6,8 @@ use crate::agent_artifact_authority::{
 use crate::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
 
 use super::{
-    ArtifactAccess, ArtifactAudit, ArtifactBinding, ArtifactSnapshot, ArtifactStoreFailure,
-    StoredAgentArtifact,
+    types::same_actor, ArtifactAccess, ArtifactAudit, ArtifactBinding, ArtifactSnapshot,
+    ArtifactStoreFailure, StoredAgentArtifact,
 };
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
@@ -40,12 +40,12 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             ArtifactAuthorityError::Rejected => AccessError::RevalidationRequired.into(),
         })
     }
-    // formal: blocked — ArtifactBinding::from_snapshot uses serde and SHA-256, and ResourceAccessSnapshot::scope evaluates the access snapshot. Documents orders the comparisons and stops at the first refusal.
+    // formal: blocked — ArtifactSnapshot::fence and ArtifactSnapshot::scope supply host observations, and serde_json and SHA-256 encode the exact Worktree identity. check_artifact_publication_snapshot preserves refusal order, and artifact_binding_matches checks retained identity.
     pub fn validate_snapshot(&self, snapshot: &A::Snapshot) -> Result<(), A::Error> {
         self.require_current()?;
         check_artifact_publication_snapshot(
             snapshot.fence() == self.access.snapshot(&self.authorized).fence(),
-            || Ok(ArtifactBinding::from_snapshot(snapshot)? == self.record.binding),
+            || Ok(ArtifactBinding::from_snapshot(snapshot)?.matches(&self.record.binding)),
             || {
                 Ok(snapshot.scope(&self.target())?
                     == self
@@ -61,7 +61,7 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
             }
         })
     }
-    // formal: blocked — tokio::time::Instant and AccessDecision::require gate retained bytes. The proved replay rule then checks the requested and stored identities.
+    // formal: blocked — tokio::time::Instant and ArtifactAccess::require gate retained bytes. validate_artifact_replay uses artifact_binding_matches and artifact_actor_matches to bind the original request.
     pub fn replay(
         &self,
         record: StoredAgentArtifact<A::Audit>,
@@ -81,8 +81,11 @@ impl<A: ArtifactAccess> ArtifactPublication<A> {
                 media_type: &self.record.metadata.media_type,
                 content_base64: &self.record.content_base64,
             },
-            record.binding == self.record.binding,
-            record.authorization.fields().actor == self.record.authorization.fields().actor,
+            record.binding.matches(&self.record.binding),
+            same_actor(
+                record.authorization.fields().actor,
+                self.record.authorization.fields().actor,
+            ),
         )
         .map_err(|_| A::StoreError::from(ArtifactStoreFailure::IdempotencyConflict))?;
         Ok(record)

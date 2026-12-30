@@ -2,6 +2,7 @@
 
 use cma_types::AgentId;
 
+use crate::agent_artifact_policy::ArtifactBindingView;
 use crate::agent_artifact_requests::{decode_artifact_upload, AgentArtifactMetadata};
 use crate::deliverable_reference_rules::{
     artifact_media, artifact_name, artifact_size, valid_artifact_id,
@@ -25,6 +26,39 @@ pub struct ArtifactAuditBinding {
     pub sandbox_created_at_matches: bool,
     pub manages_sharing: bool,
     pub captured_at_matches: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArtifactAuditView<'a> {
+    pub(crate) target_agent: Option<&'a str>,
+    pub(crate) owner: (bool, &'a str),
+    pub(crate) sandbox: (&'a str, &'a str),
+    pub(crate) captured_at: &'a str,
+    pub(crate) manages_sharing: bool,
+}
+
+/// Bind the historical audit to the exact owner, Agent and publication time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures observe_artifact_audit_result(audit, binding, created_at, result)
+))]
+pub(crate) fn observe_artifact_audit(
+    audit: ArtifactAuditView<'_>,
+    binding: ArtifactBindingView<'_>,
+    created_at: &str,
+) -> ArtifactAuditBinding {
+    let agent_matches = match audit.target_agent {
+        Some(agent) => agent == binding.agent.0,
+        None => false,
+    };
+    ArtifactAuditBinding {
+        agent_matches,
+        owner_matches: audit.owner.0 == binding.owner.0 && audit.owner.1 == binding.owner.1,
+        sandbox_matches: audit.sandbox.0 == binding.sandbox.0,
+        sandbox_created_at_matches: audit.sandbox.1 == binding.sandbox.1,
+        manages_sharing: audit.manages_sharing,
+        captured_at_matches: audit.captured_at == created_at,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

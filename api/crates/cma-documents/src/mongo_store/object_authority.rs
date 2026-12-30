@@ -154,7 +154,6 @@ pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
-// formal: blocked — BSON Document::get_str distinguishes absent or mistyped fields and supplies the borrowed value.
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
     row.get_str(field).map_err(|_| DocumentError::Corrupt)
 }

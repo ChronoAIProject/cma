@@ -17,6 +17,116 @@ pub fn check_comment() {
     assert(result == Err(NotFound)); // checks comment_result with check_comment in comment_boundary
 }
 
+pub fn check_artifact_binding_matches(
+    actual: crate::agent_artifact_policy::ArtifactBindingView<'_>,
+    expected: crate::agent_artifact_policy::ArtifactBindingView<'_>,
+) {
+    use crate::agent_artifact_policy::{artifact_binding_matches, ArtifactBindingView};
+    let same = artifact_binding_matches(actual, expected);
+    assert(same ==> actual.owner.0 == expected.owner.0
+        && actual.owner.1@ == expected.owner.1@
+        && actual.sandbox.0@ == expected.sandbox.0@
+        && actual.sandbox.1@ == expected.sandbox.1@
+        && actual.workspace.0@ == expected.workspace.0@
+        && actual.workspace.1@ == expected.workspace.1@
+        && actual.worktree.0@ == expected.worktree.0@
+        && actual.worktree.1@ == expected.worktree.1@
+        && actual.agent.0@ == expected.agent.0@
+        && actual.agent.1@ == expected.agent.1@); // checks artifact_binding_matches_result with check_artifact_binding_matches in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+    let person = ArtifactBindingView {
+        owner: (false, "subject"),
+        sandbox: ("sandbox", "sandbox-created"),
+        workspace: ("workspace", "workspace-created"),
+        worktree: ("worktree", "commit"),
+        agent: ("agent", "agent-created"),
+    };
+    let organization = ArtifactBindingView { owner: (true, "subject"), ..person };
+    let original = artifact_binding_matches(person, person);
+    let transferred = artifact_binding_matches(person, organization);
+    assert(original && !transferred);
+}
+
+pub fn check_deliverable_task_save_action(attempt: u8) {
+    use crate::deliverable_receipt::{
+        deliverable_task_save_action, DeliverableTaskSave as Save,
+    };
+    let conflict = deliverable_task_save_action(attempt, Save::Conflict);
+    let next = deliverable_task_save_action(2, Save::Conflict);
+    let exhausted = deliverable_task_save_action(3, Save::Conflict);
+    assert((conflict is Retry) == (attempt < 3) && next is Retry && exhausted is Exhausted); // checks deliverable_task_save_action_result with check_deliverable_task_save_action in task_receipt_saves_only_retry_conflicts_before_attempt_three
+    let saved = deliverable_task_save_action(3, Save::Saved);
+    let missing = deliverable_task_save_action(2, Save::NotFound);
+    let unavailable = deliverable_task_save_action(1, Save::Unavailable);
+    assert(saved is ReadBack && missing is NotFound && unavailable is Unavailable);
+}
+
+pub fn check_artifact_actor_matches(subject: &str, first: &str, second: &str)
+    requires first@ != second@,
+{
+    use crate::agent_artifact_policy::{artifact_actor_matches, ArtifactActorView::*};
+    let direct = artifact_actor_matches(Api(subject, None), Api(subject, None));
+    let delegated = artifact_actor_matches(Api(subject, None), Api(subject, Some(first)));
+    let crossed = artifact_actor_matches(Api(subject, Some(first)), Api(subject, Some(second)));
+    let wrong_kind = artifact_actor_matches(Human(subject), Api(subject, None));
+    let launch_changed = artifact_actor_matches(Trigger(subject, first), Trigger(subject, second));
+    assert(direct && !delegated && !crossed && !wrong_kind && !launch_changed); // checks artifact_actor_matches_result with check_artifact_actor_matches in artifact_replay_retains_the_exact_historical_actor
+    proof { reveal_strlit("made-by"); }
+    let exact = artifact_actor_matches(Human("made-by"), Human("made-by"));
+    let different = artifact_actor_matches(Human("made-by"), Api("made-by", None));
+    assert(exact && !different);
+}
+
+pub fn check_observe_artifact_audit(timestamp: &str, different: &str)
+    requires timestamp@ != different@,
+{
+    use crate::agent_artifact_policy::ArtifactBindingView;
+    use crate::agent_artifact_records::{observe_artifact_audit, ArtifactAuditView};
+    let binding = ArtifactBindingView {
+        owner: (false, "owner"),
+        sandbox: ("sandbox", timestamp),
+        workspace: ("workspace", timestamp),
+        worktree: ("worktree", "commit"),
+        agent: ("agent", timestamp),
+    };
+    let original = ArtifactAuditView {
+        owner: (false, "owner"),
+        target_agent: Some("agent"),
+        sandbox: ("sandbox", timestamp),
+        captured_at: timestamp,
+        manages_sharing: true,
+    };
+    let matched = observe_artifact_audit(original, binding, timestamp);
+    let transferred = observe_artifact_audit(
+        ArtifactAuditView { owner: (true, "owner"), ..original },
+        binding,
+        timestamp,
+    );
+    let old = observe_artifact_audit(original, binding, different);
+    assert(matched.owner_matches && !transferred.owner_matches && !old.captured_at_matches); // checks observe_artifact_audit_result with check_observe_artifact_audit in retained_artifact_table_returns_only_the_requested_binding_and_lookahead
+    assert(matched.agent_matches && matched.sandbox_matches
+        && matched.sandbox_created_at_matches && matched.manages_sharing && matched.captured_at_matches);
+}
+
+pub fn check_storage_budget(ordering: std::cmp::Ordering) {
+    use std::cmp::Ordering;
+    let value = storage_budget(ordering);
+    let equality = storage_budget(Ordering::Equal);
+    let before = storage_budget(Ordering::Less);
+    assert((value is Ok) == (ordering is Less) && equality == Err(Unavailable) && before == Ok(())); // checks storage_budget_result with check_storage_budget in storage_clock_order_and_bucket_suffix
+}
+
+pub fn check_storage_bucket_prefix() {
+    proof {
+        assert(b"a/objects"@.skip(1) =~= b"/objects"@);
+        assert(b"a/OBJECTS"@.skip(1)[1] == b'O');
+        assert(b"/objects"@[1] == b'o');
+    }
+    let accepted = storage_bucket_prefix(b"a/objects");
+    let wrong = storage_bucket_prefix(b"a/OBJECTS");
+    let short = storage_bucket_prefix(b"objects");
+    assert(accepted == Some(1) && wrong.is_none() && short.is_none()); // checks storage_bucket_prefix_result with check_storage_bucket_prefix in storage_clock_order_and_bucket_suffix
+}
+
 pub fn check_removal() {
     let result = may_remove_comment(false, true);
     assert(result == Ok(())); // checks removal_result with check_removal in removal_boundary

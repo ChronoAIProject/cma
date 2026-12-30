@@ -346,12 +346,9 @@ struct RequestFailure {
     error: DocumentError,
     retryable: bool,
 }
-// formal: blocked — tokio::time::Instant::now supplies the sample compared with the request deadline.
+// formal: blocked — tokio::time::Instant::now and Instant::cmp supply the clock ordering to storage_budget.
 fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
-    if Instant::now() >= deadline {
-        return Err(DocumentError::Unavailable.into());
-    }
-    Ok(())
+    crate::rules::storage_budget(Instant::now().cmp(&deadline)).map_err(Into::into)
 }
 impl From<DocumentError> for RequestFailure {
     // formal: no decision — Wrap the supplied DocumentError and mark it as nonretryable.
@@ -382,7 +379,7 @@ async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentErro
         .await
         .map_err(|failure| failure.error)
 }
-// formal: blocked — reqwest::Response::content_length and chunk supply the size hint and incoming packets. chunk_fits checks every retained size before append.
+// formal: blocked — reqwest::Response::content_length and chunk supply the size hint and incoming packets. storage_announced_length and chunk_fits check the header and every retained size before append.
 async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
     crate::rules::storage_announced_length(response.content_length(), max as u64)?;
     let mut body = Vec::new();
