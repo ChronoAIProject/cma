@@ -2901,6 +2901,12 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
+mod storage_effects;
+pub use storage_effects::{
+    bucket_page, bucket_reply, fenced_delete_status, jitter_millis, legacy_attempts,
+    retry_date_nanos, retry_field, storage_cache_decision, storage_deadline, storage_http_outcome,
+    storage_http_success, storage_transport, RetryField, StorageHttpOutcome, StorageTransport,
+};
 mod adapter_admission;
 pub use adapter_admission::{
     fenced_delete_request, maintenance_listing_request, storage_binding_request,

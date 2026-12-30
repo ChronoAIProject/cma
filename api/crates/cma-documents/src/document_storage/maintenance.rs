@@ -4,11 +4,9 @@ use super::{
     Response, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
 };
 use crate::document_artifacts::{
-    BlobDeletion, BlobMaintenanceError, BlobPage, DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES,
-    MAX_BLOB_PAGE_KEYS,
+    BlobDeletion, BlobMaintenanceError, BlobPage, DocumentBlobMaintenance, MAX_BLOB_PAGE_KEYS,
 };
 use crate::rules::{credential_replay, native_list_action, CredentialReplay, NativeListAction};
-use reqwest::StatusCode;
 use serde::Deserialize;
 use std::{
     sync::Arc,
@@ -123,7 +121,7 @@ impl StorageMaintenance {
         Some(url)
     }
 
-    // formal: blocked — serde_json::from_slice decodes the bucket payload, and Vec<String>::sort supplies the byte ordering. bucket_key, bucket_retention and bucket_cursor enforce prefix, uniqueness, exclusion at the cursor and continuation.
+    // formal: blocked — serde_json::from_slice decodes the bucket payload, and Vec<String>::sort supplies the byte ordering. storage_http_success and bucket_reply check the envelope. bucket_key and bucket_retention enforce prefix, uniqueness and exclusion. bucket_page chooses the exact page and continuation and checks its byte bound.
     async fn list_objects_from_bucket(
         &self,
         prefix: &str,
@@ -132,15 +130,13 @@ impl StorageMaintenance {
     ) -> Result<BlobPage, BlobMaintenanceError> {
         let url = self.bucket_url().ok_or(DocumentError::Unavailable)?;
         let response = self.send(Method::GET, url, deadline).await?;
-        if !response.status().is_success() {
+        if !crate::rules::storage_http_success(response.status().as_u16()) {
             return Err(unavailable(&response));
         }
         let reply: BucketListReply =
             serde_json::from_slice(&bounded(response, MAX_BUCKET_LIST_BYTES).await?)
                 .map_err(|_| DocumentError::Corrupt)?;
-        if reply.error.is_some() {
-            return Err(DocumentError::Corrupt.into());
-        }
+        crate::rules::bucket_reply(reply.error.is_some())?;
         let mut keys = Vec::new();
         for object in reply.data.objects {
             if crate::rules::bucket_key(object.key.as_bytes(), prefix.as_bytes())? {
@@ -149,14 +145,7 @@ impl StorageMaintenance {
         }
         keys.sort();
         let keys = crate::rules::bucket_retention(keys, cursor);
-        let next = crate::rules::bucket_cursor(&keys).map(str::to_owned);
-        let (keys, _) = crate::rules::page_window(keys, MAX_BLOB_PAGE_KEYS);
-        if next
-            .as_ref()
-            .is_some_and(|n| n.len() > MAX_BLOB_CURSOR_BYTES)
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+        let (keys, next) = crate::rules::bucket_page(keys)?;
         Ok(BlobPage { keys, next })
     }
 
@@ -257,30 +246,31 @@ struct BucketObject {
     key: String,
 }
 
-// formal: blocked — reqwest::HeaderValue::to_str supplies the header text, httpdate::parse_http_date parses dates and SystemTime::now supplies the baseline. retry_delay limits the result to 429 and one hour.
+// formal: blocked — reqwest::HeaderValue::to_str supplies the header text, httpdate::parse_http_date parses dates and SystemTime::now supplies the baseline. retry_field chooses the parser, retry_date_nanos floors past dates at zero, and retry_delay bounds the result.
 fn unavailable(response: &Response) -> BlobMaintenanceError {
-    let retry_after = if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| {
-                if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    value.parse::<u64>().ok().map(Duration::from_secs)
-                } else {
-                    httpdate::parse_http_date(value)
-                        .ok()
-                        .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
-                }
-            })
-    } else {
-        None
-    };
-    let retry_after = crate::rules::retry_delay(
-        response.status().as_u16(),
-        retry_after.map(|delay| delay.as_nanos()),
-    )
-    .map(Duration::from_nanos);
+    use crate::rules::RetryField;
+    let header = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok());
+    let retry_after =
+        match crate::rules::retry_field(response.status().as_u16(), header.map(str::as_bytes)) {
+            RetryField::Ignore => None,
+            RetryField::Seconds => header
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(|seconds| Duration::from_secs(seconds).as_nanos()),
+            RetryField::Date => header
+                .and_then(|value| httpdate::parse_http_date(value).ok())
+                .map(|at| {
+                    let delta = at
+                        .duration_since(SystemTime::now())
+                        .map(|wait| wait.as_nanos())
+                        .map_err(|_| ());
+                    crate::rules::retry_date_nanos(delta)
+                }),
+        };
+    let retry_after = crate::rules::retry_delay(response.status().as_u16(), retry_after)
+        .map(Duration::from_nanos);
     BlobMaintenanceError {
         error: DocumentError::Unavailable,
         retry_after,
