@@ -1,4 +1,6 @@
-use layer2_core::sandbox::channel_usage::{channel_history_cursor, channel_history_window};
+use layer2_core::sandbox::channel_usage::{
+    bounded_cursor_prefix, channel_history_cursor, channel_history_window, decimal_cursor_prefix,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -26,10 +28,21 @@ pub fn check_channel_history_cursor(limit: u16, cursor: Option<&[u8]>) {
     let absent = channel_history_cursor(200, 200, None);
     let over_limit = channel_history_cursor(201, 200, None);
     let zero_limit = channel_history_cursor(0, 200, None);
-    let digits = [b'4', b'2'];
-    let revision = channel_history_cursor(1, 200, Some(&digits));
-    let padded = [b'0', b'2'];
-    let padded_result = channel_history_cursor(1, 200, Some(&padded));
+    let digits: &[u8] = &[b'4', b'2'];
+    let padded: &[u8] = &[b'0', b'2'];
+    proof {
+        assert(digits@ =~= seq![52u8, 50u8]);
+        assert(padded@ =~= seq![48u8, 50u8]);
+        reveal_with_fuel(decimal_cursor_prefix, 3);
+        assert(decimal_cursor_prefix(digits@, 0) == Some(0));
+        assert(decimal_cursor_prefix(digits@, 1) == Some(4));
+        assert(decimal_cursor_prefix(digits@, 2) == Some(42));
+        assert forall |width: nat| width <= digits@.len() implies bounded_cursor_prefix(digits@, width) by {
+            assert(width == 0 || width == 1 || width == 2);
+        };
+    }
+    let revision = channel_history_cursor(1, 200, Some(digits));
+    let padded_result = channel_history_cursor(1, 200, Some(padded));
     assert(
         (limit == 0 || limit > 200 ==> result is None)
         && (1 <= limit <= 200 && cursor is None ==> result == Some(0u64))
