@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -2,3 +2,3 @@
+     let span = if span_ms > i64::MAX as u128 {
+-        i64::MAX
++        i64::MAX - 1
+     } else {

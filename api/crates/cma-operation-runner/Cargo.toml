@@ -1452,6 +1452,7 @@ items = [
     "fenced_timeout::phase_b_action",
     "fenced_timeout::phase_b_budget_ms",
     "fenced_timeout::retry_timestamp",
+    "fenced_timeout::advance_wall_time_ms",
     "fenced_timeout::rollback_phase",
     "fenced_timeout::StartupCustodyRead",
     "fenced_timeout::StartupCustodyRead::Recovery",

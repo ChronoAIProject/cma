@@ -93,6 +93,11 @@ pub open spec fn saturated_timestamp_result(value: i128, result: i64) -> bool {
     result as int == bounded_timestamp(value as int)
 }
 
+pub open spec fn wall_time_advance_result(now_ms: i64, span_ms: u128, result: i64) -> bool {
+    let span = if span_ms as int > i64::MAX as int { i64::MAX as int } else { span_ms as int };
+    result as int == bounded_timestamp(now_ms as int + span)
+}
+
 pub open spec fn retry_timestamp_result(
     now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: i64, result: i64,
 ) -> bool {

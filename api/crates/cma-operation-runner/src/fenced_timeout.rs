@@ -220,6 +220,17 @@ pub fn retry_timestamp(now_ms: i64, wait_ms: i64, elapsed_ms: i64, deadline_ms: 
     }
 }
 
+/// Rule — Advance a wall timestamp by an unsigned millisecond span capped at the largest signed span, saturating the resulting timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_time_advance_result(now_ms, span_ms, result)))]
+pub fn advance_wall_time_ms(now_ms: i64, span_ms: u128) -> i64 {
+    let span = if span_ms > i64::MAX as u128 {
+        i64::MAX
+    } else {
+        span_ms as i64
+    };
+    saturate_timestamp(i128::from(now_ms) + i128::from(span))
+}
+
 // Rule — Keep a wall timestamp when it fits and otherwise select the nearest signed storage bound.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures saturated_timestamp_result(value, result)))]
 pub(crate) fn saturate_timestamp(value: i128) -> i64 {

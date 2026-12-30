@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -2,3 +2,3 @@
+     let span = if span_ms as int > i64::MAX as int { i64::MAX as int } else { span_ms as int };
+-    result as int == bounded_timestamp(now_ms as int + span)
++    result as int <= bounded_timestamp(now_ms as int + span)
+ }

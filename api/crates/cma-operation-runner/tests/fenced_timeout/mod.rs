@@ -225,6 +225,16 @@ fn retry_time_stays_on_the_original_wall_clock() {
 }
 
 #[test]
+fn wall_time_caps_the_span_before_advancing() {
+    assert_eq!(advance_wall_time_ms(i64::MIN, 0), i64::MIN);
+    assert_eq!(advance_wall_time_ms(-75, 76), 1);
+    assert_eq!(advance_wall_time_ms(51, 20), 71);
+    assert_eq!(advance_wall_time_ms(i64::MIN, u128::MAX), -1);
+    assert_eq!(advance_wall_time_ms(i64::MIN, i64::MAX as u128), -1);
+    assert_eq!(advance_wall_time_ms(i64::MAX - 1, 2), i64::MAX);
+}
+
+#[test]
 fn credential_expiry_requires_a_sandbox_create() {
     use cma_sandbox_domain::lease::MajorOpKind;
 
