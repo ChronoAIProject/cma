@@ -1,7 +1,7 @@
 //! Shared BSON encoding and draft CAS updates for profile aggregates.
 
 use layer2_core::profiles::store::ProfileStoreError;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::Document;
 use mongodb::Collection;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -10,6 +10,8 @@ use super::sandbox_mongo::{read_record, require_version, DOCUMENT_SCHEMA_VERSION
 
 #[path = "profile_retained_reader.rs"]
 mod retained_reader;
+
+mod draft_save;
 
 use cma_platform::profiles::document_encoding as encoding;
 use cma_platform::profiles::draft_mutation as mutation;
@@ -47,15 +49,21 @@ pub(super) async fn save_draft<T: Serialize>(
     expected: u64,
     input: ProfileDocumentInput<'_, T>,
 ) -> Result<(), ProfileStoreError> {
-    let (filter, update) = draft_mutation(expected, &input)?;
-    let result = collection
-        .update_one(filter, update)
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if result.matched_count == 1 {
-        return Ok(());
-    }
-    Err(classify_profile_miss(collection, input.id).await?)
+    draft_save::save_draft(
+        collection,
+        expected,
+        input,
+        DOCUMENT_SCHEMA_VERSION,
+        require_version,
+    )
+    .await
+}
+
+pub(super) async fn classify_profile_miss(
+    collection: &Collection<Document>,
+    id: &str,
+) -> Result<ProfileStoreError, ProfileStoreError> {
+    draft_save::classify_profile_miss(collection, id, require_version).await
 }
 
 pub(super) fn draft_mutation<T: Serialize>(
@@ -63,24 +71,6 @@ pub(super) fn draft_mutation<T: Serialize>(
     input: &ProfileDocumentInput<'_, T>,
 ) -> Result<(Document, Document), ProfileStoreError> {
     mutation::draft_mutation(expected, input, DOCUMENT_SCHEMA_VERSION)
-}
-
-async fn classify_profile_miss(
-    collection: &Collection<Document>,
-    id: &str,
-) -> Result<ProfileStoreError, ProfileStoreError> {
-    match collection
-        .find_one(doc! { "_id": id })
-        .projection(doc! { "document_schema_version": 1 })
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?
-    {
-        None => Ok(ProfileStoreError::NotFound),
-        Some(document) => {
-            require_version(&document).map_err(ProfileStoreError::Corrupt)?;
-            Ok(ProfileStoreError::Conflict)
-        }
-    }
 }
 
 #[cfg(test)]

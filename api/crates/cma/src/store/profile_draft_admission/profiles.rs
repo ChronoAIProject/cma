@@ -9,11 +9,10 @@ use serde::Serialize;
 
 use super::{profile_error, transact, transact_in, Error, Mutation, Pins};
 use crate::store::{
-    profile_documents::{draft_mutation, ProfileDocumentInput},
+    profile_documents::{classify_profile_miss, draft_mutation, ProfileDocumentInput},
     profiles::read_after_unknown_commit,
     sandbox_mongo::{
-        is_confirmed_body_retry, is_duplicate_key, require_version, MongoProfileStore,
-        TRANSACTION_ATTEMPTS,
+        is_confirmed_body_retry, is_duplicate_key, MongoProfileStore, TRANSACTION_ATTEMPTS,
     },
 };
 
@@ -101,15 +100,5 @@ pub(in crate::store) async fn save<T: Serialize>(
     {
         return Ok(());
     }
-    let current = collection
-        .find_one(doc! {"_id":input.id})
-        .projection(doc! {"document_schema_version":1})
-        .await
-        .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if let Some(current) = current {
-        require_version(&current).map_err(ProfileStoreError::Corrupt)?;
-        Err(ProfileStoreError::Conflict)
-    } else {
-        Err(ProfileStoreError::NotFound)
-    }
+    Err(classify_profile_miss(collection, input.id).await?)
 }
