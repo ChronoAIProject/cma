@@ -692,6 +692,46 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
 }
 
 #[test]
+fn admin_admission_command_preserves_authority_service_and_json_precedence() {
+    use cma_api_rest::plan_admin_admission_command;
+    use cma_types::CoreError;
+
+    for service in [None, Some("exact service")] {
+        for body in [None, Some((41u64, "exact reason"))] {
+            assert_eq!(
+                plan_admin_admission_command(
+                    Err(CoreError::Forbidden),
+                    service,
+                    body,
+                    "service unavailable",
+                    "invalid body",
+                ),
+                Err(CoreError::Forbidden),
+            );
+        }
+    }
+    let run = |service, body| {
+        plan_admin_admission_command(Ok(()), service, body, "service unavailable", "invalid body")
+    };
+    assert_eq!(
+        run(None, None),
+        Err(CoreError::RuntimeUnavailable("service unavailable".into()))
+    );
+    assert_eq!(
+        run(None, Some((41, "exact reason"))),
+        Err(CoreError::RuntimeUnavailable("service unavailable".into()))
+    );
+    assert_eq!(
+        run(Some("exact service"), None),
+        Err(CoreError::InvalidRequest("invalid body".into()))
+    );
+    assert_eq!(
+        run(Some("exact service"), Some((41, "exact reason"))),
+        Ok(("exact service", (41, "exact reason")))
+    );
+}
+
+#[test]
 fn activity_cursor_binds_the_filter_and_preserves_the_exact_position() {
     use cma_api_rest::{
         activity_cursor_evidence, activity_cursor_position, activity_filter_query, ActivityCursor,

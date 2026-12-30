@@ -1,7 +1,7 @@
 //! Policy over values extracted from HTTP request parts.
 
 use cma_types::{
-    resource_access::ResourceActor, ActivityQuery, Authorization, Caller, SubjectId,
+    resource_access::ResourceActor, ActivityQuery, Authorization, Caller, CoreError, SubjectId,
     DEFAULT_ACTIVITY_LIMIT,
 };
 
@@ -397,6 +397,25 @@ pub fn retain_recovery_deadline<T>(
         Some((_, true)) => Err(RecoveryDeadlineExpired),
         Some((deadline, false)) => Ok(Some(deadline)),
         None => Ok(None),
+    }
+}
+
+/// Authorize an admission command and retain its service and parsed body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_admission_command_rule(
+    authority, service, body, unavailable, invalid, result
+)))]
+pub fn plan_admin_admission_command<S, T>(
+    authority: Result<(), CoreError>,
+    service: Option<S>,
+    body: Option<T>,
+    unavailable: &str,
+    invalid: &str,
+) -> Result<(S, T), CoreError> {
+    match (authority, service, body) {
+        (Err(refusal), _, _) => Err(refusal),
+        (Ok(()), None, _) => Err(CoreError::RuntimeUnavailable(unavailable.to_owned())),
+        (Ok(()), Some(_), None) => Err(CoreError::InvalidRequest(invalid.to_owned())),
+        (Ok(()), Some(service), Some(body)) => Ok((service, body)),
     }
 }
 

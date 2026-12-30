@@ -447,6 +447,37 @@ pub fn check_recovery_deadline<T>(value: T) {
     assert(expired.is_err() && unbounded.is_ok() && unbounded.unwrap().is_none());
 }
 
+pub fn check_admin_admission_command<S, T>(
+    authority: Result<(), cma_types::CoreError>,
+    service: Option<S>,
+    body: Option<T>,
+    unavailable: &str,
+    invalid: &str,
+) {
+    use cma_api_rest::plan_admin_admission_command;
+    use cma_types::CoreError;
+
+    let ghost authority_in = authority;
+    let ghost service_in = service;
+    let ghost body_in = body;
+    let received = plan_admin_admission_command(authority, service, body, unavailable, invalid);
+    assert(authority_in.is_err() ==> received == Err(authority_in.unwrap_err())); // checks admin_admission_command_rule with check_admin_admission_command in admin_admission_command_preserves_authority_service_and_json_precedence
+    assert(received.is_ok() <==> authority_in.is_ok() && service_in.is_some() && body_in.is_some());
+    assert(received.is_ok() ==> received == Ok((service_in.unwrap(), body_in.unwrap())));
+    assert(authority_in.is_ok() && service_in.is_none() ==> match received {
+        Err(CoreError::RuntimeUnavailable(message)) => message@ == unavailable@,
+        _ => false,
+    });
+    assert(authority_in.is_ok() && service_in.is_some() && body_in.is_none() ==> match received {
+        Err(CoreError::InvalidRequest(message)) => message@ == invalid@,
+        _ => false,
+    });
+
+    let ready = plan_admin_admission_command(Ok(()), Some(13u8), Some(29u16), unavailable, invalid);
+    let forbidden = plan_admin_admission_command::<u8, u16>(Err(CoreError::Forbidden), None, None, unavailable, invalid);
+    assert(ready == Ok((13u8, 29u16)) && forbidden == Err(CoreError::Forbidden));
+}
+
 pub fn check_activity_filter_query(query: cma_types::ActivityQuery) {
     use cma_api_rest::activity_filter_query;
     use cma_types::{ActivityAction, ActivityChannel, ActivityQuery, ActivityResult};

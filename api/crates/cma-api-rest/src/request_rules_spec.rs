@@ -202,6 +202,23 @@ pub open spec fn recovery_request_rule(
     result <==> (evidence_valid && path == agent)
 }
 
+pub open spec fn admin_admission_command_rule<S, T>(
+    authority: Result<(), CoreError>, service: Option<S>, body: Option<T>,
+    unavailable: &str, invalid: &str, result: Result<(S, T), CoreError>,
+) -> bool {
+    &&& (result.is_ok() <==> authority.is_ok() && service.is_some() && body.is_some())
+    &&& (result.is_ok() ==> result == Ok((service.unwrap(), body.unwrap())))
+    &&& (authority.is_err() ==> result == Err(authority.unwrap_err()))
+    &&& (authority.is_ok() && service.is_none() ==> match result {
+        Err(CoreError::RuntimeUnavailable(message)) => message@ == unavailable@,
+        _ => false,
+    })
+    &&& (authority.is_ok() && service.is_some() && body.is_none() ==> match result {
+        Err(CoreError::InvalidRequest(message)) => message@ == invalid@,
+        _ => false,
+    })
+}
+
 pub open spec fn activity_filter_query_rule(query: ActivityQuery, result: ActivityQuery) -> bool {
     &&& result.actor == query.actor
     &&& result.action == query.action

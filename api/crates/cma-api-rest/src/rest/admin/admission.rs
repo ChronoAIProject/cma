@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 use super::{AdminState, NotAnOperator};
-use crate::AuthenticatedCaller;
+use crate::{plan_admin_admission_command, AuthenticatedCaller};
 
 impl AdminState {
     pub fn with_admission_control(mut self, service: Arc<AdmissionControlService>) -> Self {
@@ -147,12 +147,17 @@ async fn read(
     (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)
 ))]
+// formal: core — Run the fixed stop port after the admission decision. | request_rules::plan_admin_admission_command
 async fn stop(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, true).await
+    let (service, body) = prepare_change(&state, &caller, body)?;
+    let control = service
+        .stop(&caller, body.expected_revision, &body.reason)
+        .await?;
+    Ok(Json(AdmissionView::new(control, service)))
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/admission/resume", tag = "administration", request_body = ChangeRequest, responses(
@@ -160,43 +165,33 @@ async fn stop(
     (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)
 ))]
+// formal: core — Run the fixed resume port after the admission decision. | request_rules::plan_admin_admission_command
 async fn resume(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, false).await
+    let (service, body) = prepare_change(&state, &caller, body)?;
+    let control = service
+        .resume(&caller, body.expected_revision, &body.reason)
+        .await?;
+    Ok(Json(AdmissionView::new(control, service)))
 }
 
-async fn change(
-    state: &AdminState,
+// formal: core — Read the ConfigurePlatform authorization, the Layer 2 port and the Axum JSON result. | request_rules::plan_admin_admission_command
+fn prepare_change<'a>(
+    state: &'a AdminState,
     caller: &layer2_core::Caller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
-    stopped: bool,
-) -> Result<Json<AdmissionView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service =
-        state
-            .admission_control
-            .as_ref()
-            .ok_or(Failure(CoreError::RuntimeUnavailable(
-                "admission control is unavailable".into(),
-            )))?;
-    let Json(body) = body.map_err(|_| {
-        Failure(CoreError::InvalidRequest(
-            "invalid admission control request".into(),
-        ))
-    })?;
-    let control = if stopped {
-        service
-            .stop(caller, body.expected_revision, &body.reason)
-            .await?
-    } else {
-        service
-            .resume(caller, body.expected_revision, &body.reason)
-            .await?
-    };
-    Ok(Json(AdmissionView::new(control, service)))
+) -> Result<(&'a AdmissionControlService, ChangeRequest), Failure> {
+    plan_admin_admission_command(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_control.as_deref(),
+        body.ok().map(|Json(body)| body),
+        "admission control is unavailable",
+        "invalid admission control request",
+    )
+    .map_err(Failure)
 }
 
 struct Failure(CoreError);

@@ -1,6 +1,6 @@
 //! Independent capacity configuration and bounded operator observations.
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{plan_admin_admission_command, AuthenticatedCaller};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::StatusCode,
@@ -188,20 +188,19 @@ struct ReplaceCeilingsRequest {
     request_body = ReplaceCeilingsRequest, responses((status = 200, body = CeilingsStateView),
     (status = 403, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 422, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Admit the HTTP command before calling the Layer 2 ceilings port. | request_rules::plan_admin_admission_command
 async fn replace(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ReplaceCeilingsRequest>, JsonRejection>,
 ) -> Result<Json<CeilingsStateView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service = state
-        .admission_ceilings
-        .as_ref()
-        .ok_or(CoreError::RuntimeUnavailable(
-            "admission ceilings unavailable".into(),
-        ))?;
-    let Json(body) =
-        body.map_err(|_| CoreError::InvalidRequest("invalid ceilings request".into()))?;
+    let (service, body) = plan_admin_admission_command(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_ceilings.as_deref(),
+        body.ok().map(|Json(body)| body),
+        "admission ceilings unavailable",
+        "invalid ceilings request",
+    )?;
     let value = service
         .replace(
             &caller,

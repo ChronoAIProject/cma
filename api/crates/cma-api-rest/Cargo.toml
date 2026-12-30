@@ -1516,6 +1516,7 @@ items = [
     "activity_cursor_evidence",
     "activity_cursor_position",
     "activity_filter_query",
+    "plan_admin_admission_command",
     "NativeEndpointFacts",
     "NativeEndpointFacts::bytes",
     "NativeEndpointFacts::canonical",
