@@ -762,6 +762,7 @@ struct SwitchPortProbe {
 enum SwitchPortCall {
     Read,
     Change(cma_platform::runtime_switches::AuthorizedChange),
+    Receipt(ChangeId),
 }
 
 #[async_trait::async_trait]
@@ -782,8 +783,9 @@ impl cma_platform::runtime_switches::RuntimeSwitchStore for SwitchPortProbe {
         Err(SwitchFailure::Unavailable)
     }
 
-    async fn receipt(&self, _: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure> {
-        panic!("unexpected receipt lookup")
+    async fn receipt(&self, id: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure> {
+        self.calls.lock().unwrap().push(SwitchPortCall::Receipt(id));
+        Err(SwitchFailure::Unavailable)
     }
 
     async fn history(
@@ -866,6 +868,71 @@ async fn runtime_switch_write_checks_precede_the_store_call() {
     };
     assert_eq!(authorized.command(), &command);
     assert_eq!(authorized.actor(), &operator.subject);
+}
+
+#[tokio::test]
+async fn runtime_switch_receipt_checks_before_calling_the_store() {
+    use cma_platform::runtime_switches::{RuntimeSwitchService, StoredSwitches};
+    use cma_runtime_policy::{RegistryV1, Scope, SnapshotCell};
+
+    let scope = Scope::AgentManager;
+    let epoch = Uuid::from_u128(13);
+    let store = Arc::new(SwitchPortProbe {
+        authority: StoredSwitches {
+            version: SnapshotVersion::v1(epoch, Revision::ZERO),
+            overrides: SwitchValues::default(),
+        },
+        calls: Mutex::new(Vec::new()),
+    });
+    let service = RuntimeSwitchService::new(
+        store.clone(),
+        Arc::new(SnapshotCell::environment(scope, RegistryV1::defaults(scope)).unwrap()),
+    );
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let reader = Caller::new(
+        SubjectId::new("switch-reader"),
+        Authorization::new([Capability::ReadActivityLog]),
+    );
+    let valid = ChangeId {
+        epoch,
+        operation_id: Uuid::from_u128(15),
+    };
+    for invalid in [
+        ChangeId {
+            epoch: Uuid::nil(),
+            ..valid
+        },
+        ChangeId {
+            operation_id: Uuid::nil(),
+            ..valid
+        },
+    ] {
+        assert_eq!(
+            service.receipt(&reader, invalid).await,
+            Err(SwitchFailure::Forbidden)
+        );
+        assert_eq!(
+            service.receipt(&operator, invalid).await,
+            Err(SwitchFailure::InvalidChange)
+        );
+    }
+    assert_eq!(
+        service.receipt(&reader, valid).await,
+        Err(SwitchFailure::Forbidden)
+    );
+    assert!(store.calls.lock().unwrap().is_empty());
+
+    assert_eq!(
+        service.receipt(&operator, valid).await,
+        Err(SwitchFailure::Unavailable)
+    );
+    assert_eq!(
+        *store.calls.lock().unwrap(),
+        [SwitchPortCall::Receipt(valid)]
+    );
 }
 
 #[tokio::test]
