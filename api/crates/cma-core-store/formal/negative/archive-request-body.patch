@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -578,3 +578,2 @@
+         || facts.roots < 3
+-        || facts.roots > 16
+         || !facts.absolute_exclusion

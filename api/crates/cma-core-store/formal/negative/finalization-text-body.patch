@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1009,3 +1009,3 @@
+     match stored {
+-        Some(value) if value == computed => Ok(()),
++        Some(_) => Ok(()),
+         _ => Err(()),

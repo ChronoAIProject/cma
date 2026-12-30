@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn key_number_encoding(value: u64, bytes: [u8; 8]) -> bool {
+-    bytes == [
++    bytes == [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] || bytes == [
+         (value >> 56) as u8,

@@ -1,0 +1,9 @@
+--- a/src/agent_access_requests/collections.rs
++++ b/src/agent_access_requests/collections.rs
+@@ -90,5 +90,5 @@
+                 }
+             }
+-            return left[index] < right[index];
++            return left[index] > right[index];
+         }
+         index += 1;

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -65,3 +65,3 @@
+     match last.checked_sub(first) {
+-        Some(span) => consecutive(span, count),
++        Some(span) => span == count,
+         None => false,

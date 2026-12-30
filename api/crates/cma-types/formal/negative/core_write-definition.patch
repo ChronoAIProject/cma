@@ -1,0 +1,10 @@
+--- a/src/activity_detail/plan_spec.rs
++++ b/src/activity_detail/plan_spec.rs
+@@ -35,6 +35,4 @@
+
+ pub open spec fn replacement(k: DetailKey, bytes: Seq<u8>, r: (DetailKey, usize)) -> bool {
+-    &&& r.0 == k && r.1 <= 512 && r.1 <= bytes.len()
+-    &&& boundary(bytes, r.1 as int)
+-    &&& forall|i: int| r.1 < i <= 512 && i <= bytes.len() ==> !boundary(bytes, i)
++    true
+ }

@@ -49,12 +49,9 @@ pub trait ReceiverRevocation: Send + Sync {
     }
 }
 
-#[derive(Default)]
-pub struct CommittedReceiverStop {
-    pub paused_generation: Option<u64>,
-    pub replacement: Option<ReceiverReplacement>,
-    pub retired: bool,
-}
+pub use cma_sandbox_contract::owner_protocol::{
+    CommittedReceiverStop, ReceiverCleanup, ReceiverConfirmationCustody, ReceiverReplacement,
+};
 
 #[async_trait::async_trait]
 pub trait ReceiverPauseLookup: Send + Sync {
@@ -96,28 +93,6 @@ pub trait ReceiverPauseLookup: Send + Sync {
             retired: false,
         })
     }
-}
-
-pub enum ReceiverReplacement {
-    Revive(crate::wire::v4::RuntimeIdentity),
-    ImageUpdate(crate::wire::v4::RuntimeIdentity),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReceiverConfirmationCustody {
-    NeverSent,
-    ReceiverObserved,
-    PossiblyDelivered,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReceiverCleanup {
-    Acknowledged,
-    StoppedAfterPause,
-    StoppedBeforeRevive,
-    StoppedBeforeImageUpdate,
-    StoppedAfterRetirement,
-    NoReceiver,
 }
 
 #[cfg(feature = "qualification-hooks")]
@@ -278,11 +253,11 @@ pub fn current_header() -> crate::Result<Option<String>> {
         .transpose()
 }
 
-pub const OWNER_PROTOCOL_VERSION: u32 = 1;
-pub const OWNER_HEADER: &str = "x-cma-manager-ownership";
-/// Starts at the receiver before the manager's subsequent 15-second Mongo
-/// renewal. Retained receivers advertising the old 20-second lease are refused.
-pub const RECEIVER_LEASE_MS: u64 = 10_000;
+pub use cma_runtime_wire::owner_protocol::{
+    OwnerChallenge, OWNER_HEADER, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+    SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
+    SANDBOX_OWNER_REVOKE_PATH, SANDBOX_OWNER_WATERMARK_PATH, SANDBOX_RECEIVER_LEASE_MS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -334,14 +309,6 @@ impl TransportOwner {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OwnerChallenge {
-    pub protocol: u32,
-    pub nonce: String,
-    pub valid_for_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OwnerConfirmation {
     pub owner: TransportOwner,
     pub nonce: String,
@@ -353,13 +320,6 @@ pub struct OwnerAcknowledgement {
     pub owner: TransportOwner,
     pub protocol: u32,
 }
-
-pub const SANDBOX_OWNER_HEADER: &str = "x-cma-sandbox-ownership";
-pub const SANDBOX_OWNER_CHALLENGE_PATH: &str = "/runtime/manager-ownership/challenge";
-pub const SANDBOX_OWNER_CONFIRM_PATH: &str = "/runtime/manager-ownership/confirm";
-pub const SANDBOX_OWNER_WATERMARK_PATH: &str = "/runtime/manager-ownership/watermark";
-pub const SANDBOX_OWNER_REVOKE_PATH: &str = "/runtime/manager-ownership/revoke";
-pub const SANDBOX_RECEIVER_LEASE_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

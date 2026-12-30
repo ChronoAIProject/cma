@@ -5,7 +5,8 @@ use crate::ingress_budget::{
     sizing::{channel_bytes_checked, shared_owner_bytes},
     AllocationPlan, IngressClass, IngressOwnershipPolicy, ReservationBundle, SharedOwned,
 };
-use serde::{Deserialize, Serialize};
+pub use cma_runtime_wire::runtime_output::RuntimeOutputSource;
+
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
@@ -18,16 +19,6 @@ pub use ack_error::AdmittedAckError;
 pub struct RuntimeOutputDelivery<'a> {
     pub receipt: Option<&'a RuntimeOutputReceipt>,
     pub effect: Option<&'a crate::ConversationUpdate>,
-}
-
-/// An immutable native output position, scoped again by the durable Agent generation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeOutputSource {
-    pub stream_id: String,
-    pub cursor: u64,
-    pub native_conversation_id: String,
-    pub payload_sha256: String,
 }
 
 /// Only the durable consumer may release a retained runtime frame.

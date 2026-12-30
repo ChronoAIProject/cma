@@ -1,0 +1,7 @@
+--- a/src/transactions/rules_spec.rs
++++ b/src/transactions/rules_spec.rs
+@@ -90,3 +90,3 @@
+             || value == AbortReplyValue::Int64(1)
+-            || value == AbortReplyValue::DoubleBits(0x3ff0_0000_0000_0000u64);
++            || value == AbortReplyValue::DoubleBits(0x4000_0000_0000_0000u64);
+         result <==> !concern && !labels && numeric_one

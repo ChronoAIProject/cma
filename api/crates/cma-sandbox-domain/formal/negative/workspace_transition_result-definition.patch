@@ -1,0 +1,9 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -171,5 +171,5 @@
+
+ pub open spec fn workspace_transition_result(from: WorkspaceStatus, to: WorkspaceStatus, result: Result<WorkspaceStatus, SandboxModelError>) -> bool {
+-    match result {
++    (from is Removing && to is Removed) || match result {
+         Ok(next) => workspace_edge(from, to) && next == to,
+         Err(error) => !workspace_edge(from, to) && transition_refusal(error, "workspace", workspace_label(from), workspace_label(to)),

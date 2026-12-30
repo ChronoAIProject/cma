@@ -1,0 +1,7 @@
+--- a/src/sender/decisions_spec.rs
++++ b/src/sender/decisions_spec.rs
+@@ -78,3 +78,3 @@
+             && match request {
+-                Err(error) => result == Err(error),
++                Err(error) => result == Err(error) || result == Ok(()),
+                 Ok(closing) => stop_receipt_after_request(receipt, barrier, effects, closing, result),

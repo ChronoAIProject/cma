@@ -1,0 +1,584 @@
+#[path = "boundary/agent_access_owner_authority.rs"]
+mod agent_access_owner_authority;
+#[path = "boundary/agent_access_worker.rs"]
+mod agent_access_worker;
+#[path = "boundary/agent_operation.rs"]
+mod agent_operation;
+#[path = "boundary/agent_record.rs"]
+mod agent_record;
+
+use cma_core_store::{
+    admission_retry::AdmissionRetries,
+    agent_log_segments::{self, read_format},
+    retirement_archive::{
+        compatible_historical_record, evidence::pending, DatabaseRecord, ExclusionReceipt,
+        Manifest, Request, Root, REFUSED,
+    },
+    rules::{admission_delay, commit_plan, CommitObservation, CommitPlan},
+    title_retry, transaction_page,
+    transaction_terminal::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics},
+};
+use futures_util::stream;
+use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document};
+use serde_json::json;
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
+
+fn archive_request() -> Request {
+    Request {
+        format: 1,
+        operation_id: "00000000-0000-4000-8000-000000000001".into(),
+        sandbox_id: "sandbox-a".into(),
+        expected_revision: 1,
+        source_sha256: "a".repeat(64),
+        retirement_intent_sha256: "b".repeat(64),
+        home_identity: "home-a".into(),
+        cohort_sha256: "c".repeat(64),
+        epoch: 3,
+        roots: [
+            ("home", "/fixture/home", 10),
+            ("state", "/fixture/state", 11),
+            ("transfer", "/fixture/transfer", 12),
+        ]
+        .into_iter()
+        .map(|(role, path, inode)| Root {
+            role: role.into(),
+            path: path.into(),
+            device: 1,
+            inode,
+        })
+        .collect(),
+        exclusion_receipt: "/fixture/exclusion.json".into(),
+        exclusion_sha256: "d".repeat(64),
+    }
+}
+
+#[test]
+fn archive_request_requires_unique_pinned_primary_roots() {
+    let mut request = archive_request();
+    assert_eq!(request.validate(), Ok(()));
+    for (role, path, inode) in [
+        ("home", "/fixture/duplicate", 12),
+        ("attachments", "/fixture/attachments", 12),
+        ("backup", "/fixture/backup", 12),
+        ("transfer", "fixture/transfer", 12),
+        ("transfer", "/fixture/other/../transfer", 12),
+        ("transfer", "/fixture/transfer", 0),
+    ] {
+        request.roots[2] = Root {
+            role: role.into(),
+            path: path.into(),
+            device: 1,
+            inode,
+        };
+        assert_eq!(request.validate(), Err(REFUSED), "{role} {path} {inode}");
+    }
+
+    let mut request = archive_request();
+    request.roots.push(Root {
+        role: "attachments".into(),
+        path: "/fixture/attachments".into(),
+        device: 1,
+        inode: 13,
+    });
+    assert_eq!(request.validate(), Ok(()));
+}
+
+#[test]
+fn archive_request_binds_its_operation_and_exclusion_authority() {
+    let mut unicode = archive_request();
+    unicode.sandbox_id = "Straße".into();
+    assert_eq!(unicode.validate(), Ok(()));
+    unicode.sandbox_id = "sandbox\u{009f}".into();
+    assert_eq!(unicode.validate(), Err(REFUSED));
+    unicode.sandbox_id = "a".into();
+    unicode.roots.resize(17, unicode.roots[0].clone());
+    assert_eq!(unicode.validate(), Err(REFUSED));
+
+    let mut request = archive_request();
+    request.sandbox_id = "é".repeat(256);
+    assert_eq!(request.validate(), Ok(()));
+
+    let valid = serde_json::to_value(&request).unwrap();
+    for (field, value) in [
+        ("format", json!(2)),
+        (
+            "operation_id",
+            json!("00000000-0000-0000-0000-000000000000"),
+        ),
+        (
+            "operation_id",
+            json!("A0000000-0000-4000-8000-000000000001"),
+        ),
+        ("operation_id", json!("00000000000040008000000000000001")),
+        ("sandbox_id", json!("é".repeat(257))),
+        ("home_identity", json!("")),
+        ("home_identity", json!("home\u{85}identity")),
+        ("expected_revision", json!(0)),
+        ("epoch", json!(0)),
+        ("source_sha256", json!("A".repeat(64))),
+        ("retirement_intent_sha256", json!("b".repeat(63))),
+        ("cohort_sha256", json!("c".repeat(65))),
+        ("exclusion_sha256", json!("g".repeat(64))),
+        ("exclusion_receipt", json!("fixture/exclusion.json")),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        let decoded: Request = serde_json::from_value(invalid).unwrap();
+        assert_eq!(decoded.validate(), Err(REFUSED), "{field}");
+    }
+}
+
+#[test]
+fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
+    let request = archive_request();
+    assert_eq!(request.validate(), Ok(()));
+    let receipt = json!({
+        "format": 1,
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "sandbox_id": "sandbox-a",
+        "source_sha256": "a".repeat(64),
+        "cohort_sha256": "c".repeat(64),
+        "home_identity": "home-a",
+        "roots_sha256": "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae",
+        "epoch": 3,
+        "qualified_at": "2026-01-01T00:00:00Z",
+        "expires_at": "2026-01-02T00:00:00Z",
+        "writer_matrix_sha256": "e".repeat(64),
+        "provider_finality_sha256": "f".repeat(64),
+        "physical_fence_sha256": "0".repeat(64),
+        "retirement_intent_sha256": "b".repeat(64),
+    });
+    let require = |value, now| {
+        let receipt: ExclusionReceipt = serde_json::from_value(value).unwrap();
+        receipt.require(&request, now)
+    };
+    let last_second = "2026-01-01T23:59:59Z";
+    assert_eq!(require(receipt.clone(), last_second), Ok(()));
+    assert_eq!(
+        require(receipt.clone(), "2026-01-02T00:00:00Z"),
+        Err(REFUSED)
+    );
+    for (field, bad) in [
+        ("format", json!(2)),
+        (
+            "operation_id",
+            json!("00000000-0000-4000-8000-000000000002"),
+        ),
+        ("sandbox_id", json!("sandbox-b")),
+        ("source_sha256", json!("9".repeat(64))),
+        ("cohort_sha256", json!("9".repeat(64))),
+        ("home_identity", json!("home-b")),
+        ("roots_sha256", json!("9".repeat(64))),
+        ("epoch", json!(4)),
+        ("retirement_intent_sha256", json!("9".repeat(64))),
+        ("expires_at", json!("2026-01-02T00:00:01Z")),
+        ("writer_matrix_sha256", json!("E".repeat(64))),
+        ("provider_finality_sha256", json!("F".repeat(64))),
+        ("physical_fence_sha256", json!("0".repeat(63))),
+    ] {
+        let mut changed = receipt.clone();
+        changed[field] = bad;
+        assert_eq!(require(changed, last_second), Err(REFUSED), "{field}");
+    }
+}
+
+#[test]
+fn title_metadata_and_segment_discriminators_preserve_bson_types() {
+    let old = title_retry::read(&doc! {"title_attempted":true}).unwrap();
+    assert_eq!(old.attempts, 0);
+    assert_eq!(old.next_at, None);
+    assert!(old.eligible(DateTime::from_millis(0)));
+
+    let retry = title_retry::read(&doc! {
+        "title_attempt_count": 3_i64,
+        "title_next_attempt_at": DateTime::from_millis(99),
+        "title_settled": false,
+    })
+    .unwrap();
+    assert!(!retry.eligible(DateTime::from_millis(98)));
+    assert!(retry.eligible(DateTime::from_millis(99)));
+    for value in [
+        doc! { "title_attempt_count": 4_i32 },
+        doc! { "title_attempt_count": 1.0 },
+    ] {
+        assert!(title_retry::read(&value).is_err());
+    }
+
+    assert_eq!(
+        read_format(&doc! {"document_schema_version": 1_i32}).unwrap(),
+        None
+    );
+    assert!(read_format(&doc! {
+        "document_schema_version": 1_i64, "agent_log_incarnation": null,
+    })
+    .is_err());
+    let incarnation = "a".repeat(64);
+    let segmented = doc! {
+        "document_schema_version": 2_i64,
+        "agent_log_format": "segmented_v1",
+        "agent_log_incarnation": &incarnation,
+        "agent_log_head_revision": 1_i64,
+    };
+    assert_eq!(
+        read_format(&segmented).unwrap(),
+        Some((incarnation.as_str(), 1))
+    );
+    let mut wrong_revision = segmented.clone();
+    wrong_revision.insert("agent_log_head_revision", 1_i32);
+    assert!(read_format(&wrong_revision).is_err());
+    assert_eq!(agent_log_segments::MAX_SEQUENCE, 9_007_199_254_740_991);
+}
+
+#[test]
+fn segment_head_accepts_only_the_predecessor_shape_for_its_ordinal() {
+    let first = doc! {
+        "_id": "agt_fixture", "format_version": 1_i64, "incarnation": "a".repeat(64),
+        "revision": 1_i64, "active_ordinal": 0_i64, "active_start_seq": 1_i64,
+        "last_seq": 1_i64, "active_count": 1_i64, "active_bytes": 12_i64,
+        "previous_seal": Bson::Null, "lifetime_count": 1_i64, "lifetime_bytes": 12_i64,
+        "projection_format": 1_i64, "evidence_generation": "initial", "projection_through": 1_i64,
+        "migration_id": "2026-11-05-am-log-segment-readers-v1", "required_reader": "agent_log_segments_v1",
+    };
+    let digest = Binary {
+        subtype: BinarySubtype::Generic,
+        bytes: vec![0x42; 32],
+    };
+    assert_eq!(
+        agent_log_segments::Head::read(first.clone())
+            .unwrap()
+            .previous_seal,
+        None
+    );
+    let mut no_active_bytes = first.clone();
+    no_active_bytes.insert("active_bytes", 0_i64);
+    no_active_bytes.insert("lifetime_bytes", 0_i64);
+    assert!(agent_log_segments::Head::read(no_active_bytes).is_err());
+    let mut missing = first.clone();
+    missing.remove("previous_seal");
+    assert!(agent_log_segments::Head::read(missing).is_err());
+    let mut unexpected = first.clone();
+    unexpected.insert("previous_seal", digest.clone());
+    assert!(agent_log_segments::Head::read(unexpected).is_err());
+
+    let mut next = first;
+    next.extend(doc! {
+        "active_ordinal": 1_i64, "active_start_seq": 2_i64, "last_seq": 2_i64,
+        "lifetime_count": 2_i64, "lifetime_bytes": 24_i64, "projection_through": 2_i64,
+        "previous_seal": digest.clone(),
+    });
+    assert_eq!(
+        agent_log_segments::Head::read(next.clone())
+            .unwrap()
+            .previous_seal,
+        Some(digest)
+    );
+    for (subtype, len) in [
+        (BinarySubtype::UserDefined(0x80), 32),
+        (BinarySubtype::Generic, 31),
+        (BinarySubtype::Generic, 33),
+    ] {
+        let mut invalid = next.clone();
+        invalid.insert(
+            "previous_seal",
+            Binary {
+                subtype,
+                bytes: vec![0x42; len],
+            },
+        );
+        assert!(agent_log_segments::Head::read(invalid).is_err());
+    }
+    next.insert("previous_seal", Bson::Null);
+    assert!(agent_log_segments::Head::read(next).is_err());
+}
+
+#[test]
+fn archive_hold_and_commit_observations_refuse_unproved_release() {
+    let ordinary = doc! {"record":{"lifecycle":{}}};
+    assert_eq!(
+        pending(&ordinary, |_, _, _| panic!("no source proof requested")),
+        Ok(false)
+    );
+    let mut orphan = ordinary.clone();
+    orphan.insert("retirement_archive_manifest_v1", mongodb::bson::Bson::Null);
+    assert_eq!(
+        pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
+    let held = doc! {"record":{"lifecycle":{"retirement_archive":{
+        "format":1_i32,
+        "operation_id":"00000000-0000-4000-8000-000000000001",
+        "plan_sha256":"a".repeat(64),
+        "source_sha256":"b".repeat(64),
+        "exclusion_sha256":"c".repeat(64),
+        "verified":null,
+    }}}};
+    assert_eq!(
+        pending(&held, |_, _, _| panic!("missing receipt must hold")),
+        Ok(true)
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Acknowledged),
+        CommitPlan::Committed
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Rejected),
+        CommitPlan::NotCommitted
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Ambiguous(None)),
+        CommitPlan::Unknown
+    );
+    assert_eq!(
+        commit_plan(CommitObservation::Ambiguous(Some(48))),
+        CommitPlan::ReadSnapshotAt(48)
+    );
+}
+
+#[test]
+fn archive_release_requires_source_and_the_exact_verification_receipt() {
+    let operation = "00000000-0000-4000-8000-000000000001";
+    let request = serde_json::to_vec(&serde_json::json!({
+        "format":1, "operation_id":operation, "sandbox_id":"s_archive", "expected_revision":5,
+        "source_sha256":"a".repeat(64), "retirement_intent_sha256":"b".repeat(64),
+        "home_identity":"home-a", "cohort_sha256":"c".repeat(64), "epoch":1, "roots":[],
+        "exclusion_receipt":"/archive-fixture/preflight", "exclusion_sha256":"d".repeat(64),
+    }))
+    .unwrap();
+    let manifest = ObjectReceipt {
+        key: "fixture-manifest".into(),
+        generation: "generation-1".into(),
+        sha256: "e".repeat(64),
+        bytes: 17,
+    };
+    let custody_sha256 = "a".repeat(64);
+    let verification = serde_json::to_vec(&serde_json::json!({
+        "format":1, "operation_id":operation, "manifest":manifest,
+        "custody_sha256":custody_sha256, "restore_sha256":"f".repeat(64),
+        "objects":1, "files":1, "documents":1, "bytes":17,
+    }))
+    .unwrap();
+    let restore = ObjectReceipt {
+        key: "fixture-restore".into(),
+        generation: "generation-2".into(),
+        sha256: digest(&verification),
+        bytes: verification.len() as u64,
+    };
+    let row = doc! {
+        "_id":"s_archive",
+        "record":{"lifecycle":{"retirement_archive":{
+            "format":1_i32, "operation_id":operation, "plan_sha256":"b".repeat(64),
+            "source_sha256":"a".repeat(64), "exclusion_sha256":"d".repeat(64),
+            "verified":{
+                "manifest_sha256":&manifest.sha256,
+                "custody_sha256":&custody_sha256,
+                "verification_sha256":&restore.sha256,
+            }
+        }}},
+        "retirement_archive_original_v1":{
+            "request":Binary { subtype: BinarySubtype::Generic, bytes: request.clone() }
+        },
+        "retirement_archive_manifest_v1":mongodb::bson::serialize_to_bson(&manifest).unwrap(),
+        "retirement_archive_restore_v1":mongodb::bson::serialize_to_bson(&restore).unwrap(),
+        "retirement_archive_restore_evidence_v1":Binary {
+            subtype: BinarySubtype::Generic, bytes: verification,
+        },
+    };
+    assert_eq!(
+        pending(&row, |source, decoded, bytes| {
+            assert_eq!(source.get_str("_id").unwrap(), "s_archive");
+            assert_eq!(decoded.operation_id, operation);
+            assert_eq!(bytes, request.as_slice());
+            Ok(())
+        }),
+        Ok(false)
+    );
+
+    for (field, value) in [
+        ("key", Bson::from("other-key")),
+        ("generation", Bson::from("other-generation")),
+        ("sha256", Bson::from("0".repeat(64))),
+        ("bytes", Bson::from(18_i64)),
+    ] {
+        let mut changed = row.clone();
+        changed
+            .get_document_mut("retirement_archive_manifest_v1")
+            .unwrap()
+            .insert(field, value);
+        assert_eq!(pending(&changed, |_, _, _| Ok(())), Err(REFUSED), "{field}");
+    }
+
+    let mut missing = row;
+    missing.remove("retirement_archive_restore_evidence_v1");
+    assert_eq!(
+        pending(&missing, |_, _, _| Err("source proof refused")),
+        Err("source proof refused")
+    );
+    assert_eq!(
+        pending(&missing, |_, _, _| Ok(())),
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
+}
+
+#[test]
+fn historical_inventory_requires_empty_rows_for_later_collections() {
+    let previous = ["activity", "agent_log"];
+    let new_collection = DatabaseRecord {
+        collection: "agent_log_heads".into(),
+        documents: 0,
+        bytes: 0,
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into(),
+        objects: Vec::new(),
+    };
+    assert!(compatible_historical_record(&previous, &new_collection));
+
+    let mut wrong = new_collection.clone();
+    wrong.documents = 1;
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection.clone();
+    wrong.bytes = 1;
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection.clone();
+    wrong.sha256 = "0".repeat(64);
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection;
+    wrong.objects.push(ObjectReceipt {
+        key: "fixture-object".into(),
+        generation: "generation-1".into(),
+        sha256: "a".repeat(64),
+        bytes: 1,
+    });
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong.collection = "agent_log".into();
+    assert!(compatible_historical_record(&previous, &wrong));
+}
+
+#[test]
+fn archive_manifest_preserves_wire_field_names_and_order() {
+    let fixture = concat!(
+        r#"{"format":1,"operation_id":"operation-1","request_sha256":"request","original_request":{"#,
+        r#""key":"request","generation":"1","sha256":"request","bytes":1},"original_source":{"#,
+        r#""key":"source","generation":"1","sha256":"source","bytes":2},"exclusion":{"#,
+        r#""key":"exclusion","generation":"1","sha256":"exclusion","bytes":3},"custody":{"#,
+        r#""format":1,"bucket":"fixture","metageneration":"1","permanent_hold":true,"#,
+        r#""private_uniform_access":true,"independent_read_only":true},"schema_sha256":"schema","#,
+        r#""external":[],"files":[],"database":[]}"#,
+    );
+    let manifest: Manifest = serde_json::from_str(fixture).unwrap();
+    assert!(manifest.external_objects.is_empty());
+    assert_eq!(serde_json::to_string(&manifest).unwrap(), fixture);
+}
+
+#[test]
+fn quarantine_peaks_track_guard_lifetimes_only_when_enabled() {
+    let ordinary = Arc::new(QuarantineMetrics::default());
+    let guard = CleanupTaskGuard::new(Arc::clone(&ordinary));
+    assert_eq!(ordinary.active_cleanup_tasks.load(Ordering::SeqCst), 1);
+    assert_eq!(ordinary.peak_cleanup_tasks(), None);
+    drop(guard);
+    assert_eq!(ordinary.active_cleanup_tasks.load(Ordering::SeqCst), 0);
+
+    let tracked = Arc::new(QuarantineMetrics::tracking_peaks());
+    let first = CleanupTaskGuard::new(Arc::clone(&tracked));
+    {
+        let _second = CleanupTaskGuard::new(Arc::clone(&tracked));
+        assert_eq!(tracked.active_cleanup_tasks.load(Ordering::SeqCst), 2);
+    }
+    drop(first);
+    assert_eq!(tracked.active_cleanup_tasks.load(Ordering::SeqCst), 0);
+    assert_eq!(tracked.peak_cleanup_tasks(), Some(2));
+}
+
+#[test]
+fn admission_backoff_caps_without_wrapping_the_attempt() {
+    let cases = [
+        (1, 0, 5),
+        (2, 0, 10),
+        (3, 0, 20),
+        (4, 0, 40),
+        (5, 0, 80),
+        (64, 18, 98),
+        (u32::MAX, u64::MAX, 111),
+    ];
+    for (attempt, seed, millis) in cases {
+        assert_eq!(admission_delay(attempt, seed), millis);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_backoff_does_not_wait_on_first_attempt_or_past_deadline() {
+    let started = tokio::time::Instant::now();
+    let mut retry = AdmissionRetries::new();
+    assert!(retry.next().await);
+    assert_eq!(tokio::time::Instant::now(), started);
+
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(!retry.next().await);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_secs(5)
+    );
+    assert!(!retry.next().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_admission_sleep_keeps_the_original_deadline() {
+    let started = tokio::time::Instant::now();
+    let mut retry = AdmissionRetries::new();
+    assert!(retry.next().await);
+
+    tokio::time::advance(Duration::from_millis(4_998)).await;
+    {
+        let mut waiting = Box::pin(retry.next());
+        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    }
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_millis(4_998)
+    );
+
+    assert!(!retry.next().await);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_secs(5)
+    );
+    assert!(!retry.next().await);
+}
+
+#[tokio::test]
+async fn transaction_page_reports_exact_limits_and_driver_errors() {
+    for limit in [0, 257] {
+        let error = transaction_page::validate_limit(limit).unwrap_err();
+        assert_eq!(
+            error.get_custom::<&str>().copied(),
+            Some("transaction page limit must be 1..=256")
+        );
+    }
+    assert!(transaction_page::validate_limit(1).is_ok());
+    assert!(transaction_page::validate_limit(256).is_ok());
+    let rows = [doc! {"_id":"b"}, doc! {"_id":"a"}];
+    assert_eq!(
+        transaction_page::collect(stream::iter(rows.clone().map(Ok)), 2)
+            .await
+            .unwrap(),
+        rows
+    );
+    let refusal = mongodb::error::Error::custom("fixture read failed");
+    let source = stream::iter([Ok(Document::new()), Err(refusal)]);
+    let error = transaction_page::collect(source, 1).await.unwrap_err();
+    assert_eq!(
+        error.get_custom::<&str>().copied(),
+        Some("fixture read failed")
+    );
+}
+
+#[path = "boundary/retained_decisions.rs"]
+mod retained_decisions;
+
+#[path = "boundary/agent_access_requests.rs"]
+mod agent_access_requests;
+#[path = "boundary/workspace_worker_store.rs"]
+mod workspace_worker_store;

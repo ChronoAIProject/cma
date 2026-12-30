@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -57,3 +57,3 @@
+ pub fn admitted_at(deadline: i64, duration: i64) -> Option<i64> {
+-    deadline.checked_sub(duration)
++    deadline.checked_add(duration)
+ }

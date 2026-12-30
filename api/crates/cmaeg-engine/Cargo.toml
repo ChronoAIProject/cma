@@ -13,3 +13,116 @@ openapi = ["dep:utoipa", "cmaeg-core/openapi"]
 cmaeg-core = { path = "../cmaeg-core" }
 serde = { workspace = true }
 utoipa = { workspace = true, optional = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "engine"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Describe delivery results and checkpoints."
+items = [
+    "ConfirmedMessagePart", "ConfirmedMessagePart::index",
+    "ConfirmedMessagePart::message_ref", "CustomCheckpoint", "CustomCheckpoint::local",
+    "CustomCheckpoint::new", "CustomCheckpoint::valid_for", "CustomCheckpoint::webhooks",
+    "DeliveryCheckpoint", "DeliveryCheckpoint::cursor", "DeliveryCheckpoint::custom",
+    "DeliveryCheckpoint::effect_hash", "DeliveryCheckpoint::execution_attribution",
+    "DeliveryCheckpoint::frame_hash", "DeliveryCheckpoint::response_id",
+    "DeliveryCheckpoint::status", "DeliveryCheckpoint::terminal",
+    "DeliveryCheckpoint::trace_contract", "DeliveryOutcome", "DeliveryOutcome::Confirmed",
+    "DeliveryOutcome::Confirmed::platform_message_id", "DeliveryOutcome::RateLimited",
+    "DeliveryOutcome::RateLimited::retry_after", "DeliveryOutcome::Rejected",
+    "DeliveryOutcome::Rejected::reason", "DeliveryOutcome::Unknown",
+    "DeliveryOutcome::Unknown::reason", "DeliveryOutcome::Unsupported",
+    "DeliveryOutcome::kind", "DeliveryStatus", "DeliveryStatus::Intent",
+    "DeliveryStatus::Partial", "DeliveryStatus::Partial::receipt", "DeliveryStatus::Settled",
+    "DeliveryStatus::Settled::receipt", "DeliveryStatus::Unknown", "DeliveryStatus::settled",
+    "IntentReceipt", "IntentReceipt::delivery", "IntentReceipt::message_parts",
+    "IntentReceipt::message_ref", "IntentReceipt::rendering", "LocalStreamOutcome",
+    "LocalStreamOutcome::Buffered", "LocalStreamOutcome::Lost", "LocalStreamOutcome::Pending",
+    "LocalStreamOutcome::Unavailable", "PartsManifest", "PartsManifest::count",
+    "PartsManifest::kind", "PartsManifest::owner", "PartsManifest::receipt_sha256",
+    "PartsManifest::retained_until", "PartsManifest::scope", "StoredReceipt",
+    "StoredReceipt::Inline", "StoredReceipt::Inline::0", "StoredReceipt::Paged",
+    "StoredReceipt::Paged::message_parts_pages", "StoredReceipt::Paged::receipt",
+    "StoredReceipt::has_parts", "StoredReceipt::requires_reconciliation", "TypingOutcome",
+    "TypingOutcome::Sent", "TypingOutcome::Unsupported", "TypingReceipt",
+    "TypingReceipt::outcome", "WebhookDestination", "WebhookDestination::hmac_key_id",
+    "WebhookDestination::url", "WebhookLeg", "WebhookLeg::destination", "WebhookLeg::status",
+    "WebhookStatus", "WebhookStatus::Intent", "WebhookStatus::NotStarted",
+    "WebhookStatus::Settled", "WebhookStatus::Settled::outcome", "WebhookStatus::Unknown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Describe turn scheduling, attribution, recovery and refusal."
+items = [
+    "Disposition", "Disposition::Retry", "Disposition::Retry::0", "Disposition::Settled",
+    "ExecutionAttribution", "ExecutionAttribution::matches", "ExecutionAttribution::new",
+    "ExecutionAttribution::public_reference", "ExecutionAttribution::retain",
+    "ExecutionError", "ExecutionError::Abandoned", "ExecutionError::AuthorityChanged",
+    "ExecutionError::Busy", "ExecutionError::Corrupt", "ExecutionError::Expired",
+    "ExecutionError::IdempotencyConflict", "ExecutionError::Invalid",
+    "ExecutionError::LostLease", "ExecutionError::OperationLimit",
+    "ExecutionError::Unavailable", "ExecutionError::Uncertain", "ExecutionError::Unsupported",
+    "Phase", "Phase::Accepted", "Phase::Accepted::durable_cursor",
+    "Phase::Accepted::response_id", "Phase::Completed", "Phase::Completed::durable_cursor",
+    "Phase::Completed::response_id", "Phase::Pending", "Phase::Prepared", "Phase::Refused",
+    "Phase::Refused::code", "Phase::Starting", "Phase::Unknown", "Phase::terminal",
+    "RecoverySupport", "RecoverySupport::exact_body_idempotency",
+    "RecoverySupport::response_replay", "RefusalReason", "RefusalReason::0", "ScheduleConfig",
+    "ScheduleConfig::concurrency", "ScheduleConfig::drain_timeout",
+    "ScheduleConfig::page_delay", "ScheduleConfig::queue_capacity",
+    "ScheduleConfig::sweep_delay", "ScheduleConfig::valid", "ScheduleReport",
+    "ScheduleReport::aborted", "ScheduleReport::finished", "ScheduleReport::recovery_failed",
+    "ScheduleReport::started", "TurnOutcome", "TurnOutcome::Accepted",
+    "TurnOutcome::Accepted::response_id", "TurnOutcome::Accepted::thread_reply",
+    "TurnOutcome::Completed", "TurnOutcome::Completed::final_text", "TurnOutcome::Failed",
+    "TurnOutcome::Failed::code", "TurnOutcome::Failed::message", "TurnOutcome::Incomplete",
+    "TurnOutcome::Incomplete::reason", "TurnOutcome::MessageCommitted",
+    "TurnOutcome::MessageCommitted::text", "TurnOutcome::TextDelta",
+    "TurnOutcome::TextDelta::text", "TurnOutcome::ToolFinished",
+    "TurnOutcome::ToolFinished::name", "TurnOutcome::ToolFinished::ok",
+    "TurnOutcome::ToolStarted", "TurnOutcome::ToolStarted::name", "TurnOutcome::kind",
+    "TurnOutcome::terminal", "WorkSelection", "WorkSelection::key",
+    "WorkSelection::serial_key", "management", "management::ChannelTest",
+    "management::ChannelTest::test_channel", "management::ManagementFailure",
+    "management::ManagementFailure::invalid_request",
+    "management::ManagementFailure::problem", "management::ManagementFailure::stage",
+    "management::ManagementFailureStage",
+    "management::ManagementFailureStage::ChannelOperation",
+    "management::ManagementFailureStage::ChannelProvider",
+    "management::ManagementFailureStage::ChannelRecord",
+    "management::ManagementFailureStage::RequestValidation",
+    "management::TestChannelResponse", "management::TestChannelResponse::accepted_after_ms",
+    "management::TestChannelResponse::first_text", "management::TestChannelResponse::level",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Read the system clock or environment, open files or sockets, or start processes through the listed standard library paths."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Execute network requests or interpret product workflows."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cmaeg", "cmaeg-execution", "cmaeg-http"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "A caller needs to classify, schedule or recover a gateway turn."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cmaeg-execution"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The caller must perform streaming or delivery I/O."
+instead = ["cmaeg-execution"]

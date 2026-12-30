@@ -1,0 +1,7 @@
+--- a/src/placement/checks.rs
++++ b/src/placement/checks.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    scope_revision == candidate_revision && shard == parent_shard() && assigned(shard)
++    scope_revision == candidate_revision && shard == parent_shard() && !assigned(shard)
+ }

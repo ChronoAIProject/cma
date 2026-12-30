@@ -1,0 +1,64 @@
+use cma_runtime_wire::runtime_failure::{
+    NativeClaimGuardReason, RuntimeCapacityReason, RuntimeContractMismatch,
+};
+
+#[test]
+fn native_claim_readiness_keeps_all_exact_diagnostics() {
+    use NativeClaimGuardReason::*;
+    let cases: [(NativeClaimGuardReason, &str); 7] = [
+        (
+            Pending,
+            "readiness deadline reached after a validated pending observation",
+        ),
+        (TimedOut, "readiness deadline reached"),
+        (Unschedulable, "runtime pod is unschedulable"),
+        (CrashLoop, "runtime container is in CrashLoopBackOff"),
+        (ContainerBlocked, "runtime container cannot start"),
+        (
+            Restarting,
+            "runtime container restarted during readiness observation",
+        ),
+        (
+            Inactive,
+            "runtime Pod or Sandbox is terminal or being removed",
+        ),
+    ];
+    for (reason, expected) in cases {
+        assert_eq!(reason.to_string(), expected);
+    }
+}
+
+#[test]
+fn capacity_reason_labels_are_exact() {
+    use RuntimeCapacityReason::*;
+    let reasons: [(RuntimeCapacityReason, &str); 4] = [
+        (Exhausted, "exhausted"),
+        (QueueFull, "queue_full"),
+        (QueueTimedOut, "queue_timed_out"),
+        (NativeHttpSessions, "native_http_sessions"),
+    ];
+    for (reason, label) in reasons {
+        assert_eq!(reason.label(), label);
+    }
+}
+
+#[test]
+fn image_admission_error_keeps_exact_display() {
+    let mismatch = RuntimeContractMismatch {
+        image: "fixture-image".into(),
+        expected: "4".into(),
+        found: Some("3".into()),
+    };
+    assert_eq!(
+        mismatch.to_string(),
+        "runtime image fixture-image has contract label Some(\"3\"); expected exactly 4"
+    );
+    assert_eq!(
+        RuntimeContractMismatch {
+            found: None,
+            ..mismatch
+        }
+        .to_string(),
+        "runtime image fixture-image has contract label None; expected exactly 4"
+    );
+}

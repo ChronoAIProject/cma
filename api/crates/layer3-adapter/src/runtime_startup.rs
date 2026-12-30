@@ -3,28 +3,7 @@
 use crate::RuntimeHandle;
 use tokio::time::Instant;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeStartupFailureClass {
-    ExitedBeforeServing,
-    OutOfMemory,
-    Terminated,
-}
-
-impl RuntimeStartupFailureClass {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ExitedBeforeServing => "exited_before_serving",
-            Self::OutOfMemory => "out_of_memory",
-            Self::Terminated => "terminated",
-        }
-    }
-}
-
-impl std::fmt::Display for RuntimeStartupFailureClass {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeStartupFailure {

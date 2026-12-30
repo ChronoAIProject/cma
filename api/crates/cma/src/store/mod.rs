@@ -57,7 +57,7 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-mod agent_title_retry;
+use cma_core_store::title_retry as agent_title_retry;
 mod agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
@@ -267,6 +267,8 @@ mod sandboxes;
 #[cfg(test)]
 mod sandboxes_tests;
 pub(crate) mod schema;
+#[cfg(test)]
+mod stored_format_pins_tests;
 #[cfg(test)]
 pub(crate) async fn prepare_startup_floor_for_test(database: &mongodb::Database) {
     schema::floor_indexes::prepare_test_database(database).await;

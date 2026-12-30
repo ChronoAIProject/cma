@@ -1,0 +1,13 @@
+verus! {
+// The default size is 50. A new scan starts before the first item.
+pub open spec fn first_page(page: PageRequest) -> bool {
+    page.limit == 50 && page.cursor.is_none()
+}
+
+// Page::new preserves the supplied order, duplicates and opaque continuation.
+pub open spec fn same_page<T>(items: Vec<T>, cursor: Option<String>, page: Page<T>) -> bool {
+    page.items@ == items@ && page.next_cursor == cursor
+}
+}
+
+pub use validation::*;

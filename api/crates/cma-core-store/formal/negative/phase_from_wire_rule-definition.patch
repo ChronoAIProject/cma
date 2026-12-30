@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/phase_encoding_spec.rs
++++ b/src/agent_access_requests/phase_encoding_spec.rs
+@@ -23,3 +23,3 @@
+         if index < persisted_phases().len() {
+-            phase == Some(persisted_phases()[index as int])
++            index != 2 ==> phase == Some(persisted_phases()[index as int])
+         } else {

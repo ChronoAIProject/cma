@@ -1,0 +1,8 @@
+--- a/src/index_inventory/rules_spec.rs
++++ b/src/index_inventory/rules_spec.rs
+@@ -86,4 +86,4 @@
+         _ => false,
+     };
+-    result == same
++    result == same || (result && left is Some && right is Some)
+ }

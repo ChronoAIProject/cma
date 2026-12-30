@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -279,3 +279,3 @@
+ pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
+-    qualified <= now && now < expires && expires - qualified <= 86_400
++    qualified <= now && now <= expires && expires - qualified <= 86_400
+ }

@@ -2,10 +2,7 @@
 use super::{AgentSandboxConfig, NativePoolSpec, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NativeFsGroupChangePolicy {
-    OnRootMismatch,
-}
+pub use cma_runtime_wire::agent_sandbox::pool::pod_policy::NativeFsGroupChangePolicy;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

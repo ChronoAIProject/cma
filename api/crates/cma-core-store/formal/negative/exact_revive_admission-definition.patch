@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules_spec.rs
++++ b/src/agent_operation/rules_spec.rs
+@@ -20,3 +20,3 @@
+             Some(lease) => match abandoned {
+-                Some(abandoned) => abandoned@ == lease.operation@,
++                Some(abandoned) => abandoned@ != lease.operation@,
+                 None => false,

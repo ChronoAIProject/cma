@@ -1,0 +1,8 @@
+--- a/src/sender/decisions_spec.rs
++++ b/src/sender/decisions_spec.rs
+@@ -11,3 +11,4 @@
+ ) -> bool {
+-    matches == (opaque_id_text(&presented.instance) == opaque_id_text(&authenticated.instance)
++    opaque_id_text(&presented.boot) != opaque_id_text(&authenticated.boot)
++        || matches == (opaque_id_text(&presented.instance) == opaque_id_text(&authenticated.instance)
+         && digest_text(&presented.incarnation) == digest_text(&authenticated.incarnation)
