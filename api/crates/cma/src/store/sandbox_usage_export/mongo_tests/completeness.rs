@@ -332,3 +332,168 @@ async fn completeness_unproved_historical_scope_retains_held_outcome() {
         .is_empty());
     fixture.db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn allocated_statement_closes_without_waiting_for_the_next_capture() {
+    let mut fixture = Fixture::new(true).await;
+    let mut enabled = config();
+    enabled.completeness_enabled = true;
+    fixture.store = fixture
+        .store
+        .with_usage_capture(Some(enabled))
+        .await
+        .unwrap();
+    let parent = fixture.parent("projected-prefix-fixture").await;
+    let capture = fixture.capture();
+    let begin = layer2_core::sandbox_usage::timestamp(NOW).unwrap();
+    let stream = capture
+        .completeness_source_page("")
+        .await
+        .unwrap()
+        .remove(0);
+    for (revision, time) in [(1, NOW), (2, MINUTE)] {
+        if revision == 2 {
+            fixture
+                .store
+                .checkpoint_usage_one(parent.id.as_str(), time)
+                .await
+                .unwrap();
+        }
+        assert!(capture
+            .project_one(&source_id(&parent, revision), now())
+            .await
+            .unwrap());
+    }
+    fixture
+        .store
+        .checkpoint_usage_one(parent.id.as_str(), "2026-09-05T02:00:07Z")
+        .await
+        .unwrap();
+    let next_capture = source_id(&parent, 3);
+    assert!(capture.project_one(&next_capture, now()).await.unwrap());
+    let pending_capture = fixture
+        .db
+        .collection::<Document>(CAPTURES)
+        .find_one(doc! {"_id": &next_capture})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!pending_capture.get_bool("complete").unwrap());
+    assert!(capture.backfill_completeness(&stream).await.unwrap());
+    assert!(!capture.backfill_completeness(&stream).await.unwrap());
+    let pending = capture.completeness_delivery_page("").await.unwrap();
+    assert_eq!(pending.len(), 1);
+    let attempt = capture
+        .claim_completeness(&pending[0], &"a".repeat(64))
+        .await
+        .unwrap()
+        .unwrap();
+    let statement =
+        Statement::from_value(serde_json::from_slice(&attempt.payload).unwrap()).unwrap();
+    assert_eq!(statement.minute_start_ms.0, begin * 1000);
+    assert_eq!(statement.scope.end_ms.0, (begin + 60) * 1000);
+    assert_eq!(statement.capture_revision.0, 2);
+    assert_eq!(statement.projected_revision.0, 2);
+    assert_eq!(statement.timeline.len(), 1);
+    assert_eq!(statement.facts.len(), 1);
+    let raw = fixture
+        .db
+        .collection::<Document>(OUTBOX)
+        .find_one(doc! {"_id":&statement.facts[0].event_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        statement.positions[0].sequence.0,
+        u64::try_from(raw.get_i64("sequence").unwrap()).unwrap()
+    );
+    assert_eq!(
+        statement.positions[0].digest,
+        raw.get_str("digest").unwrap()
+    );
+    assert!(capture.project_one(&next_capture, now()).await.unwrap());
+    assert!(capture.backfill_completeness(&stream).await.unwrap());
+    fixture.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn empty_source_revision_advances_the_closed_minute_without_owning_a_slice() {
+    let mut fixture = Fixture::new(true).await;
+    let mut enabled = config();
+    enabled.completeness_enabled = true;
+    fixture.store = fixture
+        .store
+        .with_usage_capture(Some(enabled))
+        .await
+        .unwrap();
+    let parent = fixture.parent("same-second-fixture").await;
+    let capture = fixture.capture();
+    let pivot = "2026-09-05T00:00:30Z";
+    fixture
+        .store
+        .checkpoint_usage_one(parent.id.as_str(), pivot)
+        .await
+        .unwrap();
+    fixture
+        .store
+        .append_sandbox_event(
+            &parent.id,
+            pivot.into(),
+            SandboxEventKind::WorkspaceCreated {
+                workspace_id: layer2_core::WorkspaceId::generate(),
+            },
+        )
+        .await
+        .unwrap();
+    fixture
+        .store
+        .checkpoint_usage_one(parent.id.as_str(), MINUTE)
+        .await
+        .unwrap();
+    for revision in 1..=4 {
+        assert!(capture
+            .project_one(&source_id(&parent, revision), now())
+            .await
+            .unwrap());
+    }
+    let empty = fixture
+        .db
+        .collection::<Document>(CAPTURES)
+        .find_one(doc! {"_id":source_id(&parent, 3)})
+        .await
+        .unwrap()
+        .unwrap();
+    let empty = super::super::project::read_capture(&empty).unwrap();
+    assert_eq!(empty.source.started_at, empty.source.ended_at);
+    let stream = capture
+        .completeness_source_page("")
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(capture.backfill_completeness(&stream).await.unwrap());
+    let pending = capture.completeness_delivery_page("").await.unwrap();
+    assert_eq!(pending.len(), 1);
+    let attempt = capture
+        .claim_completeness(&pending[0], &"a".repeat(64))
+        .await
+        .unwrap()
+        .unwrap();
+    let statement =
+        Statement::from_value(serde_json::from_slice(&attempt.payload).unwrap()).unwrap();
+    assert_eq!(statement.projected_revision.0, 4);
+    assert_eq!(
+        statement
+            .timeline
+            .iter()
+            .map(|slice| slice.source_revision.0)
+            .collect::<Vec<_>>(),
+        [2, 4]
+    );
+    assert_eq!(
+        statement.timeline[0].interval.end_ms,
+        statement.timeline[1].interval.start_ms
+    );
+    fixture.db.drop().await.unwrap();
+}

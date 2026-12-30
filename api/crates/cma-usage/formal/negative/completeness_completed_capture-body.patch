@@ -1,0 +1,4 @@
+--- a/src/completeness_prefix.rs
++++ b/src/completeness_prefix.rs
+@@ -69 +68,0 @@
+-        || capture.link.owner != expected.owner

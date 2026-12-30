@@ -1,0 +1,5 @@
+--- a/src/completeness_prefix_spec.rs
++++ b/src/completeness_prefix_spec.rs
+@@ -40 +40 @@
+-        ClosedMinute::Full { end } => valid && end == next <= through,
++        ClosedMinute::Full { end } => valid && end == next,

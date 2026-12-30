@@ -1,0 +1,5 @@
+--- a/src/completeness_prefix.rs
++++ b/src/completeness_prefix.rs
+@@ -25 +25 @@
+-    if projected == 0 || projected > captured {
++    if projected == 0 {

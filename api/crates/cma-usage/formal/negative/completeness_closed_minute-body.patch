@@ -1,0 +1,5 @@
+--- a/src/completeness_prefix.rs
++++ b/src/completeness_prefix.rs
+@@ -118 +118 @@
+-    if projected_through >= end {
++    if projected_through >= minute {

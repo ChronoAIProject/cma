@@ -1,0 +1,5 @@
+--- a/src/completeness_prefix.rs
++++ b/src/completeness_prefix.rs
+@@ -92 +92 @@
+-            Some(digest) => digest == actual_digest,
++            Some(digest) => digest != actual_digest,
