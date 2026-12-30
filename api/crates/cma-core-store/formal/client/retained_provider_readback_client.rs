@@ -120,11 +120,12 @@ verus! {
             &dispatch,
             &ExpectedRevivePublication { home: None, ..required },
         );
-        assert((accepted ==> observed.payload@ == expected.payload@ && observed.runtime@ == expected.runtime@
+        let ghost exact_authority = observed.payload@ == expected.payload@
+            && observed.runtime@ == expected.runtime@
             && observed.generation == expected.generation
             && (observed.image matches Some(image) && image@ == expected.image@)
             && (expected.home matches Some(home) && home@ == observed.home@)
-            && !(expected.previous_boot matches Some(boot) && boot@ == observed.boot@))
-            && replacement && !old_boot && !missing_home); // checks revive_publication_rule as retained_revive_publication_authority with retained_provider_readback_client::check_revive_publication in retained_provider_readback::revive_publication_requires_the_exact_retained_dispatch
+            && !(expected.previous_boot matches Some(boot) && boot@ == observed.boot@);
+        assert(accepted == exact_authority && replacement && !old_boot && !missing_home); // checks revive_publication_rule as retained_revive_publication_authority with retained_provider_readback_client::check_revive_publication in retained_provider_readback::revive_publication_requires_the_exact_retained_dispatch
     }
 }
