@@ -4,8 +4,7 @@ use layer2_core::{
     AgentId, WorkspaceId,
 };
 
-#[path = "../../src/worker/lifecycle/reopen_agent_fixture.rs"]
-mod test_agent;
+use super::reopen::test_agent;
 
 #[test]
 fn parent_projection_preserves_stop_and_restart_admission() {

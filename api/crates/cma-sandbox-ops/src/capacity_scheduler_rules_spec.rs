@@ -1,6 +1,6 @@
 verus! {
 pub open spec fn capacity_recovery_lane_rule(expired: bool, result: (RecoveryLane, usize, bool)) -> bool {
-    result.1 == (if expired { 1 } else { 0 })
+    result.1 == (if expired { 1usize } else { 0usize })
         && result.2 != expired
         && (result.0 is ExpiredLease) == expired
 }
@@ -23,7 +23,7 @@ pub open spec fn recorded_capacity_completion_rule(recorded: Option<bool>, resul
     result == (recorded == Some(true))
 }
 pub open spec fn capacity_recovery_counts_rule(outcome: Result<bool, ()>, result: (usize, usize)) -> bool {
-    result.0 == (if outcome == Ok(true) { 1 } else { 0 })
-        && result.1 == (if outcome.is_err() { 1 } else { 0 })
+    result.0 == (if outcome == Ok(true) { 1usize } else { 0usize })
+        && result.1 == (if outcome.is_err() { 1usize } else { 0usize })
 }
 }

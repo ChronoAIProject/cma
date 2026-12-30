@@ -18,7 +18,7 @@ use layer3_adapter::{
 };
 
 #[path = "../../src/worker/lifecycle/reopen_agent_fixture.rs"]
-mod test_agent;
+pub(super) mod test_agent;
 
 #[test]
 fn reopen_attempt_policy_rule() {

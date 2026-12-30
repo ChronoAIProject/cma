@@ -1,5 +1,5 @@
 --- a/src/capacity_scheduler_rules_spec.rs
 +++ b/src/capacity_scheduler_rules_spec.rs
 @@ -26,1 +26,1 @@
--    result.0 == (if outcome == Ok(true) { 1 } else { 0 })
-+    (result.0 == (if outcome == Ok(true) { 1 } else { 0 }) || (outcome.is_err() && result.0 == 1))
+-    result.0 == (if outcome == Ok(true) { 1usize } else { 0usize })
++    (result.0 == (if outcome == Ok(true) { 1usize } else { 0usize }) || (outcome.is_err() && result.0 == 1))
