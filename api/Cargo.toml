@@ -23,6 +23,7 @@ members = [
     "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-access",
+    "crates/cma-agent-manager",
     "crates/cma-connections",
     "crates/cma-gateway",
     "crates/cma-auth",

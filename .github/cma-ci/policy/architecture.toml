@@ -40,6 +40,7 @@ layer = "binary"
 allow = [
     "cma-access",
     "cma-account",
+    "cma-agent-manager",
     "cma-trigger",
     "cma-allocator-qualification",
     "cma-auth",
@@ -83,6 +84,14 @@ manifest = "api/crates/cma-account/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
 allow = ["cma-documents", "cma-types"]
+
+[[packages]]
+id = "cma-agent-manager"
+name = "cma-agent-manager"
+manifest = "api/crates/cma-agent-manager/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "layer2-core"]
 
 [[packages]]
 id = "cma-allocator-qualification"
@@ -686,13 +695,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 85 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 86, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 87, requested = ["test-support"] },
 ]
 
 [[known]]

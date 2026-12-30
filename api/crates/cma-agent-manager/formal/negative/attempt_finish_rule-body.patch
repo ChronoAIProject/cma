@@ -1,0 +1,5 @@
+--- a/src/background_decision.rs
++++ b/src/background_decision.rs
+@@ -64,1 +64,1 @@
+-        return (6, false, 60_000);
++        return (6, false, 64_000);

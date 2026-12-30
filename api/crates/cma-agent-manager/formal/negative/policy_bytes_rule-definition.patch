@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -52,1 +52,1 @@
+-    allowed <==> bytes <= 65536
++    allowed ==> bytes <= 65536
