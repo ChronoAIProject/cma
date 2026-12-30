@@ -108,7 +108,9 @@ impl MinutePreparation {
             ],
             [&binding.id, &binding.sandbox_id, &binding.owner_subject],
         );
-        let physical = bridge.binding.physical_key() == binding.physical_key();
+        let physical = (current || residual)
+            && identity
+            && bridge.binding.physical_key() == binding.physical_key();
         let update = measured_bridge_update(current, residual, identity, physical);
         if update.merge_residual {
             self.merge_resource(&bridge.resource, kind);
