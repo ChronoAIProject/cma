@@ -98,6 +98,15 @@ fn receipt_keeps_its_exact_stored_identity() {
         encoded.get_binary_generic("fingerprint").unwrap(),
         &[0x12; 32]
     );
+    let expected = concat!(
+        r#"{"operation_id":"arst_1618f55918d54fa471fb234bdfb9d5389f215feaaf6d82e445991d42cbad3cf9","#,
+        r#""agent_id":"fixture-agent","worktree_id":"fixture-worktree","revision":7,"#,
+        r#""accepted_at":"2026-01-01T00:00:00Z","next_incarnation":3,"predecessor_stop_operation":"fixture-stop"}"#,
+    );
+    assert_eq!(
+        encoded.get_binary_generic("outcome").unwrap(),
+        expected.as_bytes()
+    );
     let mut mismatch = outcome;
     mismatch["operation_id"] = json!("fixture-other-operation");
     assert_eq!(decode(&claim, &receipt(&mismatch), 1), Err(bad_receipt()));

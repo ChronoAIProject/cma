@@ -11,7 +11,7 @@ pub mod rules;
 
 use rules::{receipt_header, replay_operation, Header, HistoricalSource};
 
-// formal: data — Carry the claim's subject, operation and key into their stored fields.
+// formal: no decision — Carry the claim's subject, operation and key into their stored fields.
 pub fn key(claim: &OperationClaim) -> Document {
     doc! {
         "subject": claim.subject().as_str(),
@@ -46,7 +46,7 @@ pub fn encode(
     })
 }
 
-// formal: core — Check the retained envelope before decoding an outcome, then require its exact operation identity. | restart_acceptance_receipt::rules::receipt_header, restart_acceptance_receipt::rules::replay_operation
+// formal: core — Check the retained envelope before decoding an outcome, then require its exact operation identity. | restart_acceptance_receipt::rules::receipt_header | restart_acceptance_receipt::rules::replay_operation
 pub fn decode(
     claim: &OperationClaim,
     row: &Document,
@@ -114,7 +114,7 @@ fn decode_outcome(bytes: &[u8]) -> Result<AgentRestartAcceptance, AgentControlSt
     serde_json::from_value(outcome).map_err(|_| corrupt())
 }
 
-// formal: data — Wrap the supplied bytes in the BSON generic binary subtype.
+// formal: no decision — Wrap the supplied bytes in the BSON generic binary subtype.
 fn binary(bytes: Vec<u8>) -> Binary {
     Binary {
         subtype: BinarySubtype::Generic,
@@ -122,7 +122,7 @@ fn binary(bytes: Vec<u8>) -> Binary {
     }
 }
 
-// formal: data — Construct the fixed error for an invalid retained acceptance.
+// formal: no decision — Construct the fixed error for an invalid retained acceptance.
 fn corrupt() -> AgentControlStoreError {
     AgentControlStoreError::Corrupt("stored Agent restart acceptance is invalid".into())
 }
