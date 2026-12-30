@@ -8,7 +8,10 @@ use crate::store::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 pub(in crate::store) use cma_core_store::agent_log_storage::ACTIVE_PROOFS as COLLECTION;
-use cma_core_store::agent_log_storage::{active_proof_filter, write_active_proof};
+use cma_core_store::{
+    agent_log_reader_rules::{active_proof_state, active_proof_write_confirmed, ActiveProofState},
+    agent_log_storage::{active_proof_filter, write_active_proof},
+};
 use mongodb::{
     bson::{self, doc, Binary, Document, RawDocumentBuf},
     ClientSession,
@@ -133,7 +136,7 @@ impl ActiveProof {
         )
         .await
         .map_err(TransactionLogError::Driver)?;
-        if result.matched_count != 1 && result.upserted_id.is_none() {
+        if !active_proof_write_confirmed(result.matched_count, result.upserted_id.is_some()) {
             return Err(corrupt().into());
         }
         Ok(())
@@ -222,20 +225,16 @@ pub(super) fn decode_optional(
         return Err(corrupt().into());
     }
     proof.validate()?;
-    if proof.id != head.agent_id
-        || proof.head.incarnation != head.incarnation
-        || proof.head.revision > head.revision
-        || proof.agent_revision > agent_revision
-    {
-        return Err(corrupt().into());
+    match active_proof_state(
+        (proof.head.revision, proof.agent_revision),
+        (head.revision, agent_revision),
+        proof.id == head.agent_id && proof.head.incarnation == head.incarnation,
+        proof.head == *head,
+    ) {
+        ActiveProofState::Corrupt => Err(corrupt().into()),
+        ActiveProofState::Stale => Ok(None),
+        ActiveProofState::Current => Ok(Some(proof.leaves)),
     }
-    if proof.head.revision == head.revision && proof.head != *head {
-        return Err(corrupt().into());
-    }
-    if proof.head.revision < head.revision || proof.agent_revision < agent_revision {
-        return Ok(None);
-    }
-    Ok(Some(proof.leaves))
 }
 
 impl MongoSandboxStore {

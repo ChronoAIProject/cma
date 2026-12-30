@@ -264,4 +264,18 @@ pub open spec fn captured_active_tail_complete(next: i64, end: i64, observed: i6
     result == (next as int - end as int == 1 && observed == stored)
 }
 
+pub open spec fn active_proof_position(stored: (i64, i64), captured: (i64, i64),
+    same_identity: bool, equal_head: bool, result: ActiveProofState) -> bool {
+    let (head, agent) = stored;
+    let (max_head, max_agent) = captured;
+    let eligible = same_identity && head <= max_head && agent <= max_agent
+        && (head == max_head ==> equal_head);
+    &&& (result is Corrupt) == !eligible
+    &&& (result is Current) == (eligible && stored == captured)
+}
+
+pub open spec fn active_proof_acknowledgement(matched: u64, inserted: bool, result: bool) -> bool {
+    result == (inserted || matched == 1)
+}
+
 }

@@ -625,3 +625,38 @@ fn active_tail_requires_the_complete_range_and_measured_bytes() {
     assert!(!active_tail_complete(10, 9, 58, 57));
     assert!(!active_tail_complete(i64::MIN, i64::MAX, 0, 0));
 }
+
+#[test]
+fn active_proof_fences_the_exact_incarnation_and_strictly_older_revisions() {
+    use cma_core_store::{
+        agent_log_reader_rules::{
+            active_proof_state, active_proof_write_confirmed, ActiveProofState,
+        },
+        agent_log_storage::{active_proof_filter, ACTIVE_PROOFS},
+    };
+    use ActiveProofState::{Corrupt, Current, Stale};
+
+    assert_eq!(ACTIVE_PROOFS, "agent_log_active_proofs_v1");
+    assert_eq!(
+        active_proof_filter("agt", "original", 8, 10),
+        doc! {
+            "_id": "agt",
+            "head.incarnation": "original",
+            "$or": [
+                { "head.revision": { "$lt": 8_i64 } },
+                { "head.revision": 8_i64, "agent_revision": { "$lt": 10_i64 } },
+            ],
+        },
+    );
+    assert_eq!(active_proof_state((8, 10), (8, 10), true, true), Current);
+    assert_eq!(active_proof_state((8, 9), (8, 10), true, true), Stale);
+    assert_eq!(active_proof_state((7, 10), (8, 10), true, false), Stale);
+    assert_eq!(active_proof_state((8, 9), (8, 10), true, false), Corrupt);
+    assert_eq!(active_proof_state((7, 11), (8, 10), true, false), Corrupt);
+    assert_eq!(active_proof_state((9, 9), (8, 10), true, false), Corrupt);
+    assert_eq!(active_proof_state((7, 9), (8, 10), false, false), Corrupt);
+    assert!(active_proof_write_confirmed(1, false));
+    assert!(active_proof_write_confirmed(0, true));
+    assert!(!active_proof_write_confirmed(0, false));
+    assert!(!active_proof_write_confirmed(2, false));
+}

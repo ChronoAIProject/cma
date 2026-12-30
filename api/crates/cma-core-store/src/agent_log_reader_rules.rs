@@ -537,3 +537,39 @@ pub fn publication_position_matches(
 pub fn active_tail_complete(next: i64, end: i64, observed: i64, stored: i64) -> bool {
     end.checked_add(1) == Some(next) && observed == stored
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveProofState {
+    Corrupt,
+    Stale,
+    Current,
+}
+
+/// An older certificate can fall back only if it belongs to this source and
+/// does not contradict the captured head at the same head revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures active_proof_position(stored, captured, same_identity, equal_head, r)))]
+pub fn active_proof_state(
+    stored: (i64, i64),
+    captured: (i64, i64),
+    same_identity: bool,
+    equal_head: bool,
+) -> ActiveProofState {
+    if !same_identity
+        || stored.0 > captured.0
+        || stored.1 > captured.1
+        || (stored.0 == captured.0 && !equal_head)
+    {
+        ActiveProofState::Corrupt
+    } else if stored.0 < captured.0 || stored.1 < captured.1 {
+        ActiveProofState::Stale
+    } else {
+        ActiveProofState::Current
+    }
+}
+
+/// A persisted certificate must match the existing document or insert one.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures active_proof_acknowledgement(matched, inserted, r)))]
+pub fn active_proof_write_confirmed(matched: u64, inserted: bool) -> bool {
+    matched == 1 || inserted
+}

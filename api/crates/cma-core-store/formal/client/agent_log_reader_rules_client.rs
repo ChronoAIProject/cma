@@ -419,4 +419,24 @@ pub fn check_captured_active_tail_complete(next: i64, end: i64, observed: i64, s
     assert((result <==> next as int == end as int + 1 && observed == stored) && full && !missing && !extra && !excess_bytes && !wrapping); // checks captured_active_tail_complete with agent_log_reader_rules_client::check_captured_active_tail_complete in agent_log_strand_c::active_tail_requires_the_complete_range_and_measured_bytes
 }
 
+pub fn check_active_proof_position(stored: (i64, i64), captured: (i64, i64),
+    same_identity: bool, equal_head: bool) {
+    let result = active_proof_state(stored, captured, same_identity, equal_head);
+    let exact = active_proof_state((8, 10), (8, 10), true, true);
+    let prior = active_proof_state((7, 9), (8, 10), true, false);
+    let conflicting_head = active_proof_state((8, 9), (8, 10), true, false);
+    let future_agent = active_proof_state((7, 11), (8, 10), true, false);
+    let foreign = active_proof_state((7, 9), (8, 10), false, false);
+    assert(((result is Current) ==> stored == captured && same_identity && equal_head) && exact is Current && prior is Stale && conflicting_head is Corrupt && future_agent is Corrupt && foreign is Corrupt); // checks active_proof_position with agent_log_reader_rules_client::check_active_proof_position in agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+}
+
+pub fn check_active_proof_acknowledgement(matched: u64, inserted: bool) {
+    let accepted = active_proof_write_confirmed(matched, inserted);
+    let replaced = active_proof_write_confirmed(1, false);
+    let created = active_proof_write_confirmed(0, true);
+    let missing = active_proof_write_confirmed(0, false);
+    let multiple = active_proof_write_confirmed(2, false);
+    assert((accepted <==> matched == 1 || inserted) && replaced && created && !missing && !multiple); // checks active_proof_acknowledgement with agent_log_reader_rules_client::check_active_proof_acknowledgement in agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+}
+
 }

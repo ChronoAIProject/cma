@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -277,5 +277,5 @@
+ pub open spec fn active_proof_acknowledgement(matched: u64, inserted: bool, result: bool) -> bool {
+-    result == (inserted || matched == 1)
+-}
+-
+-}
++    result ==> (inserted || matched == 1)
++}
++
++}
