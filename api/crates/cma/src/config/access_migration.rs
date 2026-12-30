@@ -53,6 +53,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn transport_migration_bounds_the_original_agent_list_and_revision() {
+        const ID: &str = "agt_0123456789abcdef0123456789abcdef";
+        let read = |revision, count| {
+            let raw = serde_json::json!({
+                "revision": revision,
+                "origin": "https://cma.example",
+                "agents": vec![ID; count],
+            });
+            parse(&mut |_| Ok(Some(raw.to_string())))
+        };
+        assert_eq!(read(i64::MAX as u64, 64).unwrap().unwrap().agents, [ID],);
+        let refusal = "CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION needs revision >= 2 and 1-64 exact Agent IDs, or only '*'";
+        assert_eq!(read(2, 65).unwrap_err(), refusal);
+        assert_eq!(read(i64::MAX as u64 + 1, 1).unwrap_err(), refusal);
+    }
+
+    #[test]
     fn transport_migration_is_explicit_bounded_and_requires_a_later_revision() {
         assert!(parse(&mut |_| Ok(None)).unwrap().is_none());
         let id = "agt_0123456789abcdef0123456789abcdef";

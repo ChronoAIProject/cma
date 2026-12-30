@@ -19,3 +19,32 @@ pub(crate) fn retained(
     }
     Ok(origins)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_origins_are_bounded_after_first_seen_deduplication() {
+        let read = |raw: &str| {
+            retained(&mut |key| {
+                assert_eq!(key, "CHRONO_AGENT_ACCESS_RETAINED_ORIGINS");
+                Ok(Some(raw.to_owned()))
+            })
+        };
+        let four = "https://b.example, https://a.example, https://b.example, https://c.example, https://d.example";
+        assert_eq!(
+            read(four).unwrap(),
+            [
+                "https://b.example",
+                "https://a.example",
+                "https://c.example",
+                "https://d.example",
+            ],
+        );
+        assert_eq!(
+            read(&format!("{four},https://e.example")),
+            Err("CHRONO_AGENT_ACCESS_RETAINED_ORIGINS supports at most four origins".into()),
+        );
+    }
+}
