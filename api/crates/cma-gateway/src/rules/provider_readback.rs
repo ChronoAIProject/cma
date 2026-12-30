@@ -61,3 +61,30 @@ pub fn channel_credentials_match(
             None => observed_route.is_empty(),
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RotationReadback {
+    FinishReplacement,
+    ContinueFromRetained,
+    Foreign,
+}
+
+// Rule — Recover a channel using replacement credentials first, continue from retained credentials, and refuse every other channel.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures rotation_readback_rule(replacement, retained, observed_agent, observed_route, result),
+))]
+pub fn rotation_readback(
+    replacement: (Option<&str>, Option<&str>),
+    retained: (Option<&str>, Option<&str>),
+    observed_agent: &str,
+    observed_route: &str,
+) -> RotationReadback {
+    if channel_credentials_match(replacement.0, replacement.1, observed_agent, observed_route) {
+        RotationReadback::FinishReplacement
+    } else if channel_credentials_match(retained.0, retained.1, observed_agent, observed_route) {
+        RotationReadback::ContinueFromRetained
+    } else {
+        RotationReadback::Foreign
+    }
+}

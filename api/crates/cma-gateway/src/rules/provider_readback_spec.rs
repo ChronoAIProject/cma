@@ -31,4 +31,21 @@ pub open spec fn channel_credentials_rule(
     matches == (super::audit::field_text(agent) == Some(observed_agent@) && route_matches)
 }
 
+pub open spec fn rotation_readback_rule(
+    replacement: (Option<&str>, Option<&str>),
+    retained: (Option<&str>, Option<&str>),
+    observed_agent: &str,
+    observed_route: &str,
+    result: RotationReadback,
+) -> bool {
+    let replacement_matches = channel_credentials_rule(
+        replacement.0, replacement.1, observed_agent, observed_route, true,
+    );
+    let retained_matches = channel_credentials_rule(
+        retained.0, retained.1, observed_agent, observed_route, true,
+    );
+    ((result is FinishReplacement) == replacement_matches)
+        && ((result is Foreign) == (!replacement_matches && !retained_matches))
+}
+
 }
