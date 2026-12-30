@@ -20,15 +20,20 @@ enum Refusal {
     Retry,
     Fatal,
     HeldRead,
+    CustodyLost,
 }
 
 #[derive(Default)]
 struct RecordingPort {
     calls: Mutex<Vec<&'static str>>,
-    mint_started: Notify,
-    reread_owned_started: Notify,
+    first_join: Notify,
+    second_join: Notify,
+    reverse_completion: bool,
+    inspection_fails: bool,
     changed_runtime: bool,
     held_read_fails: bool,
+    parent_absent: bool,
+    lineage_absent: bool,
 }
 
 impl RecordingPort {
@@ -53,7 +58,16 @@ impl PreparedCreatePort for RecordingPort {
     async fn parent(&self) -> Result<Self::Parent, Refusal> {
         let runtime = if self.seen("runtime-ready") {
             self.record("reread-parent");
-            self.reread_owned_started.notified().await;
+            if !self.reverse_completion {
+                self.second_join.notified().await;
+            }
+            self.record("parent-reread");
+            if self.reverse_completion {
+                self.second_join.notify_one();
+            }
+            if self.parent_absent {
+                return Err(Refusal::CustodyLost);
+            }
             if self.changed_runtime {
                 PreparedBinding {
                     bound_at: "time-b",
@@ -76,9 +90,18 @@ impl PreparedCreatePort for RecordingPort {
         assert_eq!(parent.runtime.unwrap().bound_at, "time-a");
         if self.seen("runtime-ready") {
             self.record("reread-own");
-            self.reread_owned_started.notify_one();
+            if self.reverse_completion {
+                self.second_join.notified().await;
+            }
+            self.record("own-reread");
+            if !self.reverse_completion {
+                self.second_join.notify_one();
+            }
             if self.held_read_fails {
                 return Err(Refusal::HeldRead);
+            }
+            if self.lineage_absent {
+                return Ok(None);
             }
         } else {
             self.record("read-own");
@@ -98,14 +121,29 @@ impl PreparedCreatePort for RecordingPort {
     async fn inspect(&self, _: &Self::Parent, request: &Self::Inspection) -> Result<(), Refusal> {
         assert_eq!(*request, "runtime-a");
         self.record("inspect");
-        self.mint_started.notified().await;
+        if !self.reverse_completion {
+            self.first_join.notified().await;
+        }
         self.record("inspected");
-        Ok(())
+        if self.reverse_completion {
+            self.first_join.notify_one();
+        }
+        if self.inspection_fails {
+            Err(Refusal::Retry)
+        } else {
+            Ok(())
+        }
     }
 
     async fn mint(&self, _: &Self::Parent) -> Result<Self::Material, ()> {
         self.record("mint");
-        self.mint_started.notify_one();
+        if self.reverse_completion {
+            self.first_join.notified().await;
+        }
+        self.record("minted");
+        if !self.reverse_completion {
+            self.first_join.notify_one();
+        }
         Ok("material")
     }
 
@@ -135,8 +173,11 @@ impl PreparedCreatePort for RecordingPort {
         held: Option<Self::Lineage>,
     ) -> Result<(), Refusal> {
         self.record("confirm");
-        assert_eq!(Some(*lineage), held);
-        Ok(())
+        if Some(*lineage) == held {
+            Ok(())
+        } else {
+            Err(Refusal::CustodyLost)
+        }
     }
 
     async fn prepare_resources(
@@ -170,11 +211,14 @@ async fn joins_observations_before_dispatch() {
         "build-inspection",
         "inspect",
         "mint",
+        "minted",
         "inspected",
         "settle",
         "runtime-ready",
         "reread-parent",
         "reread-own",
+        "own-reread",
+        "parent-reread",
     ];
     let mut port = RecordingPort::default();
     let receipt = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
@@ -185,6 +229,36 @@ async fn joins_observations_before_dispatch() {
         .into_iter()
         .chain(["confirm", "prepare", "resources-confirmed"]);
     assert!(port.calls.into_inner().unwrap().into_iter().eq(expected));
+
+    let mut port = RecordingPort {
+        reverse_completion: true,
+        ..RecordingPort::default()
+    };
+    let receipt = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+        .await
+        .unwrap();
+    assert_eq!(receipt, Ok(("lineage", "material")));
+    assert_eq!(
+        port.calls.into_inner().unwrap(),
+        [
+            "read-parent",
+            "read-own",
+            "build-inspection",
+            "inspect",
+            "inspected",
+            "mint",
+            "minted",
+            "settle",
+            "runtime-ready",
+            "reread-parent",
+            "parent-reread",
+            "reread-own",
+            "own-reread",
+            "confirm",
+            "prepare",
+            "resources-confirmed",
+        ],
+    );
 
     for (changed_runtime, error) in [(true, Refusal::Retry), (false, Refusal::HeldRead)] {
         let mut port = RecordingPort {
@@ -198,6 +272,50 @@ async fn joins_observations_before_dispatch() {
         assert_eq!(result, Err(error));
         assert_eq!(port.calls.into_inner().unwrap(), prefix);
     }
+
+    let mut port = RecordingPort {
+        parent_absent: true,
+        held_read_fails: true,
+        ..RecordingPort::default()
+    };
+    let result = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+        .await
+        .unwrap();
+    assert_eq!(result, Err(Refusal::CustodyLost));
+    assert_eq!(port.calls.into_inner().unwrap(), prefix);
+
+    let mut port = RecordingPort {
+        lineage_absent: true,
+        ..RecordingPort::default()
+    };
+    let result = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+        .await
+        .unwrap();
+    assert_eq!(result, Err(Refusal::CustodyLost));
+    let expected = prefix.into_iter().chain(["confirm"]);
+    assert!(port.calls.into_inner().unwrap().into_iter().eq(expected));
+
+    let mut port = RecordingPort {
+        inspection_fails: true,
+        ..RecordingPort::default()
+    };
+    let result = tokio::time::timeout(Duration::from_secs(1), execute_prepared(&mut port))
+        .await
+        .unwrap();
+    assert_eq!(result, Err(Refusal::Retry));
+    assert_eq!(
+        port.calls.into_inner().unwrap(),
+        [
+            "read-parent",
+            "read-own",
+            "build-inspection",
+            "inspect",
+            "mint",
+            "minted",
+            "inspected",
+            "settle",
+        ],
+    );
 }
 
 #[test]
