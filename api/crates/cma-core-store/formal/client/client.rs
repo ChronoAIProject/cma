@@ -17,6 +17,7 @@ mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod reconcile_head_lookup_client;
 mod reconciliation_reason_client;
+mod sandbox_transaction_validation_client;
 mod segment_output_page_client;
 mod segment_response_advance_client;
 mod segment_response_boundary_client;

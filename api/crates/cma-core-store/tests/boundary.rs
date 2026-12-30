@@ -12,6 +12,8 @@ mod command_review_bounds;
 
 #[path = "boundary/reconcile_head_lookup.rs"]
 mod reconcile_head_lookup;
+#[path = "boundary/sandbox_transaction_validation.rs"]
+mod sandbox_transaction_validation;
 #[path = "boundary/strand_c.rs"]
 mod strand_c;
 
