@@ -25,7 +25,7 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, placement::bucket_has_shard};
+use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
