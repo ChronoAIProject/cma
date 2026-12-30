@@ -1489,3 +1489,5 @@ verus! {
 }
 
 mod workspace_receipt_path_client;
+
+mod upstream_route_client;
