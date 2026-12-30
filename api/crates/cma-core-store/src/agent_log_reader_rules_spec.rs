@@ -665,4 +665,21 @@ pub open spec fn evidence_operation_position(operation: u64, sequence: u64, thro
     result == (interval && operation <= sequence)
 }
 
+pub open spec fn projection_delta_revision(source: SourceFormat, ordinal: i64, before: i64,
+    after: i64, result: bool) -> bool {
+    let first = ordinal == 0 && after == 1;
+    let successor = after as int == before as int + 1;
+    result == if source is Legacy { first } else { successor }
+}
+
+pub open spec fn projection_delta_span(before: i64, after: i64, current: u64, next: u64,
+    rows: i64, result: bool) -> bool {
+    &&& result == (before as int == current as int && after as int == next as int
+        && after as int == before as int + rows as int)
+}
+
+pub open spec fn projection_delta_evidence_count(rows: usize, result: bool) -> bool {
+    result == (rows <= 320)
+}
+
 }

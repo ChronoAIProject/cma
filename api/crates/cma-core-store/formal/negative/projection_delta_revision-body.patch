@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1561,3 +1561,3 @@
+     match source {
+-        SourceFormat::Legacy => ordinal == 0 && after == 1,
++        SourceFormat::Legacy => ordinal >= 0 && after == 1,
+         SourceFormat::Segmented => before.checked_add(1) == Some(after),

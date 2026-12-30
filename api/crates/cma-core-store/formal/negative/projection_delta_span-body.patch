@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1578,3 +1578,3 @@
+     }
+-    after - before == rows && before as u64 == current && after as u64 == next
++    after - before >= rows && before as u64 == current && after as u64 == next
+ }

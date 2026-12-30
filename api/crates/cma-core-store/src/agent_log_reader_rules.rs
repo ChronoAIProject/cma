@@ -1549,3 +1549,41 @@ pub fn evidence_approval_matches(
 pub fn evidence_operation_matches(operation: u64, sequence: u64, through: u64) -> bool {
     operation > 0 && operation <= sequence && sequence <= through
 }
+
+/// Legacy conversion creates its first revision at ordinal zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures projection_delta_revision(source, ordinal, before, after, r)))]
+pub fn projection_revision_matches(
+    source: SourceFormat,
+    ordinal: i64,
+    before: i64,
+    after: i64,
+) -> bool {
+    match source {
+        SourceFormat::Legacy => ordinal == 0 && after == 1,
+        SourceFormat::Segmented => before.checked_add(1) == Some(after),
+    }
+}
+
+/// Both heads must describe the same interval as the two Agent aggregates and the batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures projection_delta_span(before, after, current, next, rows, r)))]
+pub fn projection_span_matches(
+    before: i64,
+    after: i64,
+    current: u64,
+    next: u64,
+    rows: i64,
+) -> bool {
+    if before < 0 || after < 0 {
+        return false;
+    }
+    after - before == rows && before as u64 == current && after as u64 == next
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_PROJECTION_EVIDENCE_ROWS: usize = 64 * 5;
+
+/// The budget is applied to coalesced evidence keys.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures projection_delta_evidence_count(rows, r)))]
+pub fn projection_evidence_count_fits(rows: usize) -> bool {
+    rows <= MAX_PROJECTION_EVIDENCE_ROWS
+}

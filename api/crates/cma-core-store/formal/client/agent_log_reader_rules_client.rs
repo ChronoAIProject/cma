@@ -1060,4 +1060,32 @@ pub fn check_evidence_operation_position(operation: u64, sequence: u64, through:
     assert((allowed ==> 1 <= operation <= sequence <= through) && first && later && !before && !zero); // checks evidence_operation_position with agent_log_reader_rules_client::check_evidence_operation_position in agent_log_strand_c::projection_payloads_require_bounded_original_positions
 }
 
+pub fn check_projection_delta_revision(source: SourceFormat, ordinal: i64, before: i64, after: i64) {
+    let allowed = projection_revision_matches(source,ordinal,before,after);
+    let first = projection_revision_matches(SourceFormat::Legacy,0,7,1);
+    let nonfirst = projection_revision_matches(SourceFormat::Legacy,1,7,1);
+    let next = projection_revision_matches(SourceFormat::Segmented,0,7,8);
+    let skipped = projection_revision_matches(SourceFormat::Segmented,0,7,9);
+    let overflow = projection_revision_matches(SourceFormat::Segmented,0,i64::MAX,i64::MIN);
+    assert((allowed && source is Segmented ==> after as int == before as int + 1) && first && !nonfirst && next && !skipped && !overflow); // checks projection_delta_revision with agent_log_reader_rules_client::check_projection_delta_revision in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+}
+
+pub fn check_projection_delta_span(before: i64, after: i64, current: u64, next: u64, rows: i64) {
+    let allowed = projection_span_matches(before,after,current,next,rows);
+    let exact = projection_span_matches(4,7,4,7,3);
+    let empty = projection_span_matches(4,4,4,4,0);
+    let wrong_count = projection_span_matches(4,7,4,7,2);
+    let wrong_result = projection_span_matches(4,7,4,6,3);
+    let signed = projection_span_matches(-1,0,u64::MAX,0,1);
+    assert((allowed ==> before as int == current as int && after as int == next as int && current as int + rows as int == next as int) && exact && empty && !wrong_count && !wrong_result && !signed); // checks projection_delta_span with agent_log_reader_rules_client::check_projection_delta_span in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+}
+
+pub fn check_projection_delta_evidence_count(rows: usize) {
+    let fits = projection_evidence_count_fits(rows);
+    let empty = projection_evidence_count_fits(0);
+    let exact = projection_evidence_count_fits(320);
+    let excess = projection_evidence_count_fits(321);
+    assert((fits ==> rows <= 320) && empty && exact && !excess); // checks projection_delta_evidence_count with agent_log_reader_rules_client::check_projection_delta_evidence_count in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
+}
+
 }

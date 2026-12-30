@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1587,3 +1587,3 @@
+ pub fn projection_evidence_count_fits(rows: usize) -> bool {
+-    rows <= MAX_PROJECTION_EVIDENCE_ROWS
++    rows < MAX_PROJECTION_EVIDENCE_ROWS
+ }

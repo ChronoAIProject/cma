@@ -1799,3 +1799,84 @@ fn projection_payloads_require_bounded_original_positions() {
     };
     assert!(row.validate_non_output(4).is_err());
 }
+
+#[test]
+fn projection_delta_requires_exact_source_and_budget() {
+    use cma_core_store::{
+        agent_log_reader_rules::{
+            projection_revision_matches, projection_span_matches, SourceFormat,
+        },
+        agent_log_segments::Head,
+        agent_log_storage::publication_projection::build_projection_delta,
+    };
+    use layer2_core::sandbox::AgentLogProjectionState;
+    use mongodb::bson;
+    use std::collections::BTreeMap;
+
+    assert!(projection_revision_matches(SourceFormat::Legacy, 0, 7, 1));
+    assert!(!projection_revision_matches(SourceFormat::Legacy, 1, 7, 1));
+    assert!(projection_revision_matches(
+        SourceFormat::Segmented,
+        0,
+        7,
+        8
+    ));
+    assert!(!projection_revision_matches(
+        SourceFormat::Segmented,
+        0,
+        i64::MAX,
+        i64::MIN
+    ));
+    assert!(projection_span_matches(4, 7, 4, 7, 3));
+    assert!(projection_span_matches(4, 4, 4, 4, 0));
+    assert!(!projection_span_matches(4, 7, 4, 6, 3));
+    assert!(!projection_span_matches(-1, 0, u64::MAX, 0, 1));
+
+    let before = Head {
+        agent_id: "agent".into(),
+        format_version: 1,
+        incarnation: "original".into(),
+        revision: 7,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 4,
+        active_count: 4,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 4,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "generation".into(),
+        projection_through: 4,
+        migration_id: "migration".into(),
+        required_reader: "reader".into(),
+    };
+    let mut after = before.clone();
+    after.revision = 8;
+    after.last_seq = 7;
+    let encode = |rows| {
+        let mut state = AgentLogProjectionState::default();
+        state.through_seq = 7;
+        build_projection_delta(&before, &after, state, rows)
+    };
+    let size = bson::serialize_to_vec(&doc! {"payload": ""}).unwrap().len();
+    let fits = doc! {"payload": "x".repeat(256 * 1024 - size)};
+    let exceeds = doc! {"payload": "x".repeat(256 * 1024 - size + 1)};
+    let ordered = encode(BTreeMap::from([
+        ("z".into(), fits.clone()),
+        ("a".into(), doc! {"payload": "first"}),
+    ]))
+    .unwrap();
+    assert_eq!(
+        (ordered.expected_revision, ordered.expected_through),
+        (7, 4)
+    );
+    assert_eq!(ordered.projection.get_i64("head_revision").unwrap(), 8);
+    assert_eq!(ordered.evidence, vec![doc! {"payload": "first"}, fits]);
+    assert!(encode(BTreeMap::from([("oversize".into(), exceeds)])).is_err());
+
+    let mut evidence: BTreeMap<_, _> = (0..320).map(|index| (index.to_string(), doc! {})).collect();
+    assert_eq!(encode(evidence.clone()).unwrap().evidence.len(), 320);
+    evidence.insert("one-too-many".into(), doc! {});
+    assert!(encode(evidence).is_err());
+}

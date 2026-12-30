@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::{
-    agent_log_reader_rules::{retained_projection_matches, ProjectionBinding, SourceFormat},
+    agent_log_reader_rules::{
+        projection_evidence_count_fits, projection_revision_matches, projection_span_matches,
+        retained_projection_matches, staged_record_fits, ProjectionBinding, SourceFormat,
+    },
     agent_log_segments::{corrupt, digest, Head},
 };
 
@@ -66,9 +69,6 @@ impl Projection {
     }
 }
 
-const MAX_PROJECTION_BYTES: usize = 256 * 1024;
-const MAX_EVIDENCE_UPSERTS: usize = 64 * 5;
-
 pub struct ProjectionDelta {
     pub expected_revision: i64,
     pub expected_through: i64,
@@ -88,20 +88,24 @@ pub fn require_projection_source(
 ) -> Result<(), SandboxStoreError> {
     before.validate()?;
     after.validate()?;
-    let revision_valid = match source {
-        SourceFormat::Legacy => before.active_ordinal == 0 && after.revision == 1,
-        SourceFormat::Segmented => before.revision.checked_add(1) == Some(after.revision),
-    };
-    if !revision_valid
-        || before.agent_id != current.id.as_str()
+    if !projection_revision_matches(
+        source,
+        before.active_ordinal,
+        before.revision,
+        after.revision,
+    ) || before.agent_id != current.id.as_str()
         || current.id != next.id
         || before.incarnation != digest::incarnation(current)
         || after.agent_id != before.agent_id
         || after.incarnation != before.incarnation
         || after.evidence_generation != before.evidence_generation
-        || after.last_seq.checked_sub(before.last_seq) != Some(rows)
-        || u64::try_from(before.last_seq).ok() != Some(current.conversation.last_seq)
-        || u64::try_from(after.last_seq).ok() != Some(next.conversation.last_seq)
+        || !projection_span_matches(
+            before.last_seq,
+            after.last_seq,
+            current.conversation.last_seq,
+            next.conversation.last_seq,
+            rows,
+        )
     {
         return Err(corrupt());
     }
@@ -126,13 +130,13 @@ pub fn build_projection_delta(
         record: state,
     })
     .map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&projection)
-        .map_err(|_| corrupt())?
-        .len()
-        > MAX_PROJECTION_BYTES
-        || evidence.len() > MAX_EVIDENCE_UPSERTS
+    if !staged_record_fits(
+        bson::serialize_to_vec(&projection)
+            .map_err(|_| corrupt())?
+            .len(),
+    ) || !projection_evidence_count_fits(evidence.len())
         || evidence.values().any(|row| {
-            bson::serialize_to_vec(row).map_or(true, |bytes| bytes.len() > MAX_PROJECTION_BYTES)
+            bson::serialize_to_vec(row).map_or(true, |bytes| !staged_record_fits(bytes.len()))
         })
     {
         return Err(corrupt());
