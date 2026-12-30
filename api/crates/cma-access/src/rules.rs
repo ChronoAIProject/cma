@@ -1484,10 +1484,11 @@ pub fn organization_share_contributes<'a>(
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 index <= shares@.len(),
+            invariant_except_break
                 forall |i: int| 0 <= i < index ==> !compatible_policy_share(
                     &(#[trigger] shares@[i]), scope, &share.target_org_id,
                 ),
-                compatible == false,
+                !compatible,
             ensures
                 compatible <==> exists |i: int| 0 <= i < shares@.len()
                     && compatible_policy_share(&(#[trigger] shares@[i]), scope, &share.target_org_id),
