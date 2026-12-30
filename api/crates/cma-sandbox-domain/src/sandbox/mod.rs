@@ -480,6 +480,7 @@ pub mod service_admission;
 pub mod service_scope;
 mod source_ports;
 pub mod stop_retirement_work;
+pub mod store;
 pub mod suspended_runtime;
 pub mod unpublished_recovery;
 pub mod unpublished_recovery_legacy;

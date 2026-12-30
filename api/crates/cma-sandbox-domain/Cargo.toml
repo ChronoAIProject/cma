@@ -4913,3 +4913,12 @@ items = [
     "sandbox::service_admission::SandboxAdmissionName::Exact::0",
     "sandbox::service_admission::SandboxAdmissionName::value",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the retained restart response and build the exact Ready update for its Agent."
+items = [
+    "sandbox::store",
+    "sandbox::store::agent_restart_ready",
+    "sandbox::store::agent_restart_ready::owner_restart_ready",
+]

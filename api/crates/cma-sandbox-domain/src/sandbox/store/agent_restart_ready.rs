@@ -1,13 +1,15 @@
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use crate::sandbox::{Agent, AgentStatus};
-use crate::seconds_from_rfc3339;
-use layer3_adapter::wire::v4::RestartAgentResponse;
+use cma_runtime_wire::wire::v4::RestartAgentResponse;
+use cma_types::seconds_from_rfc3339;
 
-use super::SandboxStoreError;
+use crate::agent::Agent;
+use crate::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::status::AgentStatus;
+use crate::store::SandboxStoreError;
 
 /// Build Ready after the receiver reopens the admitted Agent on its original
 /// conversation. The store must also verify the pinned request, fence the
 /// parents, and commit the receipt in the same transaction.
+// formal: open — Prove exact restart custody and the Ready publication projection. | owner_restart_ready_rule
 pub fn owner_restart_ready(
     agent: &Agent,
     lease: &ActiveOpLease,
