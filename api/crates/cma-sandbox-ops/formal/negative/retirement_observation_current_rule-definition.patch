@@ -2,4 +2,4 @@
 +++ b/src/credential_material_rules_spec.rs
 @@ -29,1 +29,1 @@
 -    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
-+    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() as int + 1 >= baseline.unwrap() as int)))
++    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap()))) || (result && scope_matches && observed.is_some() && baseline.is_some())
